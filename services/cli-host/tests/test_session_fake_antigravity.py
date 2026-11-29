@@ -12,6 +12,7 @@ from automatos_cli_host.permission_modes import MODE_AUTO, MODE_EDITS, MODE_MANU
 from automatos_cli_host.presets import ANTIGRAVITY
 from automatos_cli_host.sandbox import SessionSandbox
 from automatos_cli_host.session import Session
+from automatos_cli_host.session_files import host_config_dir
 from automatos_cli_host.terminal_server import Grant, TerminalServer
 from conftest import FAKE_ANTIGRAVITY
 
@@ -80,8 +81,8 @@ def test_happy_turn_denies_git_push_records_usage_and_cleans_up_plugin_dir(
     assert any("git push" in str(d.get("input", {}).get("command", "")) for d in out.permission_denials)
     assert out.usage["input_tokens"] == 120 and out.usage["output_tokens"] == 35
     assert out.usage["cache_read_input_tokens"] == 40
-    # Sibling plugin dir (settings.json, hooks.json, mcp_config.json) removed after turn end.
-    assert not (cfg.state_dir / "plugins" / "501").exists()
+    # The host-only config folder (settings.json, hooks.json, mcp_config.json) is removed after turn end.
+    assert not host_config_dir(cfg.state_dir / "sessions" / "501").exists()
     # Runtime Canvas takeover detects the transcript and builds ``agy --resume <id>``.
     srv = TerminalServer([str(short_tmp / "ws")], str(short_tmp / "ws"),
                          cli_binaries={"antigravity": str(FAKE_ANTIGRAVITY)},
@@ -119,7 +120,7 @@ def test_mcp_bridge_allows_automatos_tools_and_blocks_personal_servers(
                       "session_token": "tok-session-501"},
     )
     assert out.status == "success" and "schema_ok=True mcp_ok=True personal_blocked=True" in out.result_text
-    assert not (cfg.state_dir / "plugins" / "501").exists()
+    assert not host_config_dir(cfg.state_dir / "sessions" / "501").exists()
 
 
 def test_plan_mode_and_operator_hold_approval(short_tmp, fake_antigravity_home, monkeypatch, env_clean):

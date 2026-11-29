@@ -11,6 +11,7 @@ from automatos_cli_host.adapters.antigravity_plugin import (
     HOOK_KEY, QUALIFIED_MCP_SERVER_NAME, REQUIRED_HOOK_EVENTS,
 )
 from automatos_cli_host.adapters.antigravity_record import SCHEMA_DRIFT_NOTE
+from automatos_cli_host.session_files import host_config_dir
 from automatos_cli_host.adapters.base import LaunchContext, Reply, ToolClass
 from automatos_cli_host.policy import PolicyContext, decide
 from automatos_cli_host.presets import ANTIGRAVITY
@@ -83,7 +84,7 @@ def test_prepare_writes_off_limits_plugin_bundle_and_leaves_operator_config_unto
                        "token": "tok-fixture-value"},
     )
     prepared = a.prepare(ctx)
-    plugin_dir = (state_dir / "plugins" / "101").resolve()
+    plugin_dir = host_config_dir(state_dir / "sessions" / "101").resolve()
     assert prepared.cleanup_paths == (plugin_dir,)
 
     # Settings + plugin files live inside off_limits plugin_dir (mode 0600), NEVER in session_dir or repo.
@@ -149,7 +150,7 @@ def test_tool_intent_mcp_allowlist_and_policy_neutrality(fake_antigravity_home, 
     cwd = short_tmp / "repo"
     state_dir = short_tmp / "state"
     session_dir = state_dir / "sessions" / "1"
-    plugin_dir = state_dir / "plugins" / "1"
+    plugin_dir = host_config_dir(session_dir)
     for d in (cwd, session_dir, plugin_dir):
         d.mkdir(parents=True)
     ctx = PolicyContext(cwd=cwd, extra_dirs=(session_dir,), off_limits=(state_dir,),

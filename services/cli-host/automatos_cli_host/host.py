@@ -34,7 +34,8 @@ from .hook_server import hook_server_for
 from .policy import secret_protection_summary
 from .lifecycle import install_signal_handlers, watch_restart_requests
 from .procs import pid_alive
-from .session import Session, host_capabilities
+from .capabilities import host_capabilities
+from .session import Session
 from .session_files import sweep_stale_credentials
 from .terminal_server import MAX_TERMINALS, TerminalServer
 from .uploads import upload_deliverables

@@ -26,7 +26,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..sandbox import CREDENTIAL_PATHS, SessionSandbox
 from ..secret_reach import secret_files as platform_secret_files
-from ..session_files import PLUGINS_DIRNAME
+from ..session_files import HOST_CONFIG_DIRNAME, host_config_dir
 from .copilot_home import write_private
 from .copilot_sandbox import deny_all_but
 
@@ -93,14 +93,15 @@ def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox], *, platform: O
 
 
 def plugin_root_for(state_dir: Path, task_id: str) -> Path:
-    """``<state_dir>/plugins/<task_id>`` — inside ``off_limits``, outside ``extra_dirs``."""
+    """The session's host-only config folder, ``<state_dir>/sessions/.host-config/<task_id>``
+    (``session_files.host_config_dir``) — inside ``off_limits``, outside ``extra_dirs``."""
     tid = str(task_id or "").strip()
     if not tid or "/" in tid or "\\" in tid or tid in (".", "..") or ".." in tid:
         raise ValueError(f"invalid task_id for plugin root: {task_id!r}")
-    base = (Path(state_dir) / PLUGINS_DIRNAME).resolve()
-    target = (base / tid).resolve()
+    base = (Path(state_dir) / "sessions" / HOST_CONFIG_DIRNAME).resolve()
+    target = host_config_dir(Path(state_dir).resolve() / "sessions" / tid).resolve()
     if target.parent != base:
-        raise ValueError(f"plugin root escapes plugins dir: {task_id!r}")
+        raise ValueError(f"plugin root escapes the host config folder: {task_id!r}")
     return target
 
 
@@ -174,8 +175,9 @@ def _deny_rules(plugin_dir: Path, secret_roots: Sequence[Path], off_limits: Sequ
         denied = deny_all_but(resolved, granted_resolved) if granted_resolved else [resolved]
         for target in denied:
             _add(target)
-        for name in ("host.json", "agent-github-token", "sessions.json", "allowlist.json", PLUGINS_DIRNAME, "agents"):
+        for name in ("host.json", "agent-github-token", "sessions.json", "allowlist.json", "agents"):
             _add(resolved / name)
+        _add(resolved / "sessions" / HOST_CONFIG_DIRNAME)
     return list(seen)
 
 
