@@ -40,9 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import __version__
 from . import dev_box, turn_end, usage_limit
-from .adapters import NotServed, UnknownCli, adapter_for, adapters
+from .adapters import NotServed, UnknownCli, adapter_for
 from .adapters.base import LaunchContext, Reply, ToolClass
 from .allowlist import NotAllowed, default_session_cwd, resolve_allowed, session_deliverables_dir
 from .brand_files import brand_files_note, write_brand_files
@@ -54,7 +53,7 @@ from .permission_request import PERMISSION_REQUEST_REJUDGE, AllowedCalls, reques
 from .permission_request import answer as permission_answer
 from .ptyproc import KILL, TERMINATE, PtyChild
 from .ptyproc import spawn as spawn_on_pty
-from .presets import (HOOK_WAIT_SECONDS, REGISTRY, TURN_END_PROCESS_EXIT, TURN_END_STOP_HOOK, TURN_FAILED_EVENT,
+from .presets import (HOOK_WAIT_SECONDS, TURN_END_PROCESS_EXIT, TURN_END_STOP_HOOK, TURN_FAILED_EVENT,
                       hold_seconds)
 from .session_prompt import build_system_prompt, build_ticket_file
 from .session_files import land_session_deliverables, session_deliverables, shred_session_credentials
@@ -796,32 +795,3 @@ def _local_now():
 
     return datetime.now().astimezone()
 
-
-def host_capabilities(cfg: HostConfig) -> Dict[str, Any]:
-    """What the host announces: every CLI the registry knows — present, version,
-    served (preflight would pass) and, when not, why; ``providers`` is the served
-    subset, which the backend's claim filter reads (design §8.2). Never a credential."""
-    import platform
-    import sys
-
-    binaries = getattr(cfg, "cli_binaries", None) or {}
-    served = adapters(binaries, getattr(cfg, "session_sandbox", None))
-    clis: Dict[str, Any] = {}
-    for cli_id, preset in REGISTRY.items():
-        if cli_id in served:
-            clis[cli_id] = served[cli_id].detect()
-        else:
-            clis[cli_id] = {"path": None, "version": None, "served": False, "tier": preset.tier,
-                            "reason": f"{preset.label} is not served by this host yet (no adapter)"}
-    return {
-        "host_version": __version__,
-        "platform": platform.platform(),
-        "python": sys.version.split()[0],
-        "clis": clis,
-        "providers": [cli_id for cli_id, info in clis.items() if info.get("served")],
-        "worktrees": cfg.use_worktrees,
-        "dev_box": dev_box.enabled(cfg),     # dev-box mode (flag and sandbox): Claude Code sessions publish their work
-        # PRD-239 S6: the directories this host may run sessions in — the backend
-        # checks an agent's working_directory against them before it is saved.
-        "allow_dirs": [str(p) for p in (cfg.allow_dirs or [])],
-    }
