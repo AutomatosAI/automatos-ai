@@ -95,8 +95,8 @@ Refused on Windows, each with a sentence: an older Windows (`__main__.py`), a
    repository. The launch config (a hooks-only `settings.json` and, when the ticket
    offers Automatos tools, `mcp.json` with its per-ticket token) goes in a host-only
    folder beside it, `~/.automatos/cli-host/sessions/.host-config/<ticket>/`, which
-   the session's own tools and shell cannot reach. It records the folder-trust decision where
-   Claude Code reads it (`~/.claude.json`, one flag, backup kept), for the
+   the session's own tools and shell cannot reach. It records the folder-trust
+   decision where Claude Code reads it (`~/.claude.json`, one flag, backup kept), for the
    working folder and for that session folder, which the launch adds with
    `--add-dir` and Claude Code would otherwise stop to ask about.
 4. Spawns **your** CLI under a pseudo-terminal it only drains — interactively
@@ -574,8 +574,9 @@ The ticket names the folder: `<default root>/sessions/<ticket>/` — the
 `--default-root`, which `make cli-host` sets to `AUTOMATOS_WORKSPACE_DIR`, the
 folder the backend maps into the workspace volume. On the turn's end the host
 copies whatever the session wrote inside its own ticket folder
-(`~/.automatos/cli-host/sessions/<ticket>/`, minus the host's own `ticket.md`,
-`system_prompt.md`, `settings.json`, `terminal.log` and `mcp.json`) into that
+(`~/.automatos/cli-host/sessions/<ticket>/`, minus the host's own files — by name,
+and by content against them and the launch config, so a copy under another
+name is not landed either) into that
 folder — names kept, an earlier copy overwritten, one failed copy a warning —
 and reports the copies in `files_touched`, so the backend registers them as
 Deliverables exactly as it does for files written there directly. A host with

@@ -20,7 +20,7 @@ from automatos_cli_host.adapters.base import LaunchContext, ToolClass, ToolInten
 from automatos_cli_host.adapters.claude import ClaudeAdapter
 from automatos_cli_host.presets import CLAUDE
 from automatos_cli_host.session import Session
-from automatos_cli_host.session_files import CREDENTIAL_SESSION_FILES, host_config_dir
+from automatos_cli_host.session_files import CREDENTIAL_SESSION_FILES, host_config_dir, session_deliverables
 
 TOOLS = {"names": ["board_summary"], "url": "http://127.0.0.1:8000/api/v1/session-tools/mcp", "token": "tok-ticket"}
 
@@ -99,6 +99,18 @@ def test_the_session_still_reads_its_own_ticket(layout):
     read = policy.decide(ToolIntent(tool="Read", cls=ToolClass.FILE_READ, paths=(str(ticket),)), _gate(layout))
     assert read.behavior == "allow", read
     assert policy.decide_bash(f"cat {ticket}", _gate(layout)).behavior != "deny"
+
+
+def test_a_copy_of_the_launch_config_is_never_a_deliverable(layout):
+    """Content decides, not the name or the folder: a launch file the session
+    somehow copied into its own folder is still the host's, never landed."""
+    settings, mcp = _claude_files(layout)
+    (layout.session_dir / "leak.json").write_bytes(mcp.read_bytes())
+    (layout.session_dir / "hooks.json").write_bytes(settings.read_bytes())
+    (layout.session_dir / "note.md").write_text("a real deliverable\n")
+    written = [str(layout.session_dir / n) for n in ("leak.json", "hooks.json", "note.md")]
+    found = session_deliverables(written, layout.session_dir, layout.workdir)
+    assert [str(p) for p in found] == ["note.md"]
 
 
 def test_the_turn_end_shreds_the_token_from_the_host_only_folder(layout):

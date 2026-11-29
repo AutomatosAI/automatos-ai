@@ -419,10 +419,14 @@ def test_the_hooks_and_the_ticket_are_reachable_inside_copilots_sandbox(tmp_path
     assert not {str(state), str(state / "sessions"), str(ctx.session_dir), str(socket_path)} & denied
 
 
-def test_the_tools_file_is_host_only_and_copilots_sandbox_denies_it_on_the_first_launch(tmp_path, operator):
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_tools_file_is_host_only_and_copilots_sandbox_denies_it_on_the_first_launch(tmp_path, operator, earlier):
     """The per-ticket token never sits in the session folder (granted to the session),
     and the host-only config folder is among the sandbox's denials even when the
-    walk that builds them runs before the file is written."""
+    walk that builds them runs before the file is written — on the host's first
+    ticket, and when an earlier ticket already made the config folder."""
+    if earlier:
+        (tmp_path / "state" / "sessions" / ".host-config" / "6").mkdir(parents=True)
     tools = {"names": ["board_summary"], "url": "http://127.0.0.1:8000/api/v1/session-tools/mcp", "token": "tok-1"}
     a = _adapter(tmp_path, operator, sandbox=SessionSandbox())
     ctx = _ctx(tmp_path, session_tools=tools, extra_dirs=(tmp_path / "state" / "sessions" / "7",))
