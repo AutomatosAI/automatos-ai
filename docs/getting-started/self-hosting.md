@@ -53,7 +53,8 @@ message pointing at WSL2. What it needs, and what differs from macOS and Linux:
   standalone `copilot.exe`** (`winget install GitHub.Copilot`). A CLI installed
   with npm runs through a `.cmd` file, which the host refuses: `cmd.exe` would
   read the session's prompt as commands. **Codex** is not served on native
-  Windows; for Codex agents, run the host inside WSL2.
+  Windows (for Codex agents, run the host inside WSL2), and **Antigravity**
+  (`agy`) is currently macOS-only until Wave 2 verifies Linux and Windows.
 - **No session sandbox.** Claude Code sandboxes its commands on macOS and Linux
   only. Start the host with `--no-session-sandbox` on a machine you accept as
   isolated. Without it, every session is refused with that reason.

@@ -333,7 +333,56 @@ COPILOT = CliPreset(
     docs_url="https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
 )
 
-REGISTRY: Dict[str, CliPreset] = {p.id: p for p in (CLAUDE, CODEX, COPILOT)}
+# Google Antigravity CLI (PRD-283): hooks tier via ``agy -p``, with per-session
+# ``--settings`` (toolPermission=request-review) and an off-limits sibling plugin
+# directory passed via ``--add-dir`` (zero writes to repo or ~/.gemini config files).
+ANTIGRAVITY = CliPreset(
+    id="antigravity",
+    label="Antigravity",
+    binary="agy",
+    tier=TIER_HOOKS,
+    turn_end=TURN_END_PROCESS_EXIT,
+    startup_timeout_seconds=30,
+    model_flag="--model",
+    session_id_flag=None,                      # agy mints its own UUID; learned on SessionStart / PreInvocation
+    resume_flag="--resume",                    # alias of --conversation
+    add_dir_flag="--add-dir",                  # repeatable: session_dir + off-limits plugin_dir + deliverables dir
+    mcp_config_flag=None,                      # MCP rides inside <plugin_dir>/.agents/plugins/automatos/mcp_config.json
+    worktree_args=(),                          # agy 1.5.20 has no --worktree flag (PRD-283 O3)
+    system_prompt_flag=None,                   # soul + ticket ride PreInvocation -> injectSteps (PRD-283 D4)
+    persists_injected_context=True,            # injected systemMessage steps persist across resumed turns
+    initial_prompt=PROMPT_FLAG,
+    initial_prompt_flag="-p",
+    ungated_stance=(),                         # no allow flag; --settings pins toolPermission=request-review (D3)
+    plan_stance=(),                            # Plan = Wave P read-only plan turn (D10)
+    required_args=("--disable-slash-commands",),
+    hook_events=frozenset({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", TURN_FAILED_EVENT}),
+    hook_timeouts={"*": 60, "PreToolUse": HELD_HOOK_TIMEOUT_SECONDS},
+    config_home_scope=SCOPE_NONE,              # per-session --settings + off-limits plugin_dir; ~/.gemini config untouched
+    strip_env=frozenset({
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_BASE", "GOOGLE_VERTEX_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI",
+    }),
+    strip_env_prefixes=("ANTIGRAVITY_", "AGY_"),
+    keep_env=frozenset({"GOOGLE_CLOUD_PROJECT"}),
+    extra_env={"AGY_CLI_DISABLE_AUTO_UPDATE": "true"},
+    forbidden_args=(
+        "--dangerously-skip-permissions", "--mode auto", "--mode=auto", "--mode accept-edits", "--mode=accept-edits",
+        "--remote-control", "--remote-agent", "--continue", "-c", "-i", "--prompt-interactive",
+        "--input-format", "--output-format", "acp",
+    ),
+    auth_probe=AuthProbe(
+        kind="antigravity_login",
+        code="antigravity_not_logged_in",
+        refusal="Antigravity CLI is not signed in with your Google account on this machine. Run `agy` once in your "
+                "terminal and sign in, then retry.",
+    ),
+    install_hint="Antigravity CLI is not installed on this machine (no `agy` on your PATH). Install it and run `agy` "
+                 "to sign in.",
+    docs_url="https://antigravity.google/docs/cli/reference",
+)
+
+REGISTRY: Dict[str, CliPreset] = {p.id: p for p in (CLAUDE, CODEX, COPILOT, ANTIGRAVITY)}
 DEFAULT_CLI = CLAUDE.id
 
 

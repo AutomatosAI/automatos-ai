@@ -278,7 +278,8 @@ def test_capabilities_announce_the_allowed_directories(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     cfg = HostConfig(url="http://127.0.0.1:8000", state_dir=tmp_path / "state", allow_dirs=[repo],
-                     name="mac", cli_binaries={"claude": str(tmp_path / "no-such-claude")})
+                     name="mac", cli_binaries={"claude": str(tmp_path / "no-such-claude"),
+                                               "antigravity": str(tmp_path / "no-such-agy")})
     caps = capabilities.host_capabilities(cfg)
     assert caps["allow_dirs"] == [str(repo.resolve())] or caps["allow_dirs"] == [str(repo)]
     assert caps["host_version"] == __version__
