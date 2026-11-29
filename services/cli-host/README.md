@@ -594,7 +594,7 @@ refused before spawn.
 | Code | When | What to do |
 |---|---|---|
 | `antigravity_platform_unverified` | Host OS is not macOS | Wait for Wave 2 Linux/Windows verification |
-| `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install antigravity` or installer) |
+| `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install --cask antigravity-cli` or installer) |
 | `antigravity_too_old` | Older than 1.5.20 | Update `agy` |
 | `antigravity_api_key_mode` | `settings.json` sets `modelProvider: "gemini"` | Switch back to Google account sign-in |
 | `antigravity_not_logged_in` | No `~/.gemini/antigravity-cli/installation_id` | Run `agy` once and sign in |

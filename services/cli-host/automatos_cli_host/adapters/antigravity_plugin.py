@@ -24,9 +24,11 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from ..sandbox import SessionSandbox
+from ..sandbox import CREDENTIAL_PATHS, SessionSandbox
+from ..secret_reach import secret_files as platform_secret_files
 from ..session_files import PLUGINS_DIRNAME
 from .copilot_home import write_private
+from .copilot_sandbox import deny_all_but
 
 PLUGIN_NAME = "automatos"
 MCP_SERVER_NAME = "automatos"
@@ -92,7 +94,14 @@ def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox], *, platform: O
 
 def plugin_root_for(state_dir: Path, task_id: str) -> Path:
     """``<state_dir>/plugins/<task_id>`` — inside ``off_limits``, outside ``extra_dirs``."""
-    return Path(state_dir) / PLUGINS_DIRNAME / str(task_id)
+    tid = str(task_id or "").strip()
+    if not tid or "/" in tid or "\\" in tid or tid in (".", "..") or ".." in tid:
+        raise ValueError(f"invalid task_id for plugin root: {task_id!r}")
+    base = (Path(state_dir) / PLUGINS_DIRNAME).resolve()
+    target = (base / tid).resolve()
+    if target.parent != base:
+        raise ValueError(f"plugin root escapes plugins dir: {task_id!r}")
+    return target
 
 
 def _hook_handler(cmd: str, event_name: str, timeout: int) -> Dict[str, Any]:
@@ -134,31 +143,53 @@ def build_mcp_document(session_tools: Optional[Mapping[str, Any]]) -> Optional[D
     }
 
 
-def _deny_rules(plugin_dir: Path, secret_roots: Sequence[Path], off_limits: Sequence[Path]) -> list:
+def _canonical_variants(path: Path) -> Tuple[str, ...]:
+    expanded = Path(os.path.expanduser(str(path)))
+    resolved = expanded.resolve()
+    return (str(resolved),) if str(resolved) == str(expanded) else (str(resolved), str(expanded))
+
+
+def _deny_rules(plugin_dir: Path, secret_roots: Sequence[Path], off_limits: Sequence[Path],
+                granted: Sequence[Path] = ()) -> list:
     """``permissions.deny`` entries compiled into Antigravity's OS sandbox (PRD-283 D2/D8)."""
-    rules = [f"read_file({plugin_dir})"]
+    seen: Dict[str, None] = {}
+    def _add(p: Path) -> None:
+        for variant in _canonical_variants(p):
+            seen[f"read_file({variant})"] = None
+
+    _add(plugin_dir)
+    for cred in CREDENTIAL_PATHS:
+        _add(Path(cred))
+    from ..policy import _is_secret_name
+
     for root in secret_roots:
         resolved = Path(root).expanduser().resolve()
         for name in (".env", ".env.local", ".env.production", ".env.development", ".credential_key"):
-            rules.append(f"read_file({resolved / name})")
+            _add(resolved / name)
+        for found in platform_secret_files(resolved, _is_secret_name):
+            _add(found)
+    granted_resolved = tuple(Path(g).expanduser().resolve() for g in granted)
     for folder in off_limits:
         resolved = Path(folder).expanduser().resolve()
-        # Keep the host's own token / process table / other sessions out of reach while
-        # still letting the session read its own ticket.md inside session_dir.
-        for name in ("host.json", "agent-github-token", "sessions.json", "allowlist.json"):
-            rules.append(f"read_file({resolved / name})")
-    return rules
+        denied = deny_all_but(resolved, granted_resolved) if granted_resolved else [resolved]
+        for target in denied:
+            _add(target)
+        for name in ("host.json", "agent-github-token", "sessions.json", "allowlist.json", PLUGINS_DIRNAME, "agents"):
+            _add(resolved / name)
+    return list(seen)
 
 
 def build_session_settings(plugin_dir: Path, extra_dirs: Sequence[Path], sandbox: Optional[SessionSandbox],
-                           secret_roots: Sequence[Path] = (), off_limits: Sequence[Path] = ()) -> Dict[str, Any]:
+                           secret_roots: Sequence[Path] = (), off_limits: Sequence[Path] = (),
+                           granted: Sequence[Path] = ()) -> Dict[str, Any]:
     """Session-only ``settings.json`` passed via ``--settings`` (never saved by ``agy``).
 
     ``<cwd>`` is intentionally omitted from ``trustedWorkspaces`` (PRD-283 D2).
     """
     sandbox_on = bool(sandbox and sandbox.enabled)
-    trusted = [str(plugin_dir), *(str(d) for d in extra_dirs if str(d) != str(plugin_dir))]
-    permissions: Dict[str, Any] = {"deny": _deny_rules(plugin_dir, secret_roots, off_limits)}
+    resolved_plugin = Path(plugin_dir).expanduser().resolve()
+    trusted = [str(resolved_plugin), *(str(d) for d in extra_dirs if str(d) != str(resolved_plugin))]
+    permissions: Dict[str, Any] = {"deny": _deny_rules(resolved_plugin, secret_roots, off_limits, granted=granted)}
     if sandbox_on and sandbox and sandbox.allowed_domains:
         permissions["allow"] = [f"read_url({domain})" for domain in sandbox.allowed_domains]
     return {

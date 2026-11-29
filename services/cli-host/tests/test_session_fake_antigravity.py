@@ -8,7 +8,8 @@ import uuid
 
 from automatos_cli_host.config import HostConfig
 from automatos_cli_host.hook_server import HookServer
-from automatos_cli_host.permission_modes import MODE_PLAN
+from automatos_cli_host.permission_modes import MODE_AUTO, MODE_EDITS, MODE_MANUAL, MODE_PLAN
+from automatos_cli_host.presets import ANTIGRAVITY
 from automatos_cli_host.sandbox import SessionSandbox
 from automatos_cli_host.session import Session
 from automatos_cli_host.terminal_server import Grant, TerminalServer
@@ -76,8 +77,7 @@ def test_happy_turn_denies_git_push_records_usage_and_cleans_up_plugin_dir(
     assert out.status == "success" and out.exit_reason == "completed", out
     assert "Antigravity done (soul=True)." in out.result_text
     assert (workdir / "deliverable.txt").read_text(encoding="utf-8") == "done\n"
-    assert any("git push" in str(d.get("input", {}).get("command", "")) or d.get("tool") == "run_command"
-               for d in out.permission_denials)
+    assert any("git push" in str(d.get("input", {}).get("command", "")) for d in out.permission_denials)
     assert out.usage["input_tokens"] == 120 and out.usage["output_tokens"] == 35
     assert out.usage["cache_read_input_tokens"] == 40
     # Sibling plugin dir (settings.json, hooks.json, mcp_config.json) removed after turn end.
@@ -118,14 +118,31 @@ def test_mcp_bridge_allows_automatos_tools_and_blocks_personal_servers(
                       "session_tools_path": "/api/v1/session-tools/mcp",
                       "session_token": "tok-session-501"},
     )
-    assert out.status == "success" and "mcp_ok=True personal_blocked=True" in out.result_text
+    assert out.status == "success" and "schema_ok=True mcp_ok=True personal_blocked=True" in out.result_text
     assert not (cfg.state_dir / "plugins" / "501").exists()
 
 
 def test_plan_mode_and_operator_hold_approval(short_tmp, fake_antigravity_home, monkeypatch, env_clean):
-    _, plan_out, _, _ = _run_session(short_tmp, monkeypatch, scenario="plan",
-                                     extra_ticket={"permission_mode": MODE_PLAN})
-    assert plan_out.status == "success" and "Plan:" in plan_out.result_text
+    s_plan, plan_out, _, _ = _run_session(short_tmp, monkeypatch, scenario="plan",
+                                          extra_ticket={"permission_mode": MODE_PLAN})
+    assert plan_out.status == "success" and "Plan:" in plan_out.result_text and s_plan.plan is not None
+
+    # Turn 2 after plan approval runs in edit mode and resumes the same conversation.
+    s_edit, edit_out, _, workdir = _run_session(
+        short_tmp, monkeypatch, scenario="happy",
+        extra_ticket={"task_id": 503, "attempt": 2, "permission_mode": MODE_EDITS,
+                      "plan_approved": True, "resume_session_id": plan_out.session_id},
+    )
+    assert edit_out.status == "success" and s_edit.plan is None and (workdir / "deliverable.txt").exists()
+
+    # Manual mode holds writes; Auto mode runs unlisted commands without asking.
+    _, manual_ok, _, _ = _run_session(short_tmp, monkeypatch, scenario="manual-edit",
+                                      extra_ticket={"permission_mode": MODE_MANUAL}, on_ask=lambda _ev: True)
+    assert manual_ok.status == "success" and "manual_wrote=True" in manual_ok.result_text
+
+    _, auto_ok, _, _ = _run_session(short_tmp, monkeypatch, scenario="hold-bash",
+                                    extra_ticket={"permission_mode": MODE_AUTO})
+    assert auto_ok.status == "success" and "hold_ran=True" in auto_ok.result_text
 
     _, approved, _, _ = _run_session(short_tmp, monkeypatch, scenario="hold-bash", on_ask=lambda _ev: True)
     assert approved.status == "success" and "hold_ran=True" in approved.result_text
@@ -148,3 +165,6 @@ def test_missing_hooks_and_partial_hooks_fail_as_ungated_exit(
     _, api_err, _, _ = _run_session(short_tmp, monkeypatch, scenario="api-error")
     assert api_err.status == "error" and api_err.exit_reason == "api_error"
     assert "503" in (api_err.error or "")
+
+    _, sign_in, _, _ = _run_session(short_tmp, monkeypatch, scenario="sign-in")
+    assert sign_in.status == "error" and ANTIGRAVITY.auth_probe.refusal in (sign_in.error or "")

@@ -361,6 +361,7 @@ ANTIGRAVITY = CliPreset(
     config_home_scope=SCOPE_NONE,              # per-session --settings + off-limits plugin_dir; ~/.gemini config untouched
     strip_env=frozenset({
         "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_BASE", "GOOGLE_VERTEX_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI",
     }),
     strip_env_prefixes=("ANTIGRAVITY_", "AGY_"),
     keep_env=frozenset({"GOOGLE_CLOUD_PROJECT"}),

@@ -14,9 +14,12 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import shlex
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
@@ -49,8 +52,13 @@ FILE_WRITE_TOOLS = frozenset({
 WEB_TOOLS = frozenset({"search_web", "read_url_content"})
 BENIGN_TOOLS = frozenset({"update_steps", "update_focus", "list_permissions"})
 MCP_DISPATCH_TOOL = "call_mcp_tool"
-_PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchDirectory", "SearchPath", "File")
+_PATH_KEYS = (
+    "Path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchDirectory", "SearchPath", "File",
+    "path", "file_path", "target_file", "directory_path", "search_directory", "search_path",
+)
+_CWD_KEYS = ("Cwd", "cwd", "WorkingDirectory", "workdir")
 _GLOB_KEYS: Mapping[str, str] = {"find_by_name": "Pattern", "grep_search": "Includes"}
+_MALFORMED_ARGS_KEY = "__automatos_malformed_args__"
 
 
 def parse_version(text: Optional[str]) -> Optional[Tuple[int, int, int]]:
@@ -58,8 +66,17 @@ def parse_version(text: Optional[str]) -> Optional[Tuple[int, int, int]]:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
 
 
-def _paths(ti: Mapping[str, Any]) -> Tuple[str, ...]:
-    return tuple(str(ti[k]) for k in _PATH_KEYS if ti.get(k))
+def _paths(ti: Mapping[str, Any]) -> Optional[Tuple[str, ...]]:
+    """Extract string path arguments; return None if any path key holds a non-string (fail closed)."""
+    found: List[str] = []
+    for key in _PATH_KEYS:
+        if key not in ti or ti[key] is None or ti[key] == "":
+            continue
+        val = ti[key]
+        if not isinstance(val, str):
+            return None
+        found.append(val)
+    return tuple(found)
 
 
 def _globs(tool_name: str, ti: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -73,24 +90,58 @@ def _globs(tool_name: str, ti: Mapping[str, Any]) -> Tuple[str, ...]:
 def _is_allowed_mcp_schema_read(raw_path: str, allowed_tools: FrozenSet[str], home: Optional[Path]) -> bool:
     """4-check allowlist for Antigravity's Automatos MCP schema ``read_file`` (PRD-283 D8).
 
-    1. Resolve via ``realpath`` (rejecting symlinks, ``..``, ``~`` traversal).
+    1. Reject null bytes and relative paths; resolve via ``realpath`` (rejecting symlinks, ``..``).
     2. Exact parent directory match against ``~/.gemini/antigravity-cli/mcp/automatos_automatos``
        (case-folded on macOS/Windows via ``within_folded``).
     3. Direct ``.json`` child with no subdirectory components.
     4. Filename stem matches a tool in the active ticket's ``session_tools``.
     """
-    if not raw_path or not allowed_tools:
+    if not raw_path or "\x00" in raw_path or not allowed_tools:
         return False
     try:
-        target = Path(os.path.realpath(os.path.expanduser(raw_path)))
+        expanded = os.path.expanduser(raw_path)
+        if not os.path.isabs(expanded):
+            return False
+        target = Path(os.path.realpath(expanded))
         expected_dir = Path(os.path.realpath(operator_cli_dir(home) / "mcp" / QUALIFIED_MCP_SERVER_NAME))
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return False
     if target.suffix.lower() != ".json":
         return False
     if not (within_folded(target.parent, expected_dir) and within_folded(expected_dir, target.parent)):
         return False
     return target.stem in allowed_tools
+
+
+def _shell_command_with_cwd(ti: Mapping[str, Any]) -> Optional[str]:
+    """Build shell command incorporating any explicit ``Cwd``/``WorkingDirectory`` so
+    ``policy.decide_bash`` enforces directory confinement and secret-reach guards."""
+    raw_cmd = ti.get("CommandLine") if "CommandLine" in ti else ti.get("command")
+    if raw_cmd is not None and not isinstance(raw_cmd, str):
+        return None
+    cmd = raw_cmd or ""
+    for key in _CWD_KEYS:
+        if key not in ti or ti[key] is None or ti[key] == "":
+            continue
+        cwd_val = ti[key]
+        if not isinstance(cwd_val, str) or "\x00" in cwd_val:
+            return None
+        return f"cd {shlex.quote(cwd_val)} && {cmd}" if cmd else f"cd {shlex.quote(cwd_val)}"
+    return cmd
+
+
+def _parse_tool_args(raw_args: Any) -> Dict[str, Any]:
+    if raw_args is None:
+        return {}
+    if isinstance(raw_args, Mapping):
+        return dict(raw_args)
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args)
+        except ValueError:
+            return {_MALFORMED_ARGS_KEY: True}
+        return dict(parsed) if isinstance(parsed, Mapping) else {_MALFORMED_ARGS_KEY: True}
+    return {_MALFORMED_ARGS_KEY: True}
 
 
 class AntigravityAdapter(PresetAdapter):
@@ -150,14 +201,19 @@ class AntigravityAdapter(PresetAdapter):
 
         state_dir = ctx.state_dir or ctx.session_dir.parent.parent
         plugin_dir = plugin_root_for(state_dir, ctx.task_id)
-        names = (ctx.session_tools or {}).get("names") if isinstance(ctx.session_tools, Mapping) else ()
+        mcp = build_mcp_document(ctx.session_tools)
+        names = (ctx.session_tools or {}).get("names") if (mcp is not None and isinstance(ctx.session_tools, Mapping)) else ()
         self._allowed_mcp_tools = frozenset(str(n) for n in (names or ()) if n)
         off_limits = (state_dir,) if state_dir else ()
+        granted = (ctx.session_dir, state_dir / "hooks.sock") if state_dir else (ctx.session_dir,)
         settings = build_session_settings(plugin_dir, ctx.extra_dirs, self.sandbox,
-                                          secret_roots=platform_secret_roots(), off_limits=off_limits)
+                                          secret_roots=platform_secret_roots(), off_limits=off_limits, granted=granted)
         hooks = build_hooks_document(self.preset.hook_timeout, ctx.hook_command or hook_command())
-        mcp = build_mcp_document(ctx.session_tools)
-        settings_path = write_plugin_bundle(plugin_dir, settings=settings, hooks=hooks, mcp=mcp)
+        try:
+            settings_path = write_plugin_bundle(plugin_dir, settings=settings, hooks=hooks, mcp=mcp)
+        except Exception:
+            shutil.rmtree(plugin_dir, ignore_errors=True)
+            raise
 
         args: List[str] = ["--settings", str(settings_path), self.preset.add_dir_flag or "--add-dir", str(plugin_dir)]
         if self.sandbox is not None and self.sandbox.enabled:
@@ -179,19 +235,22 @@ class AntigravityAdapter(PresetAdapter):
             "automatos_task_id": raw.get("automatos_task_id"),
         }
         if event == "PreInvocation":
-            if int(raw.get("invocationNum") or 0) != 0:
+            try:
+                inv = int(raw.get("invocationNum") or 0)
+            except (TypeError, ValueError):
                 return None
-            return {**base, "hook_event_name": "UserPromptSubmit"}
+            return {**base, "hook_event_name": "UserPromptSubmit"} if inv == 0 else None
         if event in ("PreToolUse", "PostToolUse"):
             tc = raw.get("toolCall") if isinstance(raw.get("toolCall"), Mapping) else {}
+            raw_args = tc.get("args") if "args" in tc else raw.get("tool_input")
             return {**base, "hook_event_name": event,
                     "tool_name": tc.get("name") or raw.get("tool_name") or "",
-                    "tool_input": tc.get("args") if isinstance(tc.get("args"), Mapping) else raw.get("tool_input") or {},
+                    "tool_input": _parse_tool_args(raw_args),
                     "error": raw.get("error") or ""}
         if event == "Stop":
             reason = str(raw.get("terminationReason") or "")
             err = str(raw.get("error") or "").strip()
-            if reason == "ERROR" or err:
+            if reason.upper() in ("ERROR", "TERMINATION_REASON_ERROR") or err:
                 return {**base, "hook_event_name": "StopFailure", "error": reason or "error", "error_details": err}
             return {**base, "hook_event_name": "Stop"}
         if event == "SessionStart":
@@ -208,25 +267,34 @@ class AntigravityAdapter(PresetAdapter):
             return {"injectSteps": [{"systemMessage": {"systemMessage": reply.context}}]}
         return {}
 
+    def _file_tool_intent(self, name: str, ti: Mapping[str, Any]) -> ToolIntent:
+        paths = _paths(ti)
+        if paths is None:
+            return ToolIntent(tool=name, cls=ToolClass.UNKNOWN)
+        if name in FILE_WRITE_TOOLS:
+            return ToolIntent(tool=name, cls=ToolClass.FILE_WRITE, paths=paths)
+        if name in ("read_file", "view_file") and len(paths) == 1 and _is_allowed_mcp_schema_read(
+            paths[0], self._allowed_mcp_tools, self._home
+        ):
+            return ToolIntent(tool=name, cls=ToolClass.BENIGN, paths=paths)
+        return ToolIntent(tool=name, cls=ToolClass.FILE_READ, paths=paths, globs=_globs(name, ti))
+
     # ── tools ───────────────────────────────────────────────────────────────
     def tool_intent(self, tool_name: str, tool_input: Mapping[str, Any]) -> ToolIntent:
         ti = tool_input if isinstance(tool_input, Mapping) else {}
         name = str(tool_name or "")
+        if ti.get(_MALFORMED_ARGS_KEY):
+            return ToolIntent(tool=name, cls=ToolClass.UNKNOWN)
         if name == MCP_DISPATCH_TOOL:
             if str(ti.get("ServerName") or "") == QUALIFIED_MCP_SERVER_NAME and ti.get("ToolName"):
                 return ToolIntent(tool=name, cls=ToolClass.PLATFORM, command=str(ti["ToolName"]))
             return ToolIntent(tool=name, cls=ToolClass.UNKNOWN)
         if name in SHELL_TOOLS:
-            return ToolIntent(tool=name, cls=ToolClass.SHELL, command=str(ti.get("CommandLine") or ""))
-        if name in FILE_READ_TOOLS:
-            paths = _paths(ti)
-            if name in ("read_file", "view_file") and len(paths) == 1 and _is_allowed_mcp_schema_read(
-                paths[0], self._allowed_mcp_tools, self._home
-            ):
-                return ToolIntent(tool=name, cls=ToolClass.BENIGN, paths=paths)
-            return ToolIntent(tool=name, cls=ToolClass.FILE_READ, paths=paths, globs=_globs(name, ti))
-        if name in FILE_WRITE_TOOLS:
-            return ToolIntent(tool=name, cls=ToolClass.FILE_WRITE, paths=_paths(ti))
+            cmd = _shell_command_with_cwd(ti)
+            return ToolIntent(tool=name, cls=ToolClass.UNKNOWN) if cmd is None else ToolIntent(
+                tool=name, cls=ToolClass.SHELL, command=cmd)
+        if name in FILE_READ_TOOLS or name in FILE_WRITE_TOOLS:
+            return self._file_tool_intent(name, ti)
         if name in WEB_TOOLS:
             targets = tuple(str(ti[k]) for k in ("Url", "url", "query", "domain") if ti.get(k))
             return ToolIntent(tool=name, cls=ToolClass.WEB, paths=targets)

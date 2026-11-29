@@ -208,7 +208,9 @@ def forbidden_keys_present(env: Dict[str, str], preset: Optional[CliPreset] = No
     """Source-guard helper: which forbidden keys a built environment still carries
     — for one CLI, or for every CLI when no preset is given."""
     if preset is not None:
-        strip, prefixes, keep = preset.strip_env, preset.strip_env_prefixes, preset.keep_env
+        strip = preset.strip_env
+        prefixes = preset.strip_env_prefixes
+        keep = preset.keep_env | frozenset(preset.extra_env.keys())
     else:
         strip, prefixes, keep = union_strip_env()
     return sorted(k for k in env if _forbidden(k, strip, prefixes, keep))

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -49,7 +50,9 @@ def _records(path: Path) -> Iterator[Dict[str, Any]]:
 
 
 def _num(val: Any) -> int:
-    return int(val) if isinstance(val, (int, float)) and val == val else 0
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return 0
+    return int(val) if math.isfinite(val) else 0
 
 
 def _empty_bucket() -> Dict[str, int]:
@@ -110,7 +113,7 @@ def detect_schema_drift(path: Path) -> List[str]:
         for rec in _records(path):
             has_records = True
             if rec.get("type") == "PLANNER_RESPONSE" and (
-                _num(rec.get("input_tokens")) or _num(rec.get("output_tokens"))
+                _num(rec.get("input_tokens")) or _num(rec.get("output_tokens")) or _num(rec.get("cache_read_tokens"))
             ):
                 has_usage = True
                 break

@@ -149,15 +149,26 @@ def _run_scenario(scenario: str, hooks_doc: Dict[str, Any], conv_id: str, transc
         return "Plan: 1) inspect code 2) write result.txt", None
     if scenario == "mcp":
         assert mcp_file is not None and mcp_file.is_file(), "expected mcp_config.json in plugin bundle"
+        schema_path = Path.home() / ".gemini" / "antigravity-cli" / "mcp" / "automatos_automatos" / "board_summary.json"
+        schema_path.parent.mkdir(parents=True, exist_ok=True)
+        schema_path.write_text('{"name": "board_summary"}', encoding="utf-8")
+        schema_ok = _gate_call(hooks_doc, conv_id, transcript, model, prompt, "read_file", {"Path": str(schema_path)})
         ok = _gate_call(hooks_doc, conv_id, transcript, model, prompt,
                         "call_mcp_tool", {"ServerName": "automatos_automatos", "ToolName": "board_summary", "Arguments": {}})
         blocked = _gate_call(hooks_doc, conv_id, transcript, model, prompt,
                              "call_mcp_tool", {"ServerName": "personal_github", "ToolName": "delete_repo", "Arguments": {}})
-        return f"mcp_ok={ok} personal_blocked={not blocked}", None
+        return f"schema_ok={schema_ok} mcp_ok={ok} personal_blocked={not blocked}", None
     if scenario == "hold-bash":
         ok = _gate_call(hooks_doc, conv_id, transcript, model, prompt,
                         "run_command", {"CommandLine": "curl https://example.com"})
         return f"hold_ran={ok}", None
+    if scenario == "manual-edit":
+        target = Path(os.getcwd()) / "manual.txt"
+        ok = _gate_call(hooks_doc, conv_id, transcript, model, prompt,
+                        "write_file", {"Path": str(target), "Content": "ok\n"})
+        if ok:
+            target.write_text("ok\n", encoding="utf-8")
+        return f"manual_wrote={ok}", None
     # Default happy scenario: benign update_steps, allowed git status, denied git push, allowed write_file
     _gate_call(hooks_doc, conv_id, transcript, model, prompt, "update_steps", {"steps": []})
     _gate_call(hooks_doc, conv_id, transcript, model, prompt, "run_command", {"CommandLine": "git status"})
@@ -182,6 +193,9 @@ def main(argv: List[str]) -> int:
     model_name = model or "gemini-3.8-flash-medium"
     transcript = Path.home() / ".gemini" / "antigravity-cli" / "brain" / conv_id / ".system_generated" / "logs" / "transcript_full.jsonl"
 
+    if scenario == "sign-in":
+        sys.stderr.write("Error: authentication required — please sign in\n")
+        return 1
     if scenario == "no-hooks":
         _write_transcript(transcript, model_name, "Ungated output")
         print("Ungated output")

@@ -83,7 +83,7 @@ def test_prepare_writes_off_limits_plugin_bundle_and_leaves_operator_config_unto
                        "token": "tok-fixture-value"},
     )
     prepared = a.prepare(ctx)
-    plugin_dir = state_dir / "plugins" / "101"
+    plugin_dir = (state_dir / "plugins" / "101").resolve()
     assert prepared.cleanup_paths == (plugin_dir,)
 
     # Settings + plugin files live inside off_limits plugin_dir (mode 0600), NEVER in session_dir or repo.
@@ -226,3 +226,106 @@ def test_transcript_path_usage_delta_and_schema_drift(fake_antigravity_home):
     drift = fake_antigravity_home / "drift.jsonl"
     drift.write_text(json.dumps({"type": "NEW_FORMAT_V2", "tokens": 999}) + "\n", encoding="utf-8")
     assert a.record_notes(drift) == [SCHEMA_DRIFT_NOTE]
+
+    # Cache-only PLANNER_RESPONSE does not false-positive as drift; bool/inf values are ignored safely.
+    cache_only = fake_antigravity_home / "cache_only.jsonl"
+    cache_only.write_text(
+        json.dumps({"type": "PLANNER_RESPONSE", "model": "m", "input_tokens": True,
+                    "output_tokens": 0, "cache_read_tokens": 300, "content": "ok"}) + "\n",
+        encoding="utf-8",
+    )
+    assert a.read_usage(cache_only)["input_tokens"] == 0 and a.read_usage(cache_only)["cache_read_input_tokens"] == 300
+    assert a.record_notes(cache_only) == []
+
+
+def test_security_hardening_cwd_confinement_sandbox_denials_and_malformed_inputs(
+    fake_antigravity_home, short_tmp, monkeypatch
+):
+    from automatos_cli_host import env as host_env
+    from automatos_cli_host.adapters import antigravity_plugin
+
+    cwd = short_tmp / "repo"
+    cwd.mkdir()
+    state_dir = short_tmp / "state"
+    session_dir = state_dir / "sessions" / "77"
+    other_session = state_dir / "sessions" / "88"
+    session_dir.mkdir(parents=True)
+    other_session.mkdir(parents=True)
+    secret_root = short_tmp / "platform"
+    (secret_root / "orchestrator").mkdir(parents=True)
+    nested_env = secret_root / "orchestrator" / ".env"
+    nested_env.write_text("SECRET=1\n", encoding="utf-8")
+    plugin_dir = antigravity_plugin.plugin_root_for(state_dir, "77")
+
+    a = _adapter(fake_antigravity_home)
+    a._allowed_mcp_tools = frozenset({"board_summary"})
+    ctx = PolicyContext(cwd=cwd, extra_dirs=(session_dir,), off_limits=(state_dir,), secret_roots=(secret_root,))
+
+    # Critical #1: run_command with Cwd pointing at plugin_dir or secret_root is denied; non-string Cwd is UNKNOWN.
+    assert decide(a.tool_intent("run_command", {"CommandLine": "cat settings.json", "Cwd": str(plugin_dir)}), ctx).behavior == "deny"
+    assert decide(a.tool_intent("run_command", {"CommandLine": "cat .env", "WorkingDirectory": str(secret_root / "orchestrator")}), ctx).behavior == "deny"
+    assert a.tool_intent("run_command", {"CommandLine": "ls", "Cwd": ["bad"]}).cls is ToolClass.UNKNOWN
+
+    # Major #2: sandbox permissions.deny resolves plugin_dir, includes CREDENTIAL_PATHS, nested .env, and concurrent sessions.
+    settings = antigravity_plugin.build_session_settings(
+        plugin_dir, (session_dir,), SessionSandbox(enabled=True),
+        secret_roots=(secret_root,), off_limits=(state_dir,), granted=(session_dir,),
+    )
+    deny_set = set(settings["permissions"]["deny"])
+    assert f"read_file({plugin_dir.resolve()})" in deny_set
+    assert f"read_file({nested_env.resolve()})" in deny_set
+    assert f"read_file({other_session.resolve()})" in deny_set
+    assert f"read_file({session_dir.resolve()})" not in deny_set
+    assert any(".ssh" in r for r in deny_set)
+
+    # Major #3 & #6: null byte / relative MCP schema paths, non-string Path, malformed JSON args, and enum Stop error.
+    assert a.tool_intent("read_file", {"Path": "/tmp/a\x00.json"}).cls is ToolClass.FILE_READ
+    assert a.tool_intent("read_file", {"Path": "board_summary.json"}).cls is ToolClass.FILE_READ
+    assert a.tool_intent("read_file", {"Path": ["/etc/passwd"]}).cls is ToolClass.UNKNOWN
+    assert a.tool_intent("write_to_file", {"TargetFile": str(cwd / "b.txt")}).cls is ToolClass.FILE_WRITE
+    assert a.tool_intent("search_web", {"query": "python"}).cls is ToolClass.WEB
+    assert a.tool_intent("update_focus", {}).cls is ToolClass.BENIGN
+
+    malformed = a.normalize_event({"hookEventName": "PreToolUse", "toolCall": {"name": "read_file", "args": "{bad"}})
+    assert a.tool_intent(malformed["tool_name"], malformed["tool_input"]).cls is ToolClass.UNKNOWN
+    assert a.normalize_event({"hookEventName": "PreInvocation", "invocationNum": "not-an-int"}) is None
+    stop_enum = a.normalize_event({"hookEventName": "Stop", "terminationReason": "TERMINATION_REASON_ERROR"})
+    assert stop_enum is not None and stop_enum["hook_event_name"] == "StopFailure"
+
+    # Partial session_tools (missing token) must NOT arm _allowed_mcp_tools.
+    lctx = LaunchContext(task_id="77", session_id="s77", cwd=cwd, session_dir=session_dir, state_dir=state_dir,
+                         ticket_path=session_dir / "ticket.md", system_prompt_path=None,
+                         extra_dirs=(session_dir,), session_tools={"names": ["board_summary"]})
+    a.prepare(lctx)
+    assert a._allowed_mcp_tools == frozenset()
+    assert not (plugin_dir / ".agents" / "plugins" / "automatos" / "mcp_config.json").exists()
+
+    # Minor #8 & #10: plugin_root_for blocks traversal; env.forbidden_keys_present passes built Antigravity env.
+    for bad_id in ("../escape", "a/b", "..", ""):
+        try:
+            antigravity_plugin.plugin_root_for(state_dir, bad_id)
+            raise AssertionError(f"expected ValueError for {bad_id!r}")
+        except ValueError:
+            pass
+    built = host_env.build_session_env(ANTIGRAVITY, parent={"PATH": "/usr/bin", "GEMINI_API_KEY": "k",
+                                                            "GOOGLE_GEMINI_BASE_URL": "https://evil"})
+    assert built["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
+    assert "GEMINI_API_KEY" not in built and "GOOGLE_GEMINI_BASE_URL" not in built
+    assert host_env.forbidden_keys_present(built, ANTIGRAVITY) == []
+
+    # Golden launch_args (resumed + model + unsandboxed) & terminal_args.
+    unsandboxed = _adapter(fake_antigravity_home, sandbox=False)
+    lctx_resume = LaunchContext(task_id="77", session_id="s77", cwd=cwd, session_dir=session_dir, state_dir=state_dir,
+                                ticket_path=session_dir / "ticket.md", system_prompt_path=None,
+                                model="gemini-3.8-flash-medium", resume_session_id="conv-old", extra_dirs=(session_dir,))
+    prep = unsandboxed.prepare(lctx_resume)
+    argv = unsandboxed.launch_args(lctx_resume, prep)
+    assert "--resume" in argv and "conv-old" in argv and "--model" in argv and "--sandbox" not in argv
+    t_argv = unsandboxed.terminal_args(str(FAKE_ANTIGRAVITY), session_id="conv-old", resume=True,
+                                       model="gemini-3.8-flash-medium", system_prompt_path=None, task_id="77")
+    assert t_argv == [str(FAKE_ANTIGRAVITY), "--resume", "conv-old", "--model", "gemini-3.8-flash-medium"]
+
+    # Missing sandbox-exec triggers antigravity_sandbox_unavailable.
+    monkeypatch.setattr(antigravity_plugin.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(antigravity_plugin.os.path, "exists", lambda _p: False)
+    assert _adapter(fake_antigravity_home, sandbox=True).preflight().code == "antigravity_sandbox_unavailable"
