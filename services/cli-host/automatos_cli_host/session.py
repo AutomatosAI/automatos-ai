@@ -595,30 +595,38 @@ class Session:
         whatever ends its turn (PRD-253 S0.2)."""
         deadline = self.started_at + self.cfg.session_timeout_seconds
         hook_driven = preset.turn_end == TURN_END_STOP_HOOK
-        proof_window = turn_end.startup_timeout(preset, self.cfg.startup_timeout_seconds)
+        proof_deadline = (self.started_at + turn_end.startup_timeout(preset, self.cfg.startup_timeout_seconds)
+                          if turn_end.is_gated(preset) else None)
         ended_at: Optional[float] = None
         while True:
             now = time.time()
-            if hook_driven and self.stopped.is_set():
-                self.ended.wait(STOP_GRACE_SECONDS)
-                return turn_end.COMPLETED
-            if hook_driven and self.turn_failure is not None:
-                return turn_end.API_ERROR          # it would sit at its prompt until the deadline
-            if self.proc.poll() is not None:
-                return self._exit_reason(preset)
-            if self.cancel_requested.is_set():
-                return "cancelled"
-            if self.parked.is_set():
-                return turn_end.PARKED_AT_LIMIT
-            if now > deadline:
-                return "timeout"
-            if turn_end.is_gated(preset) and not self.session_started.is_set() and now - self.started_at > proof_window:
-                return "no_session_start"
+            reason = self._turn_poll_reason(preset, hook_driven, now, deadline, proof_deadline)
+            if reason is not None:
+                return reason
             if not hook_driven and self.ended.is_set():
                 ended_at = ended_at or now     # a print-mode CLI said goodbye; give it a moment to exit
                 if now - ended_at > turn_end.EXIT_GRACE_AFTER_SESSION_END_SECONDS:
                     return self._exit_reason(preset)
             time.sleep(0.25)
+
+    def _turn_poll_reason(self, preset: Any, hook_driven: bool, now: float, deadline: float,
+                          proof_deadline: Optional[float]) -> Optional[str]:
+        if hook_driven and self.stopped.is_set():
+            self.ended.wait(STOP_GRACE_SECONDS)
+            return turn_end.COMPLETED
+        if self.turn_failure is not None:
+            return turn_end.API_ERROR          # it would sit at its prompt (or exit) after an API error
+        if self.proc.poll() is not None:
+            return self._exit_reason(preset)
+        if self.cancel_requested.is_set():
+            return "cancelled"
+        if self.parked.is_set():
+            return turn_end.PARKED_AT_LIMIT
+        if now > deadline:
+            return "timeout"
+        if proof_deadline is not None and not self.session_started.is_set() and now > proof_deadline:
+            return "no_session_start"
+        return None
 
     def _exit_reason(self, preset: Any) -> str:
         return turn_end.exit_reason(preset, returncode=self.proc.poll() if self.proc else None,

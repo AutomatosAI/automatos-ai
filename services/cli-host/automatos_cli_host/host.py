@@ -256,7 +256,8 @@ class Host:
                 except OSError:
                     pass
         state.save_process_table(self.cfg.process_table_path, {})
-        sweep_stale_credentials(self.cfg.state_dir)
+        state_dir = getattr(self.cfg, "state_dir", None) or self.cfg.process_table_path.parent
+        sweep_stale_credentials(state_dir)
 
     # ── loop ────────────────────────────────────────────────────────────────
     def run_forever(self) -> int:
