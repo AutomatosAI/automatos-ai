@@ -16,6 +16,7 @@ export const SESSION_CLIS: Record<string, SessionCli> = {
   claude: { label: 'Claude Code', usageSlug: 'claude_code' },
   codex: { label: 'Codex', usageSlug: 'codex' },
   copilot: { label: 'GitHub Copilot', usageSlug: 'copilot_cli' },
+  antigravity: { label: 'Antigravity', usageSlug: 'antigravity' },
 }
 
 export function sessionCli(id: string | null | undefined): SessionCli {

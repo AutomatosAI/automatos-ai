@@ -86,13 +86,13 @@ def test_a_known_but_unserved_cli_is_honest_not_a_fallback(monkeypatch):
     """A CLI in the registry without an adapter (the picker and the claim filter
     know it) is never run as another CLI."""
     import automatos_cli_host.adapters as reg
-    assert has_adapter("claude") and has_adapter("codex") and has_adapter("copilot")
+    assert has_adapter("claude") and has_adapter("codex") and has_adapter("copilot") and has_adapter("antigravity")
     monkeypatch.delitem(reg._ADAPTERS, "codex")
     with pytest.raises(NotServed):
         adapter_for("codex")
     with pytest.raises(UnknownCli):
         adapter_for("grok")
-    assert list(adapters()) == ["claude", "copilot"]
+    assert list(adapters()) == ["claude", "copilot", "antigravity"]
 
 
 def test_a_ticket_for_an_unserved_cli_errors_before_any_process(tmp_path):

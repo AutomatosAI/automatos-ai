@@ -18,11 +18,12 @@ FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 FAKE_CODEX = Path(__file__).with_name("fake_codex.py")
 FAKE_PRINT = Path(__file__).with_name("fake_print_cli.py")
 FAKE_COPILOT = Path(__file__).with_name("fake_copilot.py")
+FAKE_ANTIGRAVITY = Path(__file__).with_name("fake_antigravity.py")
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _fake_claude_executable():
-    for fake in (FAKE_CLAUDE, FAKE_CODEX, FAKE_PRINT, FAKE_COPILOT):
+    for fake in (FAKE_CLAUDE, FAKE_CODEX, FAKE_PRINT, FAKE_COPILOT, FAKE_ANTIGRAVITY):
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
@@ -73,6 +74,26 @@ def fake_copilot_home(short_tmp, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     for key in ("COPILOT_HOME", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_ALLOW_ALL",
                 "FAKE_COPILOT_SCENARIO"):
+        monkeypatch.delenv(key, raising=False)
+    return home
+
+
+@pytest.fixture
+def fake_antigravity_home(short_tmp, monkeypatch):
+    """A HOME whose ~/.gemini/antigravity-cli is signed in with Google (no API key)."""
+    home = short_tmp / "home"
+    home.mkdir(exist_ok=True)
+    agy_dir = home / ".gemini" / "antigravity-cli"
+    agy_dir.mkdir(parents=True, exist_ok=True)
+    (agy_dir / "installation_id").write_text("00000000-0000-0000-0000-000000000001\n", encoding="utf-8")
+    (agy_dir / "settings.json").write_text(json.dumps({"trustedWorkspaces": []}), encoding="utf-8")
+    cfg_dir = home / ".gemini" / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "hooks.json").write_text("{}\n", encoding="utf-8")
+    (cfg_dir / "mcp_config.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_API_KEY",
+                "FAKE_ANTIGRAVITY_SCENARIO"):
         monkeypatch.delenv(key, raising=False)
     return home
 
