@@ -121,7 +121,7 @@ Every cell is sourced: **(m)** = read from munder's code; **(v)** = verified on 
 | **Codex** | hooks | `CODEX_HOME` per agent + `config.toml` tables (m, v) | Claude-shaped, identity (v) | `Stop` | ChatGPT login; **this machine is on an API key** (v) | ✓ |
 | **Grok** | hooks | `GROK_HOME` exists (m); munder writes a *global* `~/.grok/hooks/` file instead (m) — §13 | Claude events, **camelCase fields**, snake_case names; extras `PostToolUseFailure`, `PermissionDenied`, `StopFailure`, `Notification` (m) | `Stop` | xAI login (?) | ✗ |
 | Kimi Code | hooks (?) | (?) — munder ships no bridge; "supports lifecycle hooks" (m) | (?) | `Stop` (?) | Moonshot login (?) | ✗ |
-| Antigravity | hooks | none in munder — writes *global* `~/.gemini/config/hooks.json` + `antigravity-cli/hooks.json`, merged under a key (m) | `PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop`; **event name passed as argv**, payload carries none (m) | `Stop` | Google login (m) | ✗ |
+| **Antigravity** | hooks (updated, PRD-283) | per-session `--settings <file>` + `--add-dir <session_dir>` ephemeral plugin `.agents/plugins/automatos/{plugin.json,hooks.json,mcp_config.json}` (v: `agy 1.5.20`) | `SessionStart, PreInvocation, PreToolUse, PostToolUse, Stop`; camelCase protojson with `hookEventName` and nested `toolCall`; `PreToolUse` lift is `{"decision": "auto_approve"}` under `toolPermission: "request-review"` (v) | `process_exit` (`-p`) | Google OAuth in OS keyring; refuse `modelProvider: "gemini"` API-key mode (v) | ✓ |
 | Gemini CLI | hooks | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` per agent; auth stays in the normal home, settings are layered (m) | `SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent` → translated (m) | `AfterAgent`→`Stop` | Google login (m) | ✗ |
 | OpenCode | hooks | `OPENCODE_CONFIG_DIR` per agent; plugin in `plugin/` **and** `plugins/` (m) | `tool.execute.before/after`, `session.idle` (m) | `session.idle`→`Stop` | BYOK, or OAuth into *another vendor's* plan — see §9.4 | ✗ |
 | Pi | hooks | `PI_CODING_AGENT_DIR` per agent; extension; copies `models.json` (m) | `tool_call, tool_result, agent_end` (m) | `agent_end`→`Stop` | BYOK (m) | ✗ |
@@ -282,11 +282,8 @@ those shims teach, now preset fields:
 
 - **Gemini and Grok** want `{decision: "deny", reason}` where Claude wants
   `hookSpecificOutput.permissionDecision`. A name map, nothing more.
-- **Antigravity fail-closes on any stdout object.** An empty or decision-less JSON object is a
-  DENY. So `allow` must be *no output at all* → `allow_is_silence: true`, and `render_response`
-  returns `None`. Get this wrong and every tool call in an agy session is refused.
-- **Antigravity's payload carries no event name** — munder passes it as argv to the shim →
-  `event_name_source: argv`.
+- **Antigravity (`agy 1.5.20`, updated in PRD-283):** munder's older shim assumed empty stdout meant allow (`allow_is_silence: true`). Verified live on `agy 1.5.20` in headless `-p` under `toolPermission: "request-review"`, empty stdout and `{"decision": "allow"}` both auto-deny; `PreToolUse` requires explicit `{"decision": "auto_approve"}` to allow and `{"decision": "deny", "reason": ...}` to hard-block.
+- **Antigravity event name (`agy 1.5.20`, updated in PRD-283):** payloads now carry camelCase `hookEventName` (as well as `conversationId`, `transcriptPath`, `cwd`, and nested `toolCall`); `event_name_source: argv` (`--event`) remains useful as a fallback (and is used by Copilot's camelCase-only hooks).
 
 Where the translation lives: **in the host, in the adapter — not in per-CLI shims.** munder ships
 one shim per CLI because its shim is the translator. Ours (`hook_shim.py`) forwards bytes and
@@ -373,7 +370,7 @@ shortest budget there is. munder shipped that through v0.3.7 and every worker di
 | Claude | `timeout` | s | 540 (gated events), 60 | hold-open for the approvals inbox, under the CLI's 600 s default |
 | Codex | `timeout` | s | **30** | clears cold-start by two orders; caps a wedged shim well under 600 |
 | Gemini | `timeout` | **ms** | 30000 | munder's value |
-| Antigravity | `timeout` | — | 0 | munder writes 0 and it works there; treat as unverified |
+| Antigravity | `timeout` | s | **600** (PreToolUse), **60** | verified on `agy 1.5.20` (default `30 s`; PRD-283 D5) |
 
 Hence `hook_timeout_literal` on the preset: the value the CLI's own config expects, verbatim, not a
 number the host converts. Verifiable for Codex with no model spend: `codex app-server` →
@@ -824,7 +821,7 @@ verified*, the order that keeps every step shippable is:
 | 0 | the §8.2 filter, the seam with Claude alone | fixes a live bug; proves the refactor is behaviour-neutral |
 | 1 | **Codex** | tier-2, identity translation, every fact verified except the six in §6.10; binary present |
 | 2 | **Gemini CLI**, **Grok** | tier-2 with a name-map translation each; Gemini's isolation story is the cleanest of the twelve (munder); Grok needs D-5 and the binary |
-| 3 | **Antigravity** | tier-2 but global-config write + argv event names + fail-closed allow — three sharp edges, all modelled by rev 2 fields |
+| 3 | **Antigravity** | PRD-283 (verified on `agy 1.5.20`): hooks tier via `-p`, per-session `--settings` (`toolPermission: "request-review"`) + `--add-dir` ephemeral plugin (zero global or repo writes), camelCase translation with `{"decision": "auto_approve"}` lift, Streamable HTTP MCP via `call_mcp_tool` |
 | 4 | **Kimi** | tier-2 *if* its hooks are as munder says; nobody has written the bridge — a genuine spike |
 | 1b | **Copilot** | PRD-253: hooks tier after all (the seed row above was read from munder's code, not the binary); `copilot -p`, a per-agent `COPILOT_HOME`, identity translation; built right after Codex for the bank PoC |
 | 5 | **Cursor** | seed tier; blocked on D-3; Cursor is on this machine and its `--output-format stream-json` print mode is worth a look as a structured-stdout bridge before declaring it ungated |
