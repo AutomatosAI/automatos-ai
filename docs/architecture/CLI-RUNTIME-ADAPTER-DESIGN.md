@@ -174,8 +174,8 @@ class CliPreset:
     # ── hooks ───────────────────────────────────────────────────────────── (rev 2)
     hook_events: FrozenSet[str]               # the bus events THIS CLI can deliver
     hook_timeout_literal: Any                 # what the CLI's config expects: 540 (s) / 30 (s) / 30000 (ms)
-    allow_is_silence: bool                    # agy: any stdout object = a decision; allow = write nothing
-    event_name_source: EventNameSource        # payload | argv   (agy passes the event on argv)
+    allow_is_silence: bool                    # unused by agy 1.5.20 (PRD-283: silence denies under request-review; explicit auto_approve allows)
+    event_name_source: EventNameSource        # payload | argv   (Copilot camelCase-only hooks pass --event; agy 1.5.20 sends hookEventName in payload)
 
     # ── environment ─────────────────────────────────────────────────────────
     config_home_env: Optional[str]            # "CODEX_HOME", "GROK_HOME", "OPENCODE_CONFIG_DIR", …
@@ -226,8 +226,9 @@ class CliAdapter(Protocol):
     def render_response(self, event: str, reply: CanonicalReply) -> Optional[str]:   # rev 2
         """The bus's answer (allow / deny+reason / block+reason / additionalContext /
         continue=false) → the bytes THIS CLI expects on the hook's stdout. None =
-        write nothing. Claude and Codex: the Claude wire shape. Gemini/agy/grok:
-        {decision, reason}. agy: allow MUST be None (§5)."""
+        write nothing. Claude and Codex: the Claude wire shape. Gemini/grok:
+        {decision, reason}. agy 1.5.20 (PRD-283): PreToolUse allow → {decision: "auto_approve"},
+        deny → {decision: "deny", reason}, PostToolUse/Stop → {}."""
 
     def tool_intent(self, tool_name: str, tool_input: Mapping[str, Any]) -> ToolIntent:
         """What the call DOES, not what it is called: a class plus the fields the
@@ -718,7 +719,7 @@ CI-only, no spend, no live CLI (workspace rule).
 - **Policy neutrality**: the existing `policy` suite re-run through `ToolIntent` for both CLIs —
   identical verdicts. This is the proof the rules did not change.
 - **Translation round trip**: a recorded payload per event per CLI → canonical → the reply →
-  `render_response` → the bytes that CLI documents. **agy allow → `None`.** Gemini deny →
+  `render_response` → the bytes that CLI documents. **agy 1.5.20 allow → `{"decision": "auto_approve"}` (PRD-283).** Gemini deny →
   `{decision, reason}`.
 - **Turn end**: `stop_hook` ends on `Stop`; `process_exit` ends on exit and reads stdout;
   `pty_idle` ends after the quiet window and marks the ticket `ungated`.

@@ -4,10 +4,10 @@
 >
 > **Grounded @** `automatos-ai` `origin/main` `29c98da7c` (`cli-host` `0.14.0`) and the CLI Runtime Adapter design rev 2 ([`docs/architecture/CLI-RUNTIME-ADAPTER-DESIGN.md`](../architecture/CLI-RUNTIME-ADAPTER-DESIGN.md)).
 >
-> **Empirically verified against:** **Google Antigravity CLI `1.5.20`** (`/opt/homebrew/bin/agy`, Homebrew cask `antigravity-cli`) on macOS, plus the official Antigravity docs (`hooks.md`, `permissions.md`, `sandbox.md`, `cli/reference.md`, `cli/headless.md`). Every lifecycle claim below — hook discovery via `--add-dir` plugin, `SessionStart` injection, `PreToolUse` `auto_approve` / `deny` / silent / `exit 2` fail-closed posture, `--resume` hook lifecycle, Streamable HTTP MCP bearer auth and `call_mcp_tool` payload shape, and `transcript_full.jsonl` token accounting — was verified in live spike runs against `agy 1.5.20`. Items still requiring verification on Linux/Windows or edge cases (rate-limit wording, worktree behaviour, hook timeout fail posture) are listed under *Verify at build*.
+> **Empirically verified against:** **Google Antigravity CLI `1.5.20`** (`/opt/homebrew/bin/agy`, Homebrew cask `antigravity-cli`) on macOS, plus the official Antigravity docs (`hooks.md`, `permissions.md`, `sandbox.md`, `cli/reference.md`, `cli/headless.md`). Every lifecycle claim below — hook discovery via `--add-dir` sibling plugin, `permissions.deny` blocking agent/shell reads of the plugin dir while the Language Server still loads its hooks, `SessionStart` injection, `PreToolUse` `auto_approve` / `deny` / silent / `exit 2` fail-closed posture, `--resume` hook lifecycle, Streamable HTTP MCP bearer auth and `call_mcp_tool` payload shape, and `transcript_full.jsonl` token accounting — was verified in live spike runs against `agy 1.5.20`. Items still requiring verification on Linux/Windows or edge cases (rate-limit wording, worktree behaviour, hook timeout fail posture) are listed under *Verify at build*.
 >
-> **Corrects the design doc.** The Sep 2026 design doc's Antigravity row (§3.1, §5, §6.3, §14 Wave 3) was read from `munder-difflin` and assumed three sharp edges that no longer apply to `agy 1.5.20`:
-> 1. **No global config write needed:** `--add-dir <session_dir>` discovers a per-session plugin at `<session_dir>/.agents/plugins/automatos/{plugin.json,hooks.json,mcp_config.json}`, and `--settings <session_dir>/settings.json` applies session-only settings that are never saved. Neither the operator's repository nor `~/.gemini/` is ever written.
+> **Corrects the design doc.** The Sep 2026 design doc's Antigravity row (§3.1, §4.1, §4.2, §5, §6.3, §11, §14 Wave 3) was read from `munder-difflin` and assumed three sharp edges that no longer apply to `agy 1.5.20`:
+> 1. **No global config write needed:** `--add-dir <plugin_dir>` discovers a per-session plugin at `<state_dir>/plugins/<task_id>/.agents/plugins/automatos/{plugin.json,hooks.json,mcp_config.json}`, and `--settings <session_dir>/settings.json` applies session-only settings that are never saved. Automatos never writes to the operator's repository or to the operator's Antigravity config files (`~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json`, `~/.gemini/antigravity-cli/settings.json`); `agy` itself continues to write only its normal conversation/transcript state under `~/.gemini/antigravity-cli/brain/` (the same way `claude` writes `~/.claude/projects/`).
 > 2. **`allow_is_silence` is inverted under fail-closed headless mode:** under `toolPermission: "request-review"` in `-p`, empty stdout and `{"decision": "allow"}` both delegate to the default policy and **auto-deny**. Explicit `{"decision": "auto_approve"}` is the lift; silence, `"allow"`, and non-zero exit all fail closed.
 > 3. **Event names arrive in the payload (`hookEventName`):** payloads use camelCase protojson and carry `hookEventName`, `conversationId`, `transcriptPath`, `cwd`, and nested `toolCall: {id, name, args}`.
 
@@ -20,9 +20,9 @@
 What this PRD adds:
 - **Wave 0 (small cross-CLI seam fixes exposed by `agy`):**
   1. camelCase `hookEventName` awareness + per-CLI offline-deny + explicit `{}` response pass-through in `hook_shim.py`;
-  2. resumed-session gate proof + turn-context injection when a CLI skips `SessionStart` on `--resume` and opens on its first `PreInvocation` (verified live on `agy 1.5.20`);
-  3. per-session nested credential paths (`.agents/plugins/automatos/mcp_config.json`) in `session_files.py` so they are shredded at turn end and excluded from deliverables;
-  4. `authentication required` sign-in detection and Go-style `Error:` CLI usage detection in `turn_end.py`.
+  2. resumed-session gate proof + turn-context injection when a CLI skips `SessionStart` on `--resume` and opens on its first `PreInvocation` (verified live on `agy 1.5.20`), plus partial-hook detection when headless mode auto-denies tools without `PreToolUse` firing;
+  3. adapter cleanup hook (`Adapter.cleanup(ctx)` or `Prepared.cleanup_paths`) in `session.py` so per-session sibling plugin directories (`<state_dir>/plugins/<task_id>/`) and their `mcp_config.json` bearer token are shredded at turn end;
+  4. `authentication required` sign-in detection, headless auto-deny-without-`PreToolUse` gate failure detection, and Go-style `Error:` CLI usage detection in `turn_end.py`.
 - **Wave 1 (Antigravity adapter & registry):**
   - one preset row (`services/cli-host/automatos_cli_host/presets.py`);
   - one adapter (`services/cli-host/automatos_cli_host/adapters/antigravity.py`, registered in `adapters/__init__.py`);
@@ -39,7 +39,7 @@ No database migration, no new API route, no new Python or npm dependency, and no
 
 | Design rev 2 (Sep 2026, from munder) | `agy 1.5.20` verified behaviour | How it was verified |
 |---|---|---|
-| Isolation: writes global `~/.gemini/config/hooks.json` + `antigravity-cli/hooks.json` | `--add-dir <session_dir>` loads `<session_dir>/.agents/plugins/automatos/{plugin.json,hooks.json,mcp_config.json}` and `--settings <session_dir>/settings.json` applies session-only settings (never saved). Zero writes to repo or `~/.gemini/`. | Live spike in clean workspace with no `.agents/` directory. |
+| Isolation: writes global `~/.gemini/config/hooks.json` + `antigravity-cli/hooks.json` | `--add-dir <plugin_dir>` loads `<state_dir>/plugins/<task_id>/.agents/plugins/automatos/{plugin.json,hooks.json,mcp_config.json}` (outside `extra_dirs`, inside `off_limits`) and `--settings <session_dir>/settings.json` applies session-only settings (never saved) with `permissions.deny: ["read_file(<plugin_dir>)"]`. Automatos never writes to the repo or to `~/.gemini/` config files (`agy` itself writes conversation/transcript state under `~/.gemini/antigravity-cli/brain/`). | Live spike in clean workspace with no `.agents/` dir; verified `permissions.deny` blocks `cat` inside sandbox while LS still loads hooks. |
 | Event vocabulary: `hookEventName` absent; passed via argv | Every hook payload includes camelCase `hookEventName`, `conversationId`, `transcriptPath`, `cwd`, `workspacePaths`, `modelName`, `lastUserInput`. `--event` argv stays as a harmless fallback. | Live spike (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`). |
 | `PreToolUse` allow: `allow_is_silence: true` (empty stdout = allow) | Under `--settings` `agentMode: ""` + `toolPermission: "request-review"` in `-p`, empty stdout **and** `{"decision": "allow"}` both auto-deny (`denied_actions`). Only `{"decision": "auto_approve"}` allows; `{"decision": "deny", "reason": "..."}` and non-zero exit (`exit 2`) hard-block. | Live spike testing `auto_approve`, `allow`, `deny`, empty stdout, and `exit 2`. |
 | Timeout literal: `0` (unverified) | `timeout` is in **seconds** (default `30`). Set `600` on `PreToolUse` (above the shim's `560 s` wait and host's `530 s` hold cap, per PRD-253 D4) and `60` on other events. | Official `hooks.md` + live spike. |
@@ -58,20 +58,21 @@ No database migration, no new API route, no new Python or npm dependency, and no
 - **Four small gaps `agy` exposes in the existing host:**
   1. `hook_shim.py` checks `payload.get("hook_event_name")` only (misses camelCase `hookEventName`), has no `"antigravity"` offline-deny shape, and drops `{}` answers (`if answer and answer != "{}"`) where Antigravity's `PostToolUse` / `Stop` contract specifies JSON `{}` on stdout.
   2. `session.py` (`_reply_for`) sets `session_started` and snapshots `_usage_before` only on `SessionStart`, and injects `_turn_context()` only on `UserPromptSubmit`. On `agy --resume`, `SessionStart` never fires — `PreInvocation` is the first hook of the turn.
-  3. `session_files.py` (`HOST_OWNED_SESSION_FILES`, `CREDENTIAL_SESSION_FILES`) checks only top-level filenames (`mcp.json`) in `session_dir`, not nested plugin files (`.agents/plugins/automatos/mcp_config.json`).
-  4. `turn_end.py` does not recognise Antigravity's `authentication required` sign-in failure text or Go-style `Error:` flag usage messages.
+  3. `session.py` (`_shred_session_credentials`) shreds only top-level `CREDENTIAL_SESSION_FILES` inside `session_dir`, with no adapter-owned cleanup hook for a sibling `<state_dir>/plugins/<task_id>/` directory.
+  4. `turn_end.py` does not recognise Antigravity's `authentication required` sign-in failure text, Go-style `Error:` flag usage messages, or headless auto-deny output when `PreToolUse` never fired.
 
 ---
 
 ## Goals
 
 - **Same runtime as Claude Code, Codex, and Copilot.** A `runtime: cli` agent with provider `antigravity` runs each ticket as the operator's own Antigravity CLI session under their Google account login — with the same policy gate, approvals inbox, questions, Automatos MCP tools, deliverables, four permission modes, and subscription usage booking.
-- **Zero global or repository mutation.** No file is ever written to the operator's repository or to `~/.gemini/`. All hooks, session settings, and per-ticket MCP credentials live inside `~/.automatos/cli-host/sessions/<task_id>/`, and credentials are shredded at turn end.
+- **Zero repository or operator-config mutation.** Automatos never writes to the operator's repository or to the operator's Antigravity config files (`~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json`, `~/.gemini/antigravity-cli/settings.json`), which remain byte-identical. All Automatos-managed hooks, session settings, and per-ticket MCP credentials live under `~/.automatos/cli-host/` (`sessions/<task_id>/` and `plugins/<task_id>/`), and credentials are shredded at turn end. `agy` itself continues to write only its normal conversation/transcript state under `~/.gemini/antigravity-cli/brain/` (matching how `claude` writes `~/.claude/projects/` and enabling direct `agy --resume <id>` takeover).
 - **Strict fail-closed gate:**
   - `--dangerously-skip-permissions` and `--mode auto` are forbidden;
   - `--settings` pins `agentMode: ""` and `toolPermission: "request-review"`, so any tool not explicitly returned `{"decision": "auto_approve"}` by Automatos's `PreToolUse` hook is auto-denied by `agy -p`;
   - a crashed shim (`exit 2`), silent stdout, unreachable host, or missing hook never runs a tool;
-  - every run (new or resumed) proves the gate loaded before any output is reported (`ungated_exit` otherwise).
+  - every run (new or resumed) proves the gate loaded before any output is reported (`ungated_exit` otherwise), AND any run where `agy -p` auto-denies a tool without `PreToolUse` ever reaching the host (partial-hook failure) is rejected as `ungated_exit` rather than reported as a partial `success`.
+- **Session credentials out of reach of BOTH file tools and shell commands.** Placing the ephemeral plugin at `<state_dir>/plugins/<task_id>/` (inside `ctx.off_limits`, outside `ctx.extra_dirs`) + `permissions.deny: ["read_file(<plugin_dir>)"]` blocks both file tools and `run_command` shell reads (e.g. `cat`, `rg`, `grep -r`, `tar`, `find`) at two layers: Automatos's host policy gate (`policy.py` + `secret_reach.py`) and Antigravity's OS terminal sandbox.
 - **No borrowed credentials or API-key billing.** `GEMINI_API_KEY`, `GOOGLE_API_KEY`, and `GOOGLE_APPLICATION_CREDENTIALS` are stripped; API-key `modelProvider: "gemini"` setups are refused at preflight.
 - **Operator's personal MCP servers stay out of reach.** Even if the operator has global MCP servers in `~/.gemini/config/mcp_config.json`, `call_mcp_tool` for any server other than our per-session Automatos server is classified `ToolClass.UNKNOWN` and denied by the gate (and blocked by `request-review` in `-p`).
 
@@ -81,9 +82,9 @@ No database migration, no new API route, no new Python or npm dependency, and no
 
 - **D1 · Transport: `agy -p "<pointer>"` on the host's PTY (`turn_end = process_exit`).**
   Like Copilot (PRD-253 D1), Antigravity's `-p` mode fires all lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), exits cleanly at turn end, shows no interactive TUI dialogs, and fails closed on any unapproved tool under `toolPermission: "request-review"`. Interactive `agy` (with `--resume <id>`) is used for the operator's take-over terminal in the Runtime Canvas.
-  - **Not chosen:** `agy acp` (adds a second transport protocol to the host), `agy --input-format stream-json` (multi-turn long-lived process; Automatos runs one process per ticket turn), and `google-antigravity` Python SDK (adds a compiled third-party dependency to a stdlib-only host). Recorded under O4.
+  - **Not chosen:** `agy acp` (adds a second transport protocol to the host), `agy --input-format stream-json` (multi-turn long-lived process; Automatos runs one process per ticket turn), and `google-antigravity` Python SDK (adds a compiled third-party dependency to a stdlib-only host).
 
-- **D2 · Per-session ephemeral plugin via `--add-dir <session_dir>` + session-only `--settings`.**
+- **D2 · Per-session ephemeral plugin in an `off_limits` sibling directory (`<state_dir>/plugins/<task_id>/`) + session-only `--settings`.**
   `AntigravityAdapter.prepare()` writes:
   - `<session_dir>/settings.json` (mode `0600`), passed with `--settings`:
     ```json
@@ -96,15 +97,18 @@ No database migration, no new API route, no new Python or npm dependency, and no
       "showTips": false,
       "showFeedbackSurvey": false,
       "disableSlashCommands": true,
-      "trustedWorkspaces": ["<cwd>", "<session_dir>", "...extra_dirs"]
+      "trustedWorkspaces": ["<cwd>", "<session_dir>", "<plugin_dir>", "...extra_dirs"],
+      "permissions": {
+        "deny": ["read_file(<plugin_dir>)"]
+      }
     }
     ```
     When the host runs with `--no-session-sandbox`, `enableTerminalSandbox` is `false` and `--sandbox` is omitted.
-    When sandboxed, `permissions.deny` additionally denies `read_file`/`write_file` on Automatos's `secret_roots` and `off_limits` (including `<host state_dir>` except `<session_dir>`), and `read_url` allows the host's configured allowed domains (`sandbox.py`).
-  - `<session_dir>/.agents/plugins/automatos/plugin.json` (`{"name": "automatos"}`).
-  - `<session_dir>/.agents/plugins/automatos/hooks.json` (mode `0600`) registering `SessionStart`, `PreInvocation`, `PreToolUse` (`matcher: "*"`), `PostToolUse` (`matcher: "*"`), and `Stop` pointing at `hook_command()` with `--event <BusName>` fallback.
-  - `<session_dir>/.agents/plugins/automatos/mcp_config.json` (mode `0600`, only when `session_tools` is offered, shredded at turn end) with the Automatos Streamable HTTP MCP server (`url` + `headers: {"Authorization": "Bearer <token>"}`).
-  - Because `session_dir` is already passed via `--add-dir`, `agy` discovers the plugin automatically without touching the repository or `~/.gemini/`.
+    When sandboxed, `permissions.deny` additionally denies `read_file`/`write_file` on Automatos's `secret_roots` and `off_limits` (including `<host state_dir>` except `<session_dir>`), and `read_url` allows the host's configured allowed domains (`sandbox.py`). Live spike verified that `read_file(<plugin_dir>)` in `permissions.deny` still lets Antigravity's Language Server load the plugin's `hooks.json` and `mcp_config.json`, while blocking agent `read_file`, `write_file`, and sandboxed `run_command` (e.g. `cat .../mcp_config.json` fails with `Operation not permitted`).
+  - `<plugin_dir>/.agents/plugins/automatos/plugin.json` (`{"name": "automatos"}`), where `<plugin_dir>` = `<state_dir>/plugins/<task_id>/` (mode `0700`).
+  - `<plugin_dir>/.agents/plugins/automatos/hooks.json` (mode `0600`) registering `SessionStart`, `PreInvocation`, `PreToolUse` (`matcher: "*"`), `PostToolUse` (`matcher: "*"`), and `Stop` under a single named hook key (`"automatos-cli-host-gate"`) pointing at `hook_command()` with `--event <BusName>` fallback.
+  - `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` (mode `0600`, only when `session_tools` is offered, shredded along with `<plugin_dir>` at turn end) with the Automatos Streamable HTTP MCP server (`url` + `headers: {"Authorization": "Bearer <token>"}`).
+  - `<plugin_dir>` is passed via `--add-dir <plugin_dir>` so `agy` discovers the plugin without touching the repository or the operator's `~/.gemini/` config files. Because `<plugin_dir>` sits under `<state_dir>` (`ctx.off_limits`) and is **never** added to `ctx.extra_dirs`, Automatos's host policy gate (`policy.py` `_guard_secret` + `secret_reach.py`) automatically denies **both** file tools and `run_command` shell commands targeting `<plugin_dir>`, even when `--no-session-sandbox` is enabled.
 
 - **D3 · Fail-closed PreToolUse contract: `auto_approve` is the only lift.**
   - `Reply.allow()` on `PreToolUse` renders `{"decision": "auto_approve"}` (NOT `"allow"`, which delegates back to `request-review` and auto-denies in `-p`).
@@ -113,11 +117,12 @@ No database migration, no new API route, no new Python or npm dependency, and no
   - `hook_shim.py`'s offline deny for `antigravity` renders `{"decision": "deny", "reason": reason}`.
   - Forbidden flags: `--dangerously-skip-permissions`, `--mode auto`, `--mode accept-edits`, `--remote-control`, `--remote-agent`, `--continue`, `-c`, `-i`, `--prompt-interactive`, `--input-format`, `--output-format` (we rely on hooks + transcript, keeping stdout clean plain text or verified format — see O2), `acp`.
 
-- **D4 · Prompt delivery and resume lifecycle (`SessionStart` + `PreInvocation`).**
+- **D4 · Prompt delivery, resume lifecycle, and partial-hook gate proof (`SessionStart` + `PreInvocation` + `PreToolUse`).**
   - `agy` has no `--append-system-prompt-file` flag (`system_prompt_flag = None`).
   - On a **new** session: `SessionStart` fires first → satisfies gate proof (`session_started`), records `conversationId` and `transcriptPath`, and sets `effective_cwd`; then `PreInvocation` (`invocationNum == 0`) fires → injects `_turn_context()` (soul + ticket) once via `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}`.
   - On a **resumed** session (`--resume <id>`): `SessionStart` does **not** fire; `PreInvocation` (`invocationNum == 0`) is the first event. Wave 0 updates `session.py` so a resumed turn's first `PreInvocation` (normalized as `UserPromptSubmit` with session metadata `session_id`, `transcript_path`, `cwd`) also satisfies `session_started`, snapshots `_usage_before` from `transcript_full.jsonl`, and injects the follow-up ticket context via `injectSteps`.
   - Subsequent `PreInvocation` calls (`invocationNum > 0`) return `{}` without re-injecting (respecting Antigravity's doc note that injected `systemMessage` steps persist in trajectory history).
+  - **Why `PreToolUse` cannot simply be required on every turn — and how partial-hook failures are still caught:** A turn that legitimately answers without calling any tool never fires `PreToolUse`. Because all five hook events (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) live inside one single `"automatos-cli-host-gate"` object in `hooks.json` (and Antigravity has no per-event disable toggle), `SessionStart`/`PreInvocation` proves that bundle loaded. To also catch a partial-hook defect where `SessionStart`/`PreInvocation` fires but `PreToolUse` never reaches the host, `session.py` tracks `pre_tool_use_seen`, and `turn_end.py` checks `agy`'s headless auto-deny notice (`a tool required the .* permission that headless mode cannot prompt for, so it was auto-denied`): if that notice appears on a run where `pre_tool_use_seen` is false, the turn fails with `ungated_exit` (discarding incomplete output) instead of reporting `success`.
   - Note: on a **resumed** turn, `Session._turn_context()` should only inject the new ticket (not re-inject the full system prompt, which is already in the conversation trajectory) — or rely on `_contract_injected` once per turn.
 
 - **D5 · Hook timeouts sit above the host hold.**
@@ -138,14 +143,16 @@ No database migration, no new API route, no new Python or npm dependency, and no
   - Because `agy` executes `hooks.json` commands in the Language Server process outside the terminal sandbox (verified in live spike: `AUTOMATOS_SPIKE_TEST` and hook writes to `/tmp/agy-spike` succeeded while `--sandbox` was active), hooks reach `AUTOMATOS_HOST_SOCK` without needing to punch a hole in the command sandbox.
   - Preflight checks OS sandbox prerequisites (`sandbox-exec` on macOS; unprivileged user namespaces on Linux; Windows 11 24H2+ on Windows — or refuse with `antigravity_sandbox_unavailable`, matching Claude/Copilot).
 
-- **D8 · Automatos MCP tools & schema-read allowlist.**
-  - Live spike proved `agy 1.5.20` loads `<session_dir>/.agents/plugins/automatos/mcp_config.json` with `headers: {"Authorization": "Bearer <token>"}` and exposes tools under server name `automatos_automatos` (or `automatos_<server_key>`).
+- **D8 · Automatos MCP tools, schema-read allowlist, and two-layer credential isolation.**
+  - Live spike proved `agy 1.5.20` loads `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` with `headers: {"Authorization": "Bearer <token>"}` and exposes tools under server name `automatos_automatos` (or `automatos_<server_key>`).
   - Before invoking an MCP tool, `agy` calls `read_file` on `~/.gemini/antigravity-cli/mcp/automatos_automatos/<tool>.json` to load the tool schema, then invokes `call_mcp_tool` with `{"ServerName": "automatos_automatos", "ToolName": "<tool>", "Arguments": {...}}`.
   - `AntigravityAdapter.tool_intent()` maps:
     - `call_mcp_tool` where `ServerName == "automatos_automatos"` → `ToolClass.PLATFORM` with `command = ToolName` (policy checks against `ticket.session_tools`);
     - `call_mcp_tool` for **any other `ServerName`** → `ToolClass.UNKNOWN` (denied — operator's personal global MCP servers are completely unreachable);
     - `read_file` / `view_file` whose resolved path is a direct `.json` child of `~/.gemini/antigravity-cli/mcp/automatos_automatos/` → `ToolClass.BENIGN` (equivalent to Claude Code's `ToolSearch`). Schema reads for any other MCP server remain `ToolClass.FILE_READ` outside session roots and are denied.
-  - Additionally, reads/writes targeting `<session_dir>/.agents/` are denied so the session cannot read its own `mcp_config.json` bearer token or tamper with `hooks.json`.
+  - **Two-layer blocking of `<plugin_dir>` (`mcp_config.json` bearer token and `hooks.json`) for BOTH file tools and `run_command`:**
+    1. **Host policy gate (`policy.py` + `secret_reach.py`):** `<plugin_dir>` (`<state_dir>/plugins/<task_id>/`) sits under `ctx.off_limits` (`state_dir`) and is **not** in `ctx.extra_dirs`. Consequently, `_guard_secret` and `secret_reach` deny every file-tool read/write (`read_file`, `write_file`, `edit_file`, `grep_search`, `find_by_name`) **and** every `run_command` shell read (`cat`, `rg`, `grep -r`, `tar`, `find`, `cp`, globs, braces, symlinks, hard links) targeting `<plugin_dir>` — even if the host runs with `--no-session-sandbox`.
+    2. **Antigravity OS terminal sandbox (`<session_dir>/settings.json`):** `permissions.deny` includes `"read_file(<plugin_dir>)"` (which implicitly denies `write_file` and compiles into the OS Seatbelt/namespace sandbox deny list). Verified live on `agy 1.5.20`: `run_command("cat <plugin_dir>/.../secret.txt")` fails inside the sandbox with `Operation not permitted` even when `PreToolUse` returns `auto_approve`, while Antigravity's Language Server still loads the plugin hooks outside the sandbox.
 
 - **D9 · Usage & result from `transcript_full.jsonl`.**
   - `transcriptPath` arrives on `SessionStart`, `PreInvocation`, and `Stop` pointing to `~/.gemini/antigravity-cli/brain/<conversationId>/.system_generated/logs/transcript_full.jsonl`.
@@ -179,30 +186,35 @@ No database migration, no new API route, no new Python or npm dependency, and no
   - [ ] Claude, Codex, and Copilot shim tests pass untouched.
 - **Editions:** local only.
 
-**S0.2 · Resumed sessions whose CLI omits `SessionStart` prove the gate on their first `UserPromptSubmit` / `PreInvocation` (S)**
+**S0.2 · Resumed sessions whose CLI omits `SessionStart` prove the gate on their first `UserPromptSubmit` / `PreInvocation`, and partial-hook runs are rejected (S)**
 - In `session.py` (`_reply_for`), when `UserPromptSubmit` arrives with `session_id` / `transcript_path` / `cwd` on a resumed turn (`resume_session_id` set) and `session_started` is not yet set, record `session_started`, `reported_session_id`, `transcript_path`, `effective_cwd`, and snapshot `_usage_before` before returning `Reply.with_context(...)`.
 - On a new (non-resumed) session, `SessionStart` remains mandatory so an ungated run still fails with `ungated_exit` / `no_session_start`.
+- Track `self.pre_tool_use_seen` whenever `PreToolUse` arrives, and pass it to `turn_end.py` (S0.4) so a run where `agy -p` auto-denies tools without `PreToolUse` ever firing is rejected as `ungated_exit` (partial-hook failure) instead of returning incomplete `success`. Legitimate zero-tool turns (no `PreToolUse` and no auto-deny notice) still succeed.
 - **Files:** `services/cli-host/automatos_cli_host/session.py`; `services/cli-host/tests/test_turn_end.py`, `services/cli-host/tests/test_session_fake_claude.py`.
 - **Acceptance:**
   - [ ] A resumed `process_exit` fake that fires `PreInvocation` → `Stop` (no `SessionStart`) succeeds, snapshots `_usage_before`, injects the follow-up ticket, and reports delta usage only.
   - [ ] A new session that never fires `SessionStart` still fails as `ungated_exit`.
+  - [ ] A fake that fires `SessionStart` + `Stop` (omitting `PreToolUse`) and emits Antigravity's headless auto-deny notice fails as `ungated_exit` with empty result text; a zero-tool turn with no auto-deny notice succeeds.
 - **Editions:** local only.
 
-**S0.3 · Nested session plugin files excluded from deliverables and shredded at turn end (S)**
-- `session_files.py` supports relative paths in `CREDENTIAL_SESSION_FILES` (adding `.agents/plugins/automatos/mcp_config.json`) and excludes any path under `.agents/` from `session_deliverables` (and includes its files in `host_owned_blobs` so a copied token file can never be landed as a deliverable).
-- **Files:** `services/cli-host/automatos_cli_host/session_files.py`, `services/cli-host/automatos_cli_host/session.py`; `services/cli-host/tests/test_units.py`.
+**S0.3 · Adapter cleanup hook for sibling plugin directories & credentials (S)**
+- `Prepared` (in `adapters/base.py`) gains `cleanup_paths: Tuple[Path, ...] = ()` (or `PresetAdapter.cleanup(ctx)`), which `Session._shred_session_credentials()` unlinks/removes at turn end (shredding `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` and removing `<state_dir>/plugins/<task_id>/`).
+- Because `<plugin_dir>` lives outside `session_dir` and outside `ctx.extra_dirs` (under `ctx.off_limits`), it is never eligible for `session_deliverables` and is automatically protected against both file-tool and shell reads by `policy.py`.
+- **Files:** `services/cli-host/automatos_cli_host/adapters/base.py`, `services/cli-host/automatos_cli_host/session.py`; `services/cli-host/tests/test_units.py`.
 - **Acceptance:**
-  - [ ] `.agents/plugins/automatos/mcp_config.json` is deleted when the turn ends.
-  - [ ] No file under `<session_dir>/.agents/` is ever copied to deliverables, by name or by content.
+  - [ ] `<state_dir>/plugins/<task_id>/.agents/plugins/automatos/mcp_config.json` and its parent `<state_dir>/plugins/<task_id>/` directory are removed when the turn ends (on both success and error).
+  - [ ] Neither file tools nor `run_command` (`cat`, `rg`, `grep -r`, `tar`, `find`) can read `<state_dir>/plugins/<task_id>/`, because it sits under `ctx.off_limits` and outside `ctx.extra_dirs`.
 - **Editions:** local only.
 
-**S0.4 · `turn_end.py` recognises Antigravity sign-in and CLI usage errors (S)**
+**S0.4 · `turn_end.py` recognises Antigravity sign-in, partial-hook auto-deny, and CLI usage errors (S)**
 - `_SIGN_IN_FAILED` adds `authentication required`.
 - `usage_error()` recognises Go/Antigravity `Error: -p took ...` / `flag provided but not defined` lines.
-- **Files:** `services/cli-host/automatos_cli_host/turn_end.py`; `services/cli-host/tests/test_turn_end.py`.
+- Detects Antigravity's headless auto-deny notice (`a tool required the .* permission that headless mode cannot prompt for, so it was auto-denied`) when `pre_tool_use_seen` is false, classifying the turn as `ungated_exit` with an honest message that `PreToolUse` never reached the host.
+- **Files:** `services/cli-host/automatos_cli_host/turn_end.py`, `services/cli-host/automatos_cli_host/session.py`; `services/cli-host/tests/test_turn_end.py`.
 - **Acceptance:**
   - [ ] Unauthenticated `agy -p` output produces the preset's sign-in refusal message instead of `ungated_exit`.
   - [ ] A flag error produces `USAGE_REFUSED`.
+  - [ ] Headless auto-deny output with `pre_tool_use_seen=False` fails as `ungated_exit` with empty result text.
 - **Editions:** local only.
 
 ---
@@ -222,8 +234,8 @@ ANTIGRAVITY = CliPreset(
     model_flag="--model",
     session_id_flag=None,                      # agy mints its own UUID; learned on SessionStart / PreInvocation
     resume_flag="--resume",                    # alias of --conversation
-    add_dir_flag="--add-dir",                  # repeatable: session_dir (hosts ephemeral plugin) + deliverables dir
-    mcp_config_flag=None,                      # MCP rides inside <session_dir>/.agents/plugins/automatos/mcp_config.json
+    add_dir_flag="--add-dir",                  # repeatable: session_dir + off-limits plugin_dir + deliverables dir
+    mcp_config_flag=None,                      # MCP rides inside <state_dir>/plugins/<task_id>/.agents/plugins/automatos/mcp_config.json
     worktree_args=(),                          # agy 1.5.20 has no --worktree flag (O3)
     system_prompt_flag=None,                   # soul + ticket ride PreInvocation -> injectSteps (D4)
     initial_prompt=PROMPT_FLAG,
@@ -233,7 +245,7 @@ ANTIGRAVITY = CliPreset(
     required_args=("--disable-slash-commands",),
     hook_events=frozenset({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", TURN_FAILED_EVENT}),
     hook_timeouts={"*": 60, "PreToolUse": HELD_HOOK_TIMEOUT_SECONDS},
-    config_home_scope=SCOPE_NONE,              # per-session --settings + --add-dir plugin; ~/.gemini never written (D2)
+    config_home_scope=SCOPE_NONE,              # per-session --settings + off-limits plugin_dir; ~/.gemini config untouched (D2)
     strip_env=frozenset({
         "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
         "VERTEX_API_KEY", "GOOGLE_CLOUD_PROJECT",
@@ -274,9 +286,10 @@ ANTIGRAVITY = CliPreset(
 Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and register in `adapters/__init__.py`:
 - **`preflight()`:** binary check → version floor (`1.5.20`) → refuse `modelProvider == "gemini"` (`antigravity_api_key_mode`) → verify Google sign-in state (O1) → verify OS sandbox prerequisites when `self.sandbox.enabled` (`antigravity_sandbox_unavailable`).
 - **`prepare(ctx)`:**
-  - Writes `<session_dir>/settings.json` (`0600`) per D2 and returns `args = ["--settings", str(settings_path)]` plus `"--sandbox"` when sandboxing is enabled, plus `--add-dir` for any `extra_dirs` beyond `session_dir`.
-  - Writes `<session_dir>/.agents/plugins/automatos/{plugin.json, hooks.json}` (`0600`).
-  - When `ctx.session_tools` is present, writes `<session_dir>/.agents/plugins/automatos/mcp_config.json` (`0600`, `os.O_CREAT | os.O_EXCL`, never chmod-after-write, matching `claude.py` / `copilot_home.py`).
+  - Builds `<plugin_dir>` = `<state_dir>/plugins/<task_id>/` (mode `0700`, inside `ctx.off_limits`, never added to `ctx.extra_dirs`).
+  - Writes `<session_dir>/settings.json` (`0600`) per D2 (including `permissions.deny: ["read_file(<plugin_dir>)"]`) and returns `args = ["--settings", str(settings_path), "--add-dir", str(plugin_dir)]` plus `"--sandbox"` when sandboxing is enabled, plus `--add-dir` for any `extra_dirs` beyond `session_dir`, plus `cleanup_paths=(plugin_dir,)`.
+  - Writes `<plugin_dir>/.agents/plugins/automatos/{plugin.json, hooks.json}` (`0600`), registering all five events (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) under one `"automatos-cli-host-gate"` key.
+  - When `ctx.session_tools` is present, writes `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` (`0600`, `os.O_CREAT | os.O_EXCL`, never chmod-after-write, matching `claude.py` / `copilot_home.py`).
 - **`normalize_event(raw)`:**
   - Translates camelCase protojson → snake_case bus payload:
     - `SessionStart` → `SessionStart` (`session_id`, `transcript_path`, `cwd`).
@@ -290,7 +303,8 @@ Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and reg
 - **`terminal_args(...)`:** `agy [--resume <id>] [--model <m>]` for Runtime Canvas takeover.
 - **Files:** `services/cli-host/automatos_cli_host/adapters/antigravity.py`, `services/cli-host/automatos_cli_host/adapters/__init__.py`; `services/cli-host/tests/test_antigravity_adapter.py`.
 - **Acceptance:**
-  - [ ] Operator `~/.gemini/` is byte-identical before and after a session.
+  - [ ] Operator's Antigravity config files (`~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json`, `~/.gemini/antigravity-cli/settings.json`) are byte-identical before and after a session (`agy` itself writes conversation/transcript state only under `~/.gemini/antigravity-cli/brain/`).
+  - [ ] `hooks.json` registers all five events under `"automatos-cli-host-gate"`, and `<session_dir>/settings.json` includes `read_file(<plugin_dir>)` in `permissions.deny`.
   - [ ] Golden argv tests pass for new, resumed, model, sandboxed, unsandboxed, and extra-dir launches.
   - [ ] Bidirectional translation round-trip covers every event and decision (`auto_approve`, `deny`, `injectSteps`, `Stop`, `Stop` with `ERROR` → `StopFailure`).
 - **Editions:** local only.
@@ -299,10 +313,10 @@ Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and reg
 
 | `toolCall.name` | Input keys | `ToolIntent` |
 |---|---|---|
-| `run_command` | `CommandLine` | `SHELL` |
-| `read_file`, `view_file`, `view_file_outline`, `view_code_item`, `list_dir` | `Path`, `AbsolutePath`, `DirectoryPath`, `File` | `FILE_READ` (except `~/.gemini/antigravity-cli/mcp/automatos_automatos/*.json` → `BENIGN`, D8; `<session_dir>/.agents/**` → denied) |
+| `run_command` | `CommandLine` | `SHELL` (reads of `<plugin_dir>` denied by `policy.py` `off_limits` + `secret_reach.py`, AND by OS sandbox `permissions.deny`, D8) |
+| `read_file`, `view_file`, `view_file_outline`, `view_code_item`, `list_dir` | `Path`, `AbsolutePath`, `DirectoryPath`, `File` | `FILE_READ` (except `~/.gemini/antigravity-cli/mcp/automatos_automatos/*.json` → `BENIGN`, D8; `<plugin_dir>` denied by `off_limits`) |
 | `find_by_name`, `grep_search` | `SearchDirectory` / `SearchPath`; globs: `Pattern` / `Includes` | `FILE_READ` with `globs` |
-| `write_file`, `write_to_file`, `edit_file`, `replace_file_content`, `multi_replace_file_content` | `Path`, `TargetFile` | `FILE_WRITE` (`<session_dir>/.agents/**` → denied) |
+| `write_file`, `write_to_file`, `edit_file`, `replace_file_content`, `multi_replace_file_content` | `Path`, `TargetFile` | `FILE_WRITE` (`<plugin_dir>` denied by `off_limits`) |
 | `search_web`, `read_url_content` | `query`, `domain`, `Url` | `WEB` |
 | `call_mcp_tool` (`ServerName == "automatos_automatos"`) | `ToolName` | `PLATFORM` (`command = ToolName`) |
 | `call_mcp_tool` (any other `ServerName`) | — | `UNKNOWN` → deny |
@@ -314,23 +328,24 @@ Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and reg
 - **Acceptance:**
   - [ ] Re-running the existing `policy` test suite through `AntigravityAdapter.tool_intent` produces identical verdicts (policy neutrality).
   - [ ] `call_mcp_tool` to `automatos_automatos` allows listed ticket tools and denies unlisted ones; any other `ServerName` is denied.
-  - [ ] Reading `<session_dir>/.agents/plugins/automatos/mcp_config.json` is denied.
+  - [ ] Both `read_file` AND `run_command` (`cat`, `grep -r`, `rg`, `tar`, `find`) targeting `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` are denied by `policy.py` (`off_limits`).
   - [ ] Multi-model and resumed transcript fixtures compute exact per-model token totals and `usage_delta`.
 - **Editions:** local only.
 
 **S1.4 · `fake_antigravity.py` and end-to-end session tests (M)**
 - Mirrors `fake_copilot.py`:
   - exits 64 on forbidden args or missing `-p` / `--settings`;
-  - loads `<add_dir>/.agents/plugins/automatos/hooks.json` and verifies `mcp_config.json`;
+  - loads `<plugin_dir>/.agents/plugins/automatos/hooks.json` and verifies `mcp_config.json`;
   - fires camelCase `SessionStart` (new sessions only!), `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`;
-  - enforces `request-review` fail-closed semantics (only `{"decision": "auto_approve"}` lets `run_command` execute; empty stdout, `{"decision": "allow"}`, `{"decision": "deny"}`, and non-zero exit all block);
+  - enforces `request-review` fail-closed semantics (only `{"decision": "auto_approve"}` lets `run_command` execute; empty stdout, `{"decision": "allow"}`, `{"decision": "deny"}`, and non-zero exit all block; supports a partial-hook mode that fires `SessionStart` + `Stop` without `PreToolUse` and emits the headless auto-deny notice);
   - writes `transcript_full.jsonl` with `PLANNER_RESPONSE` token counts and appends on `--resume <id>`.
 - `tests/test_session_fake_antigravity.py` exercises full claim → gated calls → Approvals hold/approve/deny → all four permission modes (Manual, Edit automatically, Plan + Approve resume, Auto) → deliverables → usage → `done`.
 - **Files:** `services/cli-host/tests/fake_antigravity.py`, `services/cli-host/tests/test_session_fake_antigravity.py`.
 - **Acceptance:**
   - [ ] Green in `cli-host-tests` lane.
   - [ ] Resume test proves turn 2 succeeds without `SessionStart` and reports delta tokens only.
-  - [ ] Missing hooks test ends as `ungated_exit` with empty result text.
+  - [ ] Missing hooks test AND partial-hook test (`SessionStart` fires, `PreToolUse` skipped, headless auto-deny printed) both end as `ungated_exit` with empty result text.
+  - [ ] `<plugin_dir>` and `mcp_config.json` are deleted after turn end.
 - **Editions:** local only.
 
 ### Wave 2 — Docs & operational polish (one PR)
@@ -348,7 +363,7 @@ Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and reg
 2. **Offline login probe marker (O1):** confirm what file(s) exist in `~/.gemini/antigravity-cli/` after `agy /logout` vs signed-in (macOS Keychain, Linux Secret Service, Windows Credential Manager) so `logged_in()` never hits the network on every heartbeat and never reads credentials.
 3. **Linux and Windows sandbox availability:** confirm `agy --sandbox` behaviour on Linux (unprivileged user namespaces) and native Windows (Windows 11 24H2+), and whether `agy` emits a clear error or silently disables sandbox when unavailable (official `sandbox.md` notes `--sandbox` is a no-op if unavailable in `v1.4.4+` — so preflight must check OS prerequisites itself, just like Claude/Copilot).
 4. **Rate-limit / quota exhaustion wording:** capture exact `stderr` / `Stop.error` strings when an Antigravity account hits model quota so `usage_limit.py` pauses cleanly instead of failing tickets.
-5. **Repo `.agents/hooks.json` precedence:** verify how `agy` merges a target repository's own `.agents/hooks.json` alongside our `--add-dir` plugin hooks (hooks merge sequentially; confirm a repo hook cannot disable or override our `PreToolUse` `deny`, and decide whether a repo with `enabled: false` on a same-named hook could collide — mitigate by using a unique hook key like `"automatos-session-gate"`).
+5. **Repo `.agents/hooks.json` precedence:** verify how `agy` merges a target repository's own `.agents/hooks.json` alongside our `--add-dir` plugin hooks (hooks merge sequentially; confirm a repo hook cannot disable or override our `PreToolUse` `deny`, and decide whether a repo with `enabled: false` on a same-named hook could collide — mitigate by using a unique hook key `"automatos-cli-host-gate"`).
 6. **Live Docker E2E test:** run `make dev` + `make cli-host`, create an Antigravity session agent in Studio, assign a board ticket + Plan mode ticket + Approvals hold card + Automatos MCP tool call (`update_ticket` / `submit_report`) + Runtime Canvas takeover (`agy --resume <id>`).
 
 ---
@@ -370,5 +385,5 @@ Implement `services/cli-host/automatos_cli_host/adapters/antigravity.py` and reg
 | Repo `.agents/hooks.json` uses the same top-level key and sets `"enabled": false` | Namespace our plugin hook key (e.g. `automatos-cli-host-gate`) and verify gate proof (`SessionStart` / first `PreInvocation`); without it, `ungated_exit` discards all output. |
 | Antigravity CLI updates rename built-in tools (e.g. `write_to_file` vs `write_file`) | Map both the documented names (`hooks.md`) and observed `1.5.20` names in `AntigravityAdapter.tool_intent()`; any unrecognised tool fails closed (`ToolClass.UNKNOWN` → deny). |
 | Operator's global `~/.gemini/config/mcp_config.json` exposes personal MCP servers | `call_mcp_tool` only allows `ServerName == "automatos_automatos"` (and only tools on `ticket.session_tools`); every other `ServerName` is `UNKNOWN` → denied. |
-| Session tries to read its own bearer token from `<session_dir>/.agents/plugins/automatos/mcp_config.json` | Deny any `FILE_READ`/`FILE_WRITE` inside `<session_dir>/.agents/` in the adapter/gate, mark `mcp_config.json` `0600`, shred it at turn end, and exclude `.agents/` from deliverables by name and content. |
+| Session tries to read its own bearer token from `<plugin_dir>/.agents/plugins/automatos/mcp_config.json` (via file tools OR `run_command`) | Two-layer isolation (D2, D8): `<plugin_dir>` (`<state_dir>/plugins/<task_id>/`) sits under `ctx.off_limits` and outside `ctx.extra_dirs` so `policy.py` + `secret_reach.py` deny both file tools and shell reads (`cat`, `rg`, `grep -r`, `tar`, `find`); `<session_dir>/settings.json` also sets `permissions.deny: ["read_file(<plugin_dir>)"]` (enforced by the OS terminal sandbox); `mcp_config.json` is mode `0600` and removed with `<plugin_dir>` at turn end. |
 | Linux / Windows host without OS sandbox support silently ignores `--sandbox` (`v1.4.4+`) | Preflight checks OS sandbox prerequisites directly and refuses (`antigravity_sandbox_unavailable`) unless the operator explicitly starts the host with `--no-session-sandbox`. |
