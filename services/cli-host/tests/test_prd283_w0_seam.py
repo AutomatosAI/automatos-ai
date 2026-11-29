@@ -177,3 +177,117 @@ def test_turn_end_antigravity_sign_in_usage_and_partial_hook_detection():
     status, error = turn_end.describe(turn_end.UNGATED_EXIT, cli="agy", returncode=0, tail=auto_deny,
                                       startup_window=30, session_timeout=60, stopped_by_host=None)
     assert status == "error" and "PreToolUse" in (error or "")
+
+    # ANSI escapes inside the auto-deny notice still match, stop_hook CLIs never false-positive,
+    # and partial_hook=True preserves diagnosis even when >1500 chars follow the notice.
+    ansi_deny = f"\x1b[31m{auto_deny}\x1b[0m"
+    assert turn_end.partial_hook_failure(p, pre_tool_use_seen=False, tail=ansi_deny)
+    stop_preset = presets.CliPreset(id="s", label="S", binary="s", tier=presets.TIER_HOOKS,
+                                    turn_end=presets.TURN_END_STOP_HOOK)
+    assert not turn_end.partial_hook_failure(stop_preset, pre_tool_use_seen=False, tail=auto_deny)
+    status2, err2 = turn_end.describe(turn_end.UNGATED_EXIT, cli="agy", returncode=0, tail="x" * 1500,
+                                      startup_window=30, session_timeout=60, stopped_by_host=None,
+                                      partial_hook=True)
+    assert status2 == "error" and "PreToolUse" in (err2 or "")
+    # Error: flag provided but not defined: also matches, and preset_id resolves auth_probe.refusal.
+    assert turn_end.usage_error("Error: flag provided but not defined: -nope") == "flag provided but not defined: -nope"
+    msg = turn_end.sign_in_failure("custom-bin", "Error: authentication required", preset_id="claude")
+    assert msg is not None and presets.CLAUDE.auth_probe.refusal in msg
+
+
+def test_hook_shim_unix_eof_fails_closed_for_gated_and_writes_empty_json_for_antigravity(short_tmp, monkeypatch):
+    import socket as sock_mod
+    import threading
+    from automatos_cli_host import hook_shim
+
+    sock_path = short_tmp / "eof.sock"
+    srv = sock_mod.socket(sock_mod.AF_UNIX, sock_mod.SOCK_STREAM)
+    srv.bind(str(sock_path))
+    srv.listen(4)
+
+    def _accept_and_close(count: int):
+        for _ in range(count):
+            try:
+                conn, _ = srv.accept()
+                conn.recv(4096)
+                conn.close()
+            except OSError:
+                break
+
+    t = threading.Thread(target=_accept_and_close, args=(3,), daemon=True)
+    t.start()
+    try:
+        base_env = {"AUTOMATOS_HOST_SOCK": str(sock_path), "AUTOMATOS_HOST_PID": str(os.getpid()),
+                    "AUTOMATOS_TASK_ID": "88"}
+        # Claude PreToolUse on clean EOF -> fail-closed deny (never empty stdout).
+        p1 = _run_shim({"hook_event_name": "PreToolUse", "tool_name": "Bash"}, {**base_env, "AUTOMATOS_CLI": "claude"})
+        assert json.loads(p1)["hookSpecificOutput"]["permissionDecision"] == "deny"
+        # Antigravity PostToolUse on clean EOF -> explicit "{}".
+        p2 = _run_shim({"hookEventName": "PostToolUse"}, {**base_env, "AUTOMATOS_CLI": "antigravity"})
+        assert p2 == "{}"
+        # Claude PostToolUse on clean EOF -> empty stdout.
+        p3 = _run_shim({"hook_event_name": "PostToolUse"}, {**base_env, "AUTOMATOS_CLI": "claude"})
+        assert p3 == ""
+    finally:
+        srv.close()
+        t.join(timeout=2)
+
+    # _give_up emits "{}" for Antigravity non-gated events (checked via monkeypatched os._exit).
+    captured = []
+    monkeypatch.setenv("AUTOMATOS_CLI", "antigravity")
+    monkeypatch.setattr(hook_shim.sys.stdout, "write", lambda s: captured.append(s) or len(s))
+    monkeypatch.setattr(hook_shim.sys.stdout, "flush", lambda: None)
+    monkeypatch.setattr(hook_shim.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    try:
+        hook_shim._give_up("PostToolUse")
+    except SystemExit as exc:
+        assert exc.code == 0
+    assert "".join(captured) == "{}"
+
+
+def test_sweep_handles_permission_errors_and_does_not_follow_symlinks(short_tmp):
+    state_dir = short_tmp / "state_perm"
+    outside = short_tmp / "outside_dir"
+    outside.mkdir(parents=True)
+    outside_secret = outside / "mcp.json"
+    outside_secret.write_text('{"keep":true}', encoding="utf-8")
+
+    sessions_root = state_dir / "sessions"
+    sessions_root.mkdir(parents=True)
+    (sessions_root / "link-session").symlink_to(outside)
+
+    # Read-only plugin dir still swept after chmod retry; unreadable root logs warning and continues.
+    ro_plugin = state_dir / PLUGINS_DIRNAME / "ro-1"
+    ro_plugin.mkdir(parents=True)
+    ro_file = ro_plugin / "mcp_config.json"
+    ro_file.write_text('{"tok":"x"}', encoding="utf-8")
+    os.chmod(ro_file, 0o400)
+
+    sweep_stale_credentials(state_dir)
+    assert outside_secret.exists()          # symlink target outside state_dir untouched
+    assert not ro_plugin.exists()           # read-only plugin file removed via onerror chmod retry
+
+    # Unreadable plugins root does not abort startup sweep of sessions/.
+    bad_plugins = state_dir / PLUGINS_DIRNAME
+    bad_plugins.mkdir(exist_ok=True)
+    real_session = sessions_root / "real-1"
+    real_session.mkdir()
+    (real_session / "mcp.json").write_text("{}", encoding="utf-8")
+    os.chmod(bad_plugins, 0o000)
+    try:
+        sweep_stale_credentials(state_dir)
+    finally:
+        os.chmod(bad_plugins, 0o700)
+    assert not (real_session / "mcp.json").exists()
+
+
+def test_pre_tool_use_denial_falls_back_to_tool_intent_subject(short_tmp):
+    cfg = HostConfig(state_dir=short_tmp / "state", use_worktrees=False)
+    cwd = short_tmp / "repo"
+    cwd.mkdir()
+    s = Session({"task_id": 66, "attempt": 1, "session_id": "s66", "cwd": str(cwd), "provider": "claude"},
+                cfg, [str(short_tmp)], cfg.socket_path, str(short_tmp))
+    s._policy = PolicyContext(cwd=cwd, extra_dirs=(), off_limits=())
+    s.adapter.tool_intent = lambda tool, ti: ToolIntent(tool, ToolClass.SHELL, command=str(ti.get("CommandLine") or ""))
+    s._pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": "git push origin main"}})
+    assert s.denials and s.denials[-1]["input"]["command"] == "git push origin main"

@@ -7,7 +7,9 @@ deliverables folder — never one of the host's own files, by name or by content
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import stat
 from pathlib import Path
 from typing import List, Optional, Sequence
 
@@ -100,16 +102,37 @@ def land_session_deliverables(relatives: Sequence[Path], session_dir: Path, dest
     return landed
 
 
+def _rmtree_onerror(func, path, exc_info, *, label: str) -> None:
+    exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+    if isinstance(exc, FileNotFoundError):
+        return
+    try:
+        os.chmod(path, stat.S_IWUSR | stat.S_IRUSR | (stat.S_IXUSR if os.path.isdir(path) else 0))
+        func(path)
+    except OSError as retry_exc:
+        log.warning("could not remove %s (%s): %s", label, path, retry_exc)
+
+
 def _remove_path(target: Path, label: str) -> None:
     try:
         if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
+            shutil.rmtree(target, onerror=lambda f, p, e: _rmtree_onerror(f, p, e, label=label))
         else:
             target.unlink()
     except FileNotFoundError:
         return
     except OSError as exc:
         log.warning("could not remove %s: %s", label, exc)
+
+
+def _iter_real_dir(root: Path, label: str) -> List[Path]:
+    if root.is_symlink() or not root.is_dir():
+        return []
+    try:
+        return list(root.iterdir())
+    except OSError as exc:
+        log.warning("could not scan %s (%s): %s", label, root, exc)
+        return []
 
 
 def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequence[Path], task_id: str) -> None:
@@ -125,17 +148,13 @@ def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequen
 def sweep_stale_credentials(state_dir: Path) -> None:
     """Remove leftover sibling plugin dirs and top-level credential files left by
     a previous crashed host run (PRD-283 S0.3)."""
-    plugins_root = Path(state_dir) / PLUGINS_DIRNAME
-    if plugins_root.is_dir():
-        for entry in list(plugins_root.iterdir()):
-            _remove_path(entry, f"stale plugin dir {entry}")
-    sessions_root = Path(state_dir) / "sessions"
-    if sessions_root.is_dir():
-        for session_dir in list(sessions_root.iterdir()):
-            if not session_dir.is_dir():
-                continue
-            for name in CREDENTIAL_SESSION_FILES:
-                _remove_path(session_dir / name, f"stale {name} in {session_dir.name}")
+    for entry in _iter_real_dir(Path(state_dir) / PLUGINS_DIRNAME, "stale plugins root"):
+        _remove_path(entry, f"stale plugin dir {entry}")
+    for session_dir in _iter_real_dir(Path(state_dir) / "sessions", "stale sessions root"):
+        if session_dir.is_symlink() or not session_dir.is_dir():
+            continue
+        for name in CREDENTIAL_SESSION_FILES:
+            _remove_path(session_dir / name, f"stale {name} in {session_dir.name}")
 
 
 __all__ = [

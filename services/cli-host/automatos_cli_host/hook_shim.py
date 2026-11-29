@@ -169,7 +169,9 @@ def _give_up(event: str) -> None:
     """The keyed channel stalled before the payload went: deny now, never let the CLI time out."""
     if event in _GATED_EVENTS:
         sys.stdout.write(_deny(event, UNREACHABLE))
-        sys.stdout.flush()
+    else:
+        _write_non_gated_empty()
+    sys.stdout.flush()
     os._exit(0)
 
 
@@ -218,9 +220,16 @@ def _ask_unix(sock_path: str, payload: dict, wait: float) -> str:
         while not buf.endswith(b"\n"):
             chunk = s.recv(65536)
             if not chunk:
-                break
+                raise EOFError("host closed hook socket before completing response")
             buf += chunk
     return buf.decode("utf-8", "replace").strip()
+
+
+def _fail_closed(event: str, reason: str) -> None:
+    if event in _GATED_EVENTS:
+        sys.stdout.write(_deny(event, reason))
+    else:
+        _write_non_gated_empty()
 
 
 def main(argv=None) -> int:
@@ -232,10 +241,8 @@ def main(argv=None) -> int:
         # agent's session in the agent's home, where these hooks are installed: someone
         # is at the keyboard, so the CLI's own prompts apply. Anywhere else a missing
         # socket is a misconfigured session: deny.
-        if event in _GATED_EVENTS and not os.environ.get("AUTOMATOS_TERMINAL"):
-            sys.stdout.write(_deny(event, NOT_CONFIGURED))
-        elif event not in _GATED_EVENTS:
-            _write_non_gated_empty()
+        if not (event in _GATED_EVENTS and os.environ.get("AUTOMATOS_TERMINAL")):
+            _fail_closed(event, NOT_CONFIGURED)
         return 0
 
     # The host may hold PreToolUse while the approvals inbox answers; wait as
@@ -245,20 +252,17 @@ def main(argv=None) -> int:
     try:
         answer = _ask_keyed(sock_path, key, payload, wait) if key else _ask_unix(sock_path, payload, wait)
     except _NotTheHost:                   # nothing was sent to an impostor
-        if event in _GATED_EVENTS:
-            sys.stdout.write(_deny(event, NOT_THE_HOST))
-        else:
-            _write_non_gated_empty()
+        _fail_closed(event, NOT_THE_HOST)
         return 0
     except (OSError, EOFError, ValueError, socket.timeout):
-        if event in _GATED_EVENTS:
-            sys.stdout.write(_deny(event, UNREACHABLE))
-        else:
-            _write_non_gated_empty()
+        _fail_closed(event, UNREACHABLE)
         return 0
-    if answer and answer != "{}":
+    if not answer:
+        _fail_closed(event, UNREACHABLE)
+        return 0
+    if answer != "{}":
         sys.stdout.write(answer)
-    elif answer == "{}" and _cli_id() in _EXPLICIT_EMPTY_CLIS:
+    elif _cli_id() in _EXPLICIT_EMPTY_CLIS:
         sys.stdout.write("{}")
     return 0
 
