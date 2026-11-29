@@ -33,6 +33,8 @@ AUTO_DENY_NOTICE = (
     'jetski: no output produced — a tool required the "command" permission '
     "that headless mode cannot prompt for, so it was auto-denied."
 )
+# agy 1.5.20's message for a model's quota running out (PRD-283 S2.1, from the binary's strings).
+QUOTA_EXHAUSTED = "You have exhausted your quota on this model."
 
 
 def _parse_args(argv: List[str]) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], List[str]]:
@@ -142,6 +144,8 @@ def _run_scenario(scenario: str, hooks_doc: Dict[str, Any], conv_id: str, transc
                   prompt: str, injected: str, mcp_file: Optional[Path]) -> Tuple[str, Optional[str]]:
     if scenario == "api-error":
         return "", "upstream 503 unavailable"
+    if scenario == "quota":
+        return "", QUOTA_EXHAUSTED
     if scenario == "plan":
         ok_edit = _gate_call(hooks_doc, conv_id, transcript, model, prompt,
                              "write_file", {"Path": str(Path(os.getcwd()) / "nope.txt"), "Content": "x"})

@@ -143,7 +143,8 @@ def test_shred_and_startup_sweep_remove_the_host_only_config_and_off_limits_bloc
     ctx = PolicyContext(cwd=cwd, extra_dirs=(session_dir,), off_limits=(state_dir,))
     assert not decide(ToolIntent("read_file", ToolClass.FILE_READ, paths=(str(mcp_file),)), ctx).allow
     assert not decide(ToolIntent("write_file", ToolClass.FILE_WRITE, paths=(str(settings_file),)), ctx).allow
-    for cmd in (f"cat {mcp_file}", f"grep -r token {config_dir}", f"tar cf - {config_dir}", f"find {config_dir} -type f"):
+    for cmd in (f"cat {mcp_file}", f"grep -r token {config_dir}", f"rg token {config_dir}", f"tar cf - {config_dir}",
+                f"find {config_dir} -type f", f"echo '{{}}' > {settings_file}"):
         verdict = decide(ToolIntent("run_command", ToolClass.SHELL, command=cmd), ctx)
         assert verdict.behavior == "deny", f"expected deny for {cmd!r}, got {verdict}"
 

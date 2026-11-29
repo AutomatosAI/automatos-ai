@@ -23,7 +23,7 @@ and **GitHub Copilot** (hooks tier — `copilot -p` per turn in a per-agent
 `COPILOT_HOME`, Claude-format hooks; `copilot login` with your Copilot seat, see
 [GitHub Copilot CLI](#github-copilot-cli-prd-253) below) and **Antigravity**
 (hooks tier — `agy -p` per turn with an ephemeral per-session plugin bundle under
-`<state_dir>/sessions/.host-config/<task_id>/`, macOS in Wave 1, see
+`<state_dir>/sessions/.host-config/<task_id>/`, macOS only for now, see
 [Antigravity CLI](#antigravity-cli-prd-283) below).
 
 The host announces every CLI in the registry with `served: true/false` and why;
@@ -564,7 +564,7 @@ for a host that serves Copilot.
 
 ## Antigravity CLI (PRD-283)
 
-Antigravity (`agy` 1.5.20+, macOS in Wave 1) runs on the hooks tier with your
+Antigravity (`agy` 1.5.20+, macOS only for now) runs on the hooks tier with your
 own Google account sign-in (`agy` interactively once). API-key mode
 (`modelProvider: "gemini"` in `~/.gemini/antigravity-cli/settings.json`) is
 refused before spawn.
@@ -588,15 +588,21 @@ refused before spawn.
   `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
   and billed as subscription usage (`$0`). Runtime Canvas takeover runs
   `agy --resume <id>`.
+- **Usage limits.** When a model's quota runs out (`You have exhausted your
+  quota on this model.`, or a `QUOTA_EXHAUSTED` reason) or `agy` reports a
+  rate limit, the host pauses Antigravity, puts the ticket back in the queue
+  and checks again after 15 minutes: the host reads no reset time from `agy`.
+  An organisation's empty prepaid balance is not a pause: it is an error the
+  operator has to fix.
 - **The sandbox.** On macOS, `--sandbox` + `enableTerminalSandbox: true` uses
   `sandbox-exec` (Seatbelt) and denies `read_file(<plugin_dir>)` plus platform
   secret paths. `--no-session-sandbox` disables it on an already-isolated host.
   Linux and Windows stay gated (`antigravity_platform_unverified`) until
-  verified in Wave 2.
+  their plugin discovery and sandbox are verified (PRD-283 S2.2).
 
 | Code | When | What to do |
 |---|---|---|
-| `antigravity_platform_unverified` | Host OS is not macOS | Wait for Wave 2 Linux/Windows verification |
+| `antigravity_platform_unverified` | Host OS is not macOS | Run the host on macOS: Linux and Windows are not verified yet |
 | `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install --cask antigravity-cli` or installer) |
 | `antigravity_too_old` | Older than 1.5.20 | Update `agy` |
 | `antigravity_api_key_mode` | `settings.json` sets `modelProvider: "gemini"` | Switch back to Google account sign-in |
