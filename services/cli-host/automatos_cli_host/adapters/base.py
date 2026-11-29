@@ -125,7 +125,7 @@ class Refusal:
 class Prepared:
     """What ``prepare()`` produced: environment additions (a config home, …),
     argv fragments (a settings file, a trust bypass, …), and any adapter-owned
-    paths (e.g. a per-session sibling plugin dir) to shred at turn end."""
+    paths (e.g. a plugin bundle in the session's host-only config folder) to shred at turn end."""
     env: Dict[str, str] = field(default_factory=dict)
     args: List[str] = field(default_factory=list)
     cleanup_paths: Tuple[Path, ...] = ()

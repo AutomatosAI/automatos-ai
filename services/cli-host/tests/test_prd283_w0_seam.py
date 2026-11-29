@@ -16,7 +16,7 @@ from automatos_cli_host.hook_server import HookServer
 from automatos_cli_host.policy import PolicyContext, decide
 from automatos_cli_host.session import Session
 from automatos_cli_host.session_files import (
-    PLUGINS_DIRNAME, host_config_dir, shred_session_credentials, sweep_stale_credentials,
+    HOST_CONFIG_DIRNAME, host_config_dir, shred_session_credentials, sweep_stale_credentials,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,46 +125,42 @@ def test_claude_and_codex_resume_turn_context_regression(short_tmp):
 
 # ── S0.3: cleanup_paths, startup sweep, and off_limits shell/file denial ─────
 
-def test_shred_and_startup_sweep_remove_sibling_plugin_dirs_and_off_limits_blocks_reads(short_tmp):
+def test_shred_and_startup_sweep_remove_the_host_only_config_and_off_limits_blocks_reads(short_tmp):
     state_dir = short_tmp / "state"
     session_dir = state_dir / "sessions" / "99"
-    plugin_dir = state_dir / PLUGINS_DIRNAME / "99"
-    mcp_file = plugin_dir / ".agents" / "plugins" / "automatos" / "mcp_config.json"
-    settings_file = plugin_dir / "settings.json"
+    config_dir = host_config_dir(session_dir)      # the launch config: CLI settings, tools file, plugin bundle
+    mcp_file = config_dir / ".agents" / "plugins" / "automatos" / "mcp_config.json"
+    settings_file = config_dir / "settings.json"
     session_dir.mkdir(parents=True)
     mcp_file.parent.mkdir(parents=True)
     mcp_file.write_text('{"token":"x"}', encoding="utf-8")
     settings_file.write_text("{}", encoding="utf-8")
-    config_dir = host_config_dir(session_dir)      # Claude's and Copilot's launch config (out of the session's reach)
-    config_dir.mkdir(parents=True)
     (config_dir / "mcp.json").write_text("{}", encoding="utf-8")
 
-    # Verify policy.py denies BOTH file tools AND run_command targeting plugin_dir (inside off_limits, outside extra_dirs).
+    # Verify policy.py denies BOTH file tools AND run_command targeting the config folder (inside off_limits, outside extra_dirs).
     cwd = short_tmp / "repo"
     cwd.mkdir()
     ctx = PolicyContext(cwd=cwd, extra_dirs=(session_dir,), off_limits=(state_dir,))
     assert not decide(ToolIntent("read_file", ToolClass.FILE_READ, paths=(str(mcp_file),)), ctx).allow
     assert not decide(ToolIntent("write_file", ToolClass.FILE_WRITE, paths=(str(settings_file),)), ctx).allow
-    for cmd in (f"cat {mcp_file}", f"grep -r token {plugin_dir}", f"tar cf - {plugin_dir}", f"find {plugin_dir} -type f"):
+    for cmd in (f"cat {mcp_file}", f"grep -r token {config_dir}", f"tar cf - {config_dir}", f"find {config_dir} -type f"):
         verdict = decide(ToolIntent("run_command", ToolClass.SHELL, command=cmd), ctx)
         assert verdict.behavior == "deny", f"expected deny for {cmd!r}, got {verdict}"
 
-    # Shredding removes both the host-only config folder's mcp.json and sibling plugin_dir.
-    shred_session_credentials(session_dir, (plugin_dir,), "99")
+    # Shredding removes the tools file and an adapter's cleanup paths (the plugin bundle).
+    shred_session_credentials(session_dir, (mcp_file.parent,), "99")
     assert not (config_dir / "mcp.json").exists()
-    assert not plugin_dir.exists()
+    assert not mcp_file.parent.exists() and settings_file.exists()
 
-    # Startup sweep removes leftover plugin dirs and stale session mcp.json from a crash.
-    stale_plugin = state_dir / PLUGINS_DIRNAME / "stale-1"
-    stale_plugin.mkdir(parents=True)
-    (stale_plugin / "settings.json").write_text("{}", encoding="utf-8")
-    (config_dir / "mcp.json").write_text("{}", encoding="utf-8")
-    (config_dir / "settings.json").write_text("{}", encoding="utf-8")
-    (session_dir / "mcp.json").write_text("{}", encoding="utf-8")      # left by a host from before the config folder
+    # Startup sweep removes every leftover config folder whole, and an mcp.json a host
+    # from before the config folder left in a session folder.
+    stale = state_dir / "sessions" / HOST_CONFIG_DIRNAME / "stale-1"
+    (stale / ".agents").mkdir(parents=True)
+    (stale / ".agents" / "mcp_config.json").write_text("{}", encoding="utf-8")
+    (session_dir / "mcp.json").write_text("{}", encoding="utf-8")
     sweep_stale_credentials(state_dir)
-    assert not stale_plugin.exists()
-    assert not (config_dir / "mcp.json").exists() and not (session_dir / "mcp.json").exists()
-    assert (config_dir / "settings.json").exists()                     # only credentials go; the folder is not a session
+    assert not stale.exists() and not config_dir.exists()
+    assert not (session_dir / "mcp.json").exists() and session_dir.exists()
 
 
 # ── S0.4: turn_end Antigravity sign-in, usage errors, and partial-hook check ─
@@ -263,8 +259,8 @@ def test_sweep_handles_permission_errors_and_does_not_follow_symlinks(short_tmp)
     sessions_root.mkdir(parents=True)
     (sessions_root / "link-session").symlink_to(outside)
 
-    # Read-only plugin dir still swept after chmod retry; unreadable root logs warning and continues.
-    ro_plugin = state_dir / PLUGINS_DIRNAME / "ro-1"
+    # A read-only config folder is still swept after a chmod retry; an unreadable root logs a warning and continues.
+    ro_plugin = sessions_root / HOST_CONFIG_DIRNAME / "ro-1"
     ro_plugin.mkdir(parents=True)
     ro_file = ro_plugin / "mcp_config.json"
     ro_file.write_text('{"tok":"x"}', encoding="utf-8")
@@ -272,10 +268,10 @@ def test_sweep_handles_permission_errors_and_does_not_follow_symlinks(short_tmp)
 
     sweep_stale_credentials(state_dir)
     assert outside_secret.exists()          # symlink target outside state_dir untouched
-    assert not ro_plugin.exists()           # read-only plugin file removed via onerror chmod retry
+    assert not ro_plugin.exists()           # read-only file removed via onerror chmod retry
 
-    # Unreadable plugins root does not abort startup sweep of sessions/.
-    bad_plugins = state_dir / PLUGINS_DIRNAME
+    # An unreadable config root does not abort the startup sweep of the session folders.
+    bad_plugins = sessions_root / HOST_CONFIG_DIRNAME
     bad_plugins.mkdir(exist_ok=True)
     real_session = sessions_root / "real-1"
     real_session.mkdir()

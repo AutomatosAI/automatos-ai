@@ -17,9 +17,6 @@ from .terminal_log import FILENAME as TERMINAL_LOG_FILENAME
 
 log = logging.getLogger("automatos.cli_host.session")
 
-# PRD-283 S0.3: per-session sibling plugin directories live under <state_dir>/plugins/<task_id>/
-# (inside off_limits, outside extra_dirs) and are removed at turn end and on host startup after a crash.
-PLUGINS_DIRNAME = "plugins"
 
 
 # What the host itself writes into a session folder — never a deliverable.
@@ -150,7 +147,7 @@ def _iter_real_dir(root: Path, label: str) -> List[Path]:
 
 def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequence[Path], task_id: str) -> None:
     """Remove per-ticket credential files in the session's host-only config folder
-    and adapter-owned ``cleanup_paths`` (e.g. a sibling plugin directory) when a turn ends."""
+    and adapter-owned ``cleanup_paths`` (e.g. a plugin bundle written there) when a turn ends."""
     if session_dir is not None:
         for name in CREDENTIAL_SESSION_FILES:
             _remove_path(host_config_dir(session_dir) / name, f"{name} for task {task_id}")
@@ -160,16 +157,15 @@ def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequen
 
 def sweep_stale_credentials(state_dir: Path) -> None:
     """Remove what a previous crashed host run left holding a ticket's token
-    (PRD-283 S0.3): sibling plugin dirs, the credential files in each session's
-    host-only config folder, and any a host from before that folder left in a
-    session folder itself."""
-    for entry in _iter_real_dir(Path(state_dir) / PLUGINS_DIRNAME, "stale plugins root"):
-        _remove_path(entry, f"stale plugin dir {entry}")
+    (PRD-283 S0.3), once its orphan sessions are killed: every session's host-only
+    config folder, whole (each launch writes its own again — the CLI's settings,
+    the tools file, an adapter's plugin bundle), and an ``mcp.json`` a host from
+    before that folder left in a session folder itself."""
     sessions = Path(state_dir) / "sessions"
-    folders = [*_iter_real_dir(sessions / HOST_CONFIG_DIRNAME, "stale host config root"),
-               *(d for d in _iter_real_dir(sessions, "stale sessions root") if d.name != HOST_CONFIG_DIRNAME)]
-    for folder in folders:
-        if folder.is_symlink() or not folder.is_dir():
+    for entry in _iter_real_dir(sessions / HOST_CONFIG_DIRNAME, "stale host config root"):
+        _remove_path(entry, f"stale host config {entry.name}")
+    for folder in _iter_real_dir(sessions, "stale sessions root"):
+        if folder.name == HOST_CONFIG_DIRNAME or folder.is_symlink() or not folder.is_dir():
             continue
         for name in CREDENTIAL_SESSION_FILES:
             _remove_path(folder / name, f"stale {name} in {folder.name}")
@@ -177,6 +173,6 @@ def sweep_stale_credentials(state_dir: Path) -> None:
 
 __all__ = [
     "CREDENTIAL_SESSION_FILES", "HOST_CONFIG_DIRNAME", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES",
-    "PLUGINS_DIRNAME", "host_config_dir", "host_owned_blobs", "land_session_deliverables", "session_deliverables",
+    "host_config_dir", "host_owned_blobs", "land_session_deliverables", "session_deliverables",
     "shred_session_credentials", "sweep_stale_credentials",
 ]
