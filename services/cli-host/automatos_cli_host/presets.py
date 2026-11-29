@@ -277,7 +277,7 @@ COPILOT = CliPreset(
     session_id_flag="--session-id",            # a new session with the backend's pre-assigned uuid
     resume_flag="--resume",                    # an unknown id fails; --session-id would silently start fresh
     add_dir_flag="--add-dir",
-    mcp_config_flag="--additional-mcp-config", # value: "@<session>/mcp.json"
+    mcp_config_flag="--additional-mcp-config", # value: "@<host config folder>/mcp.json"
     worktree_args=("--worktree",),
     worktree_takes_name=True,
     # F236 (build 6, 3 Oct): 1.0.91's own parser refuses --resume beside --name or

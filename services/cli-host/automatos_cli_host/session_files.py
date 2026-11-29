@@ -33,14 +33,27 @@ CREDENTIAL_SESSION_FILES = ("mcp.json",)
 # the ticket's own credential. Only small files are compared (the terminal log is
 # bounded but large, and no session hand-copies it).
 MAX_HOST_FILE_COMPARE_BYTES = 256 * 1024
+# Where a session's launch config lives (the CLI's settings, the Automatos tools
+# file and its token): a folder of its own under the sessions folder, NOT the
+# session folder. The session folder is granted to the session; this one sits in
+# the host's state and is not, so every guard on that state keeps the session's
+# tools and shell out of it, by name, by glob and by a walk of a folder above it.
+HOST_CONFIG_DIRNAME = ".host-config"
+
+
+def host_config_dir(session_dir: Path) -> Path:
+    """The host-only folder for this session's launch config. Each writer creates
+    it (0o700) with the file it writes there."""
+    return session_dir.parent / HOST_CONFIG_DIRNAME / session_dir.name
 
 
 def host_owned_blobs(session_dir: Path) -> List[bytes]:
-    """The bytes of the host's own files in this session folder, for the content
-    check below. Unreadable or oversized files are simply not compared."""
+    """The bytes of the host's own files for this session (its folder and its
+    launch config), for the content check below. Unreadable or oversized files
+    are simply not compared."""
     blobs: List[bytes] = []
-    for name in sorted(HOST_OWNED_SESSION_FILES):
-        path = session_dir / name
+    folders = (session_dir, host_config_dir(session_dir))
+    for path in (folder / name for folder in folders for name in sorted(HOST_OWNED_SESSION_FILES)):
         try:
             if path.is_file() and path.stat().st_size <= MAX_HOST_FILE_COMPARE_BYTES:
                 blobs = [*blobs, path.read_bytes()]
@@ -136,11 +149,11 @@ def _iter_real_dir(root: Path, label: str) -> List[Path]:
 
 
 def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequence[Path], task_id: str) -> None:
-    """Remove per-ticket credential files in ``session_dir`` and adapter-owned
-    ``cleanup_paths`` (e.g. a sibling plugin directory) when a turn ends."""
+    """Remove per-ticket credential files in the session's host-only config folder
+    and adapter-owned ``cleanup_paths`` (e.g. a sibling plugin directory) when a turn ends."""
     if session_dir is not None:
         for name in CREDENTIAL_SESSION_FILES:
-            _remove_path(session_dir / name, f"{name} for task {task_id}")
+            _remove_path(host_config_dir(session_dir) / name, f"{name} for task {task_id}")
     for path in cleanup_paths:
         _remove_path(Path(path), f"{path} for task {task_id}")
 
@@ -158,7 +171,7 @@ def sweep_stale_credentials(state_dir: Path) -> None:
 
 
 __all__ = [
-    "CREDENTIAL_SESSION_FILES", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES", "PLUGINS_DIRNAME",
-    "host_owned_blobs", "land_session_deliverables", "session_deliverables", "shred_session_credentials",
-    "sweep_stale_credentials",
+    "CREDENTIAL_SESSION_FILES", "HOST_CONFIG_DIRNAME", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES",
+    "PLUGINS_DIRNAME", "host_config_dir", "host_owned_blobs", "land_session_deliverables", "session_deliverables",
+    "shred_session_credentials", "sweep_stale_credentials",
 ]
