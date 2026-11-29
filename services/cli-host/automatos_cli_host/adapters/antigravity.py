@@ -141,7 +141,7 @@ class AntigravityAdapter(PresetAdapter):
         refusal = self._too_old() or self.logged_in()
         if refusal is not None:
             return refusal
-        reason = sandbox_unavailable_reason(self.sandbox)
+        reason = sandbox_unavailable_reason(self.sandbox, platform=self._platform)
         return Refusal("antigravity_sandbox_unavailable", reason) if reason else None
 
     # ── launch ──────────────────────────────────────────────────────────────

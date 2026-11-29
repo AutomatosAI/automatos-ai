@@ -29,7 +29,10 @@ def _adapter(home: Path, *, sandbox: bool = True, platform: str = "darwin", bina
     )
 
 
-def test_preflight_checks_platform_version_api_key_login_and_sandbox(fake_antigravity_home, short_tmp):
+def test_preflight_checks_platform_version_api_key_login_and_sandbox(fake_antigravity_home, short_tmp, monkeypatch):
+    from automatos_cli_host.adapters import antigravity_plugin
+
+    monkeypatch.setattr(antigravity_plugin.shutil, "which", lambda n: "/usr/bin/sandbox-exec" if n == "sandbox-exec" else None)
     a = _adapter(fake_antigravity_home)
     assert a.preflight() is None
 

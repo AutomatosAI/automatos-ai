@@ -76,11 +76,12 @@ def has_local_login(home: Optional[Path] = None) -> bool:
     return (cli_dir / "installation_id").is_file()
 
 
-def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox]) -> Optional[str]:
+def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox], *, platform: Optional[str] = None) -> Optional[str]:
     """None when the host can run ``agy --sandbox`` (or sandboxing is off); else why not."""
     if sandbox is None or not sandbox.enabled:
         return None
-    if sys.platform == "darwin":
+    plat = platform or sys.platform
+    if plat == "darwin":
         if shutil.which("sandbox-exec") or os.path.exists("/usr/bin/sandbox-exec"):
             return None
         return ("Antigravity's terminal sandbox needs `sandbox-exec` on macOS. Install Xcode Command Line Tools, "

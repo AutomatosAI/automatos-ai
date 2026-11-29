@@ -1,6 +1,7 @@
 """End-to-end Session tests driving ``fake_antigravity.py`` (PRD-283 S1.4)."""
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import uuid
@@ -15,6 +16,7 @@ from conftest import FAKE_ANTIGRAVITY
 
 
 def _run_session(short_tmp, monkeypatch, *, scenario="happy", extra_ticket=None, on_ask=None, sandbox=False):
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setenv("FAKE_ANTIGRAVITY_SCENARIO", scenario)
     workdir = short_tmp / "ws" / "repo"
     workdir.mkdir(parents=True, exist_ok=True)
