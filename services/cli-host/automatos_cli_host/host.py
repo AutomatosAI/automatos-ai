@@ -35,6 +35,7 @@ from .policy import secret_protection_summary
 from .lifecycle import install_signal_handlers, watch_restart_requests
 from .procs import pid_alive
 from .session import Session, host_capabilities
+from .session_files import sweep_stale_credentials
 from .terminal_server import MAX_TERMINALS, TerminalServer
 from .uploads import upload_deliverables
 
@@ -255,6 +256,7 @@ class Host:
                 except OSError:
                     pass
         state.save_process_table(self.cfg.process_table_path, {})
+        sweep_stale_credentials(self.cfg.state_dir)
 
     # ── loop ────────────────────────────────────────────────────────────────
     def run_forever(self) -> int:

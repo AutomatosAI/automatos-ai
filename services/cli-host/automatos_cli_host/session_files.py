@@ -9,11 +9,15 @@ from __future__ import annotations
 import logging
 import shutil
 from pathlib import Path
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 from .terminal_log import FILENAME as TERMINAL_LOG_FILENAME
 
 log = logging.getLogger("automatos.cli_host.session")
+
+# PRD-283 S0.3: per-session sibling plugin directories live under <state_dir>/plugins/<task_id>/
+# (inside off_limits, outside extra_dirs) and are removed at turn end and on host startup after a crash.
+PLUGINS_DIRNAME = "plugins"
 
 
 # What the host itself writes into a session folder — never a deliverable.
@@ -96,7 +100,46 @@ def land_session_deliverables(relatives: Sequence[Path], session_dir: Path, dest
     return landed
 
 
+def _remove_path(target: Path, label: str) -> None:
+    try:
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        log.warning("could not remove %s: %s", label, exc)
+
+
+def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequence[Path], task_id: str) -> None:
+    """Remove per-ticket credential files in ``session_dir`` and adapter-owned
+    ``cleanup_paths`` (e.g. a sibling plugin directory) when a turn ends."""
+    if session_dir is not None:
+        for name in CREDENTIAL_SESSION_FILES:
+            _remove_path(session_dir / name, f"{name} for task {task_id}")
+    for path in cleanup_paths:
+        _remove_path(Path(path), f"{path} for task {task_id}")
+
+
+def sweep_stale_credentials(state_dir: Path) -> None:
+    """Remove leftover sibling plugin dirs and top-level credential files left by
+    a previous crashed host run (PRD-283 S0.3)."""
+    plugins_root = Path(state_dir) / PLUGINS_DIRNAME
+    if plugins_root.is_dir():
+        for entry in list(plugins_root.iterdir()):
+            _remove_path(entry, f"stale plugin dir {entry}")
+    sessions_root = Path(state_dir) / "sessions"
+    if sessions_root.is_dir():
+        for session_dir in list(sessions_root.iterdir()):
+            if not session_dir.is_dir():
+                continue
+            for name in CREDENTIAL_SESSION_FILES:
+                _remove_path(session_dir / name, f"stale {name} in {session_dir.name}")
+
+
 __all__ = [
-    "CREDENTIAL_SESSION_FILES", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES", "host_owned_blobs",
-    "land_session_deliverables", "session_deliverables",
+    "CREDENTIAL_SESSION_FILES", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES", "PLUGINS_DIRNAME",
+    "host_owned_blobs", "land_session_deliverables", "session_deliverables", "shred_session_credentials",
+    "sweep_stale_credentials",
 ]

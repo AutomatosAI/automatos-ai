@@ -57,7 +57,7 @@ from .ptyproc import spawn as spawn_on_pty
 from .presets import (HOOK_WAIT_SECONDS, REGISTRY, TURN_END_PROCESS_EXIT, TURN_END_STOP_HOOK, TURN_FAILED_EVENT,
                       hold_seconds)
 from .session_prompt import build_system_prompt, build_ticket_file
-from .session_files import CREDENTIAL_SESSION_FILES, land_session_deliverables, session_deliverables
+from .session_files import land_session_deliverables, session_deliverables, shred_session_credentials
 from .terminal_log import FILENAME as TERMINAL_LOG_FILENAME, BoundedLog
 from .transcript import empty_usage, usage_delta
 
@@ -210,6 +210,8 @@ class Session:
         self.parked = threading.Event()                # F083: the CLI holds its turn at its usage limit
         self.terminal_log: Optional[BoundedLog] = None
         self._contract_injected = False
+        self.pre_tool_use_seen = False
+        self._cleanup_paths: Tuple[Path, ...] = ()
         self._policy: Optional[PolicyContext] = None
         # PRD-253 Wave P: the mode is chosen before the ticket file is written.
         self.permission_mode: str = MODE_EDITS
@@ -235,59 +237,59 @@ class Session:
         reply = self._reply_for(event, payload)
         return self.adapter.render_response(event, reply) or {}
 
-    def _reply_for(self, event: str, payload: Dict[str, Any]) -> Reply:
-        if event == "SessionStart":
-            self.session_started.set()
-            self.reported_session_id = payload.get("session_id") or self.reported_session_id
-            self.transcript_path = payload.get("transcript_path") or self.transcript_path
-            # A resumed session's transcript already holds earlier turns; snapshot
-            # them now (before this turn's prompt lands) so the result reports
-            # only what THIS run used (2026-09-09 analytics).
-            if self.ticket.get("resume_session_id") and self.transcript_path and self._usage_before is None:
-                path = Path(self.transcript_path)
-                self._usage_before = self.adapter.read_usage(path) if path.exists() else empty_usage()
-            cwd = payload.get("cwd")
-            if cwd:
-                self.effective_cwd = Path(cwd)
-                if self._policy is not None and self.effective_cwd not in self._policy.extra_dirs:
-                    self._policy.extra_dirs = (*self._policy.extra_dirs, self.effective_cwd)
+    def _record_session_start(self, payload: Dict[str, Any]) -> None:
+        self.session_started.set()
+        self.reported_session_id = payload.get("session_id") or self.reported_session_id
+        self.transcript_path = payload.get("transcript_path") or self.transcript_path
+        if self.ticket.get("resume_session_id") and self.transcript_path and self._usage_before is None:
+            path = Path(self.transcript_path)
+            self._usage_before = self.adapter.read_usage(path) if path.exists() else empty_usage()
+        cwd = payload.get("cwd")
+        if cwd:
+            self.effective_cwd = Path(cwd)
+            if self._policy is not None and self.effective_cwd not in self._policy.extra_dirs:
+                self._policy.extra_dirs = (*self._policy.extra_dirs, self.effective_cwd)
+
+    def _user_prompt_submit(self, payload: Dict[str, Any]) -> Reply:
+        if (self.ticket.get("resume_session_id") and not self.session_started.is_set()
+                and (payload.get("session_id") or payload.get("transcript_path"))):
+            self._record_session_start(payload)
+        if self._contract_injected:
             return Reply.none()
+        self._contract_injected = True
+        return Reply.with_context(self._turn_context())
+
+    def _reply_for(self, event: str, payload: Dict[str, Any]) -> Reply:
         if event == "UserPromptSubmit":
-            if self._contract_injected:
-                return Reply.none()
-            self._contract_injected = True
-            return Reply.with_context(self._turn_context())
+            return self._user_prompt_submit(payload)
         if event == "PreToolUse":
+            self.pre_tool_use_seen = True
             return self._pre_tool_use(payload)
         if event == "PermissionRequest":
             return self._permission_request(payload)
-        if event == "PostToolUse":
+        if event == "SessionStart":
+            self._record_session_start(payload)
+        elif event == "PostToolUse":
             self._track_file(payload)
-            return Reply.none()
-        if event == "Notification":
+        elif event == "Notification":
             self.notifications.append({"type": payload.get("notification_type"), "message": payload.get("message")})
-            return Reply.none()
-        if event == TURN_FAILED_EVENT:
-            # Its last_assistant_message is the error, not an answer: never the result text.
+        elif event == TURN_FAILED_EVENT:
             self.turn_failure = turn_end.api_error_words(payload)
-            return Reply.none()
-        if event == "Stop":
+        elif event == "Stop":
             self.last_assistant_message = payload.get("last_assistant_message") or self.last_assistant_message
             self.stopped.set()
-            return Reply.none()
-        if event == "SessionEnd":
+        elif event == "SessionEnd":
             self.ended.set()
-            return Reply.none()
         return Reply.none()
 
     def _turn_context(self) -> str:
         """What the session is told with its first prompt: the ticket — and, for a CLI
-        with no system-prompt flag (Codex, GitHub Copilot), the agent's system prompt
-        ahead of it. Design §6.9: there the soul rides this hook, not argv; before,
-        only the ticket did, and such a session never saw its rules or its tools."""
+        with no system-prompt flag (Codex, GitHub Copilot, Antigravity), the agent's
+        system prompt ahead of it, except on a resumed turn when the CLI persists
+        injected system messages across turns (PRD-283 D4)."""
         ticket = build_ticket_file(self.ticket, self.default_root, self.plan_turn)
         preset = self.adapter.preset
-        if preset.system_prompt_flag:
+        if preset.system_prompt_flag or (preset.persists_injected_context and self.ticket.get("resume_session_id")):
             return ticket
         return f"{build_system_prompt(self.ticket, preset.label, dev_box=self._github.carried)}\n{ticket}"
 
@@ -448,10 +450,15 @@ class Session:
         self._set_policy(cwd, preset, session_tools)
         ctx, worktree = self._launch_context(cwd, ticket_path, system_prompt_path, session_tools)
         prepared = self.adapter.prepare(ctx)
-        self._spawn(preset, ctx, prepared, session_tools, cwd, worktree)
-        exit_reason = self._wait_for_turn(preset)
-        self._terminate()
-        return self._collect(exit_reason, cwd, binary or preset.binary)
+        self._cleanup_paths = tuple(prepared.cleanup_paths)
+        try:
+            self._spawn(preset, ctx, prepared, session_tools, cwd, worktree)
+            exit_reason = self._wait_for_turn(preset)
+            self._terminate()
+            return self._collect(exit_reason, cwd, binary or preset.binary)
+        except Exception:
+            self._shred_session_credentials()
+            raise
 
     def _working_dir(self) -> "Path | SessionOutcome":
         """1. where the session runs, or why it cannot."""
@@ -678,6 +685,11 @@ class Session:
         text = self.last_assistant_message or (self.adapter.last_text(transcript) if transcript and transcript.exists() else None) or ""
         if not text and preset.turn_end == TURN_END_PROCESS_EXIT:
             text = bytes(self.output_tail).decode("utf-8", "replace").strip()   # print mode: stdout IS the answer
+        tail = bytes(self.output_tail).decode("utf-8", "replace")
+        if exit_reason == turn_end.COMPLETED and turn_end.partial_hook_failure(
+            preset, pre_tool_use_seen=self.pre_tool_use_seen, tail=tail
+        ):
+            exit_reason = turn_end.UNGATED_EXIT
         ungated = exit_reason == turn_end.UNGATED_EXIT
         if ungated:
             text = ""                       # PRD-253 S0.2: nothing a run without the gate produced is reported
@@ -685,7 +697,7 @@ class Session:
             text += "".join(f"\n\n[{note}]" for note in self.adapter.record_notes(transcript))
         status, error = turn_end.describe(
             exit_reason, cli=os.path.basename(binary), returncode=self.proc.returncode if self.proc else None,
-            tail=bytes(self.output_tail).decode("utf-8", "replace")[-1500:],
+            tail=tail[-1500:],
             startup_window=turn_end.startup_timeout(preset, self.cfg.startup_timeout_seconds),
             session_timeout=self.cfg.session_timeout_seconds, stopped_by_host=self.stopped_by_host,
             failure=self.turn_failure,
@@ -724,20 +736,9 @@ class Session:
         return [*files, str(saved)] if saved is not None and str(saved) not in files else files
 
     def _shred_session_credentials(self) -> None:
-        """The turn is over: delete the files holding this ticket's token. The backend
-        kills it on the row, but the plaintext left in the session folder is what gets
-        copied; the config is rewritten from the claim on every spawn, so a resume gets
-        a fresh file with a fresh token."""
+        """The turn is over: delete per-ticket credential files and adapter cleanup paths."""
         self._github.discard()                     # dev-box mode: gh's own config folder for this session
-        if self.session_dir is None:
-            return
-        for name in CREDENTIAL_SESSION_FILES:
-            try:
-                (self.session_dir / name).unlink()
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                log.warning("could not remove %s for task %s: %s", name, self.task_id, exc)
+        shred_session_credentials(self.session_dir, self._cleanup_paths, self.task_id)
 
     def _land_deliverables(self, cwd: Path) -> List[str]:
         """PRD-245 S0.7: what the session wrote in its own folder is copied into the

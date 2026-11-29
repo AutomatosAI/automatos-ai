@@ -35,16 +35,23 @@ HOOKS_CUT_OFF = ("{cli}'s hooks could not reach this Automatos host, so the gate
 # to fix, not hooks switched off — in the CLIs' own words.
 _SIGN_IN_FAILED = re.compile(
     r"no authentication information found|authentication token found but could not be validated"
-    r"|not logged in|please run /login|invalid api key", re.I)
+    r"|authentication required|not logged in|please run /login|invalid api key", re.I)
 SIGN_IN_FAILED = "{how} Last output:\n{tail}"
 SIGN_IN_HOW = "{cli} could not sign in on this machine. Sign in to it in a terminal, then retry."
+# PRD-283 S0.4: headless mode auto-denied a tool without PreToolUse reaching the host (partial-hook failure).
+HEADLESS_AUTO_DENIED_RE = re.compile(
+    r"a tool required the .* permission that headless mode cannot prompt for, so it was auto-denied", re.I)
+PARTIAL_HOOKS_UNREACHABLE = (
+    "{cli} ran without its PreToolUse gate reaching this Automatos host (headless mode auto-denied a tool "
+    "call without PreToolUse firing), so nothing it produced is reported. Last output:\n{tail}"
+)
 # F236 (build 6): a command line the CLI's own parser refuses ("error: the argument
 # '--resume' cannot be used with '--name'", then its "Usage:" line) is the host's
 # mistake, never a hook, a login or a policy on this machine.
 USAGE_REFUSED = ("{cli} refused the command line this Automatos host started it with ({what}). That is an "
                  "Automatos bug, not a setting on this machine: report it with this ticket. Last output:\n{tail}")
 _COMMANDER_USAGE = ("error: unknown option", "error: option '", "error: missing required argument",
-                    "error: too many arguments")
+                    "error: too many arguments", "error: -p took ", "flag provided but not defined:")
 # The process failed before its gate loaded, for a reason its output doesn't name.
 EXITED_BEFORE_SESSION = ("{cli} exited (code {code}) before its session started, so its hooks never loaded and "
                          "nothing it did is reported. Last output:\n{tail}")
@@ -116,13 +123,24 @@ def sign_in_failure(cli: str, tail: str) -> Optional[str]:
     return SIGN_IN_FAILED.format(how=how, tail=tail)
 
 
+def partial_hook_failure(preset: Any, *, pre_tool_use_seen: bool, tail: str) -> bool:
+    """True when a gated print-mode CLI auto-denied a tool in headless mode without
+    PreToolUse ever reaching this host (PRD-283 D4/S0.4)."""
+    if not is_gated(preset) or pre_tool_use_seen:
+        return False
+    flat = " ".join((tail or "").split())
+    return bool(HEADLESS_AUTO_DENIED_RE.search(flat))
+
+
 def usage_error(tail: str) -> Optional[str]:
     """The CLI's own complaint about its command line, else None: an ``error:`` line
-    followed by its ``Usage:`` line (clap: Copilot, Codex), or one of commander's
-    usage errors (Claude Code). Line by line, no pattern over the whole tail."""
+    followed by its ``Usage:`` line (clap: Copilot, Codex), or one of commander's /
+    Go flag parser's usage errors (Claude Code, Antigravity). Line by line."""
     lines = [line.strip() for line in (tail or "").splitlines() if line.strip()]
     for at, line in enumerate(lines):
         lower = line.lower()
+        if lower.startswith("flag provided but not defined:"):
+            return line
         if not lower.startswith("error: "):
             continue
         if lower.startswith(_COMMANDER_USAGE) or (at + 1 < len(lines) and lines[at + 1].startswith("Usage:")):
@@ -132,8 +150,8 @@ def usage_error(tail: str) -> Optional[str]:
 
 def cause_in_tail(reason: str, cli: str, tail: str) -> Optional[str]:
     """What the CLI's own output says stopped it before its gate loaded — a command
-    line it refused, its hooks unable to reach this host, or no sign-in — else None.
-    Only then: no tool has run, so the tail is the CLI's own."""
+    line it refused, its hooks unable to reach this host, partial-hook auto-deny,
+    or no sign-in — else None. Only then: no tool has run, so the tail is the CLI's own."""
     if reason not in (UNGATED_EXIT, NO_SESSION_START):
         return None
     refused = usage_error(tail)
@@ -142,6 +160,8 @@ def cause_in_tail(reason: str, cli: str, tail: str) -> Optional[str]:
     flat = " ".join((tail or "").split())          # a terminal wraps long lines mid-phrase
     if any(mark in flat for mark in (UNREACHABLE_MARK, NOT_THE_HOST_MARK)):
         return HOOKS_CUT_OFF.format(cli=cli, tail=tail)
+    if reason == UNGATED_EXIT and HEADLESS_AUTO_DENIED_RE.search(flat):
+        return PARTIAL_HOOKS_UNREACHABLE.format(cli=cli, tail=tail)
     return sign_in_failure(cli, tail)
 
 
@@ -184,8 +204,8 @@ def describe(reason: str, *, cli: str, returncode: Optional[int], tail: str, sta
 
 __all__ = [
     "API_ERROR", "API_ERROR_SAID", "COMPLETED", "EXITED_BEFORE_STOP", "EXIT_GRACE_AFTER_SESSION_END_SECONDS",
-    "GATED_TIERS", "UNGATED_EXIT",
+    "GATED_TIERS", "HEADLESS_AUTO_DENIED_RE", "PARTIAL_HOOKS_UNREACHABLE", "UNGATED_EXIT",
     "EXITED_BEFORE_SESSION", "HOOKS_CUT_OFF", "NO_SESSION_START", "PARKED_AT_LIMIT", "USAGE_REFUSED", "cause_in_tail",
-    "api_error_words", "describe",
-    "exit_reason", "is_gated", "sign_in_failure", "startup_timeout", "usage_error",
+    "api_error_words", "describe", "exit_reason", "is_gated", "partial_hook_failure", "sign_in_failure",
+    "startup_timeout", "usage_error",
 ]
