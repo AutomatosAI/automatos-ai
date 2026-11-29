@@ -27,14 +27,27 @@ CREDENTIAL_SESSION_FILES = ("mcp.json",)
 # the ticket's own credential. Only small files are compared (the terminal log is
 # bounded but large, and no session hand-copies it).
 MAX_HOST_FILE_COMPARE_BYTES = 256 * 1024
+# Where a session's launch config lives (the CLI's settings, the Automatos tools
+# file and its token): a folder of its own under the sessions folder, NOT the
+# session folder. The session folder is granted to the session; this one sits in
+# the host's state and is not, so every guard on that state keeps the session's
+# tools and shell out of it, by name, by glob and by a walk of a folder above it.
+HOST_CONFIG_DIRNAME = ".host-config"
+
+
+def host_config_dir(session_dir: Path) -> Path:
+    """The host-only folder for this session's launch config. Each writer creates
+    it (0o700) with the file it writes there."""
+    return session_dir.parent / HOST_CONFIG_DIRNAME / session_dir.name
 
 
 def host_owned_blobs(session_dir: Path) -> List[bytes]:
-    """The bytes of the host's own files in this session folder, for the content
-    check below. Unreadable or oversized files are simply not compared."""
+    """The bytes of the host's own files for this session (its folder and its
+    launch config), for the content check below. Unreadable or oversized files
+    are simply not compared."""
     blobs: List[bytes] = []
-    for name in sorted(HOST_OWNED_SESSION_FILES):
-        path = session_dir / name
+    folders = (session_dir, host_config_dir(session_dir))
+    for path in (folder / name for folder in folders for name in sorted(HOST_OWNED_SESSION_FILES)):
         try:
             if path.is_file() and path.stat().st_size <= MAX_HOST_FILE_COMPARE_BYTES:
                 blobs = [*blobs, path.read_bytes()]
@@ -97,6 +110,6 @@ def land_session_deliverables(relatives: Sequence[Path], session_dir: Path, dest
 
 
 __all__ = [
-    "CREDENTIAL_SESSION_FILES", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES", "host_owned_blobs",
-    "land_session_deliverables", "session_deliverables",
+    "CREDENTIAL_SESSION_FILES", "HOST_CONFIG_DIRNAME", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES",
+    "host_config_dir", "host_owned_blobs", "land_session_deliverables", "session_deliverables",
 ]

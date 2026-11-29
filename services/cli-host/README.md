@@ -90,9 +90,12 @@ Refused on Windows, each with a sentence: an older Windows (`__main__.py`), a
    (`--allow DIR`; `make cli-host` registers `./workspaces`). Anything outside is
    refused before a process starts.
 3. Writes the session's files under `~/.automatos/cli-host/sessions/<ticket>/`
-   (the ticket — which names its deliverables folder — a stable system prompt that
-   says what the session can reach and how to ask, a hooks-only `settings.json`)
-   — never into your repository — and records the folder-trust decision where
+   (the ticket — which names its deliverables folder — and a stable system prompt
+   that says what the session can reach and how to ask) — never into your
+   repository. The launch config (a hooks-only `settings.json` and, when the ticket
+   offers Automatos tools, `mcp.json` with its per-ticket token) goes in a host-only
+   folder beside it, `~/.automatos/cli-host/sessions/.host-config/<ticket>/`, which
+   the session's own tools and shell cannot reach. It records the folder-trust decision where
    Claude Code reads it (`~/.claude.json`, one flag, backup kept), for the
    working folder and for that session folder, which the launch adds with
    `--add-dir` and Claude Code would otherwise stop to ask about.
@@ -467,7 +470,7 @@ requests, or AI credits).
 
 ```
 copilot -p "<pointer>" (--session-id <uuid> | --resume <id>) --add-dir <session dir> [--add-dir <deliverables>]
-        [--model M] [--name "automatos #N"] [--worktree automatos-N] [--additional-mcp-config @<session>/mcp.json]
+        [--model M] [--name "automatos #N"] [--worktree automatos-N] [--additional-mcp-config @<host config>/mcp.json]
         --no-ask-user --disable-builtin-mcps --no-remote --no-auto-update
 ```
 

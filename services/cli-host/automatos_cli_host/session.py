@@ -57,7 +57,7 @@ from .ptyproc import spawn as spawn_on_pty
 from .presets import (HOOK_WAIT_SECONDS, REGISTRY, TURN_END_PROCESS_EXIT, TURN_END_STOP_HOOK, TURN_FAILED_EVENT,
                       hold_seconds)
 from .session_prompt import build_system_prompt, build_ticket_file
-from .session_files import CREDENTIAL_SESSION_FILES, land_session_deliverables, session_deliverables
+from .session_files import CREDENTIAL_SESSION_FILES, host_config_dir, land_session_deliverables, session_deliverables
 from .terminal_log import FILENAME as TERMINAL_LOG_FILENAME, BoundedLog
 from .transcript import empty_usage, usage_delta
 
@@ -725,15 +725,15 @@ class Session:
 
     def _shred_session_credentials(self) -> None:
         """The turn is over: delete the files holding this ticket's token. The backend
-        kills it on the row, but the plaintext left in the session folder is what gets
-        copied; the config is rewritten from the claim on every spawn, so a resume gets
-        a fresh file with a fresh token."""
+        kills it on the row, but a plaintext file left behind is what gets copied; the
+        config is rewritten from the claim on every spawn (in the host-only config folder),
+        so a resume gets a fresh file with a fresh token."""
         self._github.discard()                     # dev-box mode: gh's own config folder for this session
         if self.session_dir is None:
             return
         for name in CREDENTIAL_SESSION_FILES:
             try:
-                (self.session_dir / name).unlink()
+                (host_config_dir(self.session_dir) / name).unlink()
             except FileNotFoundError:
                 continue
             except OSError as exc:
