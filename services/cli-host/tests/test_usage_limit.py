@@ -389,7 +389,9 @@ def test_antigravitys_limit_sentences_pause(said):
     "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.",
     "image generation quota exceeded, try again later: upstream",
     "Your image generation quota has been exceeded. Please try again later.",
+    "Implemented QUOTA_EXHAUSTED_RETRY_COUNT and NOQUOTA_EXHAUSTED.",   # a name that contains a code is not the code
 ])
 def test_antigravitys_billing_and_tool_quota_errors_are_not_a_pause(said):
-    """An empty prepaid wallet is billing the operator fixes; one tool's quota is not the model's."""
+    """An empty prepaid wallet is billing the operator fixes; one tool's quota is not the model's;
+    and a longer identifier that contains a reason code is not that code."""
     assert not usage_limit.is_usage_limit(said)

@@ -30,7 +30,9 @@ from typing import Optional, Tuple
 _LIMIT = re.compile(
     r"hit\s+your\s+(?:[\w-]+\s+)?limit\b|usage[ _-]?limit|rate[ _-]?limit|Error:\s*(?:429|529)"
     r"|run out of (?:your )?(?:included )?AI credits|included AI credits for the month"
-    r"|exhausted\s+your\s+quota\s+on\s+this\s+model|quota[ _-]?exhausted"
+    r"|exhausted\s+your\s+quota\s+on\s+this\s+model"
+    # a reason code as a whole token (MODEL_QUOTA_EXHAUSTED), never part of a longer name
+    r"|(?<![A-Za-z0-9])quota[ _-]?exhausted(?![A-Za-z0-9_])"
     r"|\"subtype\"\s*:\s*\"[^\"]*(?:error[^\"]*limit|rate_limit)",
     re.IGNORECASE,
 )
