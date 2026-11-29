@@ -608,7 +608,7 @@ plan, are not.** `auth_probe` per preset, checked in `preflight()`, refusing wit
 | **Codex** | ChatGPT login | `auth.json` exists **and** mode ≠ `api_key` (`codex doctor` reports it) | `OPENAI_API_KEY`, `CODEX_API_KEY`, `OPENAI_BASE_URL` |
 | Grok | xAI — **verify** | (?) | `XAI_API_KEY` (?) |
 | Kimi | Moonshot — **verify** | (?) | (?) |
-| Antigravity | Google account (OAuth in the OS keyring) | `~/.gemini/antigravity-cli/installation_id` exists and `settings.json` is not in `modelProvider: "gemini"` API-key mode (v, PRD-283) | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `VERTEX_API_KEY`, the Gemini/Vertex base URLs, `ANTIGRAVITY_*`, `AGY_*`; keeps `GOOGLE_CLOUD_PROJECT` (`presets.py`) |
+| Antigravity | Google account (OAuth in the OS keyring) | `~/.gemini/antigravity-cli/installation_id` exists and `settings.json` is not in `modelProvider: "gemini"` API-key mode (v, PRD-283) | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `VERTEX_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, the Gemini/Vertex base URLs, `ANTIGRAVITY_*`, `AGY_*`; keeps `GOOGLE_CLOUD_PROJECT` (`presets.py`) |
 | Gemini CLI | Google | in `GEMINI_CLI_HOME` (m) | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 | **Copilot** | GitHub Copilot seat | `config.json` names the account and holds no plaintext token (keychain), else `gh auth status` (Copilot runs `gh auth token` itself) | `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_ALLOW_ALL`, `COPILOT_PROVIDER_*` (BYOK), … (`presets.py`) |
 | Cursor | Cursor | `cursor-agent models` lists "for this account" (v) | `CURSOR_API_KEY` (?) |

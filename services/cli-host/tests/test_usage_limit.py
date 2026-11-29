@@ -370,14 +370,15 @@ def test_copilots_model_policy_error_is_not_a_pause():
 
 
 # ── PRD-283 S2.1: Antigravity's own words for a model quota that ran out ─────
-# Read from the `agy` 1.5.20 binary and its bundled changelog, not from a live
-# account at its quota: the exact stderr / Stop wording is still to be seen live.
+# Read from the `agy` 1.5.20 binary's strings, not from a live account at its
+# quota: where the words arrive (stderr, the Stop error, or both) is still to be seen live.
 
 
 @pytest.mark.parametrize("said", [
     "You have exhausted your quota on this model.",
     "You have exhausted your quota on this model. (error type: ERROR)",   # as a Stop error reaches the host
-    "Usage limit reached",
+    "MODEL_QUOTA_EXHAUSTED",
+    "upstream failed (error type: STOP_REASON_QUOTA_EXHAUSTED)",
     "MODEL_RATE_LIMITED",
 ])
 def test_antigravitys_limit_sentences_pause(said):

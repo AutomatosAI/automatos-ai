@@ -33,7 +33,7 @@ AUTO_DENY_NOTICE = (
     'jetski: no output produced — a tool required the "command" permission '
     "that headless mode cannot prompt for, so it was auto-denied."
 )
-# agy 1.5.20's words when a model's quota runs out (PRD-283 S2.1, read from the binary).
+# agy 1.5.20's message for a model's quota running out (PRD-283 S2.1, from the binary's strings).
 QUOTA_EXHAUSTED = "You have exhausted your quota on this model."
 
 

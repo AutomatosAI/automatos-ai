@@ -589,10 +589,11 @@ refused before spawn.
   and billed as subscription usage (`$0`). Runtime Canvas takeover runs
   `agy --resume <id>`.
 - **Usage limits.** When a model's quota runs out (`You have exhausted your
-  quota on this model.`) or `agy` reports a rate limit, the host pauses
-  Antigravity, puts the ticket back in the queue and checks again after 15
-  minutes (`agy` states no reset time). An organisation's empty prepaid
-  balance is not a pause: it is an error the operator has to fix.
+  quota on this model.`, or a `QUOTA_EXHAUSTED` reason) or `agy` reports a
+  rate limit, the host pauses Antigravity, puts the ticket back in the queue
+  and checks again after 15 minutes: the host reads no reset time from `agy`.
+  An organisation's empty prepaid balance is not a pause: it is an error the
+  operator has to fix.
 - **The sandbox.** On macOS, `--sandbox` + `enableTerminalSandbox: true` uses
   `sandbox-exec` (Seatbelt) and denies `read_file(<plugin_dir>)` plus platform
   secret paths. `--no-session-sandbox` disables it on an already-isolated host.
