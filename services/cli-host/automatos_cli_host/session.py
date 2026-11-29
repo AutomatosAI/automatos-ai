@@ -165,6 +165,7 @@ class Session:
     _cleanup_paths: Tuple[Path, ...] = ()
     _contract_injected: bool = False
     plan_turn: bool = False                           # Plan on a CLI with no plan tool: final message is the plan
+    _drain_thread: Optional[threading.Thread] = None
 
     def __init__(self, ticket: Dict[str, Any], cfg: HostConfig, allow_roots: List[str],
                  sock_path: Path, default_root: Optional[str], workspace_id: str = ""):
@@ -237,17 +238,22 @@ class Session:
         return self.adapter.render_response(event, reply) or {}
 
     def _record_session_start(self, payload: Dict[str, Any]) -> None:
-        self.session_started.set()
         self.reported_session_id = payload.get("session_id") or self.reported_session_id
         self.transcript_path = payload.get("transcript_path") or self.transcript_path
-        if self.ticket.get("resume_session_id") and self.transcript_path and self._usage_before is None:
-            path = Path(self.transcript_path)
-            self._usage_before = self.adapter.read_usage(path) if path.exists() else empty_usage()
         cwd = payload.get("cwd")
         if cwd:
             self.effective_cwd = Path(cwd)
             if self._policy is not None and self.effective_cwd not in self._policy.extra_dirs:
                 self._policy.extra_dirs = (*self._policy.extra_dirs, self.effective_cwd)
+        if self.ticket.get("resume_session_id") and self._usage_before is None:
+            path = Path(self.transcript_path) if self.transcript_path else self.adapter.transcript_path(
+                str(self.effective_cwd or self.ticket.get("cwd") or ""),
+                self.reported_session_id or str(self.ticket["resume_session_id"]),
+            )
+            if path is not None:
+                self.transcript_path = self.transcript_path or str(path)
+                self._usage_before = self.adapter.read_usage(path) if path.exists() else empty_usage()
+        self.session_started.set()
 
     def _user_prompt_submit(self, payload: Dict[str, Any]) -> Reply:
         if (self.ticket.get("resume_session_id") and not self.session_started.is_set()
@@ -323,8 +329,12 @@ class Session:
             self._allowed_calls.add(tool, tool_input)
             return Reply.allow()
         if verdict.reason != PLAN_WITH_OPERATOR:    # a plan handed to the operator is not a refusal
-            self.denials.append({"tool": tool, "reason": verdict.reason, "stage": "PreToolUse",
-                                 "input": {k: v for k, v in tool_input.items() if k in ("command", "file_path", "path")}})
+            denial_input = {k: v for k, v in tool_input.items() if k in ("command", "file_path", "path")}
+            if not denial_input and intent.command:
+                denial_input["command"] = intent.command
+            elif not denial_input and intent.paths:
+                denial_input["path"] = intent.paths[0]
+            self.denials.append({"tool": tool, "reason": verdict.reason, "stage": "PreToolUse", "input": denial_input})
         return Reply.deny(verdict.reason)
 
     def _permission_request(self, payload: Dict[str, Any]) -> Reply:
@@ -454,12 +464,14 @@ class Session:
         session_tools = self._session_tools()
         self._set_policy(cwd, preset, session_tools)
         ctx, worktree = self._launch_context(cwd, ticket_path, system_prompt_path, session_tools)
-        prepared = self.adapter.prepare(ctx)
-        self._cleanup_paths = tuple(prepared.cleanup_paths)
         try:
+            prepared = self.adapter.prepare(ctx)
+            self._cleanup_paths = tuple(prepared.cleanup_paths)
             self._spawn(preset, ctx, prepared, session_tools, cwd, worktree)
             exit_reason = self._wait_for_turn(preset)
             self._terminate()
+            if self._drain_thread is not None:
+                self._drain_thread.join(timeout=2.0)
             return self._collect(exit_reason, cwd, binary or preset.binary)
         except Exception:
             self._shred_session_credentials()
@@ -590,7 +602,9 @@ class Session:
         }, github=self._github.environment())
         self.proc = spawn_on_pty(args, cwd=cwd, env=env, rows=PTY_ROWS, cols=PTY_COLS)
         self.pgid = self.proc.pid
-        threading.Thread(target=self._drain, args=(self.proc,), daemon=True, name=f"pty-drain-{self.task_id}").start()
+        self._drain_thread = threading.Thread(target=self._drain, args=(self.proc,), daemon=True,
+                                              name=f"pty-drain-{self.task_id}")
+        self._drain_thread.start()
         log.info("task %s: %s session %s started (pid %s) in %s%s", self.task_id, preset.id, self.session_id, self.proc.pid, cwd,
                  f" worktree={worktree}" if worktree else "")
 
@@ -699,18 +713,18 @@ class Session:
         if not text and preset.turn_end == TURN_END_PROCESS_EXIT:
             text = bytes(self.output_tail).decode("utf-8", "replace").strip()   # print mode: stdout IS the answer
         tail = bytes(self.output_tail).decode("utf-8", "replace")
-        if exit_reason == turn_end.COMPLETED and turn_end.partial_hook_failure(
-            preset, pre_tool_use_seen=self.pre_tool_use_seen, tail=tail
-        ):
+        partial_hook = exit_reason == turn_end.COMPLETED and turn_end.partial_hook_failure(
+            preset, pre_tool_use_seen=self.pre_tool_use_seen, tail=tail)
+        if partial_hook:
             exit_reason = turn_end.UNGATED_EXIT
         ungated = exit_reason == turn_end.UNGATED_EXIT
         if ungated:
             text = ""                       # PRD-253 S0.2: nothing a run without the gate produced is reported
-        elif transcript and transcript.exists():
+        elif exit_reason == turn_end.COMPLETED and transcript and transcript.exists():
             text += "".join(f"\n\n[{note}]" for note in self.adapter.record_notes(transcript))
         status, error = turn_end.describe(
             exit_reason, cli=os.path.basename(binary), returncode=self.proc.returncode if self.proc else None,
-            tail=tail[-1500:],
+            tail=tail[-1500:], preset_id=preset.id, partial_hook=partial_hook,
             startup_window=turn_end.startup_timeout(preset, self.cfg.startup_timeout_seconds),
             session_timeout=self.cfg.session_timeout_seconds, stopped_by_host=self.stopped_by_host,
             failure=self.turn_failure,
