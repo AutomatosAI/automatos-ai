@@ -104,6 +104,9 @@ class CliPreset:
     session_id_excludes_worktree: bool = False  # Copilot: no --session-id beside --worktree; SessionStart reports its id
     worktree_takes_name: bool = False         # Claude: ``--worktree <name>``; Codex names its own
     system_prompt_flag: Optional[str] = None  # "--append-system-prompt-file"; None ⇒ the soul rides the bus (§6.9)
+    # PRD-283 D4: injected systemMessage steps persist in conversation trajectory across turns,
+    # so a resumed turn injects only the follow-up ticket rather than re-prepending the system prompt.
+    persists_injected_context: bool = False
     initial_prompt: str = PROMPT_POSITIONAL
     initial_prompt_flag: Optional[str] = None
     name_flag: Optional[str] = None           # "--name" — how the session shows in the CLI's own UI

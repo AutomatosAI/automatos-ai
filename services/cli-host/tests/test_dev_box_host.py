@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from automatos_cli_host import dev_box, env, session, session_prompt
+from automatos_cli_host import capabilities, dev_box, env, session_prompt
 from automatos_cli_host.adapters import adapter_for
 from automatos_cli_host.adapters.base import LaunchContext
 from automatos_cli_host.config import DEV_BOX_TOKEN_FILENAME, HostConfig, parse_args
@@ -145,9 +145,9 @@ def test_an_unsandboxed_dev_box_host_runs_the_session_as_before(short_tmp, fake_
 
 def test_the_host_announces_the_mode_only_with_the_sandbox(tmp_path):
     base = dict(state_dir=tmp_path / "state", cli_binaries={"claude": str(tmp_path / "no-such-claude")})
-    assert session.host_capabilities(HostConfig(**base))["dev_box"] is False
-    assert session.host_capabilities(HostConfig(**base, dev_box=True))["dev_box"] is True
-    assert session.host_capabilities(HostConfig(**base, dev_box=True, session_sandbox=NO_SANDBOX))["dev_box"] is False
+    assert capabilities.host_capabilities(HostConfig(**base))["dev_box"] is False
+    assert capabilities.host_capabilities(HostConfig(**base, dev_box=True))["dev_box"] is True
+    assert capabilities.host_capabilities(HostConfig(**base, dev_box=True, session_sandbox=NO_SANDBOX))["dev_box"] is False
 
 
 def test_the_host_says_at_start_whether_sessions_will_publish(tmp_path, caplog, identity):
