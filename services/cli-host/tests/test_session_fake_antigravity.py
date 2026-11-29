@@ -169,3 +169,13 @@ def test_missing_hooks_and_partial_hooks_fail_as_ungated_exit(
 
     _, sign_in, _, _ = _run_session(short_tmp, monkeypatch, scenario="sign-in")
     assert sign_in.status == "error" and ANTIGRAVITY.auth_probe.refusal in (sign_in.error or "")
+
+
+def test_a_turn_that_ends_on_its_model_quota_is_a_pause_not_a_failure(
+    short_tmp, fake_antigravity_home, monkeypatch, env_clean
+):
+    """PRD-283 S2.1: agy's quota sentence on its Stop error pauses the host for Antigravity."""
+    _, out, _, _ = _run_session(short_tmp, monkeypatch, scenario="quota")
+    assert out.exit_reason == "api_error"
+    assert out.status == "usage_limit" and out.error.startswith("paused: antigravity usage limit")
+    assert out.resets_at and out.reset_stated is False          # agy states no reset: the host re-checks

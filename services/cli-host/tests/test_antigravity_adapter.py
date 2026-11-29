@@ -188,6 +188,9 @@ def test_tool_intent_mcp_allowlist_and_policy_neutrality(fake_antigravity_home, 
     assert decide(a.tool_intent("run_command", {"CommandLine": "git status"}), ctx).allow
     assert decide(a.tool_intent("run_command", {"CommandLine": "git push origin main"}), ctx).behavior == "deny"
     assert decide(a.tool_intent("write_file", {"Path": str(cwd / "a.py")}), ctx).allow
+    # The same verdicts test_adapters.py proves through Claude's intents: a hold, and a write outside the tree.
+    assert decide(a.tool_intent("run_command", {"CommandLine": "rm -rf build"}), ctx).behavior == "ask"
+    assert decide(a.tool_intent("write_file", {"Path": "/etc/passwd"}), ctx).behavior == "deny"
     assert decide(a.tool_intent("read_file", {"Path": str(plugin_dir / "settings.json")}), ctx).behavior == "deny"
     assert decide(a.tool_intent("run_command", {"CommandLine": f"cat {plugin_dir}/settings.json"}), ctx).behavior == "deny"
 
