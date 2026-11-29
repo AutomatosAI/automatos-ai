@@ -159,15 +159,20 @@ def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequen
 
 
 def sweep_stale_credentials(state_dir: Path) -> None:
-    """Remove leftover sibling plugin dirs and top-level credential files left by
-    a previous crashed host run (PRD-283 S0.3)."""
+    """Remove what a previous crashed host run left holding a ticket's token
+    (PRD-283 S0.3): sibling plugin dirs, the credential files in each session's
+    host-only config folder, and any a host from before that folder left in a
+    session folder itself."""
     for entry in _iter_real_dir(Path(state_dir) / PLUGINS_DIRNAME, "stale plugins root"):
         _remove_path(entry, f"stale plugin dir {entry}")
-    for session_dir in _iter_real_dir(Path(state_dir) / "sessions", "stale sessions root"):
-        if session_dir.is_symlink() or not session_dir.is_dir():
+    sessions = Path(state_dir) / "sessions"
+    folders = [*_iter_real_dir(sessions / HOST_CONFIG_DIRNAME, "stale host config root"),
+               *(d for d in _iter_real_dir(sessions, "stale sessions root") if d.name != HOST_CONFIG_DIRNAME)]
+    for folder in folders:
+        if folder.is_symlink() or not folder.is_dir():
             continue
         for name in CREDENTIAL_SESSION_FILES:
-            _remove_path(session_dir / name, f"stale {name} in {session_dir.name}")
+            _remove_path(folder / name, f"stale {name} in {folder.name}")
 
 
 __all__ = [

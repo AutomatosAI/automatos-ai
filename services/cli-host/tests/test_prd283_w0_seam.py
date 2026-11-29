@@ -158,10 +158,13 @@ def test_shred_and_startup_sweep_remove_sibling_plugin_dirs_and_off_limits_block
     stale_plugin = state_dir / PLUGINS_DIRNAME / "stale-1"
     stale_plugin.mkdir(parents=True)
     (stale_plugin / "settings.json").write_text("{}", encoding="utf-8")
-    (session_dir / "mcp.json").write_text("{}", encoding="utf-8")
+    (config_dir / "mcp.json").write_text("{}", encoding="utf-8")
+    (config_dir / "settings.json").write_text("{}", encoding="utf-8")
+    (session_dir / "mcp.json").write_text("{}", encoding="utf-8")      # left by a host from before the config folder
     sweep_stale_credentials(state_dir)
     assert not stale_plugin.exists()
-    assert not (session_dir / "mcp.json").exists()
+    assert not (config_dir / "mcp.json").exists() and not (session_dir / "mcp.json").exists()
+    assert (config_dir / "settings.json").exists()                     # only credentials go; the folder is not a session
 
 
 # ── S0.4: turn_end Antigravity sign-in, usage errors, and partial-hook check ─
