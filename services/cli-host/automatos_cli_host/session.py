@@ -161,6 +161,10 @@ class Session:
     hook_env: Optional[Dict[str, str]] = None
     # The API error that ended the turn (Claude Code's StopFailure), in its own words.
     turn_failure: Optional[str] = None
+    pre_tool_use_seen: bool = False
+    _cleanup_paths: Tuple[Path, ...] = ()
+    _contract_injected: bool = False
+    plan_turn: bool = False                           # Plan on a CLI with no plan tool: final message is the plan
 
     def __init__(self, ticket: Dict[str, Any], cfg: HostConfig, allow_roots: List[str],
                  sock_path: Path, default_root: Optional[str], workspace_id: str = ""):
@@ -209,13 +213,8 @@ class Session:
         self._recent_output = b""                      # the drain thread's own window, for the parked check
         self.parked = threading.Event()                # F083: the CLI holds its turn at its usage limit
         self.terminal_log: Optional[BoundedLog] = None
-        self._contract_injected = False
-        self.pre_tool_use_seen = False
-        self._cleanup_paths: Tuple[Path, ...] = ()
         self._policy: Optional[PolicyContext] = None
-        # PRD-253 Wave P: the mode is chosen before the ticket file is written.
-        self.permission_mode: str = MODE_EDITS
-        self.plan_turn = False                        # Plan on a CLI with no plan tool: the final message is the plan
+        self.permission_mode: str = MODE_EDITS        # PRD-253 Wave P: chosen before the ticket file is written
         self.plan: Optional[Dict[str, Any]] = None    # {"text", "approved_in_turn"} once the turn produced one
         self._full_bash: Sequence[str] = ()
 
@@ -267,20 +266,26 @@ class Session:
             return self._pre_tool_use(payload)
         if event == "PermissionRequest":
             return self._permission_request(payload)
+        self._record_lifecycle_event(event, payload)
+        return Reply.none()
+
+    def _record_lifecycle_event(self, event: str, payload: Dict[str, Any]) -> None:
         if event == "SessionStart":
             self._record_session_start(payload)
-        elif event == "PostToolUse":
+            return
+        if event == "PostToolUse":
             self._track_file(payload)
-        elif event == "Notification":
+            return
+        if event == "Notification":
             self.notifications.append({"type": payload.get("notification_type"), "message": payload.get("message")})
-        elif event == TURN_FAILED_EVENT:
+            return
+        if event == TURN_FAILED_EVENT:
             self.turn_failure = turn_end.api_error_words(payload)
         elif event == "Stop":
             self.last_assistant_message = payload.get("last_assistant_message") or self.last_assistant_message
             self.stopped.set()
         elif event == "SessionEnd":
             self.ended.set()
-        return Reply.none()
 
     def _turn_context(self) -> str:
         """What the session is told with its first prompt: the ticket — and, for a CLI
