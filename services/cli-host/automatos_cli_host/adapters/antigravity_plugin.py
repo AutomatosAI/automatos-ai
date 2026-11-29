@@ -1,6 +1,6 @@
 """Antigravity per-session ephemeral plugin, settings, and operator probes (PRD-283 D2, D6, D7).
 
-All host control files for a turn live inside ``<state_dir>/plugins/<task_id>/``
+All host control files for a turn live inside ``<state_dir>/sessions/.host-config/<task_id>/``
 (mode ``0700``), which sits under ``ctx.off_limits`` and is NEVER added to
 ``ctx.extra_dirs``:
 

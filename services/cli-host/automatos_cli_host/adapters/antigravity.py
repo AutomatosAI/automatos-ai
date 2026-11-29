@@ -1,7 +1,7 @@
 """Google Antigravity CLI (``agy``) — hooks tier via ``agy -p`` (PRD-283).
 
 * Per-session sibling plugin & settings directory under
-  ``<state_dir>/plugins/<task_id>/`` (inside ``ctx.off_limits``, outside
+  ``<state_dir>/sessions/.host-config/<task_id>/`` (inside ``ctx.off_limits``, outside
   ``ctx.extra_dirs``), passed via ``--settings`` and ``--add-dir`` so Automatos
   never writes to the operator's repository or ``~/.gemini/`` config files.
 * Strict fail-closed gate: ``toolPermission: "request-review"`` + ``agentMode: ""``;

@@ -23,7 +23,7 @@ and **GitHub Copilot** (hooks tier — `copilot -p` per turn in a per-agent
 `COPILOT_HOME`, Claude-format hooks; `copilot login` with your Copilot seat, see
 [GitHub Copilot CLI](#github-copilot-cli-prd-253) below) and **Antigravity**
 (hooks tier — `agy -p` per turn with an ephemeral per-session plugin bundle under
-`<state_dir>/plugins/<task_id>/`, macOS in Wave 1, see
+`<state_dir>/sessions/.host-config/<task_id>/`, macOS in Wave 1, see
 [Antigravity CLI](#antigravity-cli-prd-283) below).
 
 The host announces every CLI in the registry with `served: true/false` and why;
@@ -571,7 +571,7 @@ refused before spawn.
 
 - **Per-session isolation.** The host never writes to your repository or to
   `~/.gemini/`. Each turn gets an ephemeral plugin directory under
-  `~/.automatos/cli-host/plugins/<ticket>/` (`0700`, inside `off_limits` and
+  `~/.automatos/cli-host/sessions/.host-config/<ticket>/` (`0700`, inside `off_limits` and
   deleted on turn end and host startup) holding session-only `settings.json`
   (passed via `--settings`, pinning `agentMode: ""` and
   `toolPermission: "request-review"`), `hooks.json` (all five lifecycle events),
