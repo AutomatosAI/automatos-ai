@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "gsap": "3.15.1",
-    "hyperframes": "0.9.70"
+    "hyperframes": "0.9.102"
   },
   "devDependencies": {
     "playwright-core": "1.65.1"
