@@ -14,4 +14,15 @@
 # other key fails the policy. The scan-allowlist workflow fails every day once an
 # entry has expired: fix the image, or renew the entry with a current reason.
 
-ignore: []
+ignore:
+  - vulnerability: CVE-2026-123158
+    package:
+      name: openssh-client
+      version: 1:10.0p1-7+deb13u4
+      type: deb
+    fix-state: not-fixed
+    reason: >-
+      Affects sshd password authentication on Linux with musl libc and no PAM
+      (e.g. Alpine). workspace-worker runs Debian 13 (glibc) with openssh-client
+      only and no sshd server; Debian marks it negligible / not-fixed.
+    expires: 2027-02-28
