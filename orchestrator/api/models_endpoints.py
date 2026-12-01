@@ -76,6 +76,25 @@ def get_platform_default_route(ctx: RequestContext = Depends(get_request_context
     return {"provider": provider, "model_id": model_id}
 
 
+@router.get(
+    "/policy",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_workspace_permission("agents:read"))],
+)
+def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
+    """PRD-284 US-302: install-wide model lock status for Settings and agent pickers.
+
+    Returns ``{locked, provider, allowed_models, default_model, system_model,
+    embedding_model}`` with no secrets. Protected with ``agents:read`` (same as
+    ``/platform-default``) and declared BEFORE ``/{model_id}`` so ``/policy``
+    never falls into model lookup.
+    """
+    from core.llm.model_policy_install import current_install_policy, unlocked_policy_dict
+
+    policy = current_install_policy()
+    return policy.to_public_dict() if policy is not None else unlocked_policy_dict()
+
+
 @router.get("/{model_id}", response_model=Dict[str, Any])
 def get_model(
     model_id: str,

@@ -371,6 +371,10 @@ async def llm_security_scan(
     if model is None:
         model = config.PLUGIN_LLM_SCAN_MODEL
 
+    from core.llm.model_policy_install import enforce_install_chat_model
+
+    enforce_install_chat_model("anthropic", model)
+
     try:
         import anthropic
     except ImportError:

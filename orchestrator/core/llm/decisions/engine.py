@@ -44,7 +44,8 @@ MODE_SHADOW = "shadow"
 MODE_LIVE = "live"
 MODES = (MODE_OFF, MODE_SHADOW, MODE_LIVE)
 
-PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM)
+PROVIDER_BEDROCK = "bedrock"
+PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM, PROVIDER_BEDROCK)
 
 # Stamped on every shadow row, so the rows before and after a change to the questions or
 # the state split cleanly when they are scored. Bump it with every such change. Rows
@@ -246,8 +247,26 @@ class DecisionEngine:
     def _build_backend(self, d: Dials) -> Any:
         if self._backend_factory is not None:
             return self._backend_factory(d)
+        from core.llm.model_policy_install import current_install_policy, enforce_install_chat_model
+
+        policy = current_install_policy()
         if d.provider == PROVIDER_LLM:
             return LLMDecisionAdapter(timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S))
+        if d.provider == PROVIDER_BEDROCK or (policy is not None and policy.allows_provider(d.provider)):
+            chosen_model = d.model or (policy.system_model if policy else None)
+            if policy is not None:
+                enforce_install_chat_model(policy.provider, chosen_model, policy=policy)
+            return LLMDecisionAdapter(
+                timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S),
+                provider_override=d.provider,
+                model_override=chosen_model,
+            )
+        if policy is not None:
+            logger.warning(
+                "[decision] route '%s' is disallowed under active install model policy (%s) — engine idle",
+                d.provider, policy.provider,
+            )
+            return None
         client = TypeSafeDecisionClient(
             provider=d.provider,
             model=d.model or DEFAULT_MODELS[d.provider],

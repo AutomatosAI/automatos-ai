@@ -87,6 +87,10 @@ from uuid import UUID
 
 from core import client_ip_settings, editions
 from core.auth import access_rule, bootstrap_admins
+from core.llm.model_policy_install import (
+    INSTALL_MODEL_SETTING_NAMES,
+    validate_install_model_settings,
+)
 
 # The issuer, client id and client secret (PRD-277 §5.10), then the install's public address.
 OIDC_START_UP_SETTINGS: Tuple[str, ...] = ("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "FRONTEND_URL")
@@ -413,6 +417,7 @@ def check_start_up(capabilities: editions.EditionCapabilities, settings: Mapping
     check_hosted_service_settings(capabilities, settings)
     check_device_pairing_setting(capabilities, settings)
     check_device_token_max_age(capabilities, settings)
+    validate_install_model_settings(capabilities, settings)
 
 
 def check_device_pairing_setting(capabilities: editions.EditionCapabilities, settings: Mapping[str, Any]) -> None:
@@ -547,6 +552,7 @@ __all__ = [
     "DEVICE_TOKEN_MAX_AGE_SETTING_NAMES",
     "HOSTED_SERVICE_SETTING_NAMES",
     "HOSTED_SWITCH_PROBLEM",
+    "INSTALL_MODEL_SETTING_NAMES",
     "DEFAULT_ROLE_NEEDS_RULE_PROBLEM",
     "DEFAULT_WORKSPACE_PROBLEM",
     "DISPLAY_NAME_MAX",

@@ -67,6 +67,20 @@ def _seed_system_settings() -> None:
         logger.info("System settings seeded: %d created, %d updated", created, updated)
 
 
+def _seed_bedrock_catalog() -> None:
+    """PRD-284 US-104: upsert allowed Bedrock models and deactivate disallowed rows under lock."""
+    from config import config
+    from core.database.database import get_db_session
+    from core.llm.bedrock_catalog import sync_locked_bedrock_catalog
+    from core.seeds.install_policy_seed import active_seed_policy
+
+    policy = active_seed_policy()
+    if policy is None:
+        return
+    with get_db_session() as db:
+        sync_locked_bedrock_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+
+
 def _seed_credential_types() -> None:
     """Credential types, LinkedIn's override included (core/seeds/credential_type_overrides.py).
 
@@ -149,6 +163,7 @@ def _seed_packages_create_only() -> None:
 SECTIONS: Tuple[Section, ...] = (
     ("System prompts", _seed_system_prompts),
     ("System settings", _seed_system_settings),
+    ("Bedrock model catalog", _seed_bedrock_catalog),
     ("Credential types", _seed_credential_types),
     ("Auto persona doctrine backfill", _sync_auto_personas),
     ("Built-in skills", _seed_builtin_skills),

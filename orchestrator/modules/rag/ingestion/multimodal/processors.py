@@ -717,6 +717,11 @@ def create_multimodal_processor(openai_key=None):
     """
     openai_client = None
     if openai_key:
+        from core.llm.model_policy_install import DisallowedModelError, check_install_provider
+
+        allowed, reason = check_install_provider("openai")
+        if not allowed:
+            raise DisallowedModelError(reason)
         from openai import OpenAI
         openai_client = OpenAI(api_key=openai_key)
     return MultimodalDocumentProcessor(openai_client=openai_client)

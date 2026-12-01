@@ -250,6 +250,11 @@ def _pool() -> ThreadPoolExecutor:
 
 def _client_call() -> Tuple[Optional[ChunkCall], Optional[str]]:
     """The Anthropic caller, or None and why the stage can't run (no key, no client library)."""
+    from core.llm.model_policy_install import DisallowedModelError, check_install_provider
+
+    allowed, reason = check_install_provider("anthropic")
+    if not allowed:
+        raise DisallowedModelError(reason)
     api_key = config.ANTHROPIC_API_KEY
     if not api_key:
         return None, "ANTHROPIC_API_KEY is not configured"
