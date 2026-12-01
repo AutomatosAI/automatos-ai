@@ -25,6 +25,7 @@ from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required, workspace_key_refusal
 from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
+from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -369,23 +370,31 @@ def _default_key_name(provider: str, typed: str) -> str:
     return f"My {typed.title()} Key"
 
 
+# Why a key for the locked provider itself is refused, by the lock's provider: under a lock no model
+# key is saved at all. Bedrock (PRD-284) runs on workload identity; your own model server (PRD-285
+# §5.9) is the install's, and a workspace's own would move its calls off it.
+_LOCKED_PROVIDER_KEY_REFUSALS = {
+    "bedrock": (
+        "Static Bedrock API keys are not allowed under an active Bedrock install lock: "
+        "this install authenticates to AWS Bedrock exclusively via workload identity."
+    ),
+    "own_server": OWN_SERVER_KEY_UNDER_LOCK,
+}
+
+
 def _enforce_install_provider(provider: str) -> None:
-    """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers (and static
-    Bedrock keys under a workload-identity Bedrock lock) with HTTP 422."""
+    """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers with HTTP 422, and a
+    key for the locked provider itself (``_LOCKED_PROVIDER_KEY_REFUSALS``): static Bedrock keys under a
+    workload-identity Bedrock lock, a workspace's own server under a lock on the install's (PRD-285)."""
     policy = current_install_policy()
     if policy is None:
         return
     allowed, reason = check_install_provider(provider, policy=policy)
     if not allowed:
         raise HTTPException(status_code=422, detail=reason)
-    if policy.provider == "bedrock":
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Static Bedrock API keys are not allowed under an active Bedrock install lock: "
-                "this install authenticates to AWS Bedrock exclusively via workload identity."
-            ),
-        )
+    refusal = _LOCKED_PROVIDER_KEY_REFUSALS.get(policy.provider)
+    if refusal:
+        raise HTTPException(status_code=422, detail=refusal)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────

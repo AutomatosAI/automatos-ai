@@ -4,7 +4,9 @@ An agent's own model is chosen on the agent. Eight other callers choose their pr
 settings: the orchestrator and system tiers, memory distilling, the decision engine, the spoken
 model, the blog cover image, embeddings and rerank. Outside an install lock this list is the only
 place a person can see where each of them goes, and whether that is this install's own model
-server. ``GET /api/models/where-calls-go`` returns it.
+server. ``GET /api/models/where-calls-go`` returns it. Under an install lock (PRD-284, PRD-285 §5.9)
+a caller whose route the lock refuses reads "refused", the blog cover image always under a lock on
+the install's own model server, and rerank "off".
 
 Each caller is read through its own resolver, never a second copy of its rule:
 
@@ -67,10 +69,19 @@ class Caller:
     read: Callable[[], Route]
 
 
+def _lock_refuses(provider: Optional[str], model: Optional[str]) -> bool:
+    """Does the install's model lock (PRD-284, PRD-285 §5.9) refuse ``provider`` and ``model``? Never
+    when the install is not locked."""
+    from core.llm.model_policy_install import check_install_chat_model
+
+    return not check_install_chat_model(provider, model)[0]
+
+
 def manager_route(service_name: str, provider: Optional[str] = None, model: Optional[str] = None) -> Route:
     """Where a manager the caller builds sends its calls. Building it makes no call; a tier with
     no provider or model set refuses with ``ValueError``, which is "not set". The install's model
-    lock refusing the model (``DisallowedModelError``, itself a ``ValueError``) is "refused"."""
+    lock refusing the model (``DisallowedModelError``, itself a ``ValueError``) is "refused", and so
+    is a built route the lock refuses: the lock refuses it when the client is built, at the call."""
     from core.llm.manager import create_llm_manager
     from core.llm.model_policy_install import DisallowedModelError
 
@@ -81,7 +92,8 @@ def manager_route(service_name: str, provider: Optional[str] = None, model: Opti
         return Route(provider, model, STATE_REFUSED)
     except ValueError:
         return Route(provider, model, STATE_NOT_SET)
-    return Route(built.provider.value, built.model, STATE_ON)
+    state = STATE_REFUSED if _lock_refuses(built.provider.value, built.model) else STATE_ON
+    return Route(built.provider.value, built.model, state)
 
 
 def _orchestrator() -> Route:
@@ -109,7 +121,7 @@ def _decision_route(dials: Any, policy: Any) -> Route:
         return manager_route(SERVICE_NAME)
     if kind == engine.ROUTE_MANAGER:
         return manager_route(SERVICE_NAME, dials.provider, model) if model else Route(dials.provider, None, STATE_NOT_SET)
-    state = STATE_OFF if kind == engine.ROUTE_REFUSED else STATE_ON
+    state = STATE_REFUSED if kind == engine.ROUTE_REFUSED else STATE_ON  # refused: only under a lock
     return Route(dials.provider, model, state)
 
 
@@ -129,13 +141,22 @@ def _spoken_model() -> Route:
     chosen = spoken_model()
     if chosen is None:  # SPOKEN_MODE_PROVIDER or SPOKEN_MODE_MODEL empty: spoken turns keep the agent's model
         return Route(None, None, STATE_OFF)
-    return Route(chosen.provider, chosen.model, STATE_ON)
+    # A spoken model the install's lock refuses is never used: spoken turns keep the agent's model.
+    state = STATE_REFUSED if _lock_refuses(chosen.provider, chosen.model) else STATE_ON
+    return Route(chosen.provider, chosen.model, state)
 
 
 def _blog_cover() -> Route:
+    """Off when its provider makes no images (your own model server); refused under an install lock
+    that refuses it, and under a lock on the install's own model server whatever it names: that
+    server answers chat, not images, and every other provider is the lock's refusal (PRD-285 §5.9)."""
     from core.llm.caller_routes import cover_image_refusal, cover_image_route
+    from core.llm.model_policy_install import current_install_policy
+    from core.llm.own_server_lock import locks_to_own_server
 
     provider, model = cover_image_route()
+    if _lock_refuses(provider, model) or locks_to_own_server(current_install_policy()):
+        return Route(provider, model, STATE_REFUSED)
     return Route(provider, model, STATE_OFF if cover_image_refusal(provider) else STATE_ON)
 
 

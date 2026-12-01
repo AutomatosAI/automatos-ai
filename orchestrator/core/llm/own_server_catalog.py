@@ -143,6 +143,23 @@ def _install_for_workspaces(db: Any, rows: List[Any], default_workspace_id: Opti
     return installed
 
 
+def named_entries(raw: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
+    """Each model the setting names, with why its entry is refused (None: the seed accepts it), judged as
+    the seed judges it (``_entry_fields``: the name, the size rule, the two abilities). A name given twice
+    keeps its first entry, as the seed does. None when the setting is not a JSON list. PRD-285 §5.9: the
+    start-up of an install locked to its own model server asks it, so no model the lock allows is one the
+    seed would skip."""
+    entries = _parsed(raw)
+    if entries is None:
+        return None
+    named: Dict[str, Optional[str]] = {}
+    for entry in entries:
+        model_id = entry.get("model_id") if isinstance(entry, dict) else None
+        if isinstance(model_id, str) and model_id.strip():
+            named.setdefault(model_id.strip(), _entry_fields(entry).get("refused"))
+    return named
+
+
 def sync_own_server_catalog(db: Any, raw: Optional[str], *, default_workspace_id: Optional[str] = None) -> Dict[str, int]:
     """Seed the install's own model server's models from ``raw`` (the ``OWN_MODEL_MODELS`` setting).
 
@@ -162,4 +179,4 @@ def sync_own_server_catalog(db: Any, raw: Optional[str], *, default_workspace_id
     return counts
 
 
-__all__ = ["MAX_MODEL_ID_LENGTH", "sync_own_server_catalog"]
+__all__ = ["MAX_MODEL_ID_LENGTH", "named_entries", "sync_own_server_catalog"]

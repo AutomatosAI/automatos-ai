@@ -6,7 +6,7 @@ Provides:
   them automatically).
 - ``locked_default_for(category, key, fallback, policy)``: computes the seeded
   ``default_value`` under an active install lock so ``POST /reset-to-defaults``
-  always resets to the locked Bedrock route.
+  always resets to the locked route (Bedrock, or the install's own model server, PRD-285 §5.9).
 - ``reconciled_value_if_disallowed(category, key, current_value, target_default, policy)``:
   returns ``target_default`` only when an existing stored value violates the
   active install lock; rows already satisfying the lock stay untouched.
@@ -22,6 +22,7 @@ from uuid import UUID
 
 from config import config
 from core.llm.model_policy_install import (
+    OWN_SERVER,
     InstallModelPolicy,
     check_system_setting_write,
     policy_from_values,
@@ -50,16 +51,27 @@ def active_seed_policy() -> Optional[InstallModelPolicy]:
     )
 
 
+def _lock_embedding_dimension(policy: InstallModelPolicy) -> Optional[int]:
+    """The size of the lock's embeddings: a Bedrock model's own; under a lock on the install's own model
+    server the size declared for it, ``OWN_MODEL_EMBEDDING_DIMENSION`` (PRD-285 §5.10), None while it is
+    not. Read from ``config`` here so the seed fingerprint tracks it (``CONFIG_NAMES``): a new size runs
+    the seeds again and the stored ``embeddings.dimensions`` follows it."""
+    if policy.provider == OWN_SERVER and not config.OWN_MODEL_EMBEDDING_DIMENSION:
+        return None
+    return policy.expected_embedding_dimension()
+
+
 def locked_default_for(
     category: str,
     key: str,
     fallback: Optional[str],
     policy: Optional[InstallModelPolicy],
 ) -> Optional[str]:
-    """Return the locked ``default_value`` for ``(category, key)`` when locked."""
+    """Return the locked ``default_value`` for ``(category, key)`` when locked: the lock's provider and
+    models, whichever provider it holds (Bedrock, PRD-284; the install's own model server, PRD-285)."""
     if policy is None:
         return fallback
-    dim = policy.expected_embedding_dimension()
+    dim = _lock_embedding_dimension(policy)
     overrides: Dict[tuple[str, str], Optional[str]] = {
         ("orchestrator_llm", "provider"): policy.provider,
         ("orchestrator_llm", "model"): policy.default_model,

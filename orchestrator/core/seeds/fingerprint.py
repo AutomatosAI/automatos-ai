@@ -72,6 +72,7 @@ INPUT_FILES = (
     "core/llm/model_policy_install.py",
     "core/llm/new_agent_model.py",
     "core/llm/own_server_catalog.py",
+    "core/llm/own_server_lock.py",
     "core/llm/own_server_models.py",
     "core/monitoring/request_log_guard.py",
     "core/services/anthropic_catalog_sync.py",
@@ -87,7 +88,8 @@ INPUT_GLOBS = ("scripts/seed_*.py",)
 UNHASHED_MODULES = ("core.models", "core.database", "config")
 # The config values the seeders read (seed_local_first_run, seed_system_settings,
 # seed_brand_designer, install_policy_seed, leader_stage and seed_models for your own model
-# server's list and the two size settings that judge its entries). AUTH_EDITION is read
+# server's list and the two size settings that judge its entries; install_policy_seed for the
+# embedding size a lock on your own model server declares). AUTH_EDITION is read
 # through core.editions.
 CONFIG_NAMES = (
     "AUTH_EDITION",
@@ -101,6 +103,7 @@ CONFIG_NAMES = (
     "ENTERPRISE_SYSTEM_MODEL",
     "LOCAL_OPERATOR_EMAIL",
     "NEXT_PUBLIC_API_URL",
+    "OWN_MODEL_EMBEDDING_DIMENSION",
     "OWN_MODEL_MIN_INPUT_TOKENS",
     "OWN_MODEL_MODELS",
 )
