@@ -157,23 +157,36 @@ def with_workload_identity(llm_config: Any) -> Any:
                    base_url=workload_identity_region(provider, llm_config.base_url, on_role=on_role))
 
 
+def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
+    """The workspace's own active key row for ``provider_name`` when it has switched the override on,
+    else None. Never decrypted here; a database error is raised to the caller.
+
+    The row ``_byok_key`` resolves, so whoever asks which address serves a workspace (PRD-285
+    ``own_server_models.serving_workspace``) sees the row its calls use.
+    """
+    from core.models.core import UserApiKey
+    from core.models.workspaces import Workspace
+
+    workspace = db.query(Workspace).get(workspace_id)
+    if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
+        return None
+    row = (db.query(UserApiKey)
+           .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.provider == provider_name,
+                   UserApiKey.is_active.is_(True))
+           .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
+    if row is None:
+        logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
+    return row
+
+
 def _byok_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKey, OwnKeyLookupFailed, None]:
     """The workspace's own key, when it has switched the override on for this provider;
     ``OwnKeyLookupFailed`` when it could not be read."""
     try:
         from core.credentials.encryption import get_encryption_service
-        from core.models.core import UserApiKey
-        from core.models.workspaces import Workspace
 
-        workspace = db.query(Workspace).get(workspace_id)
-        if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
-            return None
-        row = (db.query(UserApiKey)
-               .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.provider == provider_name,
-                       UserApiKey.is_active.is_(True))
-               .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
+        row = own_key_row(db, provider_name, workspace_id)
         if row is None:
-            logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
             return None
         logger.info("Resolved BYOK API key for '%s' workspace=%s", provider_name, workspace_id)
         return ResolvedKey(api_key=get_encryption_service().decrypt(row.encrypted_key), source="byok", is_byok=True,
@@ -199,13 +212,28 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
     return resolved.base_url if isinstance(resolved, ResolvedKey) else None
 
 
+def _operator_workspace_key(provider_name: str) -> Optional[str]:
+    """The operator workspace's key for ``provider_name``, or None.
+
+    None for your own model server (kind ``own``, PRD-285 §5.2): that tier hands back a key without
+    the address saved with it, so the operator workspace's key would be sent to the install's
+    address. The operator workspace's own server is its own, reached through its own key.
+    """
+    from core.llm.providers import KIND_OWN, get_spec
+    from core.llm.workspace_keys import get_platform_workspace_key
+
+    spec = get_spec(provider_name)
+    if spec is not None and spec.kind == KIND_OWN:
+        return None
+    return get_platform_workspace_key(provider_name)
+
+
 def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     """The operator workspace's key, then the credential store's, then the env's."""
     from core.credentials.resolver import get_credential_resolver
     from core.llm.providers import env_api_key
-    from core.llm.workspace_keys import get_platform_workspace_key
 
-    ws_key = get_platform_workspace_key(provider_name)
+    ws_key = _operator_workspace_key(provider_name)
     if ws_key:
         logger.info("Resolved platform key from operator workspace store for '%s' (%s)", provider_name, agent_name)
         return ResolvedKey(api_key=ws_key, source="platform_workspace", is_byok=False, provider=provider_name)
@@ -244,5 +272,5 @@ def _credential(resolver: Any, name: str) -> Optional[str]:
 
 __all__ = [
     "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
-    "resolve_provider_key", "with_workload_identity",
+    "own_key_row", "resolve_provider_key", "with_workload_identity",
 ]

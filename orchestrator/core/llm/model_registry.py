@@ -189,6 +189,8 @@ class ModelRegistry:
             if route:
                 model = q.filter(LLMModel.serving_provider == route).first()
         if model is None:
+            # PRD-285 §5.4: a name alone never selects a row on your own model server (it is one server's)
+            q = q.filter(LLMModel.serving_provider != "own_server")
             model = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
         
         if model:

@@ -203,10 +203,12 @@ def estimate_turn_budget(
         model_id = getattr(cfg, "model", None) if cfg is not None else None
         if not model_id:
             return {}
+        provider = getattr(getattr(cfg, "provider", None), "value", None)
         return {
             "model_id": model_id,
             "est_input_tokens": int(count_message_tokens(messages or [])),
             "est_output_tokens": int(getattr(cfg, "max_tokens", None) or 0),
+            **({"model_provider": provider} if provider else {}),  # PRD-285 §5.8: priced by its route
         }
     except Exception:
         logger.debug("[PRD-192 S3] turn budget estimate skipped", exc_info=True)

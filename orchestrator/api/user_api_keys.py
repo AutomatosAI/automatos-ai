@@ -216,23 +216,14 @@ def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
     """A models-list call at the address saved with the key, else the install's own, with a
     timeout and no retries, as Azure's check (PRD-285 §5.3). A failure raises ``KeyCheckFailed``
     with a plain sentence naming the host and the reason; with no address there is nothing to ask."""
-    import openai
     from core.llm.byok_endpoint import endpoint_http_client
-    from core.llm.endpoint_check import failure_sentence, lists_models, not_a_model_list
+    from core.llm.endpoint_check import list_models_at
 
     address = base_url or provider_registry.install_endpoint(spec.slug)
     if not address:
         return "Key saved (no address to check it against)"
-    kwargs = {"api_key": raw_key, "base_url": address, "timeout": AZURE_CHECK_TIMEOUT_SECONDS, "max_retries": 0}
     http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
-    if http_client:
-        kwargs["http_client"] = http_client
-    try:
-        answer = openai.OpenAI(**kwargs).models.list()
-    except Exception as exc:  # the reason goes to the person; nothing from the key is in it
-        raise KeyCheckFailed(failure_sentence(address, exc, openai)) from exc
-    if not lists_models(answer):
-        raise KeyCheckFailed(not_a_model_list(address))
+    list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
     return KEY_VALID
 
 
@@ -348,6 +339,15 @@ def _key_to_store(provider: str, raw: str) -> str:
     return raw
 
 
+def _default_key_name(provider: str, typed: str) -> str:
+    """The name a key is saved under when none is given: "My <Provider> Key", or for your own model
+    server (kind ``own``) the provider's label, "Your own model server" (PRD-285)."""
+    spec = provider_registry.get_spec(provider)
+    if spec is not None and spec.kind == provider_registry.KIND_OWN:
+        return spec.label
+    return f"My {typed.title()} Key"
+
+
 def _enforce_install_provider(provider: str) -> None:
     """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers (and static
     Bedrock keys under a workload-identity Bedrock lock) with HTTP 422."""
@@ -401,7 +401,7 @@ async def add_api_key(
         base_url=endpoint,
         provider_workspace_id=workspace_id,
         key_fingerprint=key_fingerprint(raw_key) if workspace_id else None,
-        display_name=body.display_name or f"My {body.provider.title()} Key",
+        display_name=body.display_name or _default_key_name(provider, body.provider),
         is_active=validation.valid,
         usage_count=0,
         last_used_at=validation.tested_at if validation.valid else None,

@@ -700,6 +700,9 @@ class Config:
     # PRD-285: where the install's own model server answers the OpenAI protocol (http or https,
     # any address the operator names). Empty: the install has none.
     OWN_MODEL_BASE_URL: str = os.getenv("OWN_MODEL_BASE_URL", "")
+    # PRD-285 §5.4: the models on that server, a JSON list of {"model_id", "context_window",
+    # "max_output_tokens"?, "supports_functions"?, "supports_vision"?}; seeded at the leader stage.
+    OWN_MODEL_MODELS: str = os.getenv("OWN_MODEL_MODELS", "")
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).

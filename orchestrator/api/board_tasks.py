@@ -1410,12 +1410,13 @@ def _estimate_board_task_cost_usd(db, task_id: int, agent_id: int) -> float:
         )
         est_in = count_tokens(prompt_text or "")
 
-        model_id = None
+        model_id = provider = None
         est_out = 0
         agent = db.query(Agent).get(agent_id) if agent_id else None
         mc = getattr(agent, "model_config", None) or {}
         if isinstance(mc, dict):
             model_id = mc.get("model_id")
+            provider = mc.get("provider")  # PRD-285 §5.8: a free route costs 0 whatever the name
             try:
                 est_out = int(mc.get("max_tokens") or 0)
             except (TypeError, ValueError):
@@ -1430,7 +1431,7 @@ def _estimate_board_task_cost_usd(db, task_id: int, agent_id: int) -> float:
                 est_out = 0
 
         if model_id:
-            priced = _pricing.estimate_cost_usd(db, model_id, est_in, est_out)
+            priced = _pricing.estimate_route_cost_usd(db, model_id, provider, est_in, est_out)
             if priced is not None:
                 return float(priced)
         # No model / registry miss ⇒ the ONE flat last-resort, inside pricing.

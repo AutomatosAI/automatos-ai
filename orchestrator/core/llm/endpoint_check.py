@@ -60,4 +60,22 @@ def lists_models(answer: Any) -> bool:
     return isinstance(getattr(answer, "data", None), list)
 
 
-__all__ = ["KeyCheckFailed", "address_label", "failure_sentence", "lists_models", "not_a_model_list"]
+def list_models_at(address: str, api_key: str, timeout: float, http_client: Any = None) -> list:
+    """The models the server at ``address`` lists (``GET {address}/models``), with a timeout and no
+    retries: the key check and the "models on your server" list both ask this way (PRD-285 §5.3,
+    §5.4). Raises ``KeyCheckFailed`` with the plain sentence for a failure."""
+    import openai
+
+    kwargs = {"api_key": api_key, "base_url": address, "timeout": timeout, "max_retries": 0}
+    if http_client:
+        kwargs["http_client"] = http_client
+    try:
+        answer = openai.OpenAI(**kwargs).models.list()
+    except Exception as exc:  # the reason goes to the person; nothing from the key is in it
+        raise KeyCheckFailed(failure_sentence(address, exc, openai)) from exc
+    if not lists_models(answer):
+        raise KeyCheckFailed(not_a_model_list(address))
+    return answer.data
+
+
+__all__ = ["KeyCheckFailed", "address_label", "failure_sentence", "list_models_at", "lists_models", "not_a_model_list"]

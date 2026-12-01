@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from api.llm_marketplace import PRICE_TIER_UNKNOWN, price_tier_for, route_capabilities, route_key, route_price
+from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
 from core.models.core import LLMModel
@@ -68,14 +69,15 @@ def _item(row: Any) -> Dict[str, Any]:
 
 
 def read_llms(db: Session, limit: int, offset: int) -> List[Dict[str, Any]]:
-    """Up to ``limit`` active LLM routes from ``offset``, each as its public item."""
+    """Up to ``limit`` active LLM routes from ``offset``, each as its public item. A model a workspace added
+    to its own model server is that workspace's and never listed here (PRD-285 §5.4)."""
     rows = (
         db.query(
             LLMModel.id, LLMModel.provider, LLMModel.serving_provider, LLMModel.model_id, LLMModel.display_name,
             LLMModel.description, LLMModel.category, LLMModel.tags, LLMModel.context_window,
             LLMModel.input_cost_per_1k_tokens, LLMModel.output_cost_per_1k_tokens, LLMModel.capabilities,
         )
-        .filter(LLMModel.status == ACTIVE_ROUTE)
+        .filter(LLMModel.status == ACTIVE_ROUTE, own_server.install_rows_clause())  # PRD-285: no workspace's own
         .order_by(
             LLMModel.install_count.desc().nullslast(), LLMModel.is_featured.desc().nullslast(),
             LLMModel.display_name, LLMModel.id,

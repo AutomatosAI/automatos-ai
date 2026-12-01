@@ -81,6 +81,17 @@ def _seed_bedrock_catalog() -> None:
         sync_locked_bedrock_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
 
 
+def _seed_own_server_models() -> None:
+    """PRD-285 §5.4: the install's own model server's models (``OWN_MODEL_MODELS``). Runs before the
+    Bedrock section, so a Bedrock install lock still retires every row it does not allow."""
+    from config import config
+    from core.database.database import get_db_session
+    from core.llm.own_server_catalog import sync_own_server_catalog
+
+    with get_db_session() as db:
+        sync_own_server_catalog(db, config.OWN_MODEL_MODELS, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+
+
 def _seed_credential_types() -> None:
     """Credential types, LinkedIn's override included (core/seeds/credential_type_overrides.py).
 
@@ -163,6 +174,7 @@ def _seed_packages_create_only() -> None:
 SECTIONS: Tuple[Section, ...] = (
     ("System prompts", _seed_system_prompts),
     ("System settings", _seed_system_settings),
+    ("Your own model server's models", _seed_own_server_models),
     ("Bedrock model catalog", _seed_bedrock_catalog),
     ("Credential types", _seed_credential_types),
     ("Auto persona doctrine backfill", _sync_auto_personas),

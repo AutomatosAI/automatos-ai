@@ -769,10 +769,16 @@ class LLMManager:
         """PRD-265 US-004: platform-funded customer work needs credits — the one
         gate every construction site passes (services.credits.gate). Raises
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
-        running cost has reached the workspace's balance)."""
+        running cost has reached the workspace's balance).
+
+        PRD-285 §5.5 rule 1 runs first, on the same thread: a call to your own model
+        server for a model with no row for the server that receives it is refused
+        (``ModelNotAdded``) before the client is built."""
+        from core.llm.own_server_models import refuse_a_model_not_added
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
+        refuse_a_model_not_added(getattr(self, "config", None), ctx.get("workspace_id"))
         before_platform_call(
             workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
             purpose=self._credit_purpose(),

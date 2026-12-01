@@ -158,6 +158,7 @@ def build_tool_caller_context(
     est_input_tokens: int = 0,
     est_output_tokens: int = 0,
     assign_lane: bool = False,
+    model_provider: Optional[str] = None,
     driving_user_id: Optional[Any] = None,
     system_role: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -203,6 +204,8 @@ def build_tool_caller_context(
         ctx["model_id"] = model_id
         ctx["est_input_tokens"] = int(est_input_tokens or 0)
         ctx["est_output_tokens"] = int(est_output_tokens or 0)
+        if model_provider:
+            ctx["model_provider"] = model_provider  # PRD-285 §5.8: a free route is priced at 0
     # PRD-224 US-005: a routing flag (not telemetry) — True when Auto's turn
     # routed the ASSIGN lane, so the executor injects _assign_lane and the
     # create-task handler auto-attaches supervision. The LLM cannot set this.
@@ -1589,6 +1592,7 @@ class StreamingChatService:
                     model_id=_turn_budget.get("model_id"),
                     est_input_tokens=_turn_budget.get("est_input_tokens", 0),
                     est_output_tokens=_turn_budget.get("est_output_tokens", 0),
+                    model_provider=_turn_budget.get("model_provider"),
                     assign_lane=assign_lane,
                     system_role="super_admin" if is_super_admin else None,
                 ),

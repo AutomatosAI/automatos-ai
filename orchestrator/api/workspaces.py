@@ -910,11 +910,12 @@ def _validate_orchestrator_model(db: Session, workspace_id, llm_payload: Any) ->
     if not (llm_payload and isinstance(llm_payload, dict) and llm_payload.get("model_id")):
         return
     requested_model = str(llm_payload["model_id"]).strip()
-    from api.llm_marketplace import _get_or_create_from_cache
+    from api.llm_marketplace import route_for_workspace
     from core.llm.model_policy import check_model_for_agent
 
     requested_provider = llm_payload.get("provider")
-    if not requested_model or _get_or_create_from_cache(db, requested_model, requested_provider) is None:
+    # PRD-285: a model on your own model server only through the row for the server serving this workspace
+    if not requested_model or route_for_workspace(db, requested_model, requested_provider, workspace_id) is None:
         raise HTTPException(
             422,
             f"Unknown model '{requested_model}' — not found in the model catalog. "
