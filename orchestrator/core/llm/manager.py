@@ -540,7 +540,7 @@ class LLMManager:
         if config is None:
             config = with_workload_identity(  # PRD-278: a keyless Bedrock tier on the install's role
                 keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model))
-        elif not config.api_key:
+        elif not config.api_key and not config.workload_identity:
             config = self._with_stored_credential(config, service_name)
         if is_byok and not config.base_url:
             config = with_key_endpoint(config, workspace_id)  # #873: Azure's own resource URL

@@ -703,6 +703,23 @@ def _switch_agent_model_apply(db, agent, request, new_model, new_model_id):
     return old_model_id, new_config
 
 
+def _enforce_switch_model_policy(db, workspace_id, agent, new_model, new_model_id: str) -> None:
+    """Enforce PRD-223 / PRD-284 model policy before switching an agent's model (HTTP 422)."""
+    from core.llm.model_policy import check_model_for_agent
+
+    is_auto = bool(getattr(agent, "is_system_agent", False) and (getattr(agent, "slug", "") or "").startswith("auto-"))
+    route_provider = getattr(new_model, "serving_provider", None) or getattr(new_model, "provider", None)
+    allowed, reason = check_model_for_agent(
+        db,
+        workspace_id,
+        new_model_id,
+        orchestrator_seat=is_auto,
+        provider=route_provider,
+    )
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=reason)
+
+
 @router.post("/{agent_id}/switch-model", dependencies=[Depends(require_workspace_permission("agents:update"))])
 def switch_agent_model(
     agent_id: int,
@@ -750,6 +767,7 @@ def switch_agent_model(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid model_id: {new_model_id}"
             )
+        _enforce_switch_model_policy(db, ctx.workspace_id, agent, new_model, new_model_id)
         
         old_model_id, new_config = _switch_agent_model_apply(db, agent, request, new_model, new_model_id)
         

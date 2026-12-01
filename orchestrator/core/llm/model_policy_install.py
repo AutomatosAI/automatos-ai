@@ -83,6 +83,8 @@ DIMENSION_ENV_NAMES: Tuple[str, ...] = (
 )
 
 REEMBED_RUNBOOK_PATH = "docs/deployment-infrastructure/bedrock-embeddings.md"
+# Built-in config.py default for VECTOR_STORE_DIMENSIONS / S3_VECTORS_DIMENSION / FIELD_EMBEDDING_DIM.
+DEFAULT_CONFIG_DIMENSION = "2048"
 
 _SWITCH_TRUE: FrozenSet[str] = frozenset({"1", "true", "yes", "on"})
 _TIER_CATEGORIES: FrozenSet[str] = frozenset({"orchestrator_llm", "system_llm"})
@@ -449,8 +451,9 @@ def _is_true(value: Any) -> bool:
 
 def _validate_profile_region(model_id: str, aws_region: str) -> None:
     region_lower = aws_region.lower()
+    model_lower = model_id.lower()
     for prefix, allowed_regions in _PROFILE_REGION_PREFIXES.items():
-        if model_id.startswith(prefix):
+        if model_lower.startswith(prefix):
             if allowed_regions is not None and not region_lower.startswith(allowed_regions):
                 expected = ", ".join(f"{r}*" for r in allowed_regions)
                 _fail(
@@ -540,9 +543,7 @@ def _validate_embedding_settings(env: Mapping[str, Any]) -> None:
             f"('{embedding_model}')."
         )
     for dim_name in DIMENSION_ENV_NAMES:
-        raw_dim = _trimmed(env, dim_name)
-        if not raw_dim:
-            continue
+        raw_dim = _trimmed(env, dim_name) or DEFAULT_CONFIG_DIMENSION
         try:
             parsed = int(raw_dim)
         except ValueError:

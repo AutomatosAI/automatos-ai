@@ -256,13 +256,24 @@ class TestSystemSettingsWriteChokepoint:
         sqlite_db.refresh(row)
         assert row.value == "amazon.nova-lite-v1:0"
 
-    def test_byok_and_platform_key_endpoints_refuse_non_locked_provider_with_422(self, sqlite_db, lock_enabled):
+    def test_byok_and_platform_key_endpoints_refuse_non_locked_and_static_bedrock_with_422(
+        self, sqlite_db, lock_enabled,
+    ):
         client = self._client(sqlite_db)
         r_byok = client.post("/api/keys", json={"provider": "openai", "api_key": "aaaaaaaa"})
         assert r_byok.status_code == 422
 
         r_plat = client.put("/api/keys/platform", json={"provider": "anthropic", "api_key": "bbbbbbbb"})
         assert r_plat.status_code == 422
+
+        # Workload-identity-only invariant: static Bedrock keys also refused under Bedrock lock
+        r_bedrock_byok = client.post("/api/keys", json={"provider": "bedrock", "api_key": "cccccccc"})
+        assert r_bedrock_byok.status_code == 422
+        assert "workload identity" in r_bedrock_byok.json()["detail"].lower()
+
+        r_bedrock_plat = client.put("/api/keys/platform", json={"provider": "bedrock", "api_key": "dddddddd"})
+        assert r_bedrock_plat.status_code == 422
+        assert "workload identity" in r_bedrock_plat.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -277,8 +288,40 @@ class TestRuntimeGatesAndCallerDisposition:
         with pytest.raises(DisallowedModelError):
             LLMManager._create_provider(LLMConfig(provider=LLMProvider.AWS_BEDROCK, model="amazon.nova-pro-v1:0"))
 
+    def test_llm_manager_preserves_workload_identity_without_stored_credential_lookup(self, lock_enabled):
+        cfg = LLMConfig(
+            provider=LLMProvider.AWS_BEDROCK,
+            model="amazon.nova-lite-v1:0",
+            api_key=None,
+            base_url="eu-north-1",
+            workload_identity=True,
+        )
+        with patch.object(LLMManager, "_with_stored_credential") as mock_cred:
+            mgr = LLMManager(config=cfg)
+        mock_cred.assert_not_called()
+        assert mgr.config.workload_identity is True
+        assert mgr.config.api_key is None
+
+    def test_key_resolver_short_circuits_bedrock_to_role_under_lock(self, lock_enabled, monkeypatch):
+        from config import config
+        from core.llm.key_resolver import SOURCE_WORKLOAD_IDENTITY, resolve_provider_key
+
+        monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", True)
+        db = MagicMock()
+        with patch("core.llm.key_resolver._own_key") as mock_own, patch(
+            "core.llm.key_resolver._platform_key"
+        ) as mock_plat:
+            resolved = resolve_provider_key(db, "bedrock", workspace_id=uuid4(), agent_name="Auto")
+            disallowed = resolve_provider_key(db, "openai", workspace_id=uuid4(), agent_name="Auto")
+        mock_own.assert_not_called()
+        mock_plat.assert_not_called()
+        assert resolved is not None
+        assert resolved.source == SOURCE_WORKLOAD_IDENTITY
+        assert disallowed is None
+
     def test_embedding_manager_fails_closed_without_swallowing(self, lock_enabled):
         mgr = EmbeddingManager()
+        assert mgr.get_dimension() == 1024
         with pytest.raises(DisallowedModelError):
             mgr._create_provider(EmbeddingConfig(
                 provider=EmbeddingProvider.OPENROUTER,
@@ -312,25 +355,42 @@ class TestRuntimeGatesAndCallerDisposition:
         assert failover.failover_for(exc, "amazon.nova-lite-v1:0") is None
         assert vendor_fit.fitted("system_llm", "openai/gpt-4o") == (None, "openai/gpt-4o")
 
-    def test_themes_llm_stage_refused_under_lock(self, lock_enabled):
-        with pytest.raises(DisallowedModelError):
-            llm_stage._client_call()
+    def test_themes_llm_stage_returns_non_raising_policy_reason_under_lock(self, lock_enabled):
+        caller, reason = llm_stage._client_call()
+        assert caller is None
+        assert reason is not None and "install model policy" in reason
 
     @pytest.mark.asyncio
-    async def test_plugin_security_scanner_refused_under_lock(self, lock_enabled):
-        with pytest.raises(DisallowedModelError):
-            await llm_security_scan({"a.py": "print(1)"}, model="claude-haiku-5-5")
+    async def test_plugin_security_scanner_returns_failed_scan_result_under_lock(self, lock_enabled):
+        result = await llm_security_scan({"a.py": "print(1)"}, model="claude-haiku-5-5")
+        assert result.status == "failed"
+        assert "install model policy" in result.summary
 
-    def test_multimodal_processor_direct_openai_refused_under_lock(self, lock_enabled):
+    def test_multimodal_processor_and_image_processor_enforce_lock(self, lock_enabled):
+        from PIL import Image
+        from modules.rag.ingestion.multimodal.processors import ImageProcessor
+
         with pytest.raises(DisallowedModelError):
             create_multimodal_processor(openai_key="placeholder")
+        # Direct ImageProcessor(openai_client=...) cannot bypass the lock either
+        img_proc = ImageProcessor(openai_client=MagicMock())
+        with pytest.raises(DisallowedModelError):
+            img_proc._generate_image_description(Image.new("RGB", (4, 4)))
 
     @pytest.mark.asyncio
-    async def test_memory_stats_summarise_refused_under_lock(self, lock_enabled):
+    async def test_memory_stats_summarise_routes_through_llm_manager(self, lock_enabled):
         from api.memory_stats import _consolidated_content
 
-        with pytest.raises(DisallowedModelError):
-            await _consolidated_content("summarise", ["fact one", "fact two"])
+        fake_llm = MagicMock()
+
+        async def _fake_gen(messages):
+            return SimpleNamespace(content="Consolidated summary via Bedrock")
+
+        fake_llm.generate_response = _fake_gen
+        with patch("core.llm.manager.create_llm_manager", return_value=fake_llm) as mock_factory:
+            result = await _consolidated_content("summarise", ["fact one", "fact two"], workspace_id=uuid4())
+        mock_factory.assert_called_once()
+        assert result == "Consolidated summary via Bedrock"
 
     @pytest.mark.asyncio
     async def test_rerank_manager_disabled_under_lock(self, lock_enabled):
@@ -356,7 +416,7 @@ class TestRuntimeGatesAndCallerDisposition:
         assert ProviderCatalogSync(db).sync_nvidia()["status"] == "skipped"
 
     @pytest.mark.asyncio
-    async def test_decision_engine_disables_external_routes_and_gates_typesafe_client(self, lock_enabled):
+    async def test_decision_engine_never_raises_and_gates_external_routes(self, lock_enabled, monkeypatch):
         engine = DecisionEngine()
         assert engine._build_backend(Dials(provider="openrouter")) is None
         assert engine._build_backend(Dials(provider="typesafe")) is None
@@ -364,17 +424,76 @@ class TestRuntimeGatesAndCallerDisposition:
         assert adapter is not None
         assert adapter.provider == "bedrock"
         assert adapter.model == "amazon.nova-lite-v1:0"
-        with pytest.raises(DisallowedModelError):
-            engine._build_backend(Dials(provider="bedrock", model="amazon.nova-pro-v1:0"))
+        # Disallowed Bedrock model returns None (never raises out of decide())
+        assert engine._build_backend(Dials(provider="bedrock", model="amazon.nova-pro-v1:0")) is None
+        bad_engine = DecisionEngine(
+            settings_reader=lambda _c, k, _d: "bedrock" if k == "provider" else ("amazon.nova-pro-v1:0" if k == "model" else None),
+        )
+        assert await bad_engine.decide(state={}, questions={}, workspace_id=uuid4()) is None
 
         client = TypeSafeDecisionClient(provider="openrouter")
         with pytest.raises(DisallowedModelError):
             await client.decide(state={}, questions={}, workspace_id=uuid4())
 
+        # Unlocked + provider=bedrock + blank model -> returns None cleanly
+        from config import config
+
+        monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
+        assert engine._build_backend(Dials(provider="bedrock", model="")) is None
+
     @pytest.mark.asyncio
-    async def test_image_generation_refused_under_lock(self, lock_enabled):
-        with pytest.raises(DisallowedModelError):
+    async def test_image_generation_raises_image_not_made_under_lock(self, lock_enabled):
+        from modules.tools.discovery.handlers_blog import ImageNotMade
+
+        with pytest.raises(ImageNotMade, match="install model policy"):
             await _image_from_model(uuid4(), "a cat", "test")
+
+    @pytest.mark.asyncio
+    async def test_credential_tester_blocks_disallowed_llm_providers(self, lock_enabled):
+        from core.credentials.tester import CredentialTester
+
+        tester = CredentialTester()
+        for cred_type in ("openai_api", "anthropic_api", "huggingface_api", "xai_api"):
+            res = await tester.test_credential(cred_type, {"api_key": "aaaaaaaa", "api_token": "aaaaaaaa"})
+            assert res["success"] is False
+            assert "install model policy" in res["message"]
+
+    def test_web_search_openrouter_unavailable_under_lock(self, lock_enabled, monkeypatch):
+        from config import config
+        from services.web_search import openrouter_key_available
+
+        monkeypatch.setattr(config, "OPENROUTER_API_KEY", "aaaaaaaa")
+        assert openrouter_key_available(None, None) is False
+
+    @pytest.mark.asyncio
+    async def test_marketplace_install_and_switch_model_enforce_policy(self, lock_enabled):
+        from api.llm_marketplace import _get_or_create_from_cache, install_model as api_install_model
+        from modules.tools.discovery.handlers_marketplace import install_model as tool_install_model
+
+        db = MagicMock()
+        q = db.query.return_value
+        q.filter.return_value = q
+        q.first.return_value = None
+        # _get_or_create_from_cache never auto-creates OpenRouter rows under Bedrock lock
+        assert _get_or_create_from_cache(db, "openai/gpt-4o", "openrouter") is None
+
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            api_install_model("openai/gpt-4o", provider="openrouter", ctx=_admin_ctx(), db=db)
+        assert exc_info.value.status_code == 422
+
+        tool_res = await tool_install_model(db, uuid4(), {"model_id": "openai/gpt-4o", "provider": "openrouter"})
+        assert tool_res["success"] is False
+        assert tool_res["status_code"] == 422
+
+        from api.agent_endpoints import _enforce_switch_model_policy
+
+        fake_agent = SimpleNamespace(is_system_agent=False, slug="analyst-1")
+        fake_model = SimpleNamespace(provider="openai", serving_provider="openai")
+        with pytest.raises(HTTPException) as switch_exc:
+            _enforce_switch_model_policy(db, uuid4(), fake_agent, fake_model, "gpt-4o")
+        assert switch_exc.value.status_code == 422
 
 
 # ---------------------------------------------------------------------------

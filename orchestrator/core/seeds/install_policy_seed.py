@@ -145,7 +145,7 @@ def record_reconciliation_audit(
         },
     )
     db.add(entry)
-    db.commit()
+    db.flush()
     return True
 
 
@@ -154,11 +154,12 @@ def finalize_install_policy_reconciliation(
     policy: Optional[InstallModelPolicy],
     reconciled: List[Dict[str, Optional[str]]],
 ) -> None:
-    """After ``seed_system_settings`` commits: write audit log and restamp inheriting Auto rows.
+    """Within ``seed_system_settings``'s transaction: add audit log and restamp inheriting Auto rows.
 
-    Only inheriting Auto rows are moved (``restamp_inheriting_auto_agents``); pinned
-    ``workspace_choice`` Auto rows and non-Auto agents are left untouched so they
-    fail closed with an actionable editor notice until an admin picks an allowed model.
+    Flushes changes without committing so ``seed_system_settings`` commits the
+    reconciled settings, audit log entry, and restamped inheriting Auto rows in
+    one atomic transaction (and rolls back all three on any failure). Pinned
+    ``workspace_choice`` Auto rows and non-Auto agents are left untouched.
     """
     if policy is None or not reconciled:
         return
@@ -166,8 +167,7 @@ def finalize_install_policy_reconciliation(
     if any(item["category"] == "orchestrator_llm" for item in reconciled):
         from core.llm.auto_model_sync import restamp_inheriting_auto_agents
 
-        restamp_inheriting_auto_agents(db)
-        db.commit()
+        restamp_inheriting_auto_agents(db, target=(policy.provider, policy.default_model))
 
 
 __all__ = [

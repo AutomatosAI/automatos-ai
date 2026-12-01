@@ -380,8 +380,15 @@ class EmbeddingManager:
         return results
 
     def get_dimension(self) -> int:
-        """Get embedding dimension from provider or system settings"""
+        """Get embedding dimension from provider, active install policy, or system settings."""
         if self.provider is None:
+            from core.llm.model_policy_install import current_install_policy
+
+            policy = current_install_policy()
+            if policy is not None:
+                policy_dim = policy.expected_embedding_dimension()
+                if policy_dim is not None:
+                    return policy_dim
             # Read from system settings (canonical short key — PRD-197 S2)
             dimension_str = get_system_setting("dimensions")
             if dimension_str:

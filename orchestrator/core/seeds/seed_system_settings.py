@@ -952,8 +952,10 @@ def seed_system_settings(db: Session):
             created_count += 1
 
     try:
+        if reconciled:
+            db.flush()
+            finalize_install_policy_reconciliation(db, policy, reconciled)
         db.commit()
-        finalize_install_policy_reconciliation(db, policy, reconciled)
         logger.info(
             "Seeded system settings: %d created, %d updated, %d preserved (%d reconciled)",
             created_count, updated_count, preserved_count, len(reconciled),

@@ -142,6 +142,8 @@ class TestStartUpValidation:
         ("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "ap-southeast-2", False),
         ("global.anthropic.claude-haiku-4-5-20251001-v1:0", "eu-north-1", True),
         ("global.anthropic.claude-haiku-4-5-20251001-v1:0", "us-east-1", True),
+        ("EU.anthropic.claude-haiku-4-5-20251001-v1:0", "eu-north-1", True),
+        ("EU.anthropic.claude-haiku-4-5-20251001-v1:0", "us-east-1", False),
         ("amazon.nova-lite-v1:0", "eu-north-1", True),
     ])
     def test_geographic_prefix_validation(self, model_id, region, ok):
@@ -209,6 +211,21 @@ class TestStartUpValidation:
         msg = str(exc_info.value)
         assert dim_var in msg
         assert "1024" in msg
+        assert REEMBED_RUNBOOK_PATH in msg
+
+    @pytest.mark.parametrize("dim_var", [
+        "VECTOR_STORE_DIMENSIONS",
+        "S3_VECTORS_DIMENSION",
+        "FIELD_EMBEDDING_DIM",
+    ])
+    def test_unset_dimension_env_var_inherits_2048_and_fails_closed(self, dim_var):
+        env = _valid_env()
+        env[dim_var] = ""
+        with pytest.raises(EditionNotReady) as exc_info:
+            validate_install_model_settings(ENTERPRISE, env)
+        msg = str(exc_info.value)
+        assert dim_var in msg
+        assert "2048" in msg
         assert REEMBED_RUNBOOK_PATH in msg
 
 
@@ -281,4 +298,36 @@ class TestPolicyHelpersAndConfigIntegration:
         monkeypatch.delenv("AWS_BEARER_TOKEN_BEDROCK", raising=False)
 
         with pytest.raises(EditionNotReady, match="AWS_REGION"):
+            cfg.validate_auth_edition()
+
+    def test_validate_auth_edition_refuses_unset_dimension_defaults_when_locked(self, monkeypatch):
+        from config import Config
+
+        cfg = Config()
+        cfg.AUTH_EDITION = "enterprise"
+        cfg.OIDC_ISSUER = "https://idp.example.com"
+        cfg.OIDC_CLIENT_ID = "client-id"
+        cfg.OIDC_CLIENT_SECRET = "client-secret"
+        cfg._FRONTEND_URL_FROM_ENV = "https://app.example.com"
+        cfg.CLIENT_IP_HEADER = "X-Real-IP"
+        cfg.DEFAULT_WORKSPACE_ID = "00000000-0000-0000-0000-000000000001"
+        cfg.DATABASE_SSLMODE = "verify-full"
+        cfg.ENTERPRISE_LLM_PROVIDER = "bedrock"
+        cfg.ENTERPRISE_ALLOWED_MODELS = "amazon.nova-lite-v1:0"
+        cfg.ENTERPRISE_DEFAULT_MODEL = "amazon.nova-lite-v1:0"
+        cfg.ENTERPRISE_SYSTEM_MODEL = "amazon.nova-lite-v1:0"
+        cfg.ENTERPRISE_EMBEDDING_MODEL = "amazon.titan-embed-text-v2:0"
+        cfg.AWS_USE_WORKLOAD_IDENTITY = True
+        cfg.AWS_ACCESS_KEY_ID = ""
+        cfg.AWS_SECRET_ACCESS_KEY = ""
+        cfg.VECTOR_STORE_DIMENSIONS = 2048
+        cfg.S3_VECTORS_DIMENSION = 2048
+        cfg.FIELD_EMBEDDING_DIM = 2048
+        monkeypatch.setenv("AWS_REGION", "eu-north-1")
+        monkeypatch.delenv("AWS_BEARER_TOKEN_BEDROCK", raising=False)
+        monkeypatch.delenv("VECTOR_STORE_DIMENSIONS", raising=False)
+        monkeypatch.delenv("S3_VECTORS_DIMENSION", raising=False)
+        monkeypatch.delenv("FIELD_EMBEDDING_DIM", raising=False)
+
+        with pytest.raises(EditionNotReady, match="VECTOR_STORE_DIMENSIONS"):
             cfg.validate_auth_edition()

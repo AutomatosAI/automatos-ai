@@ -835,33 +835,32 @@ _SUMMARISE_PROMPT = (
 _SUMMARY_MAX_TOKENS = 500
 
 
-async def _consolidated_content(strategy: str, contents: List[str]) -> str:
-    """'merge' joins the contents; 'summarise' asks the LLM (off the event
-    loop) and falls back to a merge when that fails."""
+async def _consolidated_content(
+    strategy: str,
+    contents: List[str],
+    workspace_id: Any = None,
+) -> str:
+    """'merge' joins the contents; 'summarise' asks the configured LLM via LLMManager
+    (honouring the install model lock) and falls back to a merge on transient errors."""
     merged = "\n\n".join(c for c in contents if c)
     if strategy == "merge":
         return merged
-    from core.llm.model_policy_install import DisallowedModelError, enforce_install_chat_model
+    from core.llm.manager import create_llm_manager
+    from core.llm.model_policy_install import DisallowedModelError
 
     try:
-        from config import config
-        import openai
-
-        enforce_install_chat_model("openrouter", config.LLM_MODEL)
-        client = openai.OpenAI(
-            api_key=config.OPENROUTER_API_KEY,
-            base_url=config.OPENROUTER_BASE_URL,
+        llm = create_llm_manager(
+            service_name="memory_consolidation",
+            workspace_id=str(workspace_id) if workspace_id else None,
+            request_type="memory_consolidation",
         )
-        summary_resp = await asyncio.to_thread(
-            client.chat.completions.create,
-            model=config.LLM_MODEL,
+        summary_resp = await llm.generate_response(
             messages=[
                 {"role": "system", "content": _SUMMARISE_PROMPT},
                 {"role": "user", "content": "\n---\n".join(contents)},
             ],
-            max_tokens=_SUMMARY_MAX_TOKENS,
         )
-        return summary_resp.choices[0].message.content or merged
+        return getattr(summary_resp, "content", None) or merged
     except DisallowedModelError:
         raise
     except Exception as e:
@@ -932,7 +931,12 @@ async def consolidate_memories(
         for m in targets
     ]
 
-    merged_content = await _consolidated_content(body.strategy, contents)
+    from core.llm.model_policy_install import DisallowedModelError
+
+    try:
+        merged_content = await _consolidated_content(body.strategy, contents, workspace_id=ctx.workspace_id)
+    except DisallowedModelError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Store the consolidated memory under global tier via UnifiedMemoryService
     try:

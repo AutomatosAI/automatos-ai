@@ -22,7 +22,7 @@ from core.models.core import UserApiKey
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
-from core.llm.model_policy_install import check_install_provider
+from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -274,10 +274,22 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
 
 
 def _enforce_install_provider(provider: str) -> None:
-    """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers with HTTP 422."""
-    allowed, reason = check_install_provider(provider)
+    """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers (and static
+    Bedrock keys under a workload-identity Bedrock lock) with HTTP 422."""
+    policy = current_install_policy()
+    if policy is None:
+        return
+    allowed, reason = check_install_provider(provider, policy=policy)
     if not allowed:
         raise HTTPException(status_code=422, detail=reason)
+    if policy.provider == "bedrock":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Static Bedrock API keys are not allowed under an active Bedrock install lock: "
+                "this install authenticates to AWS Bedrock exclusively via workload identity."
+            ),
+        )
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────

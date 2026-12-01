@@ -103,15 +103,15 @@ _CATALOG_ENTRIES: Dict[str, BedrockModelMetadata] = {
     "amazon.nova-2-lite-v1:0": BedrockModelMetadata(
         display_name="Amazon Nova 2 Lite (Bedrock)",
         model_family="nova-2",
-        context_window=300_000,
-        max_output_tokens=8_192,
-        input_cost_per_1k_tokens=0.00006,
-        output_cost_per_1k_tokens=0.00024,
+        context_window=1_000_000,
+        max_output_tokens=65_535,
+        input_cost_per_1k_tokens=0.00030,
+        output_cost_per_1k_tokens=0.00250,
         supports_functions=True,
         supports_vision=True,
         category="fast",
         recommended_for=("general_purpose", "fast_processing", "cost_efficient"),
-        description="Second-generation Amazon Nova 2 Lite model on AWS Bedrock with tool use and vision.",
+        description="Second-generation Amazon Nova 2 Lite model on AWS Bedrock with 1M context, tool use, and vision.",
     ),
     "amazon.nova-pro-v1:0": BedrockModelMetadata(
         display_name="Amazon Nova Pro (Bedrock)",
@@ -487,50 +487,57 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
     return row
 
 
+def _active_workspace_ids(db: Any, default_workspace_id: Optional[str]) -> List[UUID]:
+    from core.models.workspaces import Workspace
+
+    seen: Dict[UUID, None] = {}
+    for row in db.query(Workspace.id).filter(Workspace.is_active.is_(True)).all():
+        seen.setdefault(row[0], None)
+    if default_workspace_id:
+        try:
+            ws_uuid = UUID(str(default_workspace_id).strip())
+        except ValueError:
+            ws_uuid = None
+        if ws_uuid is not None and ws_uuid not in seen:
+            if db.query(Workspace.id).filter(Workspace.id == ws_uuid).first() is not None:
+                seen.setdefault(ws_uuid, None)
+    return list(seen.keys())
+
+
 def _sync_default_workspace_models(
     db: Any,
     workspace_id_raw: Optional[str],
     allowed_rows: List[Any],
 ) -> Tuple[int, int]:
     from core.models.core import WorkspaceModel
-    from core.models.workspaces import Workspace
-
-    if not workspace_id_raw:
-        return 0, 0
-    try:
-        ws_uuid = UUID(str(workspace_id_raw).strip())
-    except ValueError:
-        return 0, 0
-    if db.query(Workspace).filter(Workspace.id == ws_uuid).first() is None:
-        return 0, 0
 
     allowed_ids = {row.id for row in allowed_rows}
-    installed = 0
-    for llm_row in allowed_rows:
-        existing = (
-            db.query(WorkspaceModel)
-            .filter(WorkspaceModel.workspace_id == ws_uuid, WorkspaceModel.model_id == llm_row.id)
-            .first()
-        )
-        if existing is None:
-            db.add(WorkspaceModel(
-                workspace_id=ws_uuid,
-                model_id=llm_row.id,
-                is_active=True,
-                source="admin",
-                approval_status="approved",
-            ))
-            installed += 1
-        elif not existing.is_active:
-            existing.is_active = True
-            installed += 1
-
     deactivated_ws = 0
-    other_rows = db.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all()
-    for ws_row in other_rows:
+    for ws_row in db.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all():
         if ws_row.model_id not in allowed_ids:
             ws_row.is_active = False
             deactivated_ws += 1
+
+    installed = 0
+    for ws_uuid in _active_workspace_ids(db, workspace_id_raw):
+        for llm_row in allowed_rows:
+            existing = (
+                db.query(WorkspaceModel)
+                .filter(WorkspaceModel.workspace_id == ws_uuid, WorkspaceModel.model_id == llm_row.id)
+                .first()
+            )
+            if existing is None:
+                db.add(WorkspaceModel(
+                    workspace_id=ws_uuid,
+                    model_id=llm_row.id,
+                    is_active=True,
+                    source="admin",
+                    approval_status="approved",
+                ))
+                installed += 1
+            elif not existing.is_active:
+                existing.is_active = True
+                installed += 1
     return installed, deactivated_ws
 
 

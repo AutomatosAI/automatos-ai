@@ -424,7 +424,13 @@ class ImageProcessor:
         """
         if not self.openai_client:
             return f"Image {image.size[0]}x{image.size[1]} pixels"
-        
+
+        from core.llm.model_policy_install import DisallowedModelError, check_install_provider
+
+        allowed, reason = check_install_provider("openai")
+        if not allowed:
+            raise DisallowedModelError(reason)
+
         try:
             # Convert image to base64
             buffer = BytesIO()

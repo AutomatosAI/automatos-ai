@@ -86,7 +86,7 @@ class TestBedrockCatalogMetadata:
         ("amazon.nova-lite-v1:0", 300_000, True),
         ("amazon.nova-pro-v1:0", 300_000, True),
         ("amazon.nova-micro-v1:0", 128_000, True),
-        ("amazon.nova-2-lite-v1:0", 300_000, True),
+        ("amazon.nova-2-lite-v1:0", 1_000_000, True),
         ("eu.anthropic.claude-haiku-4-5-20251001-v1:0", 200_000, True),
         ("us.anthropic.claude-sonnet-4-6", 200_000, True),
         ("global.anthropic.claude-opus-4-6-v1", 200_000, True),
@@ -112,9 +112,14 @@ class TestBedrockCatalogMetadata:
         assert "Bedrock EU" in meta.display_name
 
     def test_estimate_cost_usd_uses_bedrock_catalog_rates(self):
-        # Nova Lite: $0.00006 in / $0.00024 out per 1k
+        # Nova Lite: $0.00006 in / $0.00024 out per 1k; Nova 2 Lite: $0.00030 / $0.00250 per 1k
         cost = estimate_cost_usd("amazon.nova-lite-v1:0", 10_000, 1_000)
         assert cost == pytest.approx(10 * 0.00006 + 1 * 0.00024)
+        nova2 = resolve_bedrock_model_metadata("amazon.nova-2-lite-v1:0")
+        assert nova2.context_window == 1_000_000
+        assert nova2.max_output_tokens == 65_535
+        assert nova2.input_cost_per_1k_tokens == pytest.approx(0.00030)
+        assert nova2.output_cost_per_1k_tokens == pytest.approx(0.00250)
 
 
 class TestBedrockCatalogSync:
@@ -159,6 +164,37 @@ class TestBedrockCatalogSync:
 
         ws_active = db_session.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all()
         assert len(ws_active) == 2
+
+    def test_sync_deactivates_without_default_ws_and_seeds_all_active_workspaces(self, db_session):
+        ws1 = Workspace(id=uuid4(), name="Primary", slug="primary", is_active=True)
+        ws2 = Workspace(id=uuid4(), name="Secondary", slug="secondary", is_active=True)
+        db_session.add_all([ws1, ws2])
+        stale = LLMModel(
+            provider="openai",
+            serving_provider="openai",
+            model_id="gpt-4o",
+            display_name="GPT-4o",
+            context_window=128_000,
+            max_output_tokens=4_096,
+            status="active",
+        )
+        db_session.add(stale)
+        db_session.flush()
+        db_session.add(WorkspaceModel(workspace_id=ws2.id, model_id=stale.id, is_active=True))
+        db_session.commit()
+
+        policy = policy_from_values(
+            "bedrock", "amazon.nova-lite-v1:0", "amazon.nova-lite-v1:0", "", "amazon.titan-embed-text-v2:0",
+        )
+        # default_workspace_id=None still deactivates stale rows AND seeds every active workspace
+        stats = sync_locked_bedrock_catalog(db_session, policy, default_workspace_id=None)
+        assert stats["workspace_deactivated"] == 1
+        assert stats["workspace_installed"] == 2
+        active_ws_ids = {
+            row.workspace_id
+            for row in db_session.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all()
+        }
+        assert active_ws_ids == {ws1.id, ws2.id}
 
     def test_unlocked_sync_is_noop(self, db_session):
         stats = sync_locked_bedrock_catalog(db_session, None)
@@ -308,4 +344,28 @@ class TestSeedSystemSettingsReconciliation:
         seed_system_settings(db_session)
         db_session.refresh(orch_model)
         assert orch_model.value == "amazon.nova-pro-v1:0"
+        assert db_session.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0
+
+    def test_reconciliation_rolls_back_atomically_if_restamp_fails(self, db_session, monkeypatch):
+        ws = Workspace(id=uuid4(), name="Enterprise", slug="enterprise", is_active=True)
+        db_session.add(ws)
+        db_session.commit()
+
+        from config import config
+
+        monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
+        seed_system_settings(db_session)
+
+        self._enable_lock(monkeypatch, str(ws.id))
+
+        def _boom(_db, *, target=None):
+            raise RuntimeError("restamp failed")
+
+        monkeypatch.setattr("core.llm.auto_model_sync.restamp_inheriting_auto_agents", _boom)
+
+        with pytest.raises(RuntimeError, match="restamp failed"):
+            seed_system_settings(db_session)
+
+        orch_prov = db_session.query(SystemSetting).filter_by(category="orchestrator_llm", key="provider").first()
+        assert orch_prov.value == "anthropic"
         assert db_session.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0

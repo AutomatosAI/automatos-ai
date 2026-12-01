@@ -3003,7 +3003,7 @@ class Config:
         env["EMBEDDING_PROVIDER"] = self.EMBEDDING_PROVIDER or os.environ.get("EMBEDDING_PROVIDER") or ""
         env["EMBEDDING_MODEL"] = self.EMBEDDING_MODEL or os.environ.get("EMBEDDING_MODEL") or ""
         for dim_name in DIMENSION_ENV_NAMES:
-            env[dim_name] = os.environ.get(dim_name) or ""
+            env[dim_name] = os.environ.get(dim_name) or str(getattr(self, dim_name))
         return env
 
     def validate(self) -> bool:
