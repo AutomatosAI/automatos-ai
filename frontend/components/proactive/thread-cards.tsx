@@ -25,6 +25,9 @@
  *
  * PRD-268 US-W06: a message that carries the person's calibration (`calibration@1`) has its card, with Reject, Sounds
  * right and Something's off, and its live state from the server (thread-calibration.tsx).
+ *
+ * PRD-286 W4: a reply that asked the person to connect an app has the inline connect card for each, right under its
+ * cards (thread-connect-apps.tsx), so the person connects without leaving the conversation.
  */
 import type { ReactNode } from 'react'
 import { BriefVoice } from '@/components/voice/brief-voice'
@@ -34,6 +37,7 @@ import { BriefCard } from './brief-card'
 import { FollowUpLines, type FollowUpLinesProps } from './follow-up-line'
 import { usePinnedSuggestionIds } from './mission-suggestion-presence'
 import { SuggestionCard } from './suggestion-card'
+import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -51,6 +55,8 @@ export interface ThreadCardsProps {
   readonly followUps?: FollowUpLinesProps
   /** US-W06: the calibration the message carries, with its chat; none when it carries none. */
   readonly calibration?: ThreadCalibrationProps
+  /** PRD-286 W4: the apps the reply asked the person to connect; none when it asked for none. */
+  readonly connectApps?: ThreadConnectAppsProps
 }
 
 function Aligned({ children }: { readonly children: ReactNode }) {
@@ -101,12 +107,13 @@ function Cards({ brief, suggestionIds }: Pick<ThreadCardsProps, 'brief' | 'sugge
   )
 }
 
-/** A message's cards, its calibration, its follow-up lines, then its reply chips while it is the chat's newest;
- * nothing when it carries none. */
-export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration }: ThreadCardsProps) {
+/** A message's cards, its connect cards, its calibration, its follow-up lines, then its reply chips while it is the
+ * chat's newest; nothing when it carries none. */
+export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration, connectApps }: ThreadCardsProps) {
   return (
     <>
       <Cards brief={brief} suggestionIds={suggestionIds} />
+      {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}
       {replyChips ? <ThreadReplyChips {...replyChips} /> : null}
