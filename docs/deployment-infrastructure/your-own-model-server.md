@@ -10,7 +10,7 @@ Automatos can send an agent's model calls to a model server you run, such as vLL
 | `enterprise` (self-hosted) | No. The save is refused with "A workspace can't add its own model server on this edition." | Yes. |
 | Hosted edition | No. Same refusal. | No. |
 
-This page covers chat only. Embeddings do not run on your server. See [Not yet](#not-yet).
+Chat runs on your server as below. Embeddings can run on your server too, set for the whole install: see [Embeddings on your own server](#embeddings-on-your-own-server).
 
 ## Add the server in Settings → Model keys
 
@@ -237,6 +237,39 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 
 Automatos recognises the server's wording for "tools refused", "request too large" and "no such model" from phrases that vLLM, Ollama, llama.cpp, Hugging Face TGI and LM Studio use. A server that words these in another way gets the general handling. A call meant for your server is never sent to another provider when it fails.
 
+## Embeddings on your own server
+
+Automatos embeds text (document chunks, memories, search queries) to store and find it by meaning. It can do that on your own server, when the server answers the OpenAI embeddings protocol. This is set for the whole install, on the API service. An address that a workspace saved in Settings → Model keys is never used for embeddings.
+
+| Setting | What it holds |
+|---|---|
+| `EMBEDDING_PROVIDER` | `own_server`. It wins over the stored `embeddings` provider. You can also choose `own_server` as the provider in Settings → System Settings → Embeddings. |
+| `EMBEDDING_MODEL` | The server's own name for the embedding model. With `EMBEDDING_PROVIDER=own_server`, this is the model used. |
+| `OWN_MODEL_EMBEDDING_BASE_URL` | The address of the embedding server, with `/v1` where the server needs it. Empty: the chat address, `OWN_MODEL_BASE_URL`. |
+| `OWN_MODEL_EMBEDDING_API_KEY` | The key for the embedding server, when it is not the chat address. Optional. |
+| `OWN_MODEL_EMBEDDING_DIMENSION` | The size of the vectors the model gives. Required. |
+
+With no address in either setting, embeddings are not built. The memory and knowledge search report that they are off, and the reason names both settings.
+
+**Each address has its own key.** When embeddings go to the chat address, they carry `OWN_MODEL_API_KEY`. When they go to a different address, they carry `OWN_MODEL_EMBEDDING_API_KEY`, or the placeholder when that is empty. `OWN_MODEL_API_KEY` is never sent to a different address. Two addresses are the same only when they are the same text, after spaces at the ends are removed.
+
+**The size must be declared.** Automatos does not guess it from the model's name. Find it in the model's documentation. Every vector store in use must take the same size:
+
+- `S3_VECTORS_DIMENSION`, when `S3_VECTORS_ENABLED` is on;
+- `FIELD_EMBEDDING_DIM`, when the memory store answers at start.
+
+At start-up, the API refuses to start when `OWN_MODEL_EMBEDDING_DIMENSION` is not set, or when a store in use expects another size. The message names the settings and both numbers. No call is made to your server at start-up. When the server later returns a vector of another length than the declared size, that call fails, and nothing of that length is written.
+
+The code index takes its column size from the declared size. The document store of the `local` edition (`document_chunks` in Postgres) has no size setting, and the start-up check does not read it.
+
+**Changing the embedder means embedding everything again.** Vectors from one model cannot be compared with vectors from another, even when the sizes match. Switching to your own server, or to another model on it, on an install that already has documents or memories means building those again. That is not automated. [Changing the model on a running install](bedrock-embeddings.md#changing-the-model-on-a-running-install) describes what that involves.
+
+Embeddings on your own server cost 0. Their token counts are still recorded.
+
+The in-process embedder `huggingface_local` needs the `sentence-transformers` library, which the published image does not include. Where the library is missing, Settings does not offer it, and choosing it by a setting gives a message that says so. To run an embedder you host, use `own_server`.
+
+On a chart install, set these through the chart's free-form `config` map, as for `OWN_MODEL_BASE_URL`. Do not put `OWN_MODEL_EMBEDDING_API_KEY` there: it would be plain text in the pod spec.
+
 ## What Automatos records
 
 Every call to your server is recorded with its token counts, input and output. The cost is 0. It is booked at 0 in the usage record, and your own server's calls use no credits.
@@ -255,7 +288,7 @@ These other parts of the platform choose their provider on their own, and adding
 | Memory distilling | It runs on the System tier, so it uses that tier's provider. Only the model name has its own setting. | `memory.distill_model`, else `MEMORY_DISTILL_MODEL`, else the System tier's model. |
 | The spoken model (spoken turns of a chat) | `claude-haiku-5-5` on `anthropic`. If a key for that provider is open to the workspace, a spoken turn answers on it instead of on the agent's model. With no such key, or when policy refuses it, the turn stays on the agent's model. | `SPOKEN_MODE_MODEL` and `SPOKEN_MODE_PROVIDER`. Setting either to empty turns the spoken model off. |
 | The blog cover image | A call to OpenRouter, always. The provider is fixed in the code. Only the model can be changed. | `content_creation.blog_cover_model`, else `BLOG_COVER_MODEL`. |
-| Embeddings (document chunks, memories, search queries) | The provider in the `embeddings` system settings. A new install seeds it with `openrouter`. Your own server is not one of its options. | `embeddings.provider`, or `EMBEDDING_PROVIDER`. |
+| Embeddings (document chunks, memories, search queries) | The provider in the `embeddings` system settings. A new install seeds it with `openrouter`. `own_server` runs them on your own server: see [Embeddings on your own server](#embeddings-on-your-own-server). | `embeddings.provider`, or `EMBEDDING_PROVIDER`. `EMBEDDING_PROVIDER=own_server` wins over the stored setting. |
 | Rerank of search results | Cohere, over HTTPS to `COHERE_RERANK_URL`. With no `COHERE_API_KEY` the results keep their order and nothing is sent. | `rag.rerank_enabled` (on by default), `rag.rerank_model`, `COHERE_API_KEY`. |
 
 If your install must not send text to any other provider, set each of these to a provider you accept, or switch the part off, before you rely on it.
@@ -264,7 +297,6 @@ If your install must not send text to any other provider, set each of these to a
 
 This page does not cover these, because they are not built:
 
-- Embeddings on your own server.
 - Locking an `enterprise` install to your own server. The install lock accepts Amazon Bedrock only.
 - Helm chart values for your own server. On a chart install, set `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` through the chart's free-form `config` map. The chart does not yet pass a model server's key from the Secret, so a server that needs a key is not covered on a chart install. Do not put the key in `config`: it would be plain text in the pod spec.
 - A workspace's own server on the hosted edition, and on `enterprise` in Settings.

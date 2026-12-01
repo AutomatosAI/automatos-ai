@@ -1953,6 +1953,12 @@ class Config:
     EMBEDDING_QUERY_TIMEOUT_S: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_S", "15"))
     EMBEDDING_BATCH_TIMEOUT_S: float = float(os.getenv("EMBEDDING_BATCH_TIMEOUT_S", "60"))
     EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "1"))
+    # PRD-285 §5.10: embeddings on your own model server (EMBEDDING_PROVIDER=own_server). The address
+    # (empty: OWN_MODEL_BASE_URL's), the key sent to that address only, and the size its vectors have
+    # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
+    OWN_MODEL_EMBEDDING_BASE_URL: str = os.getenv("OWN_MODEL_EMBEDDING_BASE_URL", "")
+    OWN_MODEL_EMBEDDING_API_KEY: str = os.getenv("OWN_MODEL_EMBEDDING_API_KEY", "")
+    OWN_MODEL_EMBEDDING_DIMENSION: int = int(os.getenv("OWN_MODEL_EMBEDDING_DIMENSION") or "0")
     # F105: best-effort writes (usage rows, telemetry, heartbeat findings, the
     # NL2SQL audit) run on this many threads of their own, never on the loop.
     BEST_EFFORT_WRITE_THREADS: int = int(os.getenv("BEST_EFFORT_WRITE_THREADS", "4"))

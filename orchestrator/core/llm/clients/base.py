@@ -68,6 +68,7 @@ class EmbeddingProvider(Enum):
     HUGGINGFACE_API = "huggingface_api"
     OPENROUTER = "openrouter"  # OpenRouter aggregator (20+ embedding models)
     BEDROCK = "bedrock"  # bedrock-runtime, with the Bedrock chat client's credentials (PRD-278 US-501)
+    OWN_SERVER = "own_server"  # your own model server, at an install address (PRD-285 §5.10)
     DISABLED = "disabled"  # Deterministic fallback
 
 

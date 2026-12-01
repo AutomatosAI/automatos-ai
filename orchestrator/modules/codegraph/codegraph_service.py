@@ -845,11 +845,12 @@ class CodeGraphService:
         The stored ``embeddings.dimensions`` setting (PRD-197 S2: the canonical key), else the
         embedding manager's. With Bedrock, always the manager's: its vectors' real length, which
         follows ``VECTOR_STORE_DIMENSIONS`` and the model and never the stored setting, so a
-        seeded 2048 cannot make a column its 1,024 vectors do not fit (PRD-278 Wave 5).
+        seeded 2048 cannot make a column its 1,024 vectors do not fit (PRD-278 Wave 5). The same for
+        your own model server, whose vectors are its declared OWN_MODEL_EMBEDDING_DIMENSION (PRD-285 §5.10).
         """
-        from core.llm.embedding_manager import BEDROCK, configured_provider, get_system_setting
+        from core.llm.embedding_manager import SIZE_FROM_ENVIRONMENT, configured_provider, get_system_setting
 
-        dimension_str = None if configured_provider() == BEDROCK else get_system_setting("dimensions")
+        dimension_str = None if configured_provider() in SIZE_FROM_ENVIRONMENT else get_system_setting("dimensions")
         if not dimension_str:
             current_dim = self.embedding_manager.get_dimension()
             logger.info(f"Code index embedding size from the embedding manager: {current_dim}")

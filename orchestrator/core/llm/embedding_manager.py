@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from typing import Optional, List, Tuple
 
 from core.loop_scoped_clients import adopt
+from . import own_server_embeddings
 from .embed_once import embed_once
+from .embedding_options import LOCAL_EMBEDDER_MISSING, local_embedder_installed
 from .clients.base import (
     BaseEmbeddingProvider,
     EmbeddingConfig,
@@ -38,12 +40,18 @@ _init_logged = False
 DEFAULT_DIMENSION = "2048"
 DISABLED = EmbeddingProvider.DISABLED.value
 BEDROCK = EmbeddingProvider.BEDROCK.value
-# Providers the manager looks up no API key for: the local model, and Bedrock, whose
-# provider takes the Bedrock chat client's credentials itself (PRD-278 US-501).
-NO_KEY_PROVIDERS = frozenset({EmbeddingProvider.HUGGINGFACE_LOCAL.value, BEDROCK})
+OWN_SERVER = EmbeddingProvider.OWN_SERVER.value
+HUGGINGFACE_LOCAL = EmbeddingProvider.HUGGINGFACE_LOCAL.value
+# Providers the manager looks up no API key for: the local model; Bedrock, whose provider takes
+# the Bedrock chat client's credentials itself (PRD-278 US-501); and your own model server, whose
+# key is an install setting chosen by its address (PRD-285 §5.10, own_server_embeddings).
+NO_KEY_PROVIDERS = frozenset({HUGGINGFACE_LOCAL, BEDROCK, OWN_SERVER})
+# Providers whose vectors' size comes from the environment, never the stored 'dimensions' setting.
+SIZE_FROM_ENVIRONMENT = frozenset({BEDROCK, OWN_SERVER})
 # Where the size the provider cuts to came from, as the start-up check names it (PRD-278 US-502).
 DIMENSION_FROM_CONFIG = "VECTOR_STORE_DIMENSIONS"
 DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → System Settings → Embeddings)"
+DIMENSION_FROM_OWN_SERVER = "OWN_MODEL_EMBEDDING_DIMENSION"
 
 
 @dataclass(frozen=True)
@@ -86,17 +94,29 @@ def get_credential_field(provider_type: str, field: str = "api_key") -> Optional
         return None
 
 
-def _names_bedrock(value: Optional[str]) -> bool:
-    return (value or "").strip().lower() == BEDROCK
+def _chosen_in_environment() -> Optional[Tuple[str, Optional[str]]]:
+    """The provider and model ``EMBEDDING_PROVIDER`` chooses ahead of the stored settings, or None.
+
+    ``bedrock`` (PRD-278 US-501), with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset), and
+    ``own_server`` (PRD-285 §5.10), with ``EMBEDDING_MODEL`` only: a seeded install's
+    ``embeddings.provider`` row says ``openrouter`` and would otherwise hide either, and its seeded
+    model is not one your own server serves."""
+    from config import config as _config
+
+    named = (_config.EMBEDDING_PROVIDER or "").strip().lower()
+    if named == BEDROCK:
+        return BEDROCK, _config.EMBEDDING_MODEL or DEFAULT_BEDROCK_EMBEDDING_MODEL
+    if named == OWN_SERVER:
+        return OWN_SERVER, _config.EMBEDDING_MODEL
+    return None
 
 
 def _provider_and_model() -> Tuple[Optional[str], Optional[str]]:
     """The provider and model the settings choose.
 
     The ``embeddings`` system settings (PRD-197 S2: the canonical short keys), else
-    ``EMBEDDING_PROVIDER`` / ``EMBEDDING_MODEL``. PRD-278 US-501: ``EMBEDDING_PROVIDER=bedrock``
-    is read first, with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset): a seeded
-    install's ``embeddings.provider`` row says ``openrouter`` and would otherwise hide it.
+    ``EMBEDDING_PROVIDER`` / ``EMBEDDING_MODEL``. ``EMBEDDING_PROVIDER=bedrock`` and
+    ``EMBEDDING_PROVIDER=own_server`` are read first (``_chosen_in_environment``).
     PRD-284: an active install model lock pins embeddings to the locked provider/model
     unless an explicit env override contradicts it (which ``_create_provider`` refuses).
     """
@@ -110,8 +130,9 @@ def _provider_and_model() -> Tuple[Optional[str], Optional[str]]:
         if not env_provider or policy.allows_provider(env_provider):
             return policy.provider, env_model or policy.embedding_model
         return env_provider, env_model or policy.embedding_model
-    if _names_bedrock(_config.EMBEDDING_PROVIDER):
-        return BEDROCK, _config.EMBEDDING_MODEL or DEFAULT_BEDROCK_EMBEDDING_MODEL
+    chosen = _chosen_in_environment()
+    if chosen is not None:
+        return chosen
     provider = get_system_setting("provider") or _config.EMBEDDING_PROVIDER
     model = get_system_setting("model") or _config.EMBEDDING_MODEL
     return provider, model
@@ -135,10 +156,14 @@ def _cut_size(provider: Optional[str]) -> Tuple[int, str]:
     ``VECTOR_STORE_DIMENSIONS``, unless the ``dimensions`` system setting names another size
     than its seeded 2048. For Bedrock, always ``VECTOR_STORE_DIMENSIONS``: its every setting
     comes from the environment, so an operator can fix a size without the API (PRD-278 Wave 5).
+    For your own model server, always its declared ``OWN_MODEL_EMBEDDING_DIMENSION`` (0: not
+    declared), never guessed (PRD-285 §5.10).
     A stored size that is not a number is logged once and ``VECTOR_STORE_DIMENSIONS`` used.
     """
     from config import config as _config
 
+    if provider == OWN_SERVER:
+        return own_server_embeddings.declared_size(), DIMENSION_FROM_OWN_SERVER
     from_config = int(_config.VECTOR_STORE_DIMENSIONS or DEFAULT_DIMENSION), DIMENSION_FROM_CONFIG
     if provider == BEDROCK:
         return from_config
@@ -190,7 +215,29 @@ def _provider_classes() -> dict:
         EmbeddingProvider.OPENROUTER: OpenRouterEmbeddingProvider,
         EmbeddingProvider.HUGGINGFACE_LOCAL: HuggingFaceLocalEmbeddingProvider,
         EmbeddingProvider.BEDROCK: BedrockEmbeddingProvider,
+        EmbeddingProvider.OWN_SERVER: OpenAIEmbeddingProvider,  # with an address (PRD-285 §5.10)
     }
+
+
+def _refused_before_build(choice: EmbeddingChoice) -> Optional[str]:
+    """Why the provider ``choice`` sets cannot be built, read from settings alone (no call, no key
+    lookup); None when nothing stops it. Your own model server with no address, no declared size or no
+    model; the in-process embedder where its library is missing (PRD-285 D-10)."""
+    if choice.provider == OWN_SERVER:
+        return own_server_embeddings.refusal(choice.model)
+    if choice.provider == HUGGINGFACE_LOCAL and not local_embedder_installed():
+        return LOCAL_EMBEDDER_MISSING
+    return None
+
+
+def _embedding_config(choice: EmbeddingChoice, api_key: Optional[str]) -> EmbeddingConfig:
+    """The client settings for ``choice``. Your own model server's come from its install settings only
+    (``own_server_embeddings``): its address and the key that address is given. Every other provider's
+    are built as before."""
+    if choice.provider == OWN_SERVER:
+        return own_server_embeddings.embedding_config(choice.model, cache_dir=choice.cache_dir)
+    return EmbeddingConfig(provider=EmbeddingProvider(choice.provider), model=choice.model,
+                           dimension=choice.dimension, api_key=api_key, cache_dir=choice.cache_dir)
 
 
 class EmbeddingManager:
@@ -246,15 +293,16 @@ class EmbeddingManager:
         from core.llm.model_policy_install import DisallowedModelError, enforce_install_embedding_model
 
         enforce_install_embedding_model(choice.provider, choice.model)
+        refused = _refused_before_build(choice)
+        if refused:
+            return UnusableEmbeddingProvider(choice.provider, refused, choice.dimension)
         try:
             api_key = None
             if choice.provider not in NO_KEY_PROVIDERS:
                 api_key = _api_key_for(choice.provider)
                 if not api_key:
                     return UnusableEmbeddingProvider(choice.provider, "no API key was found for it", choice.dimension)
-            provider = self._create_provider(EmbeddingConfig(
-                provider=EmbeddingProvider(choice.provider), model=choice.model, dimension=choice.dimension,
-                api_key=api_key, cache_dir=choice.cache_dir))
+            provider = self._create_provider(_embedding_config(choice, api_key))
         except DisallowedModelError:
             raise
         except Exception as exc:
