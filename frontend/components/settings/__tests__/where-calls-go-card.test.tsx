@@ -44,7 +44,12 @@ function renderCard() {
   return { client, view }
 }
 
-beforeEach(() => api.get.mockReset())
+// A block body: a function returned from beforeEach is run by vitest as the test's teardown, and
+// mockReset() returns the mock itself, so `() => api.get.mockReset()` would call the mock once more
+// after each test (a rejected promise in a test that mocks a refusal).
+beforeEach(() => {
+  api.get.mockReset()
+})
 afterEach(cleanup)
 
 describe('WhereCallsGoCard (PRD-285 US-203)', () => {

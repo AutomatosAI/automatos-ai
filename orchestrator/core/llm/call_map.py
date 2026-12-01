@@ -41,6 +41,9 @@ STATE_UNREADABLE = "unreadable"  # reading the caller failed: logged, the other 
 ORCHESTRATOR_SERVICE = "orchestrator"
 SYSTEM_SERVICE = "planner"  # any System LLM service: the tier is what it reads
 MEMORY_SERVICE = "memory_integration"
+# The purpose of the managers built here (PRD-265 D-3, services/credits/classification.py): overhead.
+# They are built only to read where a call would go and never call a model, so they spend nothing.
+ROUTE_READ_PURPOSE = "route_read"
 # Providers a caller can name that the registry does not hold.
 OTHER_PROVIDER_LABELS = {"typesafe": "TypeSafe"}
 
@@ -72,7 +75,8 @@ def manager_route(service_name: str, provider: Optional[str] = None, model: Opti
     from core.llm.model_policy_install import DisallowedModelError
 
     try:
-        built = create_llm_manager(service_name=service_name, provider=provider, model=model).config
+        built = create_llm_manager(service_name=service_name, provider=provider, model=model,
+                                   request_type=ROUTE_READ_PURPOSE).config
     except DisallowedModelError:
         return Route(provider, model, STATE_REFUSED)
     except ValueError:

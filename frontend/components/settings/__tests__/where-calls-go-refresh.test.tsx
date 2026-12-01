@@ -20,6 +20,7 @@ vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => installed.cu
 import { useApiKeysMutations } from '../use-api-keys-mutations'
 import { useOwnServerModelMutations } from '../own-server/use-own-server-models'
 import { WHERE_CALLS_GO_KEY } from '../use-where-calls-go'
+import type { OwnServerModelCreate } from '../own-server/own-server-types'
 
 function setUp<T>(hook: () => T) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -31,11 +32,17 @@ function setUp<T>(hook: () => T) {
   return { result, invalidate }
 }
 
-function refreshedTheCard(invalidate: { mock: { calls: unknown[][] } }) {
-  return invalidate.mock.calls.some(
-    ([filters]) => JSON.stringify((filters as { queryKey?: unknown })?.queryKey) === JSON.stringify(WHERE_CALLS_GO_KEY),
-  )
+/** The query key an `invalidateQueries({ queryKey })` call was given; undefined for any other call. */
+function keyOf(filters: unknown): unknown {
+  return typeof filters === 'object' && filters !== null && 'queryKey' in filters ? filters.queryKey : undefined
 }
+
+/** Whether any of the recorded `invalidateQueries` calls (the spy's `mock.calls`) made the card's query stale. */
+function refreshedTheCard(calls: ReadonlyArray<ReadonlyArray<unknown>>): boolean {
+  return calls.some(([filters]) => JSON.stringify(keyOf(filters)) === JSON.stringify(WHERE_CALLS_GO_KEY))
+}
+
+const ADDED: OwnServerModelCreate = { model_id: 'llama-local', context_window: 65536 }
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
@@ -51,7 +58,7 @@ describe('Where model calls go refreshes (PRD-285 US-203)', () => {
       await result.current.deleteKeyMutation.mutateAsync(5)
     })
 
-    await waitFor(() => expect(refreshedTheCard(invalidate)).toBe(true))
+    await waitFor(() => expect(refreshedTheCard(invalidate.mock.calls)).toBe(true))
   })
 
   it('after a model is added to your own server', async () => {
@@ -59,10 +66,10 @@ describe('Where model calls go refreshes (PRD-285 US-203)', () => {
     const { result, invalidate } = setUp(() => useOwnServerModelMutations())
 
     await act(async () => {
-      await result.current.add.mutateAsync({ model_id: 'llama-local' } as never)
+      await result.current.add.mutateAsync(ADDED)
     })
 
-    await waitFor(() => expect(refreshedTheCard(invalidate)).toBe(true))
+    await waitFor(() => expect(refreshedTheCard(invalidate.mock.calls)).toBe(true))
   })
 
   it('not after a removal that fails', async () => {
@@ -73,6 +80,6 @@ describe('Where model calls go refreshes (PRD-285 US-203)', () => {
       await result.current.deleteKeyMutation.mutateAsync(5).catch(() => undefined)
     })
 
-    expect(refreshedTheCard(invalidate)).toBe(false)
+    expect(refreshedTheCard(invalidate.mock.calls)).toBe(false)
   })
 })

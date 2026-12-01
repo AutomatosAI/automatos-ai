@@ -261,6 +261,25 @@ def test_a_caller_the_install_lock_refuses_reads_as_refused(monkeypatch):
     assert _by_key(call_map.where_calls_go())["orchestrator"]["state"] == "refused"
 
 
+def test_a_manager_built_to_read_a_route_is_overhead_never_customer_work(monkeypatch):
+    # PRD-265 D-3: every construction site names a purpose; one built only to read where a call
+    # would go spends nothing, so it is never gated or charged as customer work.
+    from services.credits.classification import OVERHEAD, call_class
+
+    an_install(monkeypatch, {})
+    purposes = []
+
+    def recorded(**kwargs):
+        purposes.append(kwargs.get("request_type"))
+        raise ValueError("nothing set")
+
+    monkeypatch.setattr("core.llm.manager.create_llm_manager", recorded)
+    call_map.manager_route("orchestrator")
+
+    assert purposes == [call_map.ROUTE_READ_PURPOSE]
+    assert call_class(call_map.ROUTE_READ_PURPOSE) == OVERHEAD
+
+
 def test_a_tier_with_nothing_set_still_reads_not_set(monkeypatch):
     an_install(monkeypatch, {})
 

@@ -12,7 +12,7 @@ from typing import List, Optional
 from config import config
 from .embedding_bounds import client_kwargs as bounded_client_kwargs, single_text_timeout, timeout_note
 from .embedding_usage import record_embedding_usage
-from .base import BaseEmbeddingProvider, EmbeddingConfig, EmbeddingProvider
+from .base import BaseEmbeddingProvider, EmbeddingProvider
 
 try:
     from openai import APITimeoutError, AsyncOpenAI
