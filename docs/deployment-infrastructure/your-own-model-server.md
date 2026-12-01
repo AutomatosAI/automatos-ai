@@ -278,18 +278,20 @@ Every call to your server is recorded with its token counts, input and output. T
 
 An agent's own model runs on your server. A call meant for your server is never sent to another provider. If the server cannot be used, the call fails with a message from the table above.
 
-These other parts of the platform choose their provider on their own, and adding a model server does not move them. Each one is shown with what it uses by default and what controls it.
+These other parts of the platform choose their provider on their own, and adding a model server does not move them. Each one is shown with what it uses by default and what controls it. Each can be set to your own server, except the two that say otherwise.
+
+Settings → Model keys shows the same list for your install, with the provider each part uses now: the card "Where model calls go" at the bottom of that tab.
 
 | Part | What it uses today | What controls it |
 |---|---|---|
 | Orchestrator tier (Auto) and the heartbeat | The provider and model in the system settings category `orchestrator_llm`. | The `orchestrator_llm` system settings. |
 | System tier (chat helpers, planner, verifier, document processing, RAG, memory integration, the language-to-SQL helper and other internal calls) | The provider and model in the system settings category `system_llm`. | The `system_llm` system settings. |
-| The decision engine | Off by default. When any of its modes is on, its provider setting is `openrouter` unless you change it. The other values it accepts are `typesafe`, `llm` (the System tier) and `bedrock`. | System settings category `decision_engine`: `provider`, `model` and the mode settings. |
-| Memory distilling | It runs on the System tier, so it uses that tier's provider. Only the model name has its own setting. | `memory.distill_model`, else `MEMORY_DISTILL_MODEL`, else the System tier's model. |
-| The spoken model (spoken turns of a chat) | `claude-haiku-5-5` on `anthropic`. If a key for that provider is open to the workspace, a spoken turn answers on it instead of on the agent's model. With no such key, or when policy refuses it, the turn stays on the agent's model. | `SPOKEN_MODE_MODEL` and `SPOKEN_MODE_PROVIDER`. Setting either to empty turns the spoken model off. |
-| The blog cover image | A call to OpenRouter, always. The provider is fixed in the code. Only the model can be changed. | `content_creation.blog_cover_model`, else `BLOG_COVER_MODEL`. |
+| The decision engine | Off by default. When any of its modes is on, its provider setting is `openrouter` unless you change it. The other values it accepts are `typesafe`, `llm` (the System tier), `bedrock` and `own_server`. On `own_server` it needs its model set, and the model must be in your server's list. | System settings category `decision_engine`: `provider`, `model` and the mode settings. |
+| Memory distilling | With no provider set, it works the provider out from its model's name, as before. A name alone never selects your own server: set the provider to `own_server` for that. | Provider: `memory.distill_provider`, else `MEMORY_DISTILL_PROVIDER`. Model: `memory.distill_model`, else `MEMORY_DISTILL_MODEL`, else the System tier's model. |
+| The spoken model (spoken turns of a chat) | `claude-haiku-5-5` on `anthropic`. If a key for that provider is open to the workspace, a spoken turn answers on it instead of on the agent's model. With no such key, or when policy refuses it, the turn stays on the agent's model. Set to `own_server`, a spoken turn answers on your server when the model is in its list, and stays on the agent's model when it is not. | `SPOKEN_MODE_MODEL` and `SPOKEN_MODE_PROVIDER`. Setting either to empty turns the spoken model off. |
+| The blog cover image | OpenRouter unless you change it. It cannot run on your own server: it makes an image, and a chat server does not. | Provider: `content_creation.blog_cover_provider`, else `BLOG_COVER_PROVIDER`. Model: `content_creation.blog_cover_model`, else `BLOG_COVER_MODEL`. |
 | Embeddings (document chunks, memories, search queries) | The provider in the `embeddings` system settings. A new install seeds it with `openrouter`. `own_server` runs them on your own server: see [Embeddings on your own server](#embeddings-on-your-own-server). | `embeddings.provider`, or `EMBEDDING_PROVIDER`. `EMBEDDING_PROVIDER=own_server` wins over the stored setting. |
-| Rerank of search results | Cohere, over HTTPS to `COHERE_RERANK_URL`. With no `COHERE_API_KEY` the results keep their order and nothing is sent. | `rag.rerank_enabled` (on by default), `rag.rerank_model`, `COHERE_API_KEY`. |
+| Rerank of search results | Cohere, over HTTPS to `COHERE_RERANK_URL`. It cannot run on your own server. With no `COHERE_API_KEY` the results keep their order and nothing is sent. | `rag.rerank_enabled` (on by default), `rag.rerank_model`, `COHERE_API_KEY`. |
 
 If your install must not send text to any other provider, set each of these to a provider you accept, or switch the part off, before you rely on it.
 
