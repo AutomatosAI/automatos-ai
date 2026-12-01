@@ -23,6 +23,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.composio.pending_connections import CONNECTED
@@ -140,13 +141,18 @@ def _remove_instance(client: Any, instance_id: Optional[str]) -> None:
         logger.exception("[TRIGGERS] Composio could not remove trigger instance %s", instance_id)
 
 
-def subscription_row(db: Session, entity_pk: int, trigger_name: str) -> Optional[TriggerSubscription]:
-    """The entity's one row for the trigger name (``uq_entity_trigger``), if any."""
-    return (
+def subscription_row(db: Session, entity_pk: int, trigger_name: str, *, lock: bool = False) -> Optional[TriggerSubscription]:
+    """The entity's row for the trigger name, matched whatever its case (Composio treats
+    ``GITHUB_COMMIT_EVENT`` and ``github_commit_event`` as one trigger); an active one first.
+    The stored name keeps its case: the webhook routing matches events against it. ``lock``
+    takes the row ``FOR UPDATE``, so a second save waits and then sees the first one's write."""
+    query = (
         db.query(TriggerSubscription)
-        .filter(TriggerSubscription.entity_id == entity_pk, TriggerSubscription.trigger_name == trigger_name)
-        .first()
+        .filter(TriggerSubscription.entity_id == entity_pk,
+                func.upper(TriggerSubscription.trigger_name) == (trigger_name or "").upper())
+        .order_by(TriggerSubscription.is_active.desc(), TriggerSubscription.id)
     )
+    return (query.with_for_update() if lock else query).first()
 
 
 def _refuse_if_taken(row: Optional[TriggerSubscription], agent_id: Optional[int], workflow_id: Optional[int]) -> None:
@@ -156,11 +162,26 @@ def _refuse_if_taken(row: Optional[TriggerSubscription], agent_id: Optional[int]
         raise TriggerTaken()
 
 
+def _remove_unsaved_instance(db: Session, client: Any, sub: NewSubscription) -> None:
+    """After a failed save, remove the new instance at Composio so none is orphaned, unless
+    the row still holds that same id (Composio's create can answer the instance a row
+    already has): that one is working and stays. When the row cannot be read, nothing is
+    removed: an orphan is cheaper than a deleted trigger that still routes."""
+    try:
+        row = subscription_row(db, sub.entity_pk, sub.trigger_name)
+    except Exception:
+        logger.exception("[TRIGGERS] Could not read the %s row; its new instance is left", sub.trigger_name)
+        return
+    if row is not None and row.composio_subscription_id == sub.instance_id:
+        return
+    _remove_instance(client, sub.instance_id)
+
+
 def _reuse_or_add(db: Session, sub: NewSubscription) -> Tuple[TriggerSubscription, Optional[str]]:
     """The entity's one row for the trigger name, reused or added, now pointing at the new
     instance; also the instance id the row held while it was still active. Refuses a row
     another target took meanwhile."""
-    row = subscription_row(db, sub.entity_pk, sub.trigger_name)
+    row = subscription_row(db, sub.entity_pk, sub.trigger_name, lock=True)
     _refuse_if_taken(row, sub.agent_id, sub.workflow_id)
     replaced = row.composio_subscription_id if row is not None and row.is_active else None
     if row is None:
@@ -187,8 +208,8 @@ def save_subscription(db: Session, client: Any, sub: NewSubscription, *, commit:
     except Exception:
         if commit:
             db.rollback()
-        logger.exception("[TRIGGERS] Could not save the %s subscription; removing its Composio instance", sub.trigger_name)
-        _remove_instance(client, sub.instance_id)
+        logger.exception("[TRIGGERS] Could not save the %s subscription", sub.trigger_name)
+        _remove_unsaved_instance(db, client, sub)
         raise
     if replaced and replaced != sub.instance_id:
         _remove_instance(client, replaced)

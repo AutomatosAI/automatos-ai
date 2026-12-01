@@ -272,6 +272,17 @@ def test_a_second_subscriber_with_another_target_is_refused_before_composio(two_
         [(True, f"ti_0_{seed.app.lower()}_push", None)], "the first subscriber keeps its trigger"
 
 
+def test_the_same_trigger_in_another_case_is_the_same_trigger(two_workspaces, new_session, monkeypatch):  # noqa: F811
+    seed = two_workspaces
+    composio_api, request, ctx, triggers = _route_with(seed, monkeypatch, f"{seed.app.lower()}_push", agent_id=seed.agents[0])
+
+    with pytest.raises(HTTPException) as refused:
+        composio_api.subscribe_to_trigger(request=request, ctx=ctx, db=new_session())
+
+    assert refused.value.status_code == 409 and triggers.created == []
+    assert [r.trigger_name for r in _rows(new_session(), seed.entities[0], f"{seed.app}_PUSH")] == [f"{seed.app}_PUSH"]
+
+
 def test_a_second_playbook_on_the_same_trigger_is_not_registered_and_does_not_raise(two_workspaces, new_session, monkeypatch):  # noqa: F811
     import core.composio.client as cc
     import tests.conftest as _conftest
@@ -302,3 +313,20 @@ def test_a_subscription_that_cannot_be_saved_leaves_no_instance_at_composio(new_
         save_subscription(new_session(), _real_client(SimpleNamespace(triggers=triggers)), no_such_entity)
 
     assert triggers.deleted == ["ti_orphan"]
+
+
+def test_a_failed_save_never_removes_the_instance_the_row_still_holds(two_workspaces, new_session):  # noqa: F811
+    from sqlalchemy.exc import IntegrityError
+
+    from core.composio.app_triggers import NewSubscription, save_subscription
+
+    seed = two_workspaces
+    held = f"ti_0_{seed.app.lower()}_push"
+    triggers = _Triggers()
+    same_target_same_id = NewSubscription(seed.entities[0], f"{seed.app}_PUSH", held, None)  # callback_url NOT NULL: fails
+
+    with pytest.raises(IntegrityError):
+        save_subscription(new_session(), _real_client(SimpleNamespace(triggers=triggers)), same_target_same_id)
+
+    assert triggers.deleted == [], "Composio answered the instance the row holds: it is working and stays"
+    assert [r.composio_subscription_id for r in _rows(new_session(), seed.entities[0], f"{seed.app}_PUSH")] == [held]

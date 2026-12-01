@@ -101,20 +101,30 @@ describe('the Composio callback page (PRD-286 US-101)', () => {
     await closedSilently()
   })
 
-  it('refreshes every pending connection when the provider dropped the app name', async () => {
-    api.post.mockResolvedValueOnce({ synced: 1, updated: 1, message: 'Synced 1 connections, 1 updated to active' })
-    render(<ComposioCallbackPage />)
-
-    const [message] = await posted()
-    expect(api.post).toHaveBeenCalledWith('/api/tools/refresh-connections')
-    expect(message).toEqual({ type: 'COMPOSIO_CONNECTED', app: undefined, connected: true })
-  })
-
-  it('posts nothing when the refresh settled nothing', async () => {
-    api.post.mockResolvedValueOnce({ synced: 1, updated: 0, message: 'Synced 1 connections, 0 updated to active' })
+  // The provider dropped the app name: what the refresh settled may be another app,
+  // so no message is posted, whatever it settled; the openers confirm from their own lists.
+  it.each([1, 0])('refreshes every pending connection and posts nothing (%i updated)', async (updated) => {
+    api.post.mockResolvedValueOnce({ synced: 1, updated, message: `Synced 1 connections, ${updated} updated to active` })
     render(<ComposioCallbackPage />)
 
     await closedSilently()
+    expect(api.post).toHaveBeenCalledWith('/api/tools/refresh-connections')
+  })
+
+  it('posts nothing when the refresh could not be reached', async () => {
+    api.post.mockRejectedValueOnce(new Error('503'))
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    render(<ComposioCallbackPage />)
+
+    await closedSilently()
+  })
+
+  it('without an opener, a refresh goes to /tools', async () => {
+    Object.defineProperty(window, 'opener', { value: null, configurable: true, writable: true })
+    api.post.mockResolvedValueOnce({ synced: 1, updated: 1, message: 'Synced 1 connections, 1 updated to active' })
+    render(<ComposioCallbackPage />)
+
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/tools'))
   })
 
   it.each([

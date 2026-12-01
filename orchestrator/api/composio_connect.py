@@ -5,8 +5,9 @@
 
 - Composio not configured: 400 with the same reason ``/sync`` gives.
 - An app that needs no sign-in is active at once.
-- An active app Composio still holds a live account for answers "already connected"
-  (an empty ``redirect_url``) and its row is left alone: Connect never downgrades.
+- An app Composio holds a live account for needs no sign-in, whatever the row says: an
+  empty ``redirect_url``. An active row is left alone (Connect never downgrades); a row
+  that missed its callback, or no row, becomes connected, its effects fired once.
 - Otherwise a Composio hosted sign-in link is made and the row is left ``pending`` with
   no account id, in one write. A Connect that cannot start writes nothing and answers
   503 naming the app; the detail goes to the log.
@@ -19,7 +20,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from api.composio_connection_state import already_connected, record_first_integration_if_first
+from api.composio_connection_state import connected_at_composio, record_first_integration_if_first
 from config import config
 from core.composio.client import ComposioClient, composio_available, composio_unavailable_reason, get_composio_client
 from core.composio.entity_manager import EntityManager
@@ -91,11 +92,11 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
     if client.is_no_auth_app(app_name):
         return _activate_no_auth_app(entity_manager, entity, app, workspace_id)
     try:
-        connected = already_connected(entity_manager, client, entity, app)
+        connected = connected_at_composio(entity_manager, client, entity, app, workspace_id)
     except Exception as exc:
         logger.exception("[CONNECT] Could not read %s's account at Composio", app)
         raise _could_not_start(app) from exc
     if connected:
-        logger.info("[CONNECT] %s is already connected; its row is left as it is", app)
+        logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
         return _answer(app)
     return _start_sign_in(client, entity_manager, entity, app, choice)

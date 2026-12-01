@@ -3,7 +3,7 @@
 **Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. Wave 1 is the first code.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 286 is the next free number (`PRD-285` is in review).
-**Labels:** **[T]** read in code at `0d1eab968`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Labels:** **[T]** read in code at `0d1eab968`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Line numbers in §2 are those of `0d1eab968`, before Wave 1 moved code.
 **Relates to:** `PRD-36` (Composio integration), `PRD-222 US-019` (inline connect card), `PRD-233 S2` (integrations status), `PRD-266` (push to Automatos Go), `PRD-270` (public Marketplace), `F257` / `F258` (pending sign-ins).
 
 ---
@@ -91,7 +91,7 @@ The table `composio_connections` keeps one row per workspace per app. After this
 
 - **R1. One writer of `active`.** Only the settle function in `core/composio/pending_connections.py` (Composio reports an ACTIVE account) and the no-sign-in activation write `active`. The callback route calls the settle function and no longer records the status the redirect carried; the callback page reports the route's answer to the window that opened it.
   - The Shopify credential bridge (`core/credentials/integration_bridges/shopify.py`) mirrors the result of its own connect call into the row. It is left as it is.
-  - `get_connected_apps` also promotes a pending row that has a connection id. After Wave 1 nothing writes such a row. That read runs on every turn, so it must not start calling Composio. Wave 2's migration promotes the rows that exist, and the promotion is then deleted with its twin in `integration_categories.py`.
+  - `get_connected_apps` also promotes a pending row that has a connection id. After Wave 1 nothing writes such a row. That read runs on every turn, so it must not start calling Composio. A row like that may also be a sign-in that never finished, so a migration must not promote it blindly. Wave 2 settles each of those rows from Composio once at start-up, then deletes the promotion with its twin in `integration_categories.py` **[I]**.
 - **R2. An ended sign-in becomes `disconnected`.** Today it becomes `added`.
 - **R3. Connect never downgrades.** Connect on an `active` row whose account Composio still reports ACTIVE answers "already connected" and leaves the row alone. When Composio no longer has a live account, Connect starts a new sign-in, which is how a person reconnects.
 - **R4. A Connect that cannot start writes nothing** (as today) and answers with a message that names the app and says to try again. The detail goes to the server log.
@@ -278,7 +278,7 @@ Every story ships with the test that fails without it. CI is the gate.
 
 - **US-201: `added` is retired.**
   - [ ] The migration sets `added` rows to `disconnected`, deletes nothing, runs twice safely, and the single-head tests pass with the new head.
-  - [ ] The same migration sets a `pending` row that has a connection id to `active`; the promotion in `get_connected_apps` and its twin in `integration_categories.py` are deleted.
+  - [ ] A `pending` row that has a connection id is settled from Composio once at start-up: ACTIVE gives `active`, an ended sign-in gives `disconnected`. The migration does not promote it. The promotion in `get_connected_apps` and its twin in `integration_categories.py` are deleted.
   - [ ] An ended sign-in becomes `disconnected` (R2); the `F258` test is updated to that outcome.
   - [ ] Every listing in R7 lists `active` only.
   - [ ] The install cascade writes no connection row.

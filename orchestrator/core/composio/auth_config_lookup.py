@@ -22,6 +22,10 @@ MAX_PAGES = 20  # 2,000 configs for one toolkit is a runaway, not a project: sto
 ENABLED = "ENABLED"
 
 
+class AccountListIncomplete(RuntimeError):
+    """Composio still had more accounts after the page limit: the list is not the whole of them."""
+
+
 def toolkit_auth_configs(composio: Any, app_slug: str) -> List[Any]:
     """Every auth config of one toolkit, newest first."""
     slug = app_slug.lower()
@@ -66,7 +70,9 @@ def toolkit_accounts(composio: Any, entity_id: str, app_slug: str, auth_config_i
 
 def every_toolkit_account(composio: Any, entity_id: str, app_slug: str) -> List[Any]:
     """Every connected account the entity holds for the toolkit, under any of its configs
-    and in any status, every page followed. Disconnect removes them all (PRD-286 R5)."""
+    and in any status, every page followed. Disconnect removes them all (PRD-286 R5).
+    Raises ``AccountListIncomplete`` when Composio has more after the page limit: a part
+    of the list must never be taken for the whole (Disconnect would report success)."""
     slug = app_slug.lower()
     accounts: List[Any] = []
     cursor = None
@@ -77,6 +83,8 @@ def every_toolkit_account(composio: Any, entity_id: str, app_slug: str) -> List[
         cursor = getattr(page, "next_cursor", None)
         if not cursor:
             break
+    if cursor:
+        raise AccountListIncomplete(f"{slug}: more than {MAX_PAGES} pages of connected accounts")
     return [a for a in accounts if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug]
 
 
@@ -84,4 +92,4 @@ def _items(page: Any) -> List[Any]:
     return list(getattr(page, "items", None) or getattr(page, "data", None) or [])
 
 
-__all__ = ["every_toolkit_account", "newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]
+__all__ = ["AccountListIncomplete", "every_toolkit_account", "newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]

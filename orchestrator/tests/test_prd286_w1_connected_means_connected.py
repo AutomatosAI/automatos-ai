@@ -397,7 +397,43 @@ def test_connect_on_a_new_app_starts_a_sign_in_and_leaves_the_row_pending(routes
 
     assert answer.redirect_url and answer.auth_config_id == "ac_new"
     assert rows.rows["NOTION"]["status"] == "pending"
-    assert client.composio.connected_accounts.queries == [], "a row that is not active costs no account lookup"
+    assert client.composio.connected_accounts.queries, "Composio is asked first, whatever the row says"
+    assert routes.fired.first_integration == []
+
+
+@pytest.mark.parametrize("row", [{"app_name": "GMAIL", "status": "pending"}, None], ids=["missed-callback", "no-row"])
+def test_connect_on_an_app_composio_already_holds_connects_it_without_a_sign_in(routes, row):
+    rows = _Workspace(row) if row else _Workspace()
+    client = _Client(_account("ca_gmail", "ACTIVE"))
+    _wire(routes, rows, client)
+
+    first = routes.composio.initiate_connection(app_name="gmail", request=None, ctx=CTX, db=None)
+    second = routes.composio.initiate_connection(app_name="gmail", request=None, ctx=CTX, db=None)
+
+    assert (first.redirect_url, second.redirect_url) == ("", "")
+    assert (rows.rows["GMAIL"]["status"], rows.rows["GMAIL"]["connection_id"]) == ("active", "ca_gmail")
+    assert routes.fired.first_integration == [WS], "the on-connected effects fire once"
+    assert client.links == [], "no second sign-in"
+
+
+class _AccountsPastThePage(_Accounts):
+    """Composio's accounts where the live one is past the first page: only the paged,
+    toolkit-wide listing (it asks with ``limit``) reaches it."""
+
+    def list(self, **query):
+        self.queries.append(query)
+        return SimpleNamespace(items=list(self.items) if "limit" in query else [])
+
+
+def test_a_live_account_past_the_first_page_is_found_with_no_stored_config(routes):
+    rows = _Workspace({"app_name": "GMAIL", "status": "active", "connection_id": "ca_gmail"})
+    client = _Client()
+    client.composio = SimpleNamespace(connected_accounts=_AccountsPastThePage([_account("ca_gmail", "ACTIVE")]))
+    _wire(routes, rows, client)
+
+    answer = routes.composio.initiate_connection(app_name="gmail", request=None, ctx=CTX, db=None)
+
+    assert answer.redirect_url == "" and rows.writes == [] and client.links == []
 
 
 @pytest.mark.parametrize("where", ["link", "lookup"])
@@ -482,6 +518,30 @@ def test_the_client_tells_none_from_an_error():
     broken = _real_client(SimpleNamespace(connected_accounts=_Accounts([], error=RuntimeError("503 from Composio"))))
     with pytest.raises(RuntimeError):
         broken.disconnect_app(C1, "GITHUB")
+
+
+class _EndlessAccounts(_DeletingAccounts):
+    """Composio always answering one more page."""
+
+    def list(self, **query):
+        self.queries.append(query)
+        return SimpleNamespace(items=[_account(f"ca_{len(self.queries)}", "ACTIVE", slug="github")], next_cursor="more")
+
+
+def test_an_account_list_cut_off_at_the_page_limit_is_never_taken_as_whole(routes):
+    from core.composio.auth_config_lookup import AccountListIncomplete, every_toolkit_account
+
+    with pytest.raises(AccountListIncomplete):
+        every_toolkit_account(SimpleNamespace(connected_accounts=_EndlessAccounts([])), C1, "github")
+
+    accounts = _EndlessAccounts([])
+    rows = _Workspace({"app_name": "GITHUB", "status": "active", "connection_id": "ca_gh"})
+    _wire(routes, rows, _real_client(SimpleNamespace(connected_accounts=accounts)))
+    with pytest.raises(HTTPException) as refused:
+        routes.composio.disconnect_app(app_name="github", ctx=CTX, db=None)
+
+    assert refused.value.status_code == 503 and "not disconnected" in refused.value.detail
+    assert accounts.deleted == [] and rows.writes == [] and rows.rows["GITHUB"]["status"] == "active"
 
 
 @pytest.fixture()

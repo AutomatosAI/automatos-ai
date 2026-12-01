@@ -43,16 +43,16 @@ async function settleApp(appName: string): Promise<Outcome> {
 /**
  * The provider dropped our query string: we no longer know which app this is,
  * but the backend can settle every pending connection against Composio in one
- * call. It counts the ones that became connected; it cannot say one ended.
+ * call. What it settled may be another app, so nothing is reported: each opener
+ * refetches on close or focus and reads its own app from its own list.
  */
 async function settleEveryPending(): Promise<Outcome> {
     try {
-        const answer = await apiClient.post<{ updated?: number }>('/api/tools/refresh-connections')
-        return (answer?.updated ?? 0) > 0 ? 'connected' : 'unsettled'
+        await apiClient.post('/api/tools/refresh-connections')
     } catch (err) {
         console.warn('Could not refresh pending connections:', err)
-        return 'unsettled'
     }
+    return 'unsettled'
 }
 
 export default function ComposioCallbackPage() {
