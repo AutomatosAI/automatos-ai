@@ -504,6 +504,12 @@ export function ModelSelector({
                   </Badge>
                 )}
               </div>
+              {/* PRD-285 §5.7: tools are not sent to a model that cannot use them */}
+              {!selectedModel.supports_functions && (
+                <p className="text-xs text-muted-foreground" data-testid="model-no-tools">
+                  This model cannot use tools.
+                </p>
+              )}
 
               {/* Recommended For */}
               {selectedModel.recommended_for && selectedModel.recommended_for.length > 0 && (

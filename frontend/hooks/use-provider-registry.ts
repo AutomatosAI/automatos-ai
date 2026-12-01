@@ -17,7 +17,8 @@
 import { useEffect, useState } from 'react'
 import { apiClient } from '@/lib/api-client'
 
-export type ProviderKind = 'direct' | 'aggregator' | 'hosted_open'
+/** `own` (PRD-285): a model server the workspace or install runs itself. */
+export type ProviderKind = 'direct' | 'aggregator' | 'hosted_open' | 'own'
 
 export interface ProviderSpec {
   slug: string
@@ -43,10 +44,12 @@ export interface ProviderSpec {
   endpoint_placeholder?: string | null
   /** Set when a key may carry the workspace it bills (an organization-level Anthropic key); the placeholder. */
   workspace_id_placeholder?: string | null
+  /** A key may be left empty (PRD-285: your own model server). Absent means false. */
+  key_optional?: boolean
 }
 
 export interface ProviderRegistry {
-  edition: 'local' | 'saas' | null
+  edition: 'local' | 'saas' | 'enterprise' | null
   providers: ProviderSpec[]
 }
 
@@ -186,6 +189,16 @@ export function keyPlaceholder(registry: ProviderRegistry, slug: string | null |
 /** The endpoint input's placeholder when this provider's key takes an endpoint, else null. */
 export function endpointPlaceholder(registry: ProviderRegistry, slug: string | null | undefined): string | null {
   return findProvider(registry, slug)?.endpoint_placeholder ?? null
+}
+
+/** True when a key for this provider may be saved empty (PRD-285). */
+export function keyIsOptional(registry: ProviderRegistry, slug: string | null | undefined): boolean {
+  return findProvider(registry, slug)?.key_optional ?? false
+}
+
+/** The address field's label: "Address" for your own model server (PRD-285), else "Endpoint". */
+export function endpointLabel(registry: ProviderRegistry, slug: string | null | undefined): string {
+  return findProvider(registry, slug)?.kind === 'own' ? 'Address' : 'Endpoint'
 }
 
 /** The workspace input's placeholder when this provider's key may name a workspace, else null. */

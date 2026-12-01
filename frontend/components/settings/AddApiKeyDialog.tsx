@@ -34,7 +34,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
+  endpointLabel,
   endpointPlaceholder,
+  keyIsOptional,
   keyPlaceholder,
   providerNotes,
   useProviderRegistry,
@@ -60,6 +62,8 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
   const selectedNotes = providerNotes(registry, provider)
   const endpointHint = endpointPlaceholder(registry, provider)
   const workspaceHint = workspaceIdPlaceholder(registry, provider)
+  // PRD-285: your own model server may need no key; its address field is "Address".
+  const keyOptional = keyIsOptional(registry, provider)
 
   function resetForm() {
     setProvider('')
@@ -91,7 +95,7 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!provider || !apiKey) {
+    if (!provider || (!apiKey && !keyOptional)) {
       toast.error('Provider and API key are required')
       return
     }
@@ -142,7 +146,7 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="api-key">API Key</Label>
+              <Label htmlFor="api-key">{keyOptional ? 'API Key (optional)' : 'API Key'}</Label>
               <Input
                 id="api-key"
                 type="password"
@@ -164,6 +168,7 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
 
             <ProviderKeyFields
               endpointHint={endpointHint}
+              endpointLabel={endpointLabel(registry, provider)}
               endpoint={endpoint}
               onEndpointChange={setEndpoint}
               workspaceHint={workspaceHint}
@@ -202,6 +207,8 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
 
 interface ProviderKeyFieldsProps {
   endpointHint: string | null
+  /** "Endpoint", or "Address" for your own model server (PRD-285). */
+  endpointLabel: string
   endpoint: string
   onEndpointChange: (value: string) => void
   workspaceHint: string | null
@@ -215,7 +222,7 @@ function ProviderKeyFields(props: ProviderKeyFieldsProps) {
     <>
       {props.endpointHint && (
         <div className="space-y-2">
-          <Label htmlFor="endpoint">Endpoint</Label>
+          <Label htmlFor="endpoint">{props.endpointLabel}</Label>
           <Input
             id="endpoint"
             type="url"

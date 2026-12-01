@@ -1,0 +1,206 @@
+/**
+ * PRD-285 §5.4 (US-106): "Models on your server".
+ *
+ * The dialog shows the host and what the server lists, marks what is added, adds a model
+ * with how much it reads (never without it), changes and removes an added one, and shows
+ * every refusal from the backend (409, 422, 502) exactly as the backend sent it.
+ *
+ * The added models are the workspace's installed models served by `own_server`
+ * (`useWorkspaceModels`, mocked here with one stable answer so no effect re-runs).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import React from 'react'
+import type { ModelInfo } from '@/hooks/use-model-api'
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  patch: vi.fn(),
+  delete: vi.fn(),
+}))
+const toastSuccess = vi.hoisted(() => vi.fn())
+const installed = vi.hoisted(() => ({ answer: { data: [] as unknown[], isLoading: false } }))
+
+vi.mock('@/lib/api-client', () => ({
+  apiClient: {
+    get: (path: string) => api.get(path),
+    post: (path: string, body: unknown) => api.post(path, body),
+    patch: (path: string, body: unknown) => api.patch(path, body),
+    delete: (path: string) => api.delete(path),
+  },
+}))
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }))
+vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => installed.answer }))
+
+import { OwnServerModelsDialog } from '../own-server-models-dialog'
+import { SIZE_REQUIRED } from '../server-model-values'
+
+const AVAILABLE_PATH = '/api/marketplace/llm/own-server/models/available'
+const MODELS_PATH = '/api/marketplace/llm/own-server/models'
+
+const AVAILABLE = {
+  host: '10.0.0.5:8000',
+  models: [
+    { model_id: 'gemma-4-26b-it', context_window: 32767, added: false },
+    { model_id: 'qwen-small', context_window: null, added: false },
+    { model_id: 'llama-local', context_window: 65536, added: true },
+  ],
+}
+
+const ADDED_ROW: ModelInfo = {
+  id: 42,
+  provider: 'own_server',
+  serving_provider: 'own_server',
+  serving_provider_label: 'Your own model server',
+  model_id: 'llama-local',
+  display_name: 'llama-local',
+  model_family: 'own_server',
+  context_window: 65536,
+  max_output_tokens: 4096,
+  input_cost_per_1k: 0,
+  output_cost_per_1k: 0,
+  capabilities: {},
+  recommended_for: [],
+  supports_functions: true,
+  supports_vision: false,
+  supports_streaming: true,
+  status: 'active',
+}
+const OTHER_ROUTE_ROW: ModelInfo = { ...ADDED_ROW, id: 7, serving_provider: 'openai', model_id: 'gpt-4o' }
+/** One array for the whole file: a fresh one per render would re-run the filter's memo. */
+const INSTALLED_ROWS = [ADDED_ROW, OTHER_ROUTE_ROW]
+
+/** A refusal as apiClient throws it: the message is the body's `detail`, the status rides it. */
+function refusal(status: number, detail: string) {
+  return Object.assign(new Error(detail), { status })
+}
+
+function renderDialog() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <OwnServerModelsDialog />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /models/i }))
+}
+
+beforeEach(() => {
+  installed.answer = { data: INSTALLED_ROWS, isLoading: false }
+  api.get.mockImplementation((path: string) =>
+    path === AVAILABLE_PATH ? Promise.resolve(AVAILABLE) : Promise.reject(new Error(`unexpected ${path}`)),
+  )
+})
+
+afterEach(() => {
+  cleanup()
+  Object.values(api).forEach((fn) => fn.mockReset())
+  toastSuccess.mockReset()
+})
+
+describe('OwnServerModelsDialog: what the server lists', () => {
+  it('shows the host, marks an added model, and offers Add for the rest', async () => {
+    renderDialog()
+    const list = await screen.findByTestId('server-models')
+    expect(list).toHaveTextContent('From 10.0.0.5:8000')
+    expect(within(list).getByText('Added')).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: 'Add gemma-4-26b-it' })).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: 'Add qwen-small' })).toBeInTheDocument()
+    expect(within(list).queryByRole('button', { name: 'Add llama-local' })).toBeNull()
+    expect(within(list).getByText('Size not reported')).toBeInTheDocument()
+  })
+
+  it('lists only the added models served by your own server', async () => {
+    renderDialog()
+    const added = await screen.findByTestId('added-models')
+    expect(added).toHaveTextContent('llama-local')
+    expect(added).not.toHaveTextContent('gpt-4o')
+  })
+
+  it('shows a 502 from the server list exactly as sent', async () => {
+    const detail = 'Your model server at 10.0.0.5:8000 could not be reached: connection refused.'
+    api.get.mockRejectedValue(refusal(502, detail))
+    renderDialog()
+    expect(await screen.findByTestId('server-models-error')).toHaveTextContent(detail)
+  })
+})
+
+describe('OwnServerModelsDialog: adding a model', () => {
+  it('fills in the size the server reported and sends tools on, images off', async () => {
+    api.post.mockResolvedValue({ ...ADDED_ROW, id: 43, model_id: 'gemma-4-26b-it' })
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add gemma-4-26b-it' }))
+
+    expect(screen.getByLabelText('How much it reads (tokens)')).toHaveValue('32767')
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalled())
+    expect(api.post).toHaveBeenCalledWith(MODELS_PATH, {
+      model_id: 'gemma-4-26b-it',
+      context_window: 32767,
+      supports_functions: true,
+      supports_vision: false,
+    })
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('gemma-4-26b-it added'))
+  })
+
+  it('will not send a model typed by name without the size it reads', async () => {
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a model by name' }))
+    fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'my-tuned-model' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(SIZE_REQUIRED)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { status: 409, detail: 'The model name qwen-small is already held on this install.' },
+    { status: 422, detail: 'qwen-small reads 4096 tokens; a model needs at least 16000 to run an agent.' },
+  ])('shows a $status refusal exactly as sent and keeps the form open', async ({ status, detail }) => {
+    api.post.mockRejectedValue(refusal(status, detail))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add qwen-small' }))
+    fireEvent.change(screen.getByLabelText('How much it reads (tokens)'), { target: { value: '4096' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+
+    expect(await screen.findByTestId('own-server-refusal')).toHaveTextContent(detail)
+    expect(screen.getByTestId('own-server-refusal').textContent).toBe(detail)
+    expect(screen.getByTestId('server-model-form')).toBeInTheDocument()
+    expect(toastSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('OwnServerModelsDialog: an added model', () => {
+  it('changes it through PATCH with its row id', async () => {
+    api.patch.mockResolvedValue({ ...ADDED_ROW, supports_functions: false })
+    renderDialog()
+    fireEvent.click(await screen.findByTitle('Edit llama-local'))
+
+    expect(screen.getByLabelText('How much it reads (tokens)')).toHaveValue('65536')
+    fireEvent.click(screen.getByRole('switch', { name: 'Can use tools' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalled())
+    expect(api.patch).toHaveBeenCalledWith(`${MODELS_PATH}/42`, {
+      context_window: 65536,
+      max_output_tokens: 4096,
+      supports_functions: false,
+      supports_vision: false,
+    })
+  })
+
+  it('removes it through DELETE, and shows a 409 naming the agents exactly as sent', async () => {
+    const detail = 'llama-local is used by these agents: Research Bot, Support Desk.'
+    api.delete.mockRejectedValue(refusal(409, detail))
+    renderDialog()
+    fireEvent.click(await screen.findByTitle('Remove llama-local'))
+
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${MODELS_PATH}/42`))
+    expect((await screen.findByTestId('own-server-refusal')).textContent).toBe(detail)
+  })
+})

@@ -125,3 +125,34 @@ describe('ModelSelector', () => {
     expect(screen.getByText(/served by/)).toHaveTextContent('served by bedrock')
   })
 })
+
+describe('ModelSelector: a model that cannot use tools (PRD-285 §5.7)', () => {
+  const ownServerNoTools = row({
+    id: 3001,
+    provider: 'own_server',
+    serving_provider: 'own_server',
+    serving_provider_label: 'Your own model server',
+    model_id: 'gemma-4-26b-it',
+    display_name: 'gemma-4-26b-it',
+    input_cost_per_1k: 0,
+    output_cost_per_1k: 0,
+    supports_functions: false,
+    tier: 'direct',
+  })
+  const withOwnServer = [...models, ownServerNoTools]
+
+  it('says so in one plain line when the chosen model cannot use tools', () => {
+    hook.useModelPolicy.mockReturnValue(UNLOCKED_MODEL_POLICY)
+    hook.useWorkspaceModels.mockReturnValue({ data: withOwnServer, isLoading: false, error: null })
+    render(<ModelSelector value="gemma-4-26b-it" provider="own_server" onChange={vi.fn()} />)
+    expect(screen.getByTestId('model-no-tools')).toHaveTextContent('This model cannot use tools.')
+  })
+
+  it('shows no such line for a model that can use tools', () => {
+    hook.useModelPolicy.mockReturnValue(UNLOCKED_MODEL_POLICY)
+    hook.useWorkspaceModels.mockReturnValue({ data: withOwnServer, isLoading: false, error: null })
+    render(<ModelSelector value="moonshotai/kimi-k3" provider="nvidia" onChange={vi.fn()} />)
+    expect(screen.queryByTestId('model-no-tools')).toBeNull()
+    expect(screen.queryByText('This model cannot use tools.')).toBeNull()
+  })
+})
