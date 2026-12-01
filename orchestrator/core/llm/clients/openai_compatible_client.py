@@ -33,6 +33,7 @@ except ImportError:  # pragma: no cover — the SDK is a hard dependency in prod
 from core.llm.web_citations import citations_from_annotations, sources_markdown  # PRD-240
 from core.llm.clients.search_recovery import SearchRecoveringClient  # F264
 from core.llm.no_key import no_key_sentence
+from core.llm import own_server_errors
 
 logger = logging.getLogger(__name__)
 
@@ -111,15 +112,19 @@ class ProviderModelUnavailableError(ValueError):
     F141: ``definitive`` when the provider's own answer names THIS model and says
     it does not offer it (``_refused_for_good``). Only a definitive refusal is
     remembered (core.llm.model_refusals); the looser markers below still word
-    the chat's message."""
+    the chat's message.
+
+    PRD-285 US-105: ``names_the_server`` when the message is your own model server's plain
+    sentence, shown as it is (never reworded, never remembered: ``definitive`` is False)."""
 
     def __init__(self, message: str, *, provider: str = "", model: str = "",
-                 definitive: bool = False, said: str = "") -> None:
+                 definitive: bool = False, said: str = "", names_the_server: bool = False) -> None:
         super().__init__(message)
         self.provider = provider
         self.model = model
         self.definitive = definitive
         self.said = said
+        self.names_the_server = names_the_server
 
 
 # F141: the answers that say the provider does not offer the named model...
@@ -360,8 +365,30 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             said=" ".join(_provider_said(exc).split())[:300],
         )
 
-    def _classified(self, exc: Exception) -> Optional[ValueError]:
-        """The typed error for a provider refusal we recognise, else None."""
+    def _own_server_error(self, exc: Exception, tools_sent: bool) -> Optional[ValueError]:
+        """PRD-285 US-105: your own model server's plain sentence for ``exc`` (no such model, cannot
+        connect, key refused, timeout, tools refused, request too large), else None. Any other
+        provider: None, so nothing changes for it."""
+        if getattr(self.spec, "kind", None) != registry.KIND_OWN:
+            return None
+        address = self.config.base_url or registry.base_url_for(self.spec.slug) or ""
+        found = own_server_errors.plain_failure(exc, self.config, address=address, tools_sent=tools_sent)
+        if found is None:
+            return None
+        reason, sentence = found
+        model = self.config.model or ""
+        if reason == own_server_errors.NO_SUCH_MODEL:  # never definitive: the row and the agent stay (B11)
+            return ProviderModelUnavailableError(sentence, provider=self.spec.slug, model=model, definitive=False,
+                                                 said=" ".join(_provider_said(exc).split())[:300],
+                                                 names_the_server=True)
+        return own_server_errors.OwnServerCallFailed(sentence, reason=reason, model=model)
+
+    def _classified(self, exc: Exception, tools_sent: bool = False) -> Optional[ValueError]:
+        """The typed error for a provider refusal we recognise, else None. ``tools_sent``: the
+        refused request carried tools (your own model server says so in its sentence)."""
+        own_server = self._own_server_error(exc, tools_sent)
+        if own_server is not None:
+            return own_server
         if _is_rate_limited(exc):
             return self._rate_limit_error(exc)
         # F141: OpenRouter's "No endpoints found for <model>." never says "model".
@@ -453,7 +480,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 try:
                     return self.client.chat.completions.create(**kwargs)
                 except Exception as exc:
-                    typed = self._classified(exc)
+                    typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
                     if typed is not None:
                         raise typed from exc
                     err_str = str(exc)
@@ -596,7 +623,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             try:
                 iterator = self.client.chat.completions.create(**kwargs)
             except Exception as exc:
-                typed = self._classified(exc)
+                typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
                 if typed is not None:
                     raise typed from exc
                 if "stream_options" in str(exc):

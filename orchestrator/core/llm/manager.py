@@ -719,6 +719,8 @@ class LLMManager:
         self._note_refusal(exc, budget)
 
     def _raise_unavailable(self, exc: Exception) -> None:
+        if getattr(exc, "names_the_server", False) is True:  # PRD-285 US-105: your own server's sentence stays
+            return
         if self._is_retriable_model_error(exc):
             raise ValueError(f"Model '{self.config.model}' is unavailable or has been removed. "
                              "Please select a different model in Settings.") from exc
