@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_TOKEN_COUNT,
   NAME_REQUIRED,
   OUTPUT_INVALID,
   SIZE_REQUIRED,
@@ -33,6 +34,14 @@ describe('readModelValues', () => {
     for (const size of ['', '   ', '0', '12.5', 'lots']) {
       expect(readModelValues({ ...filled, context_window: size })).toEqual({ ok: false, error: SIZE_REQUIRED })
     }
+  })
+
+  it('refuses a size or a most-it-may-write above 10,000,000 and accepts 10,000,000', () => {
+    expect(MAX_TOKEN_COUNT).toBe(10_000_000)
+    expect(readModelValues({ ...filled, context_window: '10000001' })).toEqual({ ok: false, error: SIZE_REQUIRED })
+    expect(readModelValues({ ...filled, max_output_tokens: '10000001' })).toEqual({ ok: false, error: OUTPUT_INVALID })
+    const atBound = readModelValues({ ...filled, context_window: '10000000', max_output_tokens: '10000000' })
+    expect(atBound.ok && atBound.body).toMatchObject({ context_window: 10_000_000, max_output_tokens: 10_000_000 })
   })
 
   it('refuses a form with no model name', () => {

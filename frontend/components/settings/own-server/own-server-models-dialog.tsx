@@ -111,7 +111,10 @@ function OwnServerModelsPanel() {
           target={target}
           busy={add.isPending || update.isPending}
           onSave={handleSave}
-          onCancel={() => setTarget(null)}
+          onCancel={() => {
+            setRefusal(null)
+            setTarget(null)
+          }}
         />
       ) : (
         <div className="space-y-6 py-2">

@@ -13,6 +13,9 @@ export const NAME_REQUIRED = "Enter the model's name, as your server calls it."
 export const SIZE_REQUIRED = 'Enter how many tokens the model reads, a whole number above 0.'
 export const OUTPUT_INVALID = 'The most it may write must be a whole number above 0, or left empty.'
 
+/** The most a size field may hold (the backend refuses a larger number too). */
+export const MAX_TOKEN_COUNT = 10_000_000
+
 const WHOLE_NUMBER = /^\d+$/
 
 /** A new model's values: tools on, images off (PRD-285 §5.4), the size when the server gave one. */
@@ -37,12 +40,12 @@ export function addedModelValues(model: ModelInfo): ServerModelFormValues {
   }
 }
 
-/** A whole number above 0, or null for anything else (empty, a decimal, text). */
+/** A whole number from 1 to MAX_TOKEN_COUNT, or null for anything else (empty, a decimal, text). */
 function positiveWhole(text: string): number | null {
   const trimmed = text.trim()
   if (!WHOLE_NUMBER.test(trimmed)) return null
   const value = Number(trimmed)
-  return value > 0 ? value : null
+  return value > 0 && value <= MAX_TOKEN_COUNT ? value : null
 }
 
 export type ReadValues = { ok: true; body: OwnServerModelCreate } | { ok: false; error: string }

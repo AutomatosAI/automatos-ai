@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
 const toastSuccess = vi.hoisted(() => vi.fn())
 const installed = vi.hoisted(() => ({ answer: { data: [] as unknown[], isLoading: false } }))
 const workspaceModels = vi.hoisted(() => vi.fn())
+const workspace = vi.hoisted(() => ({ current: { workspaceId: 'ws-a', loading: false, error: null } }))
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -33,6 +34,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }))
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => workspace.current }))
 vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => workspaceModels() }))
 
 import { OwnServerModelsDialog } from '../own-server-models-dialog'
@@ -79,10 +81,13 @@ function refusal(status: number, detail: string) {
 }
 
 /** The dialog as the key row renders it, closed. */
-function renderClosed() {
-  const client = new QueryClient({
+function newClient() {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+}
+
+function renderClosed(client: QueryClient = newClient()) {
   render(
     <QueryClientProvider client={client}>
       <OwnServerModelsDialog />
@@ -90,12 +95,17 @@ function renderClosed() {
   )
 }
 
-function renderDialog() {
-  renderClosed()
+function renderDialog(client?: QueryClient) {
+  renderClosed(client)
   fireEvent.click(screen.getByRole('button', { name: /models/i }))
 }
 
+const WORKSPACE_A = { workspaceId: 'ws-a', loading: false, error: null }
+const WORKSPACE_B = { workspaceId: 'ws-b', loading: false, error: null }
+const AVAILABLE_B = { host: '10.9.9.9:8000', models: [] }
+
 beforeEach(() => {
+  workspace.current = WORKSPACE_A
   installed.answer = { data: INSTALLED_ROWS, isLoading: false }
   workspaceModels.mockImplementation(() => installed.answer)
   api.get.mockImplementation((path: string) =>
@@ -152,6 +162,25 @@ describe('OwnServerModelsDialog: what the server lists', () => {
   })
 })
 
+describe('OwnServerModelsDialog: switching workspace', () => {
+  it('keeps a separate cached list for each workspace', async () => {
+    const client = newClient()
+    renderDialog(client)
+    expect(await screen.findByTestId('server-models')).toHaveTextContent('From 10.0.0.5:8000')
+    cleanup()
+
+    workspace.current = WORKSPACE_B
+    api.get.mockImplementation(() => Promise.resolve(AVAILABLE_B))
+    renderDialog(client)
+
+    const list = await screen.findByTestId('server-models')
+    expect(list).toHaveTextContent('From 10.9.9.9:8000')
+    expect(list).not.toHaveTextContent('10.0.0.5:8000')
+    expect(client.getQueryData(['own-server-models-available', 'ws-a'])).toEqual(AVAILABLE)
+    expect(client.getQueryData(['own-server-models-available', 'ws-b'])).toEqual(AVAILABLE_B)
+  })
+})
+
 describe('OwnServerModelsDialog: adding a model', () => {
   it('fills in the size the server reported and sends tools on, images off', async () => {
     api.post.mockResolvedValue({ ...ADDED_ROW, id: 43, model_id: 'gemma-4-26b-it' })
@@ -169,6 +198,23 @@ describe('OwnServerModelsDialog: adding a model', () => {
       supports_vision: false,
     })
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('gemma-4-26b-it added'))
+  })
+
+  it('refuses a size of 10,000,001 and sends nothing; 10,000,000 is sent', async () => {
+    api.post.mockResolvedValue({ ...ADDED_ROW, id: 44, model_id: 'my-tuned-model' })
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a model by name' }))
+    fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'my-tuned-model' } })
+    fireEvent.change(screen.getByLabelText('How much it reads (tokens)'), { target: { value: '10000001' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(SIZE_REQUIRED)
+    expect(api.post).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('How much it reads (tokens)'), { target: { value: '10000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalled())
+    expect(api.post).toHaveBeenCalledWith(MODELS_PATH, expect.objectContaining({ context_window: 10_000_000 }))
   })
 
   it('will not send a model typed by name without the size it reads', async () => {
@@ -195,6 +241,23 @@ describe('OwnServerModelsDialog: adding a model', () => {
     expect(screen.getByTestId('own-server-refusal').textContent).toBe(detail)
     expect(screen.getByTestId('server-model-form')).toBeInTheDocument()
     expect(toastSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('OwnServerModelsDialog: cancelling after a refusal', () => {
+  it('no longer shows the refusal once the form is cancelled', async () => {
+    const detail = 'The model name qwen-small is already held on this install.'
+    api.post.mockRejectedValue(refusal(409, detail))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add qwen-small' }))
+    fireEvent.change(screen.getByLabelText('How much it reads (tokens)'), { target: { value: '4096' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+    expect(await screen.findByTestId('own-server-refusal')).toHaveTextContent(detail)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByTestId('own-server-refusal')).toBeNull()
+    expect(screen.getByTestId('server-models')).toBeInTheDocument()
   })
 })
 
