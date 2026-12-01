@@ -189,7 +189,7 @@ or is one the API would refuse at start.
 | `edition.enterprise.models.default` | `ENTERPRISE_DEFAULT_MODEL` | Default chat model ID (must be in `chat`). Required when `chat` lists more than one model; defaults to the sole entry when length is 1. |
 | `edition.enterprise.models.system` | `ENTERPRISE_SYSTEM_MODEL` | System LLM model ID (must be in `chat`). Optional; defaults to `default`. |
 | `edition.enterprise.models.embedding` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Required when `provider` is `bedrock`. Currently supports `amazon.titan-embed-text-v2:0` (1024 dimensions), automatically deriving all PRD-278 US-501 embedding and vector dimension settings. Empty when `provider` is `own_server`. |
-| `edition.enterprise.models.ownServer.address` | `OWN_MODEL_BASE_URL` | Required when `provider` is `own_server`, and empty otherwise. Your own model server's address, `http` or `https`, with `/v1` where the server needs it. No user name or password in it: a key goes in the Secret as `OWN_MODEL_API_KEY`. |
+| `edition.enterprise.models.ownServer.address` | `OWN_MODEL_BASE_URL` | Required when `provider` is `own_server`, and empty otherwise. Your own model server's address, `http` or `https`, with `/v1` where the server needs it. No user name or password, `?` part, `#` part or whitespace in it: a key goes in the Secret as `OWN_MODEL_API_KEY`. |
 | `edition.enterprise.models.ownServer.models` | `OWN_MODEL_MODELS`, `ENTERPRISE_ALLOWED_MODELS` | Required when `provider` is `own_server`: at least one model, each with `id` (the server's own name for it, given once, no whitespace or comma) and `contextWindow`, and optionally `maxOutputTokens`, `tools` and `vision`. Rendered as one JSON list on one line (`model_id`, `context_window`, `max_output_tokens`, `supports_functions`, `supports_vision`), a key left out when its value is not given; the ids are the allowed models. Numbers and `true`/`false` unquoted. `default` and `system` name one of the ids. |
 | `edition.enterprise.models.ownServer.embedding.model`, `.dimension` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER=own_server`, `EMBEDDING_MODEL`, `OWN_MODEL_EMBEDDING_DIMENSION`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Both required when `provider` is `own_server`: the embedding model on your server and the size of its vectors, a whole number, never guessed. |
 | `edition.enterprise.models.ownServer.embedding.address` | `OWN_MODEL_EMBEDDING_BASE_URL` | Optional: an embedding server at another address. Empty: the chat address. Its key goes in the Secret as `OWN_MODEL_EMBEDDING_API_KEY`. |
@@ -371,14 +371,22 @@ is needed.
   Secret `existingSecret` names, read by the API and the migration Job in every edition, locked or
   not. Rendering stops while either is in `config`.
 - **Rendering stops** on: `own_server` with no address or no models; an address that is not `http`
-  or `https` with a host, or that holds a user name before the host; a model with no `id` or no
-  `contextWindow`, an id given twice or holding whitespace or a comma, a size that is not a whole
-  number written without quotes, `tools` or `vision` that is not `true` or `false`; more than one
+  or `https` with a host, or that holds a user name before the host, a `?` part, a `#` part or
+  whitespace (a key goes in the Secret); a model with no `id` or no `contextWindow`, an id given
+  twice, holding whitespace, a comma or a control character, or longer than 255 characters, a size
+  that is not a whole number written without quotes or is above 10,000,000, a `maxOutputTokens`
+  that is not less than `contextWindow`, `tools` or `vision` that is not `true` or `false`; more than one
   model and no `default`; a `default` or `system` that is not one of the ids; no embedding model, an
   embedding model with no dimension, or a dimension with no model; `chat` or `embedding` set; any
   `ownServer` value set while `provider` is `bedrock` or empty; a key under `ownServer` the chart
   does not read; and `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_BASE_URL` or
   `OWN_MODEL_EMBEDDING_DIMENSION` in `config`, besides the `config` names any lock refuses.
+- **Room to read: judged by the API at start.** The chart does not check that each model leaves
+  room to read, because that rule's two settings, `OWN_MODEL_MIN_INPUT_TOKENS` and
+  `CONTEXT_FIT_MARGIN`, can be changed in `config`. The API makes that judgement when it starts,
+  and refuses to start with a message that names the model. By default a model must leave 24,000
+  tokens to read after its answer and a 5% margin, so with the default answer size (a quarter of
+  the window, at most 4,096 tokens) the smallest window is about 29,600 tokens.
 - **What the API may call.** The chart adds no NetworkPolicy and limits no pod's outbound calls.
   Where your cluster does, allow the API's pods to reach the model server's address and port, and
   the embedding server's.

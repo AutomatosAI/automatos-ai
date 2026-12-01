@@ -135,12 +135,54 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'edition.enterprise.models.ownServer.address must not hold a user name or password \(an @ before the host\)'
+  - it: refuses an address with a ? part, where a key would be a chart value
+    set:
+      edition: {enterprise: {models: {ownServer: {address: "http://model-server.models.svc:8000/v1?api_key=not-a-real-key"}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_BASE_URL\): give the address alone, and put a key in the Secret existingSecret names'
+  - it: refuses an address with a # part
+    set:
+      edition: {enterprise: {models: {ownServer: {address: "http://model-server.models.svc:8000/v1#not-a-real-key"}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_BASE_URL\)'
+  - it: refuses an address with a space inside it
+    set:
+      edition: {enterprise: {models: {ownServer: {address: "http://model-server.models.svc:8000/v1 not-a-real-key"}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_BASE_URL\)'
   - it: refuses an embedding address with no scheme
     set:
       edition: {enterprise: {models: {ownServer: {embedding: {address: "embedder.models.svc:8080"}}}}}
     asserts:
       - failedTemplate:
           errorPattern: 'edition.enterprise.models.ownServer.embedding.address must be an http or https address with a host, with /v1 where the server needs it \(OWN_MODEL_EMBEDDING_BASE_URL\)'
+  - it: refuses an embedding address that holds a user name before the host
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {address: "http://operator@embedder.models.svc:8080/v1"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.address must not hold a user name or password \(an @ before the host\)'
+  - it: refuses an embedding address with a ? part, where a key would be a chart value
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {address: "http://embedder.models.svc:8080/v1?api_key=not-a-real-key"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_EMBEDDING_BASE_URL\): give the address alone, and put a key in the Secret existingSecret names'
+  - it: refuses an embedding address with a # part
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {address: "http://embedder.models.svc:8080/v1#not-a-real-key"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_EMBEDDING_BASE_URL\)'
+  - it: refuses an embedding address with a space inside it
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {address: "http://embedder.models.svc:8080/v1 not-a-real-key"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.address must not hold a \? part, a # part or whitespace \(OWN_MODEL_EMBEDDING_BASE_URL\)'
 
   # ── the models ───────────────────────────────────────────────────────────────
   - it: refuses own_server with no models
@@ -196,6 +238,44 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" maxOutputTokens must be a positive whole number of tokens, written without quotes, or left out \(OWN_MODEL_MODELS\)'
+  - it: refuses a contextWindow above 10,000,000 tokens, as the API does
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 10000001
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" contextWindow and maxOutputTokens must each be at most 10,000,000 tokens \(OWN_MODEL_MODELS\): the API refuses to start otherwise'
+  - it: refuses a maxOutputTokens above 10,000,000 tokens, under a window of the most allowed
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 10000000
+                  maxOutputTokens: 10000001
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" contextWindow and maxOutputTokens must each be at most 10,000,000 tokens \(OWN_MODEL_MODELS\): the API refuses to start otherwise'
+  - it: refuses a maxOutputTokens that is not less than contextWindow, as the API does
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                  maxOutputTokens: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" maxOutputTokens must be less than its contextWindow, so the model has room to read \(OWN_MODEL_MODELS\): the API refuses to start otherwise'
   - it: refuses tools that is not true or false
     set:
       edition:
@@ -236,6 +316,30 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'edition.enterprise.models.ownServer.models ids must be the server''s own names for the models, with no whitespace or commas \(OWN_MODEL_MODELS, ENTERPRISE_ALLOWED_MODELS\)'
+  - it: refuses an id holding a control character that is not whitespace, as the API does
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: "gemma-4-26b-it\x01"
+                  contextWindow: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models ids must hold no control character \(OWN_MODEL_MODELS\): the API refuses to start otherwise'
+  - it: refuses an id of 256 characters, one more than the API takes
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: "model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789model-0123456789"
+                  contextWindow: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models ids must be at most 255 characters \(OWN_MODEL_MODELS\): the API refuses to start otherwise'
   - it: refuses a key a model entry does not have
     set:
       edition:

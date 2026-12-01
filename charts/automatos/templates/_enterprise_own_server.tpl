@@ -83,8 +83,17 @@ true
 {{- end }}
 
 {{/*
-A model server's address: http or https with a host, and no user name or password before the host,
-since a key in the address would be a chart value. Called with (list <value's name> <setting> <address>).
+The largest size a model may be given, in tokens: the API's MAX_SIZE_TOKENS
+(orchestrator/core/llm/own_server_models.py).
+*/}}
+{{- define "automatos.ownServerMaxSizeTokens" -}}
+10000000
+{{- end }}
+
+{{/*
+A model server's address: http or https with a host, no user name or password before the host, and
+no ? part, # part or whitespace anywhere, since a key in the address would be a chart value. Called
+with (list <value's name> <setting> <address>).
 */}}
 {{- define "automatos.validateOwnServerAddress" -}}
 {{- $name := index . 0 -}}
@@ -96,13 +105,38 @@ since a key in the address would be a chart value. Called with (list <value's na
 {{- if contains "@" $authority }}
 {{- fail (printf "%s must not hold a user name or password (an @ before the host): give the address alone, and put a key in the Secret existingSecret names" $name) }}
 {{- end }}
+{{- if regexMatch `[?#\s]` (index . 2) }}
+{{- fail (printf "%s must not hold a ? part, a # part or whitespace (%s): give the address alone, and put a key in the Secret existingSecret names" $name $setting) }}
+{{- end }}
+{{- end }}
+
+{{/*
+One model's sizes, as the API judges them (size_refusal): each at most
+automatos.ownServerMaxSizeTokens, and maxOutputTokens, when given, less than contextWindow. Called
+with (list <id> <entry>), once both sizes are known to be positive whole numbers or left out.
+*/}}
+{{- define "automatos.validateOwnServerModelSizes" -}}
+{{- $id := index . 0 -}}
+{{- $entry := index . 1 -}}
+{{- $most := include "automatos.ownServerMaxSizeTokens" . | atoi -}}
+{{- $window := include "automatos.positiveWhole" $entry.contextWindow | atoi -}}
+{{- $maxOutput := include "automatos.positiveWhole" $entry.maxOutputTokens -}}
+{{- if or (gt $window $most) (and $maxOutput (gt (atoi $maxOutput) $most)) }}
+{{- fail (printf "edition.enterprise.models.ownServer.models: %q contextWindow and maxOutputTokens must each be at most 10,000,000 tokens (OWN_MODEL_MODELS): the API refuses to start otherwise" $id) }}
+{{- end }}
+{{- if and $maxOutput (ge (atoi $maxOutput) $window) }}
+{{- fail (printf "edition.enterprise.models.ownServer.models: %q maxOutputTokens must be less than its contextWindow, so the model has room to read (OWN_MODEL_MODELS): the API refuses to start otherwise" $id) }}
+{{- end }}
 {{- end }}
 
 {{/*
 The models on your own server (OWN_MODEL_MODELS), as the API reads them: at least one, each with an
-id (no whitespace or comma, since ENTERPRISE_ALLOWED_MODELS joins them with commas) given once, and a
-contextWindow, which is never guessed; maxOutputTokens a positive whole number and tools and vision
-true or false when given.
+id (no whitespace or comma, since ENTERPRISE_ALLOWED_MODELS joins them with commas; no control
+character; at most 255 characters) given once, and a contextWindow, which is never guessed;
+maxOutputTokens a positive whole number less than contextWindow, and tools and vision true or false,
+when given. Each size is at most automatos.ownServerMaxSizeTokens. The API refuses the lock at start
+when an allowed model's entry is refused. Its room-to-read rule is not mirrored here: its two
+settings (OWN_MODEL_MIN_INPUT_TOKENS, CONTEXT_FIT_MARGIN) can be changed in `config`.
 */}}
 {{- define "automatos.validateOwnServerModels" -}}
 {{- $ownServer := ((.Values.edition.enterprise | default dict).models | default dict).ownServer | default dict -}}
@@ -119,6 +153,12 @@ true or false when given.
 {{- if not (regexMatch `^[^,\s]+$` $id) }}
 {{- fail "edition.enterprise.models.ownServer.models ids must be the server's own names for the models, with no whitespace or commas (OWN_MODEL_MODELS, ENTERPRISE_ALLOWED_MODELS)" }}
 {{- end }}
+{{- if regexMatch `[\x00-\x1f\x7f-\x9f]` $id }}
+{{- fail "edition.enterprise.models.ownServer.models ids must hold no control character (OWN_MODEL_MODELS): the API refuses to start otherwise" }}
+{{- end }}
+{{- if not (regexMatch `^.{1,255}$` $id) }}
+{{- fail "edition.enterprise.models.ownServer.models ids must be at most 255 characters (OWN_MODEL_MODELS): the API refuses to start otherwise" }}
+{{- end }}
 {{- if has $id $ids }}
 {{- fail (printf "edition.enterprise.models.ownServer.models lists %q twice: list each model once (OWN_MODEL_MODELS)" $id) }}
 {{- end }}
@@ -132,6 +172,7 @@ true or false when given.
 {{- if and (not (kindIs "invalid" $entry.maxOutputTokens)) (not (include "automatos.positiveWhole" $entry.maxOutputTokens)) }}
 {{- fail (printf "edition.enterprise.models.ownServer.models: %q maxOutputTokens must be a positive whole number of tokens, written without quotes, or left out (OWN_MODEL_MODELS)" $id) }}
 {{- end }}
+{{- include "automatos.validateOwnServerModelSizes" (list $id $entry) }}
 {{- range $flag := list "tools" "vision" }}
 {{- $value := index $entry $flag }}
 {{- if not (or (kindIs "invalid" $value) (kindIs "bool" $value)) }}
