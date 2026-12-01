@@ -258,7 +258,7 @@ With no address in either setting, embeddings are not built. The memory and know
 - `S3_VECTORS_DIMENSION`, when `S3_VECTORS_ENABLED` is on;
 - `FIELD_EMBEDDING_DIM`, when the memory store answers at start.
 
-At start-up, the API refuses to start when `OWN_MODEL_EMBEDDING_DIMENSION` is not set, or when a store in use expects another size. The message names the settings and both numbers. No call is made to your server at start-up. When the server later returns a vector of another length than the declared size, that call fails, and nothing of that length is written.
+When `EMBEDDING_PROVIDER=own_server` is set in the environment, the API refuses to start when `OWN_MODEL_EMBEDDING_DIMENSION` is not set. When `own_server` was chosen in Settings, a missing size does not stop the start: an error is logged, and embeddings are refused until the size is set. Settings refuses that choice in the first place while no size or no address is set. On both paths the API refuses to start when a store in use expects another size. Each message names the settings and both numbers. No call is made to your server at start-up. When the server later returns a vector of another length than the declared size, that call fails, and nothing of that length is written.
 
 The code index takes its column size from the declared size. The document store of the `local` edition (`document_chunks` in Postgres) has no size setting, and the start-up check does not read it.
 
@@ -280,7 +280,7 @@ An agent's own model runs on your server. A call meant for your server is never 
 
 These other parts of the platform choose their provider on their own, and adding a model server does not move them. Each one is shown with what it uses by default and what controls it. Each can be set to your own server, except the two that say otherwise.
 
-Settings → Model keys shows the same list for your install, with the provider each part uses now: the card "Where model calls go" at the bottom of that tab.
+Settings → Model keys shows the same list for your install, with the provider each part uses now: the card "Where model calls go" at the bottom of that tab. It shows the install's own settings, so on the `local` edition everyone sees it, and on other editions only a system admin does.
 
 | Part | What it uses today | What controls it |
 |---|---|---|
