@@ -11,9 +11,12 @@ the call asks), and measures three numbers in each mode:
 - the tool definitions sent with it (``count_tool_tokens``).
 
 The six numbers reach the CI log on a passing run as a warning in pytest's warnings summary. The
-tests assert what the PRD rests on: the guaranteed sections and the tools fit
-``OWN_MODEL_MIN_INPUT_TOKENS`` (16,000), and the prompt, the tools, the answer and the margin fit
-the window.
+tests assert what the PRD rests on: the guaranteed sections and the tools fit the default of
+``OWN_MODEL_MIN_INPUT_TOKENS`` (``config.OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT``), and the prompt, the
+tools, the answer and the margin fit the window.
+
+Measured on 1 Dec 2026 (CI): chat 4,783 guaranteed + 15,193 tools = 19,976, whole prompt 3,066; task
+1,660 + 15,201 = 16,861, whole prompt 4,298. The first default, 16,000, was too low; it is now 24,000.
 
 What this cannot measure: the tool surface is the unnarrowed one (no query, no embeddings), the
 most a turn can send, not what a real chat turn sends after narrowing; the sections that read the
@@ -30,7 +33,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from config import config
+from config import OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT, config
 from core.context_guard import count_tokens, count_tool_tokens
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
@@ -47,7 +50,7 @@ ASKED = 8_000
 OUTPUT = 4_096
 SHARE = 0.05
 MARGIN = int(WINDOW * SHARE)
-SMALLEST_TURN = 16_000
+SMALLEST_TURN = OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT
 GUARANTEED = 2  # priorities 1 and 2: never dropped by the budget
 MODES = (ContextMode.CHATBOT, ContextMode.TASK_EXECUTION)
 WORKSPACE = "prd285-measured-turn"  # not a workspace id: no workspace row is read

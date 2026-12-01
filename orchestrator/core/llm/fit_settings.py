@@ -4,8 +4,9 @@
   own tokenizer (``core.context_guard``), and an open model counts the same text its own way, so a
   request the platform counts as just fitting may not fit the model.
 - ``OWN_MODEL_MIN_INPUT_TOKENS``: the least room to read a model may leave: its window, less the most
-  it may write, less the margin. A first estimate; ``tests/test_prd285_w1_what_a_turn_needs.py``
-  measures what a turn needs before any conversation.
+  it may write, less the margin. Its default (``config.OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT``, 24,000) is
+  what ``tests/test_prd285_w1_what_a_turn_needs.py`` measured a turn needs before any conversation
+  (1 Dec 2026: at most 19,976 tokens), plus about a fifth; that test fails if the measure passes it.
 
 Both are read when used, and a value outside a sensible range is refused there with a sentence that
 names the setting: a margin that eats the window, or a smallest size of nothing, would make every

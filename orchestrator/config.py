@@ -46,6 +46,12 @@ DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT = 90
 # a store that does not answer here as not configured, not down.
 QDRANT_URL_DEFAULT = "http://localhost:6333"
 
+# PRD-285 §5.5 rule 4: the least room to read a model on your own server may leave, by default.
+# Measured 1 Dec 2026 (tests/test_prd285_w1_what_a_turn_needs.py, a 32,767-token model, the full tool
+# surface): the fixed part of a turn is at most 19,976 tokens (chat: guaranteed sections 4,783 + tools
+# 15,193; task: 1,660 + 15,201). 24,000 is that plus about a fifth, for a first message and for growth.
+OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT = 24_000
+
 # PRD-279 US-303: what an API built without a version reports (a checkout's own build, the
 # test suite). images.yml builds every API image with AUTOMATOS_VERSION set.
 UNVERSIONED_BUILD = "dev"
@@ -706,7 +712,9 @@ class Config:
     # "max_output_tokens"?, "supports_functions"?, "supports_vision"?}; seeded at the leader stage.
     OWN_MODEL_MODELS: str = os.getenv("OWN_MODEL_MODELS", "")
     # PRD-285 §5.5 rule 4: the least room to read (window less most output less margin) a model may leave.
-    OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS", "16000"))
+    # The default's measurement is by OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT.
+    OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS",
+                                                    str(OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)))
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).

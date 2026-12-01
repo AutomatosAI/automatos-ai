@@ -3,14 +3,15 @@
 ``own_server_models.size_refusal`` judged only that the most a model may write is less than its
 window. A 16K model writing 4,096 passed, and left 11,469 tokens (after the margin) for a prompt, its
 tools and the conversation. Now the room it leaves to read (window - most it may write -
-``CONTEXT_FIT_MARGIN`` of the window) must be at least ``OWN_MODEL_MIN_INPUT_TOKENS`` (16,000 by
-default), and the sentence gives both numbers. Adding, changing and seeding all ask it.
+``CONTEXT_FIT_MARGIN`` of the window) must be at least ``OWN_MODEL_MIN_INPUT_TOKENS`` (by default
+``config.OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT``, 24,000: what a turn was measured to need, plus a fifth),
+and the sentence gives both numbers. Adding, changing and seeding all ask it. The numbers here are
+read from that default, so a change to it needs no change here.
 """
 from __future__ import annotations
 
 import json
 import logging
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -18,9 +19,8 @@ from fastapi.testclient import TestClient
 
 import api.llm_marketplace as mp
 import api.own_server_models as osm
-from config import config
+from config import OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT, config
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.llm.fit_settings import FitSettingRefused
@@ -32,17 +32,24 @@ from tests.helpers_prd285_w1_own_server import (
     add_workspace_model,
     forget_every_check,
     keys_read_as_stored,
+    permitted_context,
     sqlite_sessions,
 )
 
 MODELS = "/api/marketplace/llm/own-server/models"
 MODEL = "gpt-oss-20b"
+SHARE = 0.05
+SMALLEST = OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT
+NEEDED = f"{SMALLEST:,}"
+# A model at the edge: twice the smallest turn read, writing what leaves exactly the smallest turn.
+EDGE_WINDOW = 2 * SMALLEST
+EDGE_OUTPUT = EDGE_WINDOW - int(EDGE_WINDOW * SHARE) - SMALLEST
 
 
 @pytest.fixture(autouse=True)
 def defaults(monkeypatch):
-    monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
-    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", 16_000)
+    monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", SHARE)
+    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", SMALLEST)
 
 
 # ── the rule ───────────────────────────────────────────────────────────────
@@ -51,21 +58,21 @@ def defaults(monkeypatch):
 def test_a_model_that_leaves_enough_room_is_accepted():
     assert own.size_refusal(32_768, 4_096) is None     # leaves 27,034
     assert own.size_refusal(131_072, 4_096) is None
-    assert own.size_refusal(20_000, 3_000) is None     # leaves exactly 16,000
+    assert own.size_refusal(EDGE_WINDOW, EDGE_OUTPUT) is None  # leaves exactly the smallest turn
 
 
 def test_a_model_that_leaves_too_little_room_is_refused_with_both_numbers():
     refusal = own.size_refusal(16_384, 4_096)          # 16,384 - 4,096 - 819 = 11,469
     assert refusal is not None
-    assert "11,469" in refusal and "16,000" in refusal
-    assert own.size_refusal(20_000, 3_001) is not None  # one token short
+    assert "11,469" in refusal and NEEDED in refusal
+    assert own.size_refusal(EDGE_WINDOW, EDGE_OUTPUT + 1) is not None  # one token short
 
 
 def test_output_equal_to_the_window_is_still_refused_with_both_sentences():
     refusal = own.size_refusal(32_768, 32_768)
     assert refusal is not None
     assert "must be less than its context window" in refusal
-    assert "leaves 0 tokens" in refusal and "16,000" in refusal
+    assert "leaves 0 tokens" in refusal and NEEDED in refusal
 
 
 def test_the_smallest_size_is_a_setting(monkeypatch):
@@ -118,12 +125,7 @@ def _client(sessions, workspace_id) -> TestClient:
             session.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id=workspace_id,
-                                                                                   user=None)
-    for route in app.routes:
-        for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):  # require_workspace_permission
-                app.dependency_overrides[dep.call] = lambda: None
+    app.dependency_overrides[get_request_context_hybrid] = lambda: permitted_context(workspace_id)
     return TestClient(app)
 
 
@@ -137,17 +139,18 @@ def test_adding_a_model_that_leaves_too_little_room_is_refused_with_both_numbers
     answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": 16_384})
     assert answer.status_code == 422, answer.text
     assert answer.json()["detail"] == own.size_refusal(16_384, 4_096)   # the default output: a quarter, 4,096
-    assert "11,469" in answer.json()["detail"] and "16,000" in answer.json()["detail"]
+    assert "11,469" in answer.json()["detail"] and NEEDED in answer.json()["detail"]
     assert _own_rows(db) == []
 
 
 def test_changing_a_model_to_too_little_room_is_refused_and_nothing_changes(sessions, db):
     workspace = add_workspace(db, own_server=True)
     row = add_workspace_model(db, workspace, MODEL, window=32_768)
-    answer = _client(sessions, workspace).patch(f"{MODELS}/{row.id}", json={"max_output_tokens": 16_000})
+    one_short = 32_768 - int(32_768 * SHARE) - SMALLEST + 1             # leaves one token less than a turn needs
+    answer = _client(sessions, workspace).patch(f"{MODELS}/{row.id}", json={"max_output_tokens": one_short})
     assert answer.status_code == 422, answer.text
-    assert "16,000" in answer.json()["detail"]                          # 32,768 - 16,000 - 1,638 = 15,130
-    assert "15,130" in answer.json()["detail"]
+    assert NEEDED in answer.json()["detail"]
+    assert f"{SMALLEST - 1:,}" in answer.json()["detail"]
     assert _own_rows(db)[0].max_output_tokens == 4_096
 
 
@@ -158,4 +161,4 @@ def test_the_installs_list_skips_a_model_that_leaves_too_little_room(db, caplog)
         counts = sync_own_server_catalog(db, raw)
     assert {row.model_id for row in _own_rows(db)} == {"big-one"}
     assert counts["skipped"] == 1
-    assert "11,469" in caplog.text and "16,000" in caplog.text
+    assert "11,469" in caplog.text and NEEDED in caplog.text

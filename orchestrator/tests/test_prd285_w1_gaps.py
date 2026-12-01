@@ -33,7 +33,7 @@ import pytest
 from fastapi import HTTPException
 
 import core.database.database as database
-from config import config
+from config import OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT, config
 from core import context_guard as cg
 from core.llm import own_server_models as own
 from core.llm.clients import openai_compatible_client as oc
@@ -70,7 +70,7 @@ SMALL = 32_767
 def sessions(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
-    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", 16_000)
+    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)
@@ -313,7 +313,7 @@ def test_a_seeded_model_whose_new_size_fails_the_check_is_set_inactive(db):
 ])
 def test_a_size_setting_out_of_range_refuses_the_start(monkeypatch, name, value):
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
-    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", 16_000)
+    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)
     monkeypatch.setattr(config, name, value)
     with pytest.raises(FitSettingRefused, match=name):
         verify_fit_settings()
