@@ -38,7 +38,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 ORCHESTRATOR = Path(__file__).resolve().parents[1]
 CONNECT_FLOW_ROUTES = {
     "api/composio.py": ("initiate_connection", "connection_callback", "list_connections", "disconnect_app"),
-    "api/tools.py": ("connect_app", "connected", "refresh_connections"),
+    "api/tools.py": ("connected", "refresh_connections"),  # PRD-286 W2 deleted POST /api/tools/connect (connect_app)
 }
 
 

@@ -8,11 +8,12 @@ some agent (``AgentAppAssignment``), so an app connected but assigned to no agen
 missing, and ``composio_execute``'s own description sends the model to that list.
 
 It now reads the workspace's connections through ``EntityManager``, as Socials and
-``composio_execute`` do: ``get_connected_apps`` decides which are connected (and settles a
-pending row that holds its Composio account id), each app keeps the count of agents that
-have it assigned, and a read that fails says so, and rolls the session back, instead of
-reading as "nothing is connected". Mocked at the ``EntityManager`` boundary, as
-``test_f040_switched_off_apps.py`` does; ``get_connected_apps`` itself runs for real.
+``composio_execute`` do. Since PRD-286 Wave 2 it lists only ``active`` rows, as recorded, and
+writes nothing (a pending row is settled by the Tools page's listings and at start-up, never
+here); each app keeps the count of agents that have it assigned, ``needs_connecting`` names the
+apps agents need that are not connected, with those agents, and a read that fails says so, and
+rolls the session back, instead of reading as "nothing is connected". Mocked at the
+``EntityManager`` boundary, as ``test_f040_switched_off_apps.py`` does.
 """
 from __future__ import annotations
 
@@ -45,8 +46,8 @@ def _row(app, status="active", connection_id="ca_1", connected_at=CONNECTED_AT):
 
 
 class _Query:
-    def __init__(self, db):
-        self.db = db
+    def __init__(self, db, found):
+        self.db, self.found = db, found
 
     def filter(self, *criteria):
         self.db.criteria.extend(criteria)
@@ -55,18 +56,20 @@ class _Query:
     join = filter
 
     def all(self):
-        return list(self.db.assigned)
+        return list(self.found)
 
 
 class _Db:
-    """The session: its only query is the assignment count, which finds ``assigned``.
-    It keeps the query's criteria and counts its rollbacks."""
+    """The session: the assignment query finds ``assigned``; the catalogue cache (read for the
+    apps that need connecting) finds nothing. It keeps the queries' criteria and counts its rollbacks."""
 
     def __init__(self, assigned, rollback_fails=False):
         self.assigned, self.criteria, self.rolled_back, self.rollback_fails = assigned, [], 0, rollback_fails
 
-    def query(self, *_a):
-        return _Query(self)
+    def query(self, *entities):
+        from core.models.composio_cache import ComposioAppCache
+
+        return _Query(self, [] if ComposioAppCache in entities else self.assigned)
 
     def rollback(self):
         self.rolled_back += 1
@@ -82,8 +85,8 @@ def _compared(criteria, column):
 @pytest.fixture
 def workspace(monkeypatch):
     """``run(rows, assigned=())`` lists ``WS``'s apps (``without_entity``: it has no Composio
-    entity). ``settled`` holds each ``update_connection_status`` call ``get_connected_apps``
-    made, ``asked`` each workspace id ``get_entity_by_workspace`` was given, ``db`` the session."""
+    entity). ``settled`` holds each ``update_connection_status`` call made (none, since PRD-286
+    Wave 2), ``asked`` each workspace id ``get_entity_by_workspace`` was given, ``db`` the session."""
     from core.composio.entity_manager import EntityManager
 
     state = NS(settled=[], asked=[], db=None)
@@ -108,8 +111,8 @@ def _by_app(result):
     return {app["app_name"]: app for app in result["connected_apps"]}
 
 
-def _assigned(app, agent_id):
-    return NS(app_name=app, agent_id=agent_id)
+def _assigned(app, agent_id, agent_name=None):
+    return NS(app_name=app, agent_id=agent_id, agent_name=agent_name or f"Agent {agent_id}")
 
 
 def test_every_connected_app_is_listed_though_no_agent_has_it_assigned(workspace):
@@ -142,47 +145,62 @@ def test_only_this_workspaces_connections_and_agents_are_read(workspace):
 
     workspace.run([_row("GITHUB")], assigned=[_assigned("GITHUB", 7)])
 
-    assert workspace.asked and set(workspace.asked) == {WS}               # the entity, and get_connected_apps's
+    assert workspace.asked and set(workspace.asked) == {WS}               # the entity
     criteria = workspace.db.criteria
     assert _compared(criteria, str(Agent.__table__.c.workspace_id)) == [WS]
     assert _compared(criteria, str(AgentAppAssignment.__table__.c.app_type)) == ["EXTERNAL"]   # the executor's rows
 
 
-def test_a_pending_row_whose_sign_in_finished_is_connected_and_settled(workspace):
+def test_a_pending_row_is_not_connected_even_with_an_account_id_and_nothing_is_written(workspace):
+    """PRD-286 Wave 2 (R7): the promotion of a pending row that holds an account id is gone."""
     rows = [_row("INSTAGRAM", status="pending", connection_id="ca_instagram", connected_at=None),
-            _row("TWITTER", status="pending", connection_id=None, connected_at=None)]
+            _row("TWITTER", status="pending", connection_id=None, connected_at=None),
+            _row("GMAIL")]
 
-    result = workspace.run(rows)   # the second read still says pending: get_connected_apps decides
+    result = workspace.run(rows)
 
-    apps = _by_app(result)
-    assert apps["INSTAGRAM"]["status"] == "active"
-    assert apps["TWITTER"]["status"] == "pending"                          # no account id: as recorded
-    assert result["count"] == 2 and result["connected_count"] == 1
-    assert [(s["app_name"], s["status"], s["connection_id"]) for s in workspace.settled] == [
-        ("INSTAGRAM", "active", "ca_instagram")]
+    assert sorted(_by_app(result)) == ["GMAIL"]
+    assert result["count"] == result["connected_count"] == 1
+    assert workspace.settled == []
 
 
-def test_in_a_check_in_a_finished_sign_in_is_connected_and_nothing_is_written(workspace):
+def test_in_a_check_in_a_pending_row_is_not_connected_and_nothing_is_written(workspace):
     from core.read_only_call import reading_only
 
     with reading_only():
         result = workspace.run([_row("INSTAGRAM", status="pending", connection_id="ca_instagram", connected_at=None)])
 
-    assert _by_app(result)["INSTAGRAM"]["status"] == "active"
+    assert result["connected_apps"] == [] and result["count"] == 0
     assert workspace.settled == []
 
 
-def test_an_added_app_is_listed_with_its_status_so_auto_can_say_reconnect_it(workspace):
-    rows = [_row("GMAIL"), _row("LINKEDIN", status="added", connection_id=None),
-            _row("SHOPIFY", status="error")]                                # the Tools page hides an error row
+def test_only_connected_apps_are_listed(workspace):
+    """PRD-286 Wave 2 (R7): an app that is not connected (``disconnected``, a legacy ``added``
+    row, an ``error`` row) is not listed; one an agent needs is in ``needs_connecting``."""
+    rows = [_row("GMAIL"), _row("LINKEDIN", status="disconnected", connection_id=None),
+            _row("NOTION", status="added", connection_id=None), _row("SHOPIFY", status="error")]
 
     result = workspace.run(rows)
 
-    apps = _by_app(result)
-    assert apps["LINKEDIN"] == {"app_name": "LINKEDIN", "status": "added", "connected_at": None,
-                                "assigned_to_agents": 0}
-    assert "SHOPIFY" not in apps
-    assert result["count"] == 2 and result["connected_count"] == 1
+    assert _by_app(result) == {"GMAIL": {"app_name": "GMAIL", "status": "active",
+                                         "connected_at": CONNECTED_AT.isoformat(), "assigned_to_agents": 0}}
+    assert result["count"] == result["connected_count"] == 1
+
+
+def test_the_apps_agents_need_that_are_not_connected_are_named_with_those_agents(workspace):
+    """PRD-286 §4.2: ``needs_connecting`` is every app an agent has assigned and switched on that
+    the workspace has not connected, named with the agents that need it."""
+    assigned = [_assigned("GITHUB", 7, "Builder"), _assigned("slack", 9, "Writer"),
+                _assigned("SLACK", 8, "Analyst"), _assigned("LINKEDIN", 9, "Writer")]
+    rows = [_row("GITHUB"), _row("LINKEDIN", status="disconnected", connection_id=None)]
+
+    result = workspace.run(rows, assigned=assigned)
+
+    assert result["needs_connecting"] == [
+        {"app_name": "LINKEDIN", "display_name": "LINKEDIN", "agents": ["Writer"]},
+        {"app_name": "SLACK", "display_name": "SLACK", "agents": ["Analyst", "Writer"]},
+    ]
+    assert sorted(_by_app(result)) == ["GITHUB"]                          # a connected app never needs connecting
 
 
 def test_a_workspace_with_no_composio_entity_has_nothing_connected(workspace):
@@ -195,18 +213,16 @@ def test_a_workspace_with_no_composio_entity_has_nothing_connected(workspace):
 def test_the_tool_says_what_it_lists_and_never_that_any_agent_can_use_an_app():
     """The executor gates on assignment before connection (core/composio/tool_executor.py):
     an agent with apps assigned is refused an active app it does not have, so neither the
-    description nor the note may say a connection is all an agent needs. A pending row is
-    read as recorded, never checked with Composio as the Tools page checks it. The
-    description already says the tool lists the apps connected to the workspace, which is
-    now what it returns; the note carries what each status means."""
+    description nor the note may say a connection is all an agent needs. Only connected apps
+    are listed (PRD-286 Wave 2), and the note says what ``needs_connecting`` holds."""
     from modules.tools.discovery import get_action_registry
 
     description = get_action_registry().get("platform_list_connected_apps").description
     assert "connected to the workspace via Composio" in description
     assert "any agent" not in description.lower()
-    assert "pending is as recorded here, not yet checked with Composio" in CONNECTED_APPS_NOTE
+    assert "not connected yet" in description and "needs_connecting are apps that agents" in CONNECTED_APPS_NOTE
     assert "any agent" not in CONNECTED_APPS_NOTE.lower()
-    assert "an agent with apps assigned can use only the active apps assigned and switched on" in CONNECTED_APPS_NOTE
+    assert "an agent with apps assigned can use only the connected apps assigned and switched on" in CONNECTED_APPS_NOTE
 
 
 def _unreadable(monkeypatch):

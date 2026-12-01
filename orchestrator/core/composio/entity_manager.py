@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from core.composio.pending_connections import CONNECTED, PENDING
 from core.models.composio import ComposioConnection, ComposioEntity
-from core.read_only_call import only_reading
 
 
 def _merged_metadata(current: Optional[Dict[str, Any]], metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -113,32 +112,17 @@ class EntityManager:
         return out
 
     def get_connected_apps(self, workspace_id: UUID) -> List[str]:
+        """The workspace's connected apps: its ``active`` rows, upper-cased. A read that never
+        writes (PRD-286 R1): a ``pending`` row is not connected until a listing settles it
+        from Composio's record, whatever account id it holds."""
         entity = self.get_entity_by_workspace(workspace_id)
         if not entity:
             return []
-        conns = self.get_entity_connections(str(entity["id"]))
-        result = []
-        for c in conns:
-            status = (c.get("status") or "").lower()
-            app = (c.get("app_name") or "").upper()
-            if not app:
-                continue
-            if status == "active":
-                result.append(app)
-            elif status == "pending" and c.get("connection_id"):
-                # OAuth completed on Composio side but our callback missed —
-                # treat as connected and lazily upgrade status to 'active'.
-                # A check-in writes nothing (PRD-268 K17): it reads platform_list_connected_apps,
-                # so there the row is counted connected and left as it is.
-                if not only_reading():
-                    self.update_connection_status(
-                        entity_id=str(entity["id"]),
-                        app_name=app,
-                        status="active",
-                        connection_id=c["connection_id"],
-                    )
-                result.append(app)
-        return result
+        return [
+            (c.get("app_name") or "").upper()
+            for c in self.get_entity_connections(str(entity["id"]))
+            if c.get("app_name") and (c.get("status") or "").lower() == CONNECTED
+        ]
 
     def get_connection_metadata(
         self, entity_id: int, app_name: str
@@ -165,8 +149,11 @@ class EntityManager:
         status: str = "pending",
         connection_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        commit: bool = True,
         **_: Any,
     ) -> None:
+        """Write the row's status (creating the row), with the account id and metadata when
+        given. ``commit=False`` only flushes, for a caller inside a transaction of its own."""
         try:
             entity_pk = int(entity_id)
         except Exception:
@@ -199,13 +186,16 @@ class EntityManager:
             row.connected_at = row.connected_at or datetime.utcnow()
 
         row.last_synced_at = datetime.utcnow()
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         return None
 
     def start_sign_in(self, entity_id: Any, app_name: str, metadata: Optional[Dict[str, Any]] = None) -> None:
         """A sign-in starts (PRD-286 R1): in one write the row is ``pending`` with no account
-        id, the chosen auth config merged into its metadata. A pending row that still held an
-        account id would read as connected to ``get_connected_apps`` between two writes."""
+        id, the chosen auth config merged into its metadata, so no write leaves a pending row
+        holding an old account id."""
         entity_pk = int(entity_id)
         app = (app_name or "").upper()
         row = (
@@ -275,22 +265,3 @@ class EntityManager:
         )
         self.db.commit()
         return changed == 1
-
-    def remove_connection(self, entity_id: str, app_name: str) -> bool:
-        try:
-            entity_pk = int(entity_id)
-        except Exception:
-            return False
-
-        app = (app_name or "").upper()
-        row = (
-            self.db.query(ComposioConnection)
-            .filter(ComposioConnection.entity_id == entity_pk, ComposioConnection.app_name == app)
-            .first()
-        )
-        if not row:
-            return False
-        self.db.delete(row)
-        self.db.commit()
-        return True
-

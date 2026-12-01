@@ -1,6 +1,7 @@
 """PRD-277 Wave 6 part 2 (US-603): prd277_w6b_phone_sign_in_20261121, the part's one migration.
 
-* The revision chains onto ``prd277_w4b_step_up_20261120`` and is the one head; both head pins name it.
+* The revision chains onto ``prd277_w4b_step_up_20261120``; PRD-286 Wave 2's
+  ``prd286_w2_added_to_disconnected_20261201`` chains onto it and is the one head both head pins name.
 * Its upgrade widens ``ck_mobile_devices_kind`` to allow ``oidc`` and lets an ``oidc`` row hold a code and token
   hash (``ck_mobile_devices_clerk_holds_no_token``), each dropped only if it exists, added back ``NOT VALID`` and
   then validated; it adds four nullable columns to ``mobile_devices`` and four to ``oidc_pending_sign_ins``,
@@ -30,6 +31,8 @@ from core.models.oidc_pending_sign_ins import OidcPendingSignIn
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w6b_phone_sign_in_20261121", "prd277_w4b_step_up_20261120"
+# PRD-286 Wave 2 (R2, R5) chains its one migration onto this revision: composio_connections 'added' rows.
+MOVE = "prd286_w2_added_to_disconnected_20261201"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("mobile_devices", "oidc_pending_sign_ins")
 DEVICE_COLUMNS = {"sign_in_challenge": 43, "sign_in_install_id": 128, "sign_in_app_link": 16,
@@ -80,14 +83,17 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_wave_4_part_2_and_is_the_one_head():
+def test_the_revision_chains_onto_wave_4_part_2_and_prd286_w2_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    # PRD-286 Wave 2 chained prd286_w2_added_to_disconnected_20261201 onto this revision, so the one
+    # head is PRD-286 Wave 2's (tests/test_prd286_w2_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [MOVE]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {REVISION}
+    assert heads == {MOVE}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{MOVE}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 

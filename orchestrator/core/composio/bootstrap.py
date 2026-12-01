@@ -14,6 +14,8 @@ This module closes both gaps from ONE startup stage (``main.py`` →
 
 * key + SDK, **empty** catalogue     → full sync in a background thread, then rebind
 * key + SDK, **populated** catalogue → rebind only (a no-op once every seed is bound)
+* key + SDK, either                  → also settle, in the background, each pending row
+                                       that holds an account id (PRD-286 W2, ``boot_settle``)
 * no key / no SDK                    → log the reason, touch nothing
 
 Never blocks or fails boot: the sync runs off the event loop, and every
@@ -30,6 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import func, text
 
+from core.composio.boot_settle import settle_pending_on_boot
 from core.composio.client import composio_available, composio_unavailable_reason
 from core.database.database import SessionLocal
 from core.models.composio_cache import ComposioAppCache, ComposioSyncJob
@@ -266,6 +269,7 @@ def ensure_catalog_on_boot(
         )
         return {"status": "unavailable", "reason": reason}
 
+    start_background(settle_pending_on_boot)
     try:
         db = SessionLocal()
         try:
