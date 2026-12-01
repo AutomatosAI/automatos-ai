@@ -519,8 +519,13 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
+
+        allowed, reason = check_system_setting_write(str(category), str(key), str(value))
+        if not allowed:
+            return {"success": False, "error": reason, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)

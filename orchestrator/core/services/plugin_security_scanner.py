@@ -371,6 +371,17 @@ async def llm_security_scan(
     if model is None:
         model = config.PLUGIN_LLM_SCAN_MODEL
 
+    from core.llm.model_policy_install import check_install_chat_model
+
+    allowed, reason = check_install_chat_model("anthropic", model)
+    if not allowed:
+        logger.warning("Plugin LLM security scan skipped by install model policy: %s", reason)
+        return LLMScanResult(
+            status="failed",
+            summary=f"Blocked by install model policy: {reason}",
+            model_used=model,
+        )
+
     try:
         import anthropic
     except ImportError:

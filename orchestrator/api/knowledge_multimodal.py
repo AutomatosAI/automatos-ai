@@ -321,9 +321,14 @@ async def upload_document_multimodal(
             temp_file_path = temp_file.name
         
         try:
-            # Initialize multimodal processor
-            resolver = get_credential_resolver()
-            openai_key = resolver.get_credential_field("development_openai", "api_key")
+            # Initialize multimodal processor (skip OpenAI vision key when disallowed by install lock)
+            from core.llm.model_policy_install import check_install_provider
+
+            openai_allowed, _reason = check_install_provider("openai")
+            openai_key = None
+            if openai_allowed:
+                resolver = get_credential_resolver()
+                openai_key = resolver.get_credential_field("development_openai", "api_key")
             processor = create_multimodal_processor(openai_key)
             
             # Process document

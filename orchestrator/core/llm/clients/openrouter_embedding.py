@@ -72,6 +72,9 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
     """
 
     def _initialize_client(self):
+        from core.llm.model_policy_install import enforce_install_embedding_model
+
+        enforce_install_embedding_model("openrouter", self.config.model)
         if AsyncOpenAI is None:
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 

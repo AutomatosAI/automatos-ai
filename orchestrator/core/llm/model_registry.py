@@ -159,12 +159,20 @@ class ModelRegistry:
         self.logger.info(f"Retrieved {len(result)} models (provider={provider}, status={status})")
         return result
     
-    def get_model(self, model_id: str, provider: Optional[str] = None) -> Optional[ModelInfo]:
+    def get_model(
+        self,
+        model_id: str,
+        provider: Optional[str] = None,
+        *,
+        active_only: bool = True,
+    ) -> Optional[ModelInfo]:
         """
         Get specific model by ID.
         
         Args:
             model_id: Unique model identifier (e.g., 'gpt-4', 'claude-3-opus-20240229')
+            provider: Optional serving provider slug to disambiguate routes
+            active_only: When True (default), restrict lookup to ``status == 'active'`` rows
             
         Returns:
             ModelInfo if found, None otherwise
@@ -172,6 +180,8 @@ class ModelRegistry:
         # PRD-236 W1: a vendor id may exist once per serving provider; prefer
         # the caller's route, then OpenRouter's row, then any row.
         q = self.db.query(LLMModel).filter(LLMModel.model_id == model_id)
+        if active_only:
+            q = q.filter(LLMModel.status == "active")
         model = None
         if provider:
             from core.llm.providers import normalize_slug

@@ -1,0 +1,181 @@
+"""PRD-284 US-102: seed-time install-policy helpers and audit-logged reconciliation.
+
+Provides:
+- ``active_seed_policy()``: reads the five ``ENTERPRISE_*`` model-lock attributes
+  from ``config`` directly (so ``core/seeds/fingerprint.py`` tracks every one of
+  them automatically).
+- ``locked_default_for(category, key, fallback, policy)``: computes the seeded
+  ``default_value`` under an active install lock so ``POST /reset-to-defaults``
+  always resets to the locked Bedrock route.
+- ``reconciled_value_if_disallowed(category, key, current_value, target_default, policy)``:
+  returns ``target_default`` only when an existing stored value violates the
+  active install lock; rows already satisfying the lock stay untouched.
+- ``record_reconciliation_audit(db, policy, reconciled)``: writes an admin
+  ``audit_logs`` row (plus a structured log line) recording previous and new
+  values whenever boot seeding reconciles disallowed settings.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+
+from config import config
+from core.llm.model_policy_install import (
+    InstallModelPolicy,
+    check_system_setting_write,
+    policy_from_values,
+)
+
+logger = logging.getLogger(__name__)
+
+AUDIT_ACTION = "system_settings:install_policy_reconciled"
+RECONCILED_CATEGORIES = frozenset({
+    "orchestrator_llm",
+    "system_llm",
+    "decision_engine",
+    "embeddings",
+    "recipe",
+})
+
+
+def active_seed_policy() -> Optional[InstallModelPolicy]:
+    """Read the active install model lock from ``config`` for boot seeders."""
+    return policy_from_values(
+        config.ENTERPRISE_LLM_PROVIDER,
+        config.ENTERPRISE_ALLOWED_MODELS,
+        config.ENTERPRISE_DEFAULT_MODEL,
+        config.ENTERPRISE_SYSTEM_MODEL,
+        config.ENTERPRISE_EMBEDDING_MODEL,
+    )
+
+
+def locked_default_for(
+    category: str,
+    key: str,
+    fallback: Optional[str],
+    policy: Optional[InstallModelPolicy],
+) -> Optional[str]:
+    """Return the locked ``default_value`` for ``(category, key)`` when locked."""
+    if policy is None:
+        return fallback
+    dim = policy.expected_embedding_dimension()
+    overrides: Dict[tuple[str, str], Optional[str]] = {
+        ("orchestrator_llm", "provider"): policy.provider,
+        ("orchestrator_llm", "model"): policy.default_model,
+        ("system_llm", "provider"): policy.provider,
+        ("system_llm", "model"): policy.system_model,
+        ("decision_engine", "provider"): policy.provider,
+        ("decision_engine", "model"): policy.system_model,
+        ("embeddings", "provider"): policy.provider,
+        ("embeddings", "model"): policy.embedding_model,
+        ("embeddings", "dimensions"): str(dim) if dim is not None else fallback,
+        ("recipe", "empty_completion_fallback_model"): "",
+    }
+    return overrides.get((category, key), fallback)
+
+
+def reconciled_value_if_disallowed(
+    category: str,
+    key: str,
+    current_value: Optional[str],
+    target_default: Optional[str],
+    policy: Optional[InstallModelPolicy],
+) -> Optional[str]:
+    """Return ``target_default`` when ``current_value`` violates ``policy``, else None."""
+    if policy is None or category not in RECONCILED_CATEGORIES:
+        return None
+    allowed, _reason = check_system_setting_write(category, key, current_value, policy=policy)
+    if allowed:
+        return None
+    return target_default
+
+
+def _resolve_audit_workspace_id(db: Any) -> Optional[UUID]:
+    from core.models.workspaces import Workspace
+
+    raw = (config.DEFAULT_WORKSPACE_ID or "").strip()
+    if raw:
+        try:
+            ws_uuid = UUID(raw)
+        except ValueError:
+            ws_uuid = None
+        if ws_uuid is not None and db.query(Workspace).filter(Workspace.id == ws_uuid).first() is not None:
+            return ws_uuid
+    first = db.query(Workspace.id).order_by(Workspace.created_at.asc()).first()
+    return first[0] if first else None
+
+
+def record_reconciliation_audit(
+    db: Any,
+    policy: InstallModelPolicy,
+    reconciled: List[Dict[str, Optional[str]]],
+) -> bool:
+    """Write a structured log line and an ``audit_logs`` entry for reconciled settings."""
+    if not reconciled:
+        return False
+    logger.warning(
+        "Install model policy (%s) reconciled %d disallowed system settings: %s",
+        policy.provider,
+        len(reconciled),
+        reconciled,
+    )
+    from core.workspaces.audit import AuditLog
+
+    workspace_id = _resolve_audit_workspace_id(db)
+    if workspace_id is None:
+        logger.warning(
+            "Install model policy reconciliation audit row skipped: no workspace row exists yet"
+        )
+        return False
+    entry = AuditLog(
+        workspace_id=workspace_id,
+        user_id=None,
+        actor_type="system",
+        action=AUDIT_ACTION,
+        resource_type="system_settings",
+        resource_id=policy.provider,
+        resource_name="install_model_policy",
+        details={
+            "provider": policy.provider,
+            "default_model": policy.default_model,
+            "system_model": policy.system_model,
+            "embedding_model": policy.embedding_model,
+            "reconciled": reconciled,
+        },
+    )
+    db.add(entry)
+    db.flush()
+    return True
+
+
+def finalize_install_policy_reconciliation(
+    db: Any,
+    policy: Optional[InstallModelPolicy],
+    reconciled: List[Dict[str, Optional[str]]],
+) -> None:
+    """Within ``seed_system_settings``'s transaction: add audit log and restamp inheriting Auto rows.
+
+    Flushes changes without committing so ``seed_system_settings`` commits the
+    reconciled settings, audit log entry, and restamped inheriting Auto rows in
+    one atomic transaction (and rolls back all three on any failure). Pinned
+    ``workspace_choice`` Auto rows and non-Auto agents are left untouched.
+    """
+    if policy is None or not reconciled:
+        return
+    record_reconciliation_audit(db, policy, reconciled)
+    if any(item["category"] == "orchestrator_llm" for item in reconciled):
+        from core.llm.auto_model_sync import restamp_inheriting_auto_agents
+
+        restamp_inheriting_auto_agents(db, target=(policy.provider, policy.default_model))
+
+
+__all__ = [
+    "AUDIT_ACTION",
+    "RECONCILED_CATEGORIES",
+    "active_seed_policy",
+    "finalize_install_policy_reconciliation",
+    "locked_default_for",
+    "reconciled_value_if_disallowed",
+    "record_reconciliation_audit",
+]

@@ -357,7 +357,12 @@ async def _image_from_model(workspace_id: UUID, full_prompt: str, context: str) 
     from config import config
     from core import generation_guard
     from core.llm import create_llm_manager
+    from core.llm.model_policy_install import DisallowedModelError, enforce_install_chat_model
 
+    try:
+        enforce_install_chat_model("openrouter", config.BLOG_COVER_MODEL)
+    except DisallowedModelError as exc:
+        raise ImageNotMade(str(exc)) from exc
     request = generation_guard.GenerationRequest(path=IMAGE_GUARD_PATH, texts=(full_prompt,))
     verdict = await generation_guard.check(request, workspace_id=workspace_id)
     if not verdict.allowed:

@@ -22,6 +22,7 @@ from core.models.core import UserApiKey
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
+from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -272,6 +273,25 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
         flag_modified(workspace, "settings")
 
 
+def _enforce_install_provider(provider: str) -> None:
+    """PRD-284 US-103: refuse BYOK / platform key saves for non-locked providers (and static
+    Bedrock keys under a workload-identity Bedrock lock) with HTTP 422."""
+    policy = current_install_policy()
+    if policy is None:
+        return
+    allowed, reason = check_install_provider(provider, policy=policy)
+    if not allowed:
+        raise HTTPException(status_code=422, detail=reason)
+    if policy.provider == "bedrock":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Static Bedrock API keys are not allowed under an active Bedrock install lock: "
+                "this install authenticates to AWS Bedrock exclusively via workload identity."
+            ),
+        )
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────
 
 @router.post("", response_model=ApiKeyOut, status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -287,6 +307,7 @@ async def add_api_key(
     provider = body.provider.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
+    _enforce_install_provider(provider)
 
     endpoint = _key_endpoint(provider, body.base_url)
     workspace_id = _key_workspace(provider, body.workspace_id)
@@ -388,6 +409,7 @@ async def test_api_key(
     )
     if not row:
         raise HTTPException(404, "API key not found")
+    _enforce_install_provider(row.provider)
 
     encryption = get_encryption_service()
     raw_key = encryption.decrypt(row.encrypted_key)
@@ -456,10 +478,11 @@ async def list_providers(
 
 
 def _set_platform_key_provider(body: "PlatformKeyCreate") -> str:
-    """Lower-cased provider name; 400 when unsupported or bring-your-own-key only."""
+    """Lower-cased provider name; 400 when unsupported or BYOK-only, 422 when disallowed by install lock."""
     provider = body.provider.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
+    _enforce_install_provider(provider)
     if not provider_registry.platform_key_allowed(provider):
         # PRD-236 §Terms: NVIDIA's trial endpoint is BYO key only in saas.
         raise HTTPException(

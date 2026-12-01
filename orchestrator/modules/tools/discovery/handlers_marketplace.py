@@ -569,9 +569,13 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
     # Try exact match first, then suffix match (seed data may omit provider prefix)
     # PRD-236 W1: one row per route — honour an explicit provider, else prefer
     # the OpenRouter route (the platform key everyone has), else any row.
+    from core.llm.model_policy_install import check_install_chat_model
     from core.llm.providers import normalize_slug
     route = normalize_slug(params.get("provider"))
-    q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
+    allowed, reason = check_install_chat_model(route, model_id)
+    if not allowed:
+        return {"success": False, "error": reason, "status_code": 422}
+    q = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.status == "active")
     if route:
         llm = q.filter(LLMModel.serving_provider == route).first()
     else:
@@ -591,6 +595,9 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
             ).first()
         if not cached:
             return {"success": False, "error": f"Model '{model_id}' not found in OpenRouter catalog"}
+        cache_ok, cache_reason = check_install_chat_model("openrouter", cached.model_id)
+        if not cache_ok:
+            return {"success": False, "error": cache_reason, "status_code": 422}
 
         llm = LLMModel(
             provider=cached.provider,
@@ -617,6 +624,10 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
         db.add(llm)
         db.flush()
         logger.info("[PlatformExecutor] Auto-created LLMModel from cache: %s", model_id)
+
+    route_ok, route_reason = check_install_chat_model(llm.serving_provider, llm.model_id)
+    if not route_ok:
+        return {"success": False, "error": route_reason, "status_code": 422}
 
     # Check for existing workspace install
     existing = (

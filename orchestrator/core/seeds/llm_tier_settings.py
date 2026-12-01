@@ -23,7 +23,7 @@ def tier_route_settings(category: str, defaults: dict) -> list[dict]:
             ),
             "is_required": True,
             "validation_rules": {
-                "options": ["openrouter", "openai", "anthropic", "google", "azure", "huggingface"]
+                "options": ["openrouter", "openai", "anthropic", "google", "azure", "bedrock", "huggingface"]
             },
         },
         {

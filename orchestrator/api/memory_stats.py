@@ -841,10 +841,13 @@ async def _consolidated_content(strategy: str, contents: List[str]) -> str:
     merged = "\n\n".join(c for c in contents if c)
     if strategy == "merge":
         return merged
+    from core.llm.model_policy_install import DisallowedModelError, enforce_install_chat_model
+
     try:
         from config import config
         import openai
 
+        enforce_install_chat_model("openrouter", config.LLM_MODEL)
         client = openai.OpenAI(
             api_key=config.OPENROUTER_API_KEY,
             base_url=config.OPENROUTER_BASE_URL,
@@ -859,6 +862,8 @@ async def _consolidated_content(strategy: str, contents: List[str]) -> str:
             max_tokens=_SUMMARY_MAX_TOKENS,
         )
         return summary_resp.choices[0].message.content or merged
+    except DisallowedModelError:
+        raise
     except Exception as e:
         logger.warning("LLM summarisation failed, falling back to merge: %s", e, exc_info=True)
         return merged
@@ -927,7 +932,12 @@ async def consolidate_memories(
         for m in targets
     ]
 
-    merged_content = await _consolidated_content(body.strategy, contents)
+    from core.llm.model_policy_install import DisallowedModelError
+
+    try:
+        merged_content = await _consolidated_content(body.strategy, contents)
+    except DisallowedModelError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Store the consolidated memory under global tier via UnifiedMemoryService
     try:

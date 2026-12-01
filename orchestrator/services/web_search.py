@@ -61,7 +61,15 @@ _OPENROUTER_SEARCH_INSTRUCTION = (
 
 def openrouter_key_available(db: Any, workspace_id: Any) -> bool:
     """Any OpenRouter key the manager could resolve: env, the operator
-    workspace's stored key, or this workspace's own Settings → Model keys row."""
+    workspace's stored key, or this workspace's own Settings → Model keys row.
+
+    Returns False under an active install model lock that disallows OpenRouter
+    so ``resolve_backend()`` falls through cleanly to Composio/SearXNG.
+    """
+    from core.llm.model_policy_install import check_install_provider
+
+    if not check_install_provider(BACKEND_OPENROUTER)[0]:
+        return False
     if (config.OPENROUTER_API_KEY or "").strip():
         return True
     try:

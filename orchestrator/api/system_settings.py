@@ -21,6 +21,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.llm import auto_model_sync
+from core.llm.model_policy_install import DisallowedModelError, enforce_system_setting_write
 from core.models.system_settings import (
     SystemSetting, SystemSettingResponse, SystemSettingUpdate, 
     SystemSettingCreate, SystemSettingsByCategory, SystemSettingsStats,
@@ -67,6 +68,20 @@ def _setting(db: Session, setting_id: int) -> SystemSetting:
     if not setting:
         raise HTTPException(status_code=404, detail=SETTING_NOT_FOUND)
     return setting
+
+
+def _enforce_setting_policy(
+    category: str,
+    key: str,
+    value: Optional[str],
+    *,
+    operation: str = "write",
+) -> None:
+    """Single PRD-284 write chokepoint: raise HTTP 422 on install-policy violation."""
+    try:
+        enforce_system_setting_write(category, key, value, operation=operation)
+    except DisallowedModelError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # The Auto restamp on a change of the platform default (core/llm/auto_model_sync):
@@ -215,6 +230,7 @@ def update_system_setting(
 
     try:
         setting = _setting(db, setting_id)
+        _enforce_setting_policy(setting.category, setting.key, update_data.value)
         old_value = setting.value
         setting.value = update_data.value
         if update_data.description is not None:
@@ -247,6 +263,7 @@ def create_system_setting(
     try:
         if setting_data.category in RESERVED_CATEGORIES:
             raise HTTPException(status_code=400, detail=RESERVED_CATEGORY_MESSAGE)
+        _enforce_setting_policy(setting_data.category, setting_data.key, setting_data.value)
         # Check if setting already exists
         existing = db.query(SystemSetting).filter(
             SystemSetting.category == setting_data.category,
@@ -284,6 +301,7 @@ def delete_system_setting(
 
     try:
         setting = _setting(db, setting_id)
+        _enforce_setting_policy(setting.category, setting.key, setting.value, operation="delete")
         # Don't allow deletion of required settings
         if setting.is_required:
             raise HTTPException(
@@ -303,6 +321,41 @@ def delete_system_setting(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _resolve_and_validate_bulk_updates(
+    db: Session,
+    updates: List[BulkUpdateItem],
+) -> List[tuple[Optional[SystemSetting], BulkUpdateItem]]:
+    """Resolve every bulk-update target and enforce install policy atomically before mutation."""
+    resolved = [(_settings(db).filter(SystemSetting.id == item.id).first(), item) for item in updates]
+    for setting, item in resolved:
+        if setting is not None:
+            _enforce_setting_policy(setting.category, setting.key, item.value)
+    return resolved
+
+
+def _apply_bulk_updates(
+    resolved_updates: List[tuple[Optional[SystemSetting], BulkUpdateItem]],
+) -> tuple[List[SystemSetting], Changed, bool]:
+    """Mutate resolved settings in memory and return ``(updated, changed, moves_auto_default)``."""
+    updated_settings: List[SystemSetting] = []
+    changed: Changed = []
+    moves_auto_default = False
+    for setting, update in resolved_updates:
+        if setting is None:
+            logger.warning("Setting %s not found", update.id)
+            continue
+        old_value, new_value = setting.value, update.value
+        setting.value = new_value
+        setting.updated_at = datetime.utcnow()
+        updated_settings.append(setting)
+        changed.append((setting, old_value))
+        moves_auto_default = moves_auto_default or _moves_auto_default(setting, old_value)
+        _old = "****" if setting.is_sensitive else old_value
+        _new = "****" if setting.is_sensitive else new_value
+        logger.info("Updated setting %s.%s: '%s' -> '%s'", setting.category, setting.key, _old, _new)
+    return updated_settings, changed, moves_auto_default
+
+
 @router.post("/bulk-update", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def bulk_update_settings(
     request: Request,
@@ -318,41 +371,18 @@ def bulk_update_settings(
             raise HTTPException(status_code=422, detail="No updates provided")
 
         logger.info(f"Received bulk update request with {len(updates)} items")
-        updated_count = 0
-        updated_settings = []
-        changed: Changed = []
-        moves_auto_default = False
+        resolved_updates = _resolve_and_validate_bulk_updates(db, updates)
+        updated_settings, changed, moves_auto_default = _apply_bulk_updates(resolved_updates)
+        updated_count = len(updated_settings)
 
-        for update in updates:
-            setting = _settings(db).filter(SystemSetting.id == update.id).first()
-            if setting:
-                old_value = setting.value
-                new_value = update.value
-
-                # Always update when explicitly requested (user clicked save)
-                setting.value = new_value
-                # Explicitly update timestamp (onupdate may not always trigger)
-                setting.updated_at = datetime.utcnow()
-                updated_settings.append(setting)
-                changed.append((setting, old_value))
-                updated_count += 1
-                moves_auto_default = moves_auto_default or _moves_auto_default(setting, old_value)
-
-                _old = "****" if setting.is_sensitive else old_value
-                _new = "****" if setting.is_sensitive else new_value
-                logger.info(f"Updated setting {setting.category}.{setting.key}: '{_old}' → '{_new}'")
-            else:
-                logger.warning(f"Setting {update.id} not found")
-        
         if updated_count > 0:
             db.commit()
-            # Refresh all updated settings to get latest timestamps
             for setting in updated_settings:
                 db.refresh(setting)
             logger.info(f"Bulk updated {updated_count} system settings")
         else:
             logger.info("No settings were updated (all values unchanged)")
-        
+
         response: Dict[str, Any] = {"message": f"Updated {updated_count} settings successfully"}
         if moves_auto_default:
             response["auto_models"] = _restamp_auto_models(db, changed)
@@ -380,6 +410,8 @@ def reset_settings_to_defaults(
         if category:
             query = query.filter(SystemSetting.category == category)
         settings = query.filter(SystemSetting.default_value.isnot(None)).all()
+        for setting in settings:
+            _enforce_setting_policy(setting.category, setting.key, setting.default_value)
 
         changed: Changed = [(setting, setting.value) for setting in settings]
         for setting in settings:

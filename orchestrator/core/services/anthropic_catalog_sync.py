@@ -94,6 +94,15 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
     ``catalog`` is the ``ProviderCatalogSync`` whose session and route upsert
     are used. Raises ``AnthropicCatalogError`` (recorded as a failed job).
     """
+    from core.llm.model_policy_install import check_install_provider
+
+    allowed, reason = check_install_provider(PROVIDER)
+    if not allowed:
+        logger.info("[CatalogSync] Anthropic sync skipped under active install model policy: %s", reason)
+        return {
+            "provider": PROVIDER, "status": "skipped", "models_synced": 0,
+            "listed": 0, "deprecated": 0, "reason": reason,
+        }
     db: Session = catalog.db
     started = datetime.utcnow()
     job = OpenRouterSyncJob(job_type=JOB_TYPE, status="running", started_at=started)

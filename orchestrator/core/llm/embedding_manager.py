@@ -97,9 +97,19 @@ def _provider_and_model() -> Tuple[Optional[str], Optional[str]]:
     ``EMBEDDING_PROVIDER`` / ``EMBEDDING_MODEL``. PRD-278 US-501: ``EMBEDDING_PROVIDER=bedrock``
     is read first, with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset): a seeded
     install's ``embeddings.provider`` row says ``openrouter`` and would otherwise hide it.
+    PRD-284: an active install model lock pins embeddings to the locked provider/model
+    unless an explicit env override contradicts it (which ``_create_provider`` refuses).
     """
     from config import config as _config
+    from core.llm.model_policy_install import current_install_policy
 
+    policy = current_install_policy()
+    if policy is not None:
+        env_provider = (_config.EMBEDDING_PROVIDER or "").strip()
+        env_model = (_config.EMBEDDING_MODEL or "").strip()
+        if not env_provider or policy.allows_provider(env_provider):
+            return policy.provider, env_model or policy.embedding_model
+        return env_provider, env_model or policy.embedding_model
     if _names_bedrock(_config.EMBEDDING_PROVIDER):
         return BEDROCK, _config.EMBEDDING_MODEL or DEFAULT_BEDROCK_EMBEDDING_MODEL
     provider = get_system_setting("provider") or _config.EMBEDDING_PROVIDER
@@ -233,6 +243,9 @@ class EmbeddingManager:
 
     def _set_provider(self, choice: EmbeddingChoice) -> BaseEmbeddingProvider:
         """The provider ``choice`` sets, or ``UnusableEmbeddingProvider`` saying why it cannot be used."""
+        from core.llm.model_policy_install import DisallowedModelError, enforce_install_embedding_model
+
+        enforce_install_embedding_model(choice.provider, choice.model)
         try:
             api_key = None
             if choice.provider not in NO_KEY_PROVIDERS:
@@ -242,6 +255,8 @@ class EmbeddingManager:
             provider = self._create_provider(EmbeddingConfig(
                 provider=EmbeddingProvider(choice.provider), model=choice.model, dimension=choice.dimension,
                 api_key=api_key, cache_dir=choice.cache_dir))
+        except DisallowedModelError:
+            raise
         except Exception as exc:
             logger.exception("The embedding provider '%s' could not be set up", choice.provider)
             return UnusableEmbeddingProvider(choice.provider, f"it could not be set up ({type(exc).__name__})",
@@ -252,8 +267,11 @@ class EmbeddingManager:
 
     def _create_provider(self, config: EmbeddingConfig) -> BaseEmbeddingProvider:
         """Create embedding provider from config"""
+        from core.llm.model_policy_install import enforce_install_embedding_model
+
         if config.provider == EmbeddingProvider.DISABLED:
             return DeterministicEmbeddingProvider(config.dimension)
+        enforce_install_embedding_model(config.provider.value if config.provider else None, config.model)
         provider_class = _provider_classes().get(config.provider)
         if provider_class is None:
             return UnusableEmbeddingProvider(config.provider.value, "no embedding client is built for it",
@@ -362,8 +380,15 @@ class EmbeddingManager:
         return results
 
     def get_dimension(self) -> int:
-        """Get embedding dimension from provider or system settings"""
+        """Get embedding dimension from provider, active install policy, or system settings."""
         if self.provider is None:
+            from core.llm.model_policy_install import current_install_policy
+
+            policy = current_install_policy()
+            if policy is not None:
+                policy_dim = policy.expected_embedding_dimension()
+                if policy_dim is not None:
+                    return policy_dim
             # Read from system settings (canonical short key — PRD-197 S2)
             dimension_str = get_system_setting("dimensions")
             if dimension_str:

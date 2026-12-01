@@ -1,5 +1,5 @@
 {
-  "route_count": 1067,
+  "route_count": 1068,
   "routes": [
     {
       "method": "GET",
@@ -2072,6 +2072,10 @@
     {
       "method": "GET",
       "path": "/api/models/platform-default"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/policy"
     },
     {
       "method": "GET",
