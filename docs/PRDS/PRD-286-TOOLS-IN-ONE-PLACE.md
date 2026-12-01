@@ -225,7 +225,7 @@ A sign-in can end without anyone pressing Disconnect: the provider revokes the g
 - Disconnect on an expired app sets it to `disconnected`, as for any other.
 - No listing counts it as connected (R7), so an agent's call is refused with a message that says to reconnect.
 
-**Three ways the platform learns of it.** Each asks Composio for the app's accounts before writing, so one odd error never ends a working connection.
+**Three ways the platform learns of it.** Each asks Composio for the app's accounts before writing, so one odd error never ends a working connection. An app that needs no sign-in, and a row with no account id, is never marked expired: there is no sign-in that could have ended.
 
 1. **Composio says so.** The webhook route (`POST /api/composio/webhook`) handles Composio's `composio.connected_account.expired` event: it finds the row by its connection id and, when Composio has no ACTIVE account left for the app, sets `expired`. This needs the install's webhook to be reachable, which a local install often is not.
 2. **A call fails.** When an agent's call fails and Composio's error says the account cannot be used, the executor checks the app's accounts once and sets `expired` when none is ACTIVE. The agent's answer says the sign-in has expired and where to reconnect **[I]**.
@@ -239,7 +239,7 @@ A sign-in can end without anyone pressing Disconnect: the provider revokes the g
 - **One mechanism.** It goes out through the platform's `NotificationDispatcher` (`core/services/notification_dispatcher.py`) as a new event type, the way a social post waiting for approval does **[T]**.
 - **In the web app.** A bell entry that names the app, marked as needing action, which opens `/tools?app=<slug>`.
 - **On the phone.** The event joins the existing "needs you" push type (`needs_answer` in `services/push/payload.py`), so each person's existing switch for that type governs it and no new setting is added. Its line follows the generic lines there.
-- **Who gets it.** The people who can reconnect the app: owners and admins **[I]**.
+- **Who gets it.** The notification system cannot address a role, and no new targeting is built for this. The bell entry is one row for the workspace, which every member sees. The push goes to the people the "needs you" type already reaches: owners, admins and editors. Only an owner or admin can reconnect the app; an editor or viewer who opens it is told to ask one.
 - **A courtesy, never part of the write.** It is sent after the status is saved; a failure to notify is logged and never undoes the status.
 
 *The other half is in the Automatos Go repo.* Go validates each push against its own payload schema and maps a notification to a screen (`src/push/schemas/payload.ts`, `src/push/links/targets.ts`). It needs the new event and link type, and a place for the tap to land. Go has no Tools page, so reconnecting from the phone goes through Auto, whose connect action (§4.6) hands over the sign-in link in chat. That change is made in the Go repo and kept in step with this one.

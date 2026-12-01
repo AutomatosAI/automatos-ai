@@ -115,7 +115,7 @@ The agent's **Tools** tab, when creating or editing an agent, is one shared pick
 - see the agent's own apps that are not connected, marked "Not connected" (for example after installing an agent from the Marketplace), and connect them or untick them;
 - search the app catalogue from the tab (from two letters) and press **Connect** on an app without leaving the agent form. When the sign-in finishes, the app is ticked for this agent and is connected for the whole workspace, not only for this agent.
 
-Only a workspace owner or admin gets **Connect** in the picker; anyone else is told to ask one. The connected apps are read through `useWorkspaceApps` (`GET /api/tools/connected`), the same data the Tools & Integrations page uses. If an app is disconnected, the agent keeps it assigned and can use it again once it is connected. The backend resolves incoming tool IDs into app names using `_resolve_tool_ids_to_app_names` `[orchestrator/api/agents.py:142-176]`.
+An app of the agent's whose sign-in has expired is marked "Sign-in expired", and its button reads **Reconnect**. Only a workspace owner or admin gets **Connect** in the picker; anyone else is told to ask one. The connected apps are read through `useWorkspaceApps` (`GET /api/tools/connected`), the same data the Tools & Integrations page uses. If an app is disconnected, the agent keeps it assigned and can use it again once it is connected. The backend resolves incoming tool IDs into app names using `_resolve_tool_ids_to_app_names` `[orchestrator/api/agents.py:142-176]`.
 
 ### Tool Resolution Logic (`_resolve_tool_ids_to_app_names`)
 When an agent configuration is saved with `tool_ids`, the backend executes `_resolve_tool_ids_to_app_names`:
