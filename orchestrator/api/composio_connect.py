@@ -1,7 +1,6 @@
-"""Connect an app to a workspace (PRD-286 R3, R4): the one path both Connect routes take.
+"""Connect an app to a workspace (PRD-286 R3, R4): the one path Connect takes.
 
-``POST /api/composio/connect/{app_name}`` and ``POST /api/tools/connect`` both call
-``connect_workspace_app``:
+``POST /api/composio/connect/{app_name}`` calls ``connect_workspace_app``:
 
 - Composio not configured: 400 with the same reason ``/sync`` gives.
 - An app that needs no sign-in is active at once.
@@ -9,8 +8,8 @@
   empty ``redirect_url``. An active row is left alone (Connect never downgrades); a row
   that missed its callback, or no row, becomes connected, its effects fired once.
 - Otherwise a Composio hosted sign-in link is made and the row is left ``pending`` with
-  no account id, in one write. A Connect that cannot start writes nothing and answers
-  503 naming the app; the detail goes to the log.
+  no account id, in one write. A Connect that cannot start (Composio failed, or answered
+  no sign-in link) writes nothing and answers 503 naming the app; the detail goes to the log.
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ from api.composio_connection_state import connected_at_composio, record_first_in
 from config import config
 from core.composio.client import ComposioClient, composio_available, composio_unavailable_reason, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import CONNECTED
+from core.composio.pending_connections import activate_no_sign_in
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,7 @@ def _could_not_start(app: str) -> HTTPException:
 
 def _activate_no_auth_app(entity_manager: EntityManager, entity: Dict[str, Any], app: str, workspace_id: Any) -> Dict[str, Any]:
     """A NO_AUTH app (e.g. composio_search) needs no sign-in: it is active at once."""
-    entity_manager.add_connection(entity_id=entity["id"], app_name=app, status=CONNECTED)
+    activate_no_sign_in(entity_manager, entity["id"], app)
     logger.info("[CONNECT] %s is NO_AUTH: activated immediately", app)
     record_first_integration_if_first(entity_manager, workspace_id)
     return _answer(app)
@@ -63,7 +62,8 @@ def _sticky_auth_choice(choice: Optional[Any], entity_manager: EntityManager, en
 
 def _start_sign_in(client: ComposioClient, entity_manager: EntityManager, entity: Dict[str, Any], app: str, choice: Optional[Any]) -> Dict[str, Any]:
     """Make a Composio hosted sign-in link and leave the row ``pending`` with the chosen auth
-    config pinned, so a reconnect reuses it. Nothing is written when no link is made."""
+    config pinned, so a reconnect reuses it. Nothing is written when no link is made, or when
+    Composio answers one without a sign-in address: an empty one would read as connected."""
     callback_url = getattr(choice, "callback_url", None) or f"{config.FRONTEND_URL or DEFAULT_FRONTEND_URL}/tools/callback?connected={app}"
     explicit_scheme, explicit_id = _sticky_auth_choice(choice, entity_manager, entity["id"], app)
     try:
@@ -74,6 +74,9 @@ def _start_sign_in(client: ComposioClient, entity_manager: EntityManager, entity
     except Exception as exc:
         logger.exception("[CONNECT] Could not start the sign-in for %s", app)
         raise _could_not_start(app) from exc
+    if not (link or {}).get("redirect_url"):
+        logger.error("[CONNECT] Composio answered no sign-in link for %s", app)
+        raise _could_not_start(app)
     metadata = {"auth_config_id": link.get("auth_config_id"), "auth_scheme": link.get("auth_scheme")}
     entity_manager.start_sign_in(entity["id"], app, metadata)
     return _answer(app, link["redirect_url"], link.get("auth_config_id"), link.get("auth_scheme"))

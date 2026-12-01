@@ -8,6 +8,7 @@ which means the user hasn't finished, as connected.
 ``core.composio.pending_connections.settle_pending`` now settles a pending row from
 the app's attempts, and the three listings (the Tools page's ``/connected``,
 ``/refresh-connections`` and ``/api/composio/connections``) all use it.
+PRD-286 Wave 2 retired ``added``: an ended attempt now leaves the row ``disconnected``.
 """
 from __future__ import annotations
 
@@ -72,15 +73,15 @@ def test_an_expired_sign_in_is_not_connected_and_offers_connect_again():
     client = _client(_account("ca_fal", "EXPIRED", "2026-10-03T12:33:19.831Z", EXPIRED_REASON))
     rows = _Rows()
 
-    assert settle_pending(rows, client, ENTITY, "FAL_AI", "ac_fal") == Settled("added", None)
-    assert rows.writes == [{"entity_id": 11, "app_name": "FAL_AI", "status": "added", "connection_id": None}]
+    assert settle_pending(rows, client, ENTITY, "FAL_AI", "ac_fal") == Settled("disconnected", None)
+    assert rows.writes == [{"entity_id": 11, "app_name": "FAL_AI", "status": "disconnected", "connection_id": None}]
 
 
 @pytest.mark.parametrize("ended", ["FAILED", "INACTIVE"])
 def test_every_ended_attempt_offers_connect_again(ended):
     rows = _Rows()
-    assert settle_pending(rows, _client(_account("ca_1", ended, "2026-10-03T12:33:00Z")), ENTITY, "KIEAI", None) == Settled("added", None)
-    assert [w["status"] for w in rows.writes] == ["added"]
+    assert settle_pending(rows, _client(_account("ca_1", ended, "2026-10-03T12:33:00Z")), ENTITY, "KIEAI", None) == Settled("disconnected", None)
+    assert [w["status"] for w in rows.writes] == ["disconnected"]
 
 
 @pytest.mark.parametrize("under_way", ["INITIATED", "INITIALIZING"])
@@ -162,7 +163,7 @@ def test_the_tools_page_shows_an_expired_sign_in_as_not_connected(routes):
 
     shown = routes.tools._settle_row(rows, client, ENTITY, row, "ws-c1")
 
-    assert shown == {"app_name": "FAL_AI", "status": "added", "connection_id": None}
+    assert shown == {"app_name": "FAL_AI", "status": "disconnected", "connection_id": None}
     assert row["status"] == "pending", "the listing builds a new row; the one it was given is unchanged"
     assert client.composio.connected_accounts.queries[0]["auth_config_ids"] == ["ac_fal"]
 
@@ -185,10 +186,10 @@ def test_a_refresh_stamps_a_row_still_under_way_and_counts_what_settled(routes):
     under_way = routes.tools._refresh_row(rows, _client(_account("ca_new", "INITIATED", "2026-10-03T12:40:00Z")), ENTITY, {"app_name": "KIEAI"}, "ws-c1")
     ended = routes.tools._refresh_row(rows, _client(_account("ca_old", "EXPIRED", "2026-10-03T12:33:31Z")), ENTITY, {"app_name": "KIEAI"}, "ws-c1")
 
-    assert (under_way, ended) == ("pending", "added")
+    assert (under_way, ended) == ("pending", "disconnected")
     assert rows.writes == [
         {"entity_id": 11, "app_name": "KIEAI", "status": "pending"},  # stamped as checked
-        {"entity_id": 11, "app_name": "KIEAI", "status": "added", "connection_id": None},
+        {"entity_id": 11, "app_name": "KIEAI", "status": "disconnected", "connection_id": None},
     ]
 
 
@@ -199,4 +200,4 @@ def test_the_composio_connections_listing_settles_a_pending_row(routes):
 
     shown = routes.composio._connection_response(rows, client, ENTITY, row, "ws-c1")
 
-    assert (shown.app_name, shown.status, shown.connection_id) == ("KIEAI", "added", None)
+    assert (shown.app_name, shown.status, shown.connection_id) == ("KIEAI", "disconnected", None)

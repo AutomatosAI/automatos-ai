@@ -1,17 +1,15 @@
 /**
- * One Marketplace page for everyone (PRD-270 §5.7) — the public reads of Applications, Plugins,
- * Skills and LLMs in the shapes the member tabs' own cards draw (ToolCard, PluginCard, SkillGridCard,
- * LLMModelCard).
+ * One Marketplace page for everyone (PRD-270 §5.7) — the public reads of Plugins, Skills and LLMs
+ * in the shapes the member tabs' own cards draw (PluginCard, SkillGridCard, LLMModelCard).
+ * (PRD-286 W2: Applications left the Marketplace for Tools & Integrations.)
  *
  * Only what the public item says is mapped: its display fields (checked by `publicItem`) and the
- * type's plain facts from the raw answer (an application's action and trigger counts, a plugin's
- * version and counts, a skill's version, an LLM route's provider, vendor, context window, price tier
- * and capability ratings). What the member shape wants and the public read doesn't carry is left
- * empty, never made up: no auth schemes, no token estimates, no prices, no max output. Counts of
- * use (a plugin's enables, a model's installs) are 0 here and the cards don't show them signed out
+ * type's plain facts from the raw answer (a plugin's version and counts, a skill's version, an LLM
+ * route's provider, vendor, context window, price tier and capability ratings). What the member
+ * shape wants and the public read doesn't carry is left empty, never made up: no token estimates,
+ * no prices, no max output. Counts of use (a plugin's enables, a model's installs) are 0 here and the cards don't show them signed out
  * (useMarketplaceAccess); a 0 token estimate is one the skill cards already hide.
  */
-import type { ComposioApp } from '@/hooks/use-composio-api'
 import { countOf, isJson } from '@/lib/marketplace/source/public-reads'
 import type { Json, PublicEntry } from '@/lib/marketplace/source/public-reads'
 
@@ -28,22 +26,6 @@ const NOT_RECORDED = ''
 
 function textOf(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
-}
-
-/** An application as the Applications tab's ToolCard draws it. */
-export function appOf({ item, raw }: PublicEntry): ComposioApp {
-  return {
-    name: item.key,
-    display_name: item.name,
-    description: item.description ?? undefined,
-    logo_url: item.icon?.startsWith('https://') ? item.icon : undefined,
-    categories: [...item.tags],
-    is_connected: false,
-    action_count: countOf(raw.actionCount),
-    trigger_count: countOf(raw.triggerCount),
-    auth_schemes: [],
-    triggers: [],
-  }
 }
 
 /** A plugin as the Capabilities › Plugins cards draw it. */

@@ -255,7 +255,7 @@ class ComposioHintService:
                     connected_apps = [
                         (c.get("app_name") or "").upper()
                         for c in manager.get_entity_connections(entity["id"])
-                        if c.get("status") in ("active", "pending")
+                        if c.get("status") == "active"  # PRD-286 R7: connected only
                     ]
             except Exception as conn_err:
                 logger.warning(f"[ComposioHintService] Connection check failed: {conn_err}")

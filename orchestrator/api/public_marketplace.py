@@ -2,7 +2,7 @@
 and the signed-out page's Featured and counts reads.
 
 What a visitor with no account sees of each Marketplace tab but Themes (the catalogue is their public
-read): one page of the type's approved catalogue rows, display fields only
+read; apps are a workspace's own Tools page since PRD-286, so the Marketplace has no applications read): one page of the type's approved catalogue rows, display fields only
 (``services/marketplace_public/``). The one Marketplace page draws the member page's header and Featured
 hero and rail for everyone, so two more reads answer them: ``GET /api/public/marketplace/featured``
 (``{featured, popular}``, ``featured.py``) and ``GET /api/public/marketplace/counts`` (``{items,

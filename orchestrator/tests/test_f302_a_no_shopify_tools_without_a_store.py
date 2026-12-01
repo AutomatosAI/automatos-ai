@@ -70,7 +70,10 @@ def test_a_live_composio_store_connection_shows_them_and_a_dead_one_does_not(db_
     connection.status = "pending"                  # OAuth started, never finished
     db_session.flush()
     assert not _shopify_shown(ws, db_session)
-    connection.connection_id = "ca_harbourline"    # finished on Composio's side
+    connection.connection_id = "ca_harbourline"    # PRD-286 W2: a pending row is not connected, even with an id
+    db_session.flush()
+    assert not _shopify_shown(ws, db_session)
+    connection.status = "active"                   # settled from Composio's record: connected
     db_session.flush()
     assert _shopify_shown(ws, db_session)
 

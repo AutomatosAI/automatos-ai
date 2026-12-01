@@ -13,7 +13,9 @@ matches the longest app name wins. Two uses follow:
   never binds it to an abandoned sign-in, and recorded on the entity's one row for that
   trigger name (``uq_entity_trigger``): a row switched off by a Disconnect, or still active
   for the same agent and Playbook, is reused. One still active for another target is
-  refused before anything is created at Composio (``subscribe_trigger``).
+  refused before anything is created at Composio (``subscribe_trigger``). Two requests that
+  race on a new trigger name both find no row; the loser's insert fails on the unique index,
+  its new instance is removed, and it is refused as ``TriggerTaken`` too (PRD-286 W2).
 
 Only the given entity's rows are read, so another workspace's are never touched.
 """
@@ -24,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.composio.pending_connections import CONNECTED
@@ -33,6 +36,7 @@ from core.models.composio_cache import ComposioAppCache
 logger = logging.getLogger(__name__)
 
 TRIGGER_TAKEN_MESSAGE = "This trigger is already routed to another agent or Playbook in this workspace."
+UNIQUE_TRIGGER_INDEX = "uq_entity_trigger"  # TriggerSubscription: one row per entity and trigger name
 TRIGGER_NAME_KEYS = ("name", "slug", "trigger_name")  # the keys a cached trigger names itself by
 PREFIX_SEPARATOR = "_"
 
@@ -195,21 +199,31 @@ def _reuse_or_add(db: Session, sub: NewSubscription) -> Tuple[TriggerSubscriptio
     return row, replaced
 
 
+def _lost_the_race(exc: IntegrityError) -> bool:
+    """Whether a failed save broke the one-row-per-trigger-name index: another request saved
+    the same new trigger name first."""
+    diag = getattr(getattr(exc, "orig", None), "diag", None)
+    return getattr(diag, "constraint_name", None) == UNIQUE_TRIGGER_INDEX or UNIQUE_TRIGGER_INDEX in str(exc.orig)
+
+
 def save_subscription(db: Session, client: Any, sub: NewSubscription, *, commit: bool = True) -> TriggerSubscription:
     """Record a trigger instance Composio has just made. When the row cannot be saved, the
     instance is removed at Composio (best effort) so none is left orphaned, and the error is
-    raised. An instance the reused row held before is removed once the new one is saved.
-    ``commit=False`` leaves the commit to the caller; the row is written in a savepoint."""
+    raised; a save that lost a race for a new trigger name raises ``TriggerTaken``. An instance
+    the reused row held before is removed once the new one is saved. ``commit=False`` leaves
+    the commit to the caller; the row is written in a savepoint."""
     try:
         with db.begin_nested():
             row, replaced = _reuse_or_add(db, sub)
         if commit:
             db.commit()
-    except Exception:
+    except Exception as exc:
         if commit:
             db.rollback()
         logger.exception("[TRIGGERS] Could not save the %s subscription", sub.trigger_name)
         _remove_unsaved_instance(db, client, sub)
+        if isinstance(exc, IntegrityError) and _lost_the_race(exc):
+            raise TriggerTaken() from exc
         raise
     if replaced and replaced != sub.instance_id:
         _remove_instance(client, replaced)

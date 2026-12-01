@@ -5,9 +5,10 @@
  * React Query hooks for the Tools/Integrations UI.
  * Uses the rewrite `/api/tools/*` endpoints (DB-backed cache + connections).
  */
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query'
 import { useAuth } from '@/lib/auth-hooks'
 import { apiClient } from '@/lib/api-client'
+import type { CatalogueApp, CataloguePage, ConnectedApp, NeedsConnectingApp, WorkspaceAppsAnswer } from '@/lib/tools/app-types'
 import { toast } from 'sonner'
 
 function shouldRetry(error: any) {
@@ -17,19 +18,93 @@ function shouldRetry(error: any) {
   return true
 }
 
-export function useTools(params?: {
-  status?: string
-  category?: string
-  provider?: string
-  search?: string
-  skip?: number
-  limit?: number
-}) {
+/** PRD-286 W2: the workspace's apps (`GET /api/tools/connected`), one cache for the Tools page and onboarding. */
+export const WORKSPACE_APPS_KEY = ['tools', 'connected'] as const
+/** PRD-286 W2: the catalogue's pages on the Tools page; under `['tools']`, so every tools refresh reaches it. */
+export const CATALOGUE_KEY = ['tools', 'catalogue'] as const
+/** The catalogue loads this many apps at a time. */
+export const CATALOGUE_PAGE_SIZE = 60
+/** The most `GET /api/tools/marketplace` answers at once (its `limit` is at most 1,000). */
+export const CATALOGUE_MAX_PAGE_SIZE = 1000
+const WORKSPACE_APPS_STALE_MS = 30 * 1000
+const CATALOGUE_STALE_MS = 5 * 60 * 1000
+
+function listOf<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
+}
+
+function namedApps<T extends { app_name?: unknown }>(value: unknown): T[] {
+  return listOf<T>(value).filter((app) => typeof app?.app_name === 'string' && app.app_name !== '')
+}
+
+/** `GET /api/tools/connected`, its lists defaulted and every entry without an app name dropped. */
+export async function fetchWorkspaceApps(): Promise<WorkspaceAppsAnswer> {
+  const answer = await apiClient.get<Partial<WorkspaceAppsAnswer> | null>('/api/tools/connected')
+  const apps = namedApps<ConnectedApp>(answer?.apps)
+  return {
+    apps,
+    total: typeof answer?.total === 'number' ? answer.total : apps.length,
+    needs_connecting: namedApps<NeedsConnectingApp>(answer?.needs_connecting),
+  }
+}
+
+/** The connected apps and the apps agents need that are not connected (PRD-286 §4.2). */
+export function useWorkspaceApps(opts?: { enabled?: boolean }) {
   const { isLoaded, isSignedIn } = useAuth()
   return useQuery({
-    queryKey: ['tools', params],
-    queryFn: () => apiClient.getTools(params),
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    queryKey: WORKSPACE_APPS_KEY,
+    queryFn: fetchWorkspaceApps,
+    staleTime: WORKSPACE_APPS_STALE_MS,
+    enabled: (opts?.enabled ?? true) && isLoaded && isSignedIn,
+    retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+/** What the catalogue is asked for: the search and the category, both run on the server. */
+export interface CatalogueQuery {
+  readonly search: string
+  readonly category: string | null
+}
+
+/** One page of the catalogue without the workspace's connected apps, most actions first (the server's order). */
+export function cataloguePath({ search, category }: CatalogueQuery, offset: number, limit = CATALOGUE_PAGE_SIZE): string {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+    exclude_connected: 'true',
+  })
+  if (search) query.set('search', search)
+  if (category) query.set('category', category)
+  return `/api/tools/marketplace?${query}`
+}
+
+export async function fetchCataloguePage(query: CatalogueQuery, offset: number, limit = CATALOGUE_PAGE_SIZE): Promise<CataloguePage> {
+  const answer = await apiClient.get<Partial<CataloguePage> | null>(cataloguePath(query, offset, limit))
+  const apps = namedApps<CatalogueApp>(answer?.apps)
+  return {
+    apps,
+    total_apps: typeof answer?.total_apps === 'number' ? answer.total_apps : apps.length,
+    last_synced: answer?.last_synced ?? null,
+  }
+}
+
+/** The next page's offset, or undefined once a page came back short or everything is loaded. */
+export function nextCatalogueOffset(last: CataloguePage, pages: readonly CataloguePage[]): number | undefined {
+  const loaded = pages.reduce((sum, page) => sum + page.apps.length, 0)
+  return last.apps.length === CATALOGUE_PAGE_SIZE && loaded < last.total_apps ? loaded : undefined
+}
+
+/** The catalogue, 60 apps at a time; the page asks for the next 60 as the person scrolls. */
+export function useToolsCatalogue(query: CatalogueQuery) {
+  const { isLoaded, isSignedIn } = useAuth()
+  return useInfiniteQuery({
+    queryKey: [...CATALOGUE_KEY, query.search, query.category],
+    queryFn: ({ pageParam }) => fetchCataloguePage(query, typeof pageParam === 'number' ? pageParam : 0),
+    getNextPageParam: (last: CataloguePage, pages: CataloguePage[]) => nextCatalogueOffset(last, pages),
+    keepPreviousData: true,
+    staleTime: CATALOGUE_STALE_MS,
     enabled: isLoaded && isSignedIn,
     retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
     refetchOnWindowFocus: false,
@@ -69,6 +144,8 @@ export type ToolsSyncResult = Awaited<ReturnType<typeof apiClient.syncToolsCache
 export const SYNC_ALREADY_RUNNING_TITLE = 'A catalogue sync is already running.'
 export const SYNC_FAILED_TITLE = 'Sync failed'
 export const SYNC_FAILED_FALLBACK = 'The catalogue sync did not complete. The backend log has the details.'
+export const SYNC_DONE_TITLE = 'App catalogue synced'
+export const SYNC_DONE_MESSAGE = 'The app catalogue on Tools & Integrations is up to date. Refreshing the apps on this page…'
 
 /**
  * The sync route answers 200 with the job, so a sync that failed (Composio rejected
@@ -80,7 +157,7 @@ function announceSyncResult(result: ToolsSyncResult) {
   } else if (result?.status === 'failed') {
     toast.error(SYNC_FAILED_TITLE, { description: result.error || SYNC_FAILED_FALLBACK })
   } else {
-    toast('Sync started/completed', { description: 'Marketplace cache sync finished. Refreshing tools list…' })
+    toast(SYNC_DONE_TITLE, { description: SYNC_DONE_MESSAGE })
   }
 }
 

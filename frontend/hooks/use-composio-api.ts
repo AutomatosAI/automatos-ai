@@ -3,8 +3,8 @@
  * ===========================
  * 
  * React Query hooks for Composio integration:
- * - App discovery and management
- * - OAuth connection handling
+ * - OAuth connection handling (the catalogue and the workspace's apps are
+ *   read through hooks/use-tools-api.ts)
  * - Feature toggles
  * - Trigger subscriptions
  */
@@ -12,6 +12,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/lib/auth-hooks'
 import { apiClient } from '@/lib/api-client'
+import type { DisconnectAnswer } from '@/lib/tools/app-types'
 
 function shouldRetry(error: any) {
     const msg = String(error?.message || '')
@@ -20,24 +21,6 @@ function shouldRetry(error: any) {
 }
 
 // Types
-export interface ComposioApp {
-    name: string
-    display_name: string
-    description?: string
-    logo_url?: string
-    categories: string[]
-    is_connected: boolean
-    action_count: number
-    auth_schemes?: string[]
-    trigger_count?: number
-    triggers?: Array<{
-        name?: string
-        display_name?: string
-        description?: string
-        trigger_name?: string
-    }>
-}
-
 export interface ComposioAction {
     name: string
     display_name: string
@@ -65,81 +48,6 @@ export interface TriggerSubscription {
     agent_id?: number
     workflow_id?: number
     created_at: string
-}
-
-// ============================================================================
-// App Discovery
-// ============================================================================
-
-/**
- * Fetch all available Composio apps
- */
-export function useAvailableApps(category?: string, opts?: { enabled?: boolean }) {
-    const { isLoaded, isSignedIn } = useAuth()
-
-    console.log('🔍 [useAvailableApps] Hook called:', {
-        category,
-        isLoaded,
-        isSignedIn,
-        enabled: opts?.enabled ?? true,
-        optsEnabled: opts?.enabled
-    })
-
-    const result = useQuery({
-        queryKey: ['composio', 'apps', category],
-        queryFn: async () => {
-            console.log('🚀 [useAvailableApps] queryFn executing - Fetching apps...', { category })
-            const params = category ? `?category=${encodeURIComponent(category)}` : ''
-            console.log('🌐 [useAvailableApps] Calling API:', `/api/composio/apps${params}`)
-
-            try {
-                const response = await apiClient.get<ComposioApp[]>(`/api/composio/apps${params}`)
-                console.log('✅ [useAvailableApps] Response received!', {
-                    type: Array.isArray(response) ? 'array' : typeof response,
-                    count: response?.length,
-                    firstApp: response?.[0]?.name || 'N/A'
-                })
-                return response as ComposioApp[]
-            } catch (error) {
-                console.error('❌ [useAvailableApps] Error fetching apps:', error)
-                throw error
-            }
-        },
-        staleTime: 5 * 60 * 1000, // Cache for 5 minutes
-        enabled: opts?.enabled ?? true,  // ← REMOVED Clerk dependency - apps list doesn't need auth
-        retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
-        refetchOnWindowFocus: false,
-        refetchOnReconnect: false,
-    })
-
-    console.log('📊 [useAvailableApps] Query result:', {
-        status: result.status,
-        fetchStatus: result.fetchStatus,
-        isLoading: result.isLoading,
-        isFetching: result.isFetching,
-        dataLength: result.data?.length || 0,
-        error: result.error ? String(result.error) : null
-    })
-
-    return result
-}
-
-/**
- * Get actions for a specific app
- */
-export function useAppActions(appName: string, opts?: { enabled?: boolean }) {
-    const { isLoaded, isSignedIn } = useAuth()
-    return useQuery({
-        queryKey: ['composio', 'apps', appName, 'actions'],
-        queryFn: async () => {
-            const response = await apiClient.get(`/api/composio/apps/${appName}/actions`)
-            return response.data as ComposioAction[]
-        },
-        enabled: (opts?.enabled ?? true) && !!appName && isLoaded && isSignedIn,
-        retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
-        refetchOnWindowFocus: false,
-        refetchOnReconnect: false,
-    })
 }
 
 // ============================================================================
@@ -187,19 +95,20 @@ export function useInitiateConnection() {
 }
 
 /**
- * Disconnect an app
+ * Disconnect an app (PRD-286 R5). A 503 means it was NOT disconnected: the error
+ * carries the server's message and nothing is refreshed, so nothing changes on screen.
+ * On success the workspace's apps and the catalogue are read again: the app leaves
+ * Your apps and is back in the catalogue.
  */
 export function useDisconnectApp() {
     const queryClient = useQueryClient()
 
     return useMutation({
-        mutationFn: async (appName: string) => {
-            const response = await apiClient.delete(`/api/composio/connections/${appName}`)
-            return response.data
-        },
+        mutationFn: (appName: string) =>
+            apiClient.delete<DisconnectAnswer>(`/api/composio/connections/${encodeURIComponent(appName)}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['composio', 'connections'] })
-            queryClient.invalidateQueries({ queryKey: ['composio', 'apps'] })
+            queryClient.invalidateQueries({ queryKey: ['tools'] })
         },
     })
 }

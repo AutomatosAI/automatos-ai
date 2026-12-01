@@ -1,13 +1,20 @@
 /**
  * PRD-270 (§5.7, one Marketplace page for everyone) — the words a signed-out visitor reads on the
- * Marketplace: the header line under "Community Marketplace", Popular in place of the personal
- * "Recommended for You", and the public detail and the visitor's tabs. Plain words, no hype. The
- * Themes storefront keeps its own (../themes/listing-format.ts, ../themes/storefront/copy.ts).
+ * Marketplace: the header line under "Community Marketplace" (the member's is here too), Popular in
+ * place of the personal "Recommended for You", and the public detail and the visitor's tabs. Plain
+ * words, no hype. The Themes storefront keeps its own (../themes/listing-format.ts,
+ * ../themes/storefront/copy.ts).
  */
 
 export const VISITOR_EYEBROW = 'Automatos AI · Marketplace'
+/** What the Marketplace lists, as the share card (lib/marketplace/share-card.ts) names it. Apps are not
+ * here: they live on Tools & Integrations (PRD-286). */
+export const MARKETPLACE_HOLDS = 'Themes, agents, Playbooks, packages, plugins, skills and LLMs'
 export const VISITOR_LEDE =
-  'Themes, agents, Playbooks, packages and tools for Automatos. Browse all of it here. To add any of it to a workspace, sign in. Hosted beta opens November 2026 · Join the waitlist.'
+  `${MARKETPLACE_HOLDS} for Automatos. Browse all of it here. To add any of it to a workspace, sign in. Hosted beta opens November 2026 · Join the waitlist.`
+/** Signed in, the header line under "Community Marketplace". */
+export const MEMBER_LEDE =
+  `${MARKETPLACE_HOLDS} shared by the community. Install with one click; everything is sandboxed and reversible.`
 /** Signed out, the strip after Featured: the most installed items besides the featured ones. */
 export const POPULAR_TITLE = 'Popular'
 

@@ -7,7 +7,8 @@ first-integration funnel event and the Shopify catalogue sync fire once, on the
 transition, whichever caller saw it first.
 US-102: Connect on an app Composio still holds a live account for answers "already
 connected" and leaves the row alone; a Connect that cannot start writes nothing and
-says which app, without the exception's text. ``POST /api/tools/connect`` takes the same path.
+says which app, without the exception's text. (``POST /api/tools/connect`` took the same path
+until PRD-286 Wave 2 deleted that route; Connect is ``POST /api/composio/connect/{app}`` only.)
 US-103: Disconnect removes every account at Composio, leaves the row as it was when
 Composio cannot be reached, and switches off the app's trigger subscriptions (only
 this workspace's, only this app's). Assignments are untouched.
@@ -220,7 +221,7 @@ def test_an_ended_sign_in_is_offered_connect_again(routes):
     answer = routes.composio.connection_callback(app_name="fal_ai", ctx=CTX, db=None)
 
     assert (answer["connected"], answer["outcome"]) == (False, "ended")
-    assert (rows.rows["FAL_AI"]["status"], rows.rows["FAL_AI"]["connection_id"]) == ("added", None)
+    assert (rows.rows["FAL_AI"]["status"], rows.rows["FAL_AI"]["connection_id"]) == ("disconnected", None)
 
 
 def test_a_callback_for_an_app_the_workspace_never_started_is_404(routes):
@@ -349,20 +350,6 @@ def test_connect_on_an_active_row_composio_no_longer_holds_starts_a_new_sign_in(
     assert rows.rows["GMAIL"]["status"] == "pending"
     assert rows.rows["GMAIL"]["connection_id"] is None, "a pending row never carries the old account id"
     assert [(w["status"], w["connection_id"]) for w in rows.writes] == [("pending", None)], "one write, never two"
-
-
-def test_the_tools_connect_route_leaves_a_connected_app_as_it_is(routes):
-    from api.tools import ConnectIn
-
-    rows = _Workspace({"app_name": "GMAIL", "status": "active", "connection_id": "ca_gmail"}, auth_config_id="ac_gmail")
-    client = _Client(_account("ca_gmail", "ACTIVE"))
-    _wire(routes, rows, client)
-
-    answer = routes.tools.connect_app(payload=ConnectIn(app_name="gmail"), ctx=CTX, db=None)
-
-    assert answer == {"redirect_url": "", "app_name": "GMAIL", "auth_config_id": None, "auth_scheme": None}
-    assert rows.writes == [] and rows.rows["GMAIL"]["connection_id"] == "ca_gmail"
-    assert client.links == [], "the same path as /api/composio/connect: no sign-in link"
 
 
 class _AccountsByConfig(_Accounts):
@@ -564,7 +551,7 @@ def test_disconnect_marks_the_row_once_composio_holds_no_account(routes, switche
 
     assert answer == {"status": "disconnected", "app_name": "GITHUB"}
     assert client.disconnected == [(C1, "GITHUB")]
-    assert (rows.rows["GITHUB"]["status"], rows.rows["GITHUB"]["connection_id"]) == ("added", None)
+    assert (rows.rows["GITHUB"]["status"], rows.rows["GITHUB"]["connection_id"]) == ("disconnected", None)
     assert switched == [(11, "GITHUB")]
 
 
@@ -583,7 +570,7 @@ def test_a_switch_off_that_fails_still_leaves_the_row_disconnected(routes):
     answer = routes.composio.disconnect_app(app_name="github", ctx=CTX, db=db)
 
     assert answer == {"status": "disconnected", "app_name": "GITHUB"}
-    assert (rows.rows["GITHUB"]["status"], rows.rows["GITHUB"]["connection_id"]) == ("added", None)
+    assert (rows.rows["GITHUB"]["status"], rows.rows["GITHUB"]["connection_id"]) == ("disconnected", None)
     assert db.rolled_back == [True], "the half-done switch-off is rolled back"
 
 
@@ -709,7 +696,7 @@ def test_disconnect_switches_off_only_this_workspaces_triggers_for_the_app(two_w
     assert sorted(client.unsubscribed) == sorted([f"ti_0_{seed.app.lower()}_push", f"ti_0_{seed.app.lower()}_star"]), \
         "a Composio failure on one is logged and the rest still go"
     row = check.query(ComposioConnection).filter(ComposioConnection.entity_id == mine).one()
-    assert (row.status, row.connection_id) == ("added", None)
+    assert (row.status, row.connection_id) == ("disconnected", None)
     other_row = check.query(ComposioConnection).filter(ComposioConnection.entity_id == theirs).one()
     assert (other_row.status, other_row.connection_id) == ("active", "ca_1")
     features = check.query(AgentAppFeature).filter(AgentAppFeature.agent_id.in_(seed.agents)).all()
