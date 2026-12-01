@@ -34,6 +34,7 @@ import logging
 from typing import Any, Callable, Dict, List
 
 from modules.tools.discovery import card_question_agents as agents
+from modules.tools.discovery import card_question_apps as apps
 from modules.tools.discovery import card_question_plans as plans
 from modules.tools.discovery import card_question_publish as publish
 from modules.tools.discovery import card_question_playbooks as playbooks
@@ -165,6 +166,8 @@ READERS: Dict[str, Lines] = {
     # P256-FIX-N17-11 (F443): a blog post (live or a draft) and a social post sent for approval, shown.
     "platform_publish_blog_post": publish.blog_lines,
     "platform_submit_social_post": publish.social_submit_lines,
+    # PRD-286 Wave 4 (US-401): an app disconnected from the chat: the app, and the agents that keep it.
+    "platform_disconnect_app": apps.disconnect_lines,
 }
 
 

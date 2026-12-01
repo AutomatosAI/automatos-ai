@@ -63,6 +63,8 @@ OWNER_ONLY_ACTIONS = frozenset({
     "platform_execute_playbook",
     # P256-FIX-N14-7 (F421): a skill made for the workspace, as a skill given or edited is.
     "platform_create_workspace_skill",
+    # PRD-286 Wave 4 (US-401): an app disconnected for the whole workspace asks first, in a person's chat too.
+    "platform_disconnect_app",
 })
 CARD_MOVES = frozenset({"platform_update_task_status", "platform_update_task"})
 # An update is owner-only only when it sets the playbook's timer (P256-FIX-RVW-14).
@@ -128,6 +130,7 @@ VERBS = {
     "platform_create_agent": "create an agent that runs as a session on the paired machine",
     "platform_execute_playbook": "run a playbook",
     "platform_update_mission_plan": "change a mission's plan",
+    "platform_disconnect_app": "disconnect an app from the workspace",
 }
 SEND_VERB = "send, publish or order through"  # P256-FIX-RVW-3: an order asks too
 # P256-FIX-N17-11 (F443, night 16 #2705): a blog call that saves a draft says so, never "publish".
@@ -537,6 +540,7 @@ def _bound_and_checked(db: Any, workspace_id: Any, action: str, params: Dict[str
     from modules.tools.discovery.agent_runtime import refused_before_the_card
     from modules.tools.discovery.card_question_skills import bound_to_the_subject
     from modules.tools.discovery.card_question_socials import bound_to_the_post, submit_refused_before_the_card
+    from modules.tools.discovery.handlers_connections import disconnect_refused_before_the_card
     from modules.tools.discovery.mission_targets import bound_to_the_mission
     from modules.tools.discovery.playbook_binding import bound_to_the_playbook
     from modules.tools.discovery.send_back_checks import sendable_back
@@ -552,6 +556,7 @@ def _bound_and_checked(db: Any, workspace_id: Any, action: str, params: Dict[str
     refused = refused or refused_before_the_card(db, workspace_id, action, params)  # FX-016: a runtime it can't set
     refused = refused or rebrief_that_closes(db, workspace_id, action, params)  # RVW-10: re-brief or close, not both
     refused = refused or submit_refused_before_the_card(db, workspace_id, action, params)  # SOC-4: a post it can't send
+    refused = refused or disconnect_refused_before_the_card(db, workspace_id, action, params)  # PRD-286: an app not held
     if refused:
         return params, refused, []
     return sendable_back(db, workspace_id, action, params)  # N17-2 (F444): only cards the board's Reject takes

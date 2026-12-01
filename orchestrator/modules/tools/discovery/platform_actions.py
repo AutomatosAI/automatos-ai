@@ -28,6 +28,7 @@ from .actions_monitoring import register_monitoring_actions
 from .actions_diagnostics import register_diagnostics_actions  # 9 Oct: errors grouped by cause
 from .actions_search import register_search_actions
 from .actions_tools_llms import register_tools_llms_actions
+from .actions_connections import register_connection_actions  # PRD-286 Wave 4: connect and disconnect an app
 from .actions_marketplace import register_marketplace_actions
 from .actions_model_install import register_model_install_action  # 19 Oct: left actions_marketplace.py
 from .actions_skills import register_skills_actions
@@ -96,6 +97,12 @@ def _register_observability_actions(registry: ActionRegistry) -> None:
     register_diagnostics_actions(registry)
 
 
+def _register_tools_and_apps_actions(registry: ActionRegistry) -> None:
+    """The tools and models listings, and connecting or disconnecting an app (PRD-286 Wave 4)."""
+    register_tools_llms_actions(registry)
+    register_connection_actions(registry)
+
+
 def _register_marketplace_actions(registry: ActionRegistry) -> None:
     """The marketplace actions, and installing a model by its OpenRouter id (19 Oct)."""
     register_marketplace_actions(registry)
@@ -125,7 +132,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     _register_memory_actions(registry)
     _register_observability_actions(registry)
     register_search_actions(registry)
-    register_tools_llms_actions(registry)
+    _register_tools_and_apps_actions(registry)
     _register_marketplace_actions(registry)
     register_skills_actions(registry)
     register_assignments_actions(registry)

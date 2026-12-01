@@ -23,7 +23,8 @@ from modules.tools.discovery import handlers_assignments
 WS = "dacae30f-7840-40c1-8d03-25c3910affd0"
 NOT_CONNECTED = ("Tool 'GMAIL' assigned to agent 'Shopify Support Agent', but GMAIL is NOT connected for this "
                  "workspace, so the agent cannot use it yet. Tell the owner it is assigned but not connected — "
-                 "never that it is ready. They connect it on Tools & Integrations → Gmail → Connect.")
+                 "never that it is ready — and in this same reply offer to connect it for them. They can also "
+                 "connect it on Tools & Integrations → Gmail → Connect.")
 
 
 class _Query:

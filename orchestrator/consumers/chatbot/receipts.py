@@ -58,8 +58,8 @@ from consumers.chatbot.claims_by_kind import EACH_STEP_WAITS
 from consumers.chatbot.claims_not_reports import AUTOMATIC_READS  # the folded read's action (N15-1 reads it too)
 from consumers.chatbot.turn_parts import turn_parts, turn_parts_frames  # PRD-268 US-C12c
 from modules.tools.execution.call_effects import (
-    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, STATUS_IGNORED_SAID,
-    STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
+    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, SIGN_IN_LINK_ONLY,
+    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
 )
 from modules.tools.execution.card_raised import ALREADY_WAITING, already_waiting, is_waiting, receipt_effect
 from modules.tools.execution.claims_in_place import READ_AHEAD
@@ -94,7 +94,8 @@ _SAID = {SENT_BACK: "sent back to its agent", AGENT_SET: "agent set",
          REVIEWED_BY_YOU: "card created, reviewed by you before it closes",  # FX-010 (D7)
          STATUS_IGNORED_SAID: "status ignored: a re-brief sends the card back by itself",  # FX-013
          GIVEN_AGAIN: "given to another agent; it runs again from its brief",  # N17-1
-         NOT_A_STANDING_RULE: "saved as a memory, not a standing rule"}  # N17-4 (F447)
+         NOT_A_STANDING_RULE: "saved as a memory, not a standing rule",  # N17-4 (F447)
+         SIGN_IN_NEEDED: SIGN_IN_LINK_ONLY}  # PRD-286 Wave 4: a connect that handed over a sign-in link
 # Calls whose name reads badly as "<thing> <past verb>".
 _OWN_WORDS = {"assign_tool_to_agent": "tool added", "unassign_tool_from_agent": "tool removed"}
 DOCUMENT_MADE = "document made"   # F351: the calls that make a document the owner finds in Deliverables

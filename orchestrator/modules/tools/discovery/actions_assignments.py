@@ -12,7 +12,9 @@ def register_assignments_actions(registry: ActionRegistry) -> None:
             "Assign a Composio tool/app to an agent. The agent will then be able to "
             "use this tool when processing requests. Accepts agent_id or agent_name, "
             "and app_name (Composio app identifier). Idempotent — re-activates if "
-            "previously deactivated. Provide agent_id or agent_name."
+            "previously deactivated. Provide agent_id or agent_name. An app the workspace "
+            "has not connected is assigned too: the answer says connected false, and you "
+            "offer platform_connect_app in the same reply."
         ),
         category="agents",
         parameters={

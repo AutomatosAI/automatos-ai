@@ -25,13 +25,13 @@ from core.database.database import get_db, get_db_session
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
-from api.composio_connect import connect_workspace_app
+from api.composio_connect import connect_workspace_app, disconnect_workspace_app
 from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import CONNECTED, DISCONNECTED, PENDING
+from core.composio.pending_connections import CONNECTED, PENDING
 from core.composio.app_triggers import (
-    TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger, switch_off_after_disconnect,
+    TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger,
 )
 from core.models.composio import ComposioConnection, ComposioEntity, TriggerSubscription
 from core.models.core import WorkflowTemplate as WorkflowRecipe, RecipeExecution
@@ -329,28 +329,11 @@ def disconnect_app(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """
-    Disconnect an app (PRD-286 R5): every account the workspace holds for it is removed
-    at Composio, then the row is set ``disconnected`` with no account id (never deleted:
-    PRD-286 R6), then its trigger subscriptions are switched off (best effort: the accounts are
-    gone already). When Composio cannot be reached the row is left as it was and the
-    answer is 503. Agent assignments, action switches and cloud sync records are untouched.
-    """
-    app = app_name.upper()
-    client = get_composio_client()
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="No connections found")
-    try:
-        removed = client.disconnect_app(entity["composio_entity_id"], app)
-    except Exception as exc:
-        logger.exception("[DISCONNECT] Composio could not remove the accounts for %s", app)
-        raise HTTPException(status_code=503, detail=f"{app} was not disconnected. Please try again.") from exc
-    entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=DISCONNECTED, connection_id=None)
-    switch_off_after_disconnect(db, client, entity["id"], app)
-    logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed)", app, removed)
-    return {"status": "disconnected", "app_name": app}
+    """Disconnect an app (PRD-286 R5); ``api.composio_connect.disconnect_workspace_app`` says how,
+    and Auto's ``platform_disconnect_app`` goes the same way. 503 when Composio cannot remove it,
+    404 when it was not connected. The answer stays ``{"status", "app_name"}``."""
+    done = disconnect_workspace_app(db, ctx.workspace_id, app_name, get_composio_client())
+    return {"status": done["status"], "app_name": done["app_name"]}
 
 
 # =============================================================================
