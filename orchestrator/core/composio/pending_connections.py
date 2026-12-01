@@ -17,7 +17,9 @@ anything else, or no attempt yet, stays ``pending``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
+
+from core.composio.auth_config_lookup import every_toolkit_account
 
 logger = logging.getLogger(__name__)
 
@@ -62,17 +64,43 @@ def _status(account: Any) -> str:
     return str(getattr(account, "status", "") or "").upper()
 
 
+def _first_live(accounts: List[Any]) -> Optional[Any]:
+    return next((a for a in accounts if _status(a) == COMPOSIO_CONNECTED), None)
+
+
+def live_account(client: Any, entity_id: str, app_name: str, auth_config_id: Optional[str]) -> Optional[Any]:
+    """The workspace's ACTIVE Composio account for the app, if any (PRD-286 R3): Connect on
+    such an app needs no sign-in. The stored auth config is asked first (or the toolkit's
+    first page when none is stored); when that finds none, every account of the toolkit,
+    every page, is asked once more, so a live account under another config, or past the
+    first page, is still found. Raises what the Composio lookups raise."""
+    found = _first_live(app_attempts(client, entity_id, app_name, auth_config_id))
+    return found if found is not None else _first_live(every_toolkit_account(client.composio, entity_id, app_name))
+
+
+def connect_row(
+    entity_manager: Any, entity: Dict[str, Any], app_name: str, account_id: str,
+    on_connected: Optional[Callable[[], None]] = None,
+) -> Settled:
+    """Make the row connected to Composio's ACTIVE account. The change is conditional
+    (``mark_connected``): ``on_connected`` runs only for the call that made it, never for a
+    second one of the same row (PRD-286 R8)."""
+    if entity_manager.mark_connected(entity["id"], app_name, account_id) and on_connected is not None:
+        on_connected()
+    return Settled(CONNECTED, account_id)
+
+
 def settle_pending(
     entity_manager: Any, client: Any, entity: Dict[str, Any], app_name: str, auth_config_id: Optional[str],
+    on_connected: Optional[Callable[[], None]] = None,
 ) -> Settled:
-    """Settle one pending row from Composio's record, writing any change to the row."""
+    """Settle one pending row from Composio's record, writing any change to the row. The
+    change to ``active`` is conditional (``mark_connected``): ``on_connected`` runs only
+    for the call that made it, never for a second settle of the same row (PRD-286 R8)."""
     attempts = app_attempts(client, entity["composio_entity_id"], app_name, auth_config_id)
-    account = next((a for a in attempts if _status(a) == COMPOSIO_CONNECTED), None)
+    account = _first_live(attempts)
     if account is not None:
-        entity_manager.update_connection_status(
-            entity_id=entity["id"], app_name=app_name, status=CONNECTED, connection_id=account.id,
-        )
-        return Settled(CONNECTED, account.id)
+        return connect_row(entity_manager, entity, app_name, account.id, on_connected)
     newest = attempts[0] if attempts else None
     if newest is not None and _status(newest) in COMPOSIO_ENDED:
         entity_manager.update_connection_status(

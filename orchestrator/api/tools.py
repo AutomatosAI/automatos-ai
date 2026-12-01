@@ -13,7 +13,6 @@ import hmac
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -22,11 +21,14 @@ from sqlalchemy.orm import Session
 from core.auth import person as people
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.composio.bootstrap import in_flight_sync_job
 from core.composio.client import composio_available, composio_unavailable_reason, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import CONNECTED, PENDING, is_pending, settle_pending
+from core.composio.pending_connections import CONNECTED, PENDING, is_pending
+from api.composio_connect import connect_workspace_app
+from api.composio_connection_state import settle_connection
 from core.database.database import get_db
 from core.models.composio_cache import ComposioActionCache, ComposioAppCache, ComposioStatsCache, ComposioSyncJob
 from services.metadata_sync_service import MetadataSyncService, failed_job_reason
@@ -35,41 +37,6 @@ from config import config
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tools", tags=["Tools"])
-
-# Bound at module level (not inside the endpoint) so the auto-sync helper below
-# is unit-patchable and its dependency is explicit.
-from api.shopify import _product_sync_impl  # noqa: E402
-
-
-def _fire_shopify_autosync(workspace_id: str) -> None:
-    """Kick off the first-connect Shopify catalog → graph sync (F033-safe).
-
-    When SHOPIFY first goes active we sync the catalog into the knowledge
-    graph. This runs as a detached background task, so it MUST own its DB
-    session: the request-scoped ``Depends(get_db)`` session is torn down the
-    moment the listing endpoint returns, and the previous code passed *that*
-    session into the task — it died mid-flight (F033). The task opens its own
-    ``SessionLocal`` and closes it when done.
-    """
-    from core.database.database import SessionLocal
-    import asyncio as _asyncio
-
-    async def _run() -> None:
-        db = SessionLocal()
-        try:
-            await _product_sync_impl(str(workspace_id), db)
-            logger.info(
-                "[PRD-183 S2] Auto-sync complete for workspace %s", workspace_id,
-            )
-        except Exception as e:  # noqa: BLE001 — background task must not raise
-            logger.warning(
-                "[PRD-183 S2] Auto-sync failed for workspace %s: %s",
-                workspace_id, e,
-            )
-        finally:
-            db.close()
-
-    _asyncio.create_task(_run())
 
 
 # The caller's active member row, by the users.id their Clerk ID names (core.auth.person).
@@ -329,46 +296,22 @@ def integrations_status(
     )
 
 
-def _stored_auth_config_id(entity_manager, entity_id, app_name: str) -> Optional[str]:
-    """The Auth Config the connect flow recorded for this app, if any — the
-    exact key for the Composio lookup (see ComposioClient.get_connection_status)."""
-    try:
-        meta = entity_manager.get_connection_metadata(entity_id, (app_name or "").upper()) or {}
-        return meta.get("auth_config_id") or None
-    except Exception:  # noqa: BLE001 — metadata is a hint; the lookup still has its fallbacks
-        return None
-
-
-def _start_shopify_autosync(workspace_id: str) -> None:
-    """PRD-009 Layer 2: SHOPIFY just went active, so its catalog → knowledge graph sync
-    starts. The listing runs in the threadpool (F257) and the sync is a task on the
-    event loop, so the loop's own thread creates it."""
-    try:
-        from_thread.run_sync(_fire_shopify_autosync, workspace_id)
-        logger.info("[PRD-009] Auto-fired Shopify product sync for workspace %s", workspace_id)
-    except Exception:
-        logger.exception("[PRD-009] Auto-sync trigger failed for workspace %s", workspace_id)
-
-
-def _settle_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: str) -> Dict[str, Any]:
-    """One pending row settled against Composio (F258); the row as it was on a failure."""
+def _settle_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: Any) -> Dict[str, Any]:
+    """One pending row settled against Composio (F258), with what becoming connected
+    runs (PRD-286 R8); the row as it was on a failure."""
     app_name = conn.get("app_name", "")
     try:
-        settled = settle_pending(
-            entity_manager, client, entity, app_name, _stored_auth_config_id(entity_manager, entity["id"], app_name),
-        )
+        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id)
     except Exception:
         logger.exception(f"[CONNECTED_APPS] Pending sync failed for {app_name}")
         return conn
     if settled.status == PENDING:
         return conn
     logger.info(f"[CONNECTED_APPS] Synced {app_name} from pending → {settled.status}")
-    if settled.status == CONNECTED and app_name.upper() == "SHOPIFY":
-        _start_shopify_autosync(workspace_id)
     return {**conn, "status": settled.status, "connection_id": settled.connection_id}
 
 
-def _with_pending_settled(entity_manager, entity, connections: List[Dict[str, Any]], workspace_id: str) -> List[Dict[str, Any]]:
+def _with_pending_settled(entity_manager, entity, connections: List[Dict[str, Any]], workspace_id: Any) -> List[Dict[str, Any]]:
     """The workspace's connections, each pending one settled. Only pending rows cost a
     Composio call."""
     if not entity.get("composio_entity_id") or not any(is_pending(c) for c in connections):
@@ -418,7 +361,7 @@ def connected(
         return {"apps": [], "total": 0}
 
     connections = _with_pending_settled(
-        entity_manager, entity, entity_manager.get_entity_connections(entity["id"]), str(ctx.workspace_id),
+        entity_manager, entity, entity_manager.get_entity_connections(entity["id"]), ctx.workspace_id,
     )
     # Include active (connected), added (in workspace, not connected) and pending (sign-in under way) apps.
     shown = [c for c in connections if (c.get("status") or "").lower() in ("active", "added", "pending")]
@@ -543,38 +486,9 @@ def connect_app(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    # Delegate to existing Composio client + entity manager logic
-    client = get_composio_client()
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_or_create_entity(ctx.workspace_id)
-
-    app_name = payload.app_name.upper()
-    try:
-        link = client.initiate_connection(
-            entity_id=entity["composio_entity_id"],
-            app=app_name,
-            callback_url=payload.callback_url,
-            auth_config_id=payload.auth_config_id,
-            auth_scheme=payload.auth_scheme,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=503, detail="Failed to initiate OAuth connection")
-
-    entity_manager.add_connection(
-        entity_id=entity["id"],
-        app_name=app_name,
-        status="pending",
-        metadata={
-            "auth_config_id": link.get("auth_config_id"),
-            "auth_scheme": link.get("auth_scheme"),
-        },
-    )
-    return {
-        "redirect_url": link["redirect_url"],
-        "app_name": app_name,
-        "auth_config_id": link.get("auth_config_id"),
-        "auth_scheme": link.get("auth_scheme"),
-    }
+    """The same Connect as ``POST /api/composio/connect/{app_name}`` (PRD-286 R3, R4):
+    ``api.composio_connect`` says how; the answer keeps this route's shape."""
+    return connect_workspace_app(db, ctx.workspace_id, payload.app_name, payload)
 
 
 @router.get("")
@@ -818,7 +732,6 @@ def remove_from_workspace(
     }
 
 
-
 # REMOVED: debug/connections/{app_name}, cleanup-pending, debug/cleanup
 # These endpoints destructively deleted user connection records.
 # A temporary status blip (OAuth expiry, pending state) would cause
@@ -826,12 +739,13 @@ def remove_from_workspace(
 # transitions instead (e.g. active → expired → active on re-auth).
 
 
-@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
 def sync(
     sync_type: str = Query("full", description="full or incremental"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """Refresh the Composio catalogue cache for the whole install: system admins only."""
     logger.info(f"Sync requested: type={sync_type}, workspace_id={ctx.workspace_id}")
     # Without a key the SDK wrapper returns an empty app list, so the sync used
     # to report success with 0 apps synced — the Sync button looked like it had
@@ -844,10 +758,7 @@ def sync(
         logger.info(f"Sync already in flight (job {running.id}); not starting another")
         return {**running.to_dict(), "job_id": running.id, "already_running": True}
     service = MetadataSyncService(db)
-    if sync_type == "incremental":
-        result = service.run_incremental_sync()
-    else:
-        result = service.run_full_sync()
+    result = service.run_incremental_sync() if sync_type == "incremental" else service.run_full_sync()
     logger.info(f"Sync completed: {result}")
     return result
 
@@ -877,14 +788,12 @@ def backfill_params(
     return result
 
 
-def _refresh_row(entity_manager, client, entity, conn: Dict[str, Any]) -> str:
-    """Settle one pending row (F258) and return its status; a row still pending is
-    stamped as checked, so the next refresh doesn't retry it in a storm."""
+def _refresh_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: Any) -> str:
+    """Settle one pending row (F258, PRD-286 R8) and return its status; a row still
+    pending is stamped as checked, so the next refresh doesn't retry it in a storm."""
     app_name = conn.get("app_name") or ""
     try:
-        settled = settle_pending(
-            entity_manager, client, entity, app_name, _stored_auth_config_id(entity_manager, entity["id"], app_name),
-        )
+        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id)
     except Exception:
         logger.exception(f"[REFRESH] Failed to sync {app_name}")
         return PENDING
@@ -923,7 +832,7 @@ def refresh_connections(
 
     logger.info(f"[REFRESH] Syncing {len(pending_to_sync)} pending connections for workspace {ctx.workspace_id}")
     client = get_composio_client()
-    statuses = [_refresh_row(entity_manager, client, entity, conn) for conn in pending_to_sync]
+    statuses = [_refresh_row(entity_manager, client, entity, conn, ctx.workspace_id) for conn in pending_to_sync]
     updated_count = statuses.count(CONNECTED)
     return {
         "synced": len(pending_to_sync),
@@ -932,11 +841,12 @@ def refresh_connections(
     }
 
 
-@router.get("/sync/history")
+@router.get("/sync/history", dependencies=[Depends(require_system_admin)])
 def sync_history(
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """The install's last catalogue sync jobs: system admins only, as the sync itself."""
     service = MetadataSyncService(db)
     return {"jobs": service.get_sync_history(limit), "count": limit}
 

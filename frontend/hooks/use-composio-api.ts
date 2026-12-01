@@ -187,34 +187,6 @@ export function useInitiateConnection() {
 }
 
 /**
- * Handle OAuth callback
- */
-export function useConnectionCallback() {
-    const queryClient = useQueryClient()
-
-    return useMutation({
-        mutationFn: async ({
-            appName,
-            connectionId,
-            status
-        }: {
-            appName: string
-            connectionId: string
-            status: string
-        }) => {
-            const response = await apiClient.post(
-                `/api/composio/connect/${appName}/callback?connection_id=${connectionId}&status=${status}`
-            )
-            return response.data
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['composio', 'connections'] })
-            queryClient.invalidateQueries({ queryKey: ['composio', 'apps'] })
-        },
-    })
-}
-
-/**
  * Disconnect an app
  */
 export function useDisconnectApp() {

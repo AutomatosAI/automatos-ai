@@ -21,7 +21,7 @@ from typing import List, Optional, Dict, Any, Tuple
 
 from config import config
 from core.composio import lookup_cache
-from core.composio.auth_config_lookup import newest_enabled, toolkit_accounts, toolkit_auth_configs
+from core.composio.auth_config_lookup import every_toolkit_account, newest_enabled, toolkit_accounts, toolkit_auth_configs
 from core.composio.auth_schemes import custom_auth_fallback_scheme
 from core.composio.catalog_records import bulk_actions_from_items, toolkit_app_record
 from core.composio.deny_list import composio_action_denial, denied_result
@@ -545,37 +545,19 @@ class ComposioClient:
             shape[f] = f"<{len(v)} chars>" if isinstance(v, str) and v else repr(v)
         return shape
 
-    def disconnect_app(self, entity_id: str, app: str) -> bool:
-        """
-        Disconnect an app from an entity.
-        
-        Args:
-            entity_id: Entity identifier
-            app: App name to disconnect
-            
-        Returns:
-            True if disconnected successfully
-        """
+    def disconnect_app(self, entity_id: str, app: str) -> int:
+        """Remove every connected account the entity holds for ``app`` at Composio, under
+        any of the toolkit's configs and in any status (PRD-286 R5), and answer how many
+        there were: 0 means Composio holds none. A Composio error is raised, never read
+        as "none", so the caller can leave its row as it was."""
         if not self.composio:
             raise ValueError("Composio client not initialized.")
-        
-        try:
-            # The toolkit's own config first; an account made under an older one is the entity's too.
-            connections = toolkit_accounts(self.composio, entity_id, app, self._resolve_auth_config_id(app))
-            if not connections:
-                logger.warning(f"No connection found for {app} to disconnect")
-                return False
+        accounts = every_toolkit_account(self.composio, entity_id, app)
+        for account in accounts:
+            self.composio.connected_accounts.delete(nanoid=account.id)
+        logger.info("Removed %d Composio account(s) for %s", len(accounts), app)
+        return len(accounts)
 
-            # The live connection when there is one, not an attempt that ended beside it
-            live = [c for c in connections if getattr(c, "status", None) in ("ACTIVE", "INITIATED")]
-            conn_id = (live or connections)[0].id
-            self.composio.connected_accounts.delete(nanoid=conn_id)
-            return True
-            
-        except Exception as e:
-            logger.error(f"Failed to disconnect {app}: {e}")
-            return False
-    
     def create_tool_router_session(
         self,
         entity_id: str,
@@ -1284,59 +1266,43 @@ class ComposioClient:
             }
     
     def subscribe_to_trigger(
-        self,
-        entity_id: str,
-        trigger_name: str,
-        callback_url: str
+        self, entity_id: str, trigger_name: str, trigger_config: Optional[Dict[str, Any]] = None,
+        connected_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Subscribe to a Composio trigger (webhook).
-        
-        Args:
-            entity_id: Entity identifier (user_id)
-            trigger_name: Trigger type (e.g., "github_pull_request_opened")
-            callback_url: URL to receive webhook events
-            
-        Returns:
-            Subscription details
+        Create a trigger instance at Composio (the pinned SDK's ``triggers.create``). On
+        ``connected_account_id`` when given, alone: with a ``user_id`` the SDK replaces it by
+        the user's newest account for the toolkit, in any status. No callback URL: Composio
+        sends every trigger's events to the project's one webhook.
+
+        Returns ``{"id", "trigger_name", "status"}``; ``id`` is what ``unsubscribe_trigger`` deletes.
         """
         if not self.composio:
             raise ValueError("Composio client not initialized.")
-        
+        owner = {"connected_account_id": connected_account_id} if connected_account_id else {"user_id": entity_id}
         try:
-            # New API: composio.triggers
-            subscription = self.composio.triggers.subscribe(
-                user_id=entity_id,
-                trigger_name=trigger_name,
-                callback_url=callback_url
-            )
-            return {
-                "id": subscription.id if hasattr(subscription, 'id') else str(subscription),
-                "trigger_name": trigger_name,
-                "status": "active"
-            }
-        except Exception as e:
-            logger.error(f"Failed to subscribe to trigger {trigger_name}: {e}")
+            created = self.composio.triggers.create(trigger_name, trigger_config=trigger_config, **owner)
+        except Exception:
+            logger.exception("Failed to create trigger %s at Composio", trigger_name)
             raise
-    
+        return {"id": created.trigger_id, "trigger_name": trigger_name, "status": "active"}
+
     def unsubscribe_trigger(self, subscription_id: str) -> bool:
         """
-        Unsubscribe from a trigger.
-        
-        Args:
-            subscription_id: Subscription to remove
-            
+        Remove a trigger instance at Composio by its id (PRD-286 R5): the SDK's
+        ``triggers.delete(trigger_id)`` deletes it for good. The SDK has no ``unsubscribe``.
+
         Returns:
-            True if unsubscribed successfully
+            True if Composio removed it; False when it could not (logged).
         """
         if not self.composio:
             return False
-        
+
         try:
-            self.composio.triggers.unsubscribe(subscription_id=subscription_id)
+            self.composio.triggers.delete(trigger_id=subscription_id)
             return True
-        except Exception as e:
-            logger.error(f"Failed to unsubscribe trigger: {e}")
+        except Exception:
+            logger.exception("Failed to remove trigger instance %s at Composio", subscription_id)
             return False
 
 

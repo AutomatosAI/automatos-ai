@@ -58,6 +58,11 @@ class _Rows:
         self.writes.append(kwargs)
         return True
 
+    def mark_connected(self, entity_id, app_name, connection_id):
+        """PRD-286: the change to active is a conditional update; this row was not active."""
+        self.writes.append({"entity_id": entity_id, "app_name": app_name, "status": "active", "connection_id": connection_id})
+        return True
+
 
 def _client(*accounts):
     return SimpleNamespace(composio=SimpleNamespace(connected_accounts=_Accounts(accounts)))
@@ -144,9 +149,10 @@ def routes():
 
     _conftest._restore_real_app_modules()
     from api import composio as composio_api
+    from api import composio_connection_state as state_api
     from api import tools as tools_api
 
-    return SimpleNamespace(tools=tools_api, composio=composio_api)
+    return SimpleNamespace(tools=tools_api, composio=composio_api, state=state_api)
 
 
 def test_the_tools_page_shows_an_expired_sign_in_as_not_connected(routes):
@@ -163,7 +169,8 @@ def test_the_tools_page_shows_an_expired_sign_in_as_not_connected(routes):
 
 def test_shopify_going_active_starts_its_catalog_sync(routes, monkeypatch):
     started = []
-    monkeypatch.setattr(routes.tools, "_start_shopify_autosync", started.append)
+    monkeypatch.setattr(routes.state, "start_shopify_autosync", started.append)
+    monkeypatch.setattr(routes.state, "record_first_integration_if_first", lambda *_: None)
     client = _client(_account("ca_shop", "ACTIVE", "2026-10-03T13:00:00Z"))
     row = {"app_name": "SHOPIFY", "status": "pending", "connection_id": None}
 
@@ -175,8 +182,8 @@ def test_shopify_going_active_starts_its_catalog_sync(routes, monkeypatch):
 
 def test_a_refresh_stamps_a_row_still_under_way_and_counts_what_settled(routes):
     rows = _Rows()
-    under_way = routes.tools._refresh_row(rows, _client(_account("ca_new", "INITIATED", "2026-10-03T12:40:00Z")), ENTITY, {"app_name": "KIEAI"})
-    ended = routes.tools._refresh_row(rows, _client(_account("ca_old", "EXPIRED", "2026-10-03T12:33:31Z")), ENTITY, {"app_name": "KIEAI"})
+    under_way = routes.tools._refresh_row(rows, _client(_account("ca_new", "INITIATED", "2026-10-03T12:40:00Z")), ENTITY, {"app_name": "KIEAI"}, "ws-c1")
+    ended = routes.tools._refresh_row(rows, _client(_account("ca_old", "EXPIRED", "2026-10-03T12:33:31Z")), ENTITY, {"app_name": "KIEAI"}, "ws-c1")
 
     assert (under_way, ended) == ("pending", "added")
     assert rows.writes == [
@@ -190,6 +197,6 @@ def test_the_composio_connections_listing_settles_a_pending_row(routes):
     client = _client(_account("ca_kie", "EXPIRED", "2026-10-03T12:33:32Z", EXPIRED_REASON))
     row = {"app_name": "KIEAI", "status": "pending", "connection_id": None, "connected_at": None}
 
-    shown = routes.composio._connection_response(rows, client, ENTITY, row)
+    shown = routes.composio._connection_response(rows, client, ENTITY, row, "ws-c1")
 
     assert (shown.app_name, shown.status, shown.connection_id) == ("KIEAI", "added", None)

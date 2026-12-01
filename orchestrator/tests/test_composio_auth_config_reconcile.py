@@ -165,7 +165,7 @@ def test_an_initialising_account_is_not_connected():
 
 
 def test_stored_auth_config_id_helper_reads_the_connect_metadata():
-    from api.tools import _stored_auth_config_id
+    from api.composio_connection_state import stored_auth_config_id as _stored_auth_config_id  # moved by PRD-286
 
     class _Manager:
         def __init__(self, meta):

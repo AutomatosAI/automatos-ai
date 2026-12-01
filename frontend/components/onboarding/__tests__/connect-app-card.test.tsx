@@ -138,6 +138,19 @@ describe('ConnectAppCard (US-019)', () => {
     expect(openSpy).not.toHaveBeenCalled()
   })
 
+  it('an app the backend answers already connected (empty redirect_url) refetches and opens no window', async () => {
+    initiateMock.mockResolvedValueOnce({ redirect_url: '', app_name: 'GMAIL' })
+    render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    fireEvent.click(screen.getByTestId('connect-app-button'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'),
+    )
+    expect(refetchMock).toHaveBeenCalled()
+    expect(openSpy).not.toHaveBeenCalled()
+  })
+
   it('renders as connected when the app is already active in the list', () => {
     setConnections([{ app_name: 'GMAIL', status: 'active' }])
     render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
