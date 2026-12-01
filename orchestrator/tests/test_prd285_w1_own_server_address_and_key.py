@@ -40,6 +40,7 @@ import core.llm.key_resolver as kr
 from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, _validate_provider_key
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import providers as registry
 from core.llm.clients import openai_compatible_client as oc
@@ -203,7 +204,7 @@ def _client(db) -> TestClient:
     app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id="ws-1", user=None)
     for route in app.routes:
         for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and dep.call.__name__ == "_check_permission":
+            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):  # require_workspace_permission
                 app.dependency_overrides[dep.call] = lambda: None
     return TestClient(app)
 

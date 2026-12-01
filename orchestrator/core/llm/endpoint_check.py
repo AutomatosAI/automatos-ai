@@ -69,11 +69,10 @@ def list_models_at(address: str, api_key: str, timeout: float, http_client: Any 
     §5.4). Raises ``KeyCheckFailed`` with the plain sentence for a failure."""
     import openai
 
-    kwargs = {"api_key": api_key, "base_url": address, "timeout": timeout, "max_retries": 0}
-    if http_client:
-        kwargs["http_client"] = http_client
+    from core.llm.clients.models_list import fetch_model_list
+
     try:
-        answer = openai.OpenAI(**kwargs).models.list()
+        answer = fetch_model_list(address, api_key, timeout, http_client)
     except Exception as exc:  # the reason goes to the person; nothing from the key is in it
         raise KeyCheckFailed(failure_sentence(address, exc, openai)) from exc
     if not lists_models(answer):

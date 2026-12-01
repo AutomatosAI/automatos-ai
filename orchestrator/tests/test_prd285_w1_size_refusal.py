@@ -20,6 +20,7 @@ import api.llm_marketplace as mp
 import api.own_server_models as osm
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.llm.fit_settings import FitSettingRefused
@@ -121,7 +122,7 @@ def _client(sessions, workspace_id) -> TestClient:
                                                                                    user=None)
     for route in app.routes:
         for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and dep.call.__name__ == "_dep":  # require_workspace_permission
+            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):  # require_workspace_permission
                 app.dependency_overrides[dep.call] = lambda: None
     return TestClient(app)
 
