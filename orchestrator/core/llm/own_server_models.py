@@ -78,15 +78,24 @@ def as_uuid(value: Any) -> Optional[UUID]:
 # ── which server serves a workspace ─────────────────────────────────────────
 
 
+def _install_locked() -> bool:
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy() is not None
+
+
 def serving_workspace(db: Any, workspace_id: Any) -> Optional[UUID]:
     """The workspace whose own server receives this workspace's calls, or None for the install's.
 
     The workspace's id when it has an active ``own_server`` key, switched on, that carries its own
     address (the row ``byok_endpoint.with_key_endpoint`` hands to the client). Raises
     ``ServingServerUnknown`` when that key cannot be read.
+
+    Under any install model lock (PRD-284, PRD-285 §5.9) always None, with no lookup: a workspace's own
+    key is never used there, so a key or an override saved before the lock picks none of its rows.
     """
     workspace = as_uuid(workspace_id)
-    if workspace is None:
+    if workspace is None or _install_locked():
         return None
     from core.llm.key_resolver import own_key_row
 

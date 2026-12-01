@@ -449,20 +449,15 @@ def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
     upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
     page sends only the override it switches, so another stale override left on never blocks it.
+    The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
     """
+    from core.llm.model_policy_install import byok_override_refusal
+
     if not enabled:
         return
-    policy = _active_install_model_policy()
-    if policy is None:
-        return
-    locked_provider = getattr(policy, "provider", None) or "configured"
-    raise HTTPException(
-        status_code=422,
-        detail=(
-            f"BYOK override for provider '{provider}' cannot be enabled while this install's "
-            f"model policy is locked to '{locked_provider}'."
-        ),
-    )
+    refused = byok_override_refusal(provider, enabled, _active_install_model_policy())
+    if refused:
+        raise HTTPException(status_code=422, detail=refused)
 
 
 @router.put("/current/byok-preferences", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

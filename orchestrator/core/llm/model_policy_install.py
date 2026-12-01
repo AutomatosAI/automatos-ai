@@ -340,6 +340,39 @@ def enforce_install_embedding_model(
 
 
 # ---------------------------------------------------------------------------
+# A workspace's own-key override (PRD-284 US-302, PRD-285 §5.9)
+# ---------------------------------------------------------------------------
+
+
+BYOK_OVERRIDE_REFUSED = (
+    "BYOK override for provider '{provider}' cannot be enabled while this install's "
+    "model policy is locked to '{locked}'."
+)
+
+
+def byok_override_refusal(provider: str, enabled: bool, policy: Optional[Any]) -> Optional[str]:
+    """Why switching a workspace's own-key override for ``provider`` to ``enabled`` is refused, or None.
+
+    The one rule for both doors (``PUT /api/workspaces/current/byok-preferences`` and Auto's
+    ``platform_update_workspace_settings``): under any install lock (``policy``, Bedrock or the install's
+    own model server) switching one on is refused; switching one off is always allowed, so a workspace
+    can clear an override saved before the lock. Unlocked (``policy`` None), nothing is refused."""
+    if not enabled or policy is None:
+        return None
+    locked = getattr(policy, "provider", None) or "configured"
+    return BYOK_OVERRIDE_REFUSED.format(provider=provider, locked=locked)
+
+
+def byok_overrides_refusal(overrides: Mapping[str, Any], policy: Optional[Any]) -> Optional[str]:
+    """The first refusal ``byok_override_refusal`` gives among ``overrides`` (provider -> on or off), or None."""
+    for provider, enabled in overrides.items():
+        refused = byok_override_refusal(provider, bool(enabled), policy)
+        if refused:
+            return refused
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Single system_settings write chokepoint (PRD-284 US-103)
 # ---------------------------------------------------------------------------
 
@@ -651,6 +684,7 @@ __all__ = [
     "BEDROCK",
     "BEDROCK_EMBEDDING_MODEL_DIMENSIONS",
     "BEDROCK_PROFILE_PREFIXES",
+    "BYOK_OVERRIDE_REFUSED",
     "DIMENSION_ENV_NAMES",
     "DisallowedModelError",
     "INSTALL_MODEL_SETTING_NAMES",
@@ -659,6 +693,8 @@ __all__ = [
     "OWN_SERVER",
     "REEMBED_RUNBOOK_PATH",
     "STATIC_AWS_CREDENTIAL_ENV_NAMES",
+    "byok_override_refusal",
+    "byok_overrides_refusal",
     "canonical_provider",
     "check_install_chat_model",
     "check_install_embedding_model",
