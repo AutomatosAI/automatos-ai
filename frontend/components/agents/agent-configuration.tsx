@@ -1,7 +1,7 @@
 
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { getDefaultModelConfig, LLM_DEFAULTS } from '@/lib/llm-defaults'
 import { Settings, Save, RotateCcw, AlertTriangle, Info, Zap, Bot, Wrench, Sparkles, Terminal, Coins } from 'lucide-react'
@@ -13,7 +13,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
-import { ToolLogo } from '@/components/ui/tool-logo'
 import { Slider } from '@/components/ui/slider'
 import {
   Select,
@@ -34,7 +33,10 @@ import { useAgentModelConfig, useUpdateAgentModelConfig } from '@/hooks/use-mode
 import { ModelSelector } from './model-selector'
 import { Checkbox } from '@/components/ui/checkbox'
 import { apiClient } from '@/lib/api-client'
-import { useTools } from '@/hooks/use-tools-api'
+import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
+import type { IdsUpdater, ToolIdsUpdate } from './tools-picker/agent-tools-picker'
+import { agentToolsOf } from './tools-picker/agent-tool'
+import { useAgentToolIds } from './tools-picker/use-agent-tool-ids'
 import { useWorkspace } from '@/components/workspace-provider'
 
 interface AgentConfigurationProps {
@@ -52,7 +54,6 @@ export function AgentConfiguration({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
   const [configData, setConfigData] = useState<any>({})
   const [modelConfigData, setModelConfigData] = useState<any>({})
-  const [assignedTools, setAssignedTools] = useState<number[]>([])
 
   // Plugin state
   const [workspacePlugins, setWorkspacePlugins] = useState<any[]>([])
@@ -81,19 +82,19 @@ export function AgentConfiguration({
   const { data: agentModelConfig, refetch: refetchModelConfig } = useAgentModelConfig(selectedAgentId ? Number(selectedAgentId) : null)
   const updateModelConfigMutation = useUpdateAgentModelConfig()
 
-  // Tools API
-  const { data: toolsData } = useTools({ status: 'active', limit: 100 })
-  const availableTools: any[] = (toolsData as any)?.data || []
+  // PRD-286 W3: the agent's assigned apps, for the shared Tools tab (connected or not)
+  const agentTools = useMemo(() => agentToolsOf(agent), [agent])
 
-  // Initialize tools when agent loads
+  // PRD-286 W3: the ticked apps load with every agent read unless the ticks were changed (own guard)
+  const toolIds = useAgentToolIds(agent, selectedAgentId)
+
+  // The agent is read again every 10 s, and a connect from the Tools tab changes that read (the
+  // app is connected now): neither may wipe unsaved edits to the fields. Another agent loads fresh.
+  const unsavedRef = useRef(false)
+  const formInitFor = useRef<string | null>(null)
   useEffect(() => {
-    if ((agent as any)?.tools && (agent as any).tools.length > 0) {
-      const toolIds = (agent as any).tools.map((tool: any) => tool.id)
-      setAssignedTools(toolIds)
-    } else {
-      setAssignedTools([])
-    }
-  }, [agent])
+    unsavedRef.current = hasUnsavedChanges
+  }, [hasUnsavedChanges])
 
   // Fetch workspace-enabled plugins and agent plugin assignments
   useEffect(() => {
@@ -163,7 +164,9 @@ export function AgentConfiguration({
 
   // Initialize config data when agent config is loaded
   useEffect(() => {
+    if (unsavedRef.current && formInitFor.current === selectedAgentId) return
     if (agentConfig) {
+      formInitFor.current = selectedAgentId
       const existingTags = Array.isArray((agent as any)?.tags)
         ? ((agent as any).tags as string[]).join(', ')
         : (agentConfig as any)?.tags || ''
@@ -173,7 +176,7 @@ export function AgentConfiguration({
       })
       setHasUnsavedChanges(false)
     }
-  }, [agentConfig, agent])
+  }, [agentConfig, agent, selectedAgentId])
 
   // PRD-15: Initialize model config data — once per agent. PRD-239 S5: a refetch
   // of the model config (window focus, an invalidation) must not wipe a pick in
@@ -286,16 +289,12 @@ export function AgentConfiguration({
     .filter((s: any) => assignedSkillIds.has(s.skill_id))
     .reduce((sum: number, s: any) => sum + (s.estimated_tokens || 0), 0)
 
-  // Handle tools assignment toggle
-  const toggleToolAssignment = (toolId: number) => {
-    setAssignedTools((prev) => {
-      const newTools = prev.includes(toolId)
-        ? prev.filter((id) => id !== toolId)
-        : [...prev, toolId]
-      setHasUnsavedChanges(true)
-      return newTools
-    })
-  }
+  // PRD-286 W3: the shared Tools tab changes the ticked app ids from what they are when it lands
+  const { update: updateTicks } = toolIds
+  const updateToolIds: ToolIdsUpdate = useCallback((update: IdsUpdater) => {
+    updateTicks(update)
+    setHasUnsavedChanges(true)
+  }, [updateTicks])
 
   // Save configuration
   const handleSave = async () => {
@@ -317,9 +316,11 @@ export function AgentConfiguration({
           name: configData.name || (agent as any)?.name,
           description: configData.description || (agent as any)?.description,
           tags: normalizedTags,
-          tool_ids: assignedTools
+          tool_ids: toolIds.ids
         }
       })
+      // The ticks are stored: the next agent read loads them again
+      toolIds.saved()
 
       // 2. Save model configuration (PRD-15)
       // Note: Plugin assignments are saved immediately via togglePluginAssignment
@@ -367,12 +368,7 @@ export function AgentConfiguration({
       const modelConfig = (agentModelConfig as any)?.model_config || getDefaultModelConfig()
       setModelConfigData(modelConfig)
     }
-    if (agent && (agent as any).tools && Array.isArray((agent as any).tools)) {
-      const toolIds = (agent as any).tools.map((tool: any) => tool.id)
-      setAssignedTools(toolIds)
-    } else {
-      setAssignedTools([])
-    }
+    toolIds.discard()
     setHasUnsavedChanges(false)
   }
 
@@ -780,57 +776,11 @@ export function AgentConfiguration({
             Tool Assignment
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Select tools to grant this agent access to
+            Select the apps this agent can use
           </p>
         </CardHeader>
         <CardContent>
-          {availableTools && availableTools.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {availableTools.map((tool: any) => (
-                <div key={tool.id} className="flex items-start space-x-3 p-3 bg-background/50 rounded-lg border border-border/50">
-                  <Checkbox
-                    id={`page-tool-${tool.id}`}
-                    checked={assignedTools.includes(tool.id)}
-                    onCheckedChange={() => toggleToolAssignment(tool.id)}
-                    className="mt-1"
-                  />
-                  <div className="flex-1">
-                    <Label htmlFor={`page-tool-${tool.id}`} className="cursor-pointer">
-                      <div className="flex flex-col space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium flex items-center gap-2">
-                            <div className="flex items-center justify-center">
-                              <ToolLogo
-                                name={tool.name}
-                                logo={tool.icon}
-                                size={20}
-                                showBackground={false}
-                              />
-                            </div>
-                            {tool.name}
-                          </span>
-                          <Badge variant="outline" className="text-xs scale-90">
-                            {tool.provider}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground line-clamp-2">
-                          {tool.description || 'No description available'}
-                        </p>
-                      </div>
-                    </Label>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <Wrench className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-semibold mb-2">No Active Tools</h3>
-              <p className="text-muted-foreground">
-                No active tools available. Enable tools in Settings &gt; Tools first.
-              </p>
-            </div>
-          )}
+          <AgentToolsPicker selectedIds={toolIds.ids} onChange={updateToolIds} agentTools={agentTools} wide />
         </CardContent>
       </Card>
 
