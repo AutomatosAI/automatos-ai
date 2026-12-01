@@ -46,6 +46,7 @@ For implementation and operational details, follow the child pages below.
 - For version tags, the published chart and checking a release's signatures, see [Releases](releases.md).
 - To check a release yourself before you install it (the commands, the contents list and the build record, and what a passing check proves), see [Checking a release](checking-a-release.md).
 - To fix a release that main has moved past, see [Patching an older release](patching-a-release.md).
+- To run agents on a model server you host (vLLM, Ollama or another server that answers the OpenAI protocol), see [Run agents on your own model server](your-own-model-server.md).
 
 Sources: [docker-compose.yml:25-28]()
 
