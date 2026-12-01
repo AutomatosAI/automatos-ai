@@ -38,13 +38,19 @@ export function useCanConnectApps(): ConnectPermission {
   return connectPermission(workspace?.role, isLoading)
 }
 
-export function useToolsConnect(): ConnectAppControl {
+/** Whether `app` is connected now: the workspace's apps, read fresh into their shared cache, so
+ * every list of them (the Tools page, the agent Tools tab) shows the answer. */
+export function useCheckConnected(): (app: string) => Promise<boolean> {
   const queryClient = useQueryClient()
-
-  const checkConnected = useCallback(async (app: string) => {
+  return useCallback(async (app: string) => {
     const answer = await queryClient.fetchQuery({ queryKey: WORKSPACE_APPS_KEY, queryFn: fetchWorkspaceApps, staleTime: 0 })
     return answer.apps.some((connected) => sameApp(connected.app_name, app))
   }, [queryClient])
+}
+
+export function useToolsConnect(): ConnectAppControl {
+  const queryClient = useQueryClient()
+  const checkConnected = useCheckConnected()
 
   const onSettled = useCallback((app: string, outcome: ConnectOutcome, label: string) => {
     void announce(outcome, label, queryClient)
@@ -67,6 +73,7 @@ async function announce(outcome: ConnectOutcome, label: string, queryClient: Ret
       toast.error(CONNECT_FAILED, { description: outcome.message })
       return
     case 'redirected':
+    case 'blocked': // the Tools page goes to the sign-in instead (`whenBlocked` defaults to `go-there`)
       return
   }
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { useState, useEffect, useRef } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { getDefaultModelConfig, LLM_DEFAULTS } from '@/lib/llm-defaults'
 import {
@@ -41,7 +41,6 @@ import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { ToolLogo } from '@/components/ui/tool-logo'
 import { PremiumIcon } from '@/components/shared'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -57,7 +56,9 @@ import { useWorkspace } from '@/components/workspace-provider'
 import { useSkillsApi } from '@/hooks/use-skills-api'
 import { ModelSelector } from './model-selector'
 import { useAgentModelConfig, useUpdateAgentModelConfig } from '@/hooks/use-model-api'
-import { useTools } from '@/hooks/use-tools-api'
+import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
+import type { IdsUpdater, ToolIdsUpdate } from './tools-picker/agent-tools-picker'
+import { agentToolsOf, assignedToolIds } from './tools-picker/agent-tool'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { apiClient } from '@/lib/api-client'
 import { toast } from 'sonner'
@@ -121,9 +122,8 @@ export function AgentConfigurationModal({
   // PRD-15: Model configuration hooks
   const { data: agentModelConfig } = useAgentModelConfig(agentId)
   const updateModelConfigMutation = useUpdateAgentModelConfig()
-  // Tools API
-  const { data: toolsData } = useTools({ status: 'active', limit: 100 })
-  const availableTools = toolsData?.data || []
+  // PRD-286 W3: the agent's assigned apps, for the shared Tools tab (connected or not)
+  const agentTools = useMemo(() => agentToolsOf(agent), [agent])
 
   // PRD-42: Plugin assignment state
   const [workspacePlugins, setWorkspacePlugins] = useState<any[]>([])
@@ -428,8 +428,8 @@ export function AgentConfigurationModal({
         assigned_skills: (agent as any).skills?.map((skill: any) => skill.id) || [],
         // PRD-15: Model configuration
         model_config: modelConfig,
-        // Tools configuration — filter out null IDs (tools without cache entries)
-        assigned_tools: ((agent as any).tools || []).map((tool: any) => tool.id).filter((id: any) => id != null),
+        // Tools: each assigned app's catalogue id, or the stable id of its name when it has none
+        assigned_tools: assignedToolIds(agent),
         // PRD-234: runtime — API model (default) or the user's own Claude Code session
         ...runtimeFieldsFromConfiguration((agent as any).configuration),
       })
@@ -455,15 +455,14 @@ export function AgentConfigurationModal({
     setHasChanges(true)
   }
 
-  const toggleToolAssignment = (toolId: number) => {
-    const currentTools = formData.assigned_tools || []
-    const hasTool = currentTools.includes(toolId)
-    const newTools = hasTool
-      ? currentTools.filter((id: number) => id !== toolId)
-      : [...currentTools, toolId]
-
-    updateFormData('assigned_tools', newTools)
-  }
+  // PRD-286 W3: the shared Tools tab changes the ticked app ids from what they are when it lands
+  const updateToolIds: ToolIdsUpdate = useCallback((update: IdsUpdater) => {
+    setFormData((prev: Record<string, unknown>) => ({
+      ...prev,
+      assigned_tools: update(Array.isArray(prev.assigned_tools) ? (prev.assigned_tools as number[]) : []),
+    }))
+    setHasChanges(true)
+  }, [])
 
   // PRD-42: Toggle plugin assignment and persist via API
   const togglePluginAssignment = async (pluginId: string) => {
@@ -1468,57 +1467,11 @@ export function AgentConfigurationModal({
                         Tool Assignment
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
-                        Select tools to grant this agent access to
+                        Select the apps this agent can use
                       </p>
                     </CardHeader>
                     <CardContent>
-                      {availableTools && availableTools.length > 0 ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {availableTools.map((tool: any) => (
-                            <div key={tool.id} className="flex items-start space-x-3 p-3 bg-background/50 rounded-lg border border-border/50">
-                              <Checkbox
-                                id={`tool-${tool.id}`}
-                                checked={formData.assigned_tools?.includes(tool.id) || false}
-                                onCheckedChange={() => toggleToolAssignment(tool.id)}
-                                className="mt-1"
-                              />
-                              <div className="flex-1">
-                                <Label htmlFor={`tool-${tool.id}`} className="cursor-pointer">
-                                  <div className="flex flex-col space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span className="font-medium flex items-center gap-2">
-                                        <div className="flex items-center justify-center">
-                                          <ToolLogo
-                                            name={tool.name}
-                                            logo={tool.icon}
-                                            size={20}
-                                            showBackground={false}
-                                          />
-                                        </div>
-                                        {tool.name}
-                                      </span>
-                                      <Badge variant="outline" className="text-xs scale-90">
-                                        {tool.provider}
-                                      </Badge>
-                                    </div>
-                                    <p className="text-xs text-muted-foreground line-clamp-2">
-                                      {tool.description || 'No description available'}
-                                    </p>
-                                  </div>
-                                </Label>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-center py-8">
-                          <Wrench className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                          <h3 className="text-lg font-semibold mb-2">No Active Tools</h3>
-                          <p className="text-muted-foreground">
-                            No active tools available. Enable tools in Settings {'->'} Tools first.
-                          </p>
-                        </div>
-                      )}
+                      <AgentToolsPicker selectedIds={formData.assigned_tools || []} onChange={updateToolIds} agentTools={agentTools} />
                     </CardContent>
                   </Card>
                 </TabsContent>

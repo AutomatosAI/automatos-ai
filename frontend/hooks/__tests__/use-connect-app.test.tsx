@@ -217,3 +217,71 @@ describe('useConnectApp (blank-first, the Tools page)', () => {
     expect(hook.result.current.connecting).toBe('GMAIL')
   })
 })
+
+/** PRD-286 Wave 3 — a blocked sign-in window: the Tools page goes to the sign-in in this tab
+ * (`go-there`, the default); the agent Tools tab says so instead (`say-so`), keeping its form. */
+describe('useConnectApp when the browser blocks the sign-in window', () => {
+  const PAGE = 'http://localhost:3000/agents'
+
+  beforeEach(() => {
+    initiateMock.mockReset()
+    initiateMock.mockResolvedValue({ redirect_url: 'https://auth.example/gmail' })
+    vi.stubGlobal('location', { ...window.location, href: PAGE })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function setupBlocked(windowMode: 'blank-first' | 'after-answer', whenBlocked?: 'go-there' | 'say-so') {
+    const onSettled = vi.fn<(app: string, outcome: ConnectOutcome, label: string) => void>()
+    const hook = renderHook(() => useConnectApp({ windowMode, whenBlocked, checkConnected: vi.fn(async () => false), onSettled }))
+    return { hook, onSettled }
+  }
+
+  it('say-so (blank-first): settles as blocked, starts no sign-in on the server and never navigates', async () => {
+    const { hook, onSettled } = setupBlocked('blank-first', 'say-so')
+
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+
+    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'blocked' }, 'Gmail')
+    expect(initiateMock).not.toHaveBeenCalled()
+    expect(window.location.href).toBe(PAGE)
+    expect(hook.result.current.connecting).toBeNull()
+  })
+
+  it('say-so (blank-first): a blank window closed while the route answers settles as blocked, without navigating', async () => {
+    const blank = fakeWindow()
+    vi.spyOn(window, 'open').mockReturnValue(blank as unknown as Window)
+    initiateMock.mockImplementation(async () => {
+      blank.closed = true
+      return { redirect_url: 'https://auth.example/gmail' }
+    })
+    const { hook, onSettled } = setupBlocked('blank-first', 'say-so')
+
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+
+    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'blocked' }, 'Gmail')
+    expect(window.location.href).toBe(PAGE)
+    expect(hook.result.current.connecting).toBeNull()
+  })
+
+  it('say-so (after-answer): settles as blocked and never navigates', async () => {
+    const { hook, onSettled } = setupBlocked('after-answer', 'say-so')
+
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+
+    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'blocked' }, 'Gmail')
+    expect(window.location.href).toBe(PAGE)
+  })
+
+  it('the default (go-there, the Tools page) still sends this tab to the sign-in', async () => {
+    const { hook, onSettled } = setupBlocked('blank-first')
+
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+
+    expect(window.location.href).toBe('https://auth.example/gmail')
+    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'redirected' }, 'Gmail')
+  })
+})

@@ -40,6 +40,8 @@ export type ConnectOutcome =
   | { readonly kind: 'unfinished' }
   /** The browser blocked the window, so this page went to the sign-in itself. */
   | { readonly kind: 'redirected' }
+  /** The browser blocked the window and the caller said never to leave the page (`whenBlocked: 'say-so'`). */
+  | { readonly kind: 'blocked' }
   /** The connect route refused or failed; `message` is the server's words for the person. */
   | { readonly kind: 'failed'; readonly message: string }
 
@@ -47,6 +49,7 @@ const CONNECTED: ConnectOutcome = { kind: 'connected' }
 const ENDED: ConnectOutcome = { kind: 'ended' }
 const UNFINISHED: ConnectOutcome = { kind: 'unfinished' }
 const REDIRECTED: ConnectOutcome = { kind: 'redirected' }
+const BLOCKED: ConnectOutcome = { kind: 'blocked' }
 
 /**
  * How the sign-in window opens. `blank-first` opens an empty window on the click itself, so no
@@ -55,8 +58,16 @@ const REDIRECTED: ConnectOutcome = { kind: 'redirected' }
  */
 export type WindowMode = 'blank-first' | 'after-answer'
 
+/**
+ * What a blocked sign-in window does. `go-there` (the default) sends this page to the sign-in in
+ * `blank-first` mode. `say-so` never leaves the page (a form there may be unsaved: the agent Tools
+ * tab) and settles the connect as `blocked`, so the caller can ask for pop-ups to be allowed.
+ */
+export type WhenBlocked = 'go-there' | 'say-so'
+
 export interface ConnectAppOptions {
   readonly windowMode: WindowMode
+  readonly whenBlocked?: WhenBlocked
   /** Whether the app is connected now; asked once the window closes. */
   readonly checkConnected: (app: string) => Promise<boolean>
   readonly onSettled: (app: string, outcome: ConnectOutcome, label: string) => void
@@ -88,6 +99,7 @@ interface SignInRequest {
   /** The window opened on the click (`blank-first`), or null. */
   readonly blank: Window | null
   readonly mode: WindowMode
+  readonly whenBlocked: WhenBlocked
   /** False once the component that asked is gone. */
   readonly alive: () => boolean
 }
@@ -109,7 +121,7 @@ function messageOf(error: unknown): string {
 
 /** Asks the route, then opens (or reuses) the sign-in window; never throws. When the component is
  * gone by the time the route answers, no window opens and the blank one is closed. */
-async function startSignIn(initiate: Initiate, { app, label, blank, mode, alive }: SignInRequest): Promise<Started> {
+async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBlocked, alive }: SignInRequest): Promise<Started> {
   try {
     const answer = await initiate({ appName: app, callbackUrl: connectCallbackUrl(app) })
     if (!alive()) {
@@ -121,8 +133,13 @@ async function startSignIn(initiate: Initiate, { app, label, blank, mode, alive 
       blank?.close()
       return CONNECTED
     }
-    if (mode === 'after-answer') return { kind: 'window', popup: openSignInWindow(url, label) }
+    if (mode === 'after-answer') {
+      const popup = openSignInWindow(url, label)
+      return !popup && whenBlocked === 'say-so' ? BLOCKED : { kind: 'window', popup }
+    }
     if (!blank || blank.closed) {
+      // say-so: the person closed the blank window while the route answered
+      if (whenBlocked === 'say-so') return BLOCKED
       window.location.href = url
       return REDIRECTED
     }
@@ -171,7 +188,7 @@ function useConnectedMessage(
   }, [pending, settle])
 }
 
-export function useConnectApp({ windowMode, checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
+export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
   const initiate = useInitiateConnection().mutateAsync
   const [connecting, setConnecting] = useState<string | null>(null)
   const pending = useRef<Pending | null>(null)
@@ -206,16 +223,21 @@ export function useConnectApp({ windowMode, checkConnected, onSettled }: Connect
   const connect = useCallback(async (app: string, label: string) => {
     if (pending.current) return
     const blank = windowMode === 'blank-first' ? openSignInWindow(BLANK_PAGE, label) : null
+    // Blocked, and this page must not leave: say so before any sign-in starts on the server.
+    if (windowMode === 'blank-first' && whenBlocked === 'say-so' && (!blank || blank.closed)) {
+      return onSettled(app, BLOCKED, label)
+    }
     pending.current = { app, label, stop: () => undefined }
     setConnecting(app)
-    const started = await startSignIn(initiate, { app, label, blank, mode: windowMode, alive: () => mounted.current })
+    const request = { app, label, blank, mode: windowMode, whenBlocked, alive: () => mounted.current }
+    const started = await startSignIn(initiate, request)
     if (started.kind === 'gone') return
     if (started.kind !== 'window') return settle(app, started)
     const stop = watchUntilClosed(started.popup, () => afterClose(app))
     const current = pending.current
     if (current && current.app === app) pending.current = { ...current, stop }
     else stop()
-  }, [windowMode, initiate, settle, afterClose])
+  }, [windowMode, whenBlocked, initiate, settle, afterClose, onSettled])
 
   return { connecting, connect }
 }

@@ -112,26 +112,6 @@ export function useToolsCatalogue(query: CatalogueQuery) {
   })
 }
 
-export function useTools(params?: {
-  status?: string
-  category?: string
-  provider?: string
-  search?: string
-  skip?: number
-  limit?: number
-}) {
-  const { isLoaded, isSignedIn } = useAuth()
-  return useQuery({
-    queryKey: ['tools', params],
-    queryFn: () => apiClient.getTools(params),
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    enabled: isLoaded && isSignedIn,
-    retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
-}
-
 export function useToolsStats() {
   const { isLoaded, isSignedIn } = useAuth()
   return useQuery({
