@@ -141,7 +141,7 @@ class AttachmentResolver:
         # Vision capability check
         has_images = any(r.media_type == MediaType.IMAGE for r in refs)
         if has_images:
-            supports_vision = await self._check_vision_support(model_id, llm_manager)
+            supports_vision = await self._vision_supported(model_id, llm_manager)
             if not supports_vision:
                 raise VisionNotSupportedError(model_id)
 
@@ -199,13 +199,11 @@ class AttachmentResolver:
 
         return parts, failures
 
-    async def _check_vision_support(self, model_id: str, llm_manager: Any = None) -> bool:
-        """
-        Check if the model supports vision.
+    async def _vision_supported(self, model_id: str, llm_manager: Any = None) -> bool:
+        """Does the model the call goes to read images?
 
         A call to your own model server (``llm_manager``'s route): the row for that server decides
-        (PRD-285 §5.7). Otherwise uses model_registry.get_model() if db_session available,
-        otherwise falls back to OpenRouter cache or conservative default.
+        (PRD-285 §5.7), read off the event loop. Any other call: by name (``_check_vision_support``).
         """
         from core.llm.model_size import route_of
         from core.llm.own_server_vision import vision_on_own_server
@@ -213,6 +211,15 @@ class AttachmentResolver:
         on_own_server = await asyncio.to_thread(vision_on_own_server, self._db_session, route_of(llm_manager))
         if on_own_server is not None:
             return on_own_server
+        return await self._check_vision_support(model_id)
+
+    async def _check_vision_support(self, model_id: str) -> bool:
+        """
+        Check if the model supports vision, by its name.
+
+        Uses model_registry.get_model() if db_session available,
+        otherwise falls back to OpenRouter cache or conservative default.
+        """
         if not model_id:
             return False
 

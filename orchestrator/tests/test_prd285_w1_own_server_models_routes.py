@@ -41,6 +41,7 @@ from tests.helpers_prd285_w1_own_server import (
     add_workspace_model,
     forget_every_check,
     keys_read_as_stored,
+    permitted_context,
     sqlite_sessions,
 )
 
@@ -81,12 +82,7 @@ def _client(sessions, workspace_id) -> TestClient:
             session.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id=workspace_id,
-                                                                                   user=None)
-    for route in app.routes:
-        for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):  # require_workspace_permission
-                app.dependency_overrides[dep.call] = lambda: None
+    app.dependency_overrides[get_request_context_hybrid] = lambda: permitted_context(workspace_id)
     return TestClient(app)
 
 

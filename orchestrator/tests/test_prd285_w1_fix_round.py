@@ -39,7 +39,6 @@ import core.llm.byok_endpoint as be
 import core.llm.key_resolver as kr
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.llm import providers as registry
@@ -54,6 +53,7 @@ from tests.helpers_prd285_w1_own_server import (
     add_workspace_model,
     forget_every_check,
     keys_read_as_stored,
+    permitted_context,
     sqlite_sessions,
 )
 from tests.test_prd284_no_direct_llm_sdks import direct_sdk_instantiations
@@ -99,11 +99,7 @@ def _client(sessions, workspace_id) -> TestClient:
             session.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id=workspace_id, user=None)
-    for route in app.routes:
-        for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):
-                app.dependency_overrides[dep.call] = lambda: None
+    app.dependency_overrides[get_request_context_hybrid] = lambda: permitted_context(workspace_id)
     return TestClient(app)
 
 

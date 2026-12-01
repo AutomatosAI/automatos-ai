@@ -20,9 +20,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateTable
 
 from config import config
@@ -36,7 +34,13 @@ from core.llm.providers import NO_KEY_PLACEHOLDER
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
 from core.models.workspaces import Workspace
 # The helpers also register the SQLite types for JSONB and UUID, which the table's DDL needs here.
-from tests.helpers_prd285_w1_own_server import SAVED, add_priced_model, add_workspace, keys_read_as_stored
+from tests.helpers_prd285_w1_own_server import (
+    SAVED,
+    add_priced_model,
+    add_workspace,
+    keys_read_as_stored,
+    sqlite_engine,
+)
 
 OWN = "own_server"
 NAME = "acme-local-7b"
@@ -47,15 +51,9 @@ UNIQUE_RULE = re.compile(r",\s*CONSTRAINT uq_llm_models_provider_model UNIQUE \(
 
 
 def _sessions_without_the_one_name_rule() -> sessionmaker:
-    """The tables these tests use, ``llm_models`` without its (serving_provider, model_id) rule."""
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-
-    @event.listens_for(engine, "connect")
-    def _no_foreign_keys(dbapi_conn, _record):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys=OFF")
-        cursor.close()
-
+    """The tables these tests use, ``llm_models`` without its (serving_provider, model_id) rule, on the
+    helpers' engine (which strips ``workspaces``' Postgres-only ``::jsonb`` default)."""
+    engine = sqlite_engine()
     ddl = str(CreateTable(LLMModel.__table__).compile(dialect=engine.dialect))
     without = UNIQUE_RULE.sub("", ddl)
     assert "uq_llm_models_provider_model" in ddl and "uq_llm_models_provider_model" not in without
