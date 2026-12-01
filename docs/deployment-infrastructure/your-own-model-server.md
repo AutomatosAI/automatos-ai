@@ -143,22 +143,24 @@ Two settings hold the numbers:
 | Setting | Default | Meaning |
 |---|---|---|
 | `CONTEXT_FIT_MARGIN` | `0.05` | The share of the window kept free. Allowed from 0 to 0.25. |
-| `OWN_MODEL_MIN_INPUT_TOKENS` | `16000` | The least room to read. Must be a positive number. |
+| `OWN_MODEL_MIN_INPUT_TOKENS` | `24000` | The least room to read. Must be a positive number. |
 
 A value outside its range is refused, and the message names the setting.
+
+**Where 24,000 comes from.** It was measured on 1 December 2026, with a plain agent on a model that reads 32,767 tokens. The tool definitions took about 15,200 tokens. The parts of the prompt that are always kept took up to about 4,800. That is about 20,000 tokens before any conversation, and the setting adds a fifth on top. An agent with fewer tools needs less, so you can lower the setting for one. An agent with a long identity or many skills needs more.
 
 **Worked example.** A model reads 32,767 tokens and you leave "Most it may write" empty.
 
 - Most it may write: a quarter is 8,191, so the default is 4,096.
 - Margin: 5% of 32,767 is 1,638 (rounded down).
 - Room to read: 32,767 − 4,096 − 1,638 = 27,033.
-- 27,033 is at least 16,000, so the model is accepted.
+- 27,033 is at least 24,000, so the model is accepted.
 
-Now set "Most it may write" to 16,000. The room to read is 32,767 − 16,000 − 1,638 = 15,129. That is under 16,000, so it is refused:
+Now set "Most it may write" to 8,000. The room to read is 32,767 − 8,000 − 1,638 = 23,129. That is under 24,000, so it is refused:
 
-> This model leaves 15,129 tokens to read after its answer and the margin, and a turn needs at least 16,000 (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window or a smaller most it may write.
+> This model leaves 23,129 tokens to read after its answer and the margin, and a turn needs at least 24,000 (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window or a smaller most it may write.
 
-With these defaults, a model that reads 32,767 tokens may write at most 15,129 tokens. With the default of 4,096 for the answer, the smallest window that is accepted is about 21,200 tokens. The most it may write must also be less than the size it reads.
+With these defaults, a model that reads 32,767 tokens may write at most 7,129 tokens. With the default of 4,096 for the answer, the smallest window that is accepted is about 29,600 tokens. The most it may write must also be less than the size it reads.
 
 ## What a small model gets
 
@@ -231,7 +233,7 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | A workspace can't add its own model server on this edition. | Settings does not take a server on the `enterprise` or hosted edition. | Use `OWN_MODEL_BASE_URL` on the API service (`enterprise` only). |
 | The context window must be a positive number of tokens. / The most the model may write must be a positive number of tokens. | A size is empty, zero or not a whole number. | Enter whole numbers. |
 | The most the model may write (N tokens) must be less than its context window (M tokens), so it has room to read. | The answer limit is not under the window. | Lower it. |
-| This model leaves N tokens to read after its answer and the margin, and a turn needs at least 16,000 (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window or a smaller most it may write. | The model is too small. See [The smallest size supported](#the-smallest-size-supported). | The two sizes. |
+| This model leaves N tokens to read after its answer and the margin, and a turn needs at least 24,000 (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window or a smaller most it may write. | The model is too small. See [The smallest size supported](#the-smallest-size-supported). | The two sizes. |
 
 Automatos recognises the server's wording for "tools refused", "request too large" and "no such model" from phrases that vLLM, Ollama, llama.cpp, Hugging Face TGI and LM Studio use. A server that words these in another way gets the general handling. A call meant for your server is never sent to another provider when it fails.
 
