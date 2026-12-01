@@ -8,7 +8,7 @@
  * The added models are the workspace's installed models served by `own_server`
  * (`useWorkspaceModels`, mocked here with one stable answer so no effect re-runs).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
@@ -103,6 +103,19 @@ function renderDialog(client?: QueryClient) {
 const WORKSPACE_A = { workspaceId: 'ws-a', loading: false, error: null }
 const WORKSPACE_B = { workspaceId: 'ws-b', loading: false, error: null }
 const AVAILABLE_B = { host: '10.9.9.9:8000', models: [] }
+
+beforeAll(() => {
+  // jsdom has no ResizeObserver; the form's Radix switches measure their hidden input with it.
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 beforeEach(() => {
   workspace.current = WORKSPACE_A
