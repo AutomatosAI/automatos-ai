@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import AbstractSet, Any, Dict, List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, subqueryload
@@ -15,8 +15,8 @@ from core.models import Agent, Skill, Pattern, agent_skills
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 # Plugin assignment models
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin
-# Composio connection manager (used to restrict assignments to connected apps)
-from core.composio.entity_manager import EntityManager
+# The workspace's connected apps and an agent's own (what a save may assign: PRD-286 §4.2)
+from core.composio.workspace_apps import active_app_names, agent_assigned_apps
 # Import Pydantic models from database.models (not models.py)
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
@@ -151,44 +151,21 @@ def _assigned_by_user_id(ctx: RequestContext) -> Optional[int]:
         return None
 
 
-def _resolve_tool_ids_to_app_names(db: Session, ctx: RequestContext, tool_ids: List[int]) -> List[str]:
+def _resolve_tool_ids_to_app_names(db: Session, ctx: RequestContext, tool_ids: List[int],
+                                   agent_id: Optional[int] = None) -> List[str]:
     """Resolve incoming tool IDs (ComposioAppCache.id or frontend stable hash) into app_name strings.
 
-    The Agent UI uses the *connected tools* list, so we only allow tools that are
-    connected for the current workspace.
+    A save may assign an app the workspace has connected (``active``), or one this agent
+    already has assigned and switched on (PRD-286 §4.2): an installed agent saved before its
+    apps are connected keeps them. A new agent (no ``agent_id``) may be given connected apps only.
     """
     if not tool_ids:
         return []
-
-    # Connected apps for this workspace
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    connected_app_names: List[str] = []
-    if entity:
-        # Match the same status set as /api/tools/connected endpoint
-        allowed_statuses = {"active", "added", "pending"}
-        connected_app_names = [
-            (c.get("app_name") or "").upper()
-            for c in entity_manager.get_entity_connections(entity["id"])
-            if (c.get("status") or "").lower() in allowed_statuses
-        ]
-
-    connected_set = {a for a in connected_app_names if a}
-    if not connected_set:
+    allowed = active_app_names(db, ctx.workspace_id) | agent_assigned_apps(db, agent_id)
+    if not allowed:
         return []
-
-    id_to_app: Dict[int, str] = {}
-
-    # Map stable negative IDs for connected apps
-    for app_name in connected_set:
-        id_to_app[_stable_tool_id(app_name)] = app_name
-
-    # Map DB IDs for connected apps if cached
-    cached_apps = (
-        db.query(ComposioAppCache)
-        .filter(ComposioAppCache.app_name.in_(list(connected_set)))
-        .all()
-    )
+    id_to_app: Dict[int, str] = {_stable_tool_id(app_name): app_name for app_name in allowed}
+    cached_apps = db.query(ComposioAppCache).filter(ComposioAppCache.app_name.in_(sorted(allowed))).all()
     for a in cached_apps:
         id_to_app[int(a.id)] = a.app_name
 
@@ -267,8 +244,11 @@ def completed_task_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
     return {int(row.agent_id): int(row.completed) for row in rows}
 
 
-def _build_agent_tools_list(agent: Agent, db: Session) -> List[Dict[str, Any]]:
-    """Active tool assignments (agent_app_assignments), enriched from the Composio app cache."""
+def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
+    """Active tool assignments (agent_app_assignments), enriched from the Composio app cache, each
+    marked ``connected`` when the CALLER's workspace has the app connected (PRD-286 §4.2: the Tools
+    tab). ``connected`` is ``active_app_names(db, ctx.workspace_id)``, never the agent's own
+    workspace: a global agent has none. A list reads it once for every agent it builds."""
     assignments = (
         db.query(AgentAppAssignment)
         .filter(AgentAppAssignment.agent_id == agent.id, AgentAppAssignment.is_active == True)
@@ -296,6 +276,7 @@ def _build_agent_tools_list(agent: Agent, db: Session) -> List[Dict[str, Any]]:
             "permissions": {},
             "configuration": assignment.config or {},
             "assigned_at": assignment.assigned_at,
+            "connected": app_name in connected,
         })
     return tools
 
@@ -328,20 +309,26 @@ def _build_agent_plugins_list(agent: Agent, db: Session) -> List[Dict[str, Any]]
     return plugins
 
 
-def _build_agent_response(agent: Agent, db: Session, tasks_completed: Optional[int] = None) -> AgentResponse:
-    """Build agent response with skills, tools, and plugins"""
-    # PRD-15: Debug logging for model_config
-    logger.debug(f"Agent {agent.id} model_config: {getattr(agent, 'model_config', None)}")
-
-    tools = _build_agent_tools_list(agent, db)
-    plugins = _build_agent_plugins_list(agent, db)
-
-    # Read-time legacy cleanup: remove tags from configuration if present
-    # agent.tags is the single source of truth, configuration should not contain tags
+def _configuration_without_tags(agent: Agent) -> Dict[str, Any]:
+    """Read-time legacy cleanup: agent.tags is the single source of truth, so a copy of the
+    configuration without any ``tags`` key it still carries."""
     configuration = agent.configuration.copy() if agent.configuration else {}
     if "tags" in configuration:
         configuration.pop("tags", None)
         logger.debug(f"Removed legacy tags from configuration for agent {agent.id}")
+    return configuration
+
+
+def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[str],
+                          tasks_completed: Optional[int] = None) -> AgentResponse:
+    """Build agent response with skills, tools, and plugins (``connected``: see ``_build_agent_tools_list``)"""
+    # PRD-15: Debug logging for model_config
+    logger.debug(f"Agent {agent.id} model_config: {getattr(agent, 'model_config', None)}")
+
+    tools = _build_agent_tools_list(agent, db, connected)
+    plugins = _build_agent_plugins_list(agent, db)
+
+    configuration = _configuration_without_tags(agent)
 
     return AgentResponse(
         id=agent.id,
@@ -468,7 +455,7 @@ def _resolve_agent_org_fields(db: Session, workspace_id: Any, agent_data: AgentC
 def _sync_agent_tool_assignments(db: Session, ctx: RequestContext, agent: Agent, tool_ids: List[int]) -> None:
     """Reconcile ``agent_app_assignments`` with ``tool_ids``: disable anything no
     longer selected, re-enable or create everything that is."""
-    desired_apps = _resolve_tool_ids_to_app_names(db, ctx, tool_ids)
+    desired_apps = _resolve_tool_ids_to_app_names(db, ctx, tool_ids, agent.id)
     desired_set = {a.upper() for a in desired_apps}
 
     current = db.query(AgentAppAssignment).filter(AgentAppAssignment.agent_id == agent.id).all()
@@ -575,12 +562,13 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
 
         # Refresh and build responses
         result = []
+        connected = active_app_names(db, ctx.workspace_id)  # the caller's workspace (PRD-286 §4.2)
         for agent in created_agents:
             db.refresh(agent)
             # PRD-64: Trigger semantic embedding (non-blocking)
             _reindex_agent_embedding(agent, db)
             agent_with_skills = db.query(Agent).options(joinedload(Agent.skills)).filter(Agent.id == agent.id).first()
-            result.append(_build_agent_response(agent_with_skills, db))
+            result.append(_build_agent_response(agent_with_skills, db, connected=connected))
 
         return result
         
@@ -652,7 +640,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
             joinedload(Agent.skills),
         ).filter(Agent.id == agent.id).first()
 
-        return _build_agent_response(agent_with_skills_and_tools, db)
+        return _build_agent_response(agent_with_skills_and_tools, db, connected=active_app_names(db, ctx.workspace_id))
 
     except HTTPException:
         raise
@@ -751,8 +739,9 @@ def list_agents(
         agents = query.offset(skip).limit(limit).all()
 
         completed = completed_task_counts(db, [a.id for a in agents])
+        connected = active_app_names(db, ctx.workspace_id)  # once per list (PRD-286), never per agent
         return [
-            _build_agent_response(agent, db, tasks_completed=completed.get(agent.id, 0))
+            _build_agent_response(agent, db, tasks_completed=completed.get(agent.id, 0), connected=connected)
             for agent in agents
         ]
         
@@ -914,7 +903,8 @@ async def get_agent(agent_id: int, groups: Optional[str] = Query(None), ctx: Req
         )
         if not agent:
             raise HTTPException(status_code=404, detail="Agent not found")
-        return await agent_detail(_build_agent_response(agent, db), agent, db, preview, _session_tool_gaps(agent, preview))
+        built = _build_agent_response(agent, db, connected=active_app_names(db, ctx.workspace_id))
+        return await agent_detail(built, agent, db, preview, _session_tool_gaps(agent, preview))
     except HTTPException:
         raise
     except Exception as e:
@@ -1088,7 +1078,7 @@ def update_agent(agent_id: int, agent_update: AgentUpdate, ctx: RequestContext =
         # Load with skills for response
         agent_with_skills = db.query(Agent).options(joinedload(Agent.skills)).filter(Agent.id == agent.id).first()
 
-        return _build_agent_response(agent_with_skills, db)
+        return _build_agent_response(agent_with_skills, db, connected=active_app_names(db, ctx.workspace_id))
 
     except HTTPException:
         raise

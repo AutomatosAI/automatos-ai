@@ -2,7 +2,8 @@
 
 * The revision chains onto ``prd277_w3_sessions_20261120``, and Wave 4 part 2's
   ``prd277_w4b_step_up_20261120`` (one more column on this table) chains onto it; Wave 6 part 2's
-  ``prd277_w6b_phone_sign_in_20261121`` (four more) chains onto that and is the head.
+  ``prd277_w6b_phone_sign_in_20261121`` (four more) chains onto that, and PRD-286 Wave 2's
+  ``prd286_w2_added_to_disconnected_20261201`` onto that is the head.
 * Its upgrade creates ``oidc_pending_sign_ins``, its unique state-hash index, its expiry index and
   its per-address index, each only when missing, writing no row and touching no other table; its downgrade drops exactly
   the table.
@@ -49,6 +50,7 @@ PART_2 = "prd277_w4b_step_up_20261120"
 PART_2_COLUMNS = ("step_up_session_id",)
 # Wave 6 part 2 (US-603) adds four more: what a phone's start asked for.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
+HEAD = "prd286_w2_added_to_disconnected_20261201"  # PRD-286 Wave 2's revision, on PHONE_SIGN_IN
 PHONE_COLUMNS = ("phone_app_link", "phone_code_challenge", "phone_install_id", "phone_platform")
 TABLE = "oidc_pending_sign_ins"
 COLUMNS = ("id", "state_hash", "nonce_hash", "binding_hash", "client_hash", "code_verifier", "return_to", "created_at",
@@ -105,13 +107,13 @@ def test_the_revision_chains_onto_wave_3_and_part_2_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-277 Wave 4 part 2 chained prd277_w4b_step_up_20261120 onto this revision, and Wave 6 part 2
-    # chained prd277_w6b_phone_sign_in_20261121 onto that, so the one head is Wave 6 part 2's
-    # (tests/test_prd277_w6b_phone_sign_in_migration.py pins it).
+    # chained prd277_w6b_phone_sign_in_20261121 onto that, and PRD-286 Wave 2 its one migration onto
+    # that, so the one head is HEAD (tests/test_prd286_w2_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [PART_2]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {PHONE_SIGN_IN}
+    assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert REVISION in single_head and f'EXPECTED_HEAD = "{PHONE_SIGN_IN}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 

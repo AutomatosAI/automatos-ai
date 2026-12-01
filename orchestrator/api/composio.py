@@ -29,7 +29,7 @@ from api.composio_connect import connect_workspace_app
 from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import NOT_CONNECTED, PENDING
+from core.composio.pending_connections import CONNECTED, DISCONNECTED, PENDING
 from core.composio.app_triggers import (
     TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger, switch_off_after_disconnect,
 )
@@ -231,21 +231,19 @@ def list_connections(
     db: Session = Depends(get_db)
 ):
     """
-    List all app connections for the current workspace.
-    Settles pending connections from Composio's record (F258). A plain ``def`` (F257):
-    those Composio calls run in FastAPI's threadpool, never on the event loop.
+    The workspace's connected apps (PRD-286 R7): each pending row is settled from Composio's
+    record first (F258), so a sign-in whose callback was missed is listed once it is ACTIVE,
+    then only ``active`` ones are listed. A plain ``def`` (F257): those Composio calls run in
+    FastAPI's threadpool, never on the event loop.
     """
     client = get_composio_client()
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-
     if not entity:
         return []
-
-    # Include all workspace connections: active, pending OAuth, and disconnected (added).
-    # 'added' connections are shown so users can reconnect after disconnecting auth.
-    shown = [c for c in entity_manager.get_entity_connections(entity["id"]) if c.get("status") in ("active", "pending", "added")]
-    return [_connection_response(entity_manager, client, entity, conn, ctx.workspace_id) for conn in shown]
+    rows = [c for c in entity_manager.get_entity_connections(entity["id"]) if c.get("status") in (CONNECTED, PENDING)]
+    settled = [_connection_response(entity_manager, client, entity, conn, ctx.workspace_id) for conn in rows]
+    return [conn for conn in settled if conn.status == CONNECTED]
 
 
 @router.get("/linkedin/test-upload-init", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -333,8 +331,8 @@ def disconnect_app(
 ):
     """
     Disconnect an app (PRD-286 R5): every account the workspace holds for it is removed
-    at Composio, then the row stays in the workspace with status 'added' and no account
-    id, then its trigger subscriptions are switched off (best effort: the accounts are
+    at Composio, then the row is set ``disconnected`` with no account id (never deleted:
+    PRD-286 R6), then its trigger subscriptions are switched off (best effort: the accounts are
     gone already). When Composio cannot be reached the row is left as it was and the
     answer is 503. Agent assignments, action switches and cloud sync records are untouched.
     """
@@ -349,9 +347,9 @@ def disconnect_app(
     except Exception as exc:
         logger.exception("[DISCONNECT] Composio could not remove the accounts for %s", app)
         raise HTTPException(status_code=503, detail=f"{app} was not disconnected. Please try again.") from exc
-    entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=NOT_CONNECTED, connection_id=None)
+    entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=DISCONNECTED, connection_id=None)
     switch_off_after_disconnect(db, client, entity["id"], app)
-    logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed), kept in the workspace", app, removed)
+    logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed)", app, removed)
     return {"status": "disconnected", "app_name": app}
 
 

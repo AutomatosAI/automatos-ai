@@ -2,11 +2,11 @@
 
 /**
  * One Marketplace page for everyone (PRD-270 §5.7) — a signed-out visitor's item detail for a
- * package, an application, an LLM, a plugin or a skill: the item as its tab's public read lists it
+ * package, an LLM, a plugin or a skill: the item as its tab's public read lists it
  * (React Query's copy, read once for the tab), in the public detail dialog (visitor-item-detail.tsx)
  * with Add to my workspace going to sign-in.
  *
- * Their member dialogs can't serve a visitor: the application's and the plugin's read member routes
+ * Their member dialogs can't serve a visitor: the plugin's reads member routes
  * when they open, and the package's and the LLM's add from inside. An agent or a Playbook opens the
  * member item dialog, which reads through the Marketplace seam (marketplace-item-modal.tsx).
  */

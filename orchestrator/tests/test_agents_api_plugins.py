@@ -120,7 +120,7 @@ class TestBuildAgentResponsePlugins:
         tools_q.filter.return_value.all.return_value = []
         db.query.side_effect = [tools_q]
 
-        resp = _build_agent_response(agent, db)
+        resp = _build_agent_response(agent, db, connected=frozenset())
         assert len(resp.plugins) == 1
         assert resp.plugins[0]["slug"] == "email-auto"
         assert resp.plugins[0]["name"] == "Email Automation"
@@ -133,7 +133,7 @@ class TestBuildAgentResponsePlugins:
         tools_q.filter.return_value.all.return_value = []
         db.query.side_effect = [tools_q]
 
-        resp = _build_agent_response(agent, db)
+        resp = _build_agent_response(agent, db, connected=frozenset())
         assert resp.plugins == []
 
     def test_plugin_fields_populated_correctly(self):
@@ -151,7 +151,7 @@ class TestBuildAgentResponsePlugins:
         tools_q.filter.return_value.all.return_value = []
         db.query.side_effect = [tools_q]
 
-        resp = _build_agent_response(agent, db)
+        resp = _build_agent_response(agent, db, connected=frozenset())
         p = resp.plugins[0]
         assert p["plugin_id"] == str(pid)
         assert p["version"] == "2.1.0"

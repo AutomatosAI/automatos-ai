@@ -185,7 +185,7 @@ describe('PRD-246 · every surface that renders on a phone has a compact form', 
     // and their card grids are already one column below Tailwind's `md`.
     expect(p).toContain('.cc-page { padding: 16px 16px 0')
     expect(read('components/agents/agent-roster.tsx')).toContain('grid-cols-1 md:grid-cols-2')
-    expect(read('components/tools/tools-dashboard.tsx')).toContain('grid-cols-1 md:grid-cols-2')
+    expect(read('components/tools/app-grid.tsx')).toContain('grid-cols-1 md:grid-cols-2') // PRD-286 W2: the grid moved out of tools-dashboard.tsx
   })
 
   it('The framed pages: the head stacks its actions, in one move (US-006)', () => {

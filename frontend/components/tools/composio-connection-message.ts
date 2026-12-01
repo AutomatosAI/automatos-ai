@@ -17,7 +17,8 @@ export interface ComposioConnectedMessage {
 
 export interface ComposioMessageDeps {
     queryClient: Pick<QueryClient, 'invalidateQueries' | 'refetchQueries'>
-    setConnectingTool: (tool: string | null) => void
+    /** Clears a spinner the caller keeps itself; the shared connect hook (hooks/use-connect-app.ts) clears its own. */
+    setConnectingTool?: (tool: string | null) => void
     toast: (message: string, opts?: { description?: string }) => void
 }
 
@@ -31,10 +32,10 @@ export function isComposioConnectSuccess(data: ComposioConnectedMessage): boolea
 }
 
 /**
- * React to a COMPOSIO_CONNECTED popup message on the Tools page. Success clears
- * the connecting spinner, refetches the tool/connection queries and confirms;
- * failure only corrects the message — the `popup.closed` poll in
- * `handleToolConnect` owns spinner + refetch cleanup on the failure path.
+ * React to how a connect came out on the Tools page (a COMPOSIO_CONNECTED
+ * message, as hooks/use-connect-app.ts settles it). Success refetches the
+ * tool/connection queries, so the app moves to Your apps, and confirms;
+ * failure only says so — the window's close poll owns the refetch then.
  */
 export async function handleComposioConnectedMessage(
     data: ComposioConnectedMessage,
@@ -47,7 +48,7 @@ export async function handleComposioConnectedMessage(
         return
     }
 
-    setConnectingTool(null)
+    setConnectingTool?.(null)
     await queryClient.invalidateQueries({ queryKey: ['tools'] })
     await queryClient.refetchQueries({ queryKey: ['tools'] })
     await queryClient.invalidateQueries({ queryKey: ['composio', 'connections'] })

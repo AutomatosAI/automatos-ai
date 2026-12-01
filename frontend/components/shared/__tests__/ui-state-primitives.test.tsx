@@ -79,4 +79,21 @@ describe('DeleteConfirmation', () => {
     expect(onConfirm).not.toHaveBeenCalled()
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it('stays open, ready to try again, when the confirm throws, and leaves no unhandled rejection', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('Composio could not be reached.')
+    const onConfirm = vi.fn(async () => {
+      throw failure
+    })
+    const onOpenChange = vi.fn()
+    render(<DeleteConfirmation open onOpenChange={onOpenChange} onConfirm={onConfirm} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure))
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    expect(screen.getByRole('button', { name: 'Delete' })).not.toBeDisabled()
+    warn.mockRestore()
+  })
 })

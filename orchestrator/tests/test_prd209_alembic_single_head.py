@@ -202,7 +202,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-11-21 (PRD-277 Wave 6 part 2, US-603): prd277_w6b_phone_sign_in_20261121 chains onto
 # prd277_w4b_step_up_20261120 — ck_mobile_devices_kind allows 'oidc', two nullable columns on
 # mobile_devices and four on oidc_pending_sign_ins: signing in on the phone.
-EXPECTED_HEAD = "prd277_w6b_phone_sign_in_20261121"
+# 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto
+# prd277_w6b_phone_sign_in_20261121 — a data step only: composio_connections rows 'added' become
+# 'disconnected' (no schema change, nothing deleted).
+EXPECTED_HEAD = "prd286_w2_added_to_disconnected_20261201"
 
 
 def _literal(node: ast.AST):

@@ -22,7 +22,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
-- [frontend/components/marketplace/marketplace-tools-tab.tsx](frontend/components/marketplace/marketplace-tools-tab.tsx)
 - [orchestrator/api/marketplace_plugins.py](orchestrator/api/marketplace_plugins.py)
 
 </details>
@@ -31,7 +30,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and scope
 
-The Community Marketplace is the discovery and installation surface for reusable agents, playbooks, tools, plugins, skills, and themes, alongside catalog areas such as LLMs. `MarketplaceHomepage` composes marketplace tabs and shared UI; individual tabs connect to catalog and workspace APIs. This parent page summarizes how the areas fit together and links to child pages for implementation details. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
+The Community Marketplace is the discovery and installation surface for reusable agents, playbooks, packages, plugins, skills, and themes, alongside catalog areas such as LLMs. Apps (Gmail, GitHub and so on) are not on the Marketplace: they are found and connected on the Tools & Integrations page. `MarketplaceHomepage` composes marketplace tabs and shared UI; individual tabs connect to catalog and workspace APIs. This parent page summarizes how the areas fit together and links to child pages for implementation details. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
 
 Sources: [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
 
@@ -39,7 +38,7 @@ Sources: [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [fr
 
 ## Architecture & System Overview
 
-Marketplace discovery is organized through `MarketplaceHomepage` and its item-specific tabs. Agents and playbooks use marketplace item hooks and detail views; plugins and skills have distinct catalog and workspace-enable flows; tools use the tools marketplace endpoint and Composio app data. Administrative capabilities are role-gated in the frontend, while the plugin API lists approved, active entries. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:88-105](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-148](), [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139](), [orchestrator/api/marketplace_plugins.py:171-189]()
+Marketplace discovery is organized through `MarketplaceHomepage` and its item-specific tabs. Agents and playbooks use marketplace item hooks and detail views; plugins and skills have distinct catalog and workspace-enable flows. Administrative capabilities are role-gated in the frontend, while the plugin API lists approved, active entries. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:88-105](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-148](), [orchestrator/api/marketplace_plugins.py:171-189]()
 
 ### Natural Language Space to Code Entity Map: Discovery
 
@@ -51,7 +50,6 @@ graph TB
         FindAgents["Discover agents"]
         FindPlaybooks["Discover playbooks"]
         FindCapabilities["Discover plugins and skills"]
-        FindTools["Discover tool integrations"]
     end
 
     subgraph "Code Entity Space"
@@ -60,9 +58,7 @@ graph TB
         PlaybooksTab["MarketplacePlaybooksTab"]
         PluginsTab["MarketplacePluginsTab"]
         SkillsTab["MarketplaceSkillsTab"]
-        ToolsTab["MarketplaceToolsTab"]
         PluginsRouter["router /api/marketplace/plugins"]
-        ToolsEndpoint["GET /api/tools/marketplace"]
     end
 
     Browse --> Homepage
@@ -71,17 +67,14 @@ graph TB
     Homepage --> PlaybooksTab
     Homepage --> PluginsTab
     Homepage --> SkillsTab
-    Homepage --> ToolsTab
     FindAgents --> AgentsTab
     FindPlaybooks --> PlaybooksTab
     FindCapabilities --> PluginsTab
     FindCapabilities --> SkillsTab
-    FindTools --> ToolsTab
     PluginsTab --> PluginsRouter
-    ToolsTab --> ToolsEndpoint
 ```
 
-Sources: [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-105](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-148](), [frontend/components/marketplace/marketplace-skills-tab.tsx:64-107](), [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139](), [orchestrator/api/marketplace_plugins.py:36-36]()
+Sources: [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-105](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-148](), [frontend/components/marketplace/marketplace-skills-tab.tsx:64-107](), [orchestrator/api/marketplace_plugins.py:36-36]()
 
 ### Natural Language Space to Code Entity Map: Install and enable
 
@@ -92,7 +85,6 @@ graph LR
         InstallItem["Install an agent or playbook"]
         EnablePlugin["Enable a plugin for a workspace"]
         EnableSkill["Enable a skill for a workspace"]
-        ConnectTool["Connect a tool integration"]
     end
 
     subgraph "Code Entity Space"
@@ -101,7 +93,6 @@ graph LR
         PlaybookInstall["useInstallPlaybookFromMarketplace"]
         PluginEnable["POST /api/workspaces/{wsId}/plugins"]
         SkillEnable["POST /api/workspaces/{workspaceId}/skills"]
-        ToolConnection["useInitiateConnection"]
     end
 
     Inspect --> ItemModal
@@ -109,16 +100,15 @@ graph LR
     InstallItem --> PlaybookInstall
     EnablePlugin --> PluginEnable
     EnableSkill --> SkillEnable
-    ConnectTool --> ToolConnection
 ```
 
-Sources: [frontend/components/marketplace/marketplace-item-modal.tsx:21-39](), [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:109-126](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151](), [frontend/components/marketplace/marketplace-tools-tab.tsx:35-45]()
+Sources: [frontend/components/marketplace/marketplace-item-modal.tsx:21-39](), [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:109-126](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151]()
 
 ---
 
 ## 14.1 Marketplace Overview
 
-`MarketplaceHomepage` composes marketplace tabs, shared search and category navigation, featured content, and item detail views. The available catalogs include agents and playbooks, plugin and skill capabilities, tools, and themes; the homepage also imports category and tab configuration rather than embedding all tab behavior in one component. [frontend/components/marketplace/marketplace-homepage.tsx:11-35](), [frontend/components/marketplace/marketplace-homepage.tsx:62-81]()
+`MarketplaceHomepage` composes marketplace tabs, shared search and category navigation, featured content, and item detail views. The available catalogs include agents and playbooks, packages, plugin and skill capabilities, LLMs, and themes; the homepage also imports category and tab configuration rather than embedding all tab behavior in one component. [frontend/components/marketplace/marketplace-homepage.tsx:11-35](), [frontend/components/marketplace/marketplace-homepage.tsx:62-81]()
 
 For details, see [Marketplace Overview](#14.1).
 
@@ -128,11 +118,11 @@ Sources: [frontend/components/marketplace/marketplace-homepage.tsx:11-35](), [fr
 
 ## 14.2 Browsing & Installing Items
 
-Users browse cards and open item-specific detail views. Agent installation and playbook installation use separate flows; plugins and skills are enabled for a workspace through workspace-scoped endpoints, while tools are presented as integrations that can be connected. Sign-in checks are present on agent and playbook install actions. [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-item-modal.tsx:36-39](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151](), [frontend/components/marketplace/marketplace-tools-tab.tsx:154-168]()
+Users browse cards and open item-specific detail views. Agent installation and playbook installation use separate flows; plugins and skills are enabled for a workspace through workspace-scoped endpoints, and installing an agent, Playbook or package assigns the apps it needs, which then show under Needs connecting on Tools & Integrations until someone connects them. Sign-in checks are present on agent and playbook install actions. [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-item-modal.tsx:36-39](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151]()
 
 For details, see [Browsing & Installing Items](#14.2).
 
-Sources: [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-item-modal.tsx:36-39](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151](), [frontend/components/marketplace/marketplace-tools-tab.tsx:154-168]()
+Sources: [frontend/components/marketplace/marketplace-agents-tab.tsx:67-80](), [frontend/components/marketplace/marketplace-item-modal.tsx:36-39](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:53-75](), [frontend/components/marketplace/marketplace-skills-tab.tsx:109-151]()
 
 ---
 
@@ -147,7 +137,7 @@ Sources: [frontend/components/marketplace/github-import-modal.tsx:21-64](), [fro
 ---
 
 ## Detailed Documentation
-- [Marketplace Overview](#14.1) — MarketplaceHomepage, tabs (Applications, Agents, Playbooks, LLMs, Plugins, Skills, Widgets), search
+- [Marketplace Overview](#14.1) — MarketplaceHomepage, tabs (Themes, Packages, Agents, Playbooks, LLMs, Capabilities), search, search
 - [Browsing & Installing Items](#14.2) — Item cards, detail modals, install flow, cascade installer for dependencies, install_count tracking
 - [Publishing to Marketplace](#14.3) — Clone-to-workspace pattern, owner_type, dependency cloning, marketplace S3 asset storage, publish/developer pages
 - [Marketplace Backend & LLM Catalog](#14.4) — marketplace.py, marketplace_plugins.py, llm_marketplace.py, user_api_keys, usage tracker, workspace isolation and cloning logic

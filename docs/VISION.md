@@ -227,7 +227,7 @@ Pulse. Eyes on everything. Formerly "Activity."
 
 Workspace integrations. One page, one view.
 
-**Content:** grid of connected apps (Shopify, Notion, Dropbox, etc.), each with tool count, trigger count, connect/disconnect state, feature toggles.
+**Content:** three parts: Needs connecting (apps an agent has been given that are not connected yet), Your apps (the connected ones: Shopify, Notion, Dropbox, etc.) and All apps (the catalogue, searchable). Each app shows its tool count and trigger count; connected apps have feature toggles and Disconnect, the rest have Connect for workspace owners and admins.
 
 **Tools stays its own page** — not merged into Agents. Has its own lifecycle (OAuth, per-feature toggles) that warrants room. "Don't re-architect what works."
 
@@ -265,7 +265,7 @@ Business-plan workspaces can invite humans and assign roles. **Settings visibili
 
 Community. App store. GTM.
 
-- Browse and install: Agents · Playbooks · Skills · Tools · Widget templates · Command Center presets
+- Browse and install: Agents · Playbooks · Skills · Widget templates · Command Center presets
 - Users publish their own creations. Attribution to the author.
 - The on-ramp for new users — copy an existing Playbook, customise, go.
 - Trust architecture: curated-first, self-author next, open-publish gated.

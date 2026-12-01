@@ -29,7 +29,7 @@ The following files were used as context for generating this wiki page:
 
 
 
-This page provides a technical walkthrough for getting started with Automatos AI. You will learn how to initialize the platform environment, create your first agent via UI components and backend helpers (`_reindex_agent_embedding`), connect third-party tools via `ToolsDashboard`, and execute chats or workflows using the orchestrator infrastructure.
+This page provides a technical walkthrough for getting started with Automatos AI. You will learn how to initialize the platform environment, create your first agent via UI components and backend helpers (`_reindex_agent_embedding`), connect third-party apps on the Tools & Integrations page, and execute chats or workflows using the orchestrator infrastructure.
 
 ---
 
@@ -115,30 +115,28 @@ Sources: [frontend/components/agents/create-agent-modal.tsx:67-79](), [frontend/
 
 ## 3. Connecting Tools & Integrations
 
-Agents execute tasks by invoking tools, which are managed workspace-wide through the tools dashboard and resolved dynamically at runtime.
+Agents execute tasks by invoking tools. A **tool** is one action an app gives an agent; an **app** is a third-party service such as Gmail or GitHub. Apps are found and connected workspace-wide on the Tools & Integrations page, and tools are resolved dynamically at runtime.
 
 ### Tool Management & Resolution
 
-- **ToolsDashboard**: Provides tabs for marketplace tools and connected integrations [frontend/components/tools/tools-dashboard.tsx:129-136](). It uses `useTools` and `useIntegrationsStatus` hooks to fetch data [frontend/components/tools/tools-dashboard.tsx:166-185]().
-- **_resolve_tool_ids_to_app_names**: Maps incoming tool IDs (`ComposioAppCache.id` or frontend stable hash) into `app_name` strings, ensuring only tools connected for the current workspace are allowed [orchestrator/api/agents.py:142-164](). This uses `EntityManager` to get connected apps [orchestrator/api/agents.py:151-162]().
-- **Composio Integration**: The `ComposioAppsSection` component handles the display and interaction with Composio-powered integrations, including connection initiation and disconnection [frontend/components/tools/tools-dashboard.tsx:62-65]().
+- **Tools & Integrations page** (`ToolsDashboard`): Shows **Needs connecting** (apps an agent has been given that are not connected yet, only when there are any), **Your apps** (the connected ones) and **All apps** (the catalogue). Search the catalogue, press **Connect** on an app and sign in to it. Only a workspace owner or admin can connect or disconnect; everyone else can browse and search. [frontend/components/tools/tools-dashboard.tsx]()
+- **_resolve_tool_ids_to_app_names**: Maps incoming tool IDs (`ComposioAppCache.id` or frontend stable hash) into `app_name` strings, so an agent can be given an app the workspace has connected, or one it already has assigned [orchestrator/api/agents.py:142-164]().
+- **Composio Integration**: Connecting an app starts a Composio sign-in; **Disconnect** signs the app out at the provider. Agents keep a disconnected app assigned but cannot use it until it is connected again.
 
 Title: "Tool Connection Architecture"
 
 ```mermaid
 graph TD
     User["User Links Tool in UI"] --> Dashboard["ToolsDashboard frontend/components/tools/tools-dashboard.tsx"]
-    Dashboard --> ComposioAppsSection["ComposioAppsSection frontend/components/tools/composio-apps-section.tsx"]
-    ComposioAppsSection --> InitiateConnection["useInitiateConnection hook"]
+    Dashboard --> InitiateConnection["useInitiateConnection hook"]
     InitiateConnection --> ComposioAPI["Composio OAuth Flow"]
     ComposioAPI --> DB["ComposioAppCache & AgentAppAssignment Tables"]
     DB --> Resolver["_resolve_tool_ids_to_app_names orchestrator/api/agents.py"]
-    Resolver --> EntityManager["EntityManager core/composio/entity_manager.py"]
-    EntityManager --> AgentConfigurationModal["AgentConfigurationModal (tool assignment)"]
+    Resolver --> AgentConfigurationModal["AgentConfigurationModal (tool assignment)"]
     AgentConfigurationModal --> AgentRuntime["Agent Execution (UnifiedToolExecutor)"]
 ```
 
-Sources: [frontend/components/tools/tools-dashboard.tsx:129-136](), [frontend/components/tools/tools-dashboard.tsx:166-185](), [orchestrator/api/agents.py:142-164](), [orchestrator/api/agents.py:151-162](), [frontend/components/tools/tools-dashboard.tsx:62-65]()
+Sources: [frontend/components/tools/tools-dashboard.tsx](), [orchestrator/api/agents.py:142-164](), [orchestrator/api/agents.py:151-162]()
 
 ---
 

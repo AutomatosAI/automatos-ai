@@ -15,7 +15,6 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from services.marketplace_public.agents import read_agents
-from services.marketplace_public.applications import read_applications
 from services.marketplace_public.llms import read_llms
 from services.marketplace_public.packages import read_packages
 from services.marketplace_public.playbooks import read_playbooks
@@ -28,7 +27,6 @@ READERS: Mapping[str, Reader] = MappingProxyType({
     "agents": read_agents,
     "playbooks": read_playbooks,
     "packages": read_packages,
-    "applications": read_applications,
     "plugins": read_plugins,
     "skills": read_skills,
     "llms": read_llms,

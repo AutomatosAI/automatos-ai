@@ -61,8 +61,6 @@ workspace: ``publish_candidate`` answers from the data, ``channel_publish_action
 
 ``media_capabilities``, ``social_channels`` and ``channel_publish_action`` read the
 database synchronously, so code on the event loop runs them in a worker thread.
-``get_connected_apps`` may commit the session (it upgrades a pending connection
-whose OAuth has completed): call the registry before staging writes of your own.
 """
 from __future__ import annotations
 
@@ -248,7 +246,7 @@ def _workspace(workspace_id: Any) -> UUID:
 
 
 def _connected_toolkits(db: Session, workspace_id: Any) -> FrozenSet[str]:
-    """Every toolkit connected in the workspace, lower case (may commit: see above)."""
+    """Every toolkit connected in the workspace, lower case."""
     return frozenset(_toolkit(app) for app in EntityManager(db).get_connected_apps(_workspace(workspace_id)))
 
 

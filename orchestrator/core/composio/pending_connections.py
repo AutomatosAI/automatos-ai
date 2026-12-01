@@ -11,7 +11,7 @@ but Composio's INITIATED means the user hasn't finished, and only ACTIVE runs to
 
 Each listing now settles the row from the app's attempts: an ACTIVE account means
 ``active``; otherwise a newest attempt that EXPIRED, FAILED or was made INACTIVE
-means ``added`` (in the workspace, not connected, so Connect is offered again);
+means ``disconnected`` (not connected, so Connect is offered again, PRD-286 R2);
 anything else, or no attempt yet, stays ``pending``.
 """
 from __future__ import annotations
@@ -25,11 +25,12 @@ logger = logging.getLogger(__name__)
 
 PENDING = "pending"
 CONNECTED = "active"
-NOT_CONNECTED = "added"
+DISCONNECTED = "disconnected"  # PRD-286 R2, R5: an ended sign-in and a Disconnect
 
 # Composio's connected-account statuses (docs.composio.dev → Connected Accounts).
 COMPOSIO_CONNECTED = "ACTIVE"
 COMPOSIO_ENDED = frozenset({"EXPIRED", "FAILED", "INACTIVE"})
+NO_SIGN_IN_SCHEME = "NO_AUTH"  # the one auth scheme of an app that needs no sign-in (e.g. composio_search)
 
 
 class Settled(NamedTuple):
@@ -90,6 +91,20 @@ def connect_row(
     return Settled(CONNECTED, account_id)
 
 
+def needs_no_sign_in(auth_schemes: Any) -> bool:
+    """Whether an app's auth schemes (the catalogue's ``auth_schemes``) say it needs no sign-in:
+    ``NO_AUTH`` and nothing else, the rule ``ComposioClient.is_no_auth_app`` applies."""
+    schemes = [str(s).upper() for s in auth_schemes] if isinstance(auth_schemes, list) else []
+    return schemes == [NO_SIGN_IN_SCHEME]
+
+
+def activate_no_sign_in(entity_manager: Any, entity_id: Any, app_name: str, *, commit: bool = True) -> None:
+    """The no-sign-in activation: an app that needs no sign-in (only ``NO_AUTH``) is ``active`` at
+    once. Connect and an install both make it through here. ``commit=False`` only flushes, for a
+    caller inside a transaction of its own (an install), which commits it with the rest."""
+    entity_manager.add_connection(entity_id=entity_id, app_name=app_name, status=CONNECTED, commit=commit)
+
+
 def settle_pending(
     entity_manager: Any, client: Any, entity: Dict[str, Any], app_name: str, auth_config_id: Optional[str],
     on_connected: Optional[Callable[[], None]] = None,
@@ -104,11 +119,11 @@ def settle_pending(
     newest = attempts[0] if attempts else None
     if newest is not None and _status(newest) in COMPOSIO_ENDED:
         entity_manager.update_connection_status(
-            entity_id=entity["id"], app_name=app_name, status=NOT_CONNECTED, connection_id=None,
+            entity_id=entity["id"], app_name=app_name, status=DISCONNECTED, connection_id=None,
         )
         logger.info(
             "[F258] %s: Composio's attempt %s ended %s (%s); Connect is offered again",
             app_name, newest.id, _status(newest), getattr(newest, "status_reason", None) or "no reason given",
         )
-        return Settled(NOT_CONNECTED, None)
+        return Settled(DISCONNECTED, None)
     return Settled(PENDING, None)

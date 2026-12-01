@@ -9,13 +9,13 @@
  * through the route that tab already calls (deep-link-openers.tsx):
  * - agents and Playbooks: MarketplaceItemModal (the homepage's own `?id=&type=` modal);
  * - packages: PackageDetailModal, by slug;
- * - applications: MarketplaceAppDetailsModal, from the Applications tab's catalogue read;
  * - plugins: MarketplacePluginDetailModal;
  * - LLMs: LLMModelDetailModal, its route from the LLMs tab's catalogue read;
  * - a skill, which has no detail modal: the tab strip opens Capabilities › Skills for `?tab=skills`
  *   (category-tabs.ts), and this sets the Marketplace search to the skill's name.
  *
- * The seven tab components are untouched (K4). An item that isn't found, or a key that isn't one,
+ * The tab components are untouched (K4). An Applications link (`?tab=tools`) never reaches here:
+ * the page sends it to Tools & Integrations first (PRD-286 D1, app/marketplace/page.tsx). An item that isn't found, or a key that isn't one,
  * opens nothing, and nothing installs on load. Closing the modal (or applying a skill's search)
  * strips `item` and `add` from the address, the homepage's handleCloseModal pattern, so a reload
  * doesn't reopen it. With no link in the address it renders nothing and never calls useRouter.
@@ -30,7 +30,6 @@ import { marketplaceLink, pathWithoutLink } from './deep-link-params'
 import type { MarketplaceLink } from './deep-link-params'
 import {
   AgentOpener,
-  ApplicationOpener,
   LlmOpener,
   PackageOpener,
   PlaybookOpener,
@@ -43,7 +42,6 @@ const OPENERS: ReadonlyMap<string, ComponentType<OpenerProps>> = new Map<string,
   ['agents', AgentOpener],
   ['recipes', PlaybookOpener],
   ['packages', PackageOpener],
-  ['tools', ApplicationOpener],
   [PLUGINS_SUB_TAB, PluginOpener],
   ['llms', LlmOpener],
 ])
