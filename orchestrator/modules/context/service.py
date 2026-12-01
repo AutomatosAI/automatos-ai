@@ -234,7 +234,7 @@ class ContextService:
 
         # --- 10. PRD-127: Inject attachment parts into messages ---
         formatted_messages, attachment_failures = await self._inject_attachments(
-            formatted_messages, attachment_ids, ctx.workspace_id, resolved_model_id
+            formatted_messages, attachment_ids, ctx.workspace_id, resolved_model_id, ctx.kwargs.get("llm_manager"),
         )
 
         elapsed_ms = (time.perf_counter() - start) * 1000
@@ -299,13 +299,13 @@ class ContextService:
 
     async def _inject_attachments(
         self, messages: list[dict[str, Any]], attachment_ids: Optional[list[str]],
-        workspace_id: str, resolved_model_id: Optional[str],
+        workspace_id: str, resolved_model_id: Optional[str], llm_manager: Any = None,
     ) -> tuple[list[dict[str, Any]], list[dict]]:
         """Step 10 (PRD-127): the turn's attachments, in its last user message.
 
         Returns the messages and the attachments that could not be loaded
         (PRD-223 S0.3). A vision error reaches the caller; any other failure
-        tells the model the content did not arrive.
+        tells the model the content did not arrive. The call's manager names its server (PRD-285 §5.7).
         """
         if not attachment_ids:
             return messages, []
@@ -315,7 +315,7 @@ class ContextService:
             attachment_parts, attachment_failures = await resolver.resolve(
                 attachment_ids=[UUID(aid) for aid in attachment_ids],
                 workspace_id=UUID(workspace_id),
-                model_id=resolved_model_id or "",
+                model_id=resolved_model_id or "", llm_manager=llm_manager,
             )
             if attachment_parts:
                 messages = inject_parts_into_last_user_message(messages, attachment_parts)

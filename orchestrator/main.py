@@ -671,6 +671,9 @@ async def lifespan(app: FastAPI):
     # (create_tables, the idempotent column migrations) was skipped on every
     # boot. A fail-closed guard that serves traffic anyway is not a guard.
     config.validate_security()
+    from core.llm.fit_settings import verify_fit_settings  # PRD-285 §5.5: a size setting out of range
+
+    verify_fit_settings()
     # PRD-278: the pod's own cloud role, and an index core may not create, proven in the same
     # hard-fail phase. Each is a no-op, with no call, while its setting is at its default.
     from core.storage.workload_identity import verify_workload_identity

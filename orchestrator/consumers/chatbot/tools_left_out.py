@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import contextvars
 import functools
-from typing import Any, Awaitable, Callable, List, Optional
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
 from consumers.chatbot.turn_errors import CODE_TURN_FAILED, TurnError, TurnFailed
 from core.llm.request_fit import FitRecord, RequestDoesNotFit, tools_left_out_notice
@@ -38,6 +38,26 @@ def note_the_fit(record: Optional[FitRecord]) -> None:
     fits = _TURN_FITS.get()
     if fits is not None and record is not None:
         fits.append(record)
+
+
+async def guard_the_retry(messages: List[Any], tools: Any, agent_runtime: Any, *, workspace_id: Any,
+                          db: Any) -> Tuple[List[Any], bool, Any]:
+    """The guard of a tool-loop call that failed, before its one retry: sized as the turn's first call
+    is (its model, its server, the turn's session), its record noted for the reply.
+
+    It used to pass the tools where the model's name goes and no session, so every retry was sized
+    as an unknown model (the 128K default) whatever the model read."""
+    from core.context_guard import ContextGuard
+
+    guard = ContextGuard()
+    llm_manager = agent_runtime.llm_manager
+    guarded = await guard.check_and_compact(
+        messages=messages, model_name=getattr(getattr(llm_manager, "config", None), "model", None) or "",
+        llm_manager=llm_manager, workspace_id=str(workspace_id) if workspace_id else None,
+        agent_id=getattr(agent_runtime, "agent_id", None), db_session=db, tools=tools,
+    )
+    note_the_fit(guard.last_fit)
+    return guarded
 
 
 def tools_left_out_this_turn() -> Optional[FitRecord]:
@@ -72,4 +92,5 @@ def says_the_tools_left_out(answer_additions: Additions) -> Additions:
     return wrapped
 
 
-__all__ = ["note_the_fit","says_the_tools_left_out", "starts_the_turns_fit", "tools_left_out_this_turn"]
+__all__ = ["guard_the_retry", "note_the_fit", "says_the_tools_left_out", "starts_the_turns_fit",
+           "tools_left_out_this_turn"]

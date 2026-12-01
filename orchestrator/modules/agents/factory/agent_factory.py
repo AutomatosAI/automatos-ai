@@ -1428,7 +1428,7 @@ class AgentFactory:
                     _parts, _att_failures = await _resolver.resolve(
                         attachment_ids=[_UUID(a) for a in attachment_ids],
                         workspace_id=_UUID(str(agent_runtime.workspace_id)),
-                        model_id=_model_id or "",
+                        model_id=_model_id or "", llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.7
                     )
                     if _parts:
                         messages = inject_parts_into_last_user_message(messages, _parts)

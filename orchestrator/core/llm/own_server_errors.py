@@ -31,14 +31,21 @@ from each server's published behaviour and source, not observed against a runnin
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
-from typing import Any, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Iterator, Optional, Tuple
 
 from core.llm import endpoint_check
 
 logger = logging.getLogger(__name__)
 
 OWN_SERVER = "own_server"
+
+# The route (``core.llm.model_size.CallRoute``) of the manager's call to your own server in flight, set
+# by ``LLMManager`` around its provider call (:func:`calls_by`): "too large" then gives the size of the
+# row the context guard sized that call by. None: no manager said (a provider used directly).
+_CALL_ROUTE: contextvars.ContextVar[Any] = contextvars.ContextVar("prd285_own_server_call_route", default=None)
 
 # The reasons, one per sentence.
 NO_SUCH_MODEL = "no_such_model"
@@ -229,8 +236,39 @@ def _on_event_loop() -> bool:
     return True
 
 
+@contextmanager
+def calls_by(llm_manager: Any) -> Iterator[None]:
+    """Around ``llm_manager``'s provider call: on your own server, the call's route (its model and the
+    server its workspace sends to, as ``route_of`` reads it for the context guard) is the one
+    :func:`held_window` reads. Any other provider: nothing is set."""
+    from core.llm.model_size import route_of
+
+    route = route_of(llm_manager)
+    token = _CALL_ROUTE.set(route if route is not None and route.provider == OWN_SERVER else None)
+    try:
+        yield
+    finally:
+        _CALL_ROUTE.reset(token)
+
+
+def _held_route(llm_config: Any) -> Optional[Tuple[str, Any]]:
+    """(model, serving) of the row to read: the manager's route when it set one, else the config's,
+    with the workspace of the usage scope. None when a workspace's own server is not known."""
+    route = _CALL_ROUTE.get()
+    if route is not None:
+        return route.model, route.serving
+    from core.llm import own_server_models as own
+    from core.llm.usage_context import current_usage_scope
+
+    serving = own.serving_for_call(llm_config, current_usage_scope().get("workspace_id"))
+    if getattr(llm_config, "endpoint_from_key", False) and serving is None:
+        return None
+    return getattr(llm_config, "model", "") or "", serving
+
+
 def held_window(llm_config: Any) -> Optional[int]:
-    """The context window the platform holds for this call's model, on the server that received it.
+    """The context window the platform holds for this call's model, on the server that received it:
+    the row the context guard sized the call by, when a manager made it (:func:`calls_by`).
 
     Read only off the event loop (the client's blocking call runs in a worker thread): on the loop,
     None. None too when the server is a workspace's own and the workspace is not known, when there
@@ -238,16 +276,15 @@ def held_window(llm_config: Any) -> Optional[int]:
     """
     if _on_event_loop():
         return None
+    held = _held_route(llm_config)
+    if held is None:
+        return None
     from core.database.database import SessionLocal
     from core.llm import own_server_models as own
-    from core.llm.usage_context import current_usage_scope
 
-    serving = own.serving_for_call(llm_config, current_usage_scope().get("workspace_id"))
-    if getattr(llm_config, "endpoint_from_key", False) and serving is None:
-        return None
     db = SessionLocal()
     try:
-        window = getattr(own.row_for_call(db, getattr(llm_config, "model", "") or "", serving), "context_window", None)
+        window = getattr(own.row_for_call(db, held[0], held[1]), "context_window", None)
     except Exception:
         logger.exception("Could not read the size held for a model on your own model server")
         return None
@@ -302,6 +339,6 @@ def names_the_server(exc: BaseException) -> bool:
 __all__ = [
     "ADDRESS_NOT_FOUND", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED", "NO_SUCH_MODEL",
     "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
-    "TIMEOUT", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES", "held_window",
+    "TIMEOUT", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES", "calls_by", "held_window",
     "names_the_server", "plain_failure", "reason_for", "sentence",
 ]

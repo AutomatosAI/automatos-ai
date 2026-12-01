@@ -33,7 +33,7 @@ from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
 from .list_prices import list_rates
 
-from core.llm import failover, last_call, output_budget, tool_use, usage_status
+from core.llm import failover, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 
@@ -694,8 +694,8 @@ class LLMManager:
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()
-        try:
-            with output_budget.call_budget(budget), last_call.watching(self) as call:  # PRD-282: /health
+        try:  # PRD-282: /health watches the call; PRD-285: "too large" reads the guard's row (calls_by)
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
                 stream = live_stream(self.provider, on_delta)
                 if stream is not None:
                     response = await in_owner_words(stream, messages, tools, on_delta)
@@ -734,7 +734,7 @@ class LLMManager:
         start = time.monotonic()
         budget = self._call_budget()
         try:
-            with output_budget.call_budget(budget), last_call.watching(self) as call:  # PRD-282: /health
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
                 response = call.answered(self.provider.generate_response_sync(messages))
             self._track_usage(response, start, status=usage_status.call_status(response))  # F295
             self._note_cut(response, budget)

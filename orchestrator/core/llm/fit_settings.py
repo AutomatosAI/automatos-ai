@@ -9,7 +9,8 @@
 
 Both are read when used, and a value outside a sensible range is refused there with a sentence that
 names the setting: a margin that eats the window, or a smallest size of nothing, would make every
-other size rule meaningless.
+other size rule meaningless. The start is refused too (:func:`verify_fit_settings`), so a bad value
+is found at boot, not at the first call or the first seed.
 """
 from __future__ import annotations
 
@@ -52,6 +53,13 @@ def min_input_tokens() -> int:
     return tokens
 
 
+def verify_fit_settings() -> None:
+    """Refuse the start when either size setting is out of range (``main.lifespan``, before the seeds
+    and before the server listens). Each is still checked where it is read."""
+    fit_margin_share()
+    min_input_tokens()
+
+
 def room_to_read(context_window: int, max_output_tokens: int) -> int:
     """What a model leaves to read: its window, less the most it may write, less the margin."""
     return int(context_window) - int(max_output_tokens) - fit_margin(context_window)
@@ -59,5 +67,5 @@ def room_to_read(context_window: int, max_output_tokens: int) -> int:
 
 __all__ = [
     "FitSettingRefused", "MAX_FIT_MARGIN", "MIN_FIT_MARGIN", "fit_margin", "fit_margin_share",
-    "min_input_tokens", "room_to_read",
+    "min_input_tokens", "room_to_read", "verify_fit_settings",
 ]

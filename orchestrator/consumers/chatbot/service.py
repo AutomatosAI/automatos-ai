@@ -90,8 +90,7 @@ from consumers.chatbot.brand_turn import (  # F337 (night 10): Auto's chat keeps
 )
 from consumers.chatbot.reply_locale import replies_in_the_persons_locale  # the variant Auto replies in (pt-BR)
 from consumers.chatbot.tools_left_out import (  # PRD-285 §5.5: tools left out are said out loud
-    note_the_fit, says_the_tools_left_out, starts_the_turns_fit, tools_left_out_this_turn,
-)
+    guard_the_retry, note_the_fit, says_the_tools_left_out, starts_the_turns_fit, tools_left_out_this_turn)
 from consumers.chatbot.spoken_model import answers_on_the_turns_model  # spoken turns: SPOKEN_MODE_MODEL
 from consumers.chatbot.owner_words import internal_names, internal_vocabulary, owner_words_nudge
 from consumers.chatbot.same_failure import MAX_IDENTICAL_TOOL_FAILURES, same_failure_key as _same_failure_key  # F030
@@ -1022,8 +1021,8 @@ class StreamingChatService:
             resolved_attachment_ids=attachment_ids,
         )
         if attachment_ids:
-            await resolve_atom_attachments(self.db, llm_messages, attachment_ids,
-                                           workspace_id=self.workspace_id, model_id=model_id)
+            await resolve_atom_attachments(self.db, llm_messages, attachment_ids, workspace_id=self.workspace_id,
+                                           model_id=model_id, llm_manager=agent_runtime.llm_manager)
         return llm_messages, tools, None
 
     async def _prepare_full_path(
@@ -1812,12 +1811,8 @@ class StreamingChatService:
                     f"LLM call failed in tool loop, attempting recovery: {llm_err}"
                 )
                 try:
-                    from core.context_guard import ContextGuard
-                    guard = ContextGuard()
-                    messages_new, compacted, tools_new = await guard.check_and_compact(
-                        messages, tools, agent_runtime.llm_manager,
-                        workspace_id=self.workspace_id,
-                    )
+                    messages_new, compacted, tools_new = await guard_the_retry(  # PRD-285: its model, server, session
+                        messages, tools, agent_runtime, workspace_id=self.workspace_id, db=self.db)
                     if compacted:
                         logger.info("Recovery compaction succeeded, retrying LLM call")
                         self._before_model_call()
