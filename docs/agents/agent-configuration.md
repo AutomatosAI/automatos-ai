@@ -107,7 +107,15 @@ Sources: `[frontend/components/agents/agent-configuration-modal.tsx:73-94]`, `[f
 
 ## Tools and Integrations
 
-Tools are assigned to agents by linking them to workspace apps. An **app** is a third-party service such as Gmail or GitHub; a **tool** is one action an app gives an agent. Apps are found and connected on the Tools & Integrations page, and only a workspace owner or admin can connect or disconnect one. An app the agent has been given but the workspace has not connected shows under **Needs connecting** on that page, and the agent cannot use it until it is connected. If an app is disconnected, the agent keeps it assigned and can use it again once it is connected. The backend resolves incoming tool IDs into app names using `_resolve_tool_ids_to_app_names` `[orchestrator/api/agents.py:142-176]`.
+Tools are assigned to agents by linking them to workspace apps. An **app** is a third-party service such as Gmail or GitHub; a **tool** is one action an app gives an agent. Apps are found and connected on the Tools & Integrations page, and only a workspace owner or admin can connect or disconnect one. An app the agent has been given but the workspace has not connected shows under **Needs connecting** on that page, and the agent cannot use it until it is connected.
+
+The agent's **Tools** tab, when creating or editing an agent, is one shared picker (`AgentToolsPicker`). In it you can:
+
+- tick the connected apps the agent may use;
+- see the agent's own apps that are not connected, marked "Not connected" (for example after installing an agent from the Marketplace), and connect them or untick them;
+- search the app catalogue from the tab (from two letters) and press **Connect** on an app without leaving the agent form. When the sign-in finishes, the app is ticked for this agent and is connected for the whole workspace, not only for this agent.
+
+Only a workspace owner or admin gets **Connect** in the picker; anyone else is told to ask one. The connected apps are read through `useWorkspaceApps` (`GET /api/tools/connected`), the same data the Tools & Integrations page uses. If an app is disconnected, the agent keeps it assigned and can use it again once it is connected. The backend resolves incoming tool IDs into app names using `_resolve_tool_ids_to_app_names` `[orchestrator/api/agents.py:142-176]`.
 
 ### Tool Resolution Logic (`_resolve_tool_ids_to_app_names`)
 When an agent configuration is saved with `tool_ids`, the backend executes `_resolve_tool_ids_to_app_names`:
