@@ -98,6 +98,20 @@ async function advance(ms: number) {
   })
 }
 
+const SETTLE_STEP_MS = 20
+const SETTLE_MAX_STEPS = 50
+
+/**
+ * Moves fake time on in small steps until the element is drawn. A search result reaches the page
+ * through the fetch's promise and then the query library's own zero-delay timers, each scheduled
+ * only after the one before it has run, so one jump of the clock does not carry it all the way.
+ */
+async function advanceUntilShown(testId: string) {
+  for (let step = 0; step < SETTLE_MAX_STEPS && !screen.queryByTestId(testId); step += 1) {
+    await advance(SETTLE_STEP_MS)
+  }
+}
+
 function typeSearch(value: string) {
   fireEvent.change(screen.getByLabelText(SEARCH_PLACEHOLDER), { target: { value } })
 }
@@ -196,6 +210,7 @@ describe('Search apps to connect', () => {
     expect(screen.queryByTestId('picker-matches')).not.toBeInTheDocument()
 
     await advance(SEARCH_DEBOUNCE_MS + 50)
+    await advanceUntilShown('picker-matches')
     expect(within(screen.getByTestId('picker-matches')).getByText('Notion')).toBeInTheDocument()
     expect(searchLine()).toBeNull()
   })
