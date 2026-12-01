@@ -373,14 +373,15 @@ supported embedding model, and conflicting raw config keys.
 {{- end }}
 {{- $awsRegionLower := lower $awsRegion -}}
 {{- $prefixes := include "automatos.bedrockProfilePrefixes" . | splitList " " -}}
+{{- $modelIdPattern := `^[a-z0-9-]+\.[A-Za-z0-9.:_-]+$` -}}
 {{- $allowed := list -}}
 {{- range $raw := $foundation }}
 {{- if not (kindIs "string" $raw) }}
 {{- fail "edition.enterprise.models.chat.foundationModels entries must be strings" }}
 {{- end }}
 {{- $id := trim $raw }}
-{{- if or (not $id) (not (regexMatch `^[^,\s]+$` $id)) }}
-{{- fail "edition.enterprise.models.chat.foundationModels entries must be non-empty model IDs with no whitespace or commas" }}
+{{- if or (not $id) (not (regexMatch $modelIdPattern $id)) }}
+{{- fail "edition.enterprise.models.chat.foundationModels entries must be non-empty model IDs matching ^[a-z0-9-]+\\.[A-Za-z0-9.:_-]+$ with no wildcards, whitespace or commas" }}
 {{- end }}
 {{- if include "automatos.isBedrockEmbeddingId" $id }}
 {{- fail "edition.enterprise.models.chat.foundationModels must not include embedding model IDs (amazon.titan-embed-*, cohere.embed-*): set edition.enterprise.models.embedding instead" }}
@@ -412,6 +413,16 @@ supported embedding model, and conflicting raw config keys.
 {{- end }}
 {{- if not $matchedPrefix }}
 {{- fail "edition.enterprise.models.chat.inferenceProfiles entries must start with a canonical Bedrock inference profile prefix (us., eu., apac., au., jp., global.) followed by a model ID" }}
+{{- end }}
+{{- $remainder := trimPrefix $matchedPrefix $id }}
+{{- $lowerRem := lower $remainder }}
+{{- range $p := $prefixes }}
+{{- if hasPrefix $p $lowerRem }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must not contain a double inference profile prefix (e.g. eu.us.* or global.eu.*)" }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch $modelIdPattern $remainder) }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must have a valid Bedrock model ID after the profile prefix matching ^[a-z0-9-]+\\.[A-Za-z0-9.:_-]+$ with no wildcards, whitespace or commas" }}
 {{- end }}
 {{- $reqRegionPrefix := include "automatos.bedrockProfileRegionPrefix" $matchedPrefix }}
 {{- if and $reqRegionPrefix (not (hasPrefix $reqRegionPrefix $awsRegionLower)) }}

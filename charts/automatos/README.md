@@ -297,12 +297,14 @@ migration Job.
   any of `chat.foundationModels`, `chat.inferenceProfiles`, `default`, `system` or `embedding` is
   set while `provider` is empty (all-or-none lock).
 - **Bedrock workload identity required.** Setting `models.provider: bedrock` requires
-  `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and a non-empty `config.AWS_REGION`. Any other
-  `provider` value is refused.
+  `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and a non-empty `config.AWS_REGION` (not
+  `AWS_DEFAULT_REGION`). Any other `provider` value is refused.
 - **Direct models vs geographic inference profiles.** Put direct foundation models (such as
   `amazon.nova-lite-v1:0`) in `chat.foundationModels` and geographic inference profiles (starting
-  with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`) in `chat.inferenceProfiles`. Rendering
-  stops on a profile prefix in `foundationModels`, on a missing or non-canonical prefix in
+  with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`) in `chat.inferenceProfiles`. Every model
+  ID (and the remainder after an inference profile's geo prefix) must match
+  `^[a-z0-9-]+\.[A-Za-z0-9.:_-]+$` (no wildcards, whitespace, commas or double geo prefixes).
+  Rendering stops on a profile prefix in `foundationModels`, on a missing or non-canonical prefix in
   `inferenceProfiles`, on any embedding model ID (`amazon.titan-embed-*`, `cohere.embed-*`) in
   `chat`, and on a regional prefix that does not match `config.AWS_REGION` (`eu.` → `eu-*`,
   `us.` → `us-*`, `apac.` → `ap-*`, `au.` → `ap-southeast-*`, `jp.` → `ap-northeast-*`; `global.`
@@ -391,7 +393,7 @@ Rendering stops with a message on a combination that cannot work:
   - to call any of Automatos's hosted services, each switched on under `edition.enterprise.hostedServices` (`themeRevocations`, `cloudSync`, `cloudItems`; all off by default, so nothing is called until you do).
   The chart then runs the enterprise web image (`frontend.enterpriseImage`), gives it `BACKEND_INTERNAL_URL`, `MEDIA_ORIGINS` (`frontend.mediaOrigins`) and `ENTERPRISE_CALLS_CLOUD_SYNC` (`edition.enterprise.hostedServices.cloudSync`), and gives the API and the migration Job the settings in [The enterprise edition](#the-enterprise-edition).
 - **`edition.authEdition` must be exactly `local`, `enterprise` or `saas`**, in lower case with no spaces; rendering stops on any other spelling. 0.10.0 documented `local` alone and rendered any value.
-- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (the three `ENTERPRISE_CALLS_*` hosted service settings among them) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`.
+- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (including the three `ENTERPRISE_CALLS_*` hosted service settings and the five `ENTERPRISE_LLM_PROVIDER`, `ENTERPRISE_ALLOWED_MODELS`, `ENTERPRISE_DEFAULT_MODEL`, `ENTERPRISE_SYSTEM_MODEL` and `ENTERPRISE_EMBEDDING_MODEL` model-lock settings) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. When `edition.enterprise.models.provider` is set, `config` also refuses `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` and `AWS_BEARER_TOKEN_BEDROCK`, and requires `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` (not `AWS_DEFAULT_REGION`).
 - **A released chart names one web image per published edition**, each by digest: `frontend.image` (local) and `frontend.enterpriseImage` (enterprise).
 - **`config.LOG_FORMAT` reaches the worker too** (PRD-282 US-303): set to `json`, the API and the worker each write one JSON record per line; the migration Job is given it as well, but the migration tool's own output stays text. Unset, nothing in the render changes. The API now honours `config.LOG_LEVEL` (`INFO` by default), which it ignored before: check yours before upgrading, since `DEBUG` now writes debug lines and is for a development install. Rendering now stops on a `LOG_LEVEL` or `LOG_FORMAT` the code does not read.
 

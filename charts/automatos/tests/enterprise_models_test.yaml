@@ -115,6 +115,44 @@ tests:
           content: {name: EMBEDDING_PROVIDER}
           any: true
 
+  - it: ignores edition.enterprise.models in the saas edition and emits zero ENTERPRISE_* model env vars
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        authEdition: saas
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER}
+          any: true
+
   # ── valid locked Bedrock configurations ──────────────────────────────────────
   - it: renders single direct foundation model with implicit default/system and Titan v2 in API and migrate Job
     set:
@@ -256,6 +294,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0,global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0"}
 
   - it: accepts apac. and au. inference profiles in ap-southeast-2
     template: templates/api-deployment.yaml
@@ -276,6 +323,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "apac.anthropic.claude-haiku-4-5-20251001-v1:0,au.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "au.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "au.anthropic.claude-sonnet-4-6"}
 
   - it: accepts apac. and jp. inference profiles in ap-northeast-1
     template: templates/api-deployment.yaml
@@ -296,6 +352,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "apac.anthropic.claude-haiku-4-5-20251001-v1:0,jp.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "jp.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "jp.anthropic.claude-sonnet-4-6"}
 
   - it: accepts global. inference profile in any region
     template: templates/api-deployment.yaml
@@ -314,6 +379,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "global.anthropic.claude-sonnet-4-6"}
 
   # ── refusal: all-or-none half-locked states ──────────────────────────────────
   - it: refuses foundationModels set when models.provider is empty
@@ -1000,7 +1074,142 @@ tests:
         AWS_REGION: eu-north-1
     asserts:
       - failedTemplate:
-          errorPattern: "must be non-empty model IDs with no whitespace or commas"
+          errorPattern: "with no wildcards, whitespace or commas"
+
+  - it: refuses wildcards in chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - "amazon.nova-*"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "with no wildcards, whitespace or commas"
+
+  - it: refuses wildcards in chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "eu.anthropic.claude-*"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "valid Bedrock model ID after the profile prefix.*with no wildcards, whitespace or commas"
+
+  - it: refuses double geography prefixes in chat.inferenceProfiles (eu.us.*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "eu.us.anthropic.claude-sonnet-4-6"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain a double inference profile prefix"
+
+  - it: refuses double geography prefixes in chat.inferenceProfiles (global.eu.*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "global.eu.anthropic.claude-sonnet-4-6"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain a double inference profile prefix"
+
+  - it: refuses scalar edition.enterprise.models instead of a map
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models: "bedrock"
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models must be a map of provider, chat, default, system and embedding"
+
+  - it: refuses scalar chat.foundationModels instead of a list
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels: "amazon.nova-2-lite-v1:0"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must be a list of Bedrock foundation model IDs"
+
+  - it: refuses non-string entries inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - 123
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels entries must be strings"
+
+  - it: refuses unquoted boolean false for config.AWS_USE_WORKLOAD_IDENTITY
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: false
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'requires config.AWS_USE_WORKLOAD_IDENTITY: "true"'
 
   - it: refuses bare profile prefix without a model ID in chat.inferenceProfiles
     template: templates/migrate-job.yaml

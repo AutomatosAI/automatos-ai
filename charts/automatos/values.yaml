@@ -157,9 +157,9 @@ edition:
 # edition.enterprise sets (including ENTERPRISE_LLM_PROVIDER, ENTERPRISE_ALLOWED_MODELS,
 # ENTERPRISE_DEFAULT_MODEL, ENTERPRISE_SYSTEM_MODEL and ENTERPRISE_EMBEDDING_MODEL, plus
 # LLM_PROVIDER, LLM_MODEL, EMBEDDING_PROVIDER, EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS,
-# S3_VECTORS_DIMENSION and FIELD_EMBEDDING_DIM when edition.enterprise.models.provider is set)
-# and on SESSION_COOKIE_NAME and SESSION_CSRF_HEADER, which the enterprise web image fixes
-# when it is built.
+# S3_VECTORS_DIMENSION, FIELD_EMBEDDING_DIM and AWS_BEARER_TOKEN_BEDROCK when
+# edition.enterprise.models.provider is set) and on SESSION_COOKIE_NAME and
+# SESSION_CSRF_HEADER, which the enterprise web image fixes when it is built.
 # Quote LOCAL_REMOTE_ACCESS: YAML reads a bare `off` as false, which the API refuses.
 config:
   ENVIRONMENT: production
