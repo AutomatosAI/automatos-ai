@@ -13,8 +13,17 @@ by its scheme, host and port only (``endpoint_check.address_label``: never a pat
 - **request too large**: the server answered that the request is larger than the model reads, with
   the size the platform holds for the model when it can be read off the event loop.
 
-None of them is retried against another provider. A refusal that matches nothing here keeps the
-client's existing handling.
+Two more come from the same answers:
+
+- **address not found**: a 404 that names no model. The address is wrong (often ``/v1`` left
+  off), so the sentence sends the person to where the address is set, never to the model picker;
+- **connection dropped**: the connection was lost after a streamed reply had started.
+
+None of them is retried against another provider, remembered as a refusal, or reworded by the
+manager. A refusal that matches nothing here keeps the client's existing handling.
+
+Every sentence fits the 200 characters a chat turn's error keeps (``turn_errors.RAW_MESSAGE_CHARS``)
+with a 40-character host and a 40-character model name.
 
 How servers word the last two differs. The phrases matched are below, by server. They are inferred
 from each server's published behaviour and source, not observed against a running server.
@@ -38,6 +47,8 @@ KEY_REFUSED = "key_refused"
 TIMEOUT = "timeout"
 TOOLS_REFUSED = "tools_refused"
 TOO_LARGE = "too_large"
+ADDRESS_NOT_FOUND = "address_not_found"
+CONNECTION_DROPPED = "connection_dropped"
 
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
@@ -84,11 +95,22 @@ NO_SUCH_MODEL_PHRASES = ("does not exist", "not found", "no such model", "unknow
 
 NO_SUCH_MODEL_SENTENCE = "The model server at {host} has no model called {model}."
 TIMEOUT_SENTENCE = "The model server at {host} did not answer in time."
-TOOLS_REFUSED_SENTENCE = ("The model server at {host} refused the request because it carried tools. Turn on "
-                          "tool calling in the server's own options, or turn off \"Can use tools\" for {model} "
-                          "in Settings.")
-TOO_LARGE_SENTENCE = "The model server at {host} answered that the request is larger than {model} reads."
-TOO_LARGE_HELD = " This platform holds its size as {window:,} tokens: check that it matches the server's."
+TOOLS_REFUSED_SENTENCE = ("The model server at {host} refused the tools in this request. Turn on tool calling "
+                          "there, or turn off \"Can use tools\" for {model}.")
+TOO_LARGE_SENTENCE = "The model server at {host} says this request is larger than {model} reads."
+TOO_LARGE_HELD = " Its size here is {window:,} tokens: check the server's."
+ADDRESS_NOT_FOUND_SENTENCE = "The model server at {host} answered \"not found\" for this address."
+WORKSPACE_ADDRESS_HINT = " Check the address in Settings → Model keys, including /v1 where the server needs it."
+INSTALL_ADDRESS_HINT = " Check {setting} on the API service, including /v1 where the server needs it."
+CONNECTION_DROPPED_SENTENCE = "The model server at {host} closed the connection before the reply was finished."
+# The sentences that need only the host and the model's name.
+_PLAIN_SENTENCES = {
+    NO_SUCH_MODEL: NO_SUCH_MODEL_SENTENCE,
+    TIMEOUT: TIMEOUT_SENTENCE,
+    TOOLS_REFUSED: TOOLS_REFUSED_SENTENCE,
+    CANNOT_CONNECT: endpoint_check.CANNOT_CONNECT_SENTENCE,
+    CONNECTION_DROPPED: CONNECTION_DROPPED_SENTENCE,
+}
 
 
 class OwnServerCallFailed(ValueError):
@@ -113,6 +135,17 @@ def _sdk_errors(name: str) -> Tuple[type, ...]:
     except ImportError:  # pragma: no cover - the SDK is a hard dependency
         return ()
     found = getattr(openai, name, None)
+    return (found,) if isinstance(found, type) else ()
+
+
+def _transport_errors(name: str) -> Tuple[type, ...]:
+    """httpx's error class ``name``: what a streamed reply raises when its connection fails while it is
+    read, which the SDK may pass on unwrapped."""
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover - the SDK's own transport
+        return ()
+    found = getattr(httpx, name, None)
     return (found,) if isinstance(found, type) else ()
 
 
@@ -160,18 +193,31 @@ def _refused_request(exc: BaseException, status: Any, model: str, tools_sent: bo
         return TOO_LARGE
     if _no_such_model(status, said, model):
         return NO_SUCH_MODEL
+    if status == HTTP_NOT_FOUND:  # a 404 that names no model: nothing answers at this address
+        return ADDRESS_NOT_FOUND
     return None
 
 
-def reason_for(exc: BaseException, model: str, *, tools_sent: bool) -> Optional[str]:
-    """Which of the six reasons ``exc`` is, or None. Pure: no lookups."""
+def _timed_out(exc: BaseException, status: Any) -> bool:
+    if status in TIMEOUT_STATUSES:
+        return True
+    return status is None and isinstance(exc, _sdk_errors("APITimeoutError") + _transport_errors("TimeoutException"))
+
+
+def _lost_connection(exc: BaseException, status: Any) -> bool:
+    return status is None and isinstance(exc, _sdk_errors("APIConnectionError") + _transport_errors("TransportError"))
+
+
+def reason_for(exc: BaseException, model: str, *, tools_sent: bool, after_start: bool = False) -> Optional[str]:
+    """Which reason ``exc`` is, or None. ``after_start``: it was raised while a streamed reply was read,
+    so a lost connection was dropped, not refused. Pure: no lookups."""
     status = getattr(exc, "status_code", None)
-    if status in TIMEOUT_STATUSES or (status is None and isinstance(exc, _sdk_errors("APITimeoutError"))):
+    if _timed_out(exc, status):
         return TIMEOUT
     if status in endpoint_check.KEY_REFUSED_STATUSES:
         return KEY_REFUSED
-    if status is None and isinstance(exc, _sdk_errors("APIConnectionError")):
-        return CANNOT_CONNECT
+    if _lost_connection(exc, status):
+        return CONNECTION_DROPPED if after_start else CANNOT_CONNECT
     return _refused_request(exc, status, model, tools_sent)
 
 
@@ -210,33 +256,42 @@ def held_window(llm_config: Any) -> Optional[int]:
     return window if isinstance(window, int) and not isinstance(window, bool) and window > 0 else None
 
 
-def sentence(reason: str, exc: BaseException, *, address: str, model: str, window: Optional[int] = None) -> str:
-    """The person's sentence for ``reason``, naming the server at ``address`` by its host only."""
+def _address_hint(from_key: bool) -> str:
+    """Where the address is set: Settings for a workspace's own server, the install's setting otherwise."""
+    if from_key:
+        return WORKSPACE_ADDRESS_HINT
+    from core.llm.providers import get_spec  # at call time: the registry imports the clients, which import this
+
+    spec = get_spec(OWN_SERVER)
+    return INSTALL_ADDRESS_HINT.format(setting=(spec.base_url_key if spec else None) or "the server's address")
+
+
+def sentence(reason: str, exc: BaseException, *, address: str, model: str, window: Optional[int] = None,
+             from_key: bool = False) -> str:
+    """The person's sentence for ``reason``, naming the server at ``address`` by its host only.
+    ``from_key``: the address is a workspace's own (Settings), not the install's."""
     host = endpoint_check.address_label(address)
-    if reason in (KEY_REFUSED, CANNOT_CONNECT):
-        import openai
-
-        return endpoint_check.failure_sentence(address, exc, openai)
-    if reason == NO_SUCH_MODEL:
-        return NO_SUCH_MODEL_SENTENCE.format(host=host, model=model)
-    if reason == TIMEOUT:
-        return TIMEOUT_SENTENCE.format(host=host)
-    if reason == TOOLS_REFUSED:
-        return TOOLS_REFUSED_SENTENCE.format(host=host, model=model)
-    held = TOO_LARGE_HELD.format(window=window) if window else ""
-    return TOO_LARGE_SENTENCE.format(host=host, model=model) + held
+    if reason == KEY_REFUSED:
+        return endpoint_check.KEY_REFUSED_SENTENCE.format(host=host, status=getattr(exc, "status_code", None))
+    if reason == ADDRESS_NOT_FOUND:
+        return ADDRESS_NOT_FOUND_SENTENCE.format(host=host) + _address_hint(from_key)
+    if reason == TOO_LARGE:
+        held = TOO_LARGE_HELD.format(window=window) if window else ""
+        return TOO_LARGE_SENTENCE.format(host=host, model=model) + held
+    return _PLAIN_SENTENCES[reason].format(host=host, model=model)
 
 
-def plain_failure(exc: BaseException, llm_config: Any, *, address: str,
-                  tools_sent: bool) -> Optional[Tuple[str, str]]:
+def plain_failure(exc: BaseException, llm_config: Any, *, address: str, tools_sent: bool,
+                  after_start: bool = False) -> Optional[Tuple[str, str]]:
     """``(reason, sentence)`` for a failed call to your own model server, or None when ``exc`` is none
-    of the six. The size for "request too large" is read here, off the event loop only."""
+    of the reasons. The size for "request too large" is read here, off the event loop only."""
     model = getattr(llm_config, "model", "") or ""
-    reason = reason_for(exc, model, tools_sent=tools_sent)
+    reason = reason_for(exc, model, tools_sent=tools_sent, after_start=after_start)
     if reason is None:
         return None
     window = held_window(llm_config) if reason == TOO_LARGE else None
-    return reason, sentence(reason, exc, address=address, model=model, window=window)
+    return reason, sentence(reason, exc, address=address, model=model, window=window,
+                            from_key=bool(getattr(llm_config, "endpoint_from_key", False)))
 
 
 def names_the_server(exc: BaseException) -> bool:
@@ -245,7 +300,8 @@ def names_the_server(exc: BaseException) -> bool:
 
 
 __all__ = [
-    "CANNOT_CONNECT", "KEY_REFUSED", "NO_SUCH_MODEL", "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
+    "ADDRESS_NOT_FOUND", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED", "NO_SUCH_MODEL",
+    "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
     "TIMEOUT", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES", "held_window",
     "names_the_server", "plain_failure", "reason_for", "sentence",
 ]

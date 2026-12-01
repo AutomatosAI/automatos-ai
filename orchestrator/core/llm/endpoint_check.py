@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 KEY_REFUSED_STATUSES = frozenset({HTTP_UNAUTHORIZED, HTTP_FORBIDDEN})
+# The two sentences a model call to the same server says too (``own_server_errors``, PRD-285 US-105).
+KEY_REFUSED_SENTENCE = "The model server at {host} refused the key (HTTP {status})."
+CANNOT_CONNECT_SENTENCE = "Could not connect to the model server at {host}."
 
 
 class KeyCheckFailed(ValueError):
@@ -49,9 +52,9 @@ def failure_sentence(url: str, exc: BaseException, openai_module: Any) -> str:
     """The plain sentence for a models-list call to ``url`` that raised ``exc``."""
     status = getattr(exc, "status_code", None)
     if status in KEY_REFUSED_STATUSES:
-        return f"The model server at {address_label(url)} refused the key (HTTP {status})."
+        return KEY_REFUSED_SENTENCE.format(host=address_label(url), status=status)
     if status is None and isinstance(exc, _connection_errors(openai_module)):
-        return f"Could not connect to the model server at {address_label(url)}."
+        return CANNOT_CONNECT_SENTENCE.format(host=address_label(url))
     return not_a_model_list(url, status)
 
 
@@ -78,4 +81,5 @@ def list_models_at(address: str, api_key: str, timeout: float, http_client: Any 
     return answer.data
 
 
-__all__ = ["KeyCheckFailed", "address_label", "failure_sentence", "list_models_at", "lists_models", "not_a_model_list"]
+__all__ = ["CANNOT_CONNECT_SENTENCE", "KEY_REFUSED_SENTENCE", "KeyCheckFailed", "address_label", "failure_sentence",
+           "list_models_at", "lists_models", "not_a_model_list"]

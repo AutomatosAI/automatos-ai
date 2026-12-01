@@ -12,6 +12,11 @@ timeout, tools refused, request too large. What is pinned here:
 - a server that refuses tools gets no second call without them; OpenRouter's same wording still does;
 - after any of the six, no other provider's client is built or called;
 - no sentence carries the key; a refusal that matches nothing keeps today's handling;
+- every sentence fits the 200 characters a chat turn's error keeps, with a 40-character host and name;
+- a 404 that names no model sends the person to the address (Settings, or the install's setting), is
+  not remembered and is not reworded; a 404 that names the model is still "no model called";
+- the second call of the ``stream_options`` retry, and a reply that fails while it is read (a read
+  timeout, a dropped connection), say your own server's sentence too;
 - OpenRouter, NVIDIA and DeepSeek, on the same client, are unchanged.
 
 The real OpenAI SDK is used, with an httpx mock transport standing in for every address (as in
@@ -93,13 +98,22 @@ SENTENCES = {
     own_server_errors.CANNOT_CONNECT: f"Could not connect to the model server at {HOST}.",
     own_server_errors.KEY_REFUSED: f"The model server at {HOST} refused the key (HTTP 401).",
     own_server_errors.TIMEOUT: f"The model server at {HOST} did not answer in time.",
-    own_server_errors.TOOLS_REFUSED: (f"The model server at {HOST} refused the request because it carried tools. "
-                                      "Turn on tool calling in the server's own options, or turn off \"Can use "
-                                      f"tools\" for {MODEL} in Settings."),
-    own_server_errors.TOO_LARGE: (f"The model server at {HOST} answered that the request is larger than {MODEL} "
-                                  f"reads. This platform holds its size as {WINDOW:,} tokens: check that it matches "
-                                  "the server's."),
+    own_server_errors.TOOLS_REFUSED: (f"The model server at {HOST} refused the tools in this request. Turn on "
+                                      f"tool calling there, or turn off \"Can use tools\" for {MODEL}."),
+    own_server_errors.TOO_LARGE: (f"The model server at {HOST} says this request is larger than {MODEL} reads. "
+                                  f"Its size here is {WINDOW:,} tokens: check the server's."),
 }
+INSTALL_ADDRESS_NOT_FOUND = (f"The model server at {HOST} answered \"not found\" for this address. Check "
+                             "OWN_MODEL_BASE_URL on the API service, including /v1 where the server needs it.")
+WORKSPACE_ADDRESS_NOT_FOUND = (f"The model server at {SAVED_HOST} answered \"not found\" for this address. Check "
+                               "the address in Settings → Model keys, including /v1 where the server needs it.")
+DROPPED = f"The model server at {HOST} closed the connection before the reply was finished."
+ALL_REASONS = (*SENTENCES, own_server_errors.ADDRESS_NOT_FOUND, own_server_errors.CONNECTION_DROPPED)
+BARE_404 = {"detail": "Not Found"}
+STREAM_OPTIONS_REFUSED = {"error": {"message": "Unrecognized request argument supplied: stream_options",
+                                    "code": 400}}
+CHUNK = {"id": "c-1", "object": "chat.completion.chunk", "created": 0, "model": MODEL,
+         "choices": [{"index": 0, "delta": {"content": "Hel"}, "finish_reason": None}]}
 
 
 def _answer(status, body):
@@ -116,6 +130,22 @@ def _slow(request):
 
 def _completed(_request):
     return httpx.Response(200, json=COMPLETION)
+
+
+class _CutShort(httpx.SyncByteStream):
+    """A streamed reply that says one chunk, then fails while it is read."""
+
+    def __init__(self, error):
+        self._error = error
+
+    def __iter__(self):
+        yield f"data: {json.dumps(CHUNK)}\n\n".encode()
+        raise self._error
+
+
+def _cut_short(error):
+    return lambda _request: httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                           stream=_CutShort(error))
 
 
 ANSWERS = {
@@ -287,20 +317,138 @@ def test_each_servers_wording_is_read_as_its_reason(status, body, tools_sent, re
 @pytest.mark.parametrize("status, body, tools_sent", [
     (400, {"error": {"message": "temperature must be non-negative"}}, True),    # matches nothing
     (400, OLLAMA_TOOLS, False),                  # a tools refusal for a request that carried none
-    (404, {"detail": "Not Found"}, False),       # a bare 404: a wrong path, not a missing model
     (429, {"error": {"message": "Too many requests"}}, False),                  # the rate limit's own path
     (500, {"error": {"message": "CUDA out of memory"}}, False),
 ])
-def test_an_answer_that_matches_nothing_is_none_of_the_six(status, body, tools_sent):
+def test_an_answer_that_matches_nothing_is_none_of_the_reasons(status, body, tools_sent):
     assert own_server_errors.reason_for(_Answered(status, body), MODEL, tools_sent=tools_sent) is None
 
 
-@pytest.mark.parametrize("answer", [_answer(400, {"error": {"message": "temperature must be non-negative"}}),
-                                    _answer(404, {"detail": "Not Found"})])
-def test_a_refusal_that_matches_nothing_keeps_todays_handling(monkeypatch, db, answer):
-    _server(monkeypatch, answer)
-    with pytest.raises(openai.APIStatusError):
+def test_a_refusal_that_matches_nothing_keeps_todays_handling(monkeypatch, db):
+    _server(monkeypatch, _answer(400, {"error": {"message": "temperature must be non-negative"}}))
+    with pytest.raises(openai.BadRequestError):
         _plain(_install_call())
+
+
+def test_every_sentence_fits_the_chats_cut_with_a_long_host_and_a_long_name():
+    from consumers.chatbot.turn_errors import RAW_MESSAGE_CHARS
+
+    address = "http://" + "h" * 28 + ":8000/v1"
+    name = "m" * 40
+    assert len(own_server_errors.endpoint_check.address_label(address)) == 40
+    for reason in ALL_REASONS:
+        for from_key in (False, True):
+            said = own_server_errors.sentence(reason, _Answered(401, {}), address=address, model=name,
+                                              window=1_048_576, from_key=from_key)
+            assert len(said) < RAW_MESSAGE_CHARS, (reason, len(said))
+
+
+# ── a 404 that names no model: the address, not the model ──────────────────
+
+
+@pytest.mark.parametrize("from_key, expected", [(False, INSTALL_ADDRESS_NOT_FOUND), (True, WORKSPACE_ADDRESS_NOT_FOUND)])
+def test_a_404_that_names_no_model_sends_the_person_to_the_address(monkeypatch, db, from_key, expected):
+    _server(monkeypatch, _answer(404, BARE_404))
+    llm_config = (_install_call(api_key=WORKSPACE_KEY, base_url=SAVED, endpoint_from_key=True) if from_key
+                  else _install_call())
+
+    for call in (_plain, _streamed):
+        error = _raised(call, llm_config)
+        assert isinstance(error, OwnServerCallFailed) and error.reason == own_server_errors.ADDRESS_NOT_FOUND
+        assert str(error) == expected
+
+
+def test_a_404_that_names_the_model_is_still_no_model_called(monkeypatch, db):
+    _server(monkeypatch, _answer(404, OLLAMA_NOT_FOUND))
+    error = _raised(_plain, _install_call())
+    assert isinstance(error, ProviderModelUnavailableError)
+    assert str(error) == SENTENCES[own_server_errors.NO_SUCH_MODEL]
+
+
+def test_a_404_that_names_no_model_is_not_remembered_or_reworded(monkeypatch, sessions, manager_calls):
+    """A server on port 4040 has "404" in its host: the manager's "unavailable or removed" never replaces it."""
+    session = sessions()
+    add_install_model(session, MODEL)
+    session.close()
+    monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "http://10.0.0.5:4040")
+    recorded = []
+    monkeypatch.setattr(model_refusals, "record_model_refusal", lambda **kwargs: recorded.append(kwargs))
+    _server(monkeypatch, _answer(404, BARE_404))
+
+    with pytest.raises(OwnServerCallFailed) as failed:
+        asyncio.run(LLMManager(config=_install_call()).generate_response(MESSAGES))
+
+    assert str(failed.value).startswith("The model server at http://10.0.0.5:4040 answered \"not found\"")
+    assert recorded == []
+
+
+# ── the stream_options retry, and a reply that fails while it is read ──────
+
+
+@pytest.mark.parametrize("second, reason", [
+    (_answer(401, KEY_REFUSED), own_server_errors.KEY_REFUSED),
+    (_unreachable, own_server_errors.CANNOT_CONNECT),
+    (_answer(400, VLLM_TOOLS), own_server_errors.TOOLS_REFUSED),
+])
+def test_the_stream_options_retry_says_your_own_servers_sentence_too(monkeypatch, db, second, reason):
+    seen, _built = _server(monkeypatch, _answer(400, STREAM_OPTIONS_REFUSED), second)
+
+    error = _raised(_streamed, _install_call())
+
+    assert str(error) == SENTENCES[reason]
+    assert len(seen) == 2 and "stream_options" in seen[0][1] and "stream_options" not in seen[1][1]
+
+
+def test_another_providers_stream_options_retry_fails_as_before(monkeypatch):
+    seen, _built = _server(monkeypatch, _answer(400, STREAM_OPTIONS_REFUSED), _answer(401, KEY_REFUSED))
+    llm_config = LLMConfig(provider=LLMProvider.OPENROUTER, model="vendor/some-model",
+                           api_key="openrouter-" + "example")
+
+    with pytest.raises(openai.AuthenticationError):
+        _streamed(llm_config)
+    assert len(seen) == 2
+
+
+def _streamed_saying(llm_config, said):
+    async def _collect(kind, text):
+        said.append((kind, text))
+
+    return asyncio.run(OpenAICompatibleProvider(llm_config).stream_response(MESSAGES, TOOLS, on_delta=_collect))
+
+
+@pytest.mark.parametrize("cut, expected", [
+    (httpx.ReadTimeout("timed out"), SENTENCES[own_server_errors.TIMEOUT]),
+    (httpx.RemoteProtocolError("peer closed connection without sending complete message body"), DROPPED),
+])
+def test_a_reply_that_fails_while_it_is_read_says_your_own_servers_sentence(monkeypatch, db, cut, expected):
+    _server(monkeypatch, _cut_short(cut))
+    said = []
+
+    with pytest.raises(OwnServerCallFailed) as failed:
+        _streamed_saying(_install_call(), said)
+
+    assert ("text", "Hel") in said  # the reply had started
+    assert str(failed.value) == expected
+
+
+def test_another_providers_reply_that_fails_while_it_is_read_fails_as_before(monkeypatch):
+    _server(monkeypatch, _cut_short(httpx.RemoteProtocolError("peer closed connection")))
+    llm_config = LLMConfig(provider=LLMProvider.OPENROUTER, model="vendor/some-model",
+                           api_key="openrouter-" + "example")
+
+    with pytest.raises(Exception) as failed:
+        _streamed_saying(llm_config, [])
+
+    assert not isinstance(failed.value, (OwnServerCallFailed, ProviderModelUnavailableError))
+
+
+@pytest.mark.parametrize("error, after_start, reason", [
+    (httpx.ReadTimeout("timed out"), True, own_server_errors.TIMEOUT),
+    (httpx.ReadError("connection reset"), True, own_server_errors.CONNECTION_DROPPED),
+    (httpx.ConnectError("connection refused"), False, own_server_errors.CANNOT_CONNECT),
+])
+def test_a_transport_error_is_read_by_when_it_happened(error, after_start, reason):
+    assert own_server_errors.reason_for(error, MODEL, tools_sent=False, after_start=after_start) == reason
 
 
 # ── request too large: the size the platform holds, when it can be read ────
@@ -315,15 +463,14 @@ def test_too_large_on_a_workspaces_own_server_names_that_servers_size(monkeypatc
     with usage_scope(workspace_id=workspace):
         error = _raised(_plain, llm_config)
 
-    assert str(error) == (f"The model server at {SAVED_HOST} answered that the request is larger than qwen3-8b "
-                          f"reads. This platform holds its size as {WORKSPACE_WINDOW:,} tokens: check that it "
-                          "matches the server's.")
+    assert str(error) == (f"The model server at {SAVED_HOST} says this request is larger than qwen3-8b reads. "
+                          f"Its size here is {WORKSPACE_WINDOW:,} tokens: check the server's.")
 
 
 def test_too_large_with_no_row_to_read_is_said_without_a_number(monkeypatch, sessions):
     _server(monkeypatch, _answer(422, TGI_TOO_LARGE))
     error = _raised(_plain, _install_call())
-    assert str(error) == f"The model server at {HOST} answered that the request is larger than {MODEL} reads."
+    assert str(error) == f"The model server at {HOST} says this request is larger than {MODEL} reads."
 
 
 def test_the_size_is_never_read_on_the_event_loop(monkeypatch, sessions):

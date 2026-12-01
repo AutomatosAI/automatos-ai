@@ -365,14 +365,16 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             said=" ".join(_provider_said(exc).split())[:300],
         )
 
-    def _own_server_error(self, exc: Exception, tools_sent: bool) -> Optional[ValueError]:
+    def _own_server_error(self, exc: Exception, tools_sent: bool, after_start: bool = False) -> Optional[ValueError]:
         """PRD-285 US-105: your own model server's plain sentence for ``exc`` (no such model, cannot
-        connect, key refused, timeout, tools refused, request too large), else None. Any other
-        provider: None, so nothing changes for it."""
+        connect, key refused, timeout, tools refused, request too large, an address that answers
+        "not found", a connection dropped after a streamed reply started: ``after_start``), else
+        None. Any other provider: None, so nothing changes for it."""
         if getattr(self.spec, "kind", None) != registry.KIND_OWN:
             return None
         address = self.config.base_url or registry.base_url_for(self.spec.slug) or ""
-        found = own_server_errors.plain_failure(exc, self.config, address=address, tools_sent=tools_sent)
+        found = own_server_errors.plain_failure(exc, self.config, address=address, tools_sent=tools_sent,
+                                                after_start=after_start)
         if found is None:
             return None
         reason, sentence = found
@@ -620,19 +622,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs = self._request_kwargs(messages, tools)
             kwargs["stream"] = True
             kwargs["stream_options"] = {"include_usage": True}
+            iterator = self._open_stream(kwargs)
             try:
-                iterator = self.client.chat.completions.create(**kwargs)
-            except Exception as exc:
-                typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
-                if typed is not None:
-                    raise typed from exc
-                if "stream_options" in str(exc):
-                    kwargs.pop("stream_options", None)
-                    iterator = self.client.chat.completions.create(**kwargs)
-                else:
-                    raise
-            for chunk in iterator:
-                loop.call_soon_threadsafe(handoff.put_nowait, chunk)
+                for chunk in iterator:
+                    loop.call_soon_threadsafe(handoff.put_nowait, chunk)
+            except Exception as exc:  # PRD-285 US-105: your own server failing while its reply is read
+                self._raise_own_server(exc, kwargs, after_start=True)
+                raise
 
         async def _produce():
             try:
@@ -664,6 +660,32 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         finally:
             await producer
         return assembler.response(self.spec.slug, streamed=streamed)
+
+    def _raise_own_server(self, exc: Exception, kwargs: Dict[str, Any], after_start: bool = False) -> None:
+        """Raise your own model server's plain sentence for ``exc`` when there is one; else return.
+        Any other provider: always returns, so its error is left exactly as it was."""
+        plain = self._own_server_error(exc, bool(kwargs.get("tools")), after_start=after_start)
+        if plain is not None:
+            raise plain from exc
+
+    def _open_stream(self, kwargs: Dict[str, Any]) -> Any:
+        """Open a streamed call. A server that refuses ``stream_options`` is asked once more without it.
+        The first call's refusals are typed as before; the second call's failure is your own server's
+        plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
+        try:
+            return self.client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
+            if typed is not None:
+                raise typed from exc
+            if "stream_options" not in str(exc):
+                raise
+        retry = {key: value for key, value in kwargs.items() if key != "stream_options"}
+        try:
+            return self.client.chat.completions.create(**retry)
+        except Exception as exc:
+            self._raise_own_server(exc, retry)
+            raise
 
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> LLMResponse:
         """Generate a response (synchronous)."""
