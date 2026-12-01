@@ -36,6 +36,8 @@ The ports above are the usual defaults of vLLM (8000) and Ollama (11434), from t
 
 **What the check does.** When you save, Automatos asks the server at that address for its list of models. It waits a short time and does not retry. If the server answers with a model list, the key is saved and active. If not, the key is saved but stays inactive, and the screen shows one sentence that says why. The sentences are in [When something goes wrong](#when-something-goes-wrong). A refused key is the only failure that is the key's fault. The others are about the address or the server.
 
+An inactive key is not used. The **Test** button checks a key, but it does not switch an inactive one on. When the server answers again, remove the key and add it again.
+
 If you leave the key empty, Automatos sends a placeholder value, because the protocol expects a key field. A server that needs no key ignores it.
 
 ## Or set it for the whole install
@@ -171,6 +173,16 @@ If the sections do not fit in what is left, Automatos leaves out sections of low
 
 Sections of the two highest priorities are never left out. These are the agent's identity, the product facts, the onboarding notes, the date and time, the owner's standing rules (these are capped in size), and, where the mode has them, the current task, the playbook, the mission and the planning history. If those alone are more than fits, the prompt stays over budget and a warning is logged. Other context, such as skills, memory, documents and tool lists, can be left out.
 
+**Before a request is sent, Automatos checks that it fits.** On a model that reads fewer than 128,000 tokens, the request must fit in the size the model reads, less the most the answer may use, less the safety margin. If it does not:
+
+1. Older turns of the conversation are summarised, as on any model.
+2. If the request then fits only without the tool definitions, they are left out. A chat reply is still written, and it ends with a line that says it was written without its tools. An agent run (a board task, a mission step, a heartbeat or a channel reply) is stopped before it starts, and its ticket shows why: a run without its tools would only look finished.
+3. If the request does not fit even without the tools, it is not sent, and the person sees why.
+
+A model whose **Can use tools** is off is sent no tools. That is your choice, so it is not reported and it does not stop a run.
+
+This check measures the first request of a turn. In a run with many tool steps, later requests grow with each step and are measured again only after the server refuses one.
+
 ## Tool calling
 
 An agent uses tools by sending tool definitions with each request. The server must accept them.
@@ -196,6 +208,9 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | The model server at {host} says this request is larger than {model} reads. Its size here is 32,767 tokens: check the server's. | The request is more than the server's real context size. The last sentence shows the size Automatos holds, when it can read it. | The size you entered against the size the server runs with. Lower the size in Automatos, or raise it on the server. |
 | The model server at {host} answered "not found" for this address. Check the address in Settings → Model keys, including /v1 where the server needs it. | A 404 that names no model: nothing answers at this path. For the install's own server, the last sentence reads "Check OWN_MODEL_BASE_URL on the API service, including /v1 where the server needs it." | The address, mostly `/v1`. |
 | The model server at {host} closed the connection before the reply was finished. | The connection was lost while the answer was streaming. | The server's log. Memory or restarts on the server. |
+| This reply was written without its tools: their definitions take N tokens, and {model} reads M, too few for them and this conversation. | The tools did not fit beside the conversation, so the reply was written without them. It may be wrong where it needed a tool. | Start a new chat, give the agent fewer tools, or use a model that reads more. |
+| This run was stopped before it started: its tools take N tokens, and {model} reads M, too few for them and the task. A run without its tools would only look finished. Give the agent a model that reads more. | An agent run could not be given its tools, so it was not started. | A model that reads more, or fewer tools for the agent. |
+| {model} reads M tokens, and this request needs N with room for its answer, so it was not sent. Shorten the request or use a model that reads more. | The request does not fit even without tools. Nothing was sent to the server. | Shorten the request, or use a model that reads more. |
 | Your own model server is not set up for {model}: add its address in Settings → Model keys, or set OWN_MODEL_BASE_URL on the API service. | The agent uses your server, but there is no address. | Add the server, or set `OWN_MODEL_BASE_URL`. |
 | The model {model} has not been added to your own model server. Add it in Settings → Model keys → Models. | The model has no entry for your server. | Add it in the **Models** window. |
 | The model {model} is not in this install's list of models on its own server (OWN_MODEL_MODELS). | The install's server has no such model in the list. | Add it to `OWN_MODEL_MODELS` and restart the API. |
@@ -225,8 +240,8 @@ These other parts of the platform choose their provider on their own, and adding
 
 | Part | What it uses today | What controls it |
 |---|---|---|
-| Orchestrator tier (Auto) and the heartbeat | The provider and model in the system settings category `orchestrator_llm`. | Settings → System Settings, `orchestrator_llm`. |
-| System tier (chat helpers, planner, verifier, document processing, RAG, memory integration, the language-to-SQL helper and other internal calls) | The provider and model in the system settings category `system_llm`. | Settings → System Settings, `system_llm`. |
+| Orchestrator tier (Auto) and the heartbeat | The provider and model in the system settings category `orchestrator_llm`. | The `orchestrator_llm` system settings. |
+| System tier (chat helpers, planner, verifier, document processing, RAG, memory integration, the language-to-SQL helper and other internal calls) | The provider and model in the system settings category `system_llm`. | The `system_llm` system settings. |
 | The decision engine | Off by default. When any of its modes is on, its provider setting is `openrouter` unless you change it. The other values it accepts are `typesafe`, `llm` (the System tier) and `bedrock`. | System settings category `decision_engine`: `provider`, `model` and the mode settings. |
 | Memory distilling | It runs on the System tier, so it uses that tier's provider. Only the model name has its own setting. | `memory.distill_model`, else `MEMORY_DISTILL_MODEL`, else the System tier's model. |
 | The spoken model (spoken turns of a chat) | `claude-haiku-5-5` on `anthropic`. If a key for that provider is open to the workspace, a spoken turn answers on it instead of on the agent's model. With no such key, or when policy refuses it, the turn stays on the agent's model. | `SPOKEN_MODE_MODEL` and `SPOKEN_MODE_PROVIDER`. Setting either to empty turns the spoken model off. |
@@ -242,5 +257,5 @@ This page does not cover these, because they are not built:
 
 - Embeddings on your own server.
 - Locking an `enterprise` install to your own server. The install lock accepts Amazon Bedrock only.
-- Helm chart values for your own server. On a chart install, set the three `OWN_MODEL_*` settings through the chart's free-form `config` map.
+- Helm chart values for your own server. On a chart install, set `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` through the chart's free-form `config` map. The chart does not yet pass a model server's key from the Secret, so a server that needs a key is not covered on a chart install. Do not put the key in `config`: it would be plain text in the pod spec.
 - A workspace's own server on the hosted edition, and on `enterprise` in Settings.
