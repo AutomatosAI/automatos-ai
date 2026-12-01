@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { canonicalProvider } from '@/lib/api/model-policy'
 import type { ApiKeyOut, ProviderOption } from './api-keys-types'
+import { OwnServerModelsDialog } from './own-server/own-server-models-dialog'
+import { OWN_SERVER_PROVIDER } from './own-server/own-server-types'
 
 type ActiveSource = 'byok' | 'platform' | 'managed' | 'none'
 
@@ -94,9 +96,17 @@ export function ApiKeyProviderRow({
 
         {hasKey && (
           <div className="flex items-center gap-2">
-            <code className="rounded bg-muted/50 px-2 py-0.5 text-xs font-mono">
-              {key.masked_key}
-            </code>
+            {key.masked_key ? (
+              <code className="rounded bg-muted/50 px-2 py-0.5 text-xs font-mono">
+                {key.masked_key}
+              </code>
+            ) : (
+              // PRD-285: a key saved with no key (your own model server) has nothing to mask.
+              <span className="text-xs text-muted-foreground" data-testid={`key-none-${provider.value}`}>
+                No key
+              </span>
+            )}
+            {provider.value === OWN_SERVER_PROVIDER && <OwnServerModelsDialog />}
             {!key.is_active && (
               <Badge
                 variant="outline"

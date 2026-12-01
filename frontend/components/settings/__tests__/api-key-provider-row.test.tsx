@@ -8,6 +8,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 
+// PRD-285: the "Models" dialog has its own test (own-server/__tests__); here only where it shows.
+vi.mock('../own-server/own-server-models-dialog', () => ({
+  OwnServerModelsDialog: () => <button type="button">Models</button>,
+}))
+
 import { ApiKeyProviderRow } from '../ApiKeyProviderRow'
 import type { ApiKeyOut } from '../api-keys-types'
 
@@ -80,5 +85,45 @@ describe('ApiKeyProviderRow (issue #830)', () => {
     )
 
     expect(screen.getByTitle('Test key')).toBeDisabled()
+  })
+})
+
+describe('ApiKeyProviderRow: your own model server (PRD-285)', () => {
+  const OWN_SERVER = { value: 'own_server', label: 'Your own model server' }
+
+  function renderFor(provider: typeof PROVIDER, keys: ApiKeyOut[]) {
+    render(
+      <ApiKeyProviderRow
+        provider={provider}
+        keys={keys}
+        byokOn={false}
+        hasPlatformKey={false}
+        testingKeyId={null}
+        onToggleByok={vi.fn()}
+        onTest={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+  }
+
+  it('shows "No key" for a key saved with no key, and a Models button on its row', () => {
+    renderFor(OWN_SERVER, [key({ provider: 'own_server', masked_key: '' })])
+
+    expect(screen.getByTestId('key-none-own_server')).toHaveTextContent('No key')
+    expect(screen.getByRole('button', { name: 'Models' })).toBeInTheDocument()
+  })
+
+  it('shows the masked key, and no "No key" or Models button, for any other provider', () => {
+    renderFor(PROVIDER, [key({ masked_key: 'sk-ab...cd12' })])
+
+    expect(screen.getByText('sk-ab...cd12')).toBeInTheDocument()
+    expect(screen.queryByTestId('key-none-openai')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Models' })).toBeNull()
+  })
+
+  it('offers Models only once a key is saved', () => {
+    renderFor(OWN_SERVER, [])
+
+    expect(screen.queryByRole('button', { name: 'Models' })).toBeNull()
   })
 })

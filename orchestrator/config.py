@@ -46,6 +46,12 @@ DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT = 90
 # a store that does not answer here as not configured, not down.
 QDRANT_URL_DEFAULT = "http://localhost:6333"
 
+# PRD-285 §5.5 rule 4: the least room to read a model on your own server may leave, by default.
+# Measured 1 Dec 2026 (tests/test_prd285_w1_what_a_turn_needs.py, a 32,767-token model, the full tool
+# surface): the fixed part of a turn is at most 19,976 tokens (chat: guaranteed sections 4,783 + tools
+# 15,193; task: 1,660 + 15,201). 24,000 is that plus about a fifth, for a first message and for growth.
+OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT = 24_000
+
 # PRD-279 US-303: what an API built without a version reports (a checkout's own build, the
 # test suite). images.yml builds every API image with AUTOMATOS_VERSION set.
 UNVERSIONED_BUILD = "dev"
@@ -147,6 +153,8 @@ class Config:
     CONTEXT_BUDGET_AWARENESS: int = int(os.getenv("CONTEXT_BUDGET_AWARENESS", "200"))
     CONTEXT_BUDGET_TOOLS: int = int(os.getenv("CONTEXT_BUDGET_TOOLS", "1000"))
     CONTEXT_BUDGET_SYSTEM_PROMPT: int = int(os.getenv("CONTEXT_BUDGET_SYSTEM_PROMPT", "600"))
+    # PRD-285 §5.5: the share of a model's window kept free because the model counts tokens its own way.
+    CONTEXT_FIT_MARGIN: float = float(os.getenv("CONTEXT_FIT_MARGIN", "0.05"))
     # Knowledge awareness: TTL for per-workspace capability map cached in Redis
     MEMORY_AWARENESS_CACHE_TTL_SECONDS: int = int(os.getenv("MEMORY_AWARENESS_CACHE_TTL_SECONDS", "600"))
     # L2 Decay: Ebbinghaus decay rate per hour (higher = faster forgetting).
@@ -301,6 +309,8 @@ class Config:
     # (core/llm/providers.py marks it byok_only).
     NVIDIA_API_KEY: str = os.getenv("NVIDIA_API_KEY")
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY")
+    # PRD-285: the key of the install's own model server, sent to OWN_MODEL_BASE_URL and nowhere else.
+    OWN_MODEL_API_KEY: str = os.getenv("OWN_MODEL_API_KEY")
     COHERE_API_KEY: str = os.getenv("COHERE_API_KEY")
 
     # LLM settings - loaded from database system_settings
@@ -695,6 +705,16 @@ class Config:
     # PRD-236 — base URLs of the other OpenAI-compatible providers (registry reads these).
     NVIDIA_BASE_URL: str = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    # PRD-285: where the install's own model server answers the OpenAI protocol (http or https,
+    # any address the operator names). Empty: the install has none.
+    OWN_MODEL_BASE_URL: str = os.getenv("OWN_MODEL_BASE_URL", "")
+    # PRD-285 §5.4: the models on that server, a JSON list of {"model_id", "context_window",
+    # "max_output_tokens"?, "supports_functions"?, "supports_vision"?}; seeded at the leader stage.
+    OWN_MODEL_MODELS: str = os.getenv("OWN_MODEL_MODELS", "")
+    # PRD-285 §5.5 rule 4: the least room to read (window less most output less margin) a model may leave.
+    # The default's measurement is by OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT.
+    OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS",
+                                                    str(OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)))
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).

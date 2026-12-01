@@ -46,12 +46,26 @@ def is_the_agents_model(configured: Optional[str], called: Optional[str]) -> boo
     return called == configured or called.endswith("/" + configured)
 
 
+def remembers_refusals(provider: Optional[str]) -> bool:
+    """Is a refusal from ``provider`` remembered? Not from your own model server (PRD-285 B11): its
+    "no such model" means a mistyped name or another model loaded, never a model gone from a
+    catalogue, so the row keeps its status and the agent is not marked."""
+    from core.llm.providers import KIND_OWN, get_spec
+
+    spec = get_spec(provider)
+    return not (spec is not None and spec.kind == KIND_OWN)
+
+
 @off_loop
 def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, said: str) -> None:
     """Record a definitive refusal. Best effort (F105): off the event loop, in its
-    own session, and never raised into the call that was refused."""
+    own session, and never raised into the call that was refused. Nothing is
+    recorded for a provider whose refusals are not remembered (``remembers_refusals``)."""
     from core.database.database import SessionLocal
 
+    if not remembers_refusals(provider):
+        logger.info("[model-refusal] %s's answer about %s is not remembered", provider, model)
+        return
     db = SessionLocal()
     try:
         routes = db.execute(

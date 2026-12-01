@@ -14,6 +14,13 @@ Rows are inserted with ``source='default'`` (the enum value the schema always
 anticipated) and ``approval_status='approved'`` (they are the platform's own
 vetted picks; PRD-223 governance still quarantines them like any model later).
 
+PRD-285 §5.4: the install's own model server's models (active ``own_server``
+rows with no workspace, seeded from ``OWN_MODEL_MODELS``) are installed too, as
+the install's seed installs them for every workspace that existed then, so a
+workspace created after start-up can pick them before the next seed. They are
+never the primary. A failure there is rolled back to its own savepoint and
+logged; the rest of the seeding goes on.
+
 Idempotent: the (workspace_id, model_id) unique constraint + existence checks
 make re-runs no-ops. Never raises into provisioning — a workspace without
 seeded models is degraded, not broken, and the failure is logged loudly.
@@ -67,6 +74,25 @@ def pick_base_models(db: Session) -> list[LLMModel]:
     return picked
 
 
+def install_own_server_models(db: Session, ws_id: Any, existing: set) -> int:
+    """Install the install's own model server's models for ``ws_id`` (PRD-285 §5.4): every active
+    ``own_server`` row with no workspace that the workspace does not hold yet, as the install's seed
+    installs them (``core/llm/own_server_catalog.py``). In a savepoint of its own: a failure is
+    rolled back to it, logged, and answered with 0, so it never breaks provisioning."""
+    from core.llm import own_server_models as own
+
+    try:
+        with db.begin_nested():
+            rows = [row for row in own.rows_for_server(db, None).all() if row.id not in existing]
+            for row in rows:
+                db.add(WorkspaceModel(workspace_id=ws_id, model_id=row.id, is_active=True, source="admin"))
+    except Exception:
+        logger.exception("[ModelSeed] the install's own model server's models were not installed for "
+                         "workspace %s", ws_id)
+        return 0
+    return len(rows)
+
+
 def seed_workspace_models(db: Session, ws_id: Any) -> Optional[str]:
     """Seed base models into ``workspace_models`` + set the primary.
 
@@ -86,7 +112,8 @@ def seed_workspace_models(db: Session, ws_id: Any) -> Optional[str]:
             .all()
         }
         base = pick_base_models(db)
-        if not base and not existing:
+        own_installed = install_own_server_models(db, ws_id, existing)
+        if not base and not existing and not own_installed:
             logger.error(
                 "[ModelSeed] no OpenRouter-served base models in llm_models — "
                 "workspace %s starts with an empty model mapping", ws_id

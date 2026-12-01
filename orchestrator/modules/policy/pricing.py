@@ -63,6 +63,24 @@ def estimate_cost_usd(
     return price.cost_for(input_tokens, output_tokens)
 
 
+def estimate_route_cost_usd(
+    db: Any, model_id: str, provider: Optional[str], input_tokens: int, output_tokens: int
+) -> Optional[float]:
+    """:func:`estimate_cost_usd` for a call whose serving provider is known.
+
+    A provider that bills nothing (price multiplier 0: NVIDIA's trial, your own model
+    server, PRD-285 §5.8) costs 0.0 whatever a row of the same name on another provider
+    is priced at: the registry finds a model by name, and the name is not the route.
+    Any other provider (or none) is priced by name, as before.
+    """
+    if provider:
+        from core.llm.providers import price_multiplier_for
+
+        if price_multiplier_for(provider) <= 0:
+            return 0.0
+    return estimate_cost_usd(db, model_id, input_tokens, output_tokens)
+
+
 def flat_rate_per_1k() -> float:
     """The documented LAST-RESORT flat $/1k-token rate (PRD-192 S3, F059).
 

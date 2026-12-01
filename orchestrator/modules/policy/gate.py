@@ -67,6 +67,9 @@ class ToolCall:
     # a caller knows the model + token estimate it passes them; otherwise the
     # budget check uses spend-to-date only (still catches an already-over budget).
     model_id: Optional[str] = None
+    # PRD-285 §5.8: the serving provider of that model, when the caller knows it. A provider
+    # that bills nothing prices the call at 0 whatever another route of the same name costs.
+    model_provider: Optional[str] = None
     est_input_tokens: int = 0
     est_output_tokens: int = 0
     # PRD-192 S1: the EXECUTOR's knowledge of whether this call is a Composio
@@ -179,8 +182,8 @@ class PolicyGate:
     def _budget_gate(self, call: ToolCall) -> Verdict:
         projected_cost = 0.0
         if call.model_id and (call.est_input_tokens or call.est_output_tokens):
-            priced = _pricing.estimate_cost_usd(
-                self.db, call.model_id, call.est_input_tokens, call.est_output_tokens
+            priced = _pricing.estimate_route_cost_usd(
+                self.db, call.model_id, call.model_provider, call.est_input_tokens, call.est_output_tokens
             )
             projected_cost = priced or 0.0
         decision = _budget.check_budget(

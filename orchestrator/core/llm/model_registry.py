@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 from core.models import LLMModel
 
+OWN_SERVER = "own_server"  # PRD-285: your own model server (core.llm.own_server_models.OWN_SERVER)
+
 logger = logging.getLogger(__name__)
 
 
@@ -124,14 +126,17 @@ class ModelRegistry:
         })
     """
     
-    def __init__(self, db_session: Session):
+    def __init__(self, db_session: Session, workspace_id: Any = None):
         """
         Initialize model registry.
         
         Args:
             db_session: SQLAlchemy database session
+            workspace_id: The caller's workspace (PRD-285 §5.4): it lists and looks up only the
+                ``own_server`` rows of the server that serves it; with none, only the install's.
         """
         self.db = db_session
+        self.workspace_id = workspace_id
         self._cache: Optional[Dict[str, ModelInfo]] = None
         self.logger = logging.getLogger(__name__)
     
@@ -148,7 +153,7 @@ class ModelRegistry:
         Returns:
             List of ModelInfo objects
         """
-        query = self.db.query(LLMModel).filter(LLMModel.status == status)
+        query = self.db.query(LLMModel).filter(LLMModel.status == status, self._listed())
         
         if provider:
             query = query.filter(LLMModel.provider == provider)
@@ -177,18 +182,24 @@ class ModelRegistry:
         Returns:
             ModelInfo if found, None otherwise
         """
+        from core.llm.providers import normalize_slug
+
+        route = normalize_slug(provider) if provider else None
+        # PRD-285 §5.4: on your own model server only the row for the server that serves the
+        # caller's workspace, never another provider's row or a row found by name alone.
+        if route == OWN_SERVER:
+            return self._own_server_model(model_id, active_only)
         # PRD-236 W1: a vendor id may exist once per serving provider; prefer
         # the caller's route, then OpenRouter's row, then any row.
         q = self.db.query(LLMModel).filter(LLMModel.model_id == model_id)
         if active_only:
             q = q.filter(LLMModel.status == "active")
         model = None
-        if provider:
-            from core.llm.providers import normalize_slug
-            route = normalize_slug(provider)
-            if route:
-                model = q.filter(LLMModel.serving_provider == route).first()
+        if route:
+            model = q.filter(LLMModel.serving_provider == route).first()
         if model is None:
+            # PRD-285 §5.4: a name alone never selects a row on your own model server (it is one server's)
+            q = q.filter(LLMModel.serving_provider != OWN_SERVER)
             model = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
         
         if model:
@@ -198,6 +209,27 @@ class ModelRegistry:
         self.logger.warning(f"Model not found: {model_id}")
         return None
     
+    def _listed(self):
+        """The rows this registry's caller may see (PRD-285 §5.4): every row not on ``own_server``,
+        and the ``own_server`` rows of the server that serves its workspace (the install's with none)."""
+        from core.llm.own_server_models import install_rows_clause, listed_clause
+
+        if self.workspace_id is None:
+            return install_rows_clause()
+        return listed_clause(self.db, self.workspace_id)
+
+    def _own_server_model(self, model_id: str, active_only: bool) -> Optional[ModelInfo]:
+        """The ``own_server`` row for the server that serves the caller's workspace, else None.
+
+        ``own_server_row`` reads active rows only, so ``active_only=False`` changes nothing here."""
+        from core.llm.own_server_models import own_server_row
+
+        row = own_server_row(self.db, model_id, self.workspace_id)
+        if row is None:
+            self.logger.warning(f"Model not found on own_server: {model_id}")
+            return None
+        return self._model_to_info(row)
+
     def get_models_by_provider(self, provider: str) -> List[ModelInfo]:
         """
         Get all models for a specific provider.
@@ -433,15 +465,16 @@ class ModelRegistry:
 
 
 # Convenience function for quick access
-def get_model_registry(db_session: Session) -> ModelRegistry:
+def get_model_registry(db_session: Session, workspace_id: Any = None) -> ModelRegistry:
     """
     Get a ModelRegistry instance.
     
     Args:
         db_session: SQLAlchemy database session
+        workspace_id: The caller's workspace (PRD-285 §5.4), when it has one
         
     Returns:
         ModelRegistry instance
     """
-    return ModelRegistry(db_session)
+    return ModelRegistry(db_session, workspace_id)
 

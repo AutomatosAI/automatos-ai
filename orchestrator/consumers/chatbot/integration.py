@@ -75,6 +75,7 @@ class SmartChatIntegration:
         attachment_ids: Optional[List[str]] = None,
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
+        llm_manager: Any = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request using smart orchestration.
@@ -93,6 +94,8 @@ class SmartChatIntegration:
             model_id: PRD-127 model identifier for vision capability check
             viewer_subject_id: PRD-206 S7 — the driving human
                 (``user:{users.id}``) for the Q7 private-scope recall guard
+            llm_manager: PRD-285 §5.5 — the turn's manager; the prompt is sized to
+                its model's window, output budget and tools
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -105,6 +108,7 @@ class SmartChatIntegration:
             attachment_ids=attachment_ids,
             model_id=model_id,
             viewer_subject_id=viewer_subject_id,
+            llm_manager=llm_manager,
         )
 
     async def store(

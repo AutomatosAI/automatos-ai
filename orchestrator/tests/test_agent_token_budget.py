@@ -90,7 +90,8 @@ def test_model_ceiling_read_from_the_registry():
     model_row = MagicMock()
     model_row.max_output_tokens = 16384
     db = MagicMock()
-    db.query.return_value.filter_by.return_value.first.return_value = model_row
+    # PRD-285 §5.4: read by name with filter(name, not own_server), never filter_by(name)
+    db.query.return_value.filter.return_value.first.return_value = model_row
 
     factory = _factory_with_session(db)
     assert factory._model_ceiling("gpt-4o") == 16384
@@ -98,7 +99,7 @@ def test_model_ceiling_read_from_the_registry():
 
 def test_no_ceiling_when_model_not_in_registry():
     db = MagicMock()
-    db.query.return_value.filter_by.return_value.first.return_value = None
+    db.query.return_value.filter.return_value.first.return_value = None
 
     factory = _factory_with_session(db)
     assert factory._model_ceiling("ghost/model") is None

@@ -56,6 +56,7 @@ class LLMProvider(Enum):
     # (core/llm/clients/openai_compatible_client.py); specs in core/llm/providers.py.
     NVIDIA = "nvidia"  # build.nvidia.com hosted open models (trial endpoint, BYO key)
     DEEPSEEK = "deepseek"  # DeepSeek direct API
+    OWN_SERVER = "own_server"  # PRD-285: a model server the organisation runs (vLLM, Ollama, ...)
 
 
 class EmbeddingProvider(Enum):

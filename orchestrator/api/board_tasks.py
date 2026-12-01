@@ -1410,27 +1410,28 @@ def _estimate_board_task_cost_usd(db, task_id: int, agent_id: int) -> float:
         )
         est_in = count_tokens(prompt_text or "")
 
-        model_id = None
+        model_id = provider = None
         est_out = 0
         agent = db.query(Agent).get(agent_id) if agent_id else None
         mc = getattr(agent, "model_config", None) or {}
         if isinstance(mc, dict):
             model_id = mc.get("model_id")
+            provider = mc.get("provider")  # PRD-285 §5.8: a free route costs 0 whatever the name
             try:
                 est_out = int(mc.get("max_tokens") or 0)
             except (TypeError, ValueError):
                 est_out = 0
         if model_id and not est_out:
             try:
-                from core.models import LLMModel
+                from core.llm.model_size import sizing_row  # PRD-285 §5.4: the row for the agent's server
 
-                m = db.query(LLMModel).filter_by(model_id=model_id).first()
+                m = sizing_row(db, model_id, provider, getattr(agent, "workspace_id", None))
                 est_out = int(m.max_output_tokens or 0) if m else 0
             except Exception:
                 est_out = 0
 
         if model_id:
-            priced = _pricing.estimate_cost_usd(db, model_id, est_in, est_out)
+            priced = _pricing.estimate_route_cost_usd(db, model_id, provider, est_in, est_out)
             if priced is not None:
                 return float(priced)
         # No model / registry miss ⇒ the ONE flat last-resort, inside pricing.

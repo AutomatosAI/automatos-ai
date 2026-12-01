@@ -1,5 +1,5 @@
 {
-  "route_count": 1064,
+  "route_count": 1068,
   "routes": [
     {
       "method": "GET",
@@ -1844,6 +1844,22 @@
     {
       "method": "POST",
       "path": "/api/marketplace/llm/models/{model_id:path}/uninstall"
+    },
+    {
+      "method": "POST",
+      "path": "/api/marketplace/llm/own-server/models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/marketplace/llm/own-server/models/available"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
     },
     {
       "method": "GET",

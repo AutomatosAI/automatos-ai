@@ -145,7 +145,21 @@ def _cache_row(db, cache_model: Any, model_id: str) -> Any:
 def resolve_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
     """``_route_price`` plus the ``model_id`` it priced, which ``price_call`` reads
     for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2)."""
-    return {**_route_price(db, model_id, provider), "model_id": model_id}
+    price = _own_server_price(provider) or _route_price(db, model_id, provider)
+    return {**price, "model_id": model_id}
+
+
+def _own_server_price(provider: Optional[str]) -> Optional[Dict[str, Any]]:
+    """PRD-285 §5.4, §5.8: a call on your own model server is free, priced without reading a row (a
+    name there may be another workspace's model). None for any other provider."""
+    from core.llm.own_server_models import OWN_SERVER
+    from core.llm.providers import get_spec, normalize_slug
+
+    if normalize_slug(provider) != OWN_SERVER:
+        return None
+    spec = get_spec(OWN_SERVER)
+    return {"input_per_1k": 0.0, "output_per_1k": 0.0, "tier": spec.kind if spec else TIER_UNKNOWN,
+            "source": "route", "multiplier": 1.0}
 
 
 def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
@@ -153,8 +167,9 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
     that served ``model_id``. ``source`` names where the price came from so a
     test (or a curious operator) can tell an estimate from a catalogue price.
     An unpriced row (``_has_price``) is passed over, as a missing row is (#829)."""
-    from sqlalchemy import or_
+    from sqlalchemy import and_, or_
 
+    from core.llm.own_server_models import OWN_SERVER
     from core.llm.providers import get_spec, normalize_slug, price_multiplier_for
     from core.models.core import LLMModel
 
@@ -182,7 +197,10 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
         db.query(LLMModel)
         .filter(
             LLMModel.model_id == model_id,
-            or_(LLMModel.input_cost_per_1k_tokens.isnot(None), LLMModel.output_cost_per_1k_tokens.isnot(None)),
+            and_(  # PRD-285 §5.4: a read by name never answers with one server's own_server row
+                or_(LLMModel.input_cost_per_1k_tokens.isnot(None), LLMModel.output_cost_per_1k_tokens.isnot(None)),
+                LLMModel.serving_provider != OWN_SERVER,
+            ),
         )
         .first()
     )

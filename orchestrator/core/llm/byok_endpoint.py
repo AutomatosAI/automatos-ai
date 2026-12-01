@@ -28,6 +28,13 @@ from core.llm import providers
 from core.llm.clients.azure_v1 import v1_base_url
 
 
+# PRD-285 §5.2: an address kept as typed must name its scheme; the server calls nothing else.
+_ADDRESS_SCHEMES = ("http://", "https://")
+MALFORMED_ADDRESS = "That address can't be read. Check it and try again."
+# A key in the address's query would be stored and logged in clear; the key field is encrypted.
+QUERY_REFUSED = "The address can't have a ? or # part. Put the key in the key field."
+
+
 class EndpointRefused(ValueError):
     """The endpoint can't be used. The message is written for the user."""
 
@@ -48,36 +55,70 @@ def endpoint_required(provider: Optional[str], guarded: Optional[bool] = None) -
     """Must a key for this provider be saved with an endpoint?
 
     On saas the env endpoint belongs to the platform, never to a workspace, so the
-    key needs its own. Self-hosted, the operator's ``AZURE_OPENAI_ENDPOINT`` can
-    stand in.
+    key needs its own. Self-hosted, the install's own endpoint for the provider
+    (``providers.install_endpoint``: Azure's ``AZURE_OPENAI_ENDPOINT``, your own model
+    server's ``OWN_MODEL_BASE_URL``) can stand in.
     """
     if not takes_endpoint(provider):
         return False
-    return _guarded(guarded) or not config.AZURE_OPENAI_ENDPOINT
+    return _guarded(guarded) or not providers.install_endpoint(provider)
+
+
+def workspace_key_refusal(provider: Optional[str], guarded: Optional[bool] = None) -> Optional[str]:
+    """Why a workspace may not save its own key for this provider in this edition, or None.
+
+    PRD-285 §5.2: your own model server is a workspace's only where the edition does not guard a
+    workspace's endpoint, until Wave 4 pins the call (``providers.workspace_key_allowed``).
+    """
+    if providers.workspace_key_allowed(provider, _guarded(guarded)):
+        return None
+    return "A workspace can't add its own model server on this edition."
 
 
 def clean_endpoint(provider: Optional[str], raw: Optional[str], guarded: Optional[bool] = None) -> Optional[str]:
-    """The endpoint to store with a key, normalised to its v1 base URL; None when blank.
+    """The endpoint to store with a key, normalised by the provider's ``endpoint_form``: Azure's
+    to its v1 base URL, any other kept as typed (PRD-285 §5.2); None when blank.
 
-    Raises ``EndpointRefused`` for a provider that takes no endpoint, a URL with no
-    host, or (saas) one the server may not call.
+    Raises ``EndpointRefused`` for a provider that takes no endpoint, a URL with a credential
+    in it or with no host, or (saas) one the server may not call.
     """
     text = (raw or "").strip()
     if not text:
         return None
     if not takes_endpoint(provider):
         raise EndpointRefused(f"A {provider} key takes no endpoint.")
-    if "@" in urlsplit(text if "://" in text else f"https://{text}").netloc:
+    if "@" in _split(text if "://" in text else f"https://{text}").netloc:
         # A credential in the URL would be stored and logged in clear; the key field is encrypted.
         raise EndpointRefused("Put the key in the key field, not in the endpoint URL.")
-    try:
-        url = v1_base_url(text)
-    except ValueError as exc:
-        raise EndpointRefused(str(exc)) from exc
+    url = _normalised(provider, text)
     refusal = endpoint_refusal(url, guarded)
     if refusal:
         raise EndpointRefused(refusal)
     return url
+
+
+def _normalised(provider: Optional[str], text: str) -> str:
+    """``text`` in the form the provider's spec names (``endpoint_form``)."""
+    spec = providers.get_spec(provider)
+    if spec is not None and spec.endpoint_form == providers.ENDPOINT_AZURE_V1:
+        try:
+            return v1_base_url(text)
+        except ValueError as exc:
+            raise EndpointRefused(str(exc)) from exc
+    parts = _split(text)
+    if not text.lower().startswith(_ADDRESS_SCHEMES) or not parts.hostname:
+        raise EndpointRefused("The address must start with http:// or https:// and name a host.")
+    if parts.query or parts.fragment:
+        raise EndpointRefused(QUERY_REFUSED)
+    return text
+
+
+def _split(text: str) -> Any:
+    """``urlsplit(text)``; a malformed address (``http://[::1``) is an ``EndpointRefused``, not a crash."""
+    try:
+        return urlsplit(text)
+    except ValueError as exc:
+        raise EndpointRefused(MALFORMED_ADDRESS) from exc
 
 
 def endpoint_refusal(url: str, guarded: Optional[bool] = None) -> Optional[str]:
@@ -117,5 +158,5 @@ def with_key_endpoint(llm_config: Any, workspace_id: Any) -> Any:
 
 __all__ = [
     "EndpointRefused", "clean_endpoint", "endpoint_http_client", "endpoint_refusal",
-    "endpoint_required", "takes_endpoint", "with_key_endpoint",
+    "endpoint_required", "takes_endpoint", "with_key_endpoint", "workspace_key_refusal",
 ]

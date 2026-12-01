@@ -71,6 +71,8 @@ INPUT_FILES = (
     "core/llm/list_prices.py",
     "core/llm/model_policy_install.py",
     "core/llm/new_agent_model.py",
+    "core/llm/own_server_catalog.py",
+    "core/llm/own_server_models.py",
     "core/monitoring/request_log_guard.py",
     "core/services/anthropic_catalog_sync.py",
     "core/workspaces/audit.py",
@@ -84,10 +86,13 @@ INPUT_GLOBS = ("scripts/seed_*.py",)
 # The orchestrator modules a seeder may import without hashing them.
 UNHASHED_MODULES = ("core.models", "core.database", "config")
 # The config values the seeders read (seed_local_first_run, seed_system_settings,
-# seed_brand_designer, install_policy_seed). AUTH_EDITION is read through core.editions.
+# seed_brand_designer, install_policy_seed, leader_stage and seed_models for your own model
+# server's list and the two size settings that judge its entries). AUTH_EDITION is read
+# through core.editions.
 CONFIG_NAMES = (
     "AUTH_EDITION",
     "CLI_RUNTIME_ENABLED",
+    "CONTEXT_FIT_MARGIN",
     "DEFAULT_WORKSPACE_ID",
     "ENTERPRISE_ALLOWED_MODELS",
     "ENTERPRISE_DEFAULT_MODEL",
@@ -96,6 +101,8 @@ CONFIG_NAMES = (
     "ENTERPRISE_SYSTEM_MODEL",
     "LOCAL_OPERATOR_EMAIL",
     "NEXT_PUBLIC_API_URL",
+    "OWN_MODEL_MIN_INPUT_TOKENS",
+    "OWN_MODEL_MODELS",
 )
 # Never inputs: bytecode a run writes, and editor or Finder files on a bind mount.
 SKIPPED_DIRS = ("__pycache__",)

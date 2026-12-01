@@ -6,12 +6,13 @@ CRUD endpoints for user-provided API keys (Bring Your Own Key).
 Keys are encrypted at rest using the platform's EncryptionService.
 """
 
+import asyncio
 import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -21,7 +22,8 @@ from core.database.database import get_db
 from core.models.core import UserApiKey
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
-from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
+from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required, workspace_key_refusal
+from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
@@ -33,16 +35,26 @@ router = APIRouter(prefix="/api/keys", tags=["API Keys"])
 
 # PRD-236: the registry is the one list of providers (core/llm/providers.py).
 SUPPORTED_PROVIDERS = provider_registry.byok_slugs()
-# A customer's endpoint must answer the key check quickly or the save fails.
+# A customer's endpoint (Azure's, your own model server's) must answer the key check quickly or the save fails.
 AZURE_CHECK_TIMEOUT_SECONDS = 15.0
 KEY_VALID = "API key is valid"
+KEY_MIN_LENGTH = 8  # every provider whose key is not optional (PRD-285 §5.3)
+# A key this short is masked whole: showing any of it would show most of it.
+MASK_WHOLE_BELOW = KEY_MIN_LENGTH
+MASK_WHOLE = "********"
+# PRD-285 §5.3: the install's key for its own model server is OWN_MODEL_API_KEY and nothing else.
+OWN_SERVER_PLATFORM_KEY_REFUSED = (
+    "This install's key for its own model server is set with OWN_MODEL_API_KEY, not here."
+)
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
 
 class ApiKeyCreate(BaseModel):
     provider: str = Field(..., description="LLM provider name")
-    api_key: str = Field(..., min_length=8, description="The raw API key")
+    # At least KEY_MIN_LENGTH characters, except for a provider whose key is optional (PRD-285 §5.3):
+    # the rule needs the provider, so it is the model validator below, not a field limit.
+    api_key: str = Field(..., description="The raw API key (may be empty where the provider's key is optional)")
     display_name: Optional[str] = Field(None, description="Friendly label")
     base_url: Optional[str] = Field(
         None, max_length=2048, description="The key's own endpoint (Azure: https://<resource>.openai.azure.com)"
@@ -51,6 +63,15 @@ class ApiKeyCreate(BaseModel):
         None, max_length=WORKSPACE_ID_MAX_LENGTH,
         description="Anthropic only: the workspace an organization-level key bills (wrkspc_…)",
     )
+
+    @model_validator(mode="after")
+    def _key_long_enough(self) -> "ApiKeyCreate":
+        """A key of at least ``KEY_MIN_LENGTH`` characters, as the field required before PRD-285;
+        any length, empty included, for a provider whose key is optional (your own model server)."""
+        spec = provider_registry.get_spec(self.provider)
+        if len(self.api_key) < KEY_MIN_LENGTH and not (spec and spec.key_optional):
+            raise ValueError(f"The API key must be at least {KEY_MIN_LENGTH} characters.")
+        return self
 
 
 class ApiKeyValidation(BaseModel):
@@ -95,7 +116,12 @@ class PlatformKeyCreate(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────
 
 def _mask_key(raw: str) -> str:
-    """Return first 5 and last 4 chars with dots in between."""
+    """Return first 5 and last 4 chars with dots in between. The no-key placeholder is no key, so
+    it shows as nothing (PRD-285 §5.3); a key shorter than ``MASK_WHOLE_BELOW`` is masked whole."""
+    if raw == provider_registry.NO_KEY_PLACEHOLDER:
+        return ""
+    if len(raw) < MASK_WHOLE_BELOW:
+        return MASK_WHOLE
     if len(raw) <= 12:
         return raw[:3] + "..." + raw[-2:]
     return raw[:5] + "..." + raw[-4:]
@@ -138,7 +164,8 @@ def _key_endpoint(provider: str, raw: Optional[str]) -> Optional[str]:
     except EndpointRefused as exc:
         raise HTTPException(400, str(exc)) from exc
     if endpoint is None and endpoint_required(provider):
-        raise HTTPException(400, "Enter the endpoint for this key, e.g. https://<resource>.openai.azure.com")
+        spec = provider_registry.get_spec(provider)
+        raise HTTPException(400, f"Enter the endpoint for this key, e.g. {spec.endpoint_placeholder}")
     return endpoint
 
 
@@ -173,16 +200,35 @@ def _check_google(_provider: str, raw_key: str, _base_url: Optional[str], _works
 
 
 def _check_openai_compatible(
-    provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None,
+    provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None,
 ) -> str:
-    """OpenRouter, NVIDIA, DeepSeek: a models-list call against the provider's own base URL (PRD-236 S0.3)."""
-    from openai import OpenAI
+    """OpenRouter, NVIDIA, DeepSeek: a models-list call against the provider's own base URL (PRD-236 S0.3).
+    A provider whose key carries its own address (your own model server) is asked there instead
+    (``_check_key_address``, PRD-285 §5.3)."""
     spec = provider_registry.get_spec(provider)
+    if spec.endpoint_placeholder:
+        return _check_key_address(spec, raw_key, base_url)
+    from openai import OpenAI
     kwargs = {"api_key": raw_key, "base_url": provider_registry.base_url_for(spec.slug)}
     headers = provider_registry.headers_for(spec.slug)
     if headers:
         kwargs["default_headers"] = headers
     OpenAI(**kwargs).models.list()
+    return KEY_VALID
+
+
+def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
+    """A models-list call at the address saved with the key, else the install's own, with a
+    timeout and no retries, as Azure's check (PRD-285 §5.3). A failure raises ``KeyCheckFailed``
+    with a plain sentence naming the host and the reason; with no address there is nothing to ask."""
+    from core.llm.byok_endpoint import endpoint_http_client
+    from core.llm.endpoint_check import list_models_at
+
+    address = base_url or provider_registry.install_endpoint(spec.slug)
+    if not address:
+        return "Key saved (no address to check it against)"
+    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
+    list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
     return KEY_VALID
 
 
@@ -247,7 +293,11 @@ async def _validate_provider_key(
             tested_at=tested_at,
         )
     try:
-        message = check(provider, raw_key, base_url, workspace_id)
+        # The check is a blocking network call (up to AZURE_CHECK_TIMEOUT_SECONDS at a dead address):
+        # it runs in a worker thread so the event loop keeps serving every other request.
+        message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
+    except KeyCheckFailed as refused:  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
+        return ApiKeyValidation(valid=False, message=str(refused), tested_at=tested_at)
     except Exception as e:
         return ApiKeyValidation(valid=False, message=f"Invalid key: {str(e)[:200]}", tested_at=tested_at)
     return ApiKeyValidation(valid=True, message=message, tested_at=tested_at)
@@ -271,6 +321,52 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
         settings["byok_overrides"] = overrides
         workspace.settings = settings
         flag_modified(workspace, "settings")
+
+
+def _workspace_key_provider(body: ApiKeyCreate) -> str:
+    """The lower-cased provider a workspace saves its own key for: 400 when unsupported, 422 when
+    an install lock refuses it (PRD-284), 400 when this edition keeps the provider from a
+    workspace's own key (PRD-285 §5.2), before its endpoint is looked at."""
+    provider = body.provider.lower()
+    if provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
+    _enforce_install_provider(provider)
+    _refuse_workspace_key(provider)
+    return provider
+
+
+def _refuse_workspace_key(provider: str) -> None:
+    """400 with ``workspace_key_refusal``'s sentence when this edition keeps the provider from a
+    workspace's own key (PRD-285 §5.2): checked when a key is saved and again when it is tested."""
+    refusal = workspace_key_refusal(provider) if provider_registry.get_spec(provider) else None
+    if refusal:
+        raise HTTPException(400, refusal)
+
+
+# PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in
+# place of the install's own key (OWN_MODEL_API_KEY).
+NO_KEY_NO_ADDRESS = "Enter your model server's address, or a key for this install's model server."
+
+
+def _key_to_store(provider: str, raw: str, endpoint: Optional[str] = None) -> str:
+    """The key saved and checked: as given, or the no-key placeholder for an empty key where the
+    provider's key is optional (PRD-285 §5.3), so the row always decrypts to a key to send. An empty
+    key with no address of its own is a 400 (``NO_KEY_NO_ADDRESS``)."""
+    spec = provider_registry.get_spec(provider)
+    if spec is not None and spec.key_optional and not raw.strip():
+        if not endpoint:
+            raise HTTPException(400, NO_KEY_NO_ADDRESS)
+        return provider_registry.NO_KEY_PLACEHOLDER
+    return raw
+
+
+def _default_key_name(provider: str, typed: str) -> str:
+    """The name a key is saved under when none is given: "My <Provider> Key", or for your own model
+    server (kind ``own``) the provider's label, "Your own model server" (PRD-285)."""
+    spec = provider_registry.get_spec(provider)
+    if spec is not None and spec.kind == provider_registry.KIND_OWN:
+        return spec.label
+    return f"My {typed.title()} Key"
 
 
 def _enforce_install_provider(provider: str) -> None:
@@ -304,15 +400,12 @@ async def add_api_key(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    provider = body.provider.lower()
-    if provider not in SUPPORTED_PROVIDERS:
-        raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
-    _enforce_install_provider(provider)
-
+    provider = _workspace_key_provider(body)
     endpoint = _key_endpoint(provider, body.base_url)
     workspace_id = _key_workspace(provider, body.workspace_id)
+    raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
-    encrypted = encryption.encrypt(body.api_key)
+    encrypted = encryption.encrypt(raw_key)
 
     # PRD-222 US-006 — validate BEFORE the key is trusted (the badge must never
     # lie). user_api_keys has no test_status/tested_at column and this branch
@@ -320,7 +413,7 @@ async def add_api_key(
     # persisted where _resolve_api_key filters (is_active) and where the frontend
     # BYOK badge reads (is_active); tested_at rides on last_used_at. A dead key is
     # stored is_active=False → it never resolves and never wears a "BYOK" badge.
-    validation = await _validate_provider_key(provider, body.api_key, endpoint, workspace_id=workspace_id)
+    validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
 
     row = UserApiKey(
         workspace_id=ctx.workspace_id,
@@ -328,8 +421,8 @@ async def add_api_key(
         encrypted_key=encrypted,
         base_url=endpoint,
         provider_workspace_id=workspace_id,
-        key_fingerprint=key_fingerprint(body.api_key) if workspace_id else None,
-        display_name=body.display_name or f"My {body.provider.title()} Key",
+        key_fingerprint=key_fingerprint(raw_key) if workspace_id else None,
+        display_name=body.display_name or _default_key_name(provider, body.provider),
         is_active=validation.valid,
         usage_count=0,
         last_used_at=validation.tested_at if validation.valid else None,
@@ -410,6 +503,7 @@ async def test_api_key(
     if not row:
         raise HTTPException(404, "API key not found")
     _enforce_install_provider(row.provider)
+    _refuse_workspace_key(row.provider)
 
     encryption = get_encryption_service()
     raw_key = encryption.decrypt(row.encrypted_key)
@@ -483,6 +577,9 @@ def _set_platform_key_provider(body: "PlatformKeyCreate") -> str:
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
+    spec = provider_registry.get_spec(provider)
+    if spec is not None and spec.kind == provider_registry.KIND_OWN:
+        raise HTTPException(400, OWN_SERVER_PLATFORM_KEY_REFUSED)
     if not provider_registry.platform_key_allowed(provider):
         # PRD-236 §Terms: NVIDIA's trial endpoint is BYO key only in saas.
         raise HTTPException(

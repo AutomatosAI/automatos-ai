@@ -84,7 +84,7 @@ def _factory(monkeypatch, *, keys=None, unfunded=None, allowed=True, ceiling=HAI
 
     monkeypatch.setattr(factory, "_platform_unfunded", lambda ws: unfunded)
     monkeypatch.setattr(factory, "_resolve_api_key", _resolve)
-    monkeypatch.setattr(factory, "_model_ceiling", lambda model_id: ceiling)
+    monkeypatch.setattr(factory, "_model_ceiling", lambda model_id, *_route: ceiling)
     monkeypatch.setattr("core.llm.model_policy.check_model_for_agent", _policy)
     return factory, asked
 
@@ -229,7 +229,7 @@ def test_a_byo_key_only_provider_in_this_edition_keeps_the_agents_model(monkeypa
     """The real resolver: no key of the workspace's own, and no platform lane for the provider."""
     factory = AgentFactory(db_session=MagicMock())
     monkeypatch.setattr(factory, "_platform_unfunded", lambda ws: None)
-    monkeypatch.setattr(factory, "_model_ceiling", lambda model_id: HAIKU_CEILING)
+    monkeypatch.setattr(factory, "_model_ceiling", lambda model_id, *_route: HAIKU_CEILING)
     monkeypatch.setattr("core.llm.model_policy.check_model_for_agent", lambda *a, **k: (True, "allowed"))
     monkeypatch.setattr("core.llm.key_resolver._byok_key", lambda db, provider, ws: None)
     monkeypatch.setattr("core.llm.providers.platform_key_allowed", lambda provider, edition=None: False)

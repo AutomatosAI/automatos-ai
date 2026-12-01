@@ -656,14 +656,16 @@ class UniversalRouter:
                 use_custom_persona=False,
                 persona=None,
             )
+            # The manager first: the prompt is sized by its route (PRD-285 §5.4)
+            llm_manager = create_llm_manager(service_name="orchestrator")
             context = await ContextService(self._db).build_context(
                 mode=ContextMode.ROUTER,
                 agent=router_agent,
                 workspace_id=envelope.workspace_id,
+                llm_manager=llm_manager,
             )
 
             # Call the LLM — system prompt from ContextService, classification as user message
-            llm_manager = create_llm_manager(service_name="orchestrator")
             messages = [
                 {"role": "system", "content": context.system_prompt},
                 {"role": "user", "content": prompt},

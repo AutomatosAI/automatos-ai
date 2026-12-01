@@ -13,9 +13,12 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { get: getMock } }))
 
 import {
+  type ProviderRegistry,
   STATIC_PROVIDER_FALLBACK,
   chatProviders,
+  endpointLabel,
   hostsVendorModels,
+  keyIsOptional,
   keyPlaceholder,
   loadProviderRegistry,
   providerNotes,
@@ -110,5 +113,38 @@ describe('helpers', () => {
 
   it('chat providers exclude key-only ones', () => {
     expect(chatProviders(STATIC_PROVIDER_FALLBACK).map((p) => p.slug)).not.toContain('cohere')
+  })
+})
+
+describe('your own model server (PRD-285)', () => {
+  const ownServerRegistry: ProviderRegistry = {
+    edition: 'enterprise',
+    providers: [
+      STATIC_PROVIDER_FALLBACK.providers[0],
+      STATIC_PROVIDER_FALLBACK.providers[5],
+      {
+        ...STATIC_PROVIDER_FALLBACK.providers[0],
+        slug: 'own_server',
+        label: 'Your own model server',
+        kind: 'own',
+        free: true,
+        platform_key: false,
+        endpoint_placeholder: 'http://model-server:8000/v1',
+        setup_note: 'Include /v1 in the address if your server needs it.',
+        key_optional: true,
+      },
+    ],
+  }
+
+  it('lets its key be empty, and no other provider\'s', () => {
+    expect(keyIsOptional(ownServerRegistry, 'own_server')).toBe(true)
+    expect(keyIsOptional(ownServerRegistry, 'openai')).toBe(false)
+    expect(keyIsOptional(ownServerRegistry, 'azure')).toBe(false)
+    expect(keyIsOptional(STATIC_PROVIDER_FALLBACK, 'own_server')).toBe(false)
+  })
+
+  it('calls its address field "Address", and Azure\'s still "Endpoint"', () => {
+    expect(endpointLabel(ownServerRegistry, 'own_server')).toBe('Address')
+    expect(endpointLabel(ownServerRegistry, 'azure')).toBe('Endpoint')
   })
 })

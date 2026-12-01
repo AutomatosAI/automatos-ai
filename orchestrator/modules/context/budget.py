@@ -25,16 +25,21 @@ class TokenBudget:
     """Token budget constraints for a context build.
 
     ``available_for_sections`` is computed as
-    ``total - reserved_for_response - reserved_for_messages``.
+    ``total - reserved_for_response - reserved_for_messages - reserved_for_fit``.
+
+    ``reserved_for_fit`` (PRD-285 §5.5 rule 3) is what a small window sets aside besides the answer
+    and the conversation: the tool definitions, the margin and the prompt's joins and closing rule
+    (``modules.context.window_fit``). 0 everywhere else.
     """
 
     total: int
     reserved_for_response: int
     reserved_for_messages: int
+    reserved_for_fit: int = 0
 
     @property
     def available_for_sections(self) -> int:
-        return self.total - self.reserved_for_response - self.reserved_for_messages
+        return self.total - self.reserved_for_response - self.reserved_for_messages - self.reserved_for_fit
 
 
 @dataclass(frozen=True)

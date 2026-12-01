@@ -25,12 +25,26 @@ from config import config
 logger = logging.getLogger(__name__)
 
 
+def _never_from_operator_workspace(provider: str) -> bool:
+    """Your own model server (kind ``own``, PRD-285 §5.2): this tier hands back a key without the
+    address saved with it, so the operator workspace's key would be sent to the install's address.
+    The operator workspace's own server is its own, reached through its own key."""
+    from core.llm.providers import KIND_OWN, get_spec
+
+    spec = get_spec(provider)
+    return spec is not None and spec.kind == KIND_OWN
+
+
 def get_platform_workspace_key(provider: str) -> Optional[str]:
     """Return the operator workspace's active key for ``provider``, or None.
 
+    Always None for a provider of kind ``own`` (``_never_from_operator_workspace``): every caller
+    (the resolver, the settings tier, the decision client, the vendor fit) reads this one rule.
     Never raises: any lookup/decrypt failure logs a warning and returns None
     so callers fall through to the credential store / env resolution tiers.
     """
+    if _never_from_operator_workspace(provider):
+        return None
     workspace_id = (config.PLATFORM_KEY_WORKSPACE_ID or "").strip()
     if not workspace_id:
         return None

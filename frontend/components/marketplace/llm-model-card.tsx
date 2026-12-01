@@ -136,6 +136,7 @@ const SOURCING_LABELS: Record<string, string> = {
   aggregator: 'Aggregator',
   hosted_open: 'Hosted open model',
   byok_only: 'BYO key',
+  own_server: 'Your own model server',
 }
 
 export function sourcingLabel(model: LLMModel): string | null {

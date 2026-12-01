@@ -110,6 +110,9 @@ def factory(monkeypatch):
         def filter_by(self, **k):
             return self
 
+        def filter(self, *conditions):  # PRD-285 §5.4: the row by name, never an own_server row
+            return self
+
         def first(self):
             return NS(context_window=1048576, max_output_tokens=GEMINI_FLASH_CEILING)
 

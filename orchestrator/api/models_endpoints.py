@@ -44,7 +44,7 @@ def list_models(
         GET /api/models/?provider=openai&status=active
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         models = registry.get_all_models(provider=provider, status=status)
         
         logger.info(f"Listed {len(models)} models (provider={provider}, status={status})")
@@ -114,7 +114,7 @@ def get_model(
         GET /api/models/gpt-4
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.get_model(model_id)
         
         if not model:
@@ -154,7 +154,7 @@ def list_providers(ctx: RequestContext = Depends(get_request_context_hybrid), db
         ]
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         stats = registry.get_provider_stats()
         
         providers = []
@@ -207,7 +207,7 @@ def recommend_model(
         }
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.find_best_model(requirements)
         
         if not model:
@@ -273,7 +273,7 @@ def estimate_cost(
                 detail="model_id is required"
             )
         
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.get_model(model_id)
         
         if not model:
@@ -331,7 +331,7 @@ def get_models_by_task(
         GET /api/models/by-task/code_analysis
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         models = registry.get_recommended_models(task_type)
         
         if not models:
@@ -368,7 +368,7 @@ def get_model_stats(ctx: RequestContext = Depends(get_request_context_hybrid), d
         }
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         provider_stats = registry.get_provider_stats()
         
         total_models = sum(p['model_count'] for p in provider_stats.values())
