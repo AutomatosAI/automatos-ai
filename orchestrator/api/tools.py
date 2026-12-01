@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from core.auth import person as people
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.composio.bootstrap import in_flight_sync_job
 from core.composio.client import composio_available, composio_unavailable_reason, get_composio_client
@@ -731,7 +732,6 @@ def remove_from_workspace(
     }
 
 
-
 # REMOVED: debug/connections/{app_name}, cleanup-pending, debug/cleanup
 # These endpoints destructively deleted user connection records.
 # A temporary status blip (OAuth expiry, pending state) would cause
@@ -739,12 +739,13 @@ def remove_from_workspace(
 # transitions instead (e.g. active → expired → active on re-auth).
 
 
-@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
 def sync(
     sync_type: str = Query("full", description="full or incremental"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """Refresh the Composio catalogue cache for the whole install: system admins only."""
     logger.info(f"Sync requested: type={sync_type}, workspace_id={ctx.workspace_id}")
     # Without a key the SDK wrapper returns an empty app list, so the sync used
     # to report success with 0 apps synced — the Sync button looked like it had
@@ -757,10 +758,7 @@ def sync(
         logger.info(f"Sync already in flight (job {running.id}); not starting another")
         return {**running.to_dict(), "job_id": running.id, "already_running": True}
     service = MetadataSyncService(db)
-    if sync_type == "incremental":
-        result = service.run_incremental_sync()
-    else:
-        result = service.run_full_sync()
+    result = service.run_incremental_sync() if sync_type == "incremental" else service.run_full_sync()
     logger.info(f"Sync completed: {result}")
     return result
 
@@ -843,11 +841,12 @@ def refresh_connections(
     }
 
 
-@router.get("/sync/history")
+@router.get("/sync/history", dependencies=[Depends(require_system_admin)])
 def sync_history(
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """The install's last catalogue sync jobs: system admins only, as the sync itself."""
     service = MetadataSyncService(db)
     return {"jobs": service.get_sync_history(limit), "count": limit}
 
