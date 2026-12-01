@@ -3,7 +3,10 @@
 ``OWN_MODEL_EMBEDDING_DIMENSION`` is required with ``EMBEDDING_PROVIDER=own_server``. At start-up
 (``core.llm.embedding_sizes.verify_embedding_sizes``), as PRD-278 does for Bedrock:
 
-- a missing size refuses the start, naming the setting;
+- a missing size refuses the start, naming the setting, when the environment chose your own server;
+  chosen by the stored setting, the start goes on with an error logged that names it, and
+  embeddings are refused when used;
+- a size that is not a whole number (``1,024``) is read as not declared, never a crash at import;
 - a declared size that disagrees with an index in use (``S3_VECTORS_DIMENSION`` when S3 Vectors is
   on, ``FIELD_EMBEDDING_DIM`` when the memory store answers) refuses the start, naming the settings
   and both numbers;
@@ -15,6 +18,7 @@ No network, no database: settings are a dict, the memory store is a stub.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 import types
 from types import SimpleNamespace
@@ -24,7 +28,7 @@ import pytest
 import core.llm.embedding_manager as em
 import core.llm.manager as llm_manager
 from config import config
-from core.llm import embedding_sizes
+from core.llm import embedding_sizes, own_server_embeddings
 from core.llm.clients import openai_embedding as oe
 from core.llm.embedding_sizes import EmbeddingSettingsError
 
@@ -113,6 +117,46 @@ def test_the_stored_provider_own_server_is_checked_the_same_way(monkeypatch):
 
     with pytest.raises(EmbeddingSettingsError, match=f"OWN_MODEL_EMBEDDING_DIMENSION is {DECLARED}"):
         _check()
+
+
+def _chosen_in_settings_with_no_size(monkeypatch) -> None:
+    monkeypatch.setattr(config, "EMBEDDING_PROVIDER", None)
+    monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")   # no install lock
+    monkeypatch.setattr(config, "OWN_MODEL_EMBEDDING_DIMENSION", 0)
+    _settings(monkeypatch, {"provider": OWN, "model": MODEL, "dimensions": "2048"})
+
+
+def test_chosen_in_settings_with_no_size_the_install_starts_and_logs_an_error(monkeypatch, caplog):
+    """A choice in Settings never stops the start: the error names the setting, and embeddings are
+    refused when used, with the same plain reason as a missing address."""
+    _chosen_in_settings_with_no_size(monkeypatch)
+    asked = _store(monkeypatch, answers=True)
+    caplog.set_level(logging.ERROR, logger=embedding_sizes.__name__)
+
+    _check()
+
+    (logged,) = [r for r in caplog.records if r.name == embedding_sizes.__name__ and r.levelno == logging.ERROR]
+    assert "OWN_MODEL_EMBEDDING_DIMENSION" in logged.getMessage() and "Starting anyway" in logged.getMessage()
+    assert asked == []
+    assert em._refused_before_build(em.read_embedding_choice()) == own_server_embeddings.NO_SIZE
+
+
+def test_chosen_in_the_environment_with_no_size_still_refuses_the_start(monkeypatch):
+    monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
+    monkeypatch.setattr(config, "OWN_MODEL_EMBEDDING_DIMENSION", 0)
+    _settings(monkeypatch, {"provider": "openrouter", "dimensions": "2048"})   # the environment wins
+
+    with pytest.raises(EmbeddingSettingsError, match="OWN_MODEL_EMBEDDING_DIMENSION"):
+        _check()
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, 0), ("", 0), ("  ", 0), ("1,024", 0), ("768.0", 0), ("seven", 0), ("768", 768), (" 1024 ", 1024),
+])
+def test_a_size_that_is_not_a_number_is_read_as_not_declared(raw, expected):
+    from config import _size_or_zero
+
+    assert _size_or_zero(raw) == expected
 
 
 def test_sizes_that_agree_start(monkeypatch):

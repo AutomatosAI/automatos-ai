@@ -77,6 +77,16 @@ def _whole_number_setting(name: str, default: int):
     except ValueError:
         return raw
 
+
+def _size_or_zero(raw) -> int:
+    """``raw`` as a whole number; 0 (not declared) when it is unset or not a whole number, such as
+    ``1,024``. Never raises, so a mistyped size cannot stop every process at import: the start-up
+    check that reads it names the setting instead (PRD-285 §5.10)."""
+    try:
+        return int(str(raw or "").strip() or "0")
+    except ValueError:
+        return 0
+
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
@@ -1958,7 +1968,7 @@ class Config:
     # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
     OWN_MODEL_EMBEDDING_BASE_URL: str = os.getenv("OWN_MODEL_EMBEDDING_BASE_URL", "")
     OWN_MODEL_EMBEDDING_API_KEY: str = os.getenv("OWN_MODEL_EMBEDDING_API_KEY", "")
-    OWN_MODEL_EMBEDDING_DIMENSION: int = int(os.getenv("OWN_MODEL_EMBEDDING_DIMENSION") or "0")
+    OWN_MODEL_EMBEDDING_DIMENSION: int = _size_or_zero(os.getenv("OWN_MODEL_EMBEDDING_DIMENSION"))
     # F105: best-effort writes (usage rows, telemetry, heartbeat findings, the
     # NL2SQL audit) run on this many threads of their own, never on the loop.
     BEST_EFFORT_WRITE_THREADS: int = int(os.getenv("BEST_EFFORT_WRITE_THREADS", "4"))

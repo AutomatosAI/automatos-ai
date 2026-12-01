@@ -33,6 +33,13 @@ NO_SIZE = (
     "embedding model gives"
 )
 NO_MODEL = "no embedding model is named for your own model server: set EMBEDDING_MODEL"
+# Saving embeddings.provider=own_server before the environment can serve it is refused: at the next
+# start a missing size would leave embeddings refused (core.llm.embedding_sizes).
+PROVIDER_SETTING = ("embeddings", "provider")
+SAVE_NEEDS_ADDRESS = "set OWN_MODEL_EMBEDDING_BASE_URL, or OWN_MODEL_BASE_URL, to your server's address"
+SAVE_NEEDS_SIZE = "set OWN_MODEL_EMBEDDING_DIMENSION to the size of the vectors its embedding model gives"
+SAVE_REFUSED = ("Embeddings cannot be moved to your own model server until the install is set up for it: "
+                "{missing}, in the environment, then restart and choose it again.")
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,20 @@ def refusal(model: Optional[str]) -> Optional[str]:
     return None
 
 
+def save_refusal(category: Optional[str], key: Optional[str], value: Optional[str]) -> Optional[str]:
+    """Why writing ``value`` to the ``embeddings.provider`` system setting is refused, as a plain
+    sentence naming the settings to set; None when it may be saved. ``own_server`` is refused while no
+    address or no declared size is set in the environment, so a choice in Settings can never leave the
+    install with embeddings it cannot serve. Every other setting and value: None. Reads settings only."""
+    if ((category or "").strip(), (key or "").strip()) != PROVIDER_SETTING:
+        return None
+    if _trimmed(value).lower() != OWN_SERVER:
+        return None
+    missing = [need for need, gap in ((SAVE_NEEDS_ADDRESS, not embedding_address()),
+                                      (SAVE_NEEDS_SIZE, not declared_size())) if gap]
+    return SAVE_REFUSED.format(missing=" and ".join(missing)) if missing else None
+
+
 def embedding_config(model: str, cache_dir: Optional[str] = None) -> Any:
     """The client settings for embeddings on your own model server: its address, its key and the
     declared size. Call it only when :func:`refusal` says nothing stops them."""
@@ -103,5 +124,5 @@ def embedding_config(model: str, cache_dir: Optional[str] = None) -> Any:
                            api_key=route.api_key, base_url=route.base_url, cache_dir=cache_dir)
 
 
-__all__ = ["EmbeddingRoute", "NO_ADDRESS", "NO_MODEL", "NO_SIZE", "OWN_SERVER", "PAGE", "SIZE_SETTING",
-           "declared_size", "embedding_address", "embedding_config", "embedding_route", "refusal"]
+__all__ = ["EmbeddingRoute", "NO_ADDRESS", "NO_MODEL", "NO_SIZE", "OWN_SERVER", "PAGE", "SAVE_REFUSED", "SIZE_SETTING",
+           "declared_size", "embedding_address", "embedding_config", "embedding_route", "refusal", "save_refusal"]

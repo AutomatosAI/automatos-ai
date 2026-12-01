@@ -123,8 +123,12 @@ def scanned_files() -> List[str]:
     )
 
 
-def _hits_in(relative: str) -> List[Tuple[int, str, str]]:
-    return providers_named_in_code((ORCH / relative).read_text(encoding="utf-8"))
+def _hits_in(relative: str, root: Path = ORCH) -> List[Tuple[int, str, str]]:
+    """The hits in ``relative``; a file that does not parse fails the scan with its name."""
+    try:
+        return providers_named_in_code((root / relative).read_text(encoding="utf-8"))
+    except SyntaxError as exc:
+        pytest.fail(f"orchestrator/{relative} does not parse, so it cannot be scanned: {exc.msg} (line {exc.lineno})")
 
 
 def test_no_caller_outside_core_llm_names_a_provider_in_code():
@@ -182,6 +186,12 @@ def test_detector_catches_a_provider_named_in_code(source):
 ])
 def test_detector_ignores_a_provider_read_at_run_time(source):
     assert providers_named_in_code(source) == []
+
+
+def test_a_file_that_does_not_parse_fails_with_its_name(tmp_path):
+    (tmp_path / "broken_caller.py").write_text("def f(:\n    return create_llm_manager(provider='x')\n")
+    with pytest.raises(pytest.fail.Exception, match="orchestrator/broken_caller.py does not parse"):
+        _hits_in("broken_caller.py", root=tmp_path)
 
 
 def test_detector_names_the_enclosing_function():

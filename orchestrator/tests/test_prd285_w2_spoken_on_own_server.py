@@ -171,6 +171,23 @@ def test_an_inactive_row_is_no_row(spoken_on_own_server, db, monkeypatch):
     assert _spoken(factory, runtime, workspace) is runtime
 
 
+def test_a_row_that_cannot_be_read_keeps_the_turn_on_the_agents_model(
+        spoken_on_own_server, db, monkeypatch, caplog):
+    def broken(*_a, **_k):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(own, "own_server_row", broken)
+    workspace = add_workspace(db)
+    factory, asked = _factory(monkeypatch, db, INSTALL_KEY)
+    runtime = _runtime(workspace)
+    caplog.set_level(logging.INFO, logger=SPOKEN_LOGGER)
+
+    assert _spoken(factory, runtime, workspace) is runtime
+    assert asked == []                                                   # no key looked up
+    assert any(r.levelno == logging.ERROR and r.exc_info for r in caplog.records if r.name == SPOKEN_LOGGER)
+    assert any("not on the model server that serves this workspace" in r.getMessage() for r in _stays(caplog))
+
+
 # ── the default settings: as before ─────────────────────────────────────────
 
 

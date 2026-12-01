@@ -18,11 +18,29 @@ were, not imported, so a change to any default fails this test:
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from config import config
 from core.llm import call_map
 from core.llm.caller_routes import cover_image_route, distill_route
 from core.llm.decisions.engine import DecisionEngine, route_kind, route_model, ROUTE_CLIENT
 from tests.helpers_prd285_w2_call_map import an_install
+
+# The spoken defaults as config.py writes them. SPOKEN_MODE_PROVIDER and SPOKEN_MODE_MODEL are fixed
+# from the environment when config is imported, so the fixture pins them to these values (the test
+# must not depend on the CI environment); the source lines below are checked instead.
+SPOKEN_PROVIDER_DEFAULT = "anthropic"
+SPOKEN_MODEL_DEFAULT = "claude-haiku-5-5"
+CONFIG_SOURCE = Path(__file__).resolve().parents[1] / "config.py"
+
+
+@pytest.fixture
+def nothing_set(monkeypatch):
+    an_install(monkeypatch, {})
+    monkeypatch.setattr(config, "SPOKEN_MODE_PROVIDER", SPOKEN_PROVIDER_DEFAULT)
+    monkeypatch.setattr(config, "SPOKEN_MODE_MODEL", SPOKEN_MODEL_DEFAULT)
 
 # (provider, model, state) on main before PRD-285 Wave 2, with nothing set.
 ON_MAIN = {
@@ -37,9 +55,13 @@ ON_MAIN = {
 }
 
 
-def test_with_nothing_set_every_caller_is_where_it_was(monkeypatch):
-    an_install(monkeypatch, {})
+def test_config_writes_the_spoken_defaults_as_before():
+    source = CONFIG_SOURCE.read_text()
+    assert f'os.getenv("SPOKEN_MODE_PROVIDER", "{SPOKEN_PROVIDER_DEFAULT}")' in source
+    assert f'os.getenv("SPOKEN_MODE_MODEL", "{SPOKEN_MODEL_DEFAULT}")' in source
 
+
+def test_with_nothing_set_every_caller_is_where_it_was(nothing_set):
     answer = call_map.where_calls_go()
 
     got = {entry["key"]: (entry["provider"], entry["model"], entry["state"]) for entry in answer["callers"]}
@@ -48,9 +70,7 @@ def test_with_nothing_set_every_caller_is_where_it_was(monkeypatch):
     assert answer["own_server"] == {"configured": False, "host": None}
 
 
-def test_with_nothing_set_each_callers_own_resolver_gives_mains_values(monkeypatch):
-    an_install(monkeypatch, {})
-
+def test_with_nothing_set_each_callers_own_resolver_gives_mains_values(nothing_set):
     assert config.MEMORY_DISTILL_PROVIDER == ""
     assert distill_route() == (None, "claude-haiku-5-5")          # no provider: fitted from the name, as before
     assert config.BLOG_COVER_PROVIDER == "openrouter"

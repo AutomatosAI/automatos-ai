@@ -122,7 +122,16 @@ function providerOptionsFor(
 ): string[] {
   if (policy.locked && policy.provider) return [policy.provider]
   if (category !== 'embeddings') return llmProviderOptions
-  return offeredOptions(setting) ?? EMBEDDING_PROVIDER_OPTIONS
+  return withStoredValue(offeredOptions(setting) ?? EMBEDDING_PROVIDER_OPTIONS, setting.value)
+}
+
+/**
+ * The options, plus the stored value when they leave it out (an install already on
+ * huggingface_local where its library is missing), so the control never shows blank.
+ */
+function withStoredValue(options: string[], stored: string | null): string[] {
+  const value = (stored ?? '').trim()
+  return value && !options.includes(value) ? [...options, value] : options
 }
 
 function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {

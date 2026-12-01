@@ -14,8 +14,10 @@ is new, so no running deployment is stopped by this, and every new install meets
 gives 1,024; the sizes default to 2,048). With Bedrock every one of these settings is read from
 the environment, never from a stored setting, so the message's fix needs no settings page.
 
-**Your own model server refuses to start** (PRD-285 §5.10) when ``OWN_MODEL_EMBEDDING_DIMENSION``,
-the size declared for its vectors, is not set, or when an index in use expects another size. The
+**Your own model server refuses to start** (PRD-285 §5.10) when an index in use expects another size
+than ``OWN_MODEL_EMBEDDING_DIMENSION``, the size declared for its vectors, and when that size is not
+set and the environment chose it (``EMBEDDING_PROVIDER=own_server``). Chosen by the stored setting
+with no size, the start goes on with an error logged: a choice in Settings never stops a start. The
 size is never guessed: a name on your own server is the server's own and says nothing of it. It is
 read from the environment, as Bedrock's is, and no call is made to the server.
 
@@ -49,6 +51,11 @@ BEDROCK = "bedrock"
 OWN_SERVER = "own_server"
 # How long start-up waits for the memory store to answer before treating it as not in use.
 MEMORY_STORE_PROBE_TIMEOUT_S = 3.0
+# Logged at start when the stored embeddings.provider setting is own_server with no declared size.
+STORED_CHOICE_SIZE_MISSING = (
+    "The embeddings 'provider' system setting is own_server, but OWN_MODEL_EMBEDDING_DIMENSION is not set to "
+    "the size of the vectors your own model server's embedding model gives: embeddings are refused until it "
+    "is set in the environment. Starting anyway. See %s.")
 
 
 class EmbeddingSettingsError(RuntimeError):
@@ -168,11 +175,26 @@ def own_server_refusal(model: Optional[str], declared: int, gaps: List[Tuple[str
         f"be built again. See {OWN_SERVER_PAGE}.")
 
 
+def own_server_from_environment() -> bool:
+    """Your own model server is chosen in the environment (``EMBEDDING_PROVIDER=own_server``, or an
+    install model lock, which the environment sets), not by the stored ``embeddings.provider`` setting."""
+    from core.llm.model_policy_install import current_install_policy
+
+    named = (config.EMBEDDING_PROVIDER or "").strip().lower()
+    return named == OWN_SERVER or current_install_policy() is not None
+
+
 async def _check_own_server(model: Optional[str], declared: int) -> None:
-    """Your own model server refuses the start with no declared size, or with a declared size that an
-    index in use does not take (PRD-285 §5.10). No call is made to the server."""
+    """Your own model server refuses the start with a declared size that an index in use does not take,
+    and with no declared size when the environment chose it (PRD-285 §5.10). Chosen by the stored
+    setting with no declared size, the start goes on with an error logged that names the setting:
+    a choice in Settings never stops the install from starting, and embeddings are refused when used
+    (``own_server_embeddings.refusal``). No call is made to the server."""
     if declared <= 0:
-        raise own_server_size_missing()
+        if own_server_from_environment():
+            raise own_server_size_missing()
+        logger.error(STORED_CHOICE_SIZE_MISSING, OWN_SERVER_PAGE)
+        return
     sizes = await indexes_in_use(field_matters=int(config.FIELD_EMBEDDING_DIM) != declared)
     gaps = [(name, size) for name, size in sizes if size != declared]
     if gaps:
@@ -183,8 +205,9 @@ async def _check_own_server(model: Optional[str], declared: int) -> None:
 async def verify_embedding_sizes() -> None:
     """Start-up: compare the provider's vectors with the indexes in use. Raises, aborting boot,
     for Bedrock (a size an index cannot take, or a model that is not supported) and for your own
-    model server (no declared size, or one an index in use cannot take); for any other provider at
-    most one warning. The settings read runs in a worker thread."""
+    model server (a declared size an index in use cannot take, or no declared size when the
+    environment chose it; chosen by the stored setting, a missing size is logged); for any other
+    provider at most one warning. The settings read runs in a worker thread."""
     from core.llm.embedding_manager import read_embedding_choice
 
     choice = await asyncio.to_thread(read_embedding_choice)
@@ -205,5 +228,5 @@ async def verify_embedding_sizes() -> None:
 
 
 __all__ = ["EmbeddingSettingsError", "MEMORY_STORE_PROBE_TIMEOUT_S", "bedrock_refusal", "indexes_in_use",
-           "memory_store_answers", "model_dimension", "own_server_refusal", "own_server_size_missing",
-           "verify_embedding_sizes"]
+           "memory_store_answers", "model_dimension", "own_server_from_environment", "own_server_refusal",
+           "own_server_size_missing", "verify_embedding_sizes"]

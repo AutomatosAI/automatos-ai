@@ -120,13 +120,19 @@ def _row_refusal(factory: Any, workspace: Any, provider: str, model: str) -> Opt
     """Why a model on your own model server can't answer here: it has no row on the server that
     serves this workspace (its own server when it saved one, else the install's), PRD-285 US-202.
     A call for it would be refused (``own_server_models.refuse_a_model_not_added``), so the turn
-    stays on the agent's model instead. None for any other provider."""
+    stays on the agent's model instead. A row that cannot be read (a database error) is logged and
+    counts as no row: the turn stays on the agent's model. None for any other provider."""
     from core.llm import own_server_models as own
     from core.llm.model_size import is_own_server
 
     if not is_own_server(provider):
         return None
-    if own.own_server_row(factory.db_session, model, workspace) is None:
+    try:
+        row = own.own_server_row(factory.db_session, model, workspace)
+    except Exception:  # logged; the turn keeps the agent's model
+        logger.exception("[spoken] the own model server row for %s could not be read", model)
+        row = None
+    if row is None:
         return f"{model} is not on the model server that serves this workspace"
     return None
 

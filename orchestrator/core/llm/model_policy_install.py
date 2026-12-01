@@ -404,7 +404,15 @@ def check_system_setting_write(
     operation: str = "write",
     policy: Optional[InstallModelPolicy] = None,
 ) -> Tuple[bool, str]:
-    """Single chokepoint validating any mutation of ``system_settings`` under an active lock."""
+    """Single chokepoint validating any mutation of ``system_settings`` under an active lock.
+
+    Locked or not, ``embeddings.provider=own_server`` is refused while the environment has no address
+    or no declared size for it (PRD-285 §5.10, ``own_server_embeddings.save_refusal``)."""
+    from core.llm.own_server_embeddings import save_refusal
+
+    refused = None if operation == "delete" else save_refusal(category, key, value)
+    if refused:
+        return False, refused
     active = policy if policy is not None else current_install_policy()
     if active is None:
         return True, "allowed"
