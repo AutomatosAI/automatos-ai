@@ -13,7 +13,7 @@ import asyncio
 import hmac
 import hashlib
 import logging
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
@@ -25,10 +25,15 @@ from core.database.database import get_db, get_db_session
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
-from core.composio.client import get_composio_client, ComposioClient
+from api.composio_connect import connect_workspace_app
+from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
+from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import PENDING, settle_pending
+from core.composio.pending_connections import NOT_CONNECTED, PENDING
 from core.composio.tool_executor import ComposioToolExecutor
+from core.composio.app_triggers import (
+    TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger, switch_off_after_disconnect,
+)
 from core.models.composio import AgentAppFeature, ComposioConnection, ComposioEntity, TriggerSubscription
 from core.models.core import WorkflowTemplate as WorkflowRecipe, RecipeExecution
 from core.models.routing import UnroutedEvent
@@ -109,10 +114,11 @@ class BatchFeatureToggleRequest(BaseModel):
 
 
 class TriggerSubscriptionRequest(BaseModel):
-    """Subscribe to a trigger."""
+    """Subscribe to a trigger; ``trigger_config`` is the trigger's own settings at Composio (a repository, a project)."""
     trigger_name: str
     agent_id: Optional[int] = None
     workflow_id: Optional[int] = None
+    trigger_config: Optional[Dict[str, Any]] = None
 
 
 class WebhookPayload(BaseModel):
@@ -215,13 +221,13 @@ def list_app_actions(
 # Connection Management Endpoints
 # =============================================================================
 
-def _connection_response(entity_manager: EntityManager, client: ComposioClient, entity: Dict[str, Any], conn: Dict[str, Any]) -> ConnectionResponse:
-    """One connection for the listing, a pending one settled from Composio's record first (F258)."""
+def _connection_response(entity_manager: EntityManager, client: ComposioClient, entity: Dict[str, Any], conn: Dict[str, Any], workspace_id: Any) -> ConnectionResponse:
+    """One connection for the listing, a pending one settled from Composio's record first
+    (F258), with what becoming connected runs (PRD-286 R8)."""
     status, connection_id = conn["status"], conn.get("connection_id")
     if status == PENDING:
         try:
-            meta = entity_manager.get_connection_metadata(entity["id"], conn["app_name"]) or {}
-            settled = settle_pending(entity_manager, client, entity, conn["app_name"], meta.get("auth_config_id") or None)
+            settled = settle_connection(entity_manager, client, entity, conn["app_name"], workspace_id)
             status, connection_id = settled.status, settled.connection_id or connection_id
         except Exception:
             logger.exception(f"Failed to sync pending connection {conn['app_name']}")
@@ -250,7 +256,7 @@ def list_connections(
     # Include all workspace connections: active, pending OAuth, and disconnected (added).
     # 'added' connections are shown so users can reconnect after disconnecting auth.
     shown = [c for c in entity_manager.get_entity_connections(entity["id"]) if c.get("status") in ("active", "pending", "added")]
-    return [_connection_response(entity_manager, client, entity, conn) for conn in shown]
+    return [_connection_response(entity_manager, client, entity, conn, ctx.workspace_id) for conn in shown]
 
 
 @router.get("/linkedin/test-upload-init", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -291,56 +297,6 @@ async def test_linkedin_upload_init(ctx: RequestContext = Depends(get_request_co
         return {"ok": False, "error": "LinkedIn upload-init failed"}
 
 
-
-
-def _record_first_integration_if_first(
-    db: Session, entity_manager: EntityManager, workspace_id: Any
-) -> None:
-    """PRD-222 US-019: emit ``first_integration_connected`` on the 0 → 1 crossing.
-
-    The trigger is the workspace's ACTIVE connection count reaching exactly 1 —
-    the 0 → 1 transition — read from the same connection store the Tools page
-    uses, NOT the OAuth popup closing. The stamp itself is idempotent (once per
-    workspace, ever, via ``record_first_integration_connected``), so a reconnect
-    after a full disconnect never re-fires. Best effort: a funnel miss must never
-    break a real connection, so any failure is logged and swallowed.
-    """
-    try:
-        active = entity_manager.get_connected_apps(workspace_id)
-        if len(active) != 1:
-            return
-        from core.models.workspaces import Workspace
-        from services.onboarding_state import record_first_integration_connected
-
-        ws = db.query(Workspace).get(workspace_id)
-        if ws is not None:
-            record_first_integration_connected(db, ws)
-    except Exception:
-        logger.warning(
-            "[FUNNEL] first_integration_connected check failed for workspace %s",
-            workspace_id, exc_info=True,
-        )
-
-
-def _activate_no_auth_app(db: Session, entity_manager: EntityManager, entity: Dict[str, Any], app_name: str, workspace_id: Any) -> InitiateConnectionResponse:
-    """A NO_AUTH app (e.g. composio_search) needs no sign-in: it is active at once."""
-    entity_manager.add_connection(entity_id=entity["id"], app_name=app_name.upper(), status="active")
-    logger.info(f"[CONNECT] {app_name.upper()} is NO_AUTH — activated immediately")
-    _record_first_integration_if_first(db, entity_manager, workspace_id)
-    return InitiateConnectionResponse(redirect_url="", app_name=app_name.upper())
-
-
-def _sticky_auth_choice(request: Optional[InitiateConnectionRequest], entity_manager: EntityManager, entity_id: Any, app_name: str) -> Tuple[Optional[str], Optional[str]]:
-    """The (auth_scheme, auth_config_id) to connect with: the caller's, else the ones a
-    prior connect stored for this app, so a reconnect sticks to the scheme that worked."""
-    explicit_scheme = request.auth_scheme if request else None
-    explicit_id = request.auth_config_id if request else None
-    if explicit_scheme or explicit_id:
-        return explicit_scheme, explicit_id
-    prior_meta = entity_manager.get_connection_metadata(entity_id=entity_id, app_name=app_name.upper()) or {}
-    return prior_meta.get("auth_scheme") or None, prior_meta.get("auth_config_id") or None
-
-
 @router.post("/connect/{app_name}", response_model=InitiateConnectionResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def initiate_connection(
     app_name: str,
@@ -349,141 +305,35 @@ def initiate_connection(
     db: Session = Depends(get_db)
 ):
     """
-    Initiate OAuth connection for an app.
-
-    Returns a redirect URL for the Composio hosted OAuth flow. A plain ``def``
-    (F257): the Composio SDK calls are synchronous, so FastAPI runs the route in its
-    threadpool and a click never stands the event loop still.
+    Start connecting an app (PRD-286 R3, R4); ``api.composio_connect`` says how. An empty
+    ``redirect_url`` means connected without a sign-in. A plain ``def`` (F257): the Composio
+    SDK calls are synchronous, so FastAPI runs the route in its threadpool.
     """
-    client = get_composio_client()
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_or_create_entity(ctx.workspace_id)
-
-    if client.is_no_auth_app(app_name):
-        return _activate_no_auth_app(db, entity_manager, entity, app_name, ctx.workspace_id)
-
-    # Default callback URL: the frontend's popup callback page
-    callback_url = request.callback_url if request else None
-    if not callback_url:
-        frontend_url = config.FRONTEND_URL or "http://localhost:3000"
-        callback_url = f"{frontend_url}/tools/callback?connected={app_name.upper()}"
-
-    explicit_scheme, explicit_id = _sticky_auth_choice(request, entity_manager, entity["id"], app_name)
-    try:
-        link = client.initiate_connection(
-            entity_id=entity["composio_entity_id"],
-            app=app_name.upper(),
-            callback_url=callback_url,
-            auth_config_id=explicit_id,
-            auth_scheme=explicit_scheme,
-        )
-    except Exception as e:
-        logger.error(f"Failed to initiate connection for {app_name}: {e}")
-        raise HTTPException(status_code=503, detail="Failed to initiate OAuth connection")
-
-    # Store pending connection + pin the chosen auth_config_id / scheme so
-    # subsequent reconnects pick the same one without the caller specifying.
-    entity_manager.add_connection(
-        entity_id=entity["id"],
-        app_name=app_name.upper(),
-        status="pending",
-        metadata={
-            "auth_config_id": link.get("auth_config_id"),
-            "auth_scheme": link.get("auth_scheme"),
-        },
-    )
-
-    return InitiateConnectionResponse(
-        redirect_url=link["redirect_url"],
-        app_name=app_name.upper(),
-        auth_config_id=link.get("auth_config_id"),
-        auth_scheme=link.get("auth_scheme"),
-    )
-
-
-def _connection_id_from_composio(entity_manager: EntityManager, entity: Dict[str, Any], app_name: str) -> Optional[str]:
-    """The Composio account id for this app, looked up under the auth config the
-    connect flow stored; None when Composio can't say."""
-    try:
-        _meta = entity_manager.get_connection_metadata(entity["id"], app_name.upper()) or {}
-        composio_status = get_composio_client().get_connection_status(
-            entity_id=entity["composio_entity_id"],
-            app=app_name.upper(),
-            auth_config_id=_meta.get("auth_config_id") or None,
-        )
-    except Exception:
-        logger.exception(f"[CALLBACK] Could not resolve connection_id from Composio for {app_name.upper()}")
-        return None
-    resolved = composio_status.get("id") if composio_status else None
-    if resolved:
-        logger.info(f"[CALLBACK] Resolved connection_id from Composio API: {resolved}")
-    return resolved
-
-
-def _connection_id_from_rows(entity_manager: EntityManager, entity: Dict[str, Any], app_name: str) -> Optional[str]:
-    """The connection id already on the workspace's row for this app (covers API_KEY
-    apps whose Composio lookup misses)."""
-    try:
-        connections = entity_manager.get_entity_connections(str(entity["id"]))
-    except Exception:
-        logger.exception(f"[CALLBACK] Entity connections fallback failed for {app_name.upper()}")
-        return None
-    row = next((c for c in connections if (c.get("app_name") or "").upper() == app_name.upper()), None)
-    resolved = row.get("connection_id") if row else None
-    if resolved:
-        logger.info(f"[CALLBACK] Resolved connection_id from entity connections: {resolved}")
-    return resolved
+    return InitiateConnectionResponse(**connect_workspace_app(db, ctx.workspace_id, app_name, request))
 
 
 @router.post("/connect/{app_name}/callback", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def connection_callback(
     app_name: str,
-    connection_id: Optional[str] = Query(None, description="Composio connection ID"),
-    status: str = Query("active", description="Connection status"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
     """
-    OAuth callback handler.
+    The sign-in window came back (PRD-286 R1).
 
-    Called after user completes OAuth flow to update connection status.
-    The connection_id is optional — if not provided by the OAuth redirect,
-    we attempt to resolve it from the Composio API. A plain ``def`` (F257): that
-    lookup is a synchronous SDK call, run in FastAPI's threadpool.
+    The row settles from Composio's own record, never from the redirect's query: an
+    ACTIVE account is connected, a sign-in still under way stays ``pending``, an ended
+    one is offered Connect again. ``outcome`` (``connected``, ``pending`` or ``ended``) says
+    which, in words of its own, not the row's. A plain ``def`` (F257): a synchronous SDK call.
     """
+    app = app_name.upper()
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-
-    if not entity:
-        raise HTTPException(status_code=404, detail="Entity not found")
-
-    resolved_connection_id = (
-        connection_id
-        or _connection_id_from_composio(entity_manager, entity, app_name)
-        or _connection_id_from_rows(entity_manager, entity, app_name)
-    )
-
-    # Normalize status — treat "success" as "active"
-    normalized_status = "active" if status in ("success", "active") else status
-
-    # Use add_connection (upsert) — creates if missing, updates if exists.
-    # This is safer than update_connection_status which returns False if no row.
-    entity_manager.add_connection(
-        entity_id=str(entity["id"]),
-        app_name=app_name.upper(),
-        status=normalized_status,
-        connection_id=resolved_connection_id,
-    )
-
-    logger.info(f"[CALLBACK] {app_name.upper()} connection updated to {normalized_status} (connection_id={resolved_connection_id})")
-
-    # PRD-222 US-019: the first integration a workspace connects is a first-class
-    # funnel event — fire it here (the real OAuth completion), off the 0 → 1
-    # active-connection crossing, not the popup closing.
-    if normalized_status == "active":
-        _record_first_integration_if_first(db, entity_manager, ctx.workspace_id)
-
-    return {"status": "success", "app_name": app_name.upper(), "connected": normalized_status == "active"}
+    settled = settle_after_sign_in(entity_manager, get_composio_client(), entity, app, ctx.workspace_id)
+    if settled is None:
+        raise HTTPException(status_code=404, detail=f"{app} has no connection in this workspace. Press Connect to start one.")
+    logger.info(f"[CALLBACK] {app} settled as {settled}")
+    return callback_answer(app, settled)
 
 
 @router.delete("/connections/{app_name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -493,35 +343,27 @@ def disconnect_app(
     db: Session = Depends(get_db)
 ):
     """
-    Disconnect OAuth for an app (keeps app in workspace with status='added').
-    This allows the app to stay in the workspace but disconnects the OAuth authorization.
-    Use remove-from-workspace endpoint to completely remove the app.
+    Disconnect an app (PRD-286 R5): every account the workspace holds for it is removed
+    at Composio, then the row stays in the workspace with status 'added' and no account
+    id, then its trigger subscriptions are switched off (best effort: the accounts are
+    gone already). When Composio cannot be reached the row is left as it was and the
+    answer is 503. Agent assignments, action switches and cloud sync records are untouched.
     """
+    app = app_name.upper()
     client = get_composio_client()
     entity_manager = EntityManager(db)
-
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
     if not entity:
         raise HTTPException(status_code=404, detail="No connections found")
-
-    # Disconnect from Composio (revoke OAuth)
     try:
-        client.disconnect_app(entity["composio_entity_id"], app_name.upper())
-        logger.info(f"Disconnected {app_name} OAuth from Composio")
-    except Exception as e:
-        logger.warning(f"Failed to disconnect from Composio (may already be disconnected): {e}")
-
-    # Update status to 'added' instead of removing - keeps app in workspace but disconnected
-    entity_manager.update_connection_status(
-        entity_id=entity["id"],
-        app_name=app_name.upper(),
-        status="added",
-        connection_id=None
-    )
-
-    logger.info(f"[DISCONNECT] {app_name} OAuth disconnected but kept in workspace")
-
-    return {"status": "disconnected", "app_name": app_name.upper()}
+        removed = client.disconnect_app(entity["composio_entity_id"], app)
+    except Exception as exc:
+        logger.exception("[DISCONNECT] Composio could not remove the accounts for %s", app)
+        raise HTTPException(status_code=503, detail=f"{app} was not disconnected. Please try again.") from exc
+    entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=NOT_CONNECTED, connection_id=None)
+    switch_off_after_disconnect(db, client, entity["id"], app)
+    logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed), kept in the workspace", app, removed)
+    return {"status": "disconnected", "app_name": app}
 
 
 # =============================================================================
@@ -1038,29 +880,15 @@ def subscribe_to_trigger(
     backend_url = config.BACKEND_URL or "http://localhost:8000"
     callback_url = f"{backend_url}/api/composio/webhook"
 
-    try:
-        result = client.subscribe_to_trigger(
-            entity_id=entity["composio_entity_id"],
-            trigger_name=request.trigger_name,
-            callback_url=callback_url
-        )
-    except Exception as e:
-        logger.error(f"Failed to subscribe to trigger: {e}")
-        raise HTTPException(status_code=503, detail="Failed to subscribe to trigger")
-    
-    # Store subscription
-    subscription = TriggerSubscription(
-        entity_id=entity["id"],
-        trigger_name=request.trigger_name,
-        callback_url=callback_url,
-        agent_id=request.agent_id,
-        workflow_id=request.workflow_id,
-        composio_subscription_id=result.get("id"),
-        is_active=True
-    )
-    db.add(subscription)
-    db.commit()
-    
+    try:  # One subscription per trigger name: another target's active one is refused first
+        subscription = subscribe_trigger(db, client, entity, request.trigger_name, callback_url, agent_id=request.agent_id,
+                                         workflow_id=request.workflow_id, trigger_config=request.trigger_config)
+    except TriggerTaken as exc:
+        raise HTTPException(status_code=409, detail=TRIGGER_TAKEN_MESSAGE) from exc
+    except Exception as exc:
+        logger.exception("Failed to subscribe to trigger %s", request.trigger_name)
+        raise HTTPException(status_code=503, detail="Failed to subscribe to trigger") from exc
+
     return {
         "status": "subscribed",
         "trigger_name": request.trigger_name,

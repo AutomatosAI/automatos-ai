@@ -5,83 +5,82 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import { apiClient } from '@/lib/api-client'
 
+// What this page posts to the window that opened it: the Tools page, the inline
+// connect card and the Socials connect button all listen for it.
+const CONNECTED_MESSAGE = 'COMPOSIO_CONNECTED'
+
+/**
+ * How the sign-in came out: connected, ended, or not settled yet (still under way,
+ * or the backend could not tell). Only the first two are reported to the opener: a
+ * sign-in that has not settled is no failure, and every opener refetches when this
+ * window closes or its page gets the focus back.
+ */
+type Outcome = 'connected' | 'ended' | 'unsettled'
+
+/** The callback route's `outcome`: its own words, never the connection row's status. */
+interface CallbackAnswer {
+    outcome?: 'connected' | 'pending' | 'ended'
+}
+
+/**
+ * Ask the backend how the app's sign-in came out. The backend settles the
+ * connection from Composio's own record (PRD-286 R1); what the provider put in
+ * the redirect's query string is never trusted, so none of it is sent.
+ */
+async function settleApp(appName: string): Promise<Outcome> {
+    try {
+        const answer = await apiClient.post<CallbackAnswer>(
+            `/api/composio/connect/${encodeURIComponent(appName)}/callback`
+        )
+        if (answer?.outcome === 'connected' || answer?.outcome === 'ended') return answer.outcome
+        return 'unsettled'
+    } catch (err) {
+        console.warn('Could not settle the connection with the backend:', err)
+        return 'unsettled'
+    }
+}
+
+/**
+ * The provider dropped our query string: we no longer know which app this is,
+ * but the backend can settle every pending connection against Composio in one
+ * call. It counts the ones that became connected; it cannot say one ended.
+ */
+async function settleEveryPending(): Promise<Outcome> {
+    try {
+        const answer = await apiClient.post<{ updated?: number }>('/api/tools/refresh-connections')
+        return (answer?.updated ?? 0) > 0 ? 'connected' : 'unsettled'
+    } catch (err) {
+        console.warn('Could not refresh pending connections:', err)
+        return 'unsettled'
+    }
+}
+
 export default function ComposioCallbackPage() {
     const searchParams = useSearchParams()
     const router = useRouter()
 
     useEffect(() => {
-        const status = searchParams?.get('status')
-        const connectionId = searchParams?.get('connection_id')
-        const connected = searchParams?.get('connected') // App name (e.g. GMAIL)
+        const appName = searchParams?.get('connected')?.toUpperCase() || undefined
 
-        console.log('🔗 OAuth Callback:', { status, connectionId, connected })
-
-        // Notify the backend so it can mark the app as ACTIVE.
-        // Always call if we know the app name — connection_id is optional.
-        // For API_KEY apps, status param is often missing from the redirect —
-        // default to 'active' and let the backend validate at execution time.
-        const handleCallback = async () => {
-            // Fire backend callback FIRST — must complete before popup closes
-            if (connected) {
-                const appName = connected.toUpperCase()
-                const normalizedStatus = (status || 'active').toLowerCase()
-                const params = new URLSearchParams({ status: normalizedStatus })
-                if (connectionId) {
-                    params.set('connection_id', connectionId)
-                }
-                try {
-                    await apiClient.post(
-                        `/api/composio/connect/${encodeURIComponent(appName)}/callback?${params.toString()}`
+        // Settle with the backend FIRST (it must complete before the window
+        // closes), then report the backend's answer to the window that opened
+        // this one: connected, or ended. Not settled yet: no message, just close.
+        const report = async () => {
+            const outcome = appName ? await settleApp(appName) : await settleEveryPending()
+            if (window.opener) {
+                if (outcome !== 'unsettled') {
+                    window.opener.postMessage(
+                        { type: CONNECTED_MESSAGE, app: appName, connected: outcome === 'connected' },
+                        window.location.origin,
                     )
-                    console.log('✅ Backend callback succeeded for', appName)
-                } catch (err) {
-                    console.warn('Failed to sync Composio connection to backend:', err)
                 }
+                window.close()
             } else {
-                // The provider dropped our query string: we no longer know which
-                // app this is, but the backend can reconcile every pending
-                // connection against Composio in one call.
-                try {
-                    await apiClient.post('/api/tools/refresh-connections')
-                    console.log('✅ Refreshed pending Composio connections')
-                } catch (err) {
-                    console.warn('Failed to refresh pending Composio connections:', err)
-                }
-            }
-
-            // NOW close the popup (after the API call completes). The message
-            // names the app + carries a connected boolean so an inline connect
-            // card (PRD-222 US-019) can match its own app and reflect the result
-            // — the Tools page ignores the payload and just polls popup.closed,
-            // so this stays backward compatible.
-            const appName = connected ? connected.toUpperCase() : undefined
-            const succeeded = status === 'success' || status === 'active' || !!connected
-            if (succeeded) {
-                if (window.opener) {
-                    const trustedOrigin = window.location.origin
-                    window.opener.postMessage(
-                        { type: 'COMPOSIO_CONNECTED', app: appName, status, connectionId, connected: true },
-                        trustedOrigin,
-                    )
-                    window.close()
-                } else {
-                    router.push('/tools')
-                }
-            } else if (status === 'error' || status === 'failed') {
-                if (window.opener) {
-                    const trustedOrigin = window.location.origin
-                    window.opener.postMessage(
-                        { type: 'COMPOSIO_CONNECTED', app: appName, status, connectionId, connected: false },
-                        trustedOrigin,
-                    )
-                    window.close()
-                } else {
-                    router.push('/tools?error=connection_failed')
-                }
+                router.push(outcome === 'ended' ? '/tools?error=connection_failed' : '/tools')
             }
         }
 
-        handleCallback()
+        void report()
     }, [searchParams, router])
 
     return (

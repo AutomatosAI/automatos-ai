@@ -100,6 +100,8 @@ def main() -> None:
     from core.composio.entity_manager import EntityManager
     from config import config, DEFAULT_TENANT_ID
 
+    from core.composio.app_triggers import TriggerTaken, subscribe_trigger
+
     db = SessionLocal()
     try:
         entity_manager = EntityManager(db)
@@ -109,33 +111,17 @@ def main() -> None:
 
         print(f"Using entity: {entity_id} (DB id={entity_pk})")
 
-        # Subscribe to trigger via Composio SDK
-        result = client.subscribe_to_trigger(
-            entity_id=entity_id,
-            trigger_name=trigger_name,
-            callback_url=callback_url,
-        )
-
-        composio_subscription_id = result.get("id", "")
-        print(f"Composio subscription created: id={composio_subscription_id}")
-
         # ------------------------------------------------------------------
-        # 3. Create TriggerSubscription record in database
+        # 3. Create the trigger at Composio (on the workspace's live Jira account when it
+        #    has one) and record it: one subscription per trigger name, and one active
+        #    for another agent or Playbook is refused before anything is created
         # ------------------------------------------------------------------
-        from core.models.composio import TriggerSubscription
-
-        subscription = TriggerSubscription(
-            entity_id=entity_pk,
-            trigger_name=trigger_name,
-            callback_url=callback_url,
-            composio_subscription_id=str(composio_subscription_id),
-            agent_id=args.agent_id,
-            workflow_id=args.workflow_id,
-            is_active=True,
+        subscription = subscribe_trigger(
+            db, client, entity, trigger_name, callback_url, agent_id=args.agent_id, workflow_id=args.workflow_id,
         )
-        db.add(subscription)
-        db.commit()
         db.refresh(subscription)
+        composio_subscription_id = subscription.composio_subscription_id
+        print(f"Composio subscription created: id={composio_subscription_id}")
 
         # ------------------------------------------------------------------
         # 4. Print confirmation
@@ -160,6 +146,10 @@ def main() -> None:
         print("  4. Create a new issue in Jira project %s to test" % project_key)
         print("=" * 60)
 
+    except TriggerTaken as taken:
+        logger.error("%s Nothing was created at Composio.", taken)
+        db.rollback()
+        sys.exit(1)
     except Exception as e:
         logger.exception("Failed to set up Jira trigger")
         db.rollback()

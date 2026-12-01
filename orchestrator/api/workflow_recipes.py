@@ -144,40 +144,30 @@ def _auto_register_trigger(recipe: WorkflowRecipe, workspace_id, db: Session) ->
         logger.info("[trigger_auto] Subscription already exists for recipe %d trigger %s", recipe.id, trigger_name)
         return existing.composio_subscription_id
 
+    from core.composio.app_triggers import TriggerTaken, subscribe_trigger
     try:
         from core.composio.client import get_composio_client
         from core.composio.entity_manager import EntityManager
 
-        client = get_composio_client()
         entity_manager = EntityManager(db)
         entity = entity_manager.get_or_create_entity(workspace_id)
 
         backend_url = config.BACKEND_URL or "http://localhost:8000"
         callback_url = f"{backend_url}/api/composio/webhook"
 
-        result = client.subscribe_to_trigger(
-            entity_id=entity["composio_entity_id"],
-            trigger_name=trigger_name,
-            callback_url=callback_url,
-        )
-
-        subscription = TriggerSubscription(
-            entity_id=entity["id"],
-            trigger_name=trigger_name,
-            callback_url=callback_url,
-            agent_id=None,
-            workflow_id=recipe.id,
-            composio_subscription_id=result.get("id"),
-            is_active=True,
-        )
-        db.add(subscription)
+        # The caller commits; another target's active subscription is refused first
+        saved = subscribe_trigger(db, get_composio_client(), entity, trigger_name, callback_url,
+                                  workflow_id=recipe.id, commit=False)
 
         logger.info(
             "[trigger_auto] Registered trigger %s for recipe %d (subscription=%s)",
-            trigger_name, recipe.id, result.get("id"),
+            trigger_name, recipe.id, saved.composio_subscription_id,
         )
-        return result.get("id")
+        return saved.composio_subscription_id
 
+    except TriggerTaken as taken:  # a second Playbook keeps today's outcome: not registered, not raised
+        logger.warning("[trigger_auto] Trigger %s not registered for recipe %d: %s", trigger_name, recipe.id, taken)
+        return None
     except Exception:
         logger.exception("[trigger_auto] Failed to auto-register trigger %s for recipe %d", trigger_name, recipe.id)
         return None

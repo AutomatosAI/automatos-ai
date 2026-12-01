@@ -64,8 +64,24 @@ def toolkit_accounts(composio: Any, entity_id: str, app_slug: str, auth_config_i
     return [a for a in every if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug]
 
 
+def every_toolkit_account(composio: Any, entity_id: str, app_slug: str) -> List[Any]:
+    """Every connected account the entity holds for the toolkit, under any of its configs
+    and in any status, every page followed. Disconnect removes them all (PRD-286 R5)."""
+    slug = app_slug.lower()
+    accounts: List[Any] = []
+    cursor = None
+    for _ in range(MAX_PAGES):
+        query = {"user_ids": [entity_id], "toolkit_slugs": [slug], "limit": PAGE_SIZE, **({"cursor": cursor} if cursor else {})}
+        page = composio.connected_accounts.list(**query)
+        accounts.extend(_items(page))
+        cursor = getattr(page, "next_cursor", None)
+        if not cursor:
+            break
+    return [a for a in accounts if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug]
+
+
 def _items(page: Any) -> List[Any]:
     return list(getattr(page, "items", None) or getattr(page, "data", None) or [])
 
 
-__all__ = ["newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]
+__all__ = ["every_toolkit_account", "newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]

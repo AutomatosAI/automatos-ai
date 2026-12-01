@@ -86,7 +86,7 @@ def test_the_shopify_sync_is_started_on_the_loop_from_a_threadpool_route(monkeyp
     import tests.conftest as _conftest
 
     _conftest._restore_real_app_modules()
-    from api import tools as tools_api
+    from api import composio_connection_state as state_api
 
     fired = {}
 
@@ -95,10 +95,10 @@ def test_the_shopify_sync_is_started_on_the_loop_from_a_threadpool_route(monkeyp
         fired["loop_running"] = asyncio.get_running_loop() is not None  # raises off the loop's thread
         fired["workspace_id"] = workspace_id
 
-    monkeypatch.setattr(tools_api, "_fire_shopify_autosync", _fire)
+    monkeypatch.setattr(state_api, "fire_shopify_autosync", _fire)
 
     async def _listing():
-        await anyio.to_thread.run_sync(tools_api._start_shopify_autosync, "ws-shop")
+        await anyio.to_thread.run_sync(state_api.start_shopify_autosync, "ws-shop")
         return threading.get_ident()
 
     loop_thread = anyio.run(_listing)

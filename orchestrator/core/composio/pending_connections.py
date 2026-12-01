@@ -17,7 +17,9 @@ anything else, or no attempt yet, stays ``pending``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
+
+from core.composio.auth_config_lookup import every_toolkit_account
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +64,33 @@ def _status(account: Any) -> str:
     return str(getattr(account, "status", "") or "").upper()
 
 
+def _any_live(accounts: List[Any]) -> bool:
+    return any(_status(a) == COMPOSIO_CONNECTED for a in accounts)
+
+
+def has_live_account(client: Any, entity_id: str, app_name: str, auth_config_id: Optional[str]) -> bool:
+    """Whether Composio reports an ACTIVE account for this workspace's app (PRD-286 R3):
+    Connect on such an app answers "already connected" instead of a new sign-in. The stored
+    auth config is asked first; when it holds none, every account of the toolkit is asked
+    once more, so a live account under another config is never downgraded by a new sign-in."""
+    if _any_live(app_attempts(client, entity_id, app_name, auth_config_id)):
+        return True
+    return bool(auth_config_id) and _any_live(every_toolkit_account(client.composio, entity_id, app_name))
+
+
 def settle_pending(
     entity_manager: Any, client: Any, entity: Dict[str, Any], app_name: str, auth_config_id: Optional[str],
+    on_connected: Optional[Callable[[], None]] = None,
 ) -> Settled:
-    """Settle one pending row from Composio's record, writing any change to the row."""
+    """Settle one pending row from Composio's record, writing any change to the row. The
+    change to ``active`` is conditional (``mark_connected``): ``on_connected`` runs only
+    for the call that made it, never for a second settle of the same row (PRD-286 R8)."""
     attempts = app_attempts(client, entity["composio_entity_id"], app_name, auth_config_id)
     account = next((a for a in attempts if _status(a) == COMPOSIO_CONNECTED), None)
     if account is not None:
-        entity_manager.update_connection_status(
-            entity_id=entity["id"], app_name=app_name, status=CONNECTED, connection_id=account.id,
-        )
+        changed = entity_manager.mark_connected(entity["id"], app_name, account.id)
+        if changed and on_connected is not None:
+            on_connected()
         return Settled(CONNECTED, account.id)
     newest = attempts[0] if attempts else None
     if newest is not None and _status(newest) in COMPOSIO_ENDED:

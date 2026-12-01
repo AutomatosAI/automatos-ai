@@ -9,7 +9,7 @@ trigger subscriptions.
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
+from core.composio.app_triggers import TRIGGER_TAKEN_MESSAGE, TriggerTaken
 from core.database.database import get_db
 from core.models.composio import TriggerSubscription
 from core.models.routing import (
@@ -100,6 +101,10 @@ class TriggerSetupRequest(BaseModel):
     workflow_id: Optional[int] = Field(
         default=None,
         description="Workflow ID to route triggered events to (optional)",
+    )
+    trigger_config: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="The trigger's own settings at Composio, passed through as given (optional)",
     )
 
 
@@ -373,30 +378,26 @@ async def get_cache_stats(
 
 
 def _setup_trigger_subscribe(db, ctx, body):
-    """Subscribe to the Composio trigger; returns (entity_pk, callback_url, composio_subscription_id)."""
+    """Subscribe the workspace to the Composio trigger and save it (``subscribe_trigger``:
+    another target's active subscription is refused first); returns (subscription, callback_url)."""
+    from core.composio.app_triggers import subscribe_trigger
     from core.composio.client import get_composio_client
     from core.composio.entity_manager import EntityManager
 
     # Resolve entity for the workspace
     entity_manager = EntityManager(db)
     entity = entity_manager.get_or_create_entity(ctx.workspace_id)
-    entity_id = entity["composio_entity_id"]
-    entity_pk = entity["id"]
 
-    # Build callback URL
+    # Recorded on our row. Composio sends every trigger's events to the project's one
+    # webhook, so the SDK takes no callback URL per trigger.
     backend_url = config.BACKEND_URL or "http://localhost:8000"
     callback_url = f"{backend_url}/api/composio/webhook"
 
-    # Subscribe via Composio SDK
-    client = get_composio_client()
-    result = client.subscribe_to_trigger(
-        entity_id=entity_id,
-        trigger_name=body.trigger_name,
-        callback_url=callback_url,
+    subscription = subscribe_trigger(
+        db, get_composio_client(), entity, body.trigger_name, callback_url,
+        agent_id=body.agent_id, workflow_id=body.workflow_id, trigger_config=body.trigger_config,
     )
-
-    composio_subscription_id = result.get("id", "")
-    return entity_pk, callback_url, composio_subscription_id
+    return subscription, callback_url
 
 
 @router.post("/triggers/setup", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -426,20 +427,9 @@ def setup_trigger(
     if refused:
         raise HTTPException(status_code=400, detail=refused.replace("target_", ""))
     try:
-        entity_pk, callback_url, composio_subscription_id = _setup_trigger_subscribe(db, ctx, body)
-        # Persist subscription in database
-        subscription = TriggerSubscription(
-            entity_id=entity_pk,
-            trigger_name=body.trigger_name,
-            callback_url=callback_url,
-            composio_subscription_id=str(composio_subscription_id),
-            agent_id=body.agent_id,
-            workflow_id=body.workflow_id,
-            is_active=True,
-        )
-        db.add(subscription)
-        db.commit()
+        subscription, callback_url = _setup_trigger_subscribe(db, ctx, body)
         db.refresh(subscription)
+        composio_subscription_id = subscription.composio_subscription_id
 
         return {
             "status": "subscribed",
@@ -458,6 +448,8 @@ def setup_trigger(
         }
     except HTTPException:
         raise
+    except TriggerTaken as exc:
+        raise HTTPException(status_code=409, detail=TRIGGER_TAKEN_MESSAGE) from exc
     except Exception as e:
         logger.error("Error setting up trigger: %s", e)
         db.rollback()
