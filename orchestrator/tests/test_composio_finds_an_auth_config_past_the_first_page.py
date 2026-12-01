@@ -146,7 +146,7 @@ def _github_with_a_duplicate():
 def test_disconnect_finds_the_account_under_an_older_config_of_the_toolkit():
     sdk = _github_with_a_duplicate()
 
-    assert _client(sdk).disconnect_app("ws-c1", "GITHUB") is True
+    assert _client(sdk).disconnect_app("ws-c1", "GITHUB") == 1  # PRD-286 R5: how many accounts were removed
     assert sdk.connected_accounts.deleted == ["ca_github_1"]
 
 

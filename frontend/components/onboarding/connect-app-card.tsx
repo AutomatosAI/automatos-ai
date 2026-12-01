@@ -121,7 +121,8 @@ export function ConnectAppCard({ appName, displayName, onConnected }: ConnectApp
         callbackUrl: `${window.location.origin}/tools/callback?connected=${canonical}`,
       })
 
-      // NO_AUTH apps come back with an empty redirect_url — already active.
+      // An empty redirect_url means connected, no sign-in: a NO_AUTH app, or one
+      // Composio still holds a live account for (PRD-286 R3). Refetch, no window.
       if (!result?.redirect_url) {
         await refetch()
         markConnected()

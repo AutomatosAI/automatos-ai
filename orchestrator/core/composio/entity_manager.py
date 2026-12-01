@@ -11,10 +11,17 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core.composio.pending_connections import CONNECTED, PENDING
 from core.models.composio import ComposioConnection, ComposioEntity
 from core.read_only_call import only_reading
+
+
+def _merged_metadata(current: Optional[Dict[str, Any]], metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The row's connection metadata with the given keys merged in (prior keys kept, None skipped)."""
+    return {**(current or {}), **{k: v for k, v in (metadata or {}).items() if v is not None}}
 
 
 class EntityManager:
@@ -185,9 +192,7 @@ class EntityManager:
         # Used to pin per-workspace auth_config_id / auth_scheme so reconnects
         # reuse the same scheme that worked the first time.
         if metadata:
-            current = dict(row.connection_metadata or {})
-            current.update({k: v for k, v in metadata.items() if v is not None})
-            row.connection_metadata = current
+            row.connection_metadata = _merged_metadata(row.connection_metadata, metadata)
 
         # Set connected_at for active connections
         if status == "active":
@@ -196,6 +201,26 @@ class EntityManager:
         row.last_synced_at = datetime.utcnow()
         self.db.commit()
         return None
+
+    def start_sign_in(self, entity_id: Any, app_name: str, metadata: Optional[Dict[str, Any]] = None) -> None:
+        """A sign-in starts (PRD-286 R1): in one write the row is ``pending`` with no account
+        id, the chosen auth config merged into its metadata. A pending row that still held an
+        account id would read as connected to ``get_connected_apps`` between two writes."""
+        entity_pk = int(entity_id)
+        app = (app_name or "").upper()
+        row = (
+            self.db.query(ComposioConnection)
+            .filter(ComposioConnection.entity_id == entity_pk, ComposioConnection.app_name == app)
+            .first()
+        )
+        if row is None:
+            row = ComposioConnection(entity_id=entity_pk, app_name=app)
+            self.db.add(row)
+        row.status = PENDING
+        row.connection_id = None
+        row.connection_metadata = _merged_metadata(row.connection_metadata, metadata)
+        row.last_synced_at = datetime.utcnow()
+        self.db.commit()
 
     def update_connection_status(self, entity_id: str, app_name: str, status: str, **_: Any) -> bool:
         try:
@@ -220,6 +245,36 @@ class EntityManager:
         row.last_synced_at = datetime.utcnow()
         self.db.commit()
         return True
+
+    def mark_connected(self, entity_id: Any, app_name: str, connection_id: Optional[str]) -> bool:
+        """Set the row ``active`` with its Composio account id, only when it is not active
+        already, and say whether this call changed it (PRD-286 R8). One conditional UPDATE:
+        when two callers settle the same row at once, Postgres makes the second wait for the
+        first and then match nothing, so exactly one of them runs what becoming connected runs."""
+        try:
+            entity_pk = int(entity_id)
+        except (TypeError, ValueError):
+            return False
+        now = datetime.utcnow()
+        changed = (
+            self.db.query(ComposioConnection)
+            .filter(
+                ComposioConnection.entity_id == entity_pk,
+                ComposioConnection.app_name == (app_name or "").upper(),
+                ComposioConnection.status != CONNECTED,
+            )
+            .update(
+                {
+                    ComposioConnection.status: CONNECTED,
+                    ComposioConnection.connection_id: connection_id,
+                    ComposioConnection.connected_at: func.coalesce(ComposioConnection.connected_at, now),
+                    ComposioConnection.last_synced_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        return changed == 1
 
     def remove_connection(self, entity_id: str, app_name: str) -> bool:
         try:
