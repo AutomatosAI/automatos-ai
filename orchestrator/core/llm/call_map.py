@@ -22,17 +22,22 @@ workspace's own keys. The install's own server is named by scheme, host and port
 from __future__ import annotations
 
 import dataclasses
+import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from config import config
 from core.llm.endpoint_check import address_label
 from core.llm.providers import get_spec, normalize_slug
 
+logger = logging.getLogger(__name__)
+
 OWN_SERVER = "own_server"
 COHERE = "cohere"  # rerank's one provider (core/llm/rerank_manager.py)
 STATE_ON = "on"
 STATE_OFF = "off"
 STATE_NOT_SET = "not_set"
+STATE_REFUSED = "refused"  # the install's model lock (PRD-284) refuses the caller's model
+STATE_UNREADABLE = "unreadable"  # reading the caller failed: logged, the other callers still answer
 ORCHESTRATOR_SERVICE = "orchestrator"
 SYSTEM_SERVICE = "planner"  # any System LLM service: the tier is what it reads
 MEMORY_SERVICE = "memory_integration"
@@ -61,11 +66,15 @@ class Caller:
 
 def manager_route(service_name: str, provider: Optional[str] = None, model: Optional[str] = None) -> Route:
     """Where a manager the caller builds sends its calls. Building it makes no call; a tier with
-    no provider or model set refuses with ``ValueError``, which is "not set"."""
+    no provider or model set refuses with ``ValueError``, which is "not set". The install's model
+    lock refusing the model (``DisallowedModelError``, itself a ``ValueError``) is "refused"."""
     from core.llm.manager import create_llm_manager
+    from core.llm.model_policy_install import DisallowedModelError
 
     try:
         built = create_llm_manager(service_name=service_name, provider=provider, model=model).config
+    except DisallowedModelError:
+        return Route(provider, model, STATE_REFUSED)
     except ValueError:
         return Route(provider, model, STATE_NOT_SET)
     return Route(built.provider.value, built.model, STATE_ON)
@@ -169,9 +178,19 @@ def provider_label(provider: Optional[str]) -> Optional[str]:
     return spec.label if spec is not None else OTHER_PROVIDER_LABELS.get(provider, provider)
 
 
+def read_route(caller: Caller) -> Route:
+    """``caller``'s route; "unreadable", with no provider or model, when reading it fails (logged),
+    so one caller that cannot be read never hides the others."""
+    try:
+        return caller.read()
+    except Exception:
+        logger.exception("Reading where the %s caller's model calls go failed", caller.key)
+        return Route(None, None, STATE_UNREADABLE)
+
+
 def caller_entry(caller: Caller) -> Dict[str, Any]:
     """One caller's line: where it goes now and whether that is this install's own server."""
-    route = caller.read()
+    route = read_route(caller)
     provider = normalize_slug(route.provider) or route.provider
     return {
         "key": caller.key,
@@ -185,21 +204,20 @@ def caller_entry(caller: Caller) -> Dict[str, Any]:
     }
 
 
-def own_server_summary(show_host: bool = False) -> Dict[str, Any]:
-    """The install's own server (``OWN_MODEL_BASE_URL``): set or not, and, only when ``show_host``
-    (the caller may see the operator's address), its scheme, host and port."""
+def own_server_summary() -> Dict[str, Any]:
+    """The install's own server (``OWN_MODEL_BASE_URL``): set or not, and its scheme, host and port.
+    The route answers only a caller who may read the install's settings."""
     address = (config.OWN_MODEL_BASE_URL or "").strip()
-    return {"configured": bool(address), "host": address_label(address) if address and show_host else None}
+    return {"configured": bool(address), "host": address_label(address) if address else None}
 
 
-def where_calls_go(show_host: bool = False) -> Dict[str, Any]:
-    """The answer of ``GET /api/models/where-calls-go``: the install's own server, then each caller.
-    The server's host is left out unless ``show_host``."""
+def where_calls_go() -> Dict[str, Any]:
+    """The answer of ``GET /api/models/where-calls-go``: the install's own server, then each caller."""
     callers: List[Dict[str, Any]] = [caller_entry(caller) for caller in CALLERS]
-    return {"own_server": own_server_summary(show_host), "callers": callers}
+    return {"own_server": own_server_summary(), "callers": callers}
 
 
 __all__ = [
-    "CALLERS", "Caller", "Route", "STATE_NOT_SET", "STATE_OFF", "STATE_ON", "caller_entry", "manager_route",
-    "own_server_summary", "provider_label", "where_calls_go",
+    "CALLERS", "Caller", "Route", "STATE_NOT_SET", "STATE_OFF", "STATE_ON", "STATE_REFUSED", "STATE_UNREADABLE",
+    "caller_entry", "manager_route", "own_server_summary", "provider_label", "read_route", "where_calls_go",
 ]

@@ -4,11 +4,21 @@ import { Loader2, Server, XCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { useWhereCallsGo, type CallerRow, type WhereCallsGo } from './use-where-calls-go'
+import { useWhereCallsGo, type CallerRow, type CallerState, type WhereCallsGo } from './use-where-calls-go'
 
 export const NO_SERVER_TEXT = 'No model server is set for this install'
 export const SERVER_SET_UP_TEXT = 'Your own model server is set up'
 export const OWN_SERVER_MARK = 'On your own server'
+export const REFUSED_TEXT = "Refused by this install's model lock"
+export const UNREADABLE_TEXT = 'Could not be read'
+
+/** The words for a caller that does not run on a provider now; 'on' shows its provider and model. */
+const STATE_TEXT: Partial<Record<CallerState, string>> = {
+  not_set: 'Not set',
+  off: 'Off',
+  refused: REFUSED_TEXT,
+  unreadable: UNREADABLE_TEXT,
+}
 
 export function ownServerLine(own: WhereCallsGo['own_server']): string {
   if (!own.configured) return NO_SERVER_TEXT
@@ -16,8 +26,8 @@ export function ownServerLine(own: WhereCallsGo['own_server']): string {
 }
 
 function usedNow(caller: CallerRow): string {
-  if (caller.state === 'not_set') return 'Not set'
-  if (caller.state === 'off') return 'Off'
+  const text = STATE_TEXT[caller.state]
+  if (text) return text
   return [caller.provider_label ?? caller.provider, caller.model].filter(Boolean).join(' · ') || 'Not set'
 }
 
@@ -43,6 +53,8 @@ function CallerItem({ caller }: { caller: CallerRow }) {
 
 export function WhereCallsGoCard() {
   const { data, isLoading, isError, error, refetch } = useWhereCallsGo()
+  // The list is the install's own settings: someone who may not read them sees no card at all.
+  if (error?.status === 403) return null
 
   return (
     <Card className="glass-card border-border/40">
@@ -64,12 +76,10 @@ export function WhereCallsGoCard() {
         ) : isError || !data ? (
           <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
             <XCircle className="h-6 w-6 mb-2 text-destructive" />
-            <p className="text-sm">{error?.status === 403 ? error.message : 'Failed to load where model calls go.'}</p>
-            {error?.status !== 403 && (
-              <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>
-                Retry
-              </Button>
-            )}
+            <p className="text-sm">Failed to load where model calls go.</p>
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>
+              Retry
+            </Button>
           </div>
         ) : (
           <div className="space-y-3">

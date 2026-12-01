@@ -17,7 +17,9 @@ client under ``permitted_context``.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -209,14 +211,61 @@ def test_embeddings_switched_off_are_shown_off(monkeypatch):
 
 def test_the_installs_server_never_a_workspaces(monkeypatch):
     an_install(monkeypatch, {})
-    assert call_map.own_server_summary(show_host=True) == {"configured": False, "host": None}
+    assert call_map.own_server_summary() == {"configured": False, "host": None}
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "https://models.internal.example:8443/openai/v1")
-    assert call_map.own_server_summary(show_host=True) == {
+    assert call_map.own_server_summary() == {
         "configured": True, "host": "https://models.internal.example:8443"}
 
 
-def test_the_host_is_left_out_unless_asked_for(monkeypatch):
+def test_the_host_is_always_in_the_answer(monkeypatch):
+    # The route answers only a caller who may read the install's settings, so the list never
+    # leaves the host out (test_prd285_w2_install_host_shown_to_whom.py covers who gets through).
     an_install(monkeypatch, {})
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", ADDRESS)
-    assert call_map.own_server_summary() == {"configured": True, "host": None}
-    assert call_map.where_calls_go()["own_server"] == {"configured": True, "host": None}
+    assert call_map.where_calls_go()["own_server"] == {"configured": True, "host": "http://10.0.0.5:8000"}
+
+
+# ── a caller that cannot be read, or that the model lock refuses ────────────
+
+
+def test_one_caller_that_cannot_be_read_does_not_hide_the_other_seven(every_caller_set, monkeypatch, caplog):
+    def broken():
+        raise RuntimeError("settings store down: secret-detail")
+
+    callers = tuple(dataclasses.replace(c, read=broken) if c.key == "system" else c for c in call_map.CALLERS)
+    monkeypatch.setattr(call_map, "CALLERS", callers)
+    caplog.set_level(logging.ERROR, logger=call_map.__name__)
+
+    response = _client("ws-1").get(PATH)
+
+    assert response.status_code == 200
+    by_key = _by_key(response.json())
+    assert [entry["key"] for entry in response.json()["callers"]] == ORDER
+    assert {k: by_key["system"][k] for k in ("provider", "provider_label", "model", "state", "on_own_server")} == {
+        "provider": None, "provider_label": None, "model": None, "state": "unreadable", "on_own_server": False}
+    assert all(entry["state"] == "on" for key, entry in by_key.items() if key != "system")
+    assert "secret-detail" not in response.text
+    assert any(r.exc_info for r in caplog.records if r.name == call_map.__name__)
+
+
+def test_a_caller_the_install_lock_refuses_reads_as_refused(monkeypatch):
+    from core.llm.model_policy_install import DisallowedModelError
+
+    an_install(monkeypatch, {("orchestrator_llm", "provider"): "anthropic", ("orchestrator_llm", "model"): SONNET})
+
+    def locked(**_):
+        raise DisallowedModelError("this install's model lock does not allow that model")
+
+    monkeypatch.setattr("core.llm.manager.create_llm_manager", locked)
+    assert call_map.manager_route("orchestrator").state == "refused"
+    assert _by_key(call_map.where_calls_go())["orchestrator"]["state"] == "refused"
+
+
+def test_a_tier_with_nothing_set_still_reads_not_set(monkeypatch):
+    an_install(monkeypatch, {})
+
+    def unset(**_):
+        raise ValueError("no provider set")
+
+    monkeypatch.setattr("core.llm.manager.create_llm_manager", unset)
+    assert call_map.manager_route("orchestrator").state == "not_set"

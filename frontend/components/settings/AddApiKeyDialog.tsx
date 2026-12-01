@@ -43,6 +43,7 @@ import {
   workspaceIdPlaceholder,
 } from '@/hooks/use-provider-registry'
 import type { AddKeyPayload, ApiKeyOut, ProviderOption } from './api-keys-types'
+import { WHERE_CALLS_GO_KEY } from './use-where-calls-go'
 
 interface AddApiKeyDialogProps {
   providers: ProviderOption[]
@@ -78,6 +79,7 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['api-keys'] })
       queryClient.invalidateQueries({ queryKey: ['byok-preferences'] })
+      queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
       if (saved.validation && !saved.validation.valid) {
         // Stored inactive — never claim success for a key that failed. Keep
         // the dialog open so the user can see the error and fix the key.

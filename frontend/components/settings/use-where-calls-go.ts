@@ -7,7 +7,7 @@ import { apiClient, type ApiHttpError } from '@/lib/api-client'
 export const WHERE_CALLS_GO_PATH = '/api/models/where-calls-go'
 export const WHERE_CALLS_GO_KEY = ['where-calls-go'] as const
 
-export type CallerState = 'on' | 'off' | 'not_set'
+export type CallerState = 'on' | 'off' | 'not_set' | 'refused' | 'unreadable'
 
 export interface CallerRow {
   key: string
@@ -25,7 +25,10 @@ export interface WhereCallsGo {
   callers: CallerRow[]
 }
 
-/** One read; a refusal (such as a 403) is not retried, and its `detail` is the error's message. */
+/**
+ * One read; a refusal (such as a 403) is not retried, and its `detail` is the error's message.
+ * The route answers only the local edition or a system admin; anyone else gets a 403.
+ */
 export function useWhereCallsGo() {
   return useQuery<WhereCallsGo, ApiHttpError>({
     queryKey: WHERE_CALLS_GO_KEY,

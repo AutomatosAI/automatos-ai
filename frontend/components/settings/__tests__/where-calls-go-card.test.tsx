@@ -102,11 +102,37 @@ describe('WhereCallsGoCard (PRD-285 US-203)', () => {
     expect(await screen.findByText('No model server is set for this install')).toBeInTheDocument()
   })
 
-  it('shows a 403 detail as sent', async () => {
-    api.get.mockRejectedValue(Object.assign(new Error('You need the settings permission to see this.'), { status: 403 }))
+  it('reads Refused by the model lock for refused and Could not be read for unreadable', async () => {
+    const callers = withCaller(0, { state: 'refused' }).map((c, i) =>
+      i === 1 ? { ...c, state: 'unreadable', provider: null, provider_label: null, model: null } : c,
+    )
+    api.get.mockResolvedValue(payload({ callers }))
     renderCard()
-    expect(await screen.findByText('You need the settings permission to see this.')).toBeInTheDocument()
-    expect(screen.queryByRole('listitem')).toBeNull()
+    await screen.findByText('Caller 1 label')
+    expect(
+      within(screen.getByTestId('where-calls-go-orchestrator')).getByText("Refused by this install's model lock"),
+    ).toBeInTheDocument()
+    expect(within(screen.getByTestId('where-calls-go-heartbeat')).getByText('Could not be read')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(8)
+  })
+
+  it('renders nothing at all on a 403', async () => {
+    api.get.mockRejectedValue(
+      Object.assign(new Error('Only a system admin can see where model calls go.'), { status: 403 }),
+    )
+    const { view } = renderCard()
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(view.container).toBeEmptyDOMElement())
+    expect(screen.queryByText('Where model calls go')).toBeNull()
+    expect(screen.queryByText('Only a system admin can see where model calls go.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('keeps its message and Retry on any other error', async () => {
+    api.get.mockRejectedValue(Object.assign(new Error('Where model calls go could not be read just now.'), { status: 500 }))
+    renderCard()
+    expect(await screen.findByText('Failed to load where model calls go.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('does not request again on a re-render', async () => {

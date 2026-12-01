@@ -1,12 +1,14 @@
-"""PRD-285 US-203: ``GET /api/models/where-calls-go`` gives the install's model-server host only
-to someone who should see it.
+"""PRD-285 US-203: ``GET /api/models/where-calls-go`` answers only someone who may read the
+install's own settings.
 
-The address is the operator's. On the local edition the person using the app runs the server, so
-it is theirs; on any edition a system admin sees it. Every other member who passes the route's
-gate learns only whether the server is set (``configured``), with ``host`` null.
+The list is the install's own settings: providers, model names, which keys are set and the model
+server's host. They are the operator's. On the local edition the person using the app runs the
+server, so they are theirs; on any edition a system admin reads them. Every other member who
+passes the route's workspace gate gets a 403 with a plain sentence and nothing from the list.
+A caller who gets through always sees the host.
 
-The route's workspace gate is stood in for here (each test is about who sees the host, not who
-passes the gate, which ``test_prd285_w2_where_calls_go.py`` covers).
+The route's workspace gate is stood in for here (each test is about who gets through the
+install-settings check, not the workspace gate, which ``test_prd285_w2_where_calls_go.py`` covers).
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ PATH = "/api/models/where-calls-go"
 ADDRESS = "http://10.0.0.5:8000/v1"
 HOST = "http://10.0.0.5:8000"
 WORKSPACE = "ws-1"
+REFUSED = {"detail": models_endpoints.WHERE_CALLS_GO_REFUSED}
 
 
 def _caller(system_role: str) -> types.SimpleNamespace:
@@ -57,9 +60,16 @@ def _own_server(ctx):
     return response.json()["own_server"]
 
 
-def test_on_enterprise_an_ordinary_member_learns_only_that_it_is_set(server_set):
+def _refused(ctx):
+    response = _client(ctx).get(PATH)
+    assert response.status_code == 403
+    assert response.json() == REFUSED
+    assert "callers" not in response.text and HOST not in response.text
+
+
+def test_on_enterprise_an_ordinary_member_is_refused(server_set):
     server_set.setattr(config, "AUTH_EDITION", "enterprise")
-    assert _own_server(_caller("user")) == {"configured": True, "host": None}
+    _refused(_caller("user"))
 
 
 def test_on_enterprise_a_system_admin_sees_the_host(server_set):
@@ -68,9 +78,9 @@ def test_on_enterprise_a_system_admin_sees_the_host(server_set):
     assert _own_server(_caller("super_admin")) == {"configured": True, "host": HOST}
 
 
-def test_on_saas_an_ordinary_member_learns_only_that_it_is_set(server_set):
+def test_on_saas_an_ordinary_member_is_refused(server_set):
     server_set.setattr(config, "AUTH_EDITION", "saas")
-    assert _own_server(_caller("user")) == {"configured": True, "host": None}
+    _refused(_caller("user"))
 
 
 def test_on_local_the_host_is_returned(server_set):
@@ -78,14 +88,12 @@ def test_on_local_the_host_is_returned(server_set):
     assert _own_server(_caller("user")) == {"configured": True, "host": HOST}
 
 
-def test_a_caller_with_no_user_sees_no_host_off_local(server_set):
+def test_a_caller_with_no_user_is_refused_off_local(server_set):
     server_set.setattr(config, "AUTH_EDITION", "enterprise")
-    ctx = types.SimpleNamespace(workspace_id=WORKSPACE, user=None, auth_type="api_key")
-    assert _own_server(ctx) == {"configured": True, "host": None}
+    _refused(types.SimpleNamespace(workspace_id=WORKSPACE, user=None, auth_type="api_key"))
 
 
-def test_the_callers_are_the_same_whoever_asks(server_set):
+def test_a_refused_caller_reads_no_setting(server_set, monkeypatch):
     server_set.setattr(config, "AUTH_EDITION", "enterprise")
-    member = _client(_caller("user")).get(PATH).json()["callers"]
-    admin = _client(_caller("admin")).get(PATH).json()["callers"]
-    assert member == admin
+    monkeypatch.setattr("core.llm.call_map.where_calls_go", lambda: pytest.fail("the list was read"))
+    _refused(_caller("user"))
