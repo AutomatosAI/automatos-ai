@@ -5,7 +5,8 @@ stage (``core/seeds/leader_stage.py``) and by ``core/seeds/seed_models.py``. It 
 and a list differ:
 
 - it touches ``own_server`` rows with no workspace only: every other row, and a workspace's own
-  ``own_server`` row, is left as it is (Bedrock's lock retires every other row);
+  ``own_server`` row, is left as it is (Bedrock's lock retires every other row), but for a name the
+  list gives under a lock on the install's own server (below);
 - a row the setting no longer names is set inactive, never deleted;
 - each seeded row is installed for every active workspace (and the configured default workspace),
   reusing Bedrock's ``_active_workspace_ids``; an install a workspace removed is not put back,
@@ -13,7 +14,9 @@ and a list differ:
 
 A malformed setting, or an entry that fails the size check (``own_server_models.size_refusal``), is
 logged with the reason and skipped: it never stops start-up. An entry whose name a workspace's own
-row already holds is logged and skipped (one row per name until Wave 4).
+row already holds is logged and skipped (one row per name until Wave 4), except under a lock on the
+install's own model server (PRD-285 §5.9), where the install takes that row, logged: a model the lock
+allows must be able to run.
 """
 from __future__ import annotations
 
@@ -75,18 +78,32 @@ def _entry_fields(entry: Any) -> Dict[str, Any]:
                           supports_vision=vision, display_name=None, workspace_id=None)
 
 
+def _install_takes_the_name() -> bool:
+    """Is the install locked to its own model server (PRD-285 §5.9)? Then the install's list is the only
+    list, and a workspace's row holding a name the list gives becomes the install's."""
+    from core.llm.model_policy_install import current_install_policy
+    from core.llm.own_server_lock import locks_to_own_server
+
+    return locks_to_own_server(current_install_policy())
+
+
 def _upsert(db: Any, fields: Dict[str, Any]) -> Any:
-    """The install's row for ``fields`` created or brought up to date; None (logged) when a
-    workspace's own row already holds the name."""
+    """The install's row for ``fields`` created or brought up to date. When a workspace's own row already
+    holds the name: under a lock on the install's own model server the install takes the row (no
+    workspace, the list's fields, active; logged), else None (logged)."""
     from core.models.core import LLMModel
 
     model_id = fields["model_id"]
     row = (db.query(LLMModel)
            .filter(LLMModel.serving_provider == own.OWN_SERVER, LLMModel.model_id == model_id).first())
     if row is not None and row.workspace_id is not None:
-        logger.warning("OWN_MODEL_MODELS names %s, which a workspace already added to its own model server; "
-                       "skipped (one row per name for now)", model_id)
-        return None
+        if not _install_takes_the_name():
+            logger.warning("OWN_MODEL_MODELS names %s, which a workspace already added to its own model server; "
+                           "skipped (one row per name for now)", model_id)
+            return None
+        logger.warning("OWN_MODEL_MODELS names %s, which a workspace had added to its own model server: the "
+                       "install is locked to its own model server, so the install takes the name and the row "
+                       "is now the install's", model_id)
     if row is None:
         row = LLMModel(**fields)
         db.add(row)
@@ -146,17 +163,24 @@ def _install_for_workspaces(db: Any, rows: List[Any], default_workspace_id: Opti
 def named_entries(raw: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
     """Each model the setting names, with why its entry is refused (None: the seed accepts it), judged as
     the seed judges it (``_entry_fields``: the name, the size rule, the two abilities). A name given twice
-    keeps its first entry, as the seed does. None when the setting is not a JSON list. PRD-285 §5.9: the
-    start-up of an install locked to its own model server asks it, so no model the lock allows is one the
-    seed would skip."""
+    is judged as the seed judges it: the seed skips a refused entry and keeps the first entry it accepts,
+    so a name is accepted when any of its entries is, and otherwise carries its first entry's refusal.
+    None when the setting is not a JSON list. PRD-285 §5.9: the start-up of an install locked to its own
+    model server asks it, so no model the lock allows is one the seed would skip."""
     entries = _parsed(raw)
     if entries is None:
         return None
     named: Dict[str, Optional[str]] = {}
     for entry in entries:
         model_id = entry.get("model_id") if isinstance(entry, dict) else None
-        if isinstance(model_id, str) and model_id.strip():
-            named.setdefault(model_id.strip(), _entry_fields(entry).get("refused"))
+        if not isinstance(model_id, str) or not model_id.strip():
+            continue
+        name = model_id.strip()
+        if name in named and named[name] is None:
+            continue  # an accepted entry holds the name, as the seed's first accepted entry does
+        refused = _entry_fields(entry).get("refused")
+        if refused is None or name not in named:
+            named[name] = refused
     return named
 
 

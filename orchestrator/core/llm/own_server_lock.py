@@ -7,7 +7,9 @@ lock; everything else (the checks at a call, at a save and on a settings write) 
 asks the policy's provider.
 
 - **Start-up** (``validate_own_server_lock``, ``EditionNotReady``, each message naming the setting):
-  ``OWN_MODEL_BASE_URL`` is set; ``ENTERPRISE_ALLOWED_MODELS`` names at least one model, and each is an
+  ``OWN_MODEL_BASE_URL`` is an http:// or https:// address that names a host and has no ? or # part;
+  the size settings the entries are judged by (``CONTEXT_FIT_MARGIN``, ``OWN_MODEL_MIN_INPUT_TOKENS``)
+  are in range; ``ENTERPRISE_ALLOWED_MODELS`` names at least one model, and each is an
   entry of ``OWN_MODEL_MODELS`` that the seed accepts (``own_server_catalog.named_entries``, which
   judges the size rule, ``own_server_models.size_refusal``): a model the lock allows but the install's
   list does not hold could never run; PRD-284's default and system model rules; and embeddings are on
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlsplit
 
 from core.llm.model_policy_install import (
     OWN_SERVER,
@@ -46,6 +49,7 @@ from core.llm.model_policy_install import (
 logger = logging.getLogger(__name__)
 
 SIZE_SETTING = "OWN_MODEL_EMBEDDING_DIMENSION"
+_ADDRESS_SCHEMES = ("http://", "https://")
 APPROVED = "approved"
 UNREVIEWED = "unreviewed"
 
@@ -60,6 +64,15 @@ MODELS_ROUTES_REFUSED = (
 NO_ADDRESS = (
     "ENTERPRISE_LLM_PROVIDER=own_server requires OWN_MODEL_BASE_URL, the address of this install's own "
     "model server: every model call goes there."
+)
+BAD_ADDRESS = (
+    "ENTERPRISE_LLM_PROVIDER=own_server requires OWN_MODEL_BASE_URL to be the address of this install's own "
+    "model server: it starts with http:// or https://, names a host, and has no ? or # part (a key goes in "
+    "OWN_MODEL_API_KEY)."
+)
+FIT_SETTING_REFUSED = (
+    "ENTERPRISE_LLM_PROVIDER=own_server judges each OWN_MODEL_MODELS entry by the size settings, and one is "
+    "out of range: {reason}"
 )
 NO_ALLOWED_MODELS = (
     "ENTERPRISE_LLM_PROVIDER=own_server requires ENTERPRISE_ALLOWED_MODELS to name at least one model on "
@@ -158,11 +171,40 @@ def _check_embeddings(env: Mapping[str, Any]) -> None:
         _fail(NO_EMBEDDING_SIZE)
 
 
+def _address_refused(address: str) -> bool:
+    """Is ``address`` not one a call can go to: no http:// or https://, no host, or a ? or # part?"""
+    if not address.lower().startswith(_ADDRESS_SCHEMES) or "?" in address or "#" in address:
+        return True
+    try:
+        return not urlsplit(address).hostname
+    except ValueError:
+        return True
+
+
+def _check_address(env: Mapping[str, Any]) -> None:
+    address = _trimmed(env, "OWN_MODEL_BASE_URL")
+    if not address:
+        _fail(NO_ADDRESS)
+    if _address_refused(address):
+        _fail(BAD_ADDRESS)
+
+
+def _check_fit_settings() -> None:
+    """The two size settings the entries are judged by (``fit_settings``), in range: out of range, the
+    start is refused in this lock's words, naming the setting, before any entry is judged."""
+    from core.llm.fit_settings import FitSettingRefused, verify_fit_settings
+
+    try:
+        verify_fit_settings()
+    except FitSettingRefused as exc:
+        _fail(FIT_SETTING_REFUSED.format(reason=exc))
+
+
 def validate_own_server_lock(env: Mapping[str, Any]) -> None:
     """Raise ``EditionNotReady`` for the first rule an ``own_server`` lock breaks (see the module's
     docstring). ``env`` is ``config._install_model_env``: the lock's settings as ``config.py`` read them."""
-    if not _trimmed(env, "OWN_MODEL_BASE_URL"):
-        _fail(NO_ADDRESS)
+    _check_address(env)
+    _check_fit_settings()
     _check_chat_models(env)
     _check_embeddings(env)
 

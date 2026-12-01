@@ -37,7 +37,17 @@ RECONCILED_CATEGORIES = frozenset({
     "decision_engine",
     "embeddings",
     "recipe",
+    "memory",
+    "content_creation",
 })
+# PRD-285 US-202: the provider and model settings of two callers, refused when written under a lock but
+# not seeded, so ``seed_system_settings``'s loop never visits them (``reconcile_caller_settings`` does).
+UNSEEDED_CALLER_SETTINGS = (
+    ("memory", "distill_provider"),
+    ("memory", "distill_model"),
+    ("content_creation", "blog_cover_provider"),
+    ("content_creation", "blog_cover_model"),
+)
 
 
 def active_seed_policy() -> Optional[InstallModelPolicy]:
@@ -83,8 +93,41 @@ def locked_default_for(
         ("embeddings", "model"): policy.embedding_model,
         ("embeddings", "dimensions"): str(dim) if dim is not None else fallback,
         ("recipe", "empty_completion_fallback_model"): "",
+        ("memory", "distill_provider"): policy.provider,
+        ("memory", "distill_model"): policy.system_model or policy.default_model,
+        **_cover_targets(policy),
     }
     return overrides.get((category, key), fallback)
+
+
+def _cover_targets(policy: InstallModelPolicy) -> Dict[tuple[str, str], Optional[str]]:
+    """The blog cover's settings under a lock: a Bedrock lock's provider, and no model (the caller's
+    default); your own model server makes no images, so under its lock both are empty and the call stays
+    refused."""
+    provider = "" if policy.provider == OWN_SERVER else policy.provider
+    return {("content_creation", "blog_cover_provider"): provider, ("content_creation", "blog_cover_model"): ""}
+
+
+def reconcile_caller_settings(db: Any, policy: Optional[InstallModelPolicy]) -> List[Dict[str, Optional[str]]]:
+    """Under any lock, reconcile the stored ``UNSEEDED_CALLER_SETTINGS`` rows the lock refuses to the
+    lock's targets (``locked_default_for``), as the seed's loop does for the rows it seeds. Returns the
+    changes for the audit row; a missing row is left missing. Unlocked, nothing is read. No commit."""
+    if policy is None:
+        return []
+    from core.models.system_settings import SystemSetting
+
+    reconciled: List[Dict[str, Optional[str]]] = []
+    for category, key in UNSEEDED_CALLER_SETTINGS:
+        row = db.query(SystemSetting).filter(SystemSetting.category == category, SystemSetting.key == key).first()
+        if row is None:
+            continue
+        target = locked_default_for(category, key, "", policy)
+        replacement = reconciled_value_if_disallowed(category, key, row.value, target, policy)
+        if replacement is None:
+            continue
+        reconciled.append({"category": category, "key": key, "previous": row.value, "new": replacement})
+        row.value = replacement
+    return reconciled
 
 
 def reconciled_value_if_disallowed(
@@ -187,7 +230,9 @@ __all__ = [
     "RECONCILED_CATEGORIES",
     "active_seed_policy",
     "finalize_install_policy_reconciliation",
+    "UNSEEDED_CALLER_SETTINGS",
     "locked_default_for",
+    "reconcile_caller_settings",
     "reconciled_value_if_disallowed",
     "record_reconciliation_audit",
 ]
