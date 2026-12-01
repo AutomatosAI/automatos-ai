@@ -300,7 +300,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if OpenAI is None:
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 
-        api_key = self.config.api_key or registry.env_api_key(self.spec.slug)
+        api_key = self._api_key()
         base_url = self.config.base_url or registry.base_url_for(self.spec.slug)
 
         if not api_key:
@@ -308,6 +308,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 "%s API key not configured. Set %s or add a key in Settings → Model keys.",
                 self.spec.label, self.spec.env_key or "the provider key",
             )
+            self.client = None
+            return
+        if self.spec.endpoint_placeholder and not base_url:
+            # PRD-285: a provider that lives at the customer's address has no default of its own;
+            # the SDK's would send the call out of the network. No client: _require_client says why.
+            logger.warning("%s has no address. Add one in Settings → Model keys or set %s.",
+                           self.spec.label, self.spec.base_url_key or "its address")
             self.client = None
             return
 
@@ -321,6 +328,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             client_kwargs["default_headers"] = headers
         self.client = SearchRecoveringClient(OpenAI(**client_kwargs))  # F264: a failed web search fails no call
         logger.info("Initialized %s client with model: %s", self.spec.label, self.config.model)
+
+    def _api_key(self) -> Optional[str]:
+        """The key the client sends: the config's own; else the install's env key, but never to an
+        address a workspace saved with its key (PRD-285 §5.2: the install's key stays with the
+        install's server); else, for a provider whose key is optional, the no-key placeholder."""
+        key = self.config.api_key
+        if not key and not self.config.endpoint_from_key:
+            key = registry.env_api_key(self.spec.slug)
+        if not key and self.spec.key_optional:
+            key = registry.NO_KEY_PLACEHOLDER
+        return key or None
 
     def _require_client(self):
         if self.client is None:

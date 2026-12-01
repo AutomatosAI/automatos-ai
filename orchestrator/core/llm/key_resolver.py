@@ -9,7 +9,8 @@ The agent factory and the card now both use this resolver, in the calls' own ord
 1. the workspace's BYOK key, when its override is on;
 2. the operator workspace's key;
 3. the credential store;
-4. the config's env key;
+4. the config's env key; for a provider whose key is optional (your own model server, PRD-285),
+   the install's own address with no key, which resolves to the no-key placeholder;
 5. the pod's own cloud role, for a provider whose client can sign with it (Bedrock),
    when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103). It resolves with no key
    (``api_key`` empty, ``source`` ``workload_identity``): ``carries_calls`` says it can
@@ -219,7 +220,19 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     if key:
         logger.info("Using config API key for %s for %s", provider_name, agent_name)
         return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
-    return None
+    return _keyless_install_server(provider_name, agent_name)
+
+
+def _keyless_install_server(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-285 §5.3: the install's own server for a provider whose key is optional, when the
+    install names its address and no key: it answers with the no-key placeholder. None otherwise."""
+    from core.llm.providers import NO_KEY_PLACEHOLDER, get_spec, install_endpoint
+
+    spec = get_spec(provider_name)
+    if spec is None or not spec.key_optional or not install_endpoint(provider_name):
+        return None
+    logger.info("Using the install's own %s with no key for %s", spec.label, agent_name)
+    return ResolvedKey(api_key=NO_KEY_PLACEHOLDER, source="env", is_byok=False, provider=provider_name)
 
 
 def _credential(resolver: Any, name: str) -> Optional[str]:

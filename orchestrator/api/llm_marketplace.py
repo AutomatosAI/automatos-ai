@@ -289,14 +289,14 @@ def _get_available_providers(db: Session, workspace_id) -> set:
     Checks: 1) BYOK keys (UserApiKey), 2) the credential store (platform keys),
     3) the operator's env keys where a platform key is allowed in this edition
     (the local edition's .env), or the pod's own role for Bedrock with
-    AWS_USE_WORKLOAD_IDENTITY on (PRD-278 US-103). Never the key values — presence only.
+    AWS_USE_WORKLOAD_IDENTITY on (PRD-278 US-103), or the install's own model server's
+    address, which needs no key (PRD-285). Never the key values — presence only.
     """
     available = _byok_providers(db, workspace_id)
     available = available | _stored_platform_providers(available)
     return available | {
         provider for provider in registry.platform_key_slugs()
-        if provider not in available
-        and (registry.env_api_key(provider) or registry.runs_on_workload_identity(provider))
+        if provider not in available and registry.install_can_call(provider)
     }
 
 

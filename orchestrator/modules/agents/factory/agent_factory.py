@@ -26,7 +26,11 @@ from config import config
 from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
-from core.llm.providers import platform_key_allowed, runs_on_workload_identity, stored_provider_enum, workload_identity_region
+from core.llm.no_key import not_set_up_sentence
+from core.llm.providers import (
+    model_is_deployment_name, never_rerouted, platform_key_allowed, runs_on_workload_identity, stored_provider_enum,
+    workload_identity_region,
+)
 from core.models import Agent, Base, PriorityLevel, Skill
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
@@ -37,9 +41,13 @@ from core.observability.genai import traced_agent_run
 logger = logging.getLogger(__name__)
 
 
-def no_key_error(provider: str) -> ValueError:
+def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
     """The error an agent gets when no key can pay for ``provider``'s calls: on creation, and
-    on activation for a provider the install's role signs for (PRD-278 US-105)."""
+    on activation for a provider the install's role signs for (PRD-278 US-105) or one whose calls
+    are never rerouted (your own model server, PRD-285 §5.6: what it lacks is an address)."""
+    not_set_up = not_set_up_sentence(provider, model)
+    if not_set_up:
+        return ValueError(not_set_up)
     return ValueError(
         f"No API key available for {provider}. "
         f"Add one in Settings → Model keys, or set platform fallback "
@@ -439,7 +447,9 @@ class AgentFactory:
         # PRD-278 US-105: with AWS_USE_WORKLOAD_IDENTITY on, a Bedrock agent's model ID is
         # Bedrock's own (an inference profile's ARN carries a slash; a bare id names no other
         # vendor): it is never moved. An ID Bedrock does not serve fails there, in Bedrock's words.
-        if runs_on_workload_identity(provider_str):
+        # PRD-285 §5.1: a provider whose model field is the server's own name (``names_as_given``:
+        # Azure, your own model server) keeps it, slash or vendor-like prefix and all.
+        if runs_on_workload_identity(provider_str) or model_is_deployment_name(provider_str):
             return provider_str, model_id
 
         # Slash-format model IDs belong to a provider that hosts vendor-prefixed
@@ -567,9 +577,10 @@ class AgentFactory:
         resolved = await self._resolve_api_key(
             effective_provider, agent_name, workspace_id=workspace_id, own_keys_only=own_only,
         )
-        if not resolved and effective_provider != "openrouter" and not runs_on_workload_identity(effective_provider):
+        if not resolved and effective_provider != "openrouter" and not self._stays_put(effective_provider):
             # PRD-278 US-105: a provider the install's role signs for, with
-            # AWS_USE_WORKLOAD_IDENTITY on, is never moved to OpenRouter.
+            # AWS_USE_WORKLOAD_IDENTITY on, is never moved to OpenRouter; nor is
+            # your own model server (PRD-285 §5.6).
             # 2026-08-29 (Gerard, the Harbourline failure): provider resolution is
             # KEY-AVAILABILITY-DRIVEN. A vendor model with no direct vendor key
             # must route via OpenRouter when that key exists — never error while
@@ -592,8 +603,14 @@ class AgentFactory:
 
             raise paused_error(unfunded)  # no credits, and no key of its own
         if not resolved:
-            raise no_key_error(effective_provider)
+            raise no_key_error(effective_provider, effective_model_id)
         return provider, effective_provider, effective_model_id, resolved
+
+    @staticmethod
+    def _stays_put(provider: str) -> bool:
+        """Is a keyless call for ``provider`` never moved to OpenRouter: one the install's role
+        signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?"""
+        return runs_on_workload_identity(provider) or never_rerouted(provider)
 
     async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
         """Verify LLM connection with minimal test."""
@@ -984,8 +1001,9 @@ class AgentFactory:
 
         # Fallback: if direct provider has no credential, try OpenRouter. With no OpenRouter key either the
         # agent keeps its own model, which its no-key error names (#1678); an own-keys-only provider never
-        # does, as its client would read the env key the resolver refused. Not under PRD-278 US-105.
-        if not carries_calls(resolved) and provider_str != "openrouter" and not runs_on_workload_identity(provider_str):
+        # does, as its client would read the env key the resolver refused. Not under PRD-278 US-105,
+        # and never for your own model server (PRD-285 §5.6): its call is not sent anywhere else.
+        if not carries_calls(resolved) and provider_str != "openrouter" and not self._stays_put(provider_str):
             routed = await self._resolve_api_key(
                 "openrouter", agent_name, workspace_id=effective_ws_id, own_keys_only=own_only,
             )
@@ -999,8 +1017,8 @@ class AgentFactory:
             from services.credits.routing import paused_error
 
             raise paused_error(unfunded)
-        if not carries_calls(resolved) and runs_on_workload_identity(provider_str):
-            raise no_key_error(provider_str)  # PRD-278 US-105: never the role, never another provider
+        if not carries_calls(resolved) and self._stays_put(provider_str):
+            raise no_key_error(provider_str, model_id_str)  # PRD-278 US-105, PRD-285 §5.6: never another provider
         return provider_str, model_id_str, resolved
 
     async def _activation_llm_manager(

@@ -301,6 +301,8 @@ class Config:
     # (core/llm/providers.py marks it byok_only).
     NVIDIA_API_KEY: str = os.getenv("NVIDIA_API_KEY")
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY")
+    # PRD-285: the key of the install's own model server, sent to OWN_MODEL_BASE_URL and nowhere else.
+    OWN_MODEL_API_KEY: str = os.getenv("OWN_MODEL_API_KEY")
     COHERE_API_KEY: str = os.getenv("COHERE_API_KEY")
 
     # LLM settings - loaded from database system_settings
@@ -695,6 +697,9 @@ class Config:
     # PRD-236 — base URLs of the other OpenAI-compatible providers (registry reads these).
     NVIDIA_BASE_URL: str = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    # PRD-285: where the install's own model server answers the OpenAI protocol (http or https,
+    # any address the operator names). Empty: the install has none.
+    OWN_MODEL_BASE_URL: str = os.getenv("OWN_MODEL_BASE_URL", "")
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).
