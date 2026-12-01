@@ -173,13 +173,16 @@ const TIER_SETTINGS = [
   setting('orchestrator_llm', 'model', 'anthropic/claude-opus-4.6'),
 ]
 
-function answer(policy: ModelPolicy) {
+// Overrides switched on before the lock was set: one for the server, one stale for another provider.
+const STALE_BYOK_PREFS = { byok_overrides: { openrouter: true, own_server: true } }
+
+function answer(policy: ModelPolicy, byokPrefs: { byok_overrides: Record<string, boolean> } = BYOK_PREFS) {
   return async (path: string) => {
     if (path === MODEL_POLICY_PATH) return policy
     if (path === PROVIDER_REGISTRY_PATH) return REGISTRY
     if (path === '/api/keys') return KEYS
     if (path === '/api/keys/platform-status') return PLATFORM_STATUS
-    if (path === '/api/workspaces/current/byok-preferences') return BYOK_PREFS
+    if (path === '/api/workspaces/current/byok-preferences') return byokPrefs
     if (path === '/api/marketplace/llm/installed') return INSTALLED
     throw new Error(`unmocked ${path}`)
   }
@@ -259,6 +262,25 @@ describe('Model keys under a lock on your own model server', () => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(MODEL_POLICY_LOCKED_NOTICE)
     })
     expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
+  })
+})
+
+describe('switching a stale override off under a lock', () => {
+  it('sends only the switched override, so a stale one left on for another provider cannot block it', async () => {
+    api.get.mockImplementation(answer(LOCKED_OWN_SERVER_POLICY, STALE_BYOK_PREFS))
+    api.put.mockResolvedValue({ status: 'saved' })
+    render(withQueryClient(<ApiKeysSettingsTab />))
+
+    const toggle = await screen.findByRole('switch', { name: /use your your own model server key/i })
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+    expect(toggle).not.toBeDisabled()
+    fireEvent.click(toggle)
+
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/api/workspaces/current/byok-preferences', {
+        byok_overrides: { own_server: false },
+      })
+    })
   })
 })
 

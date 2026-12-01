@@ -435,20 +435,20 @@ def get_byok_preferences(
 
 
 def _active_install_model_policy():
-    """Return the active install-wide model policy when Wave 1's module is present and locked."""
-    try:
-        from core.llm.model_policy_install import current_install_policy
-    except ImportError:
-        return None
-    policy = current_install_policy()
-    return policy if getattr(policy, "locked", False) else None
+    """The install-wide model lock (Bedrock, or the install's own model server), or None when the
+    install is not locked: ``current_install_policy`` returns a policy only under a lock."""
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy()
 
 
 def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
-    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422).
+    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422), whichever
+    provider the lock holds (Bedrock, or the install's own model server).
 
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
-    upgrading into a locked enterprise install can clean up pre-existing BYOK flags.
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    page sends only the override it switches, so another stale override left on never blocks it.
     """
     if not enabled:
         return

@@ -124,7 +124,9 @@ export function ApiKeysSettingsTab() {
                   testingKeyId={testingKeyId}
                   locked={policy.locked}
                   lockedProvider={policy.provider}
-                  onToggleByok={(enabled) => saveByokMutation.mutate({ ...byokOverrides, [p.value]: enabled })}
+                  // Only the switched override: the backend merges it, and under a lock a stale
+                  // override still on for another provider must not get this one refused (422).
+                  onToggleByok={(enabled) => saveByokMutation.mutate({ [p.value]: enabled })}
                   onTest={(id) => testKeyMutation.mutate(id)}
                   onDelete={setDeleteTarget}
                 />
