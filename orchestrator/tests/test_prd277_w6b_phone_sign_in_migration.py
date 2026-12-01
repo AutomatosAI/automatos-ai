@@ -1,7 +1,8 @@
 """PRD-277 Wave 6 part 2 (US-603): prd277_w6b_phone_sign_in_20261121, the part's one migration.
 
 * The revision chains onto ``prd277_w4b_step_up_20261120``; PRD-286 Wave 2's
-  ``prd286_w2_added_to_disconnected_20261201`` chains onto it and is the one head both head pins name.
+  ``prd286_w2_added_to_disconnected_20261201`` chains onto it, and PRD-274's ``product_spend_cap_20261113``
+  onto that: the spend cap is the one head both head pins name.
 * Its upgrade widens ``ck_mobile_devices_kind`` to allow ``oidc`` and lets an ``oidc`` row hold a code and token
   hash (``ck_mobile_devices_clerk_holds_no_token``), each dropped only if it exists, added back ``NOT VALID`` and
   then validated; it adds four nullable columns to ``mobile_devices`` and four to ``oidc_pending_sign_ins``,
@@ -87,12 +88,9 @@ def test_the_revision_chains_onto_wave_4_part_2_and_prd286_w2_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # PRD-286 Wave 2 chained prd286_w2_added_to_disconnected_20261201 onto this revision, so the one
-    # head is PRD-286 Wave 2's (tests/test_prd286_w2_migration.py pins it).
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [MOVE]
-    heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-286 Wave 2 chains onto this revision, and the spend cap onto that; the spend cap is the one head.
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [MOVE]
+    heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {"product_spend_cap_20261113"}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
     assert REVISION in single_head and 'EXPECTED_HEAD = "product_spend_cap_20261113"' in single_head
