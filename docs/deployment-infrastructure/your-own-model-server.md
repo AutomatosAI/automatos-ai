@@ -22,7 +22,7 @@ This is for the `local` edition.
 4. In **API Key (optional)**, type the key. Leave it empty if your server needs none.
 5. Save.
 
-Automatos keeps the address exactly as you type it. It must start with `http://` or `https://` and name a host. Do not put the key or a user name in the address.
+Automatos keeps the address exactly as you type it. It must start with `http://` or `https://` and name a host. Do not put the key or a user name in the address. An address with a `?` or `#` part is refused.
 
 Include `/v1` where your server needs it. Examples:
 
@@ -50,7 +50,7 @@ Set these on the API service. They apply to every workspace on the install. This
 | `OWN_MODEL_API_KEY` | The key, if the server needs one. Optional. |
 | `OWN_MODEL_MODELS` | The models on the server, as a JSON list. |
 
-Automatos sends `OWN_MODEL_API_KEY` to `OWN_MODEL_BASE_URL` only. It never sends it to an address that a workspace saved in Settings.
+Automatos sends `OWN_MODEL_API_KEY` to `OWN_MODEL_BASE_URL` only. It never sends it to an address that a workspace saved in Settings. The install's key comes from this setting only: Settings does not take a platform key for this provider.
 
 `OWN_MODEL_MODELS` is read when the API starts. Each entry is an object:
 
@@ -162,6 +162,8 @@ With these defaults, a model that reads 32,767 tokens may write at most 15,129 t
 
 ## What a small model gets
 
+This section is about models on your own server. Models from other providers are sized as they were before.
+
 A model that reads 128,000 tokens or more gets the full prompt. On a model that reads fewer than 128,000 tokens, Automatos sets room aside before it builds the prompt:
 
 - the most the answer may use for this call;
@@ -221,6 +223,11 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | A model's name can't be changed. Remove it and add it again under the new name. | You tried to rename a model. | Remove it and add it again. |
 | The address must start with http:// or https:// and name a host. | The address is not in the right form. | Add the scheme. |
 | Put the key in the key field, not in the endpoint URL. | The address held a user name or key. | Move it to the key field. |
+| The address can't have a ? or # part. Put the key in the key field. | The address had a query string or a fragment. | Remove that part. |
+| Enter your model server's address, or a key for this install's model server. | You saved with no address and no key. | Give the address of your own server. If you use the install's server, give your key for it. |
+| This install's key for its own model server is set with OWN_MODEL_API_KEY, not here. | You tried to save a platform key for this provider. | Set `OWN_MODEL_API_KEY` on the API service. |
+| The context window and the most the model may write can each be at most 10,000,000 tokens. | A size is too large. | Check the number. |
+| A model's name can't contain control characters such as line breaks or tabs. | The name has a line break or a tab in it. | Type the name again. |
 | A workspace can't add its own model server on this edition. | Settings does not take a server on the `enterprise` or hosted edition. | Use `OWN_MODEL_BASE_URL` on the API service (`enterprise` only). |
 | The context window must be a positive number of tokens. / The most the model may write must be a positive number of tokens. | A size is empty, zero or not a whole number. | Enter whole numbers. |
 | The most the model may write (N tokens) must be less than its context window (M tokens), so it has room to read. | The answer limit is not under the window. | Lower it. |
