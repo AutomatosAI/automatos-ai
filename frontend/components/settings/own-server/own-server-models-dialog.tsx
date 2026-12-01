@@ -8,6 +8,9 @@
  * with "Add"; a form to add one (or one typed by name) with how much it reads; and the models
  * already added, each with edit and remove. Every refusal (409, 422, 502) is shown exactly as
  * the backend sent it.
+ *
+ * The panel that holds the data hooks mounts only while the dialog is open, so the Model keys
+ * page makes no request for it until someone opens it; closing it drops the panel's state.
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -32,10 +35,35 @@ import { useAddedServerModels, useAvailableServerModels, useOwnServerModelMutati
 
 export function OwnServerModelsDialog() {
   const [open, setOpen] = useState(false)
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+          <Server className="h-3.5 w-3.5 mr-1" />
+          Models
+        </Button>
+      </DialogTrigger>
+
+      <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Models on your server</DialogTitle>
+          <DialogDescription>
+            Add the models your server runs, with how much each one reads. Your agents can then use them.
+          </DialogDescription>
+        </DialogHeader>
+        {open && <OwnServerModelsPanel />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The dialog's body: the server's list, the form and the added models, with their data hooks. */
+function OwnServerModelsPanel() {
   const [target, setTarget] = useState<ServerModelFormTarget | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
-  const available = useAvailableServerModels(open)
-  const added = useAddedServerModels(open)
+  const available = useAvailableServerModels()
+  const added = useAddedServerModels()
   const { add, update, remove } = useOwnServerModelMutations()
 
   const showRefusal = (err: ApiHttpError) => setRefusal(err.message)
@@ -53,7 +81,7 @@ export function OwnServerModelsDialog() {
     }
     if (target?.mode === 'edit') {
       update.mutate(
-        { id: target.id, changes: changesOf(body) },
+        { id: target.id, changes: changesOf(body, target.values) },
         { onSuccess: done(`${body.model_id} saved`), onError: showRefusal },
       )
       return
@@ -70,73 +98,48 @@ export function OwnServerModelsDialog() {
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) {
-          setTarget(null)
-          setRefusal(null)
-        }
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
-          <Server className="h-3.5 w-3.5 mr-1" />
-          Models
-        </Button>
-      </DialogTrigger>
+    <>
+      {refusal && (
+        <p role="alert" className="text-sm text-destructive" data-testid="own-server-refusal">
+          {refusal}
+        </p>
+      )}
 
-      <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Models on your server</DialogTitle>
-          <DialogDescription>
-            Add the models your server runs, with how much each one reads. Your agents can then use them.
-          </DialogDescription>
-        </DialogHeader>
-
-        {refusal && (
-          <p role="alert" className="text-sm text-destructive" data-testid="own-server-refusal">
-            {refusal}
-          </p>
-        )}
-
-        {target ? (
-          <ServerModelForm
-            key={target.mode === 'edit' ? `edit-${target.id}` : `add-${target.values.model_id}`}
-            target={target}
-            busy={add.isPending || update.isPending}
-            onSave={handleSave}
-            onCancel={() => setTarget(null)}
-          />
-        ) : (
-          <div className="space-y-6 py-2">
-            <section className="space-y-2">
-              <h4 className="text-sm font-medium">On your server</h4>
-              <ServerModelList
-                available={available}
-                onAdd={(model: ServerModel) =>
-                  openForm({ mode: 'add', values: newModelValues(model.model_id, model.context_window) })
-                }
-              />
-              <Button variant="outline" size="sm" onClick={() => openForm({ mode: 'add', values: newModelValues() })}>
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                Add a model by name
-              </Button>
-            </section>
-            <section className="space-y-2">
-              <h4 className="text-sm font-medium">Added</h4>
-              <AddedModelList
-                models={added.models}
-                isLoading={added.isLoading}
-                removingId={remove.isPending ? remove.variables ?? null : null}
-                onEdit={(model) => openForm({ mode: 'edit', id: model.id, values: addedModelValues(model) })}
-                onRemove={handleRemove}
-              />
-            </section>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+      {target ? (
+        <ServerModelForm
+          key={target.mode === 'edit' ? `edit-${target.id}` : `add-${target.values.model_id}`}
+          target={target}
+          busy={add.isPending || update.isPending}
+          onSave={handleSave}
+          onCancel={() => setTarget(null)}
+        />
+      ) : (
+        <div className="space-y-6 py-2">
+          <section className="space-y-2">
+            <h4 className="text-sm font-medium">On your server</h4>
+            <ServerModelList
+              available={available}
+              onAdd={(model: ServerModel) =>
+                openForm({ mode: 'add', values: newModelValues(model.model_id, model.context_window) })
+              }
+            />
+            <Button variant="outline" size="sm" onClick={() => openForm({ mode: 'add', values: newModelValues() })}>
+              <Plus className="h-3.5 w-3.5 mr-1" />
+              Add a model by name
+            </Button>
+          </section>
+          <section className="space-y-2">
+            <h4 className="text-sm font-medium">Added</h4>
+            <AddedModelList
+              models={added.models}
+              isLoading={added.isLoading}
+              removingId={remove.isPending ? remove.variables ?? null : null}
+              onEdit={(model) => openForm({ mode: 'edit', id: model.id, values: addedModelValues(model) })}
+              onRemove={handleRemove}
+            />
+          </section>
+        </div>
+      )}
+    </>
   )
 }

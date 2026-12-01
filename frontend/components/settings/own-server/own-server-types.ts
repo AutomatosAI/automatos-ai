@@ -27,19 +27,24 @@ export interface AvailableServerModels {
   models: ServerModel[]
 }
 
-/** `PATCH …/own-server/models/{id}`: any of these. */
-export interface OwnServerModelChanges {
+/** The fields a model is added and changed with. */
+interface OwnServerModelFields {
   context_window?: number
-  max_output_tokens?: number
   supports_functions?: boolean
   supports_vision?: boolean
   display_name?: string
 }
 
-/** `POST …/own-server/models`. */
-export interface OwnServerModelCreate extends OwnServerModelChanges {
+/** `PATCH …/own-server/models/{id}`: any of these. `max_output_tokens: null` resets it to the default. */
+export interface OwnServerModelChanges extends OwnServerModelFields {
+  max_output_tokens?: number | null
+}
+
+/** `POST …/own-server/models`. `max_output_tokens` left out takes the default. */
+export interface OwnServerModelCreate extends OwnServerModelFields {
   model_id: string
   context_window: number
+  max_output_tokens?: number
 }
 
 /** What the add and edit form holds; the two token fields as typed. */

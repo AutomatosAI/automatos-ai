@@ -54,9 +54,36 @@ describe('readModelValues', () => {
 })
 
 describe('changesOf', () => {
+  /** An added model that has its own "most it may write". */
+  const withOutput = { ...newModelValues('llama-local', 8192), max_output_tokens: '2048' }
+  /** An added model on the default (the backend reports no number of its own). */
+  const onDefault = newModelValues('llama-local', 8192)
+  const body = { model_id: 'llama-local', context_window: 8192, supports_functions: false, supports_vision: false }
+
   it('drops the name, which an added model keeps', () => {
-    const changes = changesOf({ model_id: 'llama-local', context_window: 8192, supports_functions: false })
+    const changes = changesOf(body, onDefault)
     expect(changes).not.toHaveProperty('model_id')
     expect(changes).toMatchObject({ context_window: 8192, supports_functions: false })
+  })
+
+  it('sends max_output_tokens: null when the field is cleared, to reset it to the default', () => {
+    expect(changesOf(body, withOutput)).toHaveProperty('max_output_tokens', null)
+  })
+
+  it('leaves max_output_tokens out when it is left as it was', () => {
+    expect(changesOf({ ...body, max_output_tokens: 2048 }, withOutput)).not.toHaveProperty('max_output_tokens')
+    expect(changesOf(body, onDefault)).not.toHaveProperty('max_output_tokens')
+  })
+
+  it('sends a new number when it changed', () => {
+    expect(changesOf({ ...body, max_output_tokens: 1024 }, withOutput)).toHaveProperty('max_output_tokens', 1024)
+    expect(changesOf({ ...body, max_output_tokens: 1024 }, onDefault)).toHaveProperty('max_output_tokens', 1024)
+  })
+})
+
+describe('readModelValues for POST', () => {
+  it('never sends null: an empty most-it-may-write is left out', () => {
+    const read = readModelValues(newModelValues('gemma-4-26b-it', 32767))
+    expect(read.ok && read.body).not.toHaveProperty('max_output_tokens')
   })
 })

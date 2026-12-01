@@ -9,7 +9,7 @@
  * (`useWorkspaceModels`, mocked here with one stable answer so no effect re-runs).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import type { ModelInfo } from '@/hooks/use-model-api'
@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
 }))
 const toastSuccess = vi.hoisted(() => vi.fn())
 const installed = vi.hoisted(() => ({ answer: { data: [] as unknown[], isLoading: false } }))
+const workspaceModels = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -32,7 +33,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }))
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }))
-vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => installed.answer }))
+vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => workspaceModels() }))
 
 import { OwnServerModelsDialog } from '../own-server-models-dialog'
 import { SIZE_REQUIRED } from '../server-model-values'
@@ -77,7 +78,8 @@ function refusal(status: number, detail: string) {
   return Object.assign(new Error(detail), { status })
 }
 
-function renderDialog() {
+/** The dialog as the key row renders it, closed. */
+function renderClosed() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -86,11 +88,16 @@ function renderDialog() {
       <OwnServerModelsDialog />
     </QueryClientProvider>,
   )
+}
+
+function renderDialog() {
+  renderClosed()
   fireEvent.click(screen.getByRole('button', { name: /models/i }))
 }
 
 beforeEach(() => {
   installed.answer = { data: INSTALLED_ROWS, isLoading: false }
+  workspaceModels.mockImplementation(() => installed.answer)
   api.get.mockImplementation((path: string) =>
     path === AVAILABLE_PATH ? Promise.resolve(AVAILABLE) : Promise.reject(new Error(`unexpected ${path}`)),
   )
@@ -99,7 +106,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   Object.values(api).forEach((fn) => fn.mockReset())
+  workspaceModels.mockReset()
   toastSuccess.mockReset()
+})
+
+describe('OwnServerModelsDialog: closed', () => {
+  it('asks nothing of the server or the installed models until it is opened', async () => {
+    renderClosed()
+    await act(async () => {})
+
+    expect(screen.getByRole('button', { name: /models/i })).toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalled()
+    expect(workspaceModels).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /models/i }))
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(AVAILABLE_PATH))
+    expect(workspaceModels).toHaveBeenCalled()
+  })
 })
 
 describe('OwnServerModelsDialog: what the server lists', () => {
@@ -176,7 +199,7 @@ describe('OwnServerModelsDialog: adding a model', () => {
 })
 
 describe('OwnServerModelsDialog: an added model', () => {
-  it('changes it through PATCH with its row id', async () => {
+  it('changes it through PATCH with its row id, leaving out a most-it-may-write left as it was', async () => {
     api.patch.mockResolvedValue({ ...ADDED_ROW, supports_functions: false })
     renderDialog()
     fireEvent.click(await screen.findByTitle('Edit llama-local'))
@@ -188,8 +211,26 @@ describe('OwnServerModelsDialog: an added model', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalled())
     expect(api.patch).toHaveBeenCalledWith(`${MODELS_PATH}/42`, {
       context_window: 65536,
-      max_output_tokens: 4096,
       supports_functions: false,
+      supports_vision: false,
+    })
+  })
+
+  it('sends max_output_tokens: null when the field is cleared, so the default applies again', async () => {
+    api.patch.mockResolvedValue(ADDED_ROW)
+    renderDialog()
+    fireEvent.click(await screen.findByTitle('Edit llama-local'))
+
+    const output = screen.getByLabelText('Most it may write (tokens)')
+    expect(output).toHaveValue('4096')
+    fireEvent.change(output, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalled())
+    expect(api.patch).toHaveBeenCalledWith(`${MODELS_PATH}/42`, {
+      context_window: 65536,
+      max_output_tokens: null,
+      supports_functions: true,
       supports_vision: false,
     })
   })

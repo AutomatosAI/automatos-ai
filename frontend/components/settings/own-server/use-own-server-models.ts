@@ -26,19 +26,21 @@ export const OWN_SERVER_AVAILABLE_KEY = ['own-server-models-available'] as const
 /** The installed-model queries an add, a change or a remove makes stale (as llm-model-card does). */
 const INSTALLED_MODEL_KEYS = [['workspace-models'], ['installed-model-ids'], ['marketplaceLlmModels']] as const
 
-/** What the workspace's own server lists. Fetched only while the dialog is open; a refusal is not retried. */
-export function useAvailableServerModels(enabled: boolean) {
+/**
+ * What the workspace's own server lists; a refusal is not retried. Only the open dialog's panel
+ * calls this, so the server is asked only while someone is looking.
+ */
+export function useAvailableServerModels() {
   return useQuery<AvailableServerModels, ApiHttpError>({
     queryKey: OWN_SERVER_AVAILABLE_KEY,
     queryFn: () => apiClient.get<AvailableServerModels>(OWN_SERVER_AVAILABLE_PATH),
-    enabled,
     retry: false,
   })
 }
 
 /** The models already added from the workspace's own server. */
-export function useAddedServerModels(enabled: boolean) {
-  const { data, isLoading } = useWorkspaceModels({ enabled })
+export function useAddedServerModels() {
+  const { data, isLoading } = useWorkspaceModels()
   const models = useMemo<ModelInfo[]>(
     () => (data ?? []).filter((m) => m.serving_provider === OWN_SERVER_PROVIDER),
     [data],

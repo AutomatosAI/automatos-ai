@@ -66,12 +66,18 @@ export function readModelValues(values: ServerModelFormValues): ReadValues {
   return { ok: true, body }
 }
 
-/** The PATCH body for an added model: everything the form holds but its name, which does not change. */
-export function changesOf(body: OwnServerModelCreate): OwnServerModelChanges {
+/**
+ * The PATCH body for an added model: everything the form holds but its name, which does not
+ * change. "Most it may write" goes only when it changed: a new number as itself, a cleared
+ * field as `null` (the backend then resets it to the default); left as it was, it is left out.
+ */
+export function changesOf(body: OwnServerModelCreate, original: ServerModelFormValues): OwnServerModelChanges {
+  const before = positiveWhole(original.max_output_tokens)
+  const after = body.max_output_tokens ?? null
   return {
     context_window: body.context_window,
     supports_functions: body.supports_functions,
     supports_vision: body.supports_vision,
-    ...(body.max_output_tokens === undefined ? {} : { max_output_tokens: body.max_output_tokens }),
+    ...(after === before ? {} : { max_output_tokens: after }),
   }
 }
