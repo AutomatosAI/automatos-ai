@@ -68,6 +68,22 @@ _ALLOWED_INTEGRATION_KEYS = {
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
 
 
+def _exposure_for_workspace(workspace: Workspace) -> Dict[str, Any]:
+    """PRD-284 US-301: resolve workspace exposure from the edition's capability."""
+    from services.plan_tiers import (
+        exposure_for_enterprise_edition,
+        exposure_for_local_edition,
+        exposure_for_plan,
+    )
+
+    profile = editions.current().exposure_profile
+    if profile == editions.EXPOSURE_PLAN:
+        return exposure_for_plan(workspace.plan or "basic")
+    if profile == editions.EXPOSURE_ENTERPRISE:
+        return exposure_for_enterprise_edition()
+    return exposure_for_local_edition()
+
+
 @router.get("/current")
 def get_current_workspace(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -113,7 +129,6 @@ def get_current_workspace(
 
         member_role = resolve_workspace_role(db, ctx) or "viewer"
 
-    from services.plan_tiers import exposure_for_local_edition, exposure_for_plan
     from modules.voice.live_settings import voice_live_state
 
     return {
@@ -123,15 +138,10 @@ def get_current_workspace(
         "plan": workspace.plan,
         "role": member_role,
         "plan_limits": workspace.plan_limits or {},
-        # PRD-222 W2·S1b (US-024): exposure profile derived from PLAN_TIERS for
-        # this workspace's plan — nav visibility, capability families,
-        # marketplace depth + tier display info. Field addition only, same route
-        # (route-manifest unchanged). Hidden ≠ deleted (D5): the client trims
-        # nav/marketplace labels; no route or data is removed.
-        "exposure": (  # PRD-233 S7: an install that does not bill is never plan-gated (see plan_tiers)
-            exposure_for_plan(workspace.plan or "basic") if editions.current().billing
-            else exposure_for_local_edition()
-        ),
+        # PRD-222 W2·S1b (US-024) & PRD-284 US-301: exposure profile resolved from
+        # editions.current().exposure_profile — plan-derived in SaaS, unrestricted
+        # local or enterprise edition otherwise (hidden ≠ deleted, D5).
+        "exposure": _exposure_for_workspace(workspace),
         # PRD-222 W1S2: server-side onboarding stage + trial snapshot ({stage,
         # trial}). Field addition only — no new route (route-manifest unchanged).
         # PRD-222 W2·S6 (US-022) retired the legacy new-workspace boolean — its

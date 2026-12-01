@@ -16,7 +16,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Save, RotateCcw, Brain, Zap, ChevronDown } from 'lucide-react'
 import { InlineHelp } from '@/components/ui/help-tooltip'
 import { useWorkspaceModels } from '@/hooks/use-model-api'
+import { useModelPolicy } from '@/hooks/use-model-policy'
+import { isModelAllowedByPolicy } from '@/lib/api/model-policy'
 import { chatProviders, hostsVendorModels, useProviderRegistry } from '@/hooks/use-provider-registry'
+import { ModelPolicyNotice } from './ModelPolicyNotice'
 import { OrchestratorConfig, THINKING_LEVELS } from './orchestrator-settings-config'
 
 type LLMChange = (key: string, value: string | number | string[] | null) => void
@@ -29,26 +32,37 @@ type LLMChange = (key: string, value: string | number | string[] | null) => void
 export function useOrchestratorModelOptions(selectedProvider: string) {
   // Load workspace-installed models (same catalog agents use)
   const { data: allModels = [], isLoading: modelsLoading } = useWorkspaceModels()
+  const policy = useModelPolicy()
 
-  // PRD-236: providers come from the backend registry; a provider that hosts
-  // vendor-prefixed ids (OpenRouter, NVIDIA) lists the aggregator-tier models.
+  // PRD-236 / PRD-284 US-302: providers come from the backend registry and are
+  // filtered to the install's locked provider when the model lock is active.
   const registry = useProviderRegistry()
-  const providerOptions = useMemo(() => chatProviders(registry), [registry])
+  const providerOptions = useMemo(() => {
+    const all = chatProviders(registry)
+    if (policy.locked && policy.provider) {
+      return all.filter((p) => p.slug === policy.provider)
+    }
+    return all
+  }, [registry, policy.locked, policy.provider])
 
   const availableModels = useMemo(() => {
-    if (!Array.isArray(allModels)) return []
-    if (!selectedProvider) return allModels
-    // PRD-236 W1: an installed row is a ROUTE — list the ones served by the
-    // selected provider. Rows from an older API (no serving_provider) keep the
-    // vendor/aggregator heuristic.
+    const list = Array.isArray(allModels) ? allModels : []
     const isAggregator = hostsVendorModels(registry, selectedProvider)
-    return allModels.filter((model: any) =>
-      model.serving_provider
-        ? model.serving_provider === selectedProvider
-        : model.provider === selectedProvider || (isAggregator && (model.sourcing ?? model.tier) === 'aggregator')
-    )
-  }, [allModels, selectedProvider, registry])
-  return { selectedProvider, providerOptions, availableModels, modelsLoading }
+    const filtered = list.filter((model: any) => {
+      const routeMatches = !selectedProvider || (
+        model.serving_provider
+          ? model.serving_provider === selectedProvider
+          : model.provider === selectedProvider || (isAggregator && (model.sourcing ?? model.tier) === 'aggregator')
+      )
+      if (!routeMatches) return false
+      return isModelAllowedByPolicy(policy, model.serving_provider || model.provider, model.model_id)
+    })
+    if (policy.locked && filtered.length === 0 && policy.allowed_models.length > 0 && (!selectedProvider || selectedProvider === policy.provider)) {
+      return policy.allowed_models.map((id) => ({ model_id: id, display_name: id, context_window: 0 }))
+    }
+    return filtered
+  }, [allModels, selectedProvider, registry, policy])
+  return { selectedProvider, providerOptions, availableModels, modelsLoading, policy }
 }
 
 type ModelOptions = ReturnType<typeof useOrchestratorModelOptions>
@@ -90,6 +104,7 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <CardContent className="space-y-6">
+            <ModelPolicyNotice locked={modelOptions.policy.locked} />
             <LLMProviderModelFields orchConfig={orchConfig} modelOptions={modelOptions} onLLMChange={onLLMChange} />
             <LLMTuningFields orchConfig={orchConfig} onLLMChange={onLLMChange} onOrchChange={onOrchChange} />
             <LLMAdvancedSettings
@@ -124,7 +139,7 @@ interface LLMProviderModelFieldsProps {
 }
 
 function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange }: LLMProviderModelFieldsProps) {
-  const { selectedProvider, providerOptions, availableModels, modelsLoading } = modelOptions
+  const { selectedProvider, providerOptions, availableModels, modelsLoading, policy } = modelOptions
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -133,6 +148,7 @@ function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange }: LLMPr
         <Select
           value={orchConfig?.llm?.provider || ''}
           onValueChange={(value) => onLLMChange('provider', value)}
+          disabled={policy.locked && Boolean(policy.provider)}
         >
           <SelectTrigger>
             <SelectValue placeholder="Select LLM provider" />
@@ -144,7 +160,7 @@ function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange }: LLMPr
                 {p.free ? ' (free tier)' : ''}
               </SelectItem>
             ))}
-            <SelectItem value="local">Local Model</SelectItem>
+            {!policy.locked && <SelectItem value="local">Local Model</SelectItem>}
           </SelectContent>
         </Select>
         {!orchConfig?.llm?.provider && (

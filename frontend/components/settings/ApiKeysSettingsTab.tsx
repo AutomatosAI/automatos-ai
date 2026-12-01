@@ -7,9 +7,11 @@ import { apiClient } from '@/lib/api-client'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
+import { useModelPolicy } from '@/hooks/use-model-policy'
 import { AddApiKeyDialog } from './AddApiKeyDialog'
 import { ApiKeyProviderRow } from './ApiKeyProviderRow'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
+import { ModelPolicyNotice } from './ModelPolicyNotice'
 import { useApiKeysMutations } from './use-api-keys-mutations'
 import type { ApiKeyOut, ByokPreferences, PlatformKeyStatus } from './api-keys-types'
 
@@ -17,13 +19,18 @@ export function ApiKeysSettingsTab() {
   const queryClient = useQueryClient()
   const [deleteTarget, setDeleteTarget] = useState<ApiKeyOut | null>(null)
   const { deleteKeyMutation, testKeyMutation, saveByokMutation, testingKeyId } = useApiKeysMutations()
+  const policy = useModelPolicy()
 
-  // PRD-236: the provider list is the backend registry (static fallback while loading)
+  // PRD-236 / PRD-284 US-302: the provider list is the backend registry, filtered
+  // to the locked provider when an install-wide model lock is active.
   const registry = useProviderRegistry()
-  const PROVIDERS = useMemo(
-    () => providersForByok(registry).map((p) => ({ value: p.slug, label: p.label })),
-    [registry],
-  )
+  const PROVIDERS = useMemo(() => {
+    const all = providersForByok(registry).map((p) => ({ value: p.slug, label: p.label }))
+    if (policy.locked && policy.provider) {
+      return all.filter((p) => p.value === policy.provider)
+    }
+    return all
+  }, [registry, policy.locked, policy.provider])
 
   const {
     data: keys = [],
@@ -68,8 +75,9 @@ export function ApiKeysSettingsTab() {
                 </CardDescription>
               </div>
             </div>
-            <AddApiKeyDialog providers={PROVIDERS} />
+            <AddApiKeyDialog providers={PROVIDERS} disabled={policy.locked} />
           </div>
+          <ModelPolicyNotice locked={policy.locked} className="mt-4" />
         </CardHeader>
       </Card>
 

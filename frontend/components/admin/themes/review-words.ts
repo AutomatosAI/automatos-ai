@@ -17,6 +17,8 @@ export const PICK_A_VERSION = 'Choose a version on the left to read its report.'
 export const LLM_DID_NOT_RUN = 'LLM stage did not run'
 export const LOCAL_REVIEW_NOTE =
   'Local edition: there is no isolated review job here, so your approval is the review.'
+export const ENTERPRISE_REVIEW_NOTE =
+  'Enterprise edition: there is no isolated review job here, so your approval is the review.'
 export const NOTE_NEEDS_DIGEST = 'A passing note must hold the kit summary line'
 /** api/admin_themes.py REASON_MAX: the longest reject or deactivate reason the server takes. */
 export const REASON_MAX = 2000

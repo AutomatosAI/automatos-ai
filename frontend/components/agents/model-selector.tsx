@@ -36,6 +36,9 @@ import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkspaceModels, ModelInfo } from '@/hooks/use-model-api'
+import { useModelPolicy } from '@/hooks/use-model-policy'
+import { isModelAllowedByPolicy } from '@/lib/api/model-policy'
+import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
 
 interface ModelSelectorProps {
   /** The stored model id. */
@@ -95,13 +98,21 @@ export function ModelSelector({
   provider,
   className = ''
 }: ModelSelectorProps) {
-  const { data: models, isLoading, error } = useWorkspaceModels()
+  const { data: rawModels, isLoading, error } = useWorkspaceModels()
+  const policy = useModelPolicy()
+
+  const models = useMemo(() => {
+    if (!rawModels) return rawModels
+    if (!policy.locked) return rawModels
+    return rawModels.filter((m) => isModelAllowedByPolicy(policy, servingProviderOf(m), m.model_id))
+  }, [rawModels, policy])
 
   const selectedModel = useMemo(() => resolveRoute(models, value, provider), [models, value, provider])
   const selectValue = selectedModel ? routeKey(servingProviderOf(selectedModel), selectedModel.model_id) : ''
   // The saved pick is not among the workspace's installed routes any more
-  // (uninstalled, or deprecated by the catalogue sync): say so, do not pretend.
-  const savedUnavailable = Boolean(value && models && models.length > 0 && !selectedModel)
+  // (uninstalled, deprecated, or disallowed by an active install model policy).
+  const disallowedByPolicy = Boolean(value && policy.locked && !isModelAllowedByPolicy(policy, provider, value))
+  const savedUnavailable = Boolean(value && ((models && models.length > 0 && !selectedModel) || disallowedByPolicy))
 
   const handleChange = (key: string) => {
     const model = models?.find((m) => routeKey(servingProviderOf(m), m.model_id) === key)
@@ -243,6 +254,7 @@ export function ModelSelector({
       {/* Model Selector */}
       <div className="space-y-2">
         <label className="text-sm font-medium text-foreground">Model</label>
+        <ModelPolicyNotice locked={policy.locked} />
         {savedUnavailable && (
           <div
             className="flex items-start gap-2 p-2 rounded-lg bg-[hsl(var(--warning))]/10 border border-[hsl(var(--warning))]/20 text-xs text-[hsl(var(--warning))]"
@@ -250,8 +262,17 @@ export function ModelSelector({
           >
             <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
             <span>
-              The saved model <span className="font-mono">{value}</span>
-              {provider ? ` via ${provider}` : ''} is not among this workspace&apos;s installed models any more. Pick one below.
+              {disallowedByPolicy ? (
+                <>
+                  Model disallowed by install policy — select an allowed model.{' '}
+                  (<span className="font-mono">{value}</span>{provider ? ` via ${provider}` : ''})
+                </>
+              ) : (
+                <>
+                  The saved model <span className="font-mono">{value}</span>
+                  {provider ? ` via ${provider}` : ''} is not among this workspace&apos;s installed models any more. Pick one below.
+                </>
+              )}
             </span>
           </div>
         )}

@@ -44,9 +44,10 @@ import type { AddKeyPayload, ApiKeyOut, ProviderOption } from './api-keys-types'
 
 interface AddApiKeyDialogProps {
   providers: ProviderOption[]
+  disabled?: boolean
 }
 
-export function AddApiKeyDialog({ providers }: AddApiKeyDialogProps) {
+export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialogProps) {
   const queryClient = useQueryClient()
   const registry = useProviderRegistry()
 
@@ -108,7 +109,7 @@ export function AddApiKeyDialog({ providers }: AddApiKeyDialogProps) {
       }}
     >
       <DialogTrigger asChild>
-        <Button>
+        <Button disabled={disabled}>
           <Plus className="h-4 w-4 mr-2" />
           Add API Key
         </Button>
