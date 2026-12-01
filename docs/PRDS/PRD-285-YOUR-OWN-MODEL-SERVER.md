@@ -1,6 +1,6 @@
 # PRD-285: Your own model server — run agents on a model you host, in every edition, and let an enterprise install lock to it
 
-**Status:** Approved 1 Dec 2026. Wave 1 is merged (pull request #1706) and Wave 2 is built (pull request #1708); what each build found is written in below. Wave 3 is in pull request #1711. Wave 4 is not built. Not run against a real model server.
+**Status:** Approved 1 Dec 2026. Wave 1 is merged (pull request #1706) and Wave 2 is built (pull request #1708); what each build found is written in below. Wave 3 is built (pull request #1711). Wave 4 is not built. Not run against a real model server.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 285 is the next free number (`PRD-284` is the highest on `main`).
 **Labels:** **[T]** read in code at that commit; **[I]** inferred, to be confirmed during the build; **[?]** not known, or open for decision.
@@ -204,10 +204,22 @@ Nothing new is built. A row with explicit zero prices and a provider with a mult
 - **Start-up** (`core/edition_start_up.py`, `EditionNotReady` on failure): `OWN_MODEL_BASE_URL` is set; every id in `ENTERPRISE_ALLOWED_MODELS` is in `OWN_MODEL_MODELS`; the default and system model rules are PRD-284's; `ENTERPRISE_EMBEDDING_MODEL` is set and served by your own server (§5.10) with a declared size that agrees with the vector store settings. The AWS checks apply to Bedrock only.
 - **Refusals**: a workspace cannot save an `own_server` key of its own, because that would move its calls off the install's server. Every other provider's key is already refused under a lock.
 - **Callers outside `LLMManager`**: PRD-284 §4.2's table decides each one by the active policy. A test runs that table once per member of `LOCKED_PROVIDERS`, so each row is proved for `own_server` as well as for Bedrock.
-- **The orchestrator seat**: the lock's default model is seeded into the orchestrator tier. How that meets PRD-223's rule that the seat needs a recorded approval is **[?]**; the build reads how PRD-284 does it for Bedrock and uses the same path.
+- **The orchestrator seat**: the lock's default model is seeded into the orchestrator tier. The seat uses PRD-284's path unchanged: the lock's check runs first, then a workspace's approval row, then the platform's policy. An allowed model takes the seat with no approval row, unless a workspace row or the platform's list refuses it.
 - `GET /api/models/policy` already returns the provider and the list. Settings in locked mode shows "Your own model server" and its host.
 
 One provider for one lock stays the rule (D-8).
+
+**Built (Wave 3):**
+
+- **Start-up also refuses** an allowed model whose entry in `OWN_MODEL_MODELS` fails the size rule (§5.5), an embedding provider other than `own_server`, and an embedding size that is not declared. Each message names the setting.
+- **The install's list is the only list.** Under this lock the own-server model routes are closed, saving a model key is a 422 for every provider, and only the listed models are active in the catalogue. A model the lock does not list is refused when it is saved on an agent or a setting, and again when it is called.
+- **An allowed model whose name a workspace already holds** becomes the install's row. Without that the model would pass start-up and never run.
+- **The callers.** Memory distilling, the decision engine and spoken turns run on the locked server. The blog cover image is refused, because a chat server makes no images. Rerank is off, as under any lock.
+- **Stored settings are reconciled at start-up, under either lock:** the memory distilling and blog cover provider and model settings, as the tier settings already were. Before, a value stored before the lock was only refused at each call.
+- **A workspace's own-key override** cannot be switched on under either lock, through the route or through Auto's settings tool. Switching one off is always allowed.
+- **A settings tier on `own_server`** takes its key and address from the install's settings only, locked or not.
+- `GET /api/models/policy` keeps PRD-284's shape and adds `provider_label` and `host`. The host goes to a system admin, and to everyone on the `local` edition.
+- **What the lock covers:** the calls the API makes to a chat model or an embedding model. A service that holds a provider key of its own is set up apart from it, and the page says so.
 
 ### 5.10 Embeddings on your own server
 
@@ -267,8 +279,16 @@ edition:
 - Rendered into `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_*`, and PRD-284's `ENTERPRISE_*` names. `chat`, `default` and `system` keep their PRD-284 meaning.
 - Render-time refusals in `_enterprise_api.tpl`: `own_server` with no address or no models; a `default` or `system` model not in `models`; an embedding model with no dimension; `ownServer` values set while the provider is `bedrock`.
 - An optional key is read from the Secret that `existingSecret` names, under `OWN_MODEL_API_KEY`, and an embedding server's own key under `OWN_MODEL_EMBEDDING_API_KEY`. The chart passes a fixed list of keys from that Secret today (`_helpers.tpl`), so this wave adds both names to that list. Until then a model server that needs a key is not covered on a chart install.
-- Where the chart limits what the API pod may call, the model server's address must be allowed. Whether the chart does so today is **[?]**.
+- Where the chart limits what the API pod may call, the model server's address must be allowed. The chart adds no NetworkPolicy today, so there is nothing to allow.
 - An unlocked install needs none of this: `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` go in the free-form `config` map.
+
+**Built (Wave 3):**
+
+- A model's entry also takes `vision`. `embedding` and the two Bedrock chat lists must be empty under this lock: the embedding model is `ownServer.embedding.model`.
+- **The chart requires an embedding model and its size under this lock,** as §5.9 does at start-up. It sets the three vector-store size settings to the declared size, as it does for Bedrock, because those names are refused in `config` under any lock.
+- **Rendering refuses what the API would refuse at start:** an address that is not `http` or `https` with a host, or that holds a user name, a `?` part or a `#` part; a model with no `contextWindow`; a `maxOutputTokens` that is not less than its `contextWindow`; a name listed twice or with whitespace; a key the block does not know.
+- **The two Secret keys are optional on every install,** locked or not, and both names are refused in `config`.
+- The chart cannot judge "room to read" (§5.5), because the two settings it depends on can be changed in `config`. The API refuses to start, and the message names the model.
 
 ### 5.14 Docs
 
@@ -326,11 +346,14 @@ Sizes: S is under a day, M is one to three days. CI is the gate for every story.
 ### Wave 3 — the enterprise lock and the chart
 
 - **US-301 (M) The lock** (§5.9).
-  - [ ] Each start-up rule in §5.9 has a test that fails without it.
-  - [ ] PRD-284 §4.2's caller table passes for `own_server`.
-  - [ ] Under the lock, a workspace saving any model key gets 422.
+  - [x] Each start-up rule in §5.9 has a test that fails without it.
+  - [x] PRD-284 §4.2's caller table passes for `own_server`.
+  - [x] Under the lock, a workspace saving any model key gets 422.
 - **US-302 (S) The chart** (§5.13), with `helm unittest` and `kubeconform`.
+  - [x] Both run in CI on the new values and on each refusal.
+  - [ ] Installed on a cluster. (Rendered and checked in CI; never installed.)
 - **US-303 (S) Locked-mode Settings** names your own server and its host.
+  - [ ] Seen in a browser. (Built and tested in CI; not yet seen in a browser.)
 
 ### Wave 4 — a workspace's own public address on a shared install
 
@@ -356,7 +379,7 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 | D-5 | A board run whose tools do not fit the model: stop, or run without tools? | **Stop the run** with the notice. A run without its tools gives an answer that looks finished and is wrong. A chat turn continues and carries the notice. **Built for every agent run:** a mission step, a heartbeat and a channel reply are stopped too. |
 | D-6 | A workspace's own public address on `saas` and unlocked `enterprise` (Wave 4): in this PRD? | **Yes, as the last wave.** It is the only wave that changes the catalogue table. |
 | D-7 | Embeddings on your own server: in this PRD? | **Yes.** The lock in Wave 3 cannot be honest without it. |
-| D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. |
+| D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. **Built in Wave 3.** |
 | D-9 | Several model servers for one install or workspace? | **No.** One address. A gateway in front of several servers is one address. |
 | D-10 | The `huggingface_local` embedder that cannot load in the shipped image (B13): fix it, hide it, or leave it? | **Hide it in Settings where the library is missing.** Your own server replaces what it was for. **Built in Wave 2.** |
 | D-11 | The "where model calls go" list (US-203). | **Keep it.** It is small, and it is how a person on an unlocked install knows the answer. **Built in Wave 2, for the operator (§5.11).** |
@@ -365,7 +388,7 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 
 ## 8. Not checked
 
-- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 and 2 run in CI. Nothing has been run against a real model server.
+- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 to 3 run in CI. Nothing has been run against a real model server.
 - How vLLM, Ollama and the other servers answer in practice: which fields their model list returns, what they say when they refuse tools, whether they accept `stream_options`. These are **[I]** from their published APIs and are confirmed in "Proof outside CI".
 - What a turn needs for an agent with skills, memory and a long identity. §5.5's measurement is a plain agent.
 - How far the platform's token count is from an open model's own count. The margin in §5.5 is **[I]** until "Proof outside CI" measures it against a real model server.
