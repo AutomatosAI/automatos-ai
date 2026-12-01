@@ -12,7 +12,10 @@ suite: With no new value set, the chart renders what chart 0.9.0 rendered, but f
 #    true, runAsUser 1000, runAsGroup 1000, fsGroup 1000 and fsGroupChangePolicy
 #    OnRootMismatch (the kubelet re-groups the volume only when its top folder does not match);
 # 3. US-201: the worker's container no longer adds CHOWN, DAC_OVERRIDE, SETUID and SETGID
-#    (its capabilities are drop: [ALL] alone).
+#    (its capabilities are drop: [ALL] alone);
+# 4. PRD-285 US-302: the API and the migration Job read OWN_MODEL_API_KEY and
+#    OWN_MODEL_EMBEDDING_API_KEY from the Secret as optional keys, after AWS_SECRET_ACCESS_KEY
+#    (your own model server's keys: a pod starts without them).
 # Nothing else differs: WORKER_INTERNAL_TOKEN stays optional with the one Secret, and US-203's
 # placement values render nothing while empty.
 # The memory store (US-601) is off by default: its template renders nothing, and the API's
@@ -313,6 +316,8 @@ tests:
                       - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN, optional: true}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
+                      - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
+                      - {name: OWN_MODEL_EMBEDDING_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_EMBEDDING_API_KEY, optional: true}}}
                       - {name: DOCUMENT_UPLOAD_DIR, value: /app/data/uploads}
                       - {name: DOCUMENT_STORAGE_DIR, value: /app/data/documents}
                       - {name: HOME, value: /home/automatos}
@@ -407,6 +412,8 @@ tests:
                       - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN, optional: true}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
+                      - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
+                      - {name: OWN_MODEL_EMBEDDING_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_EMBEDDING_API_KEY, optional: true}}}
                     volumeMounts:
                       - {name: tmp, mountPath: /tmp}
                     securityContext:

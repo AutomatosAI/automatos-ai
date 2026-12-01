@@ -313,6 +313,12 @@ root, would fail at the first upload.
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
 {{- fail "config.OIDC_CLIENT_SECRET: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OIDC_CLIENT_SECRET, and remove it from config" }}
 {{- end }}
+{{- /* Your own model server's keys (PRD-285 US-302): optional keys of the Secret, in every edition. */}}
+{{- range $key := list "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" }}
+{{- if hasKey $config $key }}
+{{- fail (printf "config.%s: a secret is never a chart value. Put it in the Secret existingSecret names, under the key %s, and remove it from config" $key $key) }}
+{{- end }}
+{{- end }}
 {{- if include "automatos.qdrantEnabled" . }}
 {{- /* The memory store the chart installs (PRD-280 US-601) sets both; an empty QDRANT_URL is the default's. */}}
 {{- if (get $config "QDRANT_URL" | default "" | toString | trim) }}
@@ -456,7 +462,8 @@ before any of the release's ordinary resources exist.
 {{- end }}
 {{- end }}
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}
+{{- /* OWN_MODEL_API_KEY and OWN_MODEL_EMBEDDING_API_KEY: your own model server's keys (PRD-285 US-302), locked or not. */}}
+{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" }}
 {{- if and .Values.worker.enabled .Values.worker.existingSecret }}
 {{- /* The worker's own Secret must hold the token (PRD-280 US-202), so the API's must too. */}}
 {{- $required = append $required "WORKER_INTERNAL_TOKEN" }}

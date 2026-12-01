@@ -1,0 +1,385 @@
+suite: A lock on your own model server the API would refuse stops the render (PRD-285 US-302)
+# The API's template alone, so a failed render can only be reported against it (helm-unittest
+# reports a failed render against the first template, in reverse alphabetical order, that fails;
+# the migration Job reads the same settings). The suite's values are a working locked install;
+# each test breaks one thing. Made-up values of the right shape: example.com is reserved for
+# examples, and the model server's address is a plain in-cluster example.
+templates:
+  - templates/api-deployment.yaml
+release:
+  name: demo
+  namespace: automatos
+set:
+  existingSecret: automatos-secrets
+  edition:
+    authEdition: enterprise
+    enterprise:
+      publicUrl: https://automatos.example.com
+      clientIpHeader: X-Real-IP
+      oidc:
+        issuer: https://id.example.com/realms/automatos
+        clientId: automatos
+      models:
+        provider: own_server
+        ownServer:
+          address: http://model-server.models.svc:8000/v1
+          models:
+            - id: gemma-4-26b-it
+              contextWindow: 32767
+          embedding:
+            model: nomic-embed-text
+            dimension: 768
+  database:
+    sslmode: verify-full
+    caConfigMap: database-ca
+tests:
+  - it: renders the suite's locked install
+    asserts:
+      - hasDocuments:
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER, value: own_server}
+
+  # ── the provider ─────────────────────────────────────────────────────────────
+  - it: refuses a provider that is neither bedrock, own_server nor empty, naming all three
+    set:
+      edition: {enterprise: {models: {provider: ollama}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.provider must be "bedrock" \(ENTERPRISE_LLM_PROVIDER\) for Amazon Bedrock, "own_server" for your own model server, or empty for an unlocked install: other providers are not supported for install-wide locking'
+
+  # ── ownServer under another provider ────────────────────────────────────────
+  - it: refuses ownServer values while the provider is empty
+    set:
+      edition: {enterprise: {models: {provider: ""}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer must be empty unless edition.enterprise.models.provider is "own_server" \(all-or-none install lock\)'
+  - it: refuses one ownServer value, the embedding size alone, while the provider is empty
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: ""
+            ownServer:
+              address: ""
+              models: []
+              embedding: {model: "", dimension: 768}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer must be empty unless edition.enterprise.models.provider is "own_server"'
+  - it: refuses ownServer values while the provider is bedrock
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer must be empty unless edition.enterprise.models.provider is "own_server" \(all-or-none install lock\)'
+
+  # ── Amazon Bedrock's values under own_server ────────────────────────────────
+  - it: refuses chat.foundationModels under own_server
+    set:
+      edition:
+        enterprise:
+          models:
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.chat.foundationModels and chat.inferenceProfiles must be empty when edition.enterprise.models.provider is "own_server"'
+  - it: refuses chat.inferenceProfiles under own_server
+    set:
+      edition:
+        enterprise:
+          models:
+            chat:
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.chat.foundationModels and chat.inferenceProfiles must be empty when edition.enterprise.models.provider is "own_server"'
+  - it: refuses the Bedrock embedding under own_server
+    set:
+      edition: {enterprise: {models: {embedding: amazon.titan-embed-text-v2:0}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.embedding must be empty when edition.enterprise.models.provider is "own_server"'
+
+  # ── the address ──────────────────────────────────────────────────────────────
+  - it: refuses own_server with no address
+    set:
+      edition: {enterprise: {models: {ownServer: {address: ""}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address is required when edition.enterprise.models.provider is "own_server": your own model server''s address, with /v1 where the server needs it \(OWN_MODEL_BASE_URL\)'
+  - it: refuses an address with no scheme
+    set:
+      edition: {enterprise: {models: {ownServer: {address: "model-server.models.svc:8000/v1"}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address must be an http or https address with a host, with /v1 where the server needs it \(OWN_MODEL_BASE_URL\)'
+  - it: refuses an address that holds a user name before the host
+    set:
+      edition: {enterprise: {models: {ownServer: {address: "http://operator@model-server.models.svc:8000/v1"}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.address must not hold a user name or password \(an @ before the host\)'
+  - it: refuses an embedding address with no scheme
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {address: "embedder.models.svc:8080"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.address must be an http or https address with a host, with /v1 where the server needs it \(OWN_MODEL_EMBEDDING_BASE_URL\)'
+
+  # ── the models ───────────────────────────────────────────────────────────────
+  - it: refuses own_server with no models
+    set:
+      edition: {enterprise: {models: {ownServer: {models: []}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models must list at least one model when edition.enterprise.models.provider is "own_server" \(OWN_MODEL_MODELS, ENTERPRISE_ALLOWED_MODELS\)'
+  - it: refuses a model with no id
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - contextWindow: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models entries each need an id, the server''s own name for the model \(OWN_MODEL_MODELS\)'
+  - it: refuses a model with no contextWindow, naming the model
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" needs contextWindow, how many tokens the model reads \(OWN_MODEL_MODELS\): it is never guessed'
+  - it: refuses a contextWindow written in quotes
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: "32767"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" contextWindow must be a positive whole number of tokens, written without quotes \(OWN_MODEL_MODELS\)'
+  - it: refuses a maxOutputTokens of 0
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                  maxOutputTokens: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" maxOutputTokens must be a positive whole number of tokens, written without quotes, or left out \(OWN_MODEL_MODELS\)'
+  - it: refuses tools that is not true or false
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                  tools: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models: "gemma-4-26b-it" tools must be true or false, written without quotes, or left out \(OWN_MODEL_MODELS\)'
+  - it: refuses one id listed twice
+    set:
+      edition:
+        enterprise:
+          models:
+            default: gemma-4-26b-it
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                - id: gemma-4-26b-it
+                  contextWindow: 65536
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models lists "gemma-4-26b-it" twice: list each model once \(OWN_MODEL_MODELS\)'
+  - it: refuses an id with a comma, which would split the allowed list
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: "gemma-4-26b-it,gpt-oss-20b"
+                  contextWindow: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models ids must be the server''s own names for the models, with no whitespace or commas \(OWN_MODEL_MODELS, ENTERPRISE_ALLOWED_MODELS\)'
+  - it: refuses a key a model entry does not have
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  context_window: 32767
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.models.context_window is not a supported key: supported keys are id, contextWindow, maxOutputTokens, tools and vision'
+  - it: refuses a key ownServer does not have
+    set:
+      edition: {enterprise: {models: {ownServer: {apiKey: not-a-real-key}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.apiKey is not a supported key: supported keys are address, models and embedding'
+  - it: refuses ownServer that is not a map
+    set:
+      edition: {enterprise: {models: {ownServer: "http://model-server.models.svc:8000/v1"}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer must be a map of address, models and embedding'
+
+  # ── default and system ──────────────────────────────────────────────────────
+  - it: refuses more than one model with no default
+    set:
+      edition:
+        enterprise:
+          models:
+            ownServer:
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                - id: gpt-oss-20b
+                  contextWindow: 131072
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.default is required when edition.enterprise.models.ownServer.models lists more than one model \(ENTERPRISE_DEFAULT_MODEL\)'
+  - it: refuses a default that is not one of the models' ids
+    set:
+      edition: {enterprise: {models: {default: gpt-oss-20b}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.default must be one of the ids in edition.enterprise.models.ownServer.models \(ENTERPRISE_DEFAULT_MODEL\)'
+  - it: refuses a system model that is not one of the models' ids
+    set:
+      edition: {enterprise: {models: {system: gpt-oss-20b}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.system must be one of the ids in edition.enterprise.models.ownServer.models \(ENTERPRISE_SYSTEM_MODEL\)'
+
+  # ── the embedder ─────────────────────────────────────────────────────────────
+  - it: refuses an embedding model with no dimension
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {dimension: 0}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.model needs edition.enterprise.models.ownServer.embedding.dimension, the size of the vectors it gives \(OWN_MODEL_EMBEDDING_DIMENSION\): it is never guessed'
+  - it: refuses a dimension with no embedding model
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {model: ""}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.dimension needs edition.enterprise.models.ownServer.embedding.model \(OWN_MODEL_EMBEDDING_DIMENSION, EMBEDDING_MODEL\): name the embedding model the size is for'
+  - it: refuses a lock with no embedder at all
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {model: "", dimension: 0}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.model is required when edition.enterprise.models.provider is "own_server" \(ENTERPRISE_EMBEDDING_MODEL, EMBEDDING_MODEL\)'
+  - it: refuses a dimension written in quotes
+    set:
+      edition: {enterprise: {models: {ownServer: {embedding: {dimension: "768"}}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.ownServer.embedding.dimension must be a positive whole number, the size of the vectors the embedding model gives, written without quotes \(OWN_MODEL_EMBEDDING_DIMENSION\)'
+
+  # ── a setting the chart sets, set again in config ───────────────────────────
+  - it: refuses config.OWN_MODEL_BASE_URL under own_server
+    set:
+      config:
+        OWN_MODEL_BASE_URL: http://model-server.models.svc:8000/v1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_BASE_URL cannot be set when edition.enterprise.models.provider is "own_server": the chart sets it from edition.enterprise.models.ownServer. Remove it from config'
+  - it: refuses config.OWN_MODEL_MODELS under own_server
+    set:
+      config:
+        OWN_MODEL_MODELS: '[{"model_id":"gemma-4-26b-it","context_window":32767}]'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_MODELS cannot be set when edition.enterprise.models.provider is "own_server"'
+  - it: refuses config.OWN_MODEL_EMBEDDING_BASE_URL under own_server
+    set:
+      config:
+        OWN_MODEL_EMBEDDING_BASE_URL: http://embedder.models.svc:8080/v1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_EMBEDDING_BASE_URL cannot be set when edition.enterprise.models.provider is "own_server"'
+  - it: refuses config.OWN_MODEL_EMBEDDING_DIMENSION under own_server
+    set:
+      config:
+        OWN_MODEL_EMBEDDING_DIMENSION: "768"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_EMBEDDING_DIMENSION cannot be set when edition.enterprise.models.provider is "own_server"'
+  - it: refuses config.EMBEDDING_PROVIDER under own_server
+    set:
+      config:
+        EMBEDDING_PROVIDER: own_server
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.EMBEDDING_PROVIDER cannot be set when edition.enterprise.models.provider is set'
+  - it: refuses config.FIELD_EMBEDDING_DIM under own_server
+    set:
+      config:
+        FIELD_EMBEDDING_DIM: "768"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.FIELD_EMBEDDING_DIM cannot be set when edition.enterprise.models.provider is set'
+
+  # ── the server's keys are never values, locked or not ───────────────────────
+  - it: refuses config.OWN_MODEL_API_KEY
+    set:
+      config:
+        OWN_MODEL_API_KEY: not-a-real-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_API_KEY: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OWN_MODEL_API_KEY, and remove it from config'
+  - it: refuses config.OWN_MODEL_EMBEDDING_API_KEY
+    set:
+      config:
+        OWN_MODEL_EMBEDDING_API_KEY: not-a-real-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_EMBEDDING_API_KEY: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OWN_MODEL_EMBEDDING_API_KEY, and remove it from config'
+  - it: refuses config.OWN_MODEL_API_KEY in the local edition too
+    set:
+      edition:
+        authEdition: local
+      config:
+        OWN_MODEL_API_KEY: not-a-real-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.OWN_MODEL_API_KEY: a secret is never a chart value'
