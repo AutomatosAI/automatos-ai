@@ -31,6 +31,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { keyPlaceholder, providersForPlatformKeys, useProviderRegistry } from '@/hooks/use-provider-registry'
+import { useModelPolicy } from '@/hooks/use-model-policy'
+import { canonicalProvider } from '@/lib/api/model-policy'
+import { ModelPolicyNotice } from './ModelPolicyNotice'
 
 interface PlatformKeyStatus {
   platform_keys: Record<string, { configured: boolean }>
@@ -45,13 +48,17 @@ export function PlatformApiKeysCard() {
   const [removeTarget, setRemoveTarget] = useState<string | null>(null)
   const apiKeyInputRef = useRef<HTMLInputElement>(null)
 
-  // PRD-236: only providers that may hold a platform key in this edition
-  // (NVIDIA's trial endpoint is BYO key only in saas, so it is absent here).
+  // PRD-236 / PRD-284 US-302: only providers that may hold a platform key in this edition,
+  // filtered to the locked provider when an install-wide model lock is active.
   const registry = useProviderRegistry()
-  const PROVIDERS = useMemo(
-    () => providersForPlatformKeys(registry).map((p) => ({ value: p.slug, label: p.label })),
-    [registry],
-  )
+  const policy = useModelPolicy()
+  const PROVIDERS = useMemo(() => {
+    const all = providersForPlatformKeys(registry).map((p) => ({ value: p.slug, label: p.label }))
+    if (policy.locked && policy.provider) {
+      return all.filter((p) => canonicalProvider(p.value) === policy.provider)
+    }
+    return all
+  }, [registry, policy.locked, policy.provider])
 
   const { data: platformStatus } = useQuery<PlatformKeyStatus>({
     queryKey: ['platform-key-status'],
@@ -120,7 +127,8 @@ export function PlatformApiKeysCard() {
             workspaces when the user has not enabled a BYOK override.
           </CardDescription>
         </CardHeader>
-        <CardContent className="pt-0">
+        <CardContent className="pt-0 space-y-3">
+          <ModelPolicyNotice locked={policy.locked} />
           <div className="grid gap-2">
             {PROVIDERS.map((p) => {
               const configured = platformKeys[p.value]?.configured ?? false
@@ -141,6 +149,7 @@ export function PlatformApiKeysCard() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2 text-xs"
+                          disabled={policy.locked}
                           onClick={() => openConfigure(p.value)}
                         >
                           <Settings className="h-3 w-3 mr-1" />
@@ -150,6 +159,7 @@ export function PlatformApiKeysCard() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                          disabled={policy.locked}
                           onClick={() => setRemoveTarget(p.value)}
                         >
                           <Trash2 className="h-3 w-3" />
@@ -160,6 +170,7 @@ export function PlatformApiKeysCard() {
                         variant="outline"
                         size="sm"
                         className="h-7 px-3 text-xs"
+                        disabled={policy.locked}
                         onClick={() => openConfigure(p.value)}
                       >
                         Configure

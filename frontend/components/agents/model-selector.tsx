@@ -36,6 +36,14 @@ import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkspaceModels, ModelInfo } from '@/hooks/use-model-api'
+import { useModelPolicy } from '@/hooks/use-model-policy'
+import {
+  canonicalProvider,
+  isModelAllowedByPolicy,
+  MODEL_DISALLOWED_NOTICE,
+  type ModelPolicy,
+} from '@/lib/api/model-policy'
+import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
 
 interface ModelSelectorProps {
   /** The stored model id. */
@@ -82,10 +90,49 @@ export function resolveRoute(
 ): ModelInfo | null {
   if (!models || !modelId) return null
   if (provider) {
-    const exact = models.find((m) => m.model_id === modelId && servingProviderOf(m) === provider)
+    const want = canonicalProvider(provider)
+    const exact = models.find(
+      (m) => m.model_id === modelId && canonicalProvider(servingProviderOf(m)) === want,
+    )
     if (exact) return exact
   }
   return models.find((m) => m.model_id === modelId) ?? null
+}
+
+function synthesizeAllowedModel(provider: string, modelId: string, index: number): ModelInfo {
+  return {
+    id: -(index + 1),
+    provider,
+    serving_provider: provider,
+    serving_provider_label: provider,
+    model_id: modelId,
+    display_name: modelId,
+    model_family: provider,
+    context_window: 0,
+    max_output_tokens: 0,
+    input_cost_per_1k: 0,
+    output_cost_per_1k: 0,
+    capabilities: {},
+    recommended_for: [],
+    supports_functions: true,
+    supports_vision: false,
+    supports_streaming: true,
+    status: 'active',
+    tier: 'direct',
+  }
+}
+
+function modelsUnderPolicy(rawModels: ModelInfo[] | undefined, policy: ModelPolicy): ModelInfo[] | undefined {
+  if (!policy.locked) return rawModels
+  const filtered = (rawModels ?? []).filter((m) =>
+    isModelAllowedByPolicy(policy, servingProviderOf(m), m.model_id),
+  )
+  if (!policy.provider || policy.allowed_models.length === 0) return filtered
+  const present = new Set(filtered.map((m) => m.model_id))
+  const missing = policy.allowed_models
+    .filter((id) => !present.has(id))
+    .map((id, idx) => synthesizeAllowedModel(policy.provider!, id, idx))
+  return [...filtered, ...missing]
 }
 
 export function ModelSelector({
@@ -95,13 +142,17 @@ export function ModelSelector({
   provider,
   className = ''
 }: ModelSelectorProps) {
-  const { data: models, isLoading, error } = useWorkspaceModels()
+  const { data: rawModels, isLoading, error } = useWorkspaceModels()
+  const policy = useModelPolicy()
+
+  const models = useMemo(() => modelsUnderPolicy(rawModels, policy), [rawModels, policy])
 
   const selectedModel = useMemo(() => resolveRoute(models, value, provider), [models, value, provider])
   const selectValue = selectedModel ? routeKey(servingProviderOf(selectedModel), selectedModel.model_id) : ''
   // The saved pick is not among the workspace's installed routes any more
-  // (uninstalled, or deprecated by the catalogue sync): say so, do not pretend.
-  const savedUnavailable = Boolean(value && models && models.length > 0 && !selectedModel)
+  // (uninstalled, deprecated, or disallowed by an active install model policy).
+  const disallowedByPolicy = Boolean(value && policy.locked && !isModelAllowedByPolicy(policy, provider, value))
+  const savedUnavailable = Boolean(value && ((models && models.length > 0 && !selectedModel) || disallowedByPolicy))
 
   const handleChange = (key: string) => {
     const model = models?.find((m) => routeKey(servingProviderOf(m), m.model_id) === key)
@@ -243,6 +294,7 @@ export function ModelSelector({
       {/* Model Selector */}
       <div className="space-y-2">
         <label className="text-sm font-medium text-foreground">Model</label>
+        <ModelPolicyNotice locked={policy.locked} />
         {savedUnavailable && (
           <div
             className="flex items-start gap-2 p-2 rounded-lg bg-[hsl(var(--warning))]/10 border border-[hsl(var(--warning))]/20 text-xs text-[hsl(var(--warning))]"
@@ -250,8 +302,17 @@ export function ModelSelector({
           >
             <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
             <span>
-              The saved model <span className="font-mono">{value}</span>
-              {provider ? ` via ${provider}` : ''} is not among this workspace&apos;s installed models any more. Pick one below.
+              {disallowedByPolicy ? (
+                <>
+                  {MODEL_DISALLOWED_NOTICE}{' '}
+                  (<span className="font-mono">{value}</span>{provider ? ` via ${provider}` : ''})
+                </>
+              ) : (
+                <>
+                  The saved model <span className="font-mono">{value}</span>
+                  {provider ? ` via ${provider}` : ''} is not among this workspace&apos;s installed models any more. Pick one below.
+                </>
+              )}
             </span>
           </div>
         )}

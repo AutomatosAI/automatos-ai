@@ -68,6 +68,22 @@ _ALLOWED_INTEGRATION_KEYS = {
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
 
 
+def _exposure_for_workspace(workspace: Workspace) -> Dict[str, Any]:
+    """PRD-284 US-301: resolve workspace exposure from the edition's capability."""
+    from services.plan_tiers import (
+        exposure_for_enterprise_edition,
+        exposure_for_local_edition,
+        exposure_for_plan,
+    )
+
+    profile = editions.current().exposure_profile
+    if profile == editions.EXPOSURE_PLAN:
+        return exposure_for_plan(workspace.plan or "basic")
+    if profile == editions.EXPOSURE_ENTERPRISE:
+        return exposure_for_enterprise_edition()
+    return exposure_for_local_edition()
+
+
 @router.get("/current")
 def get_current_workspace(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -113,7 +129,6 @@ def get_current_workspace(
 
         member_role = resolve_workspace_role(db, ctx) or "viewer"
 
-    from services.plan_tiers import exposure_for_local_edition, exposure_for_plan
     from modules.voice.live_settings import voice_live_state
 
     return {
@@ -123,15 +138,10 @@ def get_current_workspace(
         "plan": workspace.plan,
         "role": member_role,
         "plan_limits": workspace.plan_limits or {},
-        # PRD-222 W2·S1b (US-024): exposure profile derived from PLAN_TIERS for
-        # this workspace's plan — nav visibility, capability families,
-        # marketplace depth + tier display info. Field addition only, same route
-        # (route-manifest unchanged). Hidden ≠ deleted (D5): the client trims
-        # nav/marketplace labels; no route or data is removed.
-        "exposure": (  # PRD-233 S7: an install that does not bill is never plan-gated (see plan_tiers)
-            exposure_for_plan(workspace.plan or "basic") if editions.current().billing
-            else exposure_for_local_edition()
-        ),
+        # PRD-222 W2·S1b (US-024) & PRD-284 US-301: exposure profile resolved from
+        # editions.current().exposure_profile — plan-derived in SaaS, unrestricted
+        # local or enterprise edition otherwise (hidden ≠ deleted, D5).
+        "exposure": _exposure_for_workspace(workspace),
         # PRD-222 W1S2: server-side onboarding stage + trial snapshot ({stage,
         # trial}). Field addition only — no new route (route-manifest unchanged).
         # PRD-222 W2·S6 (US-022) retired the legacy new-workspace boolean — its
@@ -424,6 +434,37 @@ def get_byok_preferences(
     return {"byok_overrides": byok_overrides}
 
 
+def _active_install_model_policy():
+    """Return the active install-wide model policy when Wave 1's module is present and locked."""
+    try:
+        from core.llm.model_policy_install import current_install_policy
+    except ImportError:
+        return None
+    policy = current_install_policy()
+    return policy if getattr(policy, "locked", False) else None
+
+
+def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
+    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422).
+
+    Disabling a stale override (``enabled=False``) is always permitted so workspaces
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags.
+    """
+    if not enabled:
+        return
+    policy = _active_install_model_policy()
+    if policy is None:
+        return
+    locked_provider = getattr(policy, "provider", None) or "configured"
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"BYOK override for provider '{provider}' cannot be enabled while this install's "
+            f"model policy is locked to '{locked_provider}'."
+        ),
+    )
+
+
 @router.put("/current/byok-preferences", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def save_byok_preferences(
     payload: Dict[str, Any] = Body(...),
@@ -449,7 +490,9 @@ def save_byok_preferences(
     for provider, enabled in incoming.items():
         if provider not in _ALLOWED_PROVIDERS:
             continue
-        overrides[provider] = bool(enabled)
+        flag = bool(enabled)
+        _enforce_byok_install_lock(provider, flag)
+        overrides[provider] = flag
 
     settings["byok_overrides"] = overrides
     workspace.settings = settings

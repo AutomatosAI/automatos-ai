@@ -21,7 +21,8 @@ import type { ThemeReportNote, ThemeReportNoteOutcome, ThemeReviewReport } from 
 import { formatRelative } from '@/lib/format-relative'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
-import { LOCAL_REVIEW_NOTE, NOTE_NEEDS_DIGEST, noteDigestLine, noteNamesDigest } from './review-words'
+import { isEnterprise } from '@/lib/edition-name'
+import { ENTERPRISE_REVIEW_NOTE, LOCAL_REVIEW_NOTE, NOTE_NEEDS_DIGEST, noteDigestLine, noteNamesDigest } from './review-words'
 import { useAddReportNote } from './use-theme-review'
 
 export const SAVE_NOTE = 'Save review note'
@@ -110,7 +111,7 @@ export function ReportNoteSection({ report, hosted }: { report: ThemeReviewRepor
         </p>
       ) : (
         <p className="text-xs text-muted-foreground" data-testid="theme-local-review">
-          {LOCAL_REVIEW_NOTE}
+          {isEnterprise ? ENTERPRISE_REVIEW_NOTE : LOCAL_REVIEW_NOTE}
         </p>
       )}
       <LatestNote note={report.reportNote} />
