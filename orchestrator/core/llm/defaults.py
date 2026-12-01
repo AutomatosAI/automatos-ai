@@ -27,6 +27,9 @@ ANTHROPIC_KEY_PROBE_MODEL = "claude-haiku-5-5"
 # Overridable per-deployment via env BLOG_COVER_MODEL or system_settings
 # (category=content_creation, key=blog_cover_model). See config.BLOG_COVER_MODEL.
 DEFAULT_IMAGE_GEN_MODEL = "google/gemini-3-pro-image-preview"
+# The provider that model is sent to, when content_creation.blog_cover_provider and
+# BLOG_COVER_PROVIDER name none (PRD-285 US-202). See config.BLOG_COVER_PROVIDER.
+DEFAULT_IMAGE_GEN_PROVIDER = "openrouter"
 
 # Last-resort output-token budget — used only when neither the agent's configured
 # Max Output Tokens nor the selected model's registry ceiling is available. The

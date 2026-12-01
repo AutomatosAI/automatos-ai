@@ -411,6 +411,34 @@ class Config:
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
 
+    # PRD-285 US-202 (§5.11): a provider setting beside each model setting a caller chose its
+    # provider by, so no caller names a provider in code (core/llm/caller_routes.py reads both).
+    @property
+    def MEMORY_DISTILL_PROVIDER(self) -> str:
+        """The provider memory distilling runs on: system_settings (memory.distill_provider) → env
+        MEMORY_DISTILL_PROVIDER → empty. Empty keeps the rule before it: the provider is worked out
+        from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
+        model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        return (value or "").strip().lower()
+
+    @property
+    def BLOG_COVER_PROVIDER(self) -> str:
+        """The provider BLOG_COVER_MODEL is sent to: system_settings (content_creation.
+        blog_cover_provider) → env BLOG_COVER_PROVIDER → DEFAULT_IMAGE_GEN_PROVIDER (openrouter).
+        Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
+        from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("BLOG_COVER_PROVIDER", "")
+        return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
+
     @property
     def MEMORY_RELEVANCE_FLOOR(self) -> float:
         """Server-side similarity floor for L3 recall (PRD-159 S3).

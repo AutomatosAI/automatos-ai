@@ -96,6 +96,18 @@ _LOCKED_DELETE_KEYS: Mapping[str, FrozenSet[str]] = MappingProxyType({
     "decision_engine": frozenset({"provider", "model"}),
     "embeddings": frozenset({"provider", "model", "dimensions"}),
 })
+# The model settings of the callers that choose their own model, each checked against the lock.
+_CALLER_MODEL_SETTINGS: FrozenSet[Tuple[str, str]] = frozenset({
+    ("memory", "distill_model"),
+    ("content_creation", "blog_cover_model"),
+    ("recipe", "empty_completion_fallback_model"),
+    ("coordination", "verifier_fallback_model"),
+})
+# PRD-285 US-202: the provider settings beside two of them; a provider other than the lock's is refused.
+_CALLER_PROVIDER_SETTINGS: FrozenSet[Tuple[str, str]] = frozenset({
+    ("memory", "distill_provider"),
+    ("content_creation", "blog_cover_provider"),
+})
 
 
 class DisallowedModelError(ValueError):
@@ -373,6 +385,17 @@ def _check_verifier_mapping_write(value: str, policy: InstallModelPolicy) -> Tup
     return True, "allowed"
 
 
+def _check_caller_setting_write(setting: Tuple[str, str], value: str,
+                                policy: InstallModelPolicy) -> Tuple[bool, str]:
+    """A caller's own model or provider setting under the lock: empty is allowed (the caller's
+    default rule), a provider must be the lock's, a model must be one the lock allows."""
+    if not value:
+        return True, "allowed"
+    if setting in _CALLER_PROVIDER_SETTINGS:
+        return check_install_provider(value, policy=policy)
+    return check_install_chat_model(None, value, policy=policy)
+
+
 def check_system_setting_write(
     category: str,
     key: str,
@@ -399,13 +422,8 @@ def check_system_setting_write(
         return _check_decision_engine_write(setting_key, val, active)
     if cat == "embeddings":
         return _check_embeddings_write(setting_key, val, active)
-    if (cat, setting_key) in {
-        ("memory", "distill_model"),
-        ("content_creation", "blog_cover_model"),
-        ("recipe", "empty_completion_fallback_model"),
-        ("coordination", "verifier_fallback_model"),
-    }:
-        return (True, "allowed") if not val else check_install_chat_model(None, val, policy=active)
+    if (cat, setting_key) in _CALLER_MODEL_SETTINGS | _CALLER_PROVIDER_SETTINGS:
+        return _check_caller_setting_write((cat, setting_key), val, active)
     if cat == "coordination" and setting_key == "verifier_model_mapping" and val:
         return _check_verifier_mapping_write(val, active)
     return True, "allowed"
