@@ -86,8 +86,9 @@ describe('the tab strips keep their active tab visible', () => {
   })
 
   it('every Studio tab strip in the app reaches the one hook', () => {
-    // Tools' Studio frame has no tab strip — its controls are two `.cc-seg`
-    // groups in the toolbar — so it is deliberately absent from this list.
+    // Tools' Studio frame has no tab strip — its controls are `.cc-seg` groups
+    // (View in the toolbar, Sort in Your apps' heading) — so it is deliberately
+    // absent from this list.
     for (const f of [
       'components/command-center/command-center-shell.tsx',
       'components/assignments/studio/assignments-hub.tsx',
@@ -128,11 +129,12 @@ describe('the toolbars wrap instead of overflowing', () => {
 describe('the card grids are already one column on a phone', () => {
   it('the roster and the tools application grid start at one column', () => {
     // Both components are SHARED with Classic (M6), so the compact form must
-    // come from their own base utility, not from an edit here.
+    // come from their own base utility, not from an edit here. PRD-286 W2: the
+    // Tools page's card grid moved out of tools-dashboard.tsx into app-grid.tsx.
     expect(read('components/agents/agent-roster.tsx')).toContain(
       'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
     )
-    expect(read('components/tools/tools-dashboard.tsx')).toContain(
+    expect(read('components/tools/app-grid.tsx')).toContain(
       'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
     )
   })

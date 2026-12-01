@@ -2669,7 +2669,8 @@ class ApiClient {
     const skip = params?.skip ?? 0
     const limit = params?.limit ?? 20
 
-    // Connected tools only (active connections)
+    // Connected apps only: `apps` of GET /api/tools/connected. Its `needs_connecting` (apps agents
+    // need that are not connected) is not listed here; the agent Tools tabs offer connected apps.
     if (status === 'active') {
       const connected = (await this.request('/api/tools/connected')) as any
       const apps: any[] = connected?.apps || []
@@ -2689,7 +2690,7 @@ class ApiClient {
         integration_url: 'composio://',
         capabilities: {},
         credentials_schema: {},
-        status: a.status || 'active',  // Use actual status from API (active/added/pending)
+        status: a.status || 'active',  // always 'active': the route lists connected apps only (PRD-286)
         enabled: true,
         provider: 'Composio',
         version: '1.0.0',
@@ -2791,11 +2792,6 @@ class ApiClient {
       .sort((a, b) => b.count - a.count) // Sort by count descending (most popular first)
       .slice(0, 15) // Take top 15 most popular categories
     return allCategories
-  }
-
-  async getWorkspaceTools() {
-    // All workspace tools (connected + not connected)
-    return this.request('/api/tools/workspace')
   }
 
   async getToolsStats() {

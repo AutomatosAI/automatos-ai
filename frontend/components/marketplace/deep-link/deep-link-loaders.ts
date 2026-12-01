@@ -1,14 +1,14 @@
 /**
  * PRD-270 US-270-09b (K22) — a deep link's item, read through the route its tab already calls, and
- * the two adds the deep link makes itself: an application's and a plugin's live inside their
- * untouchable tab components (K4), so these repeat that one request each, on the person's click.
+ * the add the deep link makes itself: a plugin's lives inside its untouchable tab component (K4), so
+ * this repeats that one request, on the person's click. (PRD-286 W2: applications left the
+ * Marketplace; an old Applications link goes to Tools & Integrations, app/marketplace/page.tsx.)
  *
  * A key that isn't one of its kind (an agent's or a Playbook's id is a number, a plugin's a UUID, an
  * LLM's route `<serving provider>:<model id>`) reads as not found with no request, so a crafted link
  * never reaches another path, and a key always rides encoded. Not found (a 404, or a list without
  * it) is null, which opens nothing; any other failure throws, for the opener to report.
  */
-import type { ComposioApp } from '@/hooks/use-composio-api'
 import { apiClient } from '@/lib/api-client'
 import type { ApiHttpError } from '@/lib/api-client'
 
@@ -20,15 +20,8 @@ const ITEM_ID = /^[1-9]\d{0,9}$/
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const LLM_ROUTE = /^([a-z0-9][a-z0-9_-]{0,63}):(\S+)$/
-/** The Applications tab asks its catalogue read for this many (marketplace-tools-tab.tsx). */
-const APPS_LIMIT = '1000'
 /** The catalogue read's own default page: one model id has few routes on one provider. */
 const LLM_ROUTES_LIMIT = '200'
-const ACTIVE_TOOL = 'active'
-
-/** The Applications tab's query of this workspace's tools (marketplace-tools-tab.tsx): one cache. */
-export const WORKSPACE_TOOLS_KEY = ['workspace-tools'] as const
-export const WORKSPACE_TOOLS_STALE_MS = 30 * 1000
 
 /** The two item types MarketplaceItemModal opens (the member routes' wire types). */
 export type DeepLinkItemType = 'agent' | 'recipe'
@@ -40,20 +33,6 @@ export interface FoundItem {
 export interface FoundPlugin {
   readonly id: string
   readonly name: string
-}
-
-/** One app of `GET /api/tools/marketplace` (api/tools.py AppOut). */
-interface CatalogueApp {
-  readonly app_name?: string
-  readonly display_name?: string
-  readonly description?: string | null
-  readonly logo_url?: string | null
-  readonly categories?: string[]
-  readonly is_connected?: boolean
-  readonly action_count?: number
-  readonly trigger_count?: number
-  readonly auth_schemes?: string[]
-  readonly triggers?: ComposioApp['triggers']
 }
 
 async function orNotFound<T>(read: Promise<T>): Promise<T | null> {
@@ -77,56 +56,6 @@ export async function loadPackage(slug: string): Promise<MarketplacePackage | nu
   if (!SLUG.test(slug)) return null
   const found = await orNotFound(apiClient.get<MarketplacePackage>(`/api/marketplace/packages/${encodeURIComponent(slug)}`))
   return typeof found?.slug === 'string' ? found : null
-}
-
-/** The Applications tab's own mapping of a catalogue app to the shape its details modal takes. */
-function composioAppOf(app: CatalogueApp, name: string): ComposioApp {
-  return {
-    name,
-    display_name: app.display_name ?? name,
-    description: app.description ?? undefined,
-    logo_url: app.logo_url ?? undefined,
-    categories: app.categories ?? [],
-    is_connected: app.is_connected ?? false,
-    action_count: app.action_count ?? 0,
-    trigger_count: app.trigger_count ?? 0,
-    auth_schemes: app.auth_schemes ?? [],
-    triggers: app.triggers ?? [],
-  }
-}
-
-/** An application by its slug (the public read's key: its app name, lower case). */
-export async function loadApplication(slug: string): Promise<ComposioApp | null> {
-  if (!SLUG.test(slug)) return null
-  const query = new URLSearchParams({ search: slug, limit: APPS_LIMIT })
-  const answer = await apiClient.get<{ apps?: CatalogueApp[] }>(`/api/tools/marketplace?${query}`)
-  const wanted = slug.toLowerCase()
-  const app = (answer?.apps ?? []).find((entry) => entry.app_name?.toLowerCase() === wanted)
-  return app?.app_name ? composioAppOf(app, app.app_name) : null
-}
-
-/** One tool of `GET /api/tools/connected`, as the Applications tab reads it. */
-export interface WorkspaceTool {
-  readonly app_name?: string
-  readonly status?: string
-}
-
-/** This workspace's tools, in the Applications tab's query shape (its `apps`). */
-export async function workspaceTools(): Promise<WorkspaceTool[]> {
-  const answer = await apiClient.get<{ apps?: WorkspaceTool[] } | null>('/api/tools/connected')
-  return answer?.apps ?? []
-}
-
-/** Connected as the Applications tab shows it: an active workspace tool of the app's name. */
-export function isConnectedApp(tools: readonly WorkspaceTool[], app: ComposioApp): boolean {
-  const name = app.name.toUpperCase()
-  return tools.some((tool) => tool.status === ACTIVE_TOOL && (tool.app_name ?? '').toUpperCase() === name)
-}
-
-/** Adds an application as its tab does; true when it was already in the workspace. */
-export async function addApplication(app: ComposioApp): Promise<boolean> {
-  const result = await apiClient.post<{ status?: string } | null>('/api/tools/add-to-workspace', { app_name: app.name })
-  return result?.status === 'already_added'
 }
 
 /** A plugin by its id (the read its detail modal makes again once open). */

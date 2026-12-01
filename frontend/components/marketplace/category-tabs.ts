@@ -4,16 +4,17 @@
  * and a signed-out visitor alike. Which public read each tab draws is here too, for the visitor's
  * item detail and shared links (public/public-deep-link.tsx) and a link's share card (US-270-10).
  */
-import { BookOpen, Bot, Cpu, Package, Palette, Puzzle, Store } from 'lucide-react'
+import { BookOpen, Bot, Cpu, Palette, Puzzle, Store } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import type { PublicMarketplaceType } from '@/lib/marketplace/public-items'
+import { MAX_PARAM_LENGTH } from '@/lib/marketplace/return-after-sign-in'
+import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 
 import { THEMES_TAB_LABEL, THEMES_TAB_VALUE } from './themes/listing-format'
 
 export const TAB_ICONS: Record<string, LucideIcon> = {
   packages: Store,
-  tools: Package,
   agents: Bot,
   recipes: BookOpen,
   llms: Cpu,
@@ -26,7 +27,6 @@ export const CATEGORY_TABS = [
   // 30 Oct 2026; the tab named "Themes", not "Skins", D3/Q11). Packages follow (PRD-230).
   { value: THEMES_TAB_VALUE, label: THEMES_TAB_LABEL },
   { value: 'packages', label: 'Packages' },
-  { value: 'tools', label: 'Applications' },
   { value: 'agents', label: 'Agents' },
   { value: 'recipes', label: 'Playbooks' },
   { value: 'llms', label: 'LLMs' },
@@ -51,7 +51,6 @@ export interface PublicItemTab {
  */
 export const PUBLIC_ITEM_TABS: readonly PublicItemTab[] = [
   { tab: 'packages', type: 'packages' },
-  { tab: 'tools', type: 'applications' },
   { tab: 'agents', type: 'agents' },
   { tab: 'recipes', type: 'playbooks' },
   { tab: 'llms', type: 'llms' },
@@ -74,8 +73,8 @@ export interface OpenedMarketplaceTab {
 }
 
 /**
- * The tab a `?tab=` link names, by its value or its label (`?tab=tools`, `?tab=playbooks`, as the
- * Tools dashboard and the Playbooks grid link here), else Themes, the tab the Marketplace opens on.
+ * The tab a `?tab=` link names, by its value or its label (`?tab=playbooks`, as the Playbooks grid
+ * links here), else Themes, the tab the Marketplace opens on.
  */
 function initialMarketplaceTab(param: string | null | undefined): string {
   const wanted = param?.trim().toLowerCase()
@@ -93,4 +92,21 @@ export function openedMarketplaceTab(param: string | null | undefined): OpenedMa
   const capability = CAPABILITY_SUB_TABS.find((value) => value === wanted)
   if (capability) return { tab: CAPABILITIES_TAB_VALUE, capability }
   return { tab: initialMarketplaceTab(param), capability: CAPABILITY_SUB_TABS[0] }
+}
+
+/**
+ * PRD-286 Wave 2 (D1) — the Applications tab left the Marketplace for Tools & Integrations. Its old
+ * links, by value or label (`?tab=tools`, `?tab=applications`), are retired tabs.
+ */
+const RETIRED_APPLICATIONS_TABS: ReadonlySet<string> = new Set(['tools', 'applications'])
+
+/**
+ * Where an old Applications link goes now: `/tools`, or `/tools?app=<slug>` when it named an app
+ * (`&item=<slug>`). Null for every other link, which the Marketplace opens as before.
+ */
+export function retiredTabTarget(tab: string | null | undefined, item: string | null | undefined): string | null {
+  const wanted = tab?.trim().toLowerCase()
+  if (!wanted || !RETIRED_APPLICATIONS_TABS.has(wanted)) return null
+  const app = item?.trim()
+  return app && app.length <= MAX_PARAM_LENGTH ? toolsAppPath(app) : TOOLS_PATH
 }
