@@ -18,7 +18,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/missions/mission-field-inspector.tsx](frontend/components/missions/mission-field-inspector.tsx)
 - [frontend/components/missions/mission-field-panel.tsx](frontend/components/missions/mission-field-panel.tsx)
 - [frontend/components/missions/mission-field-viz.tsx](frontend/components/missions/mission-field-viz.tsx)
-- [frontend/components/tools/tool-actions-modal.tsx](frontend/components/tools/tool-actions-modal.tsx)
 - [frontend/components/tools/tool-details-modal.tsx](frontend/components/tools/tool-details-modal.tsx)
 - [frontend/components/workflows/templates-tab.tsx](frontend/components/workflows/templates-tab.tsx)
 - [frontend/csp-sources.js](frontend/csp-sources.js)

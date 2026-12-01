@@ -22,7 +22,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/layout/sidebar.tsx](frontend/components/layout/sidebar.tsx)
 - [frontend/components/missions/mission-list.tsx](frontend/components/missions/mission-list.tsx)
 - [frontend/components/tools/__tests__/tools-studio-variant.test.ts](frontend/components/tools/__tests__/tools-studio-variant.test.ts)
-- [frontend/components/tools/my-tools-dashboard.tsx](frontend/components/tools/my-tools-dashboard.tsx)
 - [frontend/components/ui/__tests__/theme-toggle.test.tsx](frontend/components/ui/__tests__/theme-toggle.test.tsx)
 - [frontend/components/workflows/playbook-execution-config.tsx](frontend/components/workflows/playbook-execution-config.tsx)
 - [frontend/components/workflows/playbook-preview-panel.tsx](frontend/components/workflows/playbook-preview-panel.tsx)

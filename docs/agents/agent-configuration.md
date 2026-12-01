@@ -107,11 +107,11 @@ Sources: `[frontend/components/agents/agent-configuration-modal.tsx:73-94]`, `[f
 
 ## Tools and Integrations
 
-Tools are assigned to agents by linking them to connected workspace applications. The backend resolves incoming tool IDs into app names using `EntityManager` and `_resolve_tool_ids_to_app_names` to ensure only permitted tools are assigned `[orchestrator/api/agents.py:142-176]`.
+Tools are assigned to agents by linking them to workspace apps. An **app** is a third-party service such as Gmail or GitHub; a **tool** is one action an app gives an agent. Apps are found and connected on the Tools & Integrations page, and only a workspace owner or admin can connect or disconnect one. An app the agent has been given but the workspace has not connected shows under **Needs connecting** on that page, and the agent cannot use it until it is connected. If an app is disconnected, the agent keeps it assigned and can use it again once it is connected. The backend resolves incoming tool IDs into app names using `_resolve_tool_ids_to_app_names` `[orchestrator/api/agents.py:142-176]`.
 
 ### Tool Resolution Logic (`_resolve_tool_ids_to_app_names`)
 When an agent configuration is saved with `tool_ids`, the backend executes `_resolve_tool_ids_to_app_names`:
-1. **Connection Validation**: `EntityManager.get_entity_by_workspace` and `get_entity_connections` verify active application statuses (`active`, `added`, `pending`) `[orchestrator/api/agents.py:152-162]`.
+1. **Connection Validation**: `active_app_names` reads the workspace's connected apps and `agent_assigned_apps` reads the apps this agent already has. An app is accepted when the workspace has it connected, or when the agent already has it assigned, so an agent installed from the Marketplace keeps its apps when it is saved before they are connected `[orchestrator/api/agents.py:152-162]`.
 2. **ID Mapping**: Incoming frontend stable hashes (negative integers computed by `_stable_tool_id`) and database IDs (`ComposioAppCache.id`) are mapped to `app_name` strings `[orchestrator/api/agents.py:91-102]`, `[orchestrator/api/agents.py:171-176]`.
 3. **Persistence**: Resolved app assignments are stored for the agent execution loop.
 
@@ -121,12 +121,12 @@ sequenceDiagram
     participant UI as "AgentConfigurationModal"
     participant Hook as "useUpdateAgentConfig"
     participant API as "orchestrator/api/agents.py"
-    participant EM as "EntityManager"
+    participant EM as "active_app_names"
 
     UI->>Hook: "Update tool selection"
     Hook->>API: "PATCH /api/agents/{id} with tool_ids"
-    API->>EM: "get_entity_connections(workspace_id)"
-    EM-->>API: "List of active app_names"
+    API->>EM: "active_app_names(workspace_id)"
+    EM-->>API: "Connected app_names"
     API->>API: "_resolve_tool_ids_to_app_names()"
     API-->>UI: "Success Response"
 ```
