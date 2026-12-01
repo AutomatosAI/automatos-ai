@@ -458,6 +458,7 @@ async def _execute_step(
         query=prompt_for_hints or clean_prompt,
         input_data=input_data,
         recipe_memories=recipe_memories if step_order == 1 else None,
+        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the step's own model
     )
 
     messages = [{"role": "system", "content": context.system_prompt}]

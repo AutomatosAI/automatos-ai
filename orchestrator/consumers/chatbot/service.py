@@ -1050,6 +1050,7 @@ class StreamingChatService:
             model_id=model_id,
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
+            llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
         use_tools = orchestrated.tools if orchestrated.requires_tools else None

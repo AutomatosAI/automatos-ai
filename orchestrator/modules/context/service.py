@@ -24,7 +24,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from modules.context.budget import (
     DEFAULT_BUDGETS,
@@ -32,7 +32,7 @@ from modules.context.budget import (
     TokenBudget,
     TokenBudgetManager,
 )
-from core.context_guard import count_tokens, get_context_window
+from core.context_guard import count_tokens, count_tool_tokens, get_context_window
 from core.security.surface import widget_turn
 from modules.context.modes import (
     MODE_CONFIGS,
@@ -55,6 +55,7 @@ from core.observability.tracer import fire_assembly_trace
 from modules.context.sections.conversation import ConversationSection
 from modules.context.sections.skills import SKILL_BODIES_KEY, SkillsSection
 from modules.context.sections.tools import ToolLoadingStrategy, ToolsSection
+from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, small_window_budget
 
 # PRD-127: Ephemeral attachments
 from modules.attachments.resolver import (
@@ -63,6 +64,9 @@ from modules.attachments.resolver import (
     inject_parts_into_last_user_message,
 )
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from core.llm.model_size import CallRoute
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +118,20 @@ def _served_skill_bodies(ctx: SectionContext, sections_included: list[str]) -> l
     if SkillsSection.name not in sections_included:
         return []
     return [dict(body) for body in ctx.kwargs.get(SKILL_BODIES_KEY) or []]
+
+
+def _route_window(model: Optional[str], db_session: Any, route: Optional[CallRoute], default_total: int) -> int:
+    """The window a build is sized to (PRD-285 §5.4).
+
+    With no route, or a model other than the route's, the window by name as before. With the call's
+    route, the row for the server that receives it. A build that names no model (task mode: the agent
+    row carries none, so it has always been sized at ``default_total``) takes the route's window only
+    when it is smaller, so a larger model's build is sized as before.
+    """
+    if route is None or (model and model != route.model):
+        return get_context_window(model or "", db_session)
+    window = get_context_window(route.model, db_session, **route.window_args())
+    return window if model else min(window or default_total, default_total)
 
 
 class ContextService:
@@ -262,16 +280,16 @@ class ContextService:
             # --- 4. Render all sections in parallel ---
             rendered = await self._render_sections(sections, ctx)
 
-            # --- 5. Apply token budget (PRD-201 S3: sized to the model window) ---
-            budget = self._get_budget(mode, config, resolved_model_id, self._db_session)
+            # --- 5. Load tools (before the budget: a small window sets their tokens aside, PRD-285) ---
+            tools, tool_choice = await self._load_tools(config, ctx)
+
+            # --- 6. Apply token budget (PRD-201 S3: sized to the model window) ---
+            budget = await self._fitted_budget(mode, config, ctx, resolved_model_id, len(rendered), tools)
             included, trimmed_names = _budget_manager.allocate(rendered, budget)
 
-            # --- 6. Assemble system prompt (PRD-201 S4: cache-stable ordering), the AI rule last (PRD-264) ---
+            # --- 7. Assemble system prompt (PRD-201 S4: cache-stable ordering), the AI rule last (PRD-264) ---
             system_prompt, cacheable_prefix = self._assemble_prompt(included)
             system_prompt = with_rule_for_mode(system_prompt, mode, ctx.db_session, ctx.workspace_id, ctx.widget_mode)
-
-            # --- 7. Load tools ---
-            tools, tool_choice = await self._load_tools(config, ctx)
 
         return _Assembly(
             rendered=rendered, included=included, trimmed_names=trimmed_names, budget=budget,
@@ -630,12 +648,35 @@ class ContextService:
         )
         return list(results)
 
+    async def _fitted_budget(
+        self, mode: ContextMode, config: ModeConfig, ctx: SectionContext, model: Optional[str],
+        section_count: int, tools: list[dict[str, Any]],
+    ) -> TokenBudget:
+        """The budget for this build, sized to the window of the call's own model (PRD-285 §5.4).
+
+        The caller's ``llm_manager`` (a ``build_context`` keyword) names the provider, workspace,
+        server and output budget. On a small window the tool definitions and the prompt's allowance
+        are set aside too (§5.5 rule 3); counting a new tool set is CPU work, so it runs in a thread.
+        """
+        from core.llm.model_size import route_of  # the LLM stack loads on first use, not with this module
+
+        route = route_of(ctx.kwargs.get("llm_manager"))
+        budget = self._get_budget(mode, config, model, self._db_session, route=route)
+        if not is_small_window(mode, config, budget):
+            return budget
+        tool_tokens = await asyncio.to_thread(count_tool_tokens, tools)
+        set_aside = tool_tokens + prompt_allowance(section_count)
+        return self._get_budget(mode, config, model, self._db_session, route=route, set_aside=set_aside)
+
     @staticmethod
     def _get_budget(
         mode: ContextMode,
         config: ModeConfig,
         model: Optional[str] = None,
         db_session: Any = None,
+        *,
+        route: Optional[CallRoute] = None,
+        set_aside: int = 0,
     ) -> TokenBudget:
         """Resolve the token budget for this mode, sized to the model window.
 
@@ -653,34 +694,25 @@ class ContextService:
         ``available_for_sections`` never goes negative on a small model. The
         priority-≤2-never-dropped invariant lives in ``TokenBudgetManager`` and
         is untouched.
+
+        PRD-285: with the call's ``route`` the window is its own server's row
+        (``_route_window``). A small window reserves the call's own output budget
+        and sets aside the margin and ``set_aside`` (``modules.context.window_fit``).
         """
-        base = DEFAULT_BUDGETS.get(mode) or TokenBudget(
-            total=128_000,
-            reserved_for_response=4_096,
-            reserved_for_messages=0,
-        )
-
-        reserved_response = base.reserved_for_response
-        reserved_messages = base.reserved_for_messages
-
+        base = base_budget(mode)
         if config.max_tokens is not None:
             # A deliberate per-mode cap keeps its designed reservations (e.g. the
             # heartbeat tick's 8000/2048) — no scaling.
-            total = config.max_tokens
-        else:
-            total = get_context_window(model or "", db_session) or base.total
-            if 0 < total < base.total:
-                # Small MODEL window — shrink the 128k-sized absolute reservations
-                # so available_for_sections never goes negative.
-                scale = total / base.total
-                reserved_response = max(512, int(reserved_response * scale))
-                reserved_messages = int(reserved_messages * scale)
-
-        return TokenBudget(
-            total=total,
-            reserved_for_response=reserved_response,
-            reserved_for_messages=reserved_messages,
-        )
+            return TokenBudget(total=config.max_tokens, reserved_for_response=base.reserved_for_response,
+                               reserved_for_messages=base.reserved_for_messages)
+        total = _route_window(model, db_session, route, base.total) or base.total
+        if 0 < total < base.total:
+            # Small MODEL window: the answer, the margin, the tools and the prompt's
+            # allowance come off before the sections get their share.
+            output_budget = route.output_budget if route is not None else None
+            return small_window_budget(base, total, output_budget, set_aside)
+        return TokenBudget(total=total, reserved_for_response=base.reserved_for_response,
+                           reserved_for_messages=base.reserved_for_messages)
 
     @staticmethod
     def _assemble_prompt(sections: list[RenderedSection]) -> tuple[str, Optional[str]]:
