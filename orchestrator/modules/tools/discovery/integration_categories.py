@@ -25,10 +25,8 @@ from typing import Any, Mapping, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 READ_FAILED_LOG = "[integrations] workspace %s's %s connection could not be read; its actions are hidden"
-# A Composio connection whose OAuth finished; "pending" counts once Composio gave it an id
-# (EntityManager.get_connected_apps reads it the same way).
+# A Composio connection is connected only when active (PRD-286 R1), as EntityManager.get_connected_apps reads it.
 ACTIVE_STATUS = "active"
-PENDING_STATUS = "pending"
 
 
 @dataclass(frozen=True)
@@ -96,8 +94,6 @@ def _credential_held(db: Any, workspace_id: Any, signals: ConnectionSignals) -> 
 
 
 def _app_connected(db: Any, workspace_id: Any, signals: ConnectionSignals) -> bool:
-    from sqlalchemy import and_, or_
-
     from core.models.composio import ComposioConnection, ComposioEntity
 
     row = (
@@ -106,10 +102,7 @@ def _app_connected(db: Any, workspace_id: Any, signals: ConnectionSignals) -> bo
         .filter(
             ComposioEntity.workspace_id == workspace_id,
             ComposioConnection.app_name == signals.app_name,
-            or_(
-                ComposioConnection.status == ACTIVE_STATUS,
-                and_(ComposioConnection.status == PENDING_STATUS, ComposioConnection.connection_id.isnot(None)),
-            ),
+            ComposioConnection.status == ACTIVE_STATUS,
         )
         .first()
     )

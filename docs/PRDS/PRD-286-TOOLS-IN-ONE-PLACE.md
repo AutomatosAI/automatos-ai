@@ -90,7 +90,7 @@ The table `composio_connections` keeps one row per workspace per app. After this
 `added` is retired. The rules:
 
 - **R1. One writer of `active`.** Only the settle function in `core/composio/pending_connections.py` (Composio reports an ACTIVE account) and the no-sign-in activation write `active`. The callback route calls the settle function and no longer records the status the redirect carried; the callback page reports the route's answer to the window that opened it.
-  - The Shopify credential bridge (`core/credentials/integration_bridges/shopify.py`) mirrors the result of its own connect call into the row. It is left as it is.
+  - The Shopify credential bridge (`core/credentials/integration_bridges/shopify.py`) mirrors the result of its own connect call into the row. It is left as it is. For a store connected by sign-in it records `pending` with an account id and gives Composio no callback, so after Wave 2 that store is settled by the next listing or at start-up, not at once. Two small changes in the bridge close that (the same callback Connect uses; a pending row with no account id). They are separate work.
   - `get_connected_apps` also promotes a pending row that has a connection id. After Wave 1 nothing writes such a row. That read runs on every turn, so it must not start calling Composio. A row like that may also be a sign-in that never finished, so a migration must not promote it blindly. Wave 2 settles each of those rows from Composio once at start-up, then deletes the promotion with its twin in `integration_categories.py` **[I]**.
 - **R2. An ended sign-in becomes `disconnected`.** Today it becomes `added`.
 - **R3. Connect never downgrades.** Connect on an `active` row whose account Composio still reports ACTIVE answers "already connected" and leaves the row alone. When Composio no longer has a live account, Connect starts a new sign-in, which is how a person reconnects.
@@ -127,6 +127,8 @@ The route manifest (`orchestrator/reports/route-manifest.json`) is regenerated i
 Without `added`, the product still has to tell a person that an agent they installed needs Gmail. That is worked out, not stored:
 
 > An app **needs connecting** when at least one agent in the workspace has it assigned and switched on, and the workspace has no `active` connection for it.
+
+Only an agent that can run counts. An agent that is inactive, disabled, paused, archived or suspended (the statuses the agent factory refuses to run) does not put its apps under Needs connecting, and is not named on a connected app.
 
 - **Read.** `GET /api/tools/connected` gains `needs_connecting`: each app with its display name, logo and the agents that need it.
 - **Install cascade.** It keeps assigning apps to the agent and stops writing a connection row.
@@ -308,6 +310,8 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] The Marketplace's remaining tabs, deep links and share cards pass their existing tests.
 
 ### Wave 3 — Connect while building an agent
+
+Between Wave 2 and this wave the agent Tools tab lists connected apps only. An agent keeps an app that is not connected, but the tab does not show it, so it cannot be unticked there. This wave's picker shows it again. The two waves are best merged together.
 
 - **US-301: One Tools tab component, in three places.**
   - [ ] The create modal, the configuration modal and the configuration page draw the same component, and each file is shorter than before.

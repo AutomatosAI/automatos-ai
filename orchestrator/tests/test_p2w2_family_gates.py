@@ -51,7 +51,7 @@ REPRESENTATIVES = [
     ("S3", "api/agent_execute.py", r'"/\{agent_id\}/execute"', "agents:execute", "editor"),
     ("S3", "api/agents.py", r'"/\{agent_id\}"', "agents:delete", "admin"),
     ("S3", "api/workspace_skills.py", r'"/\{workspace_id\}/skills/\{skill_id\}"', "agents:update", "editor"),
-    ("S3", "api/tools.py", r'"/add-to-workspace"', "workspace:manage", "admin"),
+    ("S3", "api/tools.py", r'"/refresh-connections"', "workspace:manage", "admin"),  # PRD-286 W2 deleted /add-to-workspace
     ("S3", "api/chat.py", r'""', "agents:execute", "editor"),
     # ---- S4 · execution plane (Missions, board, Playbooks) ----------------
     ("S4", "api/missions.py", r'""', "missions:create", "editor"),

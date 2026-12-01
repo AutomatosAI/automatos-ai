@@ -24,7 +24,7 @@ import {
   catalogVersion,
   getPublicThemes,
 } from '../public-catalog'
-import { CATALOG_ENDPOINT, filterPublicItems, publicItem, publicPage } from '../public-items'
+import { CATALOG_ENDPOINT, PUBLIC_MARKETPLACE_TYPES, filterPublicItems, publicItem, publicPage } from '../public-items'
 import type { PublicItem } from '../public-items'
 import {
   ARCADE_DIGEST,
@@ -219,7 +219,6 @@ describe('publicPage: one page of a public read', () => {
   })
 
   it('gives each type its own facts, and a package its members, an LLM its capabilities', () => {
-    const app = publicItem(publicEntry({ actionCount: 12, triggerCount: 0 }), 'applications')
     const plugin = publicItem(publicEntry({ version: '2.1.0', skillsCount: 3, hooksCount: -1 }), 'plugins')
     const llm = publicItem(
       publicEntry({
@@ -233,7 +232,6 @@ describe('publicPage: one page of a public read', () => {
       'packages',
     )
 
-    expect(app?.facts).toEqual([{ label: 'Actions', value: '12' }])
     expect(plugin?.facts).toEqual([{ label: 'Version', value: '2.1.0' }, { label: 'Skills', value: '3' }])
     expect(llm?.facts).toEqual([
       { label: 'Served by', value: 'anthropic' }, { label: 'Made by', value: 'anthropic' },
@@ -241,6 +239,10 @@ describe('publicPage: one page of a public read', () => {
     ])
     expect(llm?.includes).toEqual(['reasoning · excellent', 'vision'])
     expect(pack?.includes).toEqual(['Agent · Researcher', 'Playbook', 'Application · Notion'])
+  })
+
+  it('has no applications read: apps left the Marketplace for Tools & Integrations (PRD-286 W2)', () => {
+    expect(PUBLIC_MARKETPLACE_TYPES as readonly string[]).not.toContain('applications')
   })
 
   it.each([

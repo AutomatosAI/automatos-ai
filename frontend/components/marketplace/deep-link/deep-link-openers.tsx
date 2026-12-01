@@ -8,7 +8,7 @@
  * The modals are the tabs' own, unchanged. Opening one installs nothing: an install, add or enable
  * runs only on the person's click, through the route, permission, who-installs and step-up rules it
  * runs through from its tab (the agent, Playbook, package and LLM installs inside their modals; the
- * application's add and the plugin's enable here, the tabs' one request each).
+ * plugin's enable here, its tab's one request). Applications left the Marketplace (PRD-286 W2).
  *
  * The plugin modal opens for adding: its tab's disable and admin approval stay on the tab. The
  * Plugins tab keeps which plugins are enabled in its own state (read as it mounts), so a plugin
@@ -20,28 +20,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import type { ComposioApp } from '@/hooks/use-composio-api'
 import type { ApiHttpError } from '@/lib/api-client'
 
 import { LLMModelDetailModal } from '../llm-model-detail-modal'
-import { MarketplaceAppDetailsModal } from '../marketplace-app-details-modal'
 import { MarketplaceItemModal } from '../marketplace-item-modal'
 import { MarketplacePluginDetailModal } from '../marketplace-plugin-detail-modal'
 import { PackageDetailModal } from '../package-detail-modal'
-import {
-  WORKSPACE_TOOLS_KEY,
-  WORKSPACE_TOOLS_STALE_MS,
-  addApplication,
-  enablePlugin,
-  enabledPluginIds,
-  isConnectedApp,
-  loadApplication,
-  loadLlmRoute,
-  loadMarketplaceItem,
-  loadPackage,
-  loadPlugin,
-  workspaceTools,
-} from './deep-link-loaders'
+import { enablePlugin, enabledPluginIds, loadLlmRoute, loadMarketplaceItem, loadPackage, loadPlugin } from './deep-link-loaders'
 import type { DeepLinkItemType, FoundPlugin } from './deep-link-loaders'
 
 export interface OpenerProps {
@@ -88,61 +73,6 @@ export function PackageOpener({ item, onClose }: OpenerProps) {
   const found = useLinkedItem([DEEP_LINK_KEY, 'package', item], () => loadPackage(item))
   if (found === null) return null
   return <PackageDetailModal pkg={found} onClose={onClose} />
-}
-
-/** The Applications tab's add, with its words; a failure is logged and told, never thrown. */
-async function addWithToast(app: ComposioApp): Promise<void> {
-  try {
-    const already = await addApplication(app)
-    toast(already ? 'Already in Workspace' : 'Added to Workspace', {
-      description: already
-        ? `${app.display_name} is already in your workspace.`
-        : `${app.display_name} has been added. Go to Tools > Applications to connect it.`,
-    })
-  } catch (error) {
-    console.error(LOG_PREFIX, 'adding an application failed', error)
-    toast.error('Failed to add', { description: `${app.display_name} could not be added to your workspace.` })
-  }
-}
-
-/**
- * The app's place in this workspace, read and refreshed through the Applications tab's own query
- * (one cache, so the tab behind the modal shows an add too), and its Add.
- */
-function useWorkspaceApp(app: ComposioApp | null) {
-  const queryClient = useQueryClient()
-  const tools = useQuery({
-    queryKey: WORKSPACE_TOOLS_KEY,
-    queryFn: workspaceTools,
-    enabled: app !== null,
-    staleTime: WORKSPACE_TOOLS_STALE_MS,
-    onError: (error: unknown) => console.error(LOG_PREFIX, 'the workspace tools could not be read', error),
-  })
-  const [adding, setAdding] = useState(false)
-  const add = () => {
-    if (app === null) return
-    setAdding(true)
-    void addWithToast(app)
-      .then(() => queryClient.invalidateQueries({ queryKey: WORKSPACE_TOOLS_KEY }))
-      .finally(() => setAdding(false))
-  }
-  return { adding, add, connected: app !== null && isConnectedApp(tools.data ?? [], app) }
-}
-
-export function ApplicationOpener({ item, onClose }: OpenerProps) {
-  const found = useLinkedItem([DEEP_LINK_KEY, 'application', item], () => loadApplication(item))
-  const here = useWorkspaceApp(found)
-  if (found === null) return null
-  return (
-    <MarketplaceAppDetailsModal
-      open
-      onClose={onClose}
-      app={found}
-      onConnect={here.add}
-      loading={here.adding}
-      isConnected={here.connected}
-    />
-  )
 }
 
 /** The Plugins tab's enable, with its words; true once the plugin is enabled here. */

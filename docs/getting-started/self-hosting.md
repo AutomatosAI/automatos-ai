@@ -933,7 +933,7 @@ needs:
 
 - **`COMPOSIO_KEY`** (§7), each channel connected in Composio by the workspace
   (LinkedIn, X, Instagram as a professional account, TikTok, YouTube), and the action
-  cache synced (Settings → Tools → Sync), so every step of a channel's sequence is
+  cache synced (Sync, on the Tools & Integrations page, for system admins), so every step of a channel's sequence is
   known.
 - **X: your own X API app.** Composio removed its managed X credentials in February
   2026, so X is connected in Composio with the workspace's own X app. A refused X

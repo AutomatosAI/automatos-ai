@@ -10,7 +10,7 @@ import type { PublicEntry } from '@/lib/marketplace/source/public-reads'
 import { publicEntry } from '@/lib/marketplace/__tests__/public-fixtures'
 
 import { routeKeyOf } from '../../llm-model-card'
-import { appOf, llmOf, pluginOf, skillOf } from '../public-capability-shapes'
+import { llmOf, pluginOf, skillOf } from '../public-capability-shapes'
 import { featuredItemOf, marketplaceItemOf } from '../public-shapes'
 
 function entry(type: PublicMarketplaceType, overrides: Record<string, unknown>): PublicEntry {
@@ -40,17 +40,8 @@ describe('agents, Playbooks and Featured', () => {
   })
 })
 
-describe('applications, plugins, skills and LLM routes', () => {
-  it('an application: its slug, name, https logo, categories and counts; no auth schemes or connection', () => {
-    const app = appOf(entry('applications', { key: 'notion', name: 'Notion', icon: 'https://logos.example/notion', tags: ['docs'], actionCount: 12, triggerCount: -1 }))
-    expect(app).toEqual({
-      name: 'notion', display_name: 'Notion', description: 'Finds, reads and summarises sources.',
-      logo_url: 'https://logos.example/notion', categories: ['docs'], is_connected: false,
-      action_count: 12, trigger_count: 0, auth_schemes: [], triggers: [],
-    })
-    expect(appOf(entry('applications', { icon: '🔎' })).logo_url).toBeUndefined()
-  })
-
+// PRD-286 W2: applications left the Marketplace (and its public reads) for Tools & Integrations.
+describe('plugins, skills and LLM routes', () => {
   it('a plugin: its id, version, counts and publisher; no enables, security or approval state', () => {
     const plugin = pluginOf(entry('plugins', { key: 'p-1', version: '1.2.0', skillsCount: 3, publisher: 'Ada', category: 'Engineering' }))
     expect(plugin).toMatchObject({

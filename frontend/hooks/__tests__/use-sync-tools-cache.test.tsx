@@ -22,6 +22,8 @@ vi.mock('sonner', () => ({ toast: toastMock }))
 
 import {
   SYNC_ALREADY_RUNNING_TITLE,
+  SYNC_DONE_MESSAGE,
+  SYNC_DONE_TITLE,
   SYNC_FAILED_FALLBACK,
   SYNC_FAILED_TITLE,
   useSyncToolsCache,
@@ -73,12 +75,14 @@ describe('useSyncToolsCache', () => {
     expect(toastMock.error).not.toHaveBeenCalled()
   })
 
-  it('still says finished for a completed sync', async () => {
+  it('says the app catalogue was synced for a completed sync, and no longer names the Marketplace', async () => {
     syncMock.mockResolvedValueOnce({ job_id: 9, status: 'completed', errors_count: 0, error: null })
     pressSync()
 
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1))
-    expect(toastMock.mock.calls[0][0]).toBe('Sync started/completed')
+    expect(toastMock).toHaveBeenCalledWith(SYNC_DONE_TITLE, { description: SYNC_DONE_MESSAGE })
+    expect(`${SYNC_DONE_TITLE} ${SYNC_DONE_MESSAGE}`).toMatch(/app catalogue/i)
+    expect(`${SYNC_DONE_TITLE} ${SYNC_DONE_MESSAGE}`).not.toMatch(/marketplace/i)
     expect(toastMock.error).not.toHaveBeenCalled()
   })
 })

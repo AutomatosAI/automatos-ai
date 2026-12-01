@@ -448,16 +448,6 @@
         "docLink": "/marketplace"
       }
     },
-    "applications": {
-      "tool_count": {
-        "text": "Number of actions this app provides. E.g., GitHub has 50+ actions (create issue, review PR, search code).",
-        "docLink": "/marketplace/applications"
-      },
-      "added": {
-        "text": "This app is already connected to your workspace. Go to Tools to manage it.",
-        "docLink": "/tools"
-      }
-    },
     "agents": {
       "install": {
         "text": "Install this agent into your workspace. It comes pre-configured with a tuned prompt, model recommendation, and skill set.",

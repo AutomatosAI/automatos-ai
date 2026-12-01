@@ -8,8 +8,8 @@
  * LLM's provider, context window, price tier and capabilities, a package's members). `publicPage`
  * maps it field by field: an item with no key or name is dropped, never thrown; a text that isn't
  * one reads as none, a list keeps its strings only, a count above 0 only. Every value is rendered
- * as text; nothing here is a URL the page fetches, but an `https` icon (an application's logo),
- * which the app's img-src decides.
+ * as text; nothing here is a URL the page fetches, but an `https` icon, which the app's img-src
+ * decides.
  */
 
 /** The hosted edition's public routes a visitor reads: the catalogue (US-270-01) and a tab's public read. */
@@ -22,7 +22,7 @@ export const PUBLIC_COUNTS_ENDPOINT = `${PUBLIC_MARKETPLACE_ENDPOINT}/counts`
 export const PUBLIC_PAGE_LIMIT = 100
 
 export const PUBLIC_MARKETPLACE_TYPES = [
-  'agents', 'playbooks', 'packages', 'applications', 'plugins', 'skills', 'llms',
+  'agents', 'playbooks', 'packages', 'plugins', 'skills', 'llms',
 ] as const
 export type PublicMarketplaceType = (typeof PUBLIC_MARKETPLACE_TYPES)[number]
 
@@ -63,7 +63,6 @@ const FACTS: Readonly<Record<PublicMarketplaceType, readonly FactSpec[]>> = {
   agents: [],
   playbooks: [],
   packages: [],
-  applications: [['actionCount', 'Actions'], ['triggerCount', 'Triggers']],
   plugins: [
     ['version', 'Version'], ['skillsCount', 'Skills'], ['commandsCount', 'Commands'],
     ['agentsCount', 'Agents'], ['hooksCount', 'Hooks'],

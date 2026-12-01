@@ -462,7 +462,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # part 2's revision — the 'oidc' device kind and the columns a phone's sign-in keeps; the guard follows it.
     phone = (versions / "prd277_w6b_phone_sign_in_20261121.py").read_text()
     assert 'down_revision = "prd277_w4b_step_up_20261120"' in phone
-    assert 'EXPECTED_HEAD = "prd277_w6b_phone_sign_in_20261121"' in guard
+    # 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto Wave 6
+    # part 2's revision — composio_connections 'added' rows become 'disconnected'; the guard follows it.
+    moved = (versions / "prd286_w2_added_to_disconnected_20261201.py").read_text()
+    assert 'down_revision = "prd277_w6b_phone_sign_in_20261121"' in moved
+    assert 'EXPECTED_HEAD = "prd286_w2_added_to_disconnected_20261201"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

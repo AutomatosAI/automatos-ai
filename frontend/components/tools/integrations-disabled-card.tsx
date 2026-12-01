@@ -42,7 +42,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
           <p>
             Add <code>COMPOSIO_KEY</code> to <code>.env</code>, then{' '}
             <code>docker compose up -d backend</code>; the catalogue syncs automatically on boot,
-            or press <strong>Sync</strong> on Marketplace &rarr; Tools.
+            or press <strong>Sync</strong> on this page.
           </p>
           {status.reason ? <p className="text-muted-foreground">Reason: {status.reason}</p> : null}
           <p className="text-muted-foreground">
