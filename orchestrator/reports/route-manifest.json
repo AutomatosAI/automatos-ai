@@ -1,5 +1,5 @@
 {
-  "route_count": 1072,
+  "route_count": 1073,
   "routes": [
     {
       "method": "GET",
@@ -2104,6 +2104,10 @@
     {
       "method": "GET",
       "path": "/api/models/stats/"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/where-calls-go"
     },
     {
       "method": "GET",

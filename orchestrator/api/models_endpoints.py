@@ -95,6 +95,30 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
     return policy.to_public_dict() if policy is not None else unlocked_policy_dict()
 
 
+WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."
+
+
+@router.get(
+    "/where-calls-go",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_workspace_permission("agents:read"))],  # as /policy
+)
+def get_where_calls_go(ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
+    """PRD-285 US-203 (§5.11, D-11): each model call that chooses its own provider (the
+    orchestrator and system tiers, memory distilling, the decision engine, the spoken model, the
+    blog cover image, embeddings, rerank), where it goes now, and whether that is this install's
+    own model server (``core/llm/call_map.py``). Names providers and models only: no key, no
+    address path, nothing from a workspace's own keys. A plain ``def``: it reads settings and the
+    database in the threadpool. Declared before ``/{model_id}``, which would otherwise take the path."""
+    from core.llm.call_map import where_calls_go
+
+    try:
+        return where_calls_go()
+    except Exception as exc:
+        logger.exception("Reading where model calls go failed")
+        raise HTTPException(status_code=500, detail=WHERE_CALLS_GO_UNREADABLE) from exc
+
+
 @router.get("/{model_id}", response_model=Dict[str, Any])
 def get_model(
     model_id: str,
