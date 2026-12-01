@@ -848,7 +848,7 @@ def seed_system_settings(db: Session):
                 "tier through a JSON adapter — the no-cloud-key baseline."
             ),
             "is_required": False,
-            "validation_rules": {"options": ["openrouter", "typesafe", "llm", "bedrock"]},
+            "validation_rules": {"options": ["openrouter", "typesafe", "llm", "bedrock", "own_server"]},
         },
         {
             "category": SettingCategory.DECISION_ENGINE.value,

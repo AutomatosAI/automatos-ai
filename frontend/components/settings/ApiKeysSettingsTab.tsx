@@ -79,7 +79,7 @@ export function ApiKeysSettingsTab() {
             </div>
             <AddApiKeyDialog providers={PROVIDERS} disabled={policy.locked} />
           </div>
-          <ModelPolicyNotice locked={policy.locked} className="mt-4" />
+          <ModelPolicyNotice locked={policy.locked} policy={policy} className="mt-4" />
         </CardHeader>
       </Card>
 

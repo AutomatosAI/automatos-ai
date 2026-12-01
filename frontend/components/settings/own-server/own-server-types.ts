@@ -10,6 +10,9 @@
 /** The provider slug of "Your own model server". */
 export const OWN_SERVER_PROVIDER = 'own_server'
 
+/** How the provider slug `own_server` reads where a select lists provider slugs (PRD-285 US-303). */
+export const OWN_SERVER_LABEL = 'Your own model server'
+
 export const OWN_SERVER_MODELS_PATH = '/api/marketplace/llm/own-server/models'
 export const OWN_SERVER_AVAILABLE_PATH = `${OWN_SERVER_MODELS_PATH}/available`
 

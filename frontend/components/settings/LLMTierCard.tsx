@@ -34,6 +34,7 @@ import type { ModelPolicy } from '@/lib/api/model-policy'
 import { useModelPolicy } from '@/hooks/use-model-policy'
 import { chatProviders, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
+import { OWN_SERVER_LABEL, OWN_SERVER_PROVIDER } from './own-server/own-server-types'
 
 const LLM_BASIC = ['provider', 'model', 'temperature', 'max_tokens'] as const
 const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as const
@@ -134,6 +135,14 @@ function withStoredValue(options: string[], stored: string | null): string[] {
   return value && !options.includes(value) ? [...options, value] : options
 }
 
+/**
+ * A provider option's text: the slug as before, except `own_server`, which reads "Your own model
+ * server" (PRD-285 US-303). The option's value stays the slug.
+ */
+function providerOptionLabel(slug: string): string {
+  return slug === OWN_SERVER_PROVIDER ? OWN_SERVER_LABEL : slug
+}
+
 function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {
   if (!policy.locked) return null
   if (category === 'embeddings') {
@@ -149,6 +158,7 @@ function SelectField(props: {
   placeholder: string
   options: string[]
   disabled?: boolean
+  optionLabel?: (opt: string) => string
   onChange: (next: string) => void
 }) {
   return (
@@ -158,7 +168,7 @@ function SelectField(props: {
         <SelectTrigger id={props.id}><SelectValue placeholder={props.placeholder} /></SelectTrigger>
         <SelectContent>
           {props.options.map((opt) => (
-            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+            <SelectItem key={opt} value={opt}>{props.optionLabel ? props.optionLabel(opt) : opt}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -197,6 +207,7 @@ function renderField(
         value={value}
         placeholder="Select provider"
         options={options}
+        optionLabel={providerOptionLabel}
         disabled={policy.locked && Boolean(policy.provider)}
         onChange={onChange}
       />
@@ -351,7 +362,7 @@ export default function LLMTierCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <ModelPolicyNotice locked={policy.locked} />
+        <ModelPolicyNotice locked={policy.locked} policy={policy} />
 
         {/* Basic fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
