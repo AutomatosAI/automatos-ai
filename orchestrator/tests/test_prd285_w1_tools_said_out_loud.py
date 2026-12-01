@@ -1,8 +1,9 @@
 """PRD-285 US-104 (§5.5 rule 3, B10, D-5): a request that cannot fit is never sent; tools left out are said.
 
 The context guard dropped the tools when they alone took more than 60% of the window, said so only in
-a log line, and sent a request it never measured. On a window under 128,000 it now measures the
-request after compaction against the window less the call's output budget and the margin
+a log line, and sent a request it never measured. On your own server with a window under 128,000
+(``request_fit.checks_the_fit``) it now leaves out first any tools that alone pass the fit limit, and
+measures the request after compaction against the window less the call's output budget and the margin
 (``core.llm.request_fit``):
 
 - the tools do not fit beside the messages: they are left out. A chat reply carries on and ends with a
@@ -11,7 +12,8 @@ request after compaction against the window less the call's output budget and th
 - the messages do not fit even without the tools: the request is stopped before any model call, with a
   sentence naming the model, what the request needs and what the model reads.
 
-A window of 128,000 or more is guarded exactly as before (pinned here). A model on your own server
+A window of 128,000 or more, and another provider's window of any size, is guarded exactly as before
+(pinned here). A model on your own server
 whose row says it cannot use tools is sent none, with no notice and no stop (§5.7); a row of any other
 provider that says the same still gets its tools.
 
@@ -346,7 +348,7 @@ def _window_is(monkeypatch, window):
 def test_a_board_run_whose_tools_were_left_out_is_stopped_and_its_ticket_says_so(monkeypatch):
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
     _window_is(monkeypatch, SMALL)
-    llm = _LLM()
+    llm = _LLM(provider="own_server")
     tool_tokens = cg.count_tool_tokens(BIG_TOOLS)
 
     result = _run(monkeypatch, llm, BIG_TOOLS)
@@ -362,7 +364,7 @@ def test_a_board_run_whose_tools_were_left_out_is_stopped_and_its_ticket_says_so
 def test_a_board_run_that_cannot_fit_is_stopped_before_any_call(monkeypatch, no_summary):
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
     _window_is(monkeypatch, SMALL)
-    llm = _LLM()
+    llm = _LLM(provider="own_server")
 
     result = _run(monkeypatch, llm, SMALL_TOOLS, prompt="word " * 30_000)  # the prompt alone is too long
 
@@ -376,7 +378,7 @@ def test_a_board_run_that_cannot_fit_is_stopped_before_any_call(monkeypatch, no_
 def test_a_board_run_whose_tools_fit_runs_with_them(monkeypatch):
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
     _window_is(monkeypatch, SMALL)
-    llm = _LLM()
+    llm = _LLM(provider="own_server")
     result = _run(monkeypatch, llm, SMALL_TOOLS)
     assert result["status"] == "success"
     assert [schema["function"]["name"] for schema in llm.offered[0]] == ["lookup"]
@@ -607,3 +609,81 @@ def test_another_providers_row_that_says_no_tools_still_gets_them(db):
     assert asyncio.run(tool_use.tools_the_route_takes(SMALL_TOOLS, db, route_of(manager))) is SMALL_TOOLS
     _unused, (_messages, _compacted, tools) = _guard(CHAT, manager, db, SMALL_TOOLS)
     assert tools == SMALL_TOOLS
+
+
+# ── another provider's small window: guarded as before (the size rules are your own server's) ──
+
+
+def _another_providers_row(db, window: int) -> None:
+    row = add_priced_model(db, MODEL, provider="openrouter")
+    row.context_window = window
+    db.commit()
+
+
+@pytest.mark.parametrize("window", [SMALL, 8_192])
+def test_another_providers_small_window_is_guarded_as_before(db, no_summary, window):
+    _another_providers_row(db, window)
+    manager = _manager(provider=LLMProvider.OPENROUTER)
+    share, _turns = cg._thresholds_for_model(window)
+    assert cg._guard_sizes(MODEL, db, manager)[1] == int(window * share)  # the tier's, never lowered
+
+    guard, result = _guard(CHAT, manager, db, BIG_TOOLS)
+    assert result == (CHAT, False, None) and guard.last_fit is None  # dropped over 60%, as before
+
+    messages = _one_message(int(window * 0.97))  # one message: compaction keeps it; never refused
+    guard, result = _guard(messages, manager, db, SMALL_TOOLS)
+    assert result == (messages, True, SMALL_TOOLS) and guard.last_fit is None
+
+    kept, additions, _extra = _chat_turn(db, manager, BIG_TOOLS)
+    assert kept is None and additions == []  # no notice
+
+
+@pytest.mark.parametrize("window", [SMALL, 8_192])
+def test_another_providers_small_window_run_is_never_stopped(monkeypatch, no_summary, window):
+    monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
+    _window_is(monkeypatch, window)
+    llm = _LLM(model=MODEL, provider="openrouter")
+    result = _run(monkeypatch, llm, BIG_TOOLS)
+    assert result["status"] == "success" and llm.offered[0] == []  # dropped over 60%, as before; not stopped
+
+    llm = _LLM(model=MODEL, provider="openrouter")
+    result = _run(monkeypatch, llm, SMALL_TOOLS, prompt="word " * 30_000)
+    assert result["status"] == "success" and len(llm.offered) == 1  # sent, never refused before the call
+
+
+# ── your own server under 128,000: tools too big to ever fit go first; compaction is said only when real ──
+
+
+def test_tools_that_alone_pass_the_limit_are_left_out_before_any_summary(db, no_summary):
+    add_install_model(db, MODEL, window=SMALL)
+    manager = _manager()
+    conversation, tool_tokens = _conversation(12, 500), cg.count_tool_tokens(BIG_TOOLS)
+    threshold = cg._guard_sizes(MODEL, db, manager)[1]
+    assert tool_tokens > _limit(manager)
+    assert cg.count_message_tokens(conversation) <= threshold < cg.count_message_tokens(conversation) + tool_tokens
+    service, runtime = _chat_service(db), NS(llm_manager=manager, agent_id=7)
+
+    async def turn():
+        guarded, kept = await service._guard_context([dict(m) for m in conversation], runtime, BIG_TOOLS)
+        return guarded, kept, StreamingChatService._answer_additions(None, _final_round())
+
+    guarded, kept, additions = asyncio.run(turn())
+
+    assert no_summary == [] and kept is None and guarded == conversation
+    assert additions == [f"\n\n{_notice(tool_tokens)}"]
+    guard, result = _guard(conversation, manager, db, BIG_TOOLS)  # every measure takes the same order
+    assert result == (conversation, False, None) and no_summary == []
+    assert guard.last_fit.tools_left_out and guard.last_fit.fits_without_tools
+
+
+def test_a_compaction_that_changes_nothing_is_not_reported_as_one(db, no_summary):
+    add_install_model(db, MODEL, window=SMALL)
+    manager = _manager()
+    messages = [{"role": "user", "content": _text(26_600)}]  # one message: compaction keeps it as it is
+    threshold, tokens = cg._guard_sizes(MODEL, db, manager)[1], cg.count_message_tokens(messages)
+    assert threshold < tokens and tokens + cg.count_tool_tokens(SMALL_TOOLS) <= _limit(manager)
+
+    guard, result = _guard(messages, manager, db, SMALL_TOOLS)
+
+    assert result == (messages, False, SMALL_TOOLS)
+    assert guard.last_fit.tools_left_out is False

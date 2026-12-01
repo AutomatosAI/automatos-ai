@@ -474,6 +474,7 @@ class DatabaseKnowledgeService:
                 ),
                 workspace_id=workspace_id,
                 task_description=natural_language_query,
+                llm_manager=self.llm_provider,  # PRD-285 §5.4: sized by the call's own route
             )
             nl2sql_system_prompt = ctx_result.system_prompt
         except Exception as e:

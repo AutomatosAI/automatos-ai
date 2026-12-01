@@ -426,9 +426,9 @@ def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[in
     """(context window, compaction threshold in tokens, recent turns kept) for the manager's call.
 
     PRD-285 §5.4: the window is the row for the server that receives the call (the manager's
-    provider, workspace and server). §5.5 rule 2: the threshold is the tier's, lowered so that the
-    request plus the output the call asks for plus the margin fits the window. With no manager, or a
-    call whose numbers already fit, both are as before.
+    provider, workspace and server). §5.5 rule 2: on your own server under 128,000 the threshold is
+    the tier's, lowered so that the request plus the output the call asks for plus the margin fits
+    the window. Any other call, no manager, or a call whose numbers already fit: the tier's, as before.
     """
     from core.llm.model_size import route_of
 
@@ -436,13 +436,17 @@ def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[in
 
 
 def _route_sizes(model_name: Any, db_session: Any, route: Any) -> Tuple[int, int, int]:
-    """``_guard_sizes`` for a call whose route (``core.llm.model_size.CallRoute``, or None) is known."""
+    """``_guard_sizes`` for a call whose route (``core.llm.model_size.CallRoute``, or None) is known.
+    The threshold is lowered only behind the size rules' gate (``request_fit.checks_the_fit``)."""
     from core.llm.model_size import fitted_threshold
+    from core.llm.request_fit import checks_the_fit
 
     window_args = route.window_args() if route is not None else {}
     context_window = get_context_window(model_name, db_session, **window_args)
     compact_threshold, keep_recent_turns = _thresholds_for_model(context_window)
-    threshold = fitted_threshold(context_window, int(context_window * compact_threshold), route)
+    threshold = int(context_window * compact_threshold)
+    if checks_the_fit(context_window, route):
+        threshold = fitted_threshold(context_window, threshold, route)
     return context_window, threshold, keep_recent_turns
 
 
@@ -460,8 +464,9 @@ class ContextGuard:
     Monitors and auto-compacts conversation context before LLM calls.
 
     PRD-285 §5.5: ``last_fit`` is the ``core.llm.request_fit.FitRecord`` of the call this guard sized
-    last: how its request measured against a window under 128,000, and whether its tools were left
-    out. None on a larger window (guarded as before) and before any call.
+    last: how its request measured against its window, and whether its tools were left out. Only a
+    call behind the size rules' gate has one (``request_fit.checks_the_fit``: your own server, a window
+    under 128,000); None for every other call (guarded as before) and before any call.
     """
 
     def __init__(self) -> None:
@@ -494,9 +499,10 @@ class ContextGuard:
             (messages, was_compacted, tools) — tools may be None if they don't fit
 
         PRD-285 §5.7: tools a model on your own server cannot use are not offered or counted
-        (``core.llm.tool_use``). §5.5 rule 3: a window under 128,000 is measured after compaction
-        (``core.context_fit``): tools that do not fit are left out and ``last_fit`` says so; a request
-        that does not fit without them raises ``RequestDoesNotFit``. A larger window: as before.
+        (``core.llm.tool_use``). §5.5 rule 3: a call on your own server with a window under 128,000
+        (``request_fit.checks_the_fit``) is measured (``core.context_fit``): tools that do not fit are
+        left out and ``last_fit`` says so; a request that does not fit without them raises
+        ``RequestDoesNotFit``. Every other call: as before.
         """
         from core.context_fit import GuardedCall, fit_small_window
         from core.llm.model_size import route_of
@@ -516,7 +522,7 @@ class ContextGuard:
             output_budget=getattr(route, "output_budget", None), context_window=context_window,
             threshold=threshold, keep_recent_turns=keep_recent_turns,
         )
-        if not checks_the_fit(context_window):
+        if not checks_the_fit(context_window, route):
             return await self._guard_as_before(messages, tools, tool_tokens, current_tokens, call)
         self.last_fit, guarded = await fit_small_window(self._compact, messages, tools, tool_tokens,
                                                         current_tokens, call)
@@ -524,7 +530,8 @@ class ContextGuard:
 
     async def _guard_as_before(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]],
                                tool_tokens: int, current_tokens: int, call: Any):
-        """A window of 128,000 or more: tools over 60% of it are dropped, the rest compacted at the threshold."""
+        """Any call outside the size rules' gate: tools over 60% of the window are dropped, the rest compacted
+        at the threshold, as before."""
         from core.context_fit import compact_logged
 
         context_window = call.context_window

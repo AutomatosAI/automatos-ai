@@ -158,6 +158,37 @@ def test_tier3_routes_to_the_api_agent_it_was_offered(monkeypatch):
     assert decision.route_type == "agent" and decision.agent_id == API
 
 
+def test_tier3_builds_its_prompt_with_the_manager_that_calls_the_model(monkeypatch):
+    """PRD-285 §5.4: the router's prompt is sized by the route of the manager that then answers."""
+    made, built = [], []
+
+    class _Llm:
+        async def generate_response(self, _messages):
+            return NS(content=f'{{"agent_id": {API}, "confidence": 0.95}}')
+
+    class _Ctx:
+        def __init__(self, _db):
+            pass
+
+        async def build_context(self, **kw):
+            built.append(kw)
+            return NS(system_prompt="route this")
+
+    def _manager(**_kw):
+        made.append(_Llm())
+        return made[-1]
+
+    monkeypatch.setattr(engine, "create_llm_manager", _manager)
+    monkeypatch.setattr(engine, "ContextService", _Ctx)
+    router = _router()
+    monkeypatch.setattr(router, "_build_agent_descriptions",
+                        lambda agents: [{"agent_id": a.id, "name": a.name, "apps": [],
+                                         "description": a.description} for a in agents])
+    monkeypatch.setattr(router, "_build_classification_prompt", lambda *_a, **_k: "classify")
+    asyncio.run(router._classify_with_llm(_envelope(), None))
+    assert len(made) == 1 and built[0]["llm_manager"] is made[0]
+
+
 # ── the error the owner reads ────────────────────────────────────────────────
 
 def test_a_session_agent_that_reaches_chat_gets_the_true_reason_not_the_key_advice():

@@ -1,16 +1,17 @@
-"""The context guard on a window under 128,000: compact, then measure the request (PRD-285 §5.5 rule 3).
+"""The context guard on your own server under 128,000: compact, then measure the request (PRD-285 §5.5 rule 3).
 
 ``core.context_guard.ContextGuard.check_and_compact`` sizes each call (its window, compaction threshold
-and recent turns kept) and counts its messages and tools. On a window under
-``core.llm.request_fit.FIT_CHECKED_BELOW`` it hands the call here:
+and recent turns kept) and counts its messages and tools. A call behind the size rules' gate
+(``core.llm.request_fit.checks_the_fit``: your own server, a window under ``FIT_CHECKED_BELOW``) comes here:
 
-- the messages are compacted when they and the tools pass the threshold, as before;
+- tools whose definitions alone pass the fit limit are left out first, with no summary call;
+- the messages are compacted when they and the tools still offered pass the threshold;
 - the request is then measured (``request_fit.measure``) against the window less the call's output
   budget and the margin;
 - tools that do not fit beside the messages are left out (None), and the record says so;
 - a request that does not fit even without them raises ``RequestDoesNotFit``: it is never sent.
 
-A larger window never comes here. :func:`compact_logged` is the compaction both paths share.
+Any other call never comes here. :func:`compact_logged` is the compaction both paths share.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from core.context_guard import count_message_tokens
-from core.llm.request_fit import FitRecord, RequestDoesNotFit, measure
+from core.llm.request_fit import FitRecord, RequestDoesNotFit, fit_limit, measure
 
 logger = logging.getLogger("core.context_guard")
 
@@ -72,15 +73,20 @@ async def fit_small_window(compact: Compact, messages: Messages, tools: Tools, t
                            current_tokens: int, call: GuardedCall) -> Tuple[FitRecord, Guarded]:
     """The call's fit record and the guard's answer (messages, was_compacted, tools) on a small window.
 
-    Raises ``RequestDoesNotFit`` (carrying the record) when the messages alone pass the limit.
+    Tools whose definitions alone pass the fit limit can never be sent: they are left out first, with
+    no summary call, and the messages are compacted only when they alone pass the threshold. Otherwise
+    the messages are compacted when they and the tools pass it. ``was_compacted`` is true only when
+    compaction changed the messages. Raises ``RequestDoesNotFit`` (carrying the record) when the
+    messages alone pass the limit.
     """
-    compacted, was_compacted, message_tokens = messages, False, current_tokens
-    if current_tokens + tool_tokens > call.threshold:
+    offered = tool_tokens if tools else 0
+    counted = 0 if offered > fit_limit(call.context_window, call.output_budget) else offered
+    compacted, message_tokens = messages, current_tokens
+    if current_tokens + counted > call.threshold:
         compacted, message_tokens = await compact_logged(
-            compact, messages, call, current_tokens + tool_tokens, current_tokens)
-        was_compacted = True
-    record = measure(call.model_name, call.context_window, call.output_budget, message_tokens,
-                     tool_tokens if tools else 0)
+            compact, messages, call, current_tokens + counted, current_tokens)
+    was_compacted = compacted != messages
+    record = measure(call.model_name, call.context_window, call.output_budget, message_tokens, offered)
     if not record.fits_without_tools:
         logger.warning("[ContextGuard] %s: the request takes %d tokens with its answer and margin, over "
                        "the %d-token window; not sent", record.model, record.needed, record.context_window)

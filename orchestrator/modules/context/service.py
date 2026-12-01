@@ -55,7 +55,7 @@ from core.observability.tracer import fire_assembly_trace
 from modules.context.sections.conversation import ConversationSection
 from modules.context.sections.skills import SKILL_BODIES_KEY, SkillsSection
 from modules.context.sections.tools import ToolLoadingStrategy, ToolsSection
-from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, small_window_budget, tool_tokens_sent
+from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, scaled_budget, small_window_budget, tool_tokens_sent
 
 # PRD-127: Ephemeral attachments
 from modules.attachments.resolver import (
@@ -123,12 +123,14 @@ def _served_skill_bodies(ctx: SectionContext, sections_included: list[str]) -> l
 def _route_window(model: Optional[str], db_session: Any, route: Optional[CallRoute], default_total: int) -> int:
     """The window a build is sized to (PRD-285 §5.4).
 
-    With no route, or a model other than the route's, the window by name as before. With the call's
-    route, the row for the server that receives it. A build that names no model (task mode: the agent
-    row carries none, so it has always been sized at ``default_total``) takes the route's window only
-    when it is smaller, so a larger model's build is sized as before.
+    With no route, a route to any provider but your own server, or a model other than the route's, the
+    window by name as before. On your own server, the row for the server that receives the call. A build
+    that names no model (task mode: the agent row carries none, so it has always been sized at
+    ``default_total``) takes that window only when it is smaller, so a larger model's build is as before.
     """
-    if route is None or (model and model != route.model):
+    from core.llm.model_size import is_own_server
+
+    if route is None or not is_own_server(route.provider) or (model and model != route.model):
         return get_context_window(model or "", db_session)
     window = get_context_window(route.model, db_session, **route.window_args())
     return window if model else min(window or default_total, default_total)
@@ -659,10 +661,11 @@ class ContextService:
         are set aside too (§5.5 rule 3), less any a model on your own server cannot use (§5.7).
         """
         from core.llm.model_size import route_of  # the LLM stack loads on first use, not with this module
+        from core.llm.request_fit import checks_the_fit
 
         route = route_of(ctx.kwargs.get("llm_manager"))
         budget = self._get_budget(mode, config, model, self._db_session, route=route)
-        if not is_small_window(mode, config, budget):
+        if not is_small_window(mode, config, budget) or not checks_the_fit(budget.total, route):
             return budget
         tool_tokens = await tool_tokens_sent(tools, self._db_session, route)
         set_aside = tool_tokens + prompt_allowance(section_count)
@@ -695,10 +698,14 @@ class ContextService:
         priority-≤2-never-dropped invariant lives in ``TokenBudgetManager`` and
         is untouched.
 
-        PRD-285: with the call's ``route`` the window is its own server's row
-        (``_route_window``). A small window reserves the call's own output budget
-        and sets aside the margin and ``set_aside`` (``modules.context.window_fit``).
+        PRD-285: on your own server the window is its own server's row
+        (``_route_window``). Behind the size rules' gate (``request_fit.checks_the_fit``)
+        a small window reserves the call's own output budget and sets aside the margin
+        and ``set_aside`` (``modules.context.window_fit``); any other small window is
+        scaled as before (``scaled_budget``).
         """
+        from core.llm.request_fit import checks_the_fit
+
         base = base_budget(mode)
         if config.max_tokens is not None:
             # A deliberate per-mode cap keeps its designed reservations (e.g. the
@@ -706,11 +713,12 @@ class ContextService:
             return TokenBudget(total=config.max_tokens, reserved_for_response=base.reserved_for_response,
                                reserved_for_messages=base.reserved_for_messages)
         total = _route_window(model, db_session, route, base.total) or base.total
+        if 0 < total < base.total and checks_the_fit(total, route):
+            # Your own server's small window: the answer, the margin, the tools and the
+            # prompt's allowance come off before the sections get their share.
+            return small_window_budget(base, total, route.output_budget, set_aside)
         if 0 < total < base.total:
-            # Small MODEL window: the answer, the margin, the tools and the prompt's
-            # allowance come off before the sections get their share.
-            output_budget = route.output_budget if route is not None else None
-            return small_window_budget(base, total, output_budget, set_aside)
+            return scaled_budget(base, total)
         return TokenBudget(total=total, reserved_for_response=base.reserved_for_response,
                            reserved_for_messages=base.reserved_for_messages)
 

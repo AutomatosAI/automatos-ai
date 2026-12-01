@@ -2,8 +2,9 @@
 
 The context guard (``core.context_guard.ContextGuard.check_and_compact``) used to drop the tools when
 they alone were more than 60% of the model's window, said so only in a log line, and never checked
-whether the whole request fitted before it was sent. On a window under ``FIT_CHECKED_BELOW`` it now
-measures, after compaction, against the fit limit:
+whether the whole request fitted before it was sent. On a call to your own model server whose window
+is under ``FIT_CHECKED_BELOW`` (:func:`checks_the_fit`) it now measures, after compaction, against the
+fit limit:
 
     limit = context window - the call's output budget - the margin
 
@@ -17,13 +18,13 @@ measures, after compaction, against the fit limit:
 The guard keeps the outcome as a :class:`FitRecord` on ``ContextGuard.last_fit`` for the call it just
 sized. A chat turn whose tools were left out carries :func:`tools_left_out_notice` under its reply;
 a run is stopped with :func:`run_stopped_sentence` (D-5: a run without its tools gives an answer that
-looks finished and is wrong). A window of ``FIT_CHECKED_BELOW`` or more is guarded as before, and no
-record is made.
+looks finished and is wrong). Any other call (another provider at any window, or your own server at
+``FIT_CHECKED_BELOW`` or more) is guarded as before, and no record is made.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from core.llm.fit_settings import room_to_read
 
@@ -84,9 +85,18 @@ class RequestDoesNotFit(ValueError):
         self.record = record
 
 
-def checks_the_fit(context_window: int) -> bool:
-    """Is a call to a model with this window measured before it is sent?"""
-    return isinstance(context_window, int) and 0 < context_window < FIT_CHECKED_BELOW
+def checks_the_fit(context_window: int, route: Any) -> bool:
+    """Is this call held to the size rules of PRD-285 §5.5: the lowered compaction threshold, the
+    prompt's set-asides, the measure before the call, the tools left out and said, the run stopped and
+    the request not sent?
+
+    Only a call on your own model server (``route``: a ``core.llm.model_size.CallRoute``) whose window
+    is under ``FIT_CHECKED_BELOW``. Every other provider at any window, and your own server at
+    ``FIT_CHECKED_BELOW`` or more, is sized exactly as before. The one gate every reader asks."""
+    from core.llm.model_size import is_own_server
+
+    return (is_own_server(getattr(route, "provider", None)) and isinstance(context_window, int)
+            and not isinstance(context_window, bool) and 0 < context_window < FIT_CHECKED_BELOW)
 
 
 def fit_limit(context_window: int, output_budget: Optional[int]) -> int:

@@ -9,7 +9,8 @@ sections get their share, and ``TokenBudgetManager.allocate`` drops the lower-pr
 
 Pinned here, with a 32,767-token model, an answer of 4,096 and about 12,000 tokens of tools:
 sections + tools + output + margin <= 32,767 in chat and in task mode. At 128K and 200K the budget is
-today's. The sections are stand-ins of known size (one priority 1, one priority 2, sixty droppable),
+today's, and so is another provider's at 32,767 and 8,192 (the size rules are your own server's). The
+conversation reserves at most half of what the answer, margin and set-asides leave. The sections are stand-ins of known size (one priority 1, one priority 2, sixty droppable),
 so the numbers do not depend on the platform's own prompts; the measurement of those is
 ``test_prd285_w1_what_a_turn_needs.py``.
 """
@@ -32,6 +33,7 @@ from modules.context.modes import MODE_CONFIGS, ContextMode
 from modules.context.sections.base import BaseSection
 from modules.context.sections.tools import ToolsSection
 from modules.context.service import ContextService
+from modules.context.window_fit import prompt_allowance, small_window_budget
 
 MODEL = "qwen3-32b"
 SMALL = 32_767
@@ -131,3 +133,44 @@ def test_a_large_window_is_budgeted_as_today(surface, monkeypatch, mode, window)
     assert ContextService._get_budget(mode, MODE_CONFIGS[mode], model, None, route=route_of(_manager())) == today
     result = _build(mode, _manager())
     assert (result.budget_total, result.token_budget) == (today.total, today.available_for_sections)
+
+
+# ── another provider's small window: today's scaled budget (the size rules are your own server's) ──
+
+
+def _another_providers_manager() -> LLMManager:
+    return LLMManager(config=LLMConfig(provider=LLMProvider.OPENROUTER, model=MODEL, api_key=NO_KEY_PLACEHOLDER,
+                                       max_tokens=8_000, output_ceiling=OUTPUT))
+
+
+@pytest.mark.parametrize("mode", [ContextMode.CHATBOT, ContextMode.TASK_EXECUTION])
+@pytest.mark.parametrize("window", [32_767, 8_192])
+def test_another_providers_small_window_is_budgeted_as_today(surface, monkeypatch, mode, window):
+    _window(monkeypatch, window)
+    base, scale = DEFAULT_BUDGETS[mode], window / DEFAULT_BUDGETS[mode].total
+    today = TokenBudget(total=window, reserved_for_response=max(512, int(base.reserved_for_response * scale)),
+                        reserved_for_messages=int(base.reserved_for_messages * scale))
+    manager = _another_providers_manager()
+    model = MODEL if mode == ContextMode.CHATBOT else None
+
+    assert ContextService._get_budget(mode, MODE_CONFIGS[mode], model, None, route=route_of(manager)) == today
+    result = _build(mode, manager)
+    assert (result.budget_total, result.token_budget) == (today.total, today.available_for_sections)
+
+
+# ── the conversation leaves the optional sections their share ──────────────
+
+
+def test_the_conversation_keeps_at_most_half_of_what_a_small_window_leaves(monkeypatch):
+    monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
+    base = DEFAULT_BUDGETS[ContextMode.CHATBOT]
+    set_aside = TOOL_TOKENS + prompt_allowance(DROPPABLE + 2)
+    left = SMALL - OUTPUT - MARGIN - set_aside
+    scaled_conversation = int(base.reserved_for_messages * SMALL / base.total)
+    assert scaled_conversation > left // 2  # today's share alone would leave the sections almost nothing
+
+    budget = small_window_budget(base, SMALL, OUTPUT, set_aside)
+
+    assert budget.reserved_for_fit == MARGIN + set_aside
+    assert budget.reserved_for_messages == left // 2
+    assert budget.available_for_sections >= left - left // 2

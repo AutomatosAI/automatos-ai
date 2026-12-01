@@ -8,6 +8,9 @@ that share plus the answer is 34,213 tokens: the server refuses it. The threshol
 
 with the output budget the manager's own (``_call_budget``, capped by the row's ``max_output_tokens``).
 A large model, or a call whose numbers already fit, keeps today's threshold; no manager keeps it too.
+Only your own server under 128,000 is lowered (``request_fit.checks_the_fit``): your own server at
+128,000 or more, and every other provider at any window, keep the tier's threshold whatever the
+output budget.
 
 The window comes from the row for the server that receives the call: an in-memory SQLite database
 holds the install's row (``helpers_prd285_w1_own_server``).
@@ -23,7 +26,12 @@ from core import context_guard as cg
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
 from core.llm.providers import NO_KEY_PLACEHOLDER
-from tests.helpers_prd285_w1_own_server import add_install_model, keys_read_as_stored, sqlite_sessions
+from tests.helpers_prd285_w1_own_server import (
+    add_install_model,
+    add_priced_model,
+    keys_read_as_stored,
+    sqlite_sessions,
+)
 
 MODEL = "qwen3-32b"
 SMALL = 32_767
@@ -117,6 +125,33 @@ def test_a_large_window_with_a_default_budget_keeps_todays_threshold(db, window,
     found, threshold, _turns = cg._guard_sizes(MODEL, db, _manager(budget, ceiling))
     assert found == window
     assert threshold == _tier(window)  # 108,800 and 180,000, as before
+
+
+def _another_providers_row(db, window: int) -> None:
+    row = add_priced_model(db, MODEL, provider="openrouter")
+    row.context_window = window
+    db.commit()
+
+
+@pytest.mark.parametrize("provider", [LLMProvider.OWN_SERVER, LLMProvider.OPENROUTER])
+@pytest.mark.parametrize("window", [128_000, 200_000])
+@pytest.mark.parametrize("budget", [16_000, 32_000, 64_000])
+def test_a_large_window_keeps_the_tiers_threshold_whatever_the_output_budget(db, provider, window, budget):
+    if provider == LLMProvider.OWN_SERVER:
+        add_install_model(db, MODEL, window=window)
+    else:
+        _another_providers_row(db, window)
+    found, threshold, _turns = cg._guard_sizes(MODEL, db, _manager(budget, provider=provider))
+    assert found == window
+    assert threshold == _tier(window)  # at 200,000 with 64,000, the lowered one would be 126,000
+
+
+@pytest.mark.parametrize("window", [32_767, 8_192])
+@pytest.mark.parametrize("budget", [4_096, 8_000])
+def test_another_providers_small_window_keeps_the_tiers_threshold(db, window, budget):
+    _another_providers_row(db, window)
+    found, threshold, _turns = cg._guard_sizes(MODEL, db, _manager(budget, provider=LLMProvider.OPENROUTER))
+    assert (found, threshold) == (window, _tier(window))
 
 
 def _conversation_between(low: int, high: int) -> list:
