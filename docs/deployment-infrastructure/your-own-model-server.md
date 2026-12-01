@@ -270,6 +270,35 @@ The in-process embedder `huggingface_local` needs the `sentence-transformers` li
 
 On a chart install, see [On a Helm chart](#on-a-helm-chart).
 
+## Lock an enterprise install to your own server
+
+An `enterprise` install can be locked to its own model server. Under the lock, every model call the platform makes goes to that server or is refused, and no workspace can add a key for any provider.
+
+Set these on the API service (the Helm chart does it for you, see the next section):
+
+| Setting | What it holds |
+|---|---|
+| `ENTERPRISE_LLM_PROVIDER` | `own_server` |
+| `OWN_MODEL_BASE_URL` | The server's address. |
+| `OWN_MODEL_MODELS` | The models on the server, as above. |
+| `ENTERPRISE_ALLOWED_MODELS` | The model names agents may use, separated by commas. Each must be in `OWN_MODEL_MODELS`, written exactly the same. |
+| `ENTERPRISE_DEFAULT_MODEL` | The model Auto and new agents start on. Required when more than one model is allowed. |
+| `ENTERPRISE_SYSTEM_MODEL` | Optional: the model for background work. It must be an allowed model. |
+| `ENTERPRISE_EMBEDDING_MODEL` | The embedding model on your server. Required: a lock that leaves embeddings on another provider is not a lock. |
+| `OWN_MODEL_EMBEDDING_DIMENSION` | The size of that model's vectors. It must agree with the stores in use. |
+| `OWN_MODEL_API_KEY`, `OWN_MODEL_EMBEDDING_BASE_URL`, `OWN_MODEL_EMBEDDING_API_KEY` | Optional, as described above. |
+
+The API refuses to start when one of these is missing or does not fit the others, and the message names the setting.
+
+What the lock does:
+
+- An agent, Auto, memory distilling, the decision engine and spoken turns run on the allowed models on your server. A model that is not allowed is refused when it is saved and when it is called.
+- Saving a model key is refused for every provider, and the **Models** window is closed: the install's list is the only list.
+- Blog cover images are refused, because a chat server does not make images. Rerank is off.
+- "Where model calls go" in Settings shows each part on your own server, or refused.
+
+One provider can be locked at a time: Amazon Bedrock or your own server.
+
 ## On a Helm chart
 
 The chart reads both keys from the Secret that `existingSecret` names, as optional keys, in every edition, locked or not: `OWN_MODEL_API_KEY` for the server, and `OWN_MODEL_EMBEDDING_API_KEY` for an embedding server at another address. Leave out a key your server does not need. The chart refuses either key in `config`, where it would be plain text in the pod spec.
@@ -334,5 +363,4 @@ If your install must not send text to any other provider, set each of these to a
 
 This page does not cover these, because they are not built:
 
-- Locking an `enterprise` install to your own server. The install lock accepts Amazon Bedrock only.
 - A workspace's own server on the hosted edition, and on `enterprise` in Settings.
