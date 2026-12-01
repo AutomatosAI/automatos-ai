@@ -138,7 +138,10 @@ def test_the_prompt_catalogue_describes_both_for_an_admin_surface():
     assert CONNECT in full and DISCONNECT in full
     narrowed = registry.build_filtered_prompt_summary([CONNECT, DISCONNECT], exclude_admin=False)
     assert CONNECT in narrowed and DISCONNECT in narrowed
-    assert CONNECT not in registry.build_prompt_summary(exclude_admin=True)
+    # Without the admin-only actions, neither has an entry of its own. Their names still appear
+    # where another action's description points at them (the connection list, the assignment).
+    without_admin = registry.build_prompt_summary(exclude_admin=True)
+    assert f"- `{CONNECT}`:" not in without_admin and f"- `{DISCONNECT}`:" not in without_admin
 
 
 def test_both_are_refused_on_a_how_to_question_and_only_disconnect_waits_for_the_click():

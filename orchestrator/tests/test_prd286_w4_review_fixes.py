@@ -45,7 +45,7 @@ GMAIL_ROW = {"app_name": "GMAIL", "status": "active", "connection_id": "ca_gmail
     ({"app_name": "GMAIL", "status": "disconnected"},),
     ({"app_name": "GITHUB", "status": "active", "connection_id": "ca_gh"},),
 ], ids=["no-row", "disconnected-row", "another-app"])
-def test_auto_refuses_to_disconnect_an_app_the_workspace_does_not_hold(wired, switched, keeping, rows):
+def test_auto_refuses_to_disconnect_an_app_the_workspace_does_not_hold(wired, switched, keeping, rows):  # noqa: F811
     workspace, client = wired.wire(_Workspace(*rows), _Client(removed=0))
 
     answer = _ask(connections.disconnect_app, {"app_name": "gmail"})
@@ -54,7 +54,7 @@ def test_auto_refuses_to_disconnect_an_app_the_workspace_does_not_hold(wired, sw
     assert client.disconnected == [] and workspace.writes == [] and switched == [] and keeping == []
 
 
-def test_an_app_waiting_on_its_sign_in_is_held_and_disconnected(wired, switched, keeping):
+def test_an_app_waiting_on_its_sign_in_is_held_and_disconnected(wired, switched, keeping):  # noqa: F811
     workspace, client = wired.wire(_Workspace({"app_name": "GMAIL", "status": "pending"}), _Client(removed=1))
 
     answer = _ask(connections.disconnect_app, {"app_name": "gmail"})
@@ -63,7 +63,7 @@ def test_an_app_waiting_on_its_sign_in_is_held_and_disconnected(wired, switched,
     assert client.disconnected == [(C1, "GMAIL")] and workspace.rows["GMAIL"]["status"] == "disconnected"
 
 
-def test_the_route_answers_404_in_plain_words_when_nothing_was_connected(wired, switched):
+def test_the_route_answers_404_in_plain_words_when_nothing_was_connected(wired, switched):  # noqa: F811
     workspace, client = wired.wire(_Workspace(), _Client(removed=0))
 
     with pytest.raises(HTTPException) as refused:
@@ -74,7 +74,7 @@ def test_the_route_answers_404_in_plain_words_when_nothing_was_connected(wired, 
     assert workspace.writes == [] and switched == []
 
 
-def test_the_route_answers_404_for_a_workspace_with_no_composio_entity(wired, switched):
+def test_the_route_answers_404_for_a_workspace_with_no_composio_entity(wired, switched):  # noqa: F811
     class _NoEntity(_Workspace):
         def get_entity_by_workspace(self, workspace_id):
             return None
@@ -88,7 +88,7 @@ def test_the_route_answers_404_for_a_workspace_with_no_composio_entity(wired, sw
     assert client.disconnected == [] and workspace.writes == [] and switched == []
 
 
-def test_the_route_still_removes_accounts_composio_holds_with_no_row(wired, switched):
+def test_the_route_still_removes_accounts_composio_holds_with_no_row(wired, switched):  # noqa: F811
     workspace, client = wired.wire(_Workspace(), _Client(removed=2))
 
     answer = wired.routes.composio.disconnect_app(app_name="gmail", ctx=CTX, db=None)
@@ -98,7 +98,7 @@ def test_the_route_still_removes_accounts_composio_holds_with_no_row(wired, swit
 
 
 @pytest.mark.parametrize("removed", [2, 0])
-def test_the_shared_disconnect_says_what_it_did_and_the_route_answers_as_before(wired, switched, removed):
+def test_the_shared_disconnect_says_what_it_did_and_the_route_answers_as_before(wired, switched, removed):  # noqa: F811
     wired.wire(_Workspace(dict(GMAIL_ROW)), _Client(removed=removed))
     done = wired.routes.connect.disconnect_workspace_app(None, WS, "gmail", _Client(removed=removed))
     wired.wire(_Workspace(dict(GMAIL_ROW)), _Client(removed=removed))
@@ -109,7 +109,7 @@ def test_the_shared_disconnect_says_what_it_did_and_the_route_answers_as_before(
 
 
 @pytest.mark.parametrize("full_autonomy", [False, True])
-def test_no_card_is_raised_for_a_disconnect_that_would_change_nothing(cafe, monkeypatch, full_autonomy):
+def test_no_card_is_raised_for_a_disconnect_that_would_change_nothing(cafe, monkeypatch, full_autonomy):  # noqa: F811
     from core.models.approval_grants import ApprovalGrant
 
     _holds_gmail(monkeypatch, held=False)
@@ -145,7 +145,7 @@ def test_the_check_before_the_card_is_for_the_disconnect_only(monkeypatch, caplo
 # --- 3. An empty catalogue is not "no such app" -------------------------------------------------
 
 
-def test_connect_with_an_empty_catalogue_says_it_was_never_synced(wired):
+def test_connect_with_an_empty_catalogue_says_it_was_never_synced(wired):  # noqa: F811
     workspace, client = wired.wire(_Workspace(), _Client())
     wired.catalogue.clear()
 
@@ -153,7 +153,7 @@ def test_connect_with_an_empty_catalogue_says_it_was_never_synced(wired):
     assert client.links == [] and workspace.writes == []
 
 
-def test_a_misspelt_app_is_not_in_the_catalogue_for_a_disconnect_too(wired, switched):
+def test_a_misspelt_app_is_not_in_the_catalogue_for_a_disconnect_too(wired, switched):  # noqa: F811
     workspace, client = wired.wire(_Workspace(dict(GMAIL_ROW)), _Client(removed=1))
 
     answer = _ask(connections.disconnect_app, {"app_name": "gmial"})
@@ -167,7 +167,7 @@ def test_a_misspelt_app_is_not_in_the_catalogue_for_a_disconnect_too(wired, swit
     ((dict(GMAIL_ROW),), "Gmail is disconnected. No agent has it assigned."),
     ((), NOT_HELD),
 ], ids=["held", "not-held"])
-def test_a_disconnect_with_an_empty_catalogue_goes_by_the_workspaces_rows(wired, switched, keeping, rows, said):
+def test_a_disconnect_with_an_empty_catalogue_goes_by_the_workspaces_rows(wired, switched, keeping, rows, said):  # noqa: F811
     wired.wire(_Workspace(*rows), _Client(removed=1))
     wired.catalogue.clear()
 
@@ -176,7 +176,7 @@ def test_a_disconnect_with_an_empty_catalogue_goes_by_the_workspaces_rows(wired,
     assert answer.get("message", answer.get("error")) == said
 
 
-def test_connect_names_the_app_as_the_catalogue_does(wired):
+def test_connect_names_the_app_as_the_catalogue_does(wired):  # noqa: F811
     wired.wire(_Workspace(), _Client())
     wired.catalogue["GOOGLE DRIVE"] = NS(app_name="GOOGLEDRIVE", display_name="Google Drive")
 

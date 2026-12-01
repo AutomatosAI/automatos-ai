@@ -45,7 +45,7 @@ def _ask(handler, params, workspace_id=WS):
 
 
 @pytest.fixture()
-def wired(routes, monkeypatch):
+def wired(routes, monkeypatch):  # noqa: F811
     """The handlers over the W1 fakes: integrations on, the catalogue holding ``GMAIL`` and ``GITHUB``."""
     monkeypatch.setattr(connections, "_integrations_on", lambda: True)
     catalogue = {"GMAIL": GMAIL, "GITHUB": GITHUB}
@@ -264,7 +264,7 @@ def test_an_owner_or_admin_gets_the_sign_in(wired, cafe, role):
 
 
 @pytest.fixture()
-def switched(routes):
+def switched(routes):  # noqa: F811
     """The trigger switch-off the disconnect runs, recorded instead of run."""
     import core.composio.app_triggers as app_triggers
 
