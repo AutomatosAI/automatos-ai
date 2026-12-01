@@ -1047,7 +1047,7 @@ def _get_tools_for_agent_core(
                                 app_names = [
                                     (c.get("app_name") or "").upper()
                                     for c in manager.get_entity_connections(str(entity["id"]))
-                                    if c.get("status") in ("active", "pending")
+                                    if c.get("status") == "active"  # PRD-286 R7: connected only
                                 ]
                                 if app_names:
                                     logger.info(f"[tool-trace {trace_id}] Agent {agent_id} inheriting {len(app_names)} workspace apps")

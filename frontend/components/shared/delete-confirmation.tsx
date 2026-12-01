@@ -63,6 +63,10 @@ export function DeleteConfirmation({
       setPending(true)
       await onConfirm()
       onOpenChange(false)
+    } catch (error) {
+      // A throw keeps the dialog open so the person can retry; the caller has already said why
+      // (its toast), so nothing more is shown here. Logged, never an unhandled rejection.
+      console.warn('[delete-confirmation] the confirm action failed; the dialog stays open', error)
     } finally {
       setPending(false)
     }

@@ -68,7 +68,7 @@ Sources: [orchestrator/core/composio/client.py:1-12]()
 
 Composio provides external app and action integration through `ComposioClient`, which wraps the SDK and supports app discovery, hosted authentication, Tool Router sessions, and trigger subscriptions. The SDK is imported lazily, so environments without the optional Composio packages can still import the wrapper module; attempting to use a missing SDK raises an `ImportError`. [orchestrator/core/composio/client.py:30-63]()
 
-The integration has two complementary API surfaces. `/api/composio` exposes direct Composio-backed discovery and connection operations, while `/api/tools` serves marketplace metadata from local cache tables and reads workspace connection state from the database. [orchestrator/api/composio.py:43-43](), [orchestrator/api/tools.py:1-8](), [orchestrator/api/tools.py:159-180]()
+The integration has two complementary API surfaces. `/api/composio` exposes direct Composio-backed discovery and connection operations, while `/api/tools` serves the app catalogue from local cache tables and reads workspace connection state from the database. [orchestrator/api/composio.py:43-43](), [orchestrator/api/tools.py:1-8](), [orchestrator/api/tools.py:159-180]()
 
 `ComposioToolExecutor` is the execution boundary for actions. Its module describes the executor’s responsibilities as validating access, resolving the workspace entity, executing through the SDK, and formatting the result for the unified executor. It also imports synchronous and asynchronous deny-list checks. [orchestrator/core/composio/tool_executor.py:1-12](), [orchestrator/core/composio/tool_executor.py:25-34]()
 
@@ -172,13 +172,13 @@ Sources: [orchestrator/core/composio/client.py:40-63](), [orchestrator/core/comp
 
 ## Metadata Synchronization
 
-`api/tools.py` creates a `MetadataSyncService` and uses the Composio cache models as its local marketplace data layer. The frontend marketplace fetches `/api/tools/marketplace`, transforms each returned app into its `ComposioApp`-shaped state, and separately fetches `/api/tools/connected` for workspace tools. [orchestrator/api/tools.py:25-31](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
+`api/tools.py` creates a `MetadataSyncService` and uses the Composio cache models as its local marketplace data layer. The Tools & Integrations page reads the catalogue from `/api/tools/marketplace` (the route keeps its path) and the workspace's connected apps from `/api/tools/connected`. There is no add-to-workspace step: an app is either connected or it is in the catalogue. [orchestrator/api/tools.py:25-31]()
 
 The direct `/api/composio/apps` endpoint follows a different path: it obtains a client, fetches available apps from Composio, looks up the current workspace entity, and derives `is_connected` from active connections. It applies category filtering after fetching apps and does not fetch each app’s actions in the listing endpoint. [orchestrator/api/composio.py:130-180]()
 
-The distinction is operationally important: the cached marketplace is designed for fast listing, while the direct Composio endpoint performs live app discovery. The tools API comments also state that pending-connection synchronization is handled after the OAuth callback or through a manual refresh rather than on every marketplace page load. [orchestrator/api/tools.py:168-173]()
+The distinction is operationally important: the cached catalogue is designed for fast listing, while the direct Composio endpoint performs live app discovery. The tools API comments also state that pending-connection synchronization is handled after the OAuth callback or through a manual refresh rather than on every page load. [orchestrator/api/tools.py:168-173]()
 
-Sources: [orchestrator/api/tools.py:25-31](), [orchestrator/api/tools.py:159-180](), [orchestrator/api/composio.py:130-180](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
+Sources: [orchestrator/api/tools.py:25-31](), [orchestrator/api/tools.py:159-180](), [orchestrator/api/composio.py:130-180]()
 
 ## Workspace Entity Management
 
@@ -208,7 +208,7 @@ Sources: [orchestrator/core/composio/client.py:22-27](), [orchestrator/core/comp
 
 ## Degradation Handling
 
-`composio_available` and `composio_unavailable_reason` are imported into `api/tools.py`, and `IntegrationsStatusOut` represents availability, a reason, whether a key is configured, cached app count, last sync, and sync-job status. The frontend imports `useIntegrationsStatus` and `IntegrationsDisabledCard` for the marketplace experience. [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
+`composio_available` and `composio_unavailable_reason` are imported into `api/tools.py`, and `IntegrationsStatusOut` represents availability, a reason, whether a key is configured, cached app count, last sync, and sync-job status. The Tools & Integrations page uses `useIntegrationsStatus` and `IntegrationsDisabledCard` to show when no key is configured; its **Sync** button, shown to system admins only, refreshes the catalogue cache. [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
 
 The SDK wrapper logs when the API key is missing, and its lazy import helpers raise explicit errors if the required SDK packages are unavailable. These are distinct conditions from the marketplace status representation; the available excerpts do not show the full availability predicate or every caller’s behavior when Composio is unavailable. [orchestrator/core/composio/client.py:40-63](), [orchestrator/core/composio/client.py:96-105]()
 
@@ -266,7 +266,7 @@ Sources: [orchestrator/core/composio/tool_executor.py:1-12](), [orchestrator/cor
 
 | Endpoint | Behavior |
 |---|---|
-| `GET /api/tools/marketplace` | Serves marketplace data from the local cache-backed tools API. [orchestrator/api/tools.py:1-8](), [orchestrator/api/tools.py:159-180]() |
+| `GET /api/tools/marketplace` | Serves the app catalogue from the local cache-backed tools API. [orchestrator/api/tools.py:1-8](), [orchestrator/api/tools.py:159-180]() |
 | `GET /api/composio/apps` | Fetches available apps through `ComposioClient`, adds workspace connection status, and optionally filters by category. [orchestrator/api/composio.py:130-180]() |
 | `GET /api/composio/apps/{app_name}/actions` | Fetches actions for an app through `client.get_app_actions()` and returns action response objects. [orchestrator/api/composio.py:183-202]() |
 | `POST /api/composio/...` | The router is mounted under `/api/composio`; the supplied excerpt defines connection, feature-toggle, trigger-subscription, and webhook request models. Verify route definitions in the full module for exact paths and behavior. [orchestrator/api/composio.py:43-43](), [orchestrator/api/composio.py:82-124]() |

@@ -57,7 +57,7 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
 
 # F040: statuses that mean "the owner has switched this agent off". Anything
 # else runs — a new status word should not silently disable a fleet.
-INACTIVE_AGENT_STATUSES = frozenset({"inactive", "disabled", "paused", "archived", "suspended"})
+from core.agent_statuses import INACTIVE_AGENT_STATUSES  # noqa: E402 (one definition: PRD-286's app lists read it too)
 
 
 # Lazy imports (avoid circular deps)

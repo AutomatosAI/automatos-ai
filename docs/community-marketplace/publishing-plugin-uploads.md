@@ -27,7 +27,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
-- [frontend/components/marketplace/marketplace-tools-tab.tsx](frontend/components/marketplace/marketplace-tools-tab.tsx)
 - [frontend/hooks/use-skills-api.ts](frontend/hooks/use-skills-api.ts)
 - [orchestrator/alembic/versions/prd128_notifications.py](orchestrator/alembic/versions/prd128_notifications.py)
 - [orchestrator/api/admin_plugins.py](orchestrator/api/admin_plugins.py)

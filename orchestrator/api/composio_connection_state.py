@@ -20,7 +20,7 @@ from anyio import from_thread
 from api.shopify import _product_sync_impl
 from core.composio.entity_manager import EntityManager
 from core.composio.pending_connections import (
-    CONNECTED, NOT_CONNECTED, PENDING, Settled, connect_row, live_account, settle_pending,
+    CONNECTED, DISCONNECTED, PENDING, Settled, connect_row, live_account, settle_pending,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ SHOPIFY = "SHOPIFY"
 OUTCOME_CONNECTED = "connected"
 OUTCOME_PENDING = "pending"
 OUTCOME_ENDED = "ended"
-_OUTCOME_BY_STATUS = {CONNECTED: OUTCOME_CONNECTED, NOT_CONNECTED: OUTCOME_ENDED}
+_OUTCOME_BY_STATUS = {CONNECTED: OUTCOME_CONNECTED, DISCONNECTED: OUTCOME_ENDED}
 
 
 def stored_auth_config_id(entity_manager: EntityManager, entity_id: Any, app_name: str) -> Optional[str]:
@@ -102,10 +102,15 @@ def on_connected(entity_manager: EntityManager, app_name: str, workspace_id: Any
         start_shopify_autosync(str(workspace_id))
 
 
-def _became_connected(entity_manager: EntityManager, app_name: str, workspace_id: Any) -> Callable[[], None]:
-    """What the one conditional change to ``active`` runs, for the call that made it."""
+def _became_connected(entity_manager: EntityManager, app_name: str, workspace_id: Any,
+                      then: Optional[Callable[[], None]] = None) -> Callable[[], None]:
+    """What the one conditional change to ``active`` runs, for the call that made it; ``then``
+    first, when given (a caller counting the rows it changed): the row is active by now, so it
+    is counted even when what becoming connected runs (the Shopify catalogue sync) raises."""
     def run() -> None:
         logger.info("[CONNECT] %s is connected", app_name)
+        if then is not None:
+            then()
         on_connected(entity_manager, app_name, workspace_id)
 
     return run
@@ -113,23 +118,29 @@ def _became_connected(entity_manager: EntityManager, app_name: str, workspace_id
 
 def settle_connection(
     entity_manager: EntityManager, client: Any, entity: Dict[str, Any], app_name: str, workspace_id: Any,
+    on_change: Optional[Callable[[], None]] = None,
 ) -> Settled:
     """Settle one row that is not active yet from Composio's record (F258). What must
     happen when it becomes connected runs only for the call whose conditional update
-    changed the row, so two settles at once fire it once. Raises what the Composio
-    lookup raises."""
+    changed the row, so two settles at once fire it once; ``on_change`` runs then too.
+    Raises what the Composio lookup raises."""
     return settle_pending(
         entity_manager, client, entity, app_name, stored_auth_config_id(entity_manager, entity["id"], app_name),
-        on_connected=_became_connected(entity_manager, app_name, workspace_id),
+        on_connected=_became_connected(entity_manager, app_name, workspace_id, on_change),
     )
+
+
+def _row(entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str) -> Optional[Dict[str, Any]]:
+    """The workspace's row for the app; None when it has no row."""
+    if not entity:
+        return None
+    app = (app_name or "").upper()
+    return next((c for c in entity_manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app), None)
 
 
 def row_status(entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str) -> Optional[str]:
     """The status of the workspace's row for the app; None when it has no row."""
-    if not entity:
-        return None
-    app = (app_name or "").upper()
-    row = next((c for c in entity_manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app), None)
+    row = _row(entity_manager, entity, app_name)
     return (row.get("status") or "").lower() if row else None
 
 
@@ -138,7 +149,7 @@ def settle_after_sign_in(
 ) -> Optional[str]:
     """The sign-in window came back: the row's status once settled (PRD-286 R1). None when
     the workspace has no row for the app. ``active`` is connected, ``pending`` is a sign-in
-    still under way, ``added`` an ended one. An active row is answered as it is: it was
+    still under way, ``disconnected`` an ended one. An active row is answered as it is: it was
     written by Composio's own record or the no-sign-in activation. Any other row settles
     from Composio; when Composio cannot be read, the row stays as it was and the answer is
     ``pending``, not settled yet (a listing settles it later)."""
@@ -159,14 +170,19 @@ def connected_at_composio(
     live account the app is connected and needs no sign-in. An active row is left as it is.
     A row that is not active (its callback was missed), or no row, becomes connected through
     the one conditional change, so the on-connected effects fire once, as the next listing's
-    settle would. Raises what the Composio lookups raise."""
+    settle would. An active row whose account id is not the live one's keeps the live id (no
+    on-connected effects: it was connected already). Raises what the Composio lookups raise."""
     app = (app_name or "").upper()
     auth_config_id = stored_auth_config_id(entity_manager, entity["id"], app)
     account = live_account(client, entity["composio_entity_id"], app, auth_config_id)
     if account is None:
         return False
-    status = row_status(entity_manager, entity, app)
+    row = _row(entity_manager, entity, app)
+    status = (row.get("status") or "").lower() if row else None
     if status == CONNECTED:
+        if row.get("connection_id") != account.id:
+            entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=CONNECTED,
+                                                    connection_id=account.id)
         return True
     if status is None:  # mark_connected changes an existing row: start it as not connected yet
         entity_manager.add_connection(entity_id=entity["id"], app_name=app, status=PENDING)

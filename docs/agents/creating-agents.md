@@ -104,7 +104,7 @@ graph TD
         CF[CreateAgentModal]:::code
         AC[AGENT_CATEGORIES]:::code
         MS[ModelSelector]:::code
-        UT[useTools]:::code
+        UT[AgentToolsPicker]:::code
         AR[AgentsRouter]:::code
         EM[EntityManager]:::code
     end
@@ -112,7 +112,7 @@ graph TD
     NL_UI -->|"Renders steps"| CF
     NL_CAT -->|"Maps categories"| AC
     NL_LLM -->|"Configures generation"| MS
-    NL_TOOLS -->|"Queries integrations"| UT
+    NL_TOOLS -->|"Lists and connects apps"| UT
     CF -->|"POST /api/agents"| AR
     AR -->|"Resolves workspace apps"| EM
 
@@ -132,7 +132,7 @@ graph TD
     CreateAgentModal["CreateAgentModal (frontend/components/agents/create-agent-modal.tsx)"]
     AgentConstants["AGENT_CATEGORIES (frontend/lib/agent-constants.ts)"]
     ModelSelector["ModelSelector (frontend/components/agents/model-selector.tsx)"]
-    useTools["useTools Hook (frontend/hooks/use-tools-api.ts)"]
+    AgentToolsPicker["AgentToolsPicker (frontend/components/agents/tools-picker/agent-tools-picker.tsx)"]
     useCreateAgent["useCreateAgent Hook (frontend/hooks/use-agent-api.ts)"]
     apiClient["apiClient (frontend/lib/api-client.ts)"]
     AgentsRouter["AgentsRouter (orchestrator/api/agents.py)"]
@@ -145,7 +145,7 @@ graph TD
     AgentRoster -->|"Triggers creation"| CreateAgentModal
     CreateAgentModal -->|"Maps categories"| AgentConstants
     CreateAgentModal -->|"Configures model"| ModelSelector
-    CreateAgentModal -->|"Fetches active tools"| useTools
+    CreateAgentModal -->|"Renders the Tools tab"| AgentToolsPicker
     CreateAgentModal -->|"Calls mutateAsync"| useCreateAgent
     useCreateAgent -->|"POST /api/agents"| apiClient
     apiClient -->|"Handles HTTP request"| AgentsRouter
@@ -207,9 +207,13 @@ Sources: [frontend/components/agents/create-agent-modal.tsx:81-83](), [frontend/
 
 ### Step 4: Tools (Composio Integration)
 
-Tools are retrieved via the `useTools` React Query hook, querying active workspace integrations [frontend/components/agents/create-agent-modal.tsx:102-104](). The `availableTools` array is populated from this response [frontend/components/agents/create-agent-modal.tsx:103-103](). Selected tool IDs populate the `agentData.tools` array via `handleToolToggle` [frontend/components/agents/create-agent-modal.tsx:167-173]() and are resolved into app names by `_resolve_tool_ids_to_app_names` in `orchestrator/api/agents.py` [orchestrator/api/agents.py:142-176]().
+The Tools step is one shared picker, `AgentToolsPicker`, also used when editing an agent. It lists the workspace's connected apps with tick boxes, read through `useWorkspaceApps` from `GET /api/tools/connected`. Tick the apps the agent may use. An app the agent has been given that the workspace has not connected (for example after installing an agent from the Marketplace) is listed ticked and marked "Not connected", with **Connect**, and can be unticked.
 
-Sources: [frontend/components/agents/create-agent-modal.tsx:102-104](), [frontend/components/agents/create-agent-modal.tsx:167-173](), [orchestrator/api/agents.py:142-176]()
+"Search apps to connect" searches the app catalogue once two letters are typed and lists matching apps that are not connected, each with **Connect**. Connecting opens the sign-in window without leaving the agent form, so unsaved changes are kept. When it finishes, the app is ticked for this agent and is connected for the whole workspace, not only for this agent. Only a workspace owner or admin gets **Connect**; anyone else is told to ask one. If the browser blocks the sign-in window, the picker asks the person to allow pop-ups and press **Connect** again.
+
+Selected tool IDs populate the `agentData.tools` array through the picker's `onChange` and are resolved into app names by `_resolve_tool_ids_to_app_names` in `orchestrator/api/agents.py` [orchestrator/api/agents.py:142-176]().
+
+Sources: [frontend/components/agents/tools-picker/agent-tools-picker.tsx](), [frontend/components/agents/tools-picker/use-picker-lists.ts](), [orchestrator/api/agents.py:142-176]()
 
 ### Step 5: Capabilities & Plugins
 

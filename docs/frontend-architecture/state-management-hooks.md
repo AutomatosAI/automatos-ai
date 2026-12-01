@@ -217,7 +217,7 @@ The board view calls the status-update mutation when a task changes status. The 
 2. **`onError`:** Restores the snapshot and reports the failure to the user. [frontend/hooks/use-board-tasks.ts:168-176]()
 3. **`onSettled`:** Invalidates board queries so later reads reflect backend state. [frontend/hooks/use-board-tasks.ts:177-179]()
 
-The tools dashboard illustrates invalidation without an optimistic patch: after syncing the tools cache, it invalidates the `['tools']` and `['tools', 'stats']` query families. [frontend/components/tools/tools-dashboard.tsx:187-193]()
+The Tools & Integrations page illustrates invalidation without an optimistic patch: after the Sync button refreshes the tools cache, `useSyncToolsCache` invalidates the `['tools']`, `['tools', 'stats']` and `['tools', 'categories']` query families. [frontend/hooks/use-tools-api.ts]()
 
 ### Diagram: Optimistic Mutation Flow
 
@@ -250,8 +250,8 @@ Sources: [frontend/hooks/use-board-tasks.ts:139-181](), [frontend/components/act
 ```mermaid
 sequenceDiagram
     participant User as "User"
-    participant Dashboard as "ToolsDashboard"
-    participant Mutation as "syncCacheMutation"
+    participant Dashboard as "ToolsSyncControls"
+    participant Mutation as "useSyncToolsCache"
     participant Client as "QueryClient"
     participant API as "apiClient.syncToolsCache"
 
@@ -261,9 +261,10 @@ sequenceDiagram
     API-->>Mutation: "Sync completed"
     Mutation->>Client: "Invalidate ['tools']"
     Mutation->>Client: "Invalidate ['tools', 'stats']"
+    Mutation->>Client: "Invalidate ['tools', 'categories']"
 ```
 
-Sources: [frontend/components/tools/tools-dashboard.tsx:67-69](), [frontend/components/tools/tools-dashboard.tsx:183-193]()
+Sources: [frontend/components/tools/tools-header.tsx](), [frontend/hooks/use-tools-api.ts]()
 
 ---
 
@@ -277,7 +278,7 @@ The supplied components show transient UI state held in React component state, a
 | `AgentConfigurationModal` | Active tab, dirty-state flag, form data, and original agent type. [frontend/components/agents/agent-configuration-modal.tsx:98-116]() |
 | `CreateAgentModal` | Multi-step form state, agent fields, model configuration, runtime fields, and persona selection. [frontend/components/agents/create-agent-modal.tsx:67-105]() |
 | `useViewMode` | Shared view-mode preference consumed by agent-management and agent-roster. [frontend/components/agents/agent-management.tsx:28-29](), [frontend/components/agents/agent-roster.tsx:39-40](), [frontend/components/agents/agent-roster.tsx:218-220]() |
-| `ToolsDashboard` | Category, search, sort, tab, pagination, and cached-tools UI state. Search is debounced and resets pagination. [frontend/components/tools/tools-dashboard.tsx:129-155]() |
+| `ToolsDashboard` | Assembles the page; its state is held by `useToolsPage`: search, sort, category and view, plus which app's details or Disconnect dialog is open. The search box is debounced for the catalogue query (`useToolsCatalogue`, an infinite query that loads more apps as the person scrolls) and filters Your apps and Needs connecting in the browser. [frontend/components/tools/use-tools-page.ts]() |
 
 The configuration modal uses React Query hooks for agent and model data while keeping editable form values in component state. A ref marks whether the form has been initialized, preventing polling refetches from overwriting in-progress edits. [frontend/components/agents/agent-configuration-modal.tsx:98-116](), [frontend/components/agents/agent-configuration-modal.tsx:173-178]()
 
@@ -330,8 +331,8 @@ Sources: [frontend/components/agents/agent-configuration-modal.tsx:55-62](), [fr
 | `useAgent` | [frontend/hooks/use-agent-api.ts:138-156]() | Fetches one agent and polls for updates. |
 | `AgentManagement` | [frontend/components/agents/agent-management.tsx:45-65]() | Combines agent queries with local page and selection state. |
 | `AgentConfigurationModal` | [frontend/components/agents/agent-configuration-modal.tsx:98-123]() | Combines query-backed data with locally edited configuration state. |
-| `ToolsDashboard` | [frontend/components/tools/tools-dashboard.tsx:166-193]() | Queries tools and invalidates tools-related cache after cache synchronization. |
+| `ToolsDashboard` | [frontend/components/tools/tools-dashboard.tsx]() | Puts the page together from `useToolsPage` (catalogue, connected apps and Needs connecting queries, plus local UI state) and `useToolsConnect` (the connect flow, built on `useConnectApp`); `useSyncToolsCache` invalidates the tools queries after Sync. |
 
-Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts:63-175](), [frontend/components/agents/agent-management.tsx:45-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-123](), [frontend/components/tools/tools-dashboard.tsx:166-193]()
+Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts:63-175](), [frontend/components/agents/agent-management.tsx:45-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-123](), [frontend/components/tools/tools-dashboard.tsx]()
 
 ---

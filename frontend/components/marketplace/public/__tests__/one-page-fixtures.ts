@@ -20,12 +20,6 @@ export const PAGES: Readonly<Record<string, unknown>> = {
   packages: publicAnswer('packages', [
     publicEntry({ key: 'socials', name: 'Socials', members: [{ type: 'agent', name: 'Social Writer' }], requiredApps: ['instagram'] }),
   ]),
-  applications: publicAnswer('applications', [
-    publicEntry({
-      key: 'notion', name: 'Notion', icon: 'https://logos.composio.dev/api/notion', category: 'productivity',
-      tags: ['productivity'], publisher: 'Automatos', requiredApps: [], actionCount: 12, triggerCount: 2,
-    }),
-  ]),
   llms: publicAnswer('llms', [
     publicEntry({
       key: LLM_KEY, name: 'Claude Opus', icon: null, publisher: 'Anthropic', provider: 'anthropic', vendor: 'anthropic',
