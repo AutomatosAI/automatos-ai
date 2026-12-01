@@ -30,11 +30,10 @@ from api.composio_connection_state import callback_answer, settle_after_sign_in,
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
 from core.composio.pending_connections import NOT_CONNECTED, PENDING
-from core.composio.tool_executor import ComposioToolExecutor
 from core.composio.app_triggers import (
     TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger, switch_off_after_disconnect,
 )
-from core.models.composio import AgentAppFeature, ComposioConnection, ComposioEntity, TriggerSubscription
+from core.models.composio import ComposioConnection, ComposioEntity, TriggerSubscription
 from core.models.core import WorkflowTemplate as WorkflowRecipe, RecipeExecution
 from core.models.routing import UnroutedEvent
 from core.routing.cache import get_routing_cache
@@ -46,6 +45,7 @@ from config import config
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/composio", tags=["Composio"])
+SUBSCRIPTION_NOT_FOUND = "Subscription not found"
 
 
 # =============================================================================
@@ -100,17 +100,6 @@ class InitiateConnectionResponse(BaseModel):
     app_name: str
     auth_config_id: Optional[str] = None
     auth_scheme: Optional[str] = None
-
-
-class FeatureToggleRequest(BaseModel):
-    """Toggle action enabled state."""
-    action_name: str
-    enabled: bool
-
-
-class BatchFeatureToggleRequest(BaseModel):
-    """Batch toggle actions."""
-    features: List[FeatureToggleRequest]
 
 
 class TriggerSubscriptionRequest(BaseModel):
@@ -364,109 +353,6 @@ def disconnect_app(
     switch_off_after_disconnect(db, client, entity["id"], app)
     logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed), kept in the workspace", app, removed)
     return {"status": "disconnected", "app_name": app}
-
-
-# =============================================================================
-# Agent Feature Management
-# =============================================================================
-
-@router.get("/agents/{agent_id}/apps/{app_name}/features", response_model=List[ActionResponse])
-def get_agent_app_features(
-    agent_id: int,
-    app_name: str,
-    db: Session = Depends(get_db)
-):
-    """
-    Get enabled features for an agent-app combination.
-    """
-    client = get_composio_client()
-    executor = ComposioToolExecutor(db)
-    
-    # Get all actions for the app
-    actions = client.get_app_actions(app_name.upper())
-    
-    # Get enabled actions for this agent
-    enabled_actions = set(executor.get_agent_enabled_actions(agent_id, app_name.upper()))
-    
-    # If no features configured yet, all are enabled by default
-    has_config = db.query(AgentAppFeature).filter(
-        AgentAppFeature.agent_id == agent_id,
-        AgentAppFeature.app_name == app_name.upper()
-    ).count() > 0
-    
-    return [
-        ActionResponse(
-            name=action["name"],
-            display_name=action.get("display_name", action["name"]),
-            description=action.get("description"),
-            app_name=app_name.upper(),
-            parameters=action.get("parameters", {}),
-            enabled=action["name"] in enabled_actions if has_config else True
-        )
-        for action in actions
-    ]
-
-
-@router.put("/agents/{agent_id}/apps/{app_name}/features", dependencies=[Depends(require_workspace_permission("agents:update"))])
-def update_agent_app_features(
-    agent_id: int,
-    app_name: str,
-    request: BatchFeatureToggleRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Update enabled features for an agent-app combination.
-    """
-    executor = ComposioToolExecutor(db)
-    
-    updates = [
-        {"action_name": f.action_name, "enabled": f.enabled}
-        for f in request.features
-    ]
-    
-    count = executor.batch_set_agent_actions(agent_id, app_name.upper(), updates)
-    
-    return {"updated": count, "app_name": app_name.upper()}
-
-
-@router.post("/agents/{agent_id}/apps/{app_name}/enable-all", dependencies=[Depends(require_workspace_permission("agents:update"))])
-def enable_all_features(
-    agent_id: int,
-    app_name: str,
-    db: Session = Depends(get_db)
-):
-    """
-    Enable all features for an agent-app combination.
-    """
-    client = get_composio_client()
-    executor = ComposioToolExecutor(db)
-    
-    actions = client.get_app_actions(app_name.upper())
-    updates = [{"action_name": a["name"], "enabled": True} for a in actions]
-    
-    count = executor.batch_set_agent_actions(agent_id, app_name.upper(), updates)
-    
-    return {"enabled": count, "app_name": app_name.upper()}
-
-
-@router.post("/agents/{agent_id}/apps/{app_name}/disable-all", dependencies=[Depends(require_workspace_permission("agents:update"))])
-def disable_all_features(
-    agent_id: int,
-    app_name: str,
-    db: Session = Depends(get_db)
-):
-    """
-    Disable all features for an agent-app combination.
-    """
-    client = get_composio_client()
-    executor = ComposioToolExecutor(db)
-    
-    actions = client.get_app_actions(app_name.upper())
-    updates = [{"action_name": a["name"], "enabled": False} for a in actions]
-    
-    count = executor.batch_set_agent_actions(agent_id, app_name.upper(), updates)
-    
-    return {"disabled": count, "app_name": app_name.upper()}
 
 
 # =============================================================================
@@ -932,19 +818,18 @@ def unsubscribe_trigger(
     subscription_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
-):
-    """
-    Unsubscribe from a trigger.
-    """
-    client = get_composio_client()
-    
-    subscription = db.query(TriggerSubscription).filter(
-        TriggerSubscription.id == subscription_id
-    ).first()
-    
+) -> Dict[str, Any]:
+    """Unsubscribe from one of this workspace's triggers. It is found among the workspace's own
+    entity's rows only: any other answers 404 as one that does not exist, and Composio is not called."""
+    entity = EntityManager(db).get_entity_by_workspace(ctx.workspace_id)
+    subscription = None
+    if entity:
+        subscription = db.query(TriggerSubscription).filter(
+            TriggerSubscription.id == subscription_id, TriggerSubscription.entity_id == entity["id"],
+        ).first()
     if not subscription:
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    
+        raise HTTPException(status_code=404, detail=SUBSCRIPTION_NOT_FOUND)
+    client = get_composio_client()
     # Unsubscribe from Composio
     if subscription.composio_subscription_id:
         try:
