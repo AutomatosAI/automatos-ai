@@ -5,8 +5,8 @@ The theme files route and the boot route are called by the browser without an
 fetch: ``core/auth/hybrid.py`` then resolves a default workspace). So they never read
 ``ctx.workspace_id``: they authorise by membership of the workspace that holds the install.
 
-* A signed-in person (``auth_type`` ``clerk``): every usable workspace (not paused, not
-  deleted) where they have an active ``workspace_members`` row or are the owner
+* A signed-in person (``auth_type`` ``clerk`` or ``session``): every usable workspace (not
+  paused, not deleted) where they have an active ``workspace_members`` row or are the owner
   (``workspaces.owner_id``, the fallback ``core/auth/workspace_permission.py`` also reads).
 * The local edition's one anonymous operator (``anonymous_operator``, ``core.editions``): the
   owner of every workspace on the instance (PRD-175, ``hybrid.py``'s local lane). Gated by the
@@ -31,7 +31,8 @@ from core.auth.principal import resolve_user_pk
 
 ANONYMOUS_AUTH = "anonymous"
 DEVICE_AUTH = "device"  # core.auth.device.DEVICE_AUTH_TYPE
-PERSON_AUTH_TYPES = frozenset({"clerk", DEVICE_AUTH})
+SESSION_AUTH = "session"  # core.auth.session_lane.SESSION_AUTH_TYPE
+PERSON_AUTH_TYPES = frozenset({"clerk", DEVICE_AUTH, SESSION_AUTH})
 
 # Bound parameters only. A paused or deleted workspace serves nothing, as the request
 # context refuses it (hybrid.py _assert_workspace_usable, _workspace_exists).
