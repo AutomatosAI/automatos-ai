@@ -120,6 +120,10 @@ def fitted(service_name: str, model: Optional[str]) -> Tuple[Optional[str], Opti
     if not model:
         return None, model
     from core.llm import manager
+    from core.llm.model_policy_install import current_install_policy
+
+    if current_install_policy() is not None:
+        return None, model
 
     try:
         provider, own_model = manager.get_provider_and_model_from_settings(service_name)
@@ -148,6 +152,10 @@ def keyless_via_openrouter(load: ConfigLoader, service_name: str, provider: Opti
     OpenRouter lists that vendor and OpenRouter has a key. Unchanged otherwise, so a
     keyless call with no OpenRouter key fails as it did."""
     config = load(service_name, provider, model)
+    from core.llm.model_policy_install import current_install_policy
+
+    if current_install_policy() is not None:
+        return config
     slug = normalize_slug(config.provider.value) or config.provider.value
     if config.api_key or slug == OPENROUTER or not openrouter_prefix_for(slug):
         return config

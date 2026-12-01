@@ -488,7 +488,8 @@ def test_bootstrap_schedules_sync_when_key_and_empty_cache(composio_on, monkeypa
     monkeypatch.setattr(bs, "rebind_seeded_agents", rebind)
     result = bs.ensure_catalog_on_boot(start_background=runner)
     assert result["status"] == "scheduled"
-    assert runner.scheduled == [bs.run_catalog_sync_and_rebind]
+    # PRD-286 W2: the start-up settle of pending connections is scheduled first, every boot with a key
+    assert runner.scheduled == [bs.settle_pending_on_boot, bs.run_catalog_sync_and_rebind]
     rebind.assert_not_called()  # the rebind runs AFTER the sync, on the thread
     session.close.assert_called_once()
 
@@ -501,7 +502,7 @@ def test_bootstrap_no_sync_when_cache_populated(composio_on, monkeypatch):
     monkeypatch.setattr(bs, "rebind_seeded_agents", rebind)
     result = bs.ensure_catalog_on_boot(start_background=runner)
     assert result == {"status": "ready", "apps_cached": 880, "rebound": 0}
-    assert runner.scheduled == []
+    assert runner.scheduled == [bs.settle_pending_on_boot]  # PRD-286 W2: no sync, only the settle
     rebind.assert_called_once_with(session)
 
 

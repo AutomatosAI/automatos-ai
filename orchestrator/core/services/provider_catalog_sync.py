@@ -100,6 +100,8 @@ class ProviderCatalogSync:
 
     def sync_openrouter(self) -> Dict[str, Any]:
         result = OpenRouterSyncService(self.db).run_full_sync()
+        if result.get("status") == "skipped":
+            return result
         result["projection"] = self.project_openrouter_cache()
         return result
 
@@ -176,6 +178,12 @@ class ProviderCatalogSync:
     # ------------------------------------------------------------------ #
 
     def sync_nvidia(self, api_key: Optional[str] = None) -> Dict[str, Any]:
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("nvidia")
+        if not allowed:
+            logger.info("[CatalogSync] NVIDIA sync skipped under active install model policy: %s", reason)
+            return {"provider": "nvidia", "status": "skipped", "models_synced": 0, "reason": reason}
         started = datetime.utcnow()
         job = OpenRouterSyncJob(job_type=JOB_TYPES["nvidia"], status="running", started_at=started)
         self.db.add(job)

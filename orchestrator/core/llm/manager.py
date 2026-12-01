@@ -540,7 +540,7 @@ class LLMManager:
         if config is None:
             config = with_workload_identity(  # PRD-278: a keyless Bedrock tier on the install's role
                 keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model))
-        elif not config.api_key:
+        elif not config.api_key and not config.workload_identity:
             config = self._with_stored_credential(config, service_name)
         if is_byok and not config.base_url:
             config = with_key_endpoint(config, workspace_id)  # #873: Azure's own resource URL
@@ -640,6 +640,9 @@ class LLMManager:
     @staticmethod
     def _create_provider(config: LLMConfig):
         """Create the appropriate provider instance from a config."""
+        from core.llm.model_policy_install import enforce_install_chat_model
+
+        enforce_install_chat_model(config.provider.value if config.provider else None, config.model)
         if config.provider == LLMProvider.OPENAI:
             return OpenAIProvider(config)
         elif config.provider == LLMProvider.ANTHROPIC:
@@ -1072,9 +1075,14 @@ MODEL_COST_MAP: Dict[str, Tuple[float, float]] = dict(
 
 def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> float:
     """Rough USD estimate for one LLM call; conservative default for unknown models."""
+    from core.llm.bedrock_catalog import bedrock_model_rates
+
     listed = list_rates(model, input_tokens)
     if listed is not None:
         return (input_tokens / 1000 * listed[0]) + (output_tokens / 1000 * listed[1])
+    bedrock = bedrock_model_rates(model)
+    if bedrock is not None:
+        return (input_tokens / 1000 * bedrock[0]) + (output_tokens / 1000 * bedrock[1])
     model_lower = (model or "").lower()
     for key, (inp_rate, out_rate) in MODEL_COST_MAP.items():
         if key in model_lower:

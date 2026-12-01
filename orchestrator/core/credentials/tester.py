@@ -17,7 +17,7 @@ import redis
 import paramiko
 import json
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from datetime import datetime
 
 from core.credentials.destinations import connect_address, http_destination, postgres_tls, ssh_socket
@@ -101,8 +101,24 @@ class CredentialTester:
                 'details': {'error_type': type(e).__name__}
             }
     
+    @staticmethod
+    def _policy_refusal(provider: str) -> Optional[Dict[str, Any]]:
+        """PRD-284: refuse outbound LLM credential probes for providers blocked by install lock."""
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider(provider)
+        if not allowed:
+            return {
+                'success': False,
+                'message': f'Blocked by install model policy: {reason}',
+                'details': {'error': 'install_model_policy'},
+            }
+        return None
+
     async def _test_openai(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test OpenAI API credentials"""
+        if refusal := self._policy_refusal("openai"):
+            return refusal
         api_key = data.get('api_key')
         base_url = data.get('base_url', 'https://api.openai.com/v1')
 
@@ -136,6 +152,8 @@ class CredentialTester:
     
     async def _test_anthropic(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test Anthropic API credentials"""
+        if refusal := self._policy_refusal("anthropic"):
+            return refusal
         api_key = data.get('api_key')
         base_url = data.get('base_url', 'https://api.anthropic.com')
 
@@ -569,6 +587,8 @@ class CredentialTester:
     
     async def _test_huggingface(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test Hugging Face API credentials"""
+        if refusal := self._policy_refusal("huggingface"):
+            return refusal
         # Hugging Face uses 'api_token' field name, but check all possible variations
         api_token = (
             data.get('api_token') or 
@@ -708,6 +728,8 @@ class CredentialTester:
 
     async def _test_xai(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test xAI/Grok API credentials"""
+        if refusal := self._policy_refusal("grok"):
+            return refusal
         api_key = data.get('api_key')
         
         if not api_key:

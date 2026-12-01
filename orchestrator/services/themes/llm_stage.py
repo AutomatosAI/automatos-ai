@@ -249,7 +249,13 @@ def _pool() -> ThreadPoolExecutor:
 
 
 def _client_call() -> Tuple[Optional[ChunkCall], Optional[str]]:
-    """The Anthropic caller, or None and why the stage can't run (no key, no client library)."""
+    """The Anthropic caller, or None and why the stage can't run (policy lock, no key, no library)."""
+    from core.llm.model_policy_install import check_install_chat_model
+
+    allowed, reason = check_install_chat_model("anthropic", config.PLUGIN_LLM_SCAN_MODEL)
+    if not allowed:
+        logger.info("[Themes] LLM review stage disabled by install model policy: %s", reason)
+        return None, f"blocked by install model policy: {reason}"
     api_key = config.ANTHROPIC_API_KEY
     if not api_key:
         return None, "ANTHROPIC_API_KEY is not configured"

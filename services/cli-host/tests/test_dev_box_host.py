@@ -21,13 +21,14 @@ from pathlib import Path
 
 import pytest
 
-from automatos_cli_host import dev_box, env, session, session_prompt
+from automatos_cli_host import capabilities, dev_box, env, session_prompt
 from automatos_cli_host.adapters import adapter_for
 from automatos_cli_host.adapters.base import LaunchContext
 from automatos_cli_host.config import DEV_BOX_TOKEN_FILENAME, HostConfig, parse_args
 from automatos_cli_host.presets import CLAUDE
 from automatos_cli_host.sandbox import GITHUB_DOMAINS, SessionSandbox, claude_settings
 from automatos_cli_host.service import service_argv
+from automatos_cli_host.session_files import host_config_dir
 
 from conftest import FAKE_CLAUDE
 from test_session_fake_claude import _cfg, _run, _ticket
@@ -144,9 +145,9 @@ def test_an_unsandboxed_dev_box_host_runs_the_session_as_before(short_tmp, fake_
 
 def test_the_host_announces_the_mode_only_with_the_sandbox(tmp_path):
     base = dict(state_dir=tmp_path / "state", cli_binaries={"claude": str(tmp_path / "no-such-claude")})
-    assert session.host_capabilities(HostConfig(**base))["dev_box"] is False
-    assert session.host_capabilities(HostConfig(**base, dev_box=True))["dev_box"] is True
-    assert session.host_capabilities(HostConfig(**base, dev_box=True, session_sandbox=NO_SANDBOX))["dev_box"] is False
+    assert capabilities.host_capabilities(HostConfig(**base))["dev_box"] is False
+    assert capabilities.host_capabilities(HostConfig(**base, dev_box=True))["dev_box"] is True
+    assert capabilities.host_capabilities(HostConfig(**base, dev_box=True, session_sandbox=NO_SANDBOX))["dev_box"] is False
 
 
 def test_the_host_says_at_start_whether_sessions_will_publish(tmp_path, caplog, identity):
@@ -340,9 +341,9 @@ def test_a_dev_box_session_carries_the_token_and_the_host_reports_none_of_it(sho
     assert f"GIT_CONFIG_COUNT={len(env.GITHUB_GIT_CONFIG)}" in shown and "GITHUB_TOKEN=<unset>" in shown
     assert f"GIT_AUTHOR_NAME={IDENTITY[0]}" in shown and f"GIT_COMMITTER_EMAIL={IDENTITY[1]}" in shown
     assert not s._github.gh_config_dir.exists()               # the session made it; the host removed it
-    for name in ("settings.json", "ticket.md", "system_prompt.md"):
-        assert TOKEN not in (sdir / name).read_text(), name
-    settings = json.loads((sdir / "settings.json").read_text())
+    for path in (host_config_dir(sdir) / "settings.json", sdir / "ticket.md", sdir / "system_prompt.md"):
+        assert TOKEN not in path.read_text(), path.name
+    settings = json.loads((host_config_dir(sdir) / "settings.json").read_text())
     assert settings["sandbox"]["network"]["allowedDomains"].count("github.com") == 1
     assert session_prompt.DEV_BOX_SECTION in (sdir / "system_prompt.md").read_text()
     push = next(d for d in out.permission_denials if "git push" in json.dumps(d))
@@ -361,7 +362,7 @@ def test_a_dev_box_host_without_its_token_runs_the_session_as_before(short_tmp, 
     assert out.status == "success", out
     sdir = short_tmp / "state" / "sessions" / "42"
     assert session_prompt.DEV_BOX_SECTION not in (sdir / "system_prompt.md").read_text()
-    domains = json.loads((sdir / "settings.json").read_text())["sandbox"]["network"]["allowedDomains"]
+    domains = json.loads((host_config_dir(sdir) / "settings.json").read_text())["sandbox"]["network"]["allowedDomains"]
     assert domains.count("github.com") == 0
     push = next(d for d in out.permission_denials if "git push" in json.dumps(d))
     assert "sessions do not push or escalate" in push["reason"]

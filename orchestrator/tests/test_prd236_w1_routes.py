@@ -462,10 +462,13 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # part 2's revision — the 'oidc' device kind and the columns a phone's sign-in keeps; the guard follows it.
     phone = (versions / "prd277_w6b_phone_sign_in_20261121.py").read_text()
     assert 'down_revision = "prd277_w4b_step_up_20261120"' in phone
-    # 2026-11-26 (Automatos for products, spend cap): product_spend_cap_20261113 chains onto Wave 6
-    # part 2's revision; the guard follows it.
+    # 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto Wave 6
+    # part 2's revision — composio_connections 'added' rows become 'disconnected'; the guard follows it.
+    moved = (versions / "prd286_w2_added_to_disconnected_20261201.py").read_text()
+    assert 'down_revision = "prd277_w6b_phone_sign_in_20261121"' in moved
+    # The spend cap chains onto PRD-286 Wave 2's revision and is the head the guard follows.
     capped = (versions / "product_spend_cap_20261113.py").read_text()
-    assert 'down_revision = "prd277_w6b_phone_sign_in_20261121"' in capped
+    assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in capped
     assert 'EXPECTED_HEAD = "product_spend_cap_20261113"' in guard
 
 

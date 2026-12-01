@@ -12,7 +12,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
-- [frontend/components/marketplace/marketplace-tools-tab.tsx](frontend/components/marketplace/marketplace-tools-tab.tsx)
 - [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
 - [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
@@ -253,12 +252,12 @@ Sources: [orchestrator/api/user_api_keys.py:165-200](), [orchestrator/api/user_a
 Tools in the marketplace are primarily managed via the **Composio** ecosystem, supplemented by platform-specific actions.
 
 ### Marketplace Tools Sync
-The backend leverages the `composio_apps_cache` to resolve metadata like logos and categories. When browsing the marketplace, the `list_items` endpoint can enrich agent cards with tool icons by joining `agent_tool_assignments` with the apps cache [orchestrator/api/marketplace.py:193-198](). The `MarketplaceToolsTab` in the frontend fetches tools from `/api/tools/marketplace` which is a DB-cached endpoint for faster retrieval [frontend/components/marketplace/marketplace-tools-tab.tsx:111-112]().
+The backend leverages the `composio_apps_cache` to resolve metadata like logos and categories. When browsing the marketplace, the `list_items` endpoint can enrich agent cards with tool icons by joining `agent_tool_assignments` with the apps cache [orchestrator/api/marketplace.py:193-198](). The Tools & Integrations page fetches the app catalogue from `/api/tools/marketplace`, which is a DB-cached endpoint for faster retrieval.
 
 ### Platform Management Skills
 A specialized `platform-management` skill provides agents with the ability to browse and install items autonomously. This includes tools like `platform_browse_marketplace_agents` and `platform_install_skill` [orchestrator/core/seeds/platform-management-skill.md:8-17]().
 
-Sources: [orchestrator/api/marketplace.py:193-198](), [orchestrator/core/seeds/platform-management-skill.md:8-17](), [frontend/components/marketplace/marketplace-tools-tab.tsx:111-112]()
+Sources: [orchestrator/api/marketplace.py:193-198](), [orchestrator/core/seeds/platform-management-skill.md:8-17]()
 
 ---
 

@@ -50,11 +50,14 @@ class PandasAIService:
         import pandas as pd  # pandasai requires it, so it is installed wherever pandasai is
 
         from config import config
+        from core.llm.model_policy_install import enforce_install_chat_model
+
+        model = config.PANDASAI_MODEL or config.LLM_MODEL or "gpt-4o-mini"
+        enforce_install_chat_model("openai", model)
         api_key = config.PANDASAI_API_KEY or config.OPENAI_API_KEY
         if not api_key:
             raise RuntimeError("No API key found for PandasAI (set PANDASAI_API_KEY or OPENAI_API_KEY)")
 
-        model = config.PANDASAI_MODEL or config.LLM_MODEL or "gpt-4o-mini"
         output_dir = Path(config.PANDASAI_OUTPUT_DIR or "/tmp/pandasai_charts")
         output_dir.mkdir(parents=True, exist_ok=True)
 

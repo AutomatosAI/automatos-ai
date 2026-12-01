@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from ..sandbox import SessionSandbox
+from ..session_files import host_config_dir
 from .base import LaunchContext, Prepared, PresetAdapter, Refusal, Reply, ToolClass, ToolIntent, hook_command
 from .claude import build_mcp_config
 from .codex import patch_paths
@@ -41,7 +42,7 @@ from .copilot_record import events_path, last_message, mcp_server_blocked, read_
 from .copilot_sandbox import deny_all_but, sandbox_settings, unavailable_reason
 
 MCP_SERVER_NAME = "automatos"
-MCP_CONFIG_FILENAME = "mcp.json"          # the session dir's credential file, shredded at turn end
+MCP_CONFIG_FILENAME = "mcp.json"          # the credential file, host-only, shredded at turn end
 DEFAULT_HOST = "https://github.com"
 LOGIN_ROUTE_COPILOT = "copilot"           # Copilot's own login: the token in the OS credential store
 LOGIN_ROUTE_GH = "gh"                     # Copilot's gh fallback: it runs `gh auth token` itself
@@ -210,6 +211,8 @@ class CopilotAdapter(PresetAdapter):
         """The agent's home rebuilt, the Automatos tools file, the sandbox settings,
         and the folders the gate grants — named to Copilot's own path check too."""
         home = self.agent_home(ctx)
+        config_dir = host_config_dir(ctx.session_dir)
+        config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)  # before the sandbox walk below denies it
         operator = self.operator_home()
         config, settings = read_json(operator / CONFIG_FILENAME), read_json(operator / SETTINGS_FILENAME)
         build_home(home, config=seeded_config(config),
@@ -219,7 +222,7 @@ class CopilotAdapter(PresetAdapter):
         args: List[str] = []
         document = mcp_config(ctx.session_tools)
         if document is not None and self.preset.mcp_config_flag:
-            path = write_private(ctx.session_dir / MCP_CONFIG_FILENAME, document)
+            path = write_private(config_dir / MCP_CONFIG_FILENAME, document)
             args += [self.preset.mcp_config_flag, f"@{path}"]
         for folder in ctx.extra_dirs:
             if Path(folder) != ctx.session_dir and self.preset.add_dir_flag:

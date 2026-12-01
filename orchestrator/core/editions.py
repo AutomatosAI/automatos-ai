@@ -65,6 +65,12 @@ INSTALL_OWN_COMPUTER = "own_computer"
 INSTALL_HOSTED = "hosted"
 INSTALL_ORGANISATION = "organisation"
 
+# Which workspace exposure profile GET /api/workspaces/current returns
+# (``EditionCapabilities.exposure_profile``, PRD-284 US-301).
+EXPOSURE_PLAN = "plan"
+EXPOSURE_LOCAL = "local"
+EXPOSURE_ENTERPRISE = "enterprise"
+
 
 class UnknownEdition(ValueError):
     """An edition with no row in the capability table."""
@@ -136,6 +142,11 @@ class EditionCapabilities:
         hosts (its internal API and web hosts, and the loopback names), never Automatos's public
         API and web hosts: the platform's API is the install's own (D-12). Where it is off, those
         two hosts are on the tool's list as well (``modules/tools/execution/http_hosts.py``).
+    agent_http_verifies_tls: an agent's ``http_request`` tool checks the server's certificate and
+        host name on an ``https`` call (#1656). The hosted install reaches its internal hosts over
+        plain ``http`` and its public hosts carry public certificates, so nothing it calls relies
+        on a self-signed one. Where it is off (``local``), a certificate is not checked, so a
+        self-signed one on the operator's own machine still answers.
     api_on_public_address: the API is reached on the install's one public address, the web app's
         (``FRONTEND_URL``, which start-up requires to be ``https``): every address a phone is handed
         (discovery's ``api_url`` and sign-in start, the pairing link) is built from it, never from
@@ -147,6 +158,10 @@ class EditionCapabilities:
     device_tokens_age_out: a device token is refused, and its device revoked, once its phone's last
         pairing or sign-in on the phone is ``DEVICE_TOKEN_MAX_AGE_SETTING`` days old (PRD-277 US-601).
         Where it is off, a device token has no maximum age and the setting is never read.
+    exposure_profile: which exposure profile ``GET /api/workspaces/current`` returns
+        (``EXPOSURE_*``, PRD-284 US-301): ``plan`` derives it from the workspace's billing plan,
+        ``local`` returns the unrestricted local-edition profile, and ``enterprise`` returns the
+        unrestricted enterprise-edition profile.
     """
 
     sign_in: str
@@ -173,9 +188,11 @@ class EditionCapabilities:
     last_workspace_purge_deletes_person: bool
     issues_sessions: bool
     agent_http_own_hosts_only: bool
+    agent_http_verifies_tls: bool
     api_on_public_address: bool
     requires_verified_database_tls: bool
     device_tokens_age_out: bool
+    exposure_profile: str
 
 
 _LOCAL = EditionCapabilities(
@@ -203,9 +220,11 @@ _LOCAL = EditionCapabilities(
     last_workspace_purge_deletes_person=False,
     issues_sessions=False,
     agent_http_own_hosts_only=False,
+    agent_http_verifies_tls=False,
     api_on_public_address=False,
     requires_verified_database_tls=False,
     device_tokens_age_out=False,
+    exposure_profile=EXPOSURE_LOCAL,
 )
 
 _SAAS = EditionCapabilities(
@@ -233,9 +252,11 @@ _SAAS = EditionCapabilities(
     last_workspace_purge_deletes_person=True,
     issues_sessions=False,
     agent_http_own_hosts_only=False,
+    agent_http_verifies_tls=True,
     api_on_public_address=False,
     requires_verified_database_tls=False,
     device_tokens_age_out=False,
+    exposure_profile=EXPOSURE_PLAN,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -267,9 +288,11 @@ _ENTERPRISE = EditionCapabilities(
     last_workspace_purge_deletes_person=False,
     issues_sessions=True,
     agent_http_own_hosts_only=True,
+    agent_http_verifies_tls=True,
     api_on_public_address=True,
     requires_verified_database_tls=True,
     device_tokens_age_out=True,
+    exposure_profile=EXPOSURE_ENTERPRISE,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
@@ -418,6 +441,9 @@ __all__ = [
     "EDITION_ENTERPRISE",
     "EDITION_LOCAL",
     "EDITION_SAAS",
+    "EXPOSURE_ENTERPRISE",
+    "EXPOSURE_LOCAL",
+    "EXPOSURE_PLAN",
     "HOSTED_SERVICE_SETTINGS",
     "INSTALL_HOSTED",
     "INSTALL_ORGANISATION",

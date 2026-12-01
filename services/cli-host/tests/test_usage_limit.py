@@ -367,3 +367,31 @@ def test_copilots_model_policy_error_is_not_a_pause():
     """The organisation's model policy is an error the operator fixes, not a window that reopens."""
     assert not usage_limit.is_usage_limit("Error: No supported model available")
     assert not usage_limit.is_usage_limit("No model available. Check policy enablement under GitHub Settings > Copilot")
+
+
+# ── PRD-283 S2.1: Antigravity's own words for a model quota that ran out ─────
+# Read from the `agy` 1.5.20 binary's strings, not from a live account at its
+# quota: where the words arrive (stderr, the Stop error, or both) is still to be seen live.
+
+
+@pytest.mark.parametrize("said", [
+    "You have exhausted your quota on this model.",
+    "You have exhausted your quota on this model. (error type: ERROR)",   # as a Stop error reaches the host
+    "MODEL_QUOTA_EXHAUSTED",
+    "upstream failed (error type: STOP_REASON_QUOTA_EXHAUSTED)",
+    "MODEL_RATE_LIMITED",
+])
+def test_antigravitys_limit_sentences_pause(said):
+    assert usage_limit.is_usage_limit(said)
+
+
+@pytest.mark.parametrize("said", [
+    "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.",
+    "image generation quota exceeded, try again later: upstream",
+    "Your image generation quota has been exceeded. Please try again later.",
+    "Implemented QUOTA_EXHAUSTED_RETRY_COUNT and NOQUOTA_EXHAUSTED.",   # a name that contains a code is not the code
+])
+def test_antigravitys_billing_and_tool_quota_errors_are_not_a_pause(said):
+    """An empty prepaid wallet is billing the operator fixes; one tool's quota is not the model's;
+    and a longer identifier that contains a reason code is not that code."""
+    assert not usage_limit.is_usage_limit(said)

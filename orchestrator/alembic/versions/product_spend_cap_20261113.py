@@ -17,7 +17,7 @@ Create Date: 2026-11-13
 from alembic import op
 
 revision = "product_spend_cap_20261113"
-down_revision = "prd277_w6b_phone_sign_in_20261121"
+down_revision = "prd286_w2_added_to_disconnected_20261201"
 branch_labels = None
 depends_on = None
 

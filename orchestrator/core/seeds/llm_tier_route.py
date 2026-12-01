@@ -3,7 +3,11 @@
 ``seed_system_settings`` gave ``orchestrator_llm`` and ``system_llm`` their own copy of
 ``openrouter`` / ``google/gemini-2.5-flash``. Both now take core/llm/defaults' one
 last-resort pair: the initial value on a fresh install. The seed never overwrites a
-stored value, so this moves no existing deployment.
+stored value, so this moves no existing deployment — with one explicit documented
+exception (PRD-284 US-102): when an active enterprise install model lock renders an
+existing ``orchestrator_llm``, ``system_llm``, ``decision_engine``, or ``embeddings``
+row disallowed, ``seed_system_settings`` reconciles that row to the locked default,
+records an admin audit-log entry, and restamps inheriting Auto agents.
 """
 from __future__ import annotations
 

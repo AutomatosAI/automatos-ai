@@ -47,9 +47,9 @@ export interface WorkspaceOnboarding {
  */
 export interface WorkspaceExposure {
     plan: string
-    display_name?: string
-    display_price_usd?: number
-    price_label?: string
+    display_name?: string | null
+    display_price_usd?: number | null
+    price_label?: string | null
     families: Record<string, boolean>
     marketplace_depth: number
     /** Visibility per gated nav key (e.g. { analytics: false, team: false }). */

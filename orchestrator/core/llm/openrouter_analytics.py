@@ -49,6 +49,12 @@ class OpenRouterAnalyticsService:
 
         Returns a summary dict with counts of synced/skipped rows.
         """
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("openrouter")
+        if not allowed:
+            logger.info("OpenRouter activity sync skipped under active install model policy: %s", reason)
+            return {"synced": 0, "skipped": 0, "status": "skipped", "reason": reason}
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.get(
@@ -159,6 +165,12 @@ class OpenRouterAnalyticsService:
 
         Returns dict with total_credits and total_usage, or None on error.
         """
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("openrouter")
+        if not allowed:
+            logger.info("OpenRouter credits fetch skipped under active install model policy: %s", reason)
+            return None
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.get(
@@ -193,6 +205,12 @@ class OpenRouterAnalyticsService:
 
         Returns dict with limit, limit_remaining, usage stats, or None on error.
         """
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("openrouter")
+        if not allowed:
+            logger.info("OpenRouter key info fetch skipped under active install model policy: %s", reason)
+            return None
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.get(

@@ -283,6 +283,7 @@ def test_embedding_calls_inherit_the_enclosing_lane(fake_db):
         ("claude_code", "Claude Code", "subscription"),
         ("codex", "Codex", "subscription"),
         ("copilot_cli", "GitHub Copilot", "subscription"),   # PRD-253: the plan's AI credits, never a price
+        ("antigravity", "Antigravity", "subscription"),      # PRD-283: Google Antigravity CLI subscription
         ("aws_bedrock", "AWS Bedrock", "metered"),
         ("mystery", "mystery", "unknown"),
     ],

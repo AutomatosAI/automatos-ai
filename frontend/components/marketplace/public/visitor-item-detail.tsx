@@ -6,8 +6,8 @@
  * members or an LLM's capabilities) and Add to my workspace, which goes to sign-in. Text only:
  * nothing here is the item's configuration, prompt or steps (the public read has none of them).
  *
- * The one Marketplace page opens it signed out for a package, an application, an LLM, a plugin or a
- * skill (public-item-detail.tsx): their member dialogs read member routes or install from inside.
+ * The one Marketplace page opens it signed out for a package, an LLM, a plugin or a skill
+ * (public-item-detail.tsx): their member dialogs read member routes or install from inside.
  * An icon is drawn only as an `https` logo (the app's img-src decides where from) or a short text
  * such as an emoji, else the tab's own icon.
  */

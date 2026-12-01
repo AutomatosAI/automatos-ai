@@ -7,13 +7,16 @@ deliverables folder — never one of the host's own files, by name or by content
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import stat
 from pathlib import Path
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 from .terminal_log import FILENAME as TERMINAL_LOG_FILENAME
 
 log = logging.getLogger("automatos.cli_host.session")
+
 
 
 # What the host itself writes into a session folder — never a deliverable.
@@ -27,14 +30,27 @@ CREDENTIAL_SESSION_FILES = ("mcp.json",)
 # the ticket's own credential. Only small files are compared (the terminal log is
 # bounded but large, and no session hand-copies it).
 MAX_HOST_FILE_COMPARE_BYTES = 256 * 1024
+# Where a session's launch config lives (the CLI's settings, the Automatos tools
+# file and its token): a folder of its own under the sessions folder, NOT the
+# session folder. The session folder is granted to the session; this one sits in
+# the host's state and is not, so every guard on that state keeps the session's
+# tools and shell out of it, by name, by glob and by a walk of a folder above it.
+HOST_CONFIG_DIRNAME = ".host-config"
+
+
+def host_config_dir(session_dir: Path) -> Path:
+    """The host-only folder for this session's launch config. Each writer creates
+    it (0o700) with the file it writes there."""
+    return session_dir.parent / HOST_CONFIG_DIRNAME / session_dir.name
 
 
 def host_owned_blobs(session_dir: Path) -> List[bytes]:
-    """The bytes of the host's own files in this session folder, for the content
-    check below. Unreadable or oversized files are simply not compared."""
+    """The bytes of the host's own files for this session (its folder and its
+    launch config), for the content check below. Unreadable or oversized files
+    are simply not compared."""
     blobs: List[bytes] = []
-    for name in sorted(HOST_OWNED_SESSION_FILES):
-        path = session_dir / name
+    folders = (session_dir, host_config_dir(session_dir))
+    for path in (folder / name for folder in folders for name in sorted(HOST_OWNED_SESSION_FILES)):
         try:
             if path.is_file() and path.stat().st_size <= MAX_HOST_FILE_COMPARE_BYTES:
                 blobs = [*blobs, path.read_bytes()]
@@ -96,7 +112,67 @@ def land_session_deliverables(relatives: Sequence[Path], session_dir: Path, dest
     return landed
 
 
+def _rmtree_onerror(func, path, exc_info, *, label: str) -> None:
+    exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+    if isinstance(exc, FileNotFoundError):
+        return
+    try:
+        os.chmod(path, stat.S_IWUSR | stat.S_IRUSR | (stat.S_IXUSR if os.path.isdir(path) else 0))
+        func(path)
+    except OSError as retry_exc:
+        log.warning("could not remove %s (%s): %s", label, path, retry_exc)
+
+
+def _remove_path(target: Path, label: str) -> None:
+    try:
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target, onerror=lambda f, p, e: _rmtree_onerror(f, p, e, label=label))
+        else:
+            target.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        log.warning("could not remove %s: %s", label, exc)
+
+
+def _iter_real_dir(root: Path, label: str) -> List[Path]:
+    if root.is_symlink() or not root.is_dir():
+        return []
+    try:
+        return list(root.iterdir())
+    except OSError as exc:
+        log.warning("could not scan %s (%s): %s", label, root, exc)
+        return []
+
+
+def shred_session_credentials(session_dir: Optional[Path], cleanup_paths: Sequence[Path], task_id: str) -> None:
+    """Remove per-ticket credential files in the session's host-only config folder
+    and adapter-owned ``cleanup_paths`` (e.g. a plugin bundle written there) when a turn ends."""
+    if session_dir is not None:
+        for name in CREDENTIAL_SESSION_FILES:
+            _remove_path(host_config_dir(session_dir) / name, f"{name} for task {task_id}")
+    for path in cleanup_paths:
+        _remove_path(Path(path), f"{path} for task {task_id}")
+
+
+def sweep_stale_credentials(state_dir: Path) -> None:
+    """Remove what a previous crashed host run left holding a ticket's token
+    (PRD-283 S0.3), once its orphan sessions are killed: every session's host-only
+    config folder, whole (each launch writes its own again — the CLI's settings,
+    the tools file, an adapter's plugin bundle), and an ``mcp.json`` a host from
+    before that folder left in a session folder itself."""
+    sessions = Path(state_dir) / "sessions"
+    for entry in _iter_real_dir(sessions / HOST_CONFIG_DIRNAME, "stale host config root"):
+        _remove_path(entry, f"stale host config {entry.name}")
+    for folder in _iter_real_dir(sessions, "stale sessions root"):
+        if folder.name == HOST_CONFIG_DIRNAME or folder.is_symlink() or not folder.is_dir():
+            continue
+        for name in CREDENTIAL_SESSION_FILES:
+            _remove_path(folder / name, f"stale {name} in {folder.name}")
+
+
 __all__ = [
-    "CREDENTIAL_SESSION_FILES", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES", "host_owned_blobs",
-    "land_session_deliverables", "session_deliverables",
+    "CREDENTIAL_SESSION_FILES", "HOST_CONFIG_DIRNAME", "HOST_OWNED_SESSION_FILES", "MAX_HOST_FILE_COMPARE_BYTES",
+    "host_config_dir", "host_owned_blobs", "land_session_deliverables", "session_deliverables",
+    "shred_session_credentials", "sweep_stale_credentials",
 ]

@@ -126,6 +126,24 @@ describe('ConnectAppCard (US-019)', () => {
     expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'idle')
   })
 
+  it('notices its own app connected elsewhere (another card, the Tools page), only from this origin', async () => {
+    render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'COMPOSIO_CONNECTED', app: 'GMAIL', connected: true },
+        origin: 'https://evil.example',
+      }))
+    })
+    expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'idle')
+
+    postComposioMessage({ app: 'gmail', connected: true })
+
+    await waitFor(() => expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'))
+    expect(refetchMock).toHaveBeenCalled()
+    expect(initiateMock).not.toHaveBeenCalled()
+  })
+
   it('NO_AUTH apps (empty redirect_url) connect without a popup', async () => {
     initiateMock.mockResolvedValueOnce({ redirect_url: '', app_name: 'COMPOSIO_SEARCH' })
     render(<ConnectAppCard appName="COMPOSIO_SEARCH" displayName="Search" />)
@@ -135,6 +153,19 @@ describe('ConnectAppCard (US-019)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'),
     )
+    expect(openSpy).not.toHaveBeenCalled()
+  })
+
+  it('an app the backend answers already connected (empty redirect_url) refetches and opens no window', async () => {
+    initiateMock.mockResolvedValueOnce({ redirect_url: '', app_name: 'GMAIL' })
+    render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    fireEvent.click(screen.getByTestId('connect-app-button'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'),
+    )
+    expect(refetchMock).toHaveBeenCalled()
     expect(openSpy).not.toHaveBeenCalled()
   })
 

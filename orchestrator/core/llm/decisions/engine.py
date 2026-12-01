@@ -44,7 +44,8 @@ MODE_SHADOW = "shadow"
 MODE_LIVE = "live"
 MODES = (MODE_OFF, MODE_SHADOW, MODE_LIVE)
 
-PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM)
+PROVIDER_BEDROCK = "bedrock"
+PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM, PROVIDER_BEDROCK)
 
 # Stamped on every shadow row, so the rows before and after a change to the questions or
 # the state split cleanly when they are scored. Bump it with every such change. Rows
@@ -246,8 +247,19 @@ class DecisionEngine:
     def _build_backend(self, d: Dials) -> Any:
         if self._backend_factory is not None:
             return self._backend_factory(d)
+        from core.llm.model_policy_install import check_install_chat_model, current_install_policy
+
+        policy = current_install_policy()
         if d.provider == PROVIDER_LLM:
             return LLMDecisionAdapter(timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S))
+        if d.provider == PROVIDER_BEDROCK or (policy is not None and policy.allows_provider(d.provider)):
+            return self._build_bedrock_adapter(d, policy, check_install_chat_model)
+        if policy is not None:
+            logger.warning(
+                "[decision] route '%s' is disallowed under active install model policy (%s) — engine idle",
+                d.provider, policy.provider,
+            )
+            return None
         client = TypeSafeDecisionClient(
             provider=d.provider,
             model=d.model or DEFAULT_MODELS[d.provider],
@@ -257,6 +269,24 @@ class DecisionEngine:
             logger.info("[decision] route %s has no API key — engine idle", d.provider)
             return None
         return client
+
+    @staticmethod
+    def _build_bedrock_adapter(d: Dials, policy: Any, check_chat: Callable[..., Any]) -> Any:
+        chosen_model = (d.model or "").strip() or (policy.system_model if policy is not None else "")
+        if not chosen_model:
+            logger.warning("[decision] route '%s' has no model configured — engine idle", d.provider)
+            return None
+        if policy is not None:
+            allowed, reason = check_chat(policy.provider, chosen_model, policy=policy)
+            if not allowed:
+                logger.warning("[decision] model '%s' blocked by install policy (%s) — engine idle",
+                               chosen_model, reason)
+                return None
+        return LLMDecisionAdapter(
+            timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S),
+            provider_override=d.provider,
+            model_override=chosen_model,
+        )
 
     # -- the call -----------------------------------------------------------
 
@@ -272,10 +302,10 @@ class DecisionEngine:
         """A result, or None. Bounded by the backend's timeout plus a grace
         second; never raises."""
         d = self.dials()
-        backend = self.backend(d)
-        if backend is None:
-            return None
         try:
+            backend = self.backend(d)
+            if backend is None:
+                return None
             return await asyncio.wait_for(
                 backend.decide(
                     state=state,

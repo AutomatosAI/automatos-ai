@@ -57,6 +57,7 @@ describe('agents', () => {
     // PRD-253: every session CLI by its own name — a Copilot agent was shown as Claude Code
     const cli = (provider: string, model?: string) => agentRuntimeFacts({ configuration: { runtime: 'cli', provider, model } })
     expect(cli('copilot', 'auto')).toMatchObject({ provider: 'copilot_cli', label: 'GitHub Copilot · auto', billing: 'subscription' })
+    expect(cli('antigravity', 'gemini-3.8-flash-medium')).toMatchObject({ provider: 'antigravity', label: 'Antigravity · gemini-3.8-flash-medium', billing: 'subscription' })
     expect(cli('codex')).toMatchObject({ provider: 'codex', label: 'Codex' })
     expect(cli('grok')).toMatchObject({ provider: 'grok', label: 'grok' })
   })

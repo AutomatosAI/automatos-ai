@@ -31,12 +31,19 @@ def _setting(key: str, legacy_key: str):
 
 def default_route() -> Tuple[str, str]:
     """(provider, model) for a new agent given no model: the workspace's own
-    default when the settings name both, fitted to each other, else the defaults."""
+    default when the settings name both, fitted to each other, else the active
+    install lock's default (PRD-284) or the last-resort defaults."""
+    from core.llm.model_policy_install import current_install_policy
     from core.llm.vendor_fit import fitted
 
+    policy = current_install_policy()
     provider, model = _setting("provider", "llm_provider"), _setting("model", "llm_model")
     if not provider or not model:
+        if policy is not None:
+            return policy.provider, policy.default_model
         return DEFAULT_LLM_PROVIDER, DEFAULT_LLM_MODEL
+    if policy is not None:
+        return normalize_slug(provider) or provider, model
     fitted_provider, fitted_model = fitted(ORCHESTRATOR_SERVICE, model)
     chosen = fitted_provider or provider
     return normalize_slug(chosen) or chosen, fitted_model or model

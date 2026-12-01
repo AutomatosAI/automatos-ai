@@ -53,6 +53,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.verticals"),  # PRD-183 S5: generic vertical provisioning (F076)
     RouterSpec("api.sites"),
     RouterSpec("api.composio", optional=True),
+    RouterSpec("api.composio_agent_features", optional=True),  # an agent's action switches, own agents only
     RouterSpec("api.cloud_documents", optional=True),
     RouterSpec("api.admin_prompts"),
     RouterSpec("api.bug_reports", optional=True),

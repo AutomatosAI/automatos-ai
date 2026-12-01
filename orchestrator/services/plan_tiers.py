@@ -322,6 +322,13 @@ def exposure_for_plan(plan: str, tiers: Optional[dict] = None) -> dict:
 
 
 LOCAL_EDITION_PLAN = "local"
+ENTERPRISE_EDITION_PLAN = "enterprise"
+ENTERPRISE_EDITION_DISPLAY_NAME = "Enterprise edition"
+
+
+def _max_marketplace_depth(resolved: dict) -> int:
+    depths = [int(t.get("marketplace_depth", 1) or 1) for t in resolved.values() if isinstance(t, dict)]
+    return max(depths) if depths else 1
 
 
 def exposure_for_local_edition(tiers: Optional[dict] = None) -> dict:
@@ -334,17 +341,37 @@ def exposure_for_local_edition(tiers: Optional[dict] = None) -> dict:
     no family restrictions, the deepest marketplace tier. SaaS-only surfaces
     are hidden by the frontend's explicit route allowlist (lib/auth-edition.ts),
     never by a plan. Never called in saas (api/workspaces.py branches on
-    ``config.AUTH_EDITION``).
+    ``editions.current().exposure_profile``).
     """
     resolved = _tiers(tiers)
-    depths = [int(t.get("marketplace_depth", 1) or 1) for t in resolved.values() if isinstance(t, dict)]
     return {
         "plan": LOCAL_EDITION_PLAN,
         "display_name": "Local edition",
         "display_price_usd": None,
         "price_label": None,
         "families": {},
-        "marketplace_depth": max(depths) if depths else 1,
+        "marketplace_depth": _max_marketplace_depth(resolved),
+        "nav": _nav_exposure({}, declares_families=False),
+    }
+
+
+def exposure_for_enterprise_edition(tiers: Optional[dict] = None) -> dict:
+    """PRD-284 US-301 — the enterprise edition's exposure profile: UNRESTRICTED.
+
+    Reuses ``exposure_for_plan("enterprise", tiers)`` with null pricing, the
+    edition display label (``"Enterprise edition"``), unrestricted nav, and the
+    deepest marketplace tier so a hosted enterprise install is never labelled
+    ``"Local edition"`` and never plan-gated.
+    """
+    resolved = _tiers(tiers)
+    base = exposure_for_plan(ENTERPRISE_EDITION_PLAN, resolved)
+    return {
+        **base,
+        "plan": ENTERPRISE_EDITION_PLAN,
+        "display_name": ENTERPRISE_EDITION_DISPLAY_NAME,
+        "display_price_usd": None,
+        "price_label": None,
+        "marketplace_depth": max(int(base.get("marketplace_depth") or 1), _max_marketplace_depth(resolved)),
         "nav": _nav_exposure({}, declares_families=False),
     }
 

@@ -160,9 +160,14 @@ class LLMDecisionAdapter:
         self,
         timeout_s: float = ADAPTER_MIN_TIMEOUT_S,
         manager_factory: Optional[Callable[..., Any]] = None,
+        provider_override: Optional[str] = None,
+        model_override: Optional[str] = None,
     ) -> None:
         self.timeout_s = max(float(timeout_s), ADAPTER_MIN_TIMEOUT_S)
-        self.model = "system_llm"
+        self.provider = provider_override or PROVIDER_LLM
+        self.model = model_override or "system_llm"
+        self._provider_override = provider_override
+        self._model_override = model_override
         self._manager_factory = manager_factory
 
     def is_available(self) -> bool:
@@ -185,12 +190,17 @@ class LLMDecisionAdapter:
                 from core.llm.manager import create_llm_manager
 
                 factory = create_llm_manager
-            llm = factory(
-                service_name=SERVICE_NAME,
-                workspace_id=workspace_id,
-                agent_id=agent_id,
-                request_type=SERVICE_NAME,
-            )
+            llm_kwargs: Dict[str, Any] = {
+                "service_name": SERVICE_NAME,
+                "workspace_id": workspace_id,
+                "agent_id": agent_id,
+                "request_type": SERVICE_NAME,
+            }
+            if self._provider_override:
+                llm_kwargs["provider"] = self._provider_override
+            if self._model_override:
+                llm_kwargs["model"] = self._model_override
+            llm = factory(**llm_kwargs)
             response = await asyncio.wait_for(
                 llm.generate_response(messages=[{"role": "user", "content": prompt}]),
                 timeout=self.timeout_s,

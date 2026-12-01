@@ -11,9 +11,8 @@ from __future__ import annotations
 
 import hmac
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -22,11 +21,14 @@ from sqlalchemy.orm import Session
 from core.auth import person as people
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.composio.bootstrap import in_flight_sync_job
 from core.composio.client import composio_available, composio_unavailable_reason, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import CONNECTED, PENDING, is_pending, settle_pending
+from core.composio.pending_connections import CONNECTED, PENDING, is_pending
+from core.composio.workspace_apps import agents_by_app, cached_triggers, needs_connecting
+from api.composio_connection_state import settle_connection
 from core.database.database import get_db
 from core.models.composio_cache import ComposioActionCache, ComposioAppCache, ComposioStatsCache, ComposioSyncJob
 from services.metadata_sync_service import MetadataSyncService, failed_job_reason
@@ -35,41 +37,6 @@ from config import config
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tools", tags=["Tools"])
-
-# Bound at module level (not inside the endpoint) so the auto-sync helper below
-# is unit-patchable and its dependency is explicit.
-from api.shopify import _product_sync_impl  # noqa: E402
-
-
-def _fire_shopify_autosync(workspace_id: str) -> None:
-    """Kick off the first-connect Shopify catalog → graph sync (F033-safe).
-
-    When SHOPIFY first goes active we sync the catalog into the knowledge
-    graph. This runs as a detached background task, so it MUST own its DB
-    session: the request-scoped ``Depends(get_db)`` session is torn down the
-    moment the listing endpoint returns, and the previous code passed *that*
-    session into the task — it died mid-flight (F033). The task opens its own
-    ``SessionLocal`` and closes it when done.
-    """
-    from core.database.database import SessionLocal
-    import asyncio as _asyncio
-
-    async def _run() -> None:
-        db = SessionLocal()
-        try:
-            await _product_sync_impl(str(workspace_id), db)
-            logger.info(
-                "[PRD-183 S2] Auto-sync complete for workspace %s", workspace_id,
-            )
-        except Exception as e:  # noqa: BLE001 — background task must not raise
-            logger.warning(
-                "[PRD-183 S2] Auto-sync failed for workspace %s: %s",
-                workspace_id, e,
-            )
-        finally:
-            db.close()
-
-    _asyncio.create_task(_run())
 
 
 # The caller's active member row, by the users.id their Clerk ID names (core.auth.person).
@@ -149,16 +116,6 @@ class IntegrationsStatusOut(BaseModel):
     sync_error: Optional[str] = None
 
 
-class ConnectIn(BaseModel):
-    app_name: str
-    callback_url: Optional[str] = None
-    # Optional per-workspace overrides for hosted-auth scheme selection.
-    # Use auth_scheme="API_KEY" for Shopify merchants where managed-install
-    # breaks the OAuth bounce; pass auth_config_id for an explicit pin.
-    auth_scheme: Optional[str] = None
-    auth_config_id: Optional[str] = None
-
-
 def _marketplace_connected_set(db: Session, workspace_id: Any) -> set:
     """The workspace's active app names, read from the DB only (no Composio calls)."""
     entity_manager = EntityManager(db)
@@ -175,12 +132,15 @@ def _marketplace_connected_set(db: Session, workspace_id: Any) -> set:
     return connected_set
 
 
-def _marketplace_apps_query(db: Session, category: Optional[str], search: Optional[str]):
-    """Cache-only marketplace (no live fallback). Internal tools should never appear here."""
+def _marketplace_apps_query(db: Session, category: Optional[str], search: Optional[str], left_out: frozenset = frozenset()):
+    """Cache-only marketplace (no live fallback). Internal tools never appear here, nor the
+    ``left_out`` apps (the connected ones, when the caller asks: PRD-286 §4.3)."""
     q = db.query(ComposioAppCache).filter(
         ComposioAppCache.status == "ACTIVE",
         ~ComposioAppCache.app_name.in_(INTERNAL_APP_NAMES),
     )
+    if left_out:
+        q = q.filter(~func.upper(ComposioAppCache.app_name).in_(sorted(left_out)))
     if category:
         q = q.filter(ComposioAppCache.categories.contains([category]))
     if search:
@@ -229,6 +189,7 @@ def marketplace(
     search: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    exclude_connected: bool = Query(False, description="Leave out the apps this workspace has connected"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -245,7 +206,8 @@ def marketplace(
     stats = {r.stat_key: r.stat_value for r in stats_rows}
     last_synced = (stats.get("last_full_sync") or {}).get("timestamp")
 
-    q = _marketplace_apps_query(db, category, search)
+    left_out = frozenset(connected_set) if exclude_connected else frozenset()
+    q = _marketplace_apps_query(db, category, search, left_out)  # filtered before the count and the page
     total_apps = q.count()
     apps = (
         q.order_by(ComposioAppCache.action_count.desc())
@@ -329,46 +291,22 @@ def integrations_status(
     )
 
 
-def _stored_auth_config_id(entity_manager, entity_id, app_name: str) -> Optional[str]:
-    """The Auth Config the connect flow recorded for this app, if any — the
-    exact key for the Composio lookup (see ComposioClient.get_connection_status)."""
-    try:
-        meta = entity_manager.get_connection_metadata(entity_id, (app_name or "").upper()) or {}
-        return meta.get("auth_config_id") or None
-    except Exception:  # noqa: BLE001 — metadata is a hint; the lookup still has its fallbacks
-        return None
-
-
-def _start_shopify_autosync(workspace_id: str) -> None:
-    """PRD-009 Layer 2: SHOPIFY just went active, so its catalog → knowledge graph sync
-    starts. The listing runs in the threadpool (F257) and the sync is a task on the
-    event loop, so the loop's own thread creates it."""
-    try:
-        from_thread.run_sync(_fire_shopify_autosync, workspace_id)
-        logger.info("[PRD-009] Auto-fired Shopify product sync for workspace %s", workspace_id)
-    except Exception:
-        logger.exception("[PRD-009] Auto-sync trigger failed for workspace %s", workspace_id)
-
-
-def _settle_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: str) -> Dict[str, Any]:
-    """One pending row settled against Composio (F258); the row as it was on a failure."""
+def _settle_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: Any) -> Dict[str, Any]:
+    """One pending row settled against Composio (F258), with what becoming connected
+    runs (PRD-286 R8); the row as it was on a failure."""
     app_name = conn.get("app_name", "")
     try:
-        settled = settle_pending(
-            entity_manager, client, entity, app_name, _stored_auth_config_id(entity_manager, entity["id"], app_name),
-        )
+        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id)
     except Exception:
         logger.exception(f"[CONNECTED_APPS] Pending sync failed for {app_name}")
         return conn
     if settled.status == PENDING:
         return conn
     logger.info(f"[CONNECTED_APPS] Synced {app_name} from pending → {settled.status}")
-    if settled.status == CONNECTED and app_name.upper() == "SHOPIFY":
-        _start_shopify_autosync(workspace_id)
     return {**conn, "status": settled.status, "connection_id": settled.connection_id}
 
 
-def _with_pending_settled(entity_manager, entity, connections: List[Dict[str, Any]], workspace_id: str) -> List[Dict[str, Any]]:
+def _with_pending_settled(entity_manager, entity, connections: List[Dict[str, Any]], workspace_id: Any) -> List[Dict[str, Any]]:
     """The workspace's connections, each pending one settled. Only pending rows cost a
     Composio call."""
     if not entity.get("composio_entity_id") or not any(is_pending(c) for c in connections):
@@ -377,19 +315,18 @@ def _with_pending_settled(entity_manager, entity, connections: List[Dict[str, An
     return [_settle_row(entity_manager, client, entity, c, workspace_id) if is_pending(c) else c for c in connections]
 
 
-def _connected_app_entry(db: Session, c: Dict[str, Any], cached: Optional[ComposioAppCache]) -> Dict[str, Any]:
-    """One app of the Tools page's connected list: the row, enriched from the catalogue cache."""
+def _connected_app_entry(db: Session, c: Dict[str, Any], cached: Optional[ComposioAppCache],
+                         agents: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One app of the Tools page's connected list: the row, enriched from the catalogue cache,
+    with this workspace's agents that have it assigned and switched on (named on Disconnect)."""
     app_name = (c.get("app_name") or "").upper()
-    meta = (cached.app_metadata or {}) if cached else {}
-    triggers = meta.get("triggers") or []
     action_count = cached.action_count if cached else 0
     if action_count == 0:
         action_count = db.query(ComposioActionCache).filter(ComposioActionCache.app_name == app_name).count()
-    logger.info(f"[CONNECTED_APPS] {app_name}: status={c.get('status')}, connection_id={c.get('connection_id')}")
     return {
         "id": cached.id if cached else None,
         "app_name": app_name,
-        "status": c.get("status"),  # 'active', 'added' or 'pending'
+        "status": c.get("status"),  # always 'active': only connected apps are listed (PRD-286 R7)
         "connected_at": c.get("connected_at"),
         "connection_id": c.get("connection_id"),
         "display_name": cached.display_name if cached else app_name,
@@ -398,8 +335,22 @@ def _connected_app_entry(db: Session, c: Dict[str, Any], cached: Optional[Compos
         "categories": cached.categories if cached else [],
         "action_count": action_count,
         "trigger_count": cached.trigger_count if cached else 0,
-        "triggers": triggers if isinstance(triggers, list) else [],
+        "triggers": cached_triggers(cached),  # read as each needs_connecting entry reads them
+        "agents": list(agents),
     }
+
+
+def _workspace_apps(db: Session, connections: List[Dict[str, Any]], workspace_id: Any) -> Dict[str, Any]:
+    """The workspace's connected apps (``active`` rows only, PRD-286 R7), each with the agents
+    that use it, and the apps its agents need that are not connected (``needs_connecting``)."""
+    shown = [c for c in connections if (c.get("status") or "").lower() == CONNECTED and c.get("app_name")]
+    app_names = sorted({(c.get("app_name") or "").upper() for c in shown})
+    cache = {a.app_name: a for a in db.query(ComposioAppCache).filter(ComposioAppCache.app_name.in_(app_names)).all()}
+    agents = agents_by_app(db, workspace_id)
+    out = [_connected_app_entry(db, c, cache.get((c.get("app_name") or "").upper()),
+                                agents.get((c.get("app_name") or "").upper(), [])) for c in shown]
+    waiting = needs_connecting(db, workspace_id, connected=set(app_names), agents=agents)
+    return {"apps": out, "total": len(out), "needs_connecting": waiting}
 
 
 @router.get("/connected")
@@ -407,26 +358,21 @@ def connected(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """The workspace's apps for the Tools page, each pending one settled first (F258).
+    """The workspace's connected apps for the Tools page, and the apps its agents need that are
+    not connected. Each pending row is settled from Composio first (F258), so a sign-in whose
+    callback was missed is listed once Composio reports it ACTIVE.
 
     A plain ``def`` (F257): settling asks Composio, a synchronous SDK call, so FastAPI
     runs the route in its threadpool and the event loop never waits on it.
     """
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    if not entity:
-        return {"apps": [], "total": 0}
-
-    connections = _with_pending_settled(
-        entity_manager, entity, entity_manager.get_entity_connections(entity["id"]), str(ctx.workspace_id),
-    )
-    # Include active (connected), added (in workspace, not connected) and pending (sign-in under way) apps.
-    shown = [c for c in connections if (c.get("status") or "").lower() in ("active", "added", "pending")]
-    app_names = list({(c.get("app_name") or "").upper() for c in shown if c.get("app_name")})
-    cache = {a.app_name: a for a in db.query(ComposioAppCache).filter(ComposioAppCache.app_name.in_(app_names)).all()}
-    out = [_connected_app_entry(db, c, cache.get((c.get("app_name") or "").upper())) for c in shown]
-    logger.info(f"[CONNECTED_APPS] Returning {len(out)} apps total")
-    return {"apps": out, "total": len(out)}
+    connections: List[Dict[str, Any]] = []
+    if entity:
+        connections = _with_pending_settled(
+            entity_manager, entity, entity_manager.get_entity_connections(entity["id"]), ctx.workspace_id,
+        )
+    return _workspace_apps(db, connections, ctx.workspace_id)
 
 
 @router.get("/{app_name}/actions")
@@ -537,46 +483,6 @@ def save_app_actions(
     return {"status": "success", "enabled_count": len(enabled_actions), "app_name": app_name.upper()}
 
 
-@router.post("/connect", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def connect_app(
-    payload: ConnectIn,
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    # Delegate to existing Composio client + entity manager logic
-    client = get_composio_client()
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_or_create_entity(ctx.workspace_id)
-
-    app_name = payload.app_name.upper()
-    try:
-        link = client.initiate_connection(
-            entity_id=entity["composio_entity_id"],
-            app=app_name,
-            callback_url=payload.callback_url,
-            auth_config_id=payload.auth_config_id,
-            auth_scheme=payload.auth_scheme,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=503, detail="Failed to initiate OAuth connection")
-
-    entity_manager.add_connection(
-        entity_id=entity["id"],
-        app_name=app_name,
-        status="pending",
-        metadata={
-            "auth_config_id": link.get("auth_config_id"),
-            "auth_scheme": link.get("auth_scheme"),
-        },
-    )
-    return {
-        "redirect_url": link["redirect_url"],
-        "app_name": app_name,
-        "auth_config_id": link.get("auth_config_id"),
-        "auth_scheme": link.get("auth_scheme"),
-    }
-
-
 @router.get("")
 @router.get("/")
 def tools_index(
@@ -587,167 +493,22 @@ def tools_index(
     sub-path existed and the collection root did not — so anything that tried the
     natural URL first got nothing and had to guess.
 
-    Returns this workspace's tools, the same shape as ``/workspace``, plus the
-    routes that answer the narrower questions.
-    """
-    payload = workspace_tools(ctx=ctx, db=db)
-    if isinstance(payload, dict):
-        payload = {
-            **payload,
-            "routes": {
-                "workspace": "/api/tools/workspace",
-                "connected": "/api/tools/connected",
-                "marketplace": "/api/tools/marketplace",
-                "actions": "/api/tools/{app_name}/actions",
-                "triggers": "/api/tools/{app_name}/triggers",
-                "stats": "/api/tools/stats",
-            },
-        }
-    return payload
-
-
-@router.get("/workspace")
-def workspace_tools(
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """
-    Get ALL tools in workspace (both connected and not connected).
-    This is separate from /connected which only shows active connections.
+    Returns this workspace's connected apps (``active`` only, PRD-286 R7, read from the
+    database without asking Composio) and the apps its agents need connected, the same
+    shape as ``/connected``, plus the routes that answer the narrower questions.
     """
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    if not entity:
-        return {"apps": [], "total": 0}
-
-    connections = entity_manager.get_entity_connections(entity["id"])
-
-    # Include active, added, and pending (all workspace tools)
-    workspace_tools = [c for c in connections if (c.get("status") or "").lower() in ("active", "added", "pending")]
-
-    # Enrich with metadata
-    conn_app_names = [c.get("app_name") for c in workspace_tools if c.get("app_name")]
-    app_names_upper = [(a or "").upper() for a in conn_app_names]
-    cache = {
-        a.app_name: a
-        for a in db.query(ComposioAppCache).filter(
-            ComposioAppCache.app_name.in_(list(set(app_names_upper)))
-        ).all()
-    }
-
-    out = []
-    for c in workspace_tools:
-        app_name = (c.get("app_name") or "").upper()
-        cached = cache.get(app_name)
-        meta = (cached.app_metadata or {}) if cached else {}
-        triggers = meta.get("triggers") or []
-        action_count = cached.action_count if cached else 0
-
-        out.append({
-            "id": cached.id if cached else None,
-            "app_name": app_name,
-            "status": c.get("status"),  # This is important - shows actual status
-            "connected_at": c.get("connected_at"),
-            "connection_id": c.get("connection_id"),
-            "display_name": cached.display_name if cached else app_name,
-            "description": cached.description if cached else None,
-            "logo_url": cached.logo_url if cached else None,
-            "categories": cached.categories if cached else [],
-            "action_count": action_count,
-            "trigger_count": cached.trigger_count if cached else 0,
-            "triggers": triggers if isinstance(triggers, list) else [],
-        })
-
-    return {"apps": out, "total": len(out)}
-
-
-def _add_to_workspace_existing(entity_manager: EntityManager, db: Session, entity: Dict[str, Any],
-                               existing: List[Dict[str, Any]], app_name: str) -> Optional[Dict[str, Any]]:
-    """The answer when ``app_name`` is already a workspace record (a pending one is reset to
-    added), or None when it is not there yet."""
-    for conn in existing:
-        if (conn.get("app_name") or "").upper() == app_name:
-            current_status = (conn.get("status") or "").lower()
-
-            # Allow overwriting PENDING connections (OAuth failed/abandoned)
-            # This lets users retry OAuth flows that didn't complete
-            if current_status == "pending":
-                logger.info(f"[ADD_TO_WORKSPACE] Overwriting pending connection for {app_name}")
-                entity_manager.update_connection_status(
-                    entity_id=entity["id"],
-                    app_name=app_name,
-                    status="added"
-                )
-                db.commit()
-                logger.info(f"[ADD_TO_WORKSPACE] ✅ Updated {app_name} from pending to added")
-                logger.info("=" * 80)
-                return {
-                    "status": "success",
-                    "message": f"{app_name} is ready to connect. Click Connect to authorize.",
-                    "app_name": app_name
-                }
-
-            # For active/added connections, return already_added
-            logger.info(f"[ADD_TO_WORKSPACE] ⚠️  App already exists: {app_name} (status: {current_status})")
-            logger.info("=" * 80)
-            return {
-                "status": "already_added",
-                "message": f"{app_name} is already in your workspace",
-                "app_name": app_name
-            }
-    return None
-
-
-@router.post("/add-to-workspace", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def add_to_workspace(
-    payload: ConnectIn,
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """
-    Add a tool to workspace without OAuth connection.
-    This creates a workspace record so the tool appears in Applications tab.
-    User can then click Connect to initiate OAuth.
-    """
-    logger.info(f"[ADD_TO_WORKSPACE] app={payload.app_name}, workspace={ctx.workspace_id}, user_id={ctx.user.id if ctx.user else 'None'}")
-
-    logger.info("[ADD_TO_WORKSPACE] Step 1: Creating EntityManager...")
-    entity_manager = EntityManager(db)
-
-    logger.info("[ADD_TO_WORKSPACE] Step 2: Getting or creating entity...")
-    entity = entity_manager.get_or_create_entity(ctx.workspace_id)
-    logger.info(f"[ADD_TO_WORKSPACE] Entity result: {entity}")
-
-    app_name = payload.app_name.upper()
-    logger.info(f"[ADD_TO_WORKSPACE] Step 3: Normalized app_name: {app_name}")
-
-    # Check if already exists
-    logger.info("[ADD_TO_WORKSPACE] Step 4: Checking existing connections...")
-    existing = entity_manager.get_entity_connections(entity["id"])
-    logger.info(f"[ADD_TO_WORKSPACE] Found {len(existing)} existing connections")
-    logger.info(f"[ADD_TO_WORKSPACE] Existing connections: {[c.get('app_name') for c in existing]}")
-
-    answer = _add_to_workspace_existing(entity_manager, db, entity, existing, app_name)
-    if answer is not None:
-        return answer
-
-    # Add connection with status "added" (not connected yet)
-    logger.info(f"[ADD_TO_WORKSPACE] Step 5: Adding connection to database...")
-    logger.info(f"[ADD_TO_WORKSPACE] entity_id={entity['id']}, app_name={app_name}, status='added'")
-    entity_manager.add_connection(entity_id=entity["id"], app_name=app_name, status="added")
-
-    # Ensure changes are committed to database
-    logger.info("[ADD_TO_WORKSPACE] Step 6: Committing to database...")
-    db.commit()
-    logger.info("[ADD_TO_WORKSPACE] ✅ Database commit successful!")
-
-    logger.info(f"[ADD_TO_WORKSPACE] ✅ Added {app_name} to workspace for entity {entity['id']}")
-    logger.info("=" * 80)
-
+    connections = entity_manager.get_entity_connections(entity["id"]) if entity else []
     return {
-        "status": "success",
-        "message": f"{app_name} added to workspace. Click Connect to authorize.",
-        "app_name": app_name
+        **_workspace_apps(db, connections, ctx.workspace_id),
+        "routes": {
+            "connected": "/api/tools/connected",
+            "marketplace": "/api/tools/marketplace",
+            "actions": "/api/tools/{app_name}/actions",
+            "triggers": "/api/tools/{app_name}/triggers",
+            "stats": "/api/tools/stats",
+        },
     }
 
 
@@ -786,39 +547,6 @@ def debug_connections(
     }
 
 
-@router.delete("/remove-from-workspace/{app_name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def remove_from_workspace(
-    app_name: str,
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """
-    Remove an app from workspace (deletes the connection record).
-    Works for both connected and unconnected apps.
-    """
-    _assert_workspace_admin(ctx, db)
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="No entity found for workspace")
-
-    app_upper = app_name.upper()
-
-    # Delete the connection record using entity_manager
-    success = entity_manager.remove_connection(str(entity["id"]), app_upper)
-
-    if not success:
-        raise HTTPException(status_code=404, detail=f"{app_upper} not found in workspace")
-
-    logger.info(f"[REMOVE_FROM_WORKSPACE] Removed {app_upper} from workspace for entity {entity['id']}")
-
-    return {
-        "status": "success",
-        "message": f"{app_upper} removed from workspace"
-    }
-
-
-
 # REMOVED: debug/connections/{app_name}, cleanup-pending, debug/cleanup
 # These endpoints destructively deleted user connection records.
 # A temporary status blip (OAuth expiry, pending state) would cause
@@ -826,12 +554,13 @@ def remove_from_workspace(
 # transitions instead (e.g. active → expired → active on re-auth).
 
 
-@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
 def sync(
     sync_type: str = Query("full", description="full or incremental"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """Refresh the Composio catalogue cache for the whole install: system admins only."""
     logger.info(f"Sync requested: type={sync_type}, workspace_id={ctx.workspace_id}")
     # Without a key the SDK wrapper returns an empty app list, so the sync used
     # to report success with 0 apps synced — the Sync button looked like it had
@@ -844,10 +573,7 @@ def sync(
         logger.info(f"Sync already in flight (job {running.id}); not starting another")
         return {**running.to_dict(), "job_id": running.id, "already_running": True}
     service = MetadataSyncService(db)
-    if sync_type == "incremental":
-        result = service.run_incremental_sync()
-    else:
-        result = service.run_full_sync()
+    result = service.run_incremental_sync() if sync_type == "incremental" else service.run_full_sync()
     logger.info(f"Sync completed: {result}")
     return result
 
@@ -877,14 +603,14 @@ def backfill_params(
     return result
 
 
-def _refresh_row(entity_manager, client, entity, conn: Dict[str, Any]) -> str:
-    """Settle one pending row (F258) and return its status; a row still pending is
-    stamped as checked, so the next refresh doesn't retry it in a storm."""
+def _refresh_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_id: Any,
+                 on_change: Optional[Callable[[], None]] = None) -> str:
+    """Settle one pending row (F258, PRD-286 R8) and return its status; a row still
+    pending is stamped as checked, so the next refresh doesn't retry it in a storm.
+    ``on_change`` runs only when this call changed the row to active."""
     app_name = conn.get("app_name") or ""
     try:
-        settled = settle_pending(
-            entity_manager, client, entity, app_name, _stored_auth_config_id(entity_manager, entity["id"], app_name),
-        )
+        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id, on_change)
     except Exception:
         logger.exception(f"[REFRESH] Failed to sync {app_name}")
         return PENDING
@@ -923,8 +649,11 @@ def refresh_connections(
 
     logger.info(f"[REFRESH] Syncing {len(pending_to_sync)} pending connections for workspace {ctx.workspace_id}")
     client = get_composio_client()
-    statuses = [_refresh_row(entity_manager, client, entity, conn) for conn in pending_to_sync]
-    updated_count = statuses.count(CONNECTED)
+    made_active: List[str] = []  # only the rows this call changed: another caller's settle is not counted
+    for conn in pending_to_sync:
+        _refresh_row(entity_manager, client, entity, conn, ctx.workspace_id,
+                     lambda app=conn.get("app_name"): made_active.append(app))
+    updated_count = len(made_active)
     return {
         "synced": len(pending_to_sync),
         "updated": updated_count,
@@ -932,11 +661,12 @@ def refresh_connections(
     }
 
 
-@router.get("/sync/history")
+@router.get("/sync/history", dependencies=[Depends(require_system_admin)])
 def sync_history(
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-):
+) -> Dict[str, Any]:
+    """The install's last catalogue sync jobs: system admins only, as the sync itself."""
     service = MetadataSyncService(db)
     return {"jobs": service.get_sync_history(limit), "count": limit}
 

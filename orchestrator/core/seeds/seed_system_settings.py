@@ -7,9 +7,14 @@ Seeds default system settings.
 PRD-26: System Settings Configuration — comprehensive settings seed.
 PRD-136: Collapsed 12 LLM silos to 3 tiers (Auto / System / Embeddings).
 
-CRITICAL: This script NEVER overwrites existing user values.
-- If setting exists: only updates default_value, description, validation, and
-  required/sensitive flags. The user's chosen `value` is preserved.
+CRITICAL: This script NEVER overwrites existing user values, with ONE explicit
+documented exception (PRD-284 US-102): when an active enterprise install model
+lock renders an existing ``orchestrator_llm``, ``system_llm``, ``decision_engine``,
+``embeddings``, or ``recipe.empty_completion_fallback_model`` row disallowed,
+the row is reconciled to the locked default, an admin audit-log entry records
+previous and new values, and inheriting Auto agents are restamped after commit.
+- If setting exists and is allowed: only updates default_value, description,
+  validation, and required/sensitive flags. The user's chosen `value` is preserved.
 - If setting doesn't exist: creates with default_value as the initial value.
 
 Tooltip copy lives on each setting's `description` field — the frontend reads
@@ -21,6 +26,12 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.models.system_settings import SystemSetting, SettingCategory
+from core.seeds.install_policy_seed import (
+    active_seed_policy,
+    finalize_install_policy_reconciliation,
+    locked_default_for,
+    reconciled_value_if_disallowed,
+)
 from core.seeds.llm_tier_route import on_the_default_route
 from core.seeds.llm_tier_settings import (
     tier_call_settings,
@@ -257,7 +268,7 @@ def seed_system_settings(db: Session):
             ),
             "is_required": True,
             "validation_rules": {
-                "options": ["openrouter", "openai", "google", "cohere", "huggingface_local", "huggingface_api", "disabled"]
+                "options": ["openrouter", "openai", "google", "cohere", "bedrock", "huggingface_local", "huggingface_api", "disabled"]
             },
         },
         {
@@ -835,7 +846,7 @@ def seed_system_settings(db: Session):
                 "tier through a JSON adapter — the no-cloud-key baseline."
             ),
             "is_required": False,
-            "validation_rules": {"options": ["openrouter", "typesafe", "llm"]},
+            "validation_rules": {"options": ["openrouter", "typesafe", "llm", "bedrock"]},
         },
         {
             "category": SettingCategory.DECISION_ENGINE.value,
@@ -883,77 +894,74 @@ def seed_system_settings(db: Session):
     # so on every container restart it overwrote any orchestrator_llm value
     # not equal to the hardcoded default — defeating the Settings UI.
 
+    policy = active_seed_policy()
     created_count = 0
     updated_count = 0
     preserved_count = 0
+    reconciled: list[dict] = []
 
     for setting_data in settings_to_create:
-        # Check if setting already exists
+        cat, key = setting_data["category"], setting_data["key"]
+        target_default = locked_default_for(cat, key, setting_data.get("default_value"), policy)
+        setting_data = {**setting_data, "default_value": target_default}
         existing = db.query(SystemSetting).filter(
-            SystemSetting.category == setting_data["category"],
-            SystemSetting.key == setting_data["key"]
+            SystemSetting.category == cat,
+            SystemSetting.key == key,
         ).first()
 
         if existing:
-            # CRITICAL: Never overwrite existing value - preserve user's setting
             metadata_changed = False
-
-            if existing.default_value != setting_data.get("default_value"):
-                existing.default_value = setting_data.get("default_value")
+            if existing.default_value != target_default:
+                existing.default_value = target_default
                 metadata_changed = True
-
             if existing.description != setting_data.get("description"):
                 existing.description = setting_data.get("description")
                 metadata_changed = True
-
-            existing_vrules = existing.validation_rules or {}
-            new_vrules = setting_data.get("validation_rules") or {}
-            if existing_vrules != new_vrules:
-                existing.validation_rules = new_vrules
+            if (existing.validation_rules or {}) != (setting_data.get("validation_rules") or {}):
+                existing.validation_rules = setting_data.get("validation_rules") or {}
                 metadata_changed = True
-
             if existing.is_required != setting_data.get("is_required", False):
                 existing.is_required = setting_data.get("is_required", False)
                 metadata_changed = True
-
             if existing.is_sensitive != setting_data.get("is_sensitive", False):
                 existing.is_sensitive = setting_data.get("is_sensitive", False)
                 metadata_changed = True
-
+            replacement = reconciled_value_if_disallowed(cat, key, existing.value, target_default, policy)
+            if replacement is not None:
+                reconciled.append({"category": cat, "key": key, "previous": existing.value, "new": replacement})
+                existing.value = replacement
+                metadata_changed = True
             if metadata_changed:
                 updated_count += 1
-                logger.debug(f"Updated metadata for {setting_data['category']}.{setting_data['key']}")
             else:
                 preserved_count += 1
-                logger.debug(f"Preserved existing setting {setting_data['category']}.{setting_data['key']}")
-
-            # NEVER set existing.value = default_value - preserve user's choice!
-
         else:
             setting = SystemSetting(
-                category=setting_data["category"],
-                key=setting_data["key"],
-                value=setting_data.get("default_value"),  # Initial value = default
-                default_value=setting_data.get("default_value"),
+                category=cat,
+                key=key,
+                value=target_default,
+                default_value=target_default,
                 value_type=setting_data.get("value_type", "string"),
                 description=setting_data.get("description"),
                 is_sensitive=setting_data.get("is_sensitive", False),
                 is_required=setting_data.get("is_required", False),
                 validation_rules=setting_data.get("validation_rules"),
-                created_by="system"
+                created_by="system",
             )
             db.add(setting)
             created_count += 1
-            logger.debug(f"Created setting {setting_data['category']}.{setting_data['key']}")
 
     try:
+        if reconciled:
+            db.flush()
+            finalize_install_policy_reconciliation(db, policy, reconciled)
         db.commit()
         logger.info(
-            f"✅ Seeded system settings: {created_count} created, {updated_count} metadata updated, "
-            f"{preserved_count} preserved (user values not overwritten)"
+            "Seeded system settings: %d created, %d updated, %d preserved (%d reconciled)",
+            created_count, updated_count, preserved_count, len(reconciled),
         )
         return created_count, updated_count
     except Exception as e:
         db.rollback()
-        logger.error(f"❌ Failed to seed system settings: {e}")
+        logger.error(f"Failed to seed system settings: {e}")
         raise

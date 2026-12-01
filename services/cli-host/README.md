@@ -1,7 +1,7 @@
 # Automatos CLI host (PRD-234 Session Mode)
 
 The local process that runs `runtime: cli` tickets as **your own CLI sessions on
-your machine** — Claude Code, Codex and GitHub Copilot today, the others as their adapters land — with
+your machine** — Claude Code, Codex, GitHub Copilot and Antigravity today, the others as their adapters land — with
 Automatos (the local edition, in Docker) as the manager above them.
 Standard-library Python 3.9+, nothing to install.
 
@@ -21,7 +21,10 @@ hooks as `config.toml` tables, `codex resume <id>` for continuity; `codex login`
 with your ChatGPT plan is required — an API-key login is refused before spawn)
 and **GitHub Copilot** (hooks tier — `copilot -p` per turn in a per-agent
 `COPILOT_HOME`, Claude-format hooks; `copilot login` with your Copilot seat, see
-[GitHub Copilot CLI](#github-copilot-cli-prd-253) below).
+[GitHub Copilot CLI](#github-copilot-cli-prd-253) below) and **Antigravity**
+(hooks tier — `agy -p` per turn with an ephemeral per-session plugin bundle under
+`<state_dir>/sessions/.host-config/<task_id>/`, macOS only for now, see
+[Antigravity CLI](#antigravity-cli-prd-283) below).
 
 The host announces every CLI in the registry with `served: true/false` and why;
 the backend claims a ticket for a host only when that host serves the ticket's
@@ -90,10 +93,13 @@ Refused on Windows, each with a sentence: an older Windows (`__main__.py`), a
    (`--allow DIR`; `make cli-host` registers `./workspaces`). Anything outside is
    refused before a process starts.
 3. Writes the session's files under `~/.automatos/cli-host/sessions/<ticket>/`
-   (the ticket — which names its deliverables folder — a stable system prompt that
-   says what the session can reach and how to ask, a hooks-only `settings.json`)
-   — never into your repository — and records the folder-trust decision where
-   Claude Code reads it (`~/.claude.json`, one flag, backup kept), for the
+   (the ticket — which names its deliverables folder — and a stable system prompt
+   that says what the session can reach and how to ask) — never into your
+   repository. The launch config (a hooks-only `settings.json` and, when the ticket
+   offers Automatos tools, `mcp.json` with its per-ticket token) goes in a host-only
+   folder beside it, `~/.automatos/cli-host/sessions/.host-config/<ticket>/`, which
+   the session's own tools and shell cannot reach. It records the folder-trust
+   decision where Claude Code reads it (`~/.claude.json`, one flag, backup kept), for the
    working folder and for that session folder, which the launch adds with
    `--add-dir` and Claude Code would otherwise stop to ask about.
 4. Spawns **your** CLI under a pseudo-terminal it only drains — interactively
@@ -467,7 +473,7 @@ requests, or AI credits).
 
 ```
 copilot -p "<pointer>" (--session-id <uuid> | --resume <id>) --add-dir <session dir> [--add-dir <deliverables>]
-        [--model M] [--name "automatos #N"] [--worktree automatos-N] [--additional-mcp-config @<session>/mcp.json]
+        [--model M] [--name "automatos #N"] [--worktree automatos-N] [--additional-mcp-config @<host config>/mcp.json]
         --no-ask-user --disable-builtin-mcps --no-remote --no-auto-update
 ```
 
@@ -556,6 +562,53 @@ for a host that serves Copilot.
   servers. Otherwise sessions run without the Automatos tools.
 - **The sandbox prerequisites** above, on Linux machines.
 
+## Antigravity CLI (PRD-283)
+
+Antigravity (`agy` 1.5.20+, macOS only for now) runs on the hooks tier with your
+own Google account sign-in (`agy` interactively once). API-key mode
+(`modelProvider: "gemini"` in `~/.gemini/antigravity-cli/settings.json`) is
+refused before spawn.
+
+- **Per-session isolation.** The host never writes to your repository or to
+  `~/.gemini/`. Each turn gets an ephemeral plugin directory under
+  `~/.automatos/cli-host/sessions/.host-config/<ticket>/` (`0700`, inside `off_limits` and
+  deleted on turn end and host startup) holding session-only `settings.json`
+  (passed via `--settings`, pinning `agentMode: ""` and
+  `toolPermission: "request-review"`), `hooks.json` (all five lifecycle events),
+  and `mcp_config.json` (`0600`, Streamable HTTP bridge with the ticket's
+  bearer token). The working directory is omitted from `trustedWorkspaces`.
+- **Fail-closed gate & MCP.** `PreToolUse` answers `{"decision": "auto_approve"}`
+  or `{"decision": "deny", "reason": "..."}`. Under `request-review`, any hook
+  failure or timeout fails closed. Only `call_mcp_tool` targeting
+  `automatos_automatos` with a tool listed on the ticket is allowed; personal
+  MCP servers stay denied.
+- **Continuity, usage & takeover.** Resumed turns run `agy --resume <id>`
+  (which omits `SessionStart`; `PreInvocation` proves the gate and snapshots
+  prior tokens so only the turn's delta is booked). Token usage is read from
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+  and billed as subscription usage (`$0`). Runtime Canvas takeover runs
+  `agy --resume <id>`.
+- **Usage limits.** When a model's quota runs out (`You have exhausted your
+  quota on this model.`, or a `QUOTA_EXHAUSTED` reason) or `agy` reports a
+  rate limit, the host pauses Antigravity, puts the ticket back in the queue
+  and checks again after 15 minutes: the host reads no reset time from `agy`.
+  An organisation's empty prepaid balance is not a pause: it is an error the
+  operator has to fix.
+- **The sandbox.** On macOS, `--sandbox` + `enableTerminalSandbox: true` uses
+  `sandbox-exec` (Seatbelt) and denies `read_file(<plugin_dir>)` plus platform
+  secret paths. `--no-session-sandbox` disables it on an already-isolated host.
+  Linux and Windows stay gated (`antigravity_platform_unverified`) until
+  their plugin discovery and sandbox are verified (PRD-283 S2.2).
+
+| Code | When | What to do |
+|---|---|---|
+| `antigravity_platform_unverified` | Host OS is not macOS | Run the host on macOS: Linux and Windows are not verified yet |
+| `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install --cask antigravity-cli` or installer) |
+| `antigravity_too_old` | Older than 1.5.20 | Update `agy` |
+| `antigravity_api_key_mode` | `settings.json` sets `modelProvider: "gemini"` | Switch back to Google account sign-in |
+| `antigravity_not_logged_in` | No `~/.gemini/antigravity-cli/installation_id` | Run `agy` once and sign in |
+| `antigravity_sandbox_unavailable` | Sandboxing enabled and `sandbox-exec` missing | Install Xcode Command Line Tools, or use `--no-session-sandbox` on an isolated host |
+
 ## Review, and where held commands appear
 
 Only a held command forces review (PRD-245 S0.3, built in the backend lane): a
@@ -571,8 +624,9 @@ The ticket names the folder: `<default root>/sessions/<ticket>/` — the
 `--default-root`, which `make cli-host` sets to `AUTOMATOS_WORKSPACE_DIR`, the
 folder the backend maps into the workspace volume. On the turn's end the host
 copies whatever the session wrote inside its own ticket folder
-(`~/.automatos/cli-host/sessions/<ticket>/`, minus the host's own `ticket.md`,
-`system_prompt.md`, `settings.json`, `terminal.log` and `mcp.json`) into that
+(`~/.automatos/cli-host/sessions/<ticket>/`, minus the host's own files — by name,
+and by content against them and the launch config, so a copy under another
+name is not landed either) into that
 folder — names kept, an earlier copy overwritten, one failed copy a warning —
 and reports the copies in `files_touched`, so the backend registers them as
 Deliverables exactly as it does for files written there directly. A host with
@@ -618,9 +672,11 @@ CLI: it refuses forbidden arguments, fires the hooks from the settings file,
 writes a transcript where Claude Code would, and idles until terminated — so the
 whole loop runs in CI without a real session or a subscription. Every CLI gets
 such a fake, in *its* vocabulary and transcript shape, when its adapter lands:
-`tests/fake_codex.py`, and `tests/fake_copilot.py` (`copilot -p` with Claude-format
+`tests/fake_codex.py`, `tests/fake_copilot.py` (`copilot -p` with Claude-format
 hooks that fail open on a timeout, as the real CLI's do, and the `events.jsonl`
-session record).
+session record), and `tests/fake_antigravity.py` (`agy -p` with camelCase
+protojson hooks, fail-closed `request-review` semantics, and
+`transcript_full.jsonl`).
 
 ## Adding a CLI
 

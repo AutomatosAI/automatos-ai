@@ -1,5 +1,5 @@
 {
-  "route_count": 1068,
+  "route_count": 1065,
   "routes": [
     {
       "method": "GET",
@@ -2075,6 +2075,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/models/policy"
+    },
+    {
+      "method": "GET",
       "path": "/api/models/providers/"
     },
     {
@@ -2978,14 +2982,6 @@
       "path": "/api/tools/"
     },
     {
-      "method": "POST",
-      "path": "/api/tools/add-to-workspace"
-    },
-    {
-      "method": "POST",
-      "path": "/api/tools/connect"
-    },
-    {
       "method": "GET",
       "path": "/api/tools/connected"
     },
@@ -3006,10 +3002,6 @@
       "path": "/api/tools/refresh-connections"
     },
     {
-      "method": "DELETE",
-      "path": "/api/tools/remove-from-workspace/{app_name}"
-    },
-    {
       "method": "GET",
       "path": "/api/tools/stats"
     },
@@ -3024,10 +3016,6 @@
     {
       "method": "GET",
       "path": "/api/tools/sync/history"
-    },
-    {
-      "method": "GET",
-      "path": "/api/tools/workspace"
     },
     {
       "method": "GET",

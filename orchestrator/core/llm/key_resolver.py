@@ -56,6 +56,13 @@ class OwnKeyLookupFailed:
 def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = None,
                          agent_name: str = "", own_keys_only: bool = False) -> Optional[ResolvedKey]:
     """The key that pays for ``provider_name``'s calls in ``workspace_id``, or None."""
+    from core.llm.model_policy_install import current_install_policy
+
+    policy = current_install_policy()
+    if policy is not None and policy.provider == "bedrock":
+        if not policy.allows_provider(provider_name):
+            return None
+        return _role_key(provider_name, agent_name, own_key_lookup_failed=False)
     own_key_lookup_failed = False
     if workspace_id:
         byok = _own_key(db, provider_name, workspace_id)

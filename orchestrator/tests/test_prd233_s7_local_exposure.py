@@ -7,7 +7,6 @@ organisational features and hosting, never product capability).
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from services.plan_tiers import (
@@ -47,8 +46,9 @@ def test_saas_tiers_unchanged():
 
 
 def test_current_workspace_branches_on_edition_not_role():
-    # One seam: api/workspaces.py picks the profile by the billing capability (PRD-277),
-    # and the saas branch is the exact pre-existing call.
-    assert re.search(r'if editions\.current\(\)\.billing\s*\n\s*else exposure_for_local_edition\(\)', _WORKSPACES_SRC)
+    # One seam: api/workspaces.py picks the profile by the exposure_profile capability
+    # (PRD-277 + PRD-284 US-301), and the saas branch is the exact pre-existing call.
+    assert "editions.current().exposure_profile" in _WORKSPACES_SRC
     assert 'exposure_for_plan(workspace.plan or "basic")' in _WORKSPACES_SRC
     assert _WORKSPACES_SRC.count("exposure_for_local_edition()") == 1
+    assert _WORKSPACES_SRC.count("exposure_for_enterprise_edition()") == 1

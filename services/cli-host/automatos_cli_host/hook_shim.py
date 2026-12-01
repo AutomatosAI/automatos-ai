@@ -59,20 +59,36 @@ def _deny_claude_shaped(event: str, reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
-# The offline deny per CLI id. A CLI whose deny is ``{decision, reason}`` (gemini,
-# grok, agy) adds its entry with its adapter; an unknown id gets the Claude shape —
+def _deny_decision_reason(event: str, reason: str) -> dict:
+    """Decision/reason wire shape used by Antigravity (PRD-283)."""
+    return {"decision": "deny", "reason": reason}
+
+
+# The offline deny per CLI id. An unknown id gets the Claude shape —
 # the shim must always answer SOMETHING that is a refusal.
 _OFFLINE_DENY = {
     "claude": _deny_claude_shaped,
     "codex": _deny_claude_shaped,
     "copilot": _deny_claude_shaped,   # Copilot reads Claude-format hook output (PRD-253)
+    "antigravity": _deny_decision_reason,  # Antigravity reads {decision, reason} (PRD-283)
 }
+# CLIs whose hook contract expects explicit ``{}`` JSON on stdout for non-gated events
+# rather than empty output (PRD-283 S0.1).
+_EXPLICIT_EMPTY_CLIS = frozenset({"antigravity"})
+
+
+def _cli_id() -> str:
+    return (os.environ.get("AUTOMATOS_CLI") or "claude").strip().lower()
 
 
 def _deny(event: str, reason: str) -> str:
-    cli = (os.environ.get("AUTOMATOS_CLI") or "claude").strip().lower()
-    render = _OFFLINE_DENY.get(cli, _deny_claude_shaped)
+    render = _OFFLINE_DENY.get(_cli_id(), _deny_claude_shaped)
     return json.dumps(render(event, reason))
+
+
+def _write_non_gated_empty() -> None:
+    if _cli_id() in _EXPLICIT_EMPTY_CLIS:
+        sys.stdout.write("{}")
 
 
 def _argv_event(argv) -> str:
@@ -97,8 +113,10 @@ def _payload(raw: str, argv) -> dict:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
-    if not payload.get("hook_event_name") and _argv_event(argv):
-        payload["hook_event_name"] = _argv_event(argv)
+    if not payload.get("hook_event_name"):
+        event_name = payload.get("hookEventName") or _argv_event(argv)
+        if event_name:
+            payload["hook_event_name"] = event_name
     payload.setdefault("automatos_task_id", os.environ.get("AUTOMATOS_TASK_ID"))
     return payload
 
@@ -151,7 +169,9 @@ def _give_up(event: str) -> None:
     """The keyed channel stalled before the payload went: deny now, never let the CLI time out."""
     if event in _GATED_EVENTS:
         sys.stdout.write(_deny(event, UNREACHABLE))
-        sys.stdout.flush()
+    else:
+        _write_non_gated_empty()
+    sys.stdout.flush()
     os._exit(0)
 
 
@@ -200,9 +220,16 @@ def _ask_unix(sock_path: str, payload: dict, wait: float) -> str:
         while not buf.endswith(b"\n"):
             chunk = s.recv(65536)
             if not chunk:
-                break
+                raise EOFError("host closed hook socket before completing response")
             buf += chunk
     return buf.decode("utf-8", "replace").strip()
+
+
+def _fail_closed(event: str, reason: str) -> None:
+    if event in _GATED_EVENTS:
+        sys.stdout.write(_deny(event, reason))
+    else:
+        _write_non_gated_empty()
 
 
 def main(argv=None) -> int:
@@ -214,8 +241,8 @@ def main(argv=None) -> int:
         # agent's session in the agent's home, where these hooks are installed: someone
         # is at the keyboard, so the CLI's own prompts apply. Anywhere else a missing
         # socket is a misconfigured session: deny.
-        if event in _GATED_EVENTS and not os.environ.get("AUTOMATOS_TERMINAL"):
-            sys.stdout.write(_deny(event, NOT_CONFIGURED))
+        if not (event in _GATED_EVENTS and os.environ.get("AUTOMATOS_TERMINAL")):
+            _fail_closed(event, NOT_CONFIGURED)
         return 0
 
     # The host may hold PreToolUse while the approvals inbox answers; wait as
@@ -225,15 +252,18 @@ def main(argv=None) -> int:
     try:
         answer = _ask_keyed(sock_path, key, payload, wait) if key else _ask_unix(sock_path, payload, wait)
     except _NotTheHost:                   # nothing was sent to an impostor
-        if event in _GATED_EVENTS:
-            sys.stdout.write(_deny(event, NOT_THE_HOST))
+        _fail_closed(event, NOT_THE_HOST)
         return 0
     except (OSError, EOFError, ValueError, socket.timeout):
-        if event in _GATED_EVENTS:
-            sys.stdout.write(_deny(event, UNREACHABLE))
+        _fail_closed(event, UNREACHABLE)
         return 0
-    if answer and answer != "{}":
+    if not answer:
+        _fail_closed(event, UNREACHABLE)
+        return 0
+    if answer != "{}":
         sys.stdout.write(answer)
+    elif _cli_id() in _EXPLICIT_EMPTY_CLIS:
+        sys.stdout.write("{}")
     return 0
 
 

@@ -13,13 +13,50 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Save, RotateCcw, Brain, Zap, ChevronDown } from 'lucide-react'
+import { Save, RotateCcw, Brain, Zap, ChevronDown, AlertCircle } from 'lucide-react'
 import { InlineHelp } from '@/components/ui/help-tooltip'
 import { useWorkspaceModels } from '@/hooks/use-model-api'
+import { useModelPolicy } from '@/hooks/use-model-policy'
+import {
+  canonicalProvider,
+  isModelAllowedByPolicy,
+  MODEL_DISALLOWED_NOTICE,
+  type ModelPolicy,
+} from '@/lib/api/model-policy'
 import { chatProviders, hostsVendorModels, useProviderRegistry } from '@/hooks/use-provider-registry'
+import { ModelPolicyNotice } from './ModelPolicyNotice'
 import { OrchestratorConfig, THINKING_LEVELS } from './orchestrator-settings-config'
 
 type LLMChange = (key: string, value: string | number | string[] | null) => void
+type LLMPatch = (patch: Record<string, string | number | string[] | null>) => void
+
+interface OrchestratorModelOption {
+  id?: number
+  model_id: string
+  display_name: string
+  context_window: number
+  is_free?: boolean
+}
+
+function modelMatchesProvider(model: any, effectiveProvider: string, isAggregator: boolean): boolean {
+  if (!effectiveProvider) return true
+  const want = canonicalProvider(effectiveProvider)
+  if (model.serving_provider) return canonicalProvider(model.serving_provider) === want
+  if (canonicalProvider(model.provider) === want) return true
+  return isAggregator && (model.sourcing ?? model.tier) === 'aggregator'
+}
+
+function mergeLockedFallbackModels(
+  filtered: OrchestratorModelOption[],
+  policy: ModelPolicy,
+): OrchestratorModelOption[] {
+  if (!policy.locked || policy.allowed_models.length === 0) return filtered
+  const present = new Set(filtered.map((m) => m.model_id))
+  const missing = policy.allowed_models
+    .filter((id) => !present.has(id))
+    .map((id) => ({ model_id: id, display_name: id, context_window: 0 }))
+  return [...filtered, ...missing]
+}
 
 /**
  * The installed models the selected provider serves, and the providers to pick from.
@@ -29,26 +66,37 @@ type LLMChange = (key: string, value: string | number | string[] | null) => void
 export function useOrchestratorModelOptions(selectedProvider: string) {
   // Load workspace-installed models (same catalog agents use)
   const { data: allModels = [], isLoading: modelsLoading } = useWorkspaceModels()
+  const policy = useModelPolicy()
+  const effectiveProvider = policy.locked && policy.provider ? policy.provider : selectedProvider
 
-  // PRD-236: providers come from the backend registry; a provider that hosts
-  // vendor-prefixed ids (OpenRouter, NVIDIA) lists the aggregator-tier models.
+  // PRD-236 / PRD-284 US-302: providers come from the backend registry and are
+  // filtered to the install's locked provider when the model lock is active.
   const registry = useProviderRegistry()
-  const providerOptions = useMemo(() => chatProviders(registry), [registry])
+  const providerOptions = useMemo(() => {
+    const all = chatProviders(registry)
+    if (policy.locked && policy.provider) {
+      return all.filter((p) => canonicalProvider(p.slug) === policy.provider)
+    }
+    return all
+  }, [registry, policy.locked, policy.provider])
 
   const availableModels = useMemo(() => {
-    if (!Array.isArray(allModels)) return []
-    if (!selectedProvider) return allModels
-    // PRD-236 W1: an installed row is a ROUTE — list the ones served by the
-    // selected provider. Rows from an older API (no serving_provider) keep the
-    // vendor/aggregator heuristic.
-    const isAggregator = hostsVendorModels(registry, selectedProvider)
-    return allModels.filter((model: any) =>
-      model.serving_provider
-        ? model.serving_provider === selectedProvider
-        : model.provider === selectedProvider || (isAggregator && (model.sourcing ?? model.tier) === 'aggregator')
+    const list = Array.isArray(allModels) ? allModels : []
+    const isAggregator = hostsVendorModels(registry, effectiveProvider)
+    const filtered = list.filter((model: any) =>
+      modelMatchesProvider(model, effectiveProvider, isAggregator)
+      && isModelAllowedByPolicy(policy, model.serving_provider || model.provider, model.model_id),
     )
-  }, [allModels, selectedProvider, registry])
-  return { selectedProvider, providerOptions, availableModels, modelsLoading }
+    return mergeLockedFallbackModels(filtered, policy)
+  }, [allModels, effectiveProvider, registry, policy])
+
+  return {
+    selectedProvider: effectiveProvider,
+    providerOptions,
+    availableModels,
+    modelsLoading,
+    policy,
+  }
 }
 
 type ModelOptions = ReturnType<typeof useOrchestratorModelOptions>
@@ -59,14 +107,30 @@ interface OrchestratorLLMSectionProps {
   formData: Record<string, string>
   saving: boolean
   onLLMChange: LLMChange
+  onLLMPatch?: LLMPatch
   onOrchChange: (key: string, value: string | boolean) => void
   onInputChange: (key: string, value: string) => void
   onSave: () => void
   onReset: () => void
 }
 
+function isStoredOrchestratorDisallowed(
+  orchConfig: OrchestratorConfig | null,
+  policy: ModelPolicy,
+): boolean {
+  if (!policy.locked || !orchConfig?.llm) return false
+  const { provider, model_id } = orchConfig.llm
+  if (!provider && !model_id) return false
+  if (policy.provider && canonicalProvider(provider) !== policy.provider) return true
+  if (model_id && !isModelAllowedByPolicy(policy, provider, model_id)) return true
+  return false
+}
+
 export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
-  const { orchConfig, modelOptions, formData, saving, onLLMChange, onOrchChange, onInputChange, onSave, onReset } = props
+  const {
+    orchConfig, modelOptions, formData, saving,
+    onLLMChange, onLLMPatch, onOrchChange, onInputChange, onSave, onReset,
+  } = props
   const [llmOpen, setLlmOpen] = useState(true)
 
   return (
@@ -90,7 +154,13 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <CardContent className="space-y-6">
-            <LLMProviderModelFields orchConfig={orchConfig} modelOptions={modelOptions} onLLMChange={onLLMChange} />
+            <ModelPolicyNotice locked={modelOptions.policy.locked} />
+            <LLMProviderModelFields
+              orchConfig={orchConfig}
+              modelOptions={modelOptions}
+              onLLMChange={onLLMChange}
+              onLLMPatch={onLLMPatch}
+            />
             <LLMTuningFields orchConfig={orchConfig} onLLMChange={onLLMChange} onOrchChange={onOrchChange} />
             <LLMAdvancedSettings
               orchConfig={orchConfig}
@@ -121,72 +191,106 @@ interface LLMProviderModelFieldsProps {
   orchConfig: OrchestratorConfig | null
   modelOptions: ModelOptions
   onLLMChange: LLMChange
+  onLLMPatch?: LLMPatch
 }
 
-function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange }: LLMProviderModelFieldsProps) {
-  const { selectedProvider, providerOptions, availableModels, modelsLoading } = modelOptions
+function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange, onLLMPatch }: LLMProviderModelFieldsProps) {
+  const { selectedProvider, providerOptions, availableModels, modelsLoading, policy } = modelOptions
+  const effectiveProvider = policy.locked && policy.provider
+    ? policy.provider
+    : (orchConfig?.llm?.provider || '')
+  const storedDisallowed = isStoredOrchestratorDisallowed(orchConfig, policy)
+  const storedModel = orchConfig?.llm?.model_id || ''
+  const displayedModel = storedDisallowed ? '' : storedModel
+
+  const handleModelPick = (modelId: string) => {
+    if (policy.locked && policy.provider) {
+      if (onLLMPatch) {
+        onLLMPatch({ provider: policy.provider, model_id: modelId })
+      } else {
+        onLLMChange('provider', policy.provider)
+        onLLMChange('model_id', modelId)
+      }
+      return
+    }
+    onLLMChange('model_id', modelId)
+  }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div className="space-y-2">
-        <Label htmlFor="llm_provider" className="flex items-center gap-1">LLM Provider <InlineHelp id="settings.llm.provider" size="sm" /></Label>
-        <Select
-          value={orchConfig?.llm?.provider || ''}
-          onValueChange={(value) => onLLMChange('provider', value)}
+    <div className="space-y-4">
+      {storedDisallowed && (
+        <div
+          role="alert"
+          data-testid="orchestrator-model-disallowed"
+          className="flex items-start gap-2 rounded-lg border border-[hsl(var(--warning))]/20 bg-[hsl(var(--warning))]/10 p-2.5 text-xs text-[hsl(var(--warning))]"
         >
-          <SelectTrigger>
-            <SelectValue placeholder="Select LLM provider" />
-          </SelectTrigger>
-          <SelectContent>
-            {providerOptions.map((p) => (
-              <SelectItem key={p.slug} value={p.slug}>
-                {p.label}
-                {p.free ? ' (free tier)' : ''}
-              </SelectItem>
-            ))}
-            <SelectItem value="local">Local Model</SelectItem>
-          </SelectContent>
-        </Select>
-        {!orchConfig?.llm?.provider && (
-          <Badge variant="destructive" className="text-xs">Required</Badge>
-        )}
-      </div>
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            {MODEL_DISALLOWED_NOTICE}{' '}
+            (<span className="font-mono">{storedModel || 'unset'}</span>
+            {orchConfig?.llm?.provider ? ` via ${orchConfig.llm.provider}` : ''})
+          </span>
+        </div>
+      )}
 
-      <div className="space-y-2">
-        <Label htmlFor="llm_model" className="flex items-center gap-1">LLM Model <InlineHelp id="settings.llm.model" size="sm" /></Label>
-        <Select
-          value={orchConfig?.llm?.model_id || ''}
-          onValueChange={(value) => {
-            // PRD-236 W1: the list is already the selected provider's routes,
-            // so the pick never changes the provider (the tag is the route).
-            onLLMChange('model_id', value)
-          }}
-          disabled={modelsLoading || !selectedProvider}
-        >
-          <SelectTrigger>
-            <SelectValue placeholder={
-              modelsLoading
-                ? "Loading models..."
-                : !selectedProvider
-                  ? "Select provider first"
-                  : "Select model"
-            } />
-          </SelectTrigger>
-          <SelectContent>
-            {availableModels.length > 0 ? (
-              availableModels.map((model: { id?: number; model_id: string; display_name: string; context_window: number; is_free?: boolean }) => (
-                <SelectItem key={model.id ?? model.model_id} value={model.model_id}>
-                  {model.display_name}{model.is_free ? ' · free' : ''}
-                  {model.context_window >= 100000 && ` (${(model.context_window / 1000).toFixed(0)}K context)`}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="llm_provider" className="flex items-center gap-1">LLM Provider <InlineHelp id="settings.llm.provider" size="sm" /></Label>
+          <Select
+            value={effectiveProvider}
+            onValueChange={(value) => onLLMChange('provider', value)}
+            disabled={policy.locked && Boolean(policy.provider)}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder="Select LLM provider" />
+            </SelectTrigger>
+            <SelectContent>
+              {providerOptions.map((p) => (
+                <SelectItem key={p.slug} value={p.slug}>
+                  {p.label}
+                  {p.free ? ' (free tier)' : ''}
                 </SelectItem>
-              ))
-            ) : (
-              !modelsLoading && selectedProvider && (
-                <SelectItem value="__no_models__" disabled>No models available for {selectedProvider}</SelectItem>
-              )
-            )}
-          </SelectContent>
-        </Select>
+              ))}
+              {!policy.locked && <SelectItem value="local">Local Model</SelectItem>}
+            </SelectContent>
+          </Select>
+          {!effectiveProvider && (
+            <Badge variant="destructive" className="text-xs">Required</Badge>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="llm_model" className="flex items-center gap-1">LLM Model <InlineHelp id="settings.llm.model" size="sm" /></Label>
+          <Select
+            value={displayedModel}
+            onValueChange={handleModelPick}
+            disabled={modelsLoading || !selectedProvider}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder={
+                modelsLoading
+                  ? "Loading models..."
+                  : !selectedProvider
+                    ? "Select provider first"
+                    : "Select model"
+              } />
+            </SelectTrigger>
+            <SelectContent>
+              {availableModels.length > 0 ? (
+                availableModels.map((model: OrchestratorModelOption) => (
+                  <SelectItem key={model.id ?? model.model_id} value={model.model_id}>
+                    {model.display_name}{model.is_free ? ' · free' : ''}
+                    {model.context_window >= 100000 && ` (${(model.context_window / 1000).toFixed(0)}K context)`}
+                  </SelectItem>
+                ))
+              ) : (
+                !modelsLoading && selectedProvider && (
+                  <SelectItem value="__no_models__" disabled>No models available for {selectedProvider}</SelectItem>
+                )
+              )}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
     </div>
   )

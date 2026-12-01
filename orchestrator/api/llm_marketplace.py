@@ -207,11 +207,24 @@ def _model_to_out(
 
 def _find_route(db: Session, model_id: str, provider: Optional[str] = None) -> Optional[LLMModel]:
     """The catalogue row for a model id — the caller's route, else OpenRouter's, else any."""
+    from core.llm.model_policy_install import current_install_policy
+
     q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
+    if current_install_policy() is not None:
+        q = q.filter(LLMModel.status == "active")
     route = registry.normalize_slug(provider) if provider else None
     if route:
         return q.filter(LLMModel.serving_provider == route).first()
     return q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
+
+
+def _enforce_marketplace_model_policy(provider: Optional[str], model_id: str) -> None:
+    """Enforce PRD-284 install model lock on marketplace install writes (HTTP 422)."""
+    from core.llm.model_policy_install import check_install_chat_model
+
+    allowed, reason = check_install_chat_model(provider, model_id)
+    if not allowed:
+        raise HTTPException(status_code=422, detail=reason)
 
 
 def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str] = None) -> Optional[LLMModel]:
@@ -227,6 +240,10 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
         return m
     route = registry.normalize_slug(provider) if provider else None
     if route not in (None, "openrouter"):
+        return None
+    from core.llm.model_policy_install import check_install_chat_model
+
+    if not check_install_chat_model("openrouter", model_id)[0]:
         return None
 
     # F141: a model OpenRouter stopped listing (the sync made it inactive) never
@@ -558,9 +575,11 @@ def install_model(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
+    _enforce_marketplace_model_policy(provider, model_id)
     m = _get_or_create_from_cache(db, model_id, provider)
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}" + (f" on {provider}" if provider else ""))
+    _enforce_marketplace_model_policy(m.serving_provider, m.model_id)
 
     existing = (
         db.query(WorkspaceModel)

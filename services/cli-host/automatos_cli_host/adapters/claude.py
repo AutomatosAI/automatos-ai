@@ -32,6 +32,7 @@ from ..filelock import lock_exclusive
 from ..permission_modes import plan_text
 from ..presets import CliPreset
 from ..sandbox import claude_settings, unavailable_reason
+from ..session_files import host_config_dir
 from ..transcript import last_assistant_text, read_usage, transcript_path
 from .base import LaunchContext, Prepared, PresetAdapter, Refusal, ToolClass, ToolIntent, hook_command
 
@@ -299,16 +300,17 @@ class ClaudeAdapter(PresetAdapter):
                                github=ctx.dev_box)
 
     def prepare(self, ctx: LaunchContext) -> Prepared:
-        """The session's settings.json in the session dir (``--settings``: hooks,
-        and the sandbox unless the host turned it off), the folder-trust decision
-        recorded where Claude reads it, and — when the claim offered Automatos
-        tools — an ``mcp.json`` beside them (PRD-245 W1).
+        """The session's settings.json (``--settings``: hooks, and the sandbox
+        unless the host turned it off), the folder-trust decision recorded where
+        Claude reads it, and — when the claim offered Automatos tools — an
+        ``mcp.json`` beside it (PRD-245 W1). Both in the host-only config folder,
+        never the session folder the session's own tools may read and edit.
 
         The settings file never names an MCP server: that is a separate file, so
         ``--strict-mcp-config`` still means "this server and nothing else" and the
         operator's own servers never reach an unattended ticket."""
-        settings_path = write_settings(self.preset, ctx.session_dir / "settings.json",
-                                       sandbox=self._sandbox_settings(ctx))
+        config_dir = host_config_dir(ctx.session_dir)
+        settings_path = write_settings(self.preset, config_dir / "settings.json", sandbox=self._sandbox_settings(ctx))
         record_directory_trust(ctx.cwd)
         if self.preset.add_dir_flag:
             # Claude Code 2.1.326 asks before it adds a folder it has never been
@@ -319,7 +321,7 @@ class ClaudeAdapter(PresetAdapter):
                 log.warning("task %s: %s is still not trusted in Claude Code's state; the launch may stop on "
                             "Claude Code's trust question", ctx.task_id, ctx.session_dir)
         args = ["--settings", str(settings_path)]
-        mcp_path = write_mcp_config(ctx.session_dir / MCP_CONFIG_FILENAME, ctx.session_tools)
+        mcp_path = write_mcp_config(config_dir / MCP_CONFIG_FILENAME, ctx.session_tools)
         if mcp_path is not None and self.preset.mcp_config_flag:
             args += [self.preset.mcp_config_flag, str(mcp_path)]
         return Prepared(args=args)

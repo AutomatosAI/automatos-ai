@@ -51,7 +51,7 @@ _BASE64URL = re.compile(r"[A-Za-z0-9_\-+/]*={0,2}")
 _PATH_SEPARATORS = re.compile(r"[\\/]")
 
 INVALID_LINK = "That attachment link is not valid."
-NOT_CONNECTED = "Gmail isn't connected to this workspace. Connect it in Integrations, then try again."
+NOT_CONNECTED = "Gmail isn't connected to this workspace. Connect it on Tools & Integrations, then try again."
 NOT_FOUND = "That attachment wasn't found in Gmail. It may have been deleted."
 TOO_LARGE = f"This attachment is larger than {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB. Open it in Gmail instead."
 UNREADABLE = "Gmail did not return the attachment. Try again, or open it in Gmail."

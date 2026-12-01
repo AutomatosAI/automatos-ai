@@ -88,7 +88,12 @@ class RerankManager:
             logger.debug("RerankManager: no Cohere API key found, reranking disabled")
 
     def is_available(self) -> bool:
-        """Check if reranking is available (API key configured)."""
+        """Check if reranking is available (API key configured and allowed by install policy)."""
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, _reason = check_install_provider("cohere")
+        if not allowed:
+            return False
         self._load_config()
         return bool(self._api_key)
 
@@ -122,6 +127,15 @@ class RerankManager:
         Returns List[RerankResult] sorted by relevance descending.
         If unavailable, returns identity ordering (original indices).
         """
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("cohere")
+        if not allowed:
+            logger.info("RerankManager disabled under active install model policy: %s", reason)
+            return [
+                RerankResult(index=i, relevance_score=0.0)
+                for i in range(min(top_n, len(documents)))
+            ]
         self._load_config()
 
         if not self._api_key or not documents:

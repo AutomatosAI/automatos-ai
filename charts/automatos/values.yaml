@@ -110,16 +110,41 @@ edition:
       # The access rule (OIDC_REQUIRED_CLAIMS): claim=value rules separated by ';', which a
       # token must match before anyone is let in. Required for an issuer many organisations
       # share and with a default role; the API checks the rules and both cases at start.
+      # At a shared issuer the rule must name your organisation: hd=<domain> for Google,
+      # tid=<tenant-id> for Microsoft. Start-up checks only that some valid rule exists.
       requiredClaims: ""
       # Host names, separated by commas, besides the issuer's own, on which the provider's
       # metadata may put its token endpoint and keys (OIDC_ENDPOINT_HOSTS). No scheme, port,
-      # wildcard or address.
+      # wildcard or address. Each must resolve to public addresses: only the issuer's own host
+      # may resolve to a private one.
       endpointHosts: ""
       # A ConfigMap in the release's namespace holding the certificate authority of a provider
       # with a private certificate, under caKey. Mounted read-only at /etc/automatos/oidc-ca in
       # the API and the migration Job; OIDC_CA_BUNDLE_FILE names the file. Empty: none.
       caConfigMap: ""
       caKey: ca.crt
+    # Install-wide model and embedding lock (PRD-284 US-201). Empty provider: unlocked (the
+    # default), and every other field under models must also be empty (all-or-none lock).
+    # Set provider to "bedrock" to lock the install to AWS Bedrock via workload identity
+    # (config.AWS_USE_WORKLOAD_IDENTITY: "true" and config.AWS_REGION required). Mirrors
+    # automatos-enterprise's workload_roles.models structure.
+    #   provider               "" (unlocked) or "bedrock" (ENTERPRISE_LLM_PROVIDER)
+    #   chat.foundationModels  direct Bedrock chat model IDs (e.g. amazon.nova-lite-v1:0)
+    #   chat.inferenceProfiles geographic inference profile IDs (us., eu., apac., au., jp., global.)
+    #   default                required when chat has >1 entry; defaults to the sole entry when 1
+    #   system                 optional; defaults to default (ENTERPRISE_SYSTEM_MODEL)
+    #   embedding              required when provider is "bedrock" (e.g. amazon.titan-embed-text-v2:0);
+    #                          also derives EMBEDDING_PROVIDER, EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS,
+    #                          S3_VECTORS_DIMENSION and FIELD_EMBEDDING_DIM
+    # Embedding model IDs are refused in chat. Set these here, never in config.
+    models:
+      provider: ""
+      chat:
+        foundationModels: []
+        inferenceProfiles: []
+      default: ""
+      system: ""
+      embedding: ""
 
 # Extra non-secret settings for the API and the migration Job: any name config.py
 # reads. The chart already sets the edition, the worker URL and the workspace path, and
@@ -129,8 +154,12 @@ edition:
 # volumes), on HOME under api.readOnlyRootFilesystem (the chart sets it), on
 # DATABASE_SSLMODE and DATABASE_SSLROOTCERT (set `database` below), on OIDC_CLIENT_SECRET
 # (it goes in the Secret), and in the enterprise edition on each setting
-# edition.enterprise sets and on SESSION_COOKIE_NAME and SESSION_CSRF_HEADER, which the
-# enterprise web image fixes when it is built.
+# edition.enterprise sets (including ENTERPRISE_LLM_PROVIDER, ENTERPRISE_ALLOWED_MODELS,
+# ENTERPRISE_DEFAULT_MODEL, ENTERPRISE_SYSTEM_MODEL and ENTERPRISE_EMBEDDING_MODEL, plus
+# LLM_PROVIDER, LLM_MODEL, EMBEDDING_PROVIDER, EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS,
+# S3_VECTORS_DIMENSION, FIELD_EMBEDDING_DIM and AWS_BEARER_TOKEN_BEDROCK when
+# edition.enterprise.models.provider is set) and on SESSION_COOKIE_NAME and
+# SESSION_CSRF_HEADER, which the enterprise web image fixes when it is built.
 # Quote LOCAL_REMOTE_ACCESS: YAML reads a bare `off` as false, which the API refuses.
 config:
   ENVIRONMENT: production

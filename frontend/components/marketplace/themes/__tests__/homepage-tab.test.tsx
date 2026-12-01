@@ -37,7 +37,12 @@ vi.mock('@/hooks/use-marketplace-api', () => ({
 vi.mock('@/components/analytics/admin-workspace-switcher', () => ({ AdminWorkspaceSwitcher: () => null }))
 vi.mock('@/components/marketplace/cloud/sync-button', () => ({ SyncButton: () => null }))
 vi.mock('@/components/shared', () => ({
-  PageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+  PageHeader: ({ title, lede }: { title: string; lede?: string }) => (
+    <>
+      <h1>{title}</h1>
+      {lede && <p data-testid="lede">{lede}</p>}
+    </>
+  ),
   SearchInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
     <input aria-label="Search the marketplace" value={value} onChange={(event) => onChange(event.target.value)} />
   ),
@@ -47,7 +52,6 @@ vi.mock('@/components/marketplace/featured-showcase-card', () => ({ FeaturedShow
 vi.mock('@/components/marketplace/marketplace-packages-tab', () => ({
   MarketplacePackagesTab: () => <div data-testid="packages-tab" />,
 }))
-vi.mock('@/components/marketplace/marketplace-tools-tab', () => ({ MarketplaceToolsTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-agents-tab', () => ({ MarketplaceAgentsTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-playbooks-tab', () => ({ MarketplacePlaybooksTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-llms-tab', () => ({ MarketplaceLlmsTab: () => null }))
@@ -66,8 +70,10 @@ vi.mock('@/components/marketplace/themes/tab', async () => {
 })
 
 import { MarketplaceHomepage } from '../../marketplace-homepage'
+import { MEMBER_LEDE } from '../../public/copy'
 
-const TABS_AFTER_THEMES = ['Packages', 'Applications', 'Agents', 'Playbooks', 'LLMs', 'Capabilities']
+// PRD-286 W2: Applications left the Marketplace for Tools & Integrations.
+const TABS_AFTER_THEMES = ['Packages', 'Agents', 'Playbooks', 'LLMs', 'Capabilities']
 
 function chooseTab(name: string) {
   const tab = screen.getByRole('tab', { name })
@@ -109,7 +115,6 @@ describe('the Marketplace’s Themes tab', () => {
   })
 
   it.each([
-    ['tools', 'Applications'],
     ['playbooks', 'Playbooks'],
     ['packages', 'Packages'],
   ])('a ?tab=%s link opens %s', (param, name) => {
@@ -118,6 +123,19 @@ describe('the Marketplace’s Themes tab', () => {
 
     expect(screen.getByRole('tab', { name })).toHaveAttribute('data-state', 'active')
     expect(screen.getByRole('tab', { name: 'Themes' })).toHaveAttribute('data-state', 'inactive')
+  })
+
+  it('draws no Applications tab, for a member (PRD-286 W2)', () => {
+    render(<MarketplaceHomepage />)
+
+    expect(screen.queryByRole('tab', { name: /applications/i })).not.toBeInTheDocument()
+  })
+
+  it('says what the Marketplace lists in the member’s header line, and no longer promises tools', () => {
+    render(<MarketplaceHomepage />)
+
+    expect(screen.getByTestId('lede')).toHaveTextContent(MEMBER_LEDE)
+    expect(screen.getByTestId('lede')).not.toHaveTextContent(/\btools?\b|applications?|\bapps?\b/i)
   })
 
   it('an unknown ?tab= opens Themes', () => {

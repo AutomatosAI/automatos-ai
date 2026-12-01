@@ -304,32 +304,34 @@ class Config:
     COHERE_API_KEY: str = os.getenv("COHERE_API_KEY")
 
     # LLM settings - loaded from database system_settings
-    # Fallback defaults come from core.llm.defaults (single source of truth)
+    # Fallback defaults come from active install policy (PRD-284) or core.llm.defaults
     @property
     def LLM_PROVIDER(self) -> str:
-        """Get LLM provider from system settings (database) or environment."""
+        """Get LLM provider from system settings (database), install policy, or environment."""
         from core.llm.defaults import DEFAULT_LLM_PROVIDER
+        from core.llm.model_policy_install import current_install_policy
+
+        policy = current_install_policy()
+        fallback = policy.provider if policy else os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER)
         try:
             from core.llm.manager import get_system_setting
-            return get_system_setting(
-                "orchestrator_llm", "provider",
-                os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER),
-            )
-        except Exception:
-            return os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER)
+            return get_system_setting("orchestrator_llm", "provider", fallback)
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            return fallback
 
     @property
     def LLM_MODEL(self) -> str:
-        """Get LLM model from system settings (database) or environment."""
+        """Get LLM model from system settings (database), install policy, or environment."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
+        from core.llm.model_policy_install import current_install_policy
+
+        policy = current_install_policy()
+        fallback = policy.default_model if policy else os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
         try:
             from core.llm.manager import get_system_setting
-            return get_system_setting(
-                "orchestrator_llm", "model",
-                os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL),
-            )
-        except Exception:
-            return os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
+            return get_system_setting("orchestrator_llm", "model", fallback)
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            return fallback
 
     # PRD-256 US-008 (Decision D5): the one place a failover model could be set.
     # Empty by default: a provider that rate-limits or refuses a call fails the
@@ -646,6 +648,12 @@ class Config:
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.
     ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS: int = _whole_number_setting(
         "ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS", DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT)
+    # PRD-284 US-101: install-wide enterprise model lock (all unset by default = unlocked).
+    ENTERPRISE_LLM_PROVIDER: str = (os.getenv("ENTERPRISE_LLM_PROVIDER") or "").strip().lower()
+    ENTERPRISE_ALLOWED_MODELS: str = (os.getenv("ENTERPRISE_ALLOWED_MODELS") or "").strip()
+    ENTERPRISE_DEFAULT_MODEL: str = (os.getenv("ENTERPRISE_DEFAULT_MODEL") or "").strip()
+    ENTERPRISE_SYSTEM_MODEL: str = (os.getenv("ENTERPRISE_SYSTEM_MODEL") or "").strip()
+    ENTERPRISE_EMBEDDING_MODEL: str = (os.getenv("ENTERPRISE_EMBEDDING_MODEL") or "").strip()
     # PRD-277 §5.3, D-15: sessions (core/auth/sessions.py): two clocks, a __Host- cookie and the CSRF header; a bad clock stops enterprise only.
     SESSION_IDLE_MINUTES: int = _whole_number_setting("SESSION_IDLE_MINUTES", SESSION_IDLE_MINUTES_DEFAULT)
     SESSION_ABSOLUTE_HOURS: int = _whole_number_setting("SESSION_ABSOLUTE_HOURS", SESSION_ABSOLUTE_HOURS_DEFAULT)
@@ -1909,10 +1917,14 @@ class Config:
     HEALTH_POOL_STUCK_SECONDS: float = float(os.getenv("HEALTH_POOL_STUCK_SECONDS", "300"))
     # PRD-282 US-201: GET /health/ready reads the last database check, made in the
     # background this often (half the chart's 10 s readiness period, so its answer is
-    # never older than one probe)...
-    HEALTH_READY_CHECK_SECONDS: float = float(os.getenv("HEALTH_READY_CHECK_SECONDS", "5"))
-    # ...each given this long to answer, or it counts as unreachable.
-    HEALTH_READY_CHECK_TIMEOUT_SECONDS: float = float(os.getenv("HEALTH_READY_CHECK_TIMEOUT_SECONDS", "3"))
+    # never older than one probe)... At least 1 s: a zero or negative interval would open
+    # a database connection on every turn of the loop.
+    HEALTH_READY_CHECK_SECONDS: float = max(1.0, float(os.getenv("HEALTH_READY_CHECK_SECONDS", "5")))
+    # ...each given this long to answer, or it counts as unreachable. It also sets the
+    # check's own connection's libpq timeouts (core/database/readiness_engine.py, #1651).
+    # At least 1 s: shorter, a healthy database could never answer in time.
+    HEALTH_READY_CHECK_TIMEOUT_SECONDS: float = max(
+        1.0, float(os.getenv("HEALTH_READY_CHECK_TIMEOUT_SECONDS", "3")))
     # PRD-282 US-202: GET /health's dependency entries (Redis, object storage, the search
     # index, the memory store, the model provider) are each checked in the background this
     # often, on a timer of its own: an alarm hears within a minute, and two pings or
@@ -2966,8 +2978,33 @@ class Config:
         start_up = (OIDC_START_UP_SETTINGS + OIDC_SIGN_IN_SETTINGS + HOSTED_SERVICE_SETTING_NAMES
                     + DEVICE_PAIRING_SETTING_NAMES + DEVICE_TOKEN_MAX_AGE_SETTING_NAMES)
         check_start_up(capabilities, {**{name: getattr(self, name) for name in start_up},
+                                      **self._install_model_env(),
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
+
+    def _install_model_env(self) -> dict[str, object]:
+        """Raw env snapshot for PRD-284 install-wide model lock validation.
+
+        Reads ``AWS_REGION``, ``AWS_BEARER_TOKEN_BEDROCK``, and dimension vars directly
+        from ``os.environ`` so ``config.py``'s built-in defaults never mask unset or
+        explicitly configured values.
+        """
+        from core.llm.model_policy_install import (
+            DIMENSION_ENV_NAMES,
+            INSTALL_MODEL_SETTING_NAMES,
+        )
+
+        env: dict[str, object] = {name: getattr(self, name) for name in INSTALL_MODEL_SETTING_NAMES}
+        env["AWS_USE_WORKLOAD_IDENTITY"] = self.AWS_USE_WORKLOAD_IDENTITY
+        env["AWS_ACCESS_KEY_ID"] = self.AWS_ACCESS_KEY_ID or os.environ.get("AWS_ACCESS_KEY_ID") or ""
+        env["AWS_SECRET_ACCESS_KEY"] = self.AWS_SECRET_ACCESS_KEY or os.environ.get("AWS_SECRET_ACCESS_KEY") or ""
+        env["AWS_BEARER_TOKEN_BEDROCK"] = os.environ.get("AWS_BEARER_TOKEN_BEDROCK") or ""
+        env["AWS_REGION"] = os.environ.get("AWS_REGION") or ""
+        env["EMBEDDING_PROVIDER"] = self.EMBEDDING_PROVIDER or os.environ.get("EMBEDDING_PROVIDER") or ""
+        env["EMBEDDING_MODEL"] = self.EMBEDDING_MODEL or os.environ.get("EMBEDDING_MODEL") or ""
+        for dim_name in DIMENSION_ENV_NAMES:
+            env[dim_name] = os.environ.get(dim_name) or str(getattr(self, dim_name))
+        return env
 
     def validate(self) -> bool:
         """

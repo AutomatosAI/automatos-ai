@@ -44,6 +44,21 @@ class OpenRouterSyncService:
         Returns:
             Dict with sync statistics.
         """
+        from core.llm.model_policy_install import check_install_provider
+
+        allowed, reason = check_install_provider("openrouter")
+        if not allowed:
+            logger.info("OpenRouter sync skipped under active install model policy: %s", reason)
+            return {
+                "status": "skipped",
+                "models_synced": 0,
+                "models_added": 0,
+                "models_updated": 0,
+                "models_delisted": 0,
+                "delisting_held": False,
+                "errors_count": 0,
+                "reason": reason,
+            }
         logger.info("Starting full OpenRouter model sync")
         start_time = datetime.utcnow()
 

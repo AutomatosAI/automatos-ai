@@ -26,6 +26,7 @@ from automatos_cli_host.adapters.copilot_sandbox import missing as tools_missing
 from automatos_cli_host.adapters.copilot_sandbox import unavailable_reason
 from automatos_cli_host.presets import COPILOT
 from automatos_cli_host.sandbox import SessionSandbox
+from automatos_cli_host.session_files import host_config_dir
 
 TOKEN_MARKER = "marker-not-a-token"
 ACCOUNT = {"host": "https://github.com", "login": "octocat"}
@@ -264,7 +265,7 @@ def test_the_automatos_tools_ride_a_0600_file_and_the_token_never_argv(tmp_path,
     tools = {"names": ["board_summary"], "url": "http://127.0.0.1:8000/api/v1/session-tools/mcp", "token": "tok-123"}
     args, ctx = _argv(tmp_path, operator, session_tools=tools)
     value = args[args.index("--additional-mcp-config") + 1]
-    assert value == f"@{ctx.session_dir / 'mcp.json'}"
+    assert value == f"@{host_config_dir(ctx.session_dir) / 'mcp.json'}"   # never in the session's own folder
     path = Path(value[1:])
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     server = json.loads(path.read_text())["mcpServers"]["automatos"]
@@ -417,6 +418,25 @@ def test_the_hooks_and_the_ticket_are_reachable_inside_copilots_sandbox(tmp_path
     assert {str(state / n) for n in ("state.json", "host.log", "agents", "sessions/6")} <= denied
     assert not {str(state), str(state / "sessions"), str(ctx.session_dir), str(socket_path)} & denied
 
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_tools_file_is_host_only_and_copilots_sandbox_denies_it_on_the_first_launch(tmp_path, operator, earlier):
+    """The per-ticket token never sits in the session folder (granted to the session),
+    and the host-only config folder is among the sandbox's denials even when the
+    walk that builds them runs before the file is written — on the host's first
+    ticket, and when an earlier ticket already made the config folder."""
+    if earlier:
+        (tmp_path / "state" / "sessions" / ".host-config" / "6").mkdir(parents=True)
+    tools = {"names": ["board_summary"], "url": "http://127.0.0.1:8000/api/v1/session-tools/mcp", "token": "tok-1"}
+    a = _adapter(tmp_path, operator, sandbox=SessionSandbox())
+    ctx = _ctx(tmp_path, session_tools=tools, extra_dirs=(tmp_path / "state" / "sessions" / "7",))
+    prepared = a.prepare(ctx)
+    value = prepared.args[prepared.args.index("--additional-mcp-config") + 1]
+    config = host_config_dir(ctx.session_dir)
+    assert Path(value[1:]).parent == config and not (ctx.session_dir / "mcp.json").exists()
+    settings = json.loads((Path(prepared.env["COPILOT_HOME"]) / "settings.json").read_text())
+    denied = [Path(p) for p in settings["sandbox"]["userPolicy"]["filesystem"]["deniedPaths"]]
+    assert any(config == d or d in config.parents for d in denied), denied
 
 def test_deny_all_but_covers_everything_else_under_the_root(tmp_path):
     from automatos_cli_host.adapters.copilot_sandbox import deny_all_but

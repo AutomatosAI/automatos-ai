@@ -14,7 +14,7 @@ many organisations share, whether the CA file holds a certificate) it judges at 
 
 {{/* The settings the chart sets in the enterprise edition, which `config` must not set too. */}}
 {{- define "automatos.enterpriseSettings" -}}
-DEFAULT_WORKSPACE_ID FRONTEND_URL CLIENT_IP_HEADER CLIENT_IP_PROXY_COUNT ENTERPRISE_BOOTSTRAP_ADMINS ENTERPRISE_DEFAULT_ROLE OIDC_ISSUER OIDC_CLIENT_ID OIDC_DISPLAY_NAME OIDC_SCOPES OIDC_REQUIRED_CLAIMS OIDC_ENDPOINT_HOSTS OIDC_CA_BUNDLE_FILE ENTERPRISE_CALLS_THEME_REVOCATIONS ENTERPRISE_CALLS_CLOUD_SYNC ENTERPRISE_CALLS_CLOUD_ITEMS ENTERPRISE_DEVICE_PAIRING ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS
+DEFAULT_WORKSPACE_ID FRONTEND_URL CLIENT_IP_HEADER CLIENT_IP_PROXY_COUNT ENTERPRISE_BOOTSTRAP_ADMINS ENTERPRISE_DEFAULT_ROLE OIDC_ISSUER OIDC_CLIENT_ID OIDC_DISPLAY_NAME OIDC_SCOPES OIDC_REQUIRED_CLAIMS OIDC_ENDPOINT_HOSTS OIDC_CA_BUNDLE_FILE ENTERPRISE_CALLS_THEME_REVOCATIONS ENTERPRISE_CALLS_CLOUD_SYNC ENTERPRISE_CALLS_CLOUD_ITEMS ENTERPRISE_DEVICE_PAIRING ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS ENTERPRISE_LLM_PROVIDER ENTERPRISE_ALLOWED_MODELS ENTERPRISE_DEFAULT_MODEL ENTERPRISE_SYSTEM_MODEL ENTERPRISE_EMBEDDING_MODEL
 {{- end }}
 
 {{/*
@@ -171,6 +171,7 @@ edition.enterprise.clientIpProxyCount (CLIENT_IP_PROXY_COUNT) as trimmed text: e
 {{- include "automatos.validateEnterpriseRole" . }}
 {{- include "automatos.validateEnterpriseOidcText" . }}
 {{- include "automatos.validateHostedServices" . }}
+{{- include "automatos.validateEnterpriseModels" . }}
 {{- if not (or (kindIs "invalid" $enterprise.devicePairing) (kindIs "bool" $enterprise.devicePairing)) }}
 {{- fail "edition.enterprise.devicePairing must be true or false (ENTERPRISE_DEVICE_PAIRING), written without quotes: the API refuses to start otherwise" }}
 {{- end }}
@@ -263,6 +264,238 @@ one proxies append to. The header may not be RFC 7239's Forwarded, whose values 
 {{- end }}
 
 {{/*
+Install-wide Bedrock model and embedding lock (PRD-284 US-201). Canonical Bedrock geographic
+inference profile prefixes match orchestrator/core/llm/clients/bedrock_client.py.
+*/}}
+{{- define "automatos.bedrockProfilePrefixes" -}}
+us. eu. apac. au. jp. global.
+{{- end }}
+
+{{/* Required AWS_REGION prefix for a Bedrock inference profile prefix; empty for global. */}}
+{{- define "automatos.bedrockProfileRegionPrefix" -}}
+{{- $map := dict "eu." "eu-" "us." "us-" "apac." "ap-" "au." "ap-southeast-" "jp." "ap-northeast-" "global." "" -}}
+{{- get $map . -}}
+{{- end }}
+
+{{/* Known vector dimension for supported Bedrock embedding models; empty when unsupported. */}}
+{{- define "automatos.bedrockEmbeddingDimension" -}}
+{{- $map := dict "amazon.titan-embed-text-v2:0" "1024" -}}
+{{- get $map (toString . | trim) | default "" -}}
+{{- end }}
+
+{{/* "true" when a model ID (with or without a profile prefix) names a Bedrock embedding model. */}}
+{{- define "automatos.isBedrockEmbeddingId" -}}
+{{- $id := lower (toString . | trim) -}}
+{{- $stripped := $id -}}
+{{- range $p := include "automatos.bedrockProfilePrefixes" . | splitList " " -}}
+{{- if hasPrefix $p $stripped -}}
+{{- $stripped = trimPrefix $p $stripped -}}
+{{- end -}}
+{{- end -}}
+{{- if or (hasPrefix "amazon.titan-embed-" $stripped) (hasPrefix "cohere.embed-" $stripped) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Validates edition.enterprise.models (PRD-284 US-201): all-or-none lock, supported provider
+("bedrock"), workload identity and AWS_REGION requirements, foundation-model vs inference-profile
+separation and geography check, embedding-ID exclusion from chat, default/system membership,
+supported embedding model, and conflicting raw config keys.
+*/}}
+{{- define "automatos.validateEnterpriseModels" -}}
+{{- $enterprise := .Values.edition.enterprise | default dict -}}
+{{- $modelsRaw := $enterprise.models -}}
+{{- if not (or (kindIs "invalid" $modelsRaw) (kindIs "map" $modelsRaw)) }}
+{{- fail "edition.enterprise.models must be a map of provider, chat, default, system and embedding" }}
+{{- end }}
+{{- $models := $modelsRaw | default dict -}}
+{{- $knownKeys := list "provider" "chat" "default" "system" "embedding" -}}
+{{- range $key := keys $models | sortAlpha }}
+{{- if not (has $key $knownKeys) }}
+{{- fail (printf "edition.enterprise.models.%s is not a supported key: supported keys are provider, chat, default, system and embedding" $key) }}
+{{- end }}
+{{- end }}
+{{- range $field := list "provider" "default" "system" "embedding" }}
+{{- $val := index $models $field }}
+{{- if not (or (kindIs "invalid" $val) (kindIs "string" $val)) }}
+{{- fail (printf "edition.enterprise.models.%s must be a string" $field) }}
+{{- end }}
+{{- end }}
+{{- $chatRaw := $models.chat -}}
+{{- if not (or (kindIs "invalid" $chatRaw) (kindIs "map" $chatRaw)) }}
+{{- fail "edition.enterprise.models.chat must be a map of foundationModels and inferenceProfiles" }}
+{{- end }}
+{{- $chat := $chatRaw | default dict -}}
+{{- range $key := keys $chat | sortAlpha }}
+{{- if not (has $key (list "foundationModels" "inferenceProfiles")) }}
+{{- fail (printf "edition.enterprise.models.chat.%s is not a supported key: supported keys are foundationModels and inferenceProfiles" $key) }}
+{{- end }}
+{{- end }}
+{{- $foundationRaw := $chat.foundationModels -}}
+{{- if not (or (kindIs "invalid" $foundationRaw) (kindIs "slice" $foundationRaw)) }}
+{{- fail "edition.enterprise.models.chat.foundationModels must be a list of Bedrock foundation model IDs" }}
+{{- end }}
+{{- $profilesRaw := $chat.inferenceProfiles -}}
+{{- if not (or (kindIs "invalid" $profilesRaw) (kindIs "slice" $profilesRaw)) }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles must be a list of Bedrock inference profile IDs" }}
+{{- end }}
+{{- $foundation := $foundationRaw | default list -}}
+{{- $profiles := $profilesRaw | default list -}}
+{{- $provider := toString ($models.provider | default "") | trim -}}
+{{- $defaultModel := toString ($models.default | default "") | trim -}}
+{{- $systemModel := toString ($models.system | default "") | trim -}}
+{{- $embedding := toString ($models.embedding | default "") | trim -}}
+{{- if not $provider }}
+{{- if or (gt (len $foundation) 0) (gt (len $profiles) 0) $defaultModel $systemModel $embedding }}
+{{- fail "edition.enterprise.models.provider is empty, so edition.enterprise.models.chat, default, system and embedding must also be empty (all-or-none install lock): set edition.enterprise.models.provider to \"bedrock\", or leave all models fields empty" }}
+{{- end }}
+{{- else }}
+{{- if ne $provider "bedrock" }}
+{{- fail "edition.enterprise.models.provider must be \"bedrock\" (ENTERPRISE_LLM_PROVIDER): other providers are not supported for install-wide locking" }}
+{{- end }}
+{{- $config := .Values.config | default dict -}}
+{{- range $key := list "LLM_PROVIDER" "LLM_MODEL" "EMBEDDING_PROVIDER" "EMBEDDING_MODEL" "VECTOR_STORE_DIMENSIONS" "S3_VECTORS_DIMENSION" "FIELD_EMBEDDING_DIM" }}
+{{- if hasKey $config $key }}
+{{- fail (printf "config.%s cannot be set when edition.enterprise.models.provider is set: the chart derives model and embedding settings from edition.enterprise.models. Remove it from config" $key) }}
+{{- end }}
+{{- end }}
+{{- if hasKey $config "AWS_BEARER_TOKEN_BEDROCK" }}
+{{- fail "config.AWS_BEARER_TOKEN_BEDROCK cannot be set when edition.enterprise.models.provider is set: locked enterprise Bedrock installs require workload identity. Remove it from config" }}
+{{- end }}
+{{- $workloadId := toString (get $config "AWS_USE_WORKLOAD_IDENTITY" | default "") | trim -}}
+{{- if ne $workloadId "true" }}
+{{- fail "edition.enterprise.models.provider=\"bedrock\" requires config.AWS_USE_WORKLOAD_IDENTITY: \"true\": locked enterprise Bedrock installs authenticate via workload identity only" }}
+{{- end }}
+{{- $awsRegion := toString (get $config "AWS_REGION" | default "") | trim -}}
+{{- if not $awsRegion }}
+{{- fail "edition.enterprise.models.provider=\"bedrock\" requires a non-empty config.AWS_REGION" }}
+{{- end }}
+{{- $awsRegionLower := lower $awsRegion -}}
+{{- $prefixes := include "automatos.bedrockProfilePrefixes" . | splitList " " -}}
+{{- $modelIdPattern := `^[a-z0-9-]+\.[A-Za-z0-9.:_-]+$` -}}
+{{- $allowed := list -}}
+{{- range $raw := $foundation }}
+{{- if not (kindIs "string" $raw) }}
+{{- fail "edition.enterprise.models.chat.foundationModels entries must be strings" }}
+{{- end }}
+{{- $id := trim $raw }}
+{{- if or (not $id) (not (regexMatch $modelIdPattern $id)) }}
+{{- fail "edition.enterprise.models.chat.foundationModels entries must be non-empty model IDs matching ^[a-z0-9-]+\\.[A-Za-z0-9.:_-]+$ with no wildcards, whitespace or commas" }}
+{{- end }}
+{{- if include "automatos.isBedrockEmbeddingId" $id }}
+{{- fail "edition.enterprise.models.chat.foundationModels must not include embedding model IDs (amazon.titan-embed-*, cohere.embed-*): set edition.enterprise.models.embedding instead" }}
+{{- end }}
+{{- $lowerId := lower $id }}
+{{- range $p := $prefixes }}
+{{- if hasPrefix $p $lowerId }}
+{{- fail "edition.enterprise.models.chat.foundationModels must contain direct foundation model IDs without an inference profile prefix (us., eu., apac., au., jp., global.): move inference profiles to edition.enterprise.models.chat.inferenceProfiles" }}
+{{- end }}
+{{- end }}
+{{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
+{{- end }}
+{{- range $raw := $profiles }}
+{{- if not (kindIs "string" $raw) }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must be strings" }}
+{{- end }}
+{{- $id := trim $raw }}
+{{- if or (not $id) (not (regexMatch `^[^,\s]+$` $id)) }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must be non-empty inference profile IDs with no whitespace or commas" }}
+{{- end }}
+{{- if include "automatos.isBedrockEmbeddingId" $id }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles must not include embedding model IDs (amazon.titan-embed-*, cohere.embed-*): set edition.enterprise.models.embedding instead" }}
+{{- end }}
+{{- $matchedPrefix := "" }}
+{{- range $p := $prefixes }}
+{{- if and (hasPrefix $p $id) (gt (len (trimPrefix $p $id)) 0) }}
+{{- $matchedPrefix = $p }}
+{{- end }}
+{{- end }}
+{{- if not $matchedPrefix }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must start with a canonical Bedrock inference profile prefix (us., eu., apac., au., jp., global.) followed by a model ID" }}
+{{- end }}
+{{- $remainder := trimPrefix $matchedPrefix $id }}
+{{- $lowerRem := lower $remainder }}
+{{- range $p := $prefixes }}
+{{- if hasPrefix $p $lowerRem }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must not contain a double inference profile prefix (e.g. eu.us.* or global.eu.*)" }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch $modelIdPattern $remainder) }}
+{{- fail "edition.enterprise.models.chat.inferenceProfiles entries must have a valid Bedrock model ID after the profile prefix matching ^[a-z0-9-]+\\.[A-Za-z0-9.:_-]+$ with no wildcards, whitespace or commas" }}
+{{- end }}
+{{- $reqRegionPrefix := include "automatos.bedrockProfileRegionPrefix" $matchedPrefix }}
+{{- if and $reqRegionPrefix (not (hasPrefix $reqRegionPrefix $awsRegionLower)) }}
+{{- fail (printf "edition.enterprise.models.chat.inferenceProfiles: profile prefix %q does not match config.AWS_REGION (%s); expected an AWS_REGION starting with %q, or use global." $matchedPrefix $awsRegion $reqRegionPrefix) }}
+{{- end }}
+{{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
+{{- end }}
+{{- if eq (len $allowed) 0 }}
+{{- fail "edition.enterprise.models.chat must list at least one model in foundationModels or inferenceProfiles (ENTERPRISE_ALLOWED_MODELS)" }}
+{{- end }}
+{{- if and (gt (len $allowed) 1) (not $defaultModel) }}
+{{- fail "edition.enterprise.models.default is required when more than one chat model is listed in edition.enterprise.models.chat (ENTERPRISE_DEFAULT_MODEL)" }}
+{{- end }}
+{{- if and $defaultModel (not (has $defaultModel $allowed)) }}
+{{- fail "edition.enterprise.models.default must be one of the chat models listed in edition.enterprise.models.chat (ENTERPRISE_DEFAULT_MODEL)" }}
+{{- end }}
+{{- if and $systemModel (not (has $systemModel $allowed)) }}
+{{- fail "edition.enterprise.models.system must be one of the chat models listed in edition.enterprise.models.chat (ENTERPRISE_SYSTEM_MODEL)" }}
+{{- end }}
+{{- if not $embedding }}
+{{- fail "edition.enterprise.models.embedding is required when edition.enterprise.models.provider is \"bedrock\" (ENTERPRISE_EMBEDDING_MODEL)" }}
+{{- end }}
+{{- if not (include "automatos.bedrockEmbeddingDimension" $embedding) }}
+{{- fail "edition.enterprise.models.embedding must be a supported Bedrock embedding model (amazon.titan-embed-text-v2:0) (ENTERPRISE_EMBEDDING_MODEL)" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Renders the install-wide model lock and derived Bedrock embedding settings when enabled. */}}
+{{- define "automatos.enterpriseModelsEnv" -}}
+{{- $models := (.Values.edition.enterprise | default dict).models | default dict -}}
+{{- $provider := toString ($models.provider | default "") | trim -}}
+{{- if $provider }}
+{{- $chat := $models.chat | default dict }}
+{{- $allowed := list }}
+{{- range $raw := ($chat.foundationModels | default list) }}
+{{- $id := toString $raw | trim }}
+{{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
+{{- end }}
+{{- range $raw := ($chat.inferenceProfiles | default list) }}
+{{- $id := toString $raw | trim }}
+{{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
+{{- end }}
+{{- $defaultModel := toString ($models.default | default "") | trim }}
+{{- if not $defaultModel }}{{ $defaultModel = index $allowed 0 }}{{ end }}
+{{- $systemModel := toString ($models.system | default "") | trim }}
+{{- if not $systemModel }}{{ $systemModel = $defaultModel }}{{ end }}
+{{- $embedding := toString ($models.embedding | default "") | trim }}
+{{- $embeddingDim := include "automatos.bedrockEmbeddingDimension" $embedding }}
+- name: ENTERPRISE_LLM_PROVIDER
+  value: {{ $provider | quote }}
+- name: ENTERPRISE_ALLOWED_MODELS
+  value: {{ join "," $allowed | quote }}
+- name: ENTERPRISE_DEFAULT_MODEL
+  value: {{ $defaultModel | quote }}
+- name: ENTERPRISE_SYSTEM_MODEL
+  value: {{ $systemModel | quote }}
+- name: ENTERPRISE_EMBEDDING_MODEL
+  value: {{ $embedding | quote }}
+- name: EMBEDDING_PROVIDER
+  value: {{ $provider | quote }}
+- name: EMBEDDING_MODEL
+  value: {{ $embedding | quote }}
+- name: VECTOR_STORE_DIMENSIONS
+  value: {{ $embeddingDim | quote }}
+- name: S3_VECTORS_DIMENSION
+  value: {{ $embeddingDim | quote }}
+- name: FIELD_EMBEDDING_DIM
+  value: {{ $embeddingDim | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
 The enterprise API's settings, after the checks: nothing in any other edition. An optional
 value left empty is not rendered, so the API's own default holds.
 */}}
@@ -309,6 +542,7 @@ value left empty is not rendered, so the API's own default holds.
 - name: ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS
   value: {{ . | quote }}
 {{- end }}
+{{- include "automatos.enterpriseModelsEnv" . }}
 {{- end }}
 {{- end }}
 

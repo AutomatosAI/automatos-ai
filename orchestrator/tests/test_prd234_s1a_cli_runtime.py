@@ -104,6 +104,11 @@ def test_cli_requires_the_flag_a_provider_and_a_cli_model():
         ("copilot", "gpt-5.4", True),
         ("copilot", "openai/gpt-5", False),
         ("copilot", "GPT 5", False),
+        ("antigravity", "gemini-4-neon-high", True),
+        ("antigravity", "gemini-3.8-flash-medium", True),
+        ("antigravity", "claude-opus-5-5-high", True),
+        ("antigravity", "google/gemini-4", False),
+        ("antigravity", "Gemini 4", False),
         ("gemini", "gemini-pro", False),  # not a v1 provider
     ],
 )

@@ -1,7 +1,7 @@
 
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { getDefaultModelConfig } from '@/lib/llm-defaults'
 import {
@@ -29,7 +29,6 @@ import { Slider } from '@/components/ui/slider'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
-import { useTools } from '@/hooks/use-tools-api'
 import { PremiumIcon } from '@/components/shared'
 
 // API hooks
@@ -38,7 +37,8 @@ import { useModels, useUpdateAgentModelConfig } from '@/hooks/use-model-api'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { ModelSelector } from './model-selector'
 import { RuntimeSection, DEFAULT_RUNTIME_FIELDS, runtimeConfiguration, type RuntimeFields } from './runtime-section'
-import { ToolLogo } from '@/components/ui/tool-logo'
+import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
+import type { IdsUpdater, ToolIdsUpdate } from './tools-picker/agent-tools-picker'
 import { apiClient } from '@/lib/api-client'
 
 // Persona types
@@ -99,8 +99,6 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
 
   // API hooks
   const createAgentMutation = useCreateAgent()
-  const { data: toolsResponse, isLoading: toolsLoading } = useTools({ status: 'active', limit: 100 })
-  const availableTools = toolsResponse?.data || []
   const { data: models = [], isLoading: modelsLoading } = useModels()
   const updateModelConfigMutation = useUpdateAgentModelConfig()
   const { data: iconMappings = {} } = useSystemIcons()
@@ -164,14 +162,10 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
     }))
   }
 
-  const handleToolToggle = (toolId: number) => {
-    setAgentData(prev => ({
-      ...prev,
-      tools: prev.tools.includes(toolId)
-        ? prev.tools.filter(t => t !== toolId)
-        : [...prev.tools, toolId]
-    }))
-  }
+  // PRD-286 W3: the shared Tools tab changes the ticked app ids from what they are when it lands
+  const updateToolIds: ToolIdsUpdate = useCallback((update: IdsUpdater) => {
+    setAgentData(prev => ({ ...prev, tools: update(prev.tools) }))
+  }, [])
 
   const handleModelConfigChange = (key: string, value: any) => {
     setModelConfig(prev => ({ ...prev, [key]: value }))
@@ -878,57 +872,11 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
                       <CardHeader>
                         <CardTitle className="text-base">Select Tools</CardTitle>
                         <p className="text-sm text-muted-foreground">
-                          Choose the tools this agent can use
+                          Choose the apps this agent can use
                         </p>
                       </CardHeader>
                       <CardContent>
-
-                        {toolsLoading ? (
-                          <div className="grid grid-cols-2 gap-4">
-                            <div className="h-10 bg-secondary/20 animate-pulse rounded" />
-                            <div className="h-10 bg-secondary/20 animate-pulse rounded" />
-                          </div>
-                        ) : availableTools.length === 0 ? (
-                          <div className="text-center py-8 text-muted-foreground">
-                            No active tools found. Enable tools in the Tools Dashboard first.
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {(availableTools as any[]).map((tool: any) => {
-                              const actualToolId = tool.id
-
-                              return (
-                                <motion.div
-                                  key={tool.id}
-                                  className={`p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${agentData.tools.includes(actualToolId)
-                                    ? 'border-primary bg-primary/10'
-                                    : 'border-border/50 hover:border-primary/30'
-                                    }`}
-                                  onClick={() => handleToolToggle(actualToolId)}
-                                  whileHover={{ scale: 1.01 }}
-                                  whileTap={{ scale: 0.99 }}
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="flex items-center justify-center">
-                                      <ToolLogo
-                                        name={tool.name}
-                                        logo={tool.icon}
-                                        size={32}
-                                      />
-                                    </div>
-                                    <div>
-                                      <div className="font-medium">{tool.name}</div>
-                                      <div className="text-xs text-muted-foreground">{tool.provider}</div>
-                                    </div>
-                                  </div>
-                                  {agentData.tools.includes(actualToolId) && (
-                                    <Badge className="bg-primary text-primary-foreground">Selected</Badge>
-                                  )}
-                                </motion.div>
-                              )
-                            })}
-                          </div>
-                        )}
+                        <AgentToolsPicker selectedIds={agentData.tools} onChange={updateToolIds} />
                       </CardContent>
                     </Card>
                   </TabsContent>
@@ -943,7 +891,6 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
                         </p>
                       </CardHeader>
                       <CardContent>
-
                         {pluginsLoading ? (
                           <div className="space-y-2">
                             {[1, 2, 3].map((i) => (

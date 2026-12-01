@@ -19,6 +19,7 @@ from pathlib import Path
 from automatos_cli_host.config import HostConfig
 from automatos_cli_host.hook_server import HookServer
 from automatos_cli_host.session import Session
+from automatos_cli_host.session_files import host_config_dir
 
 from conftest import FAKE_CLAUDE
 
@@ -74,9 +75,11 @@ def test_happy_turn(short_tmp, fake_home, env_clean):
     assert out.transcript_path and Path(out.transcript_path).exists()
     assert s.proc is not None and s.proc.poll() is not None      # terminated after Stop
 
-    # Session files live under the host's state dir — nothing in the repo.
+    # Session files live under the host's state dir — nothing in the repo. The CLI's
+    # settings sit in the host-only config folder, out of the session's own folder.
     sdir = short_tmp / "state" / "sessions" / "42"
-    assert (sdir / "ticket.md").exists() and (sdir / "settings.json").exists() and (sdir / "system_prompt.md").exists()
+    assert (sdir / "ticket.md").exists() and (sdir / "system_prompt.md").exists()
+    assert (host_config_dir(sdir) / "settings.json").exists() and not (sdir / "settings.json").exists()
     assert not (workdir / ".automatos").exists()
     # The trust decision for the registered directory was recorded where Claude reads it.
     state = json.loads((fake_home / ".claude.json").read_text())

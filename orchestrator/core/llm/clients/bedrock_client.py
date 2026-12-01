@@ -27,6 +27,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from config import config as app_config
+from core.llm.model_policy_install import BEDROCK_PROFILE_PREFIXES as _PROFILE_PREFIXES
 
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
 from .bedrock_converse import answer, converse_messages, converse_tools, history_tools
@@ -41,8 +42,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 DEFAULT_REGION = "us-east-1"
-# Inference-profile prefixes: an ID that has one already is never offered another.
-_PROFILE_PREFIXES = ("us.", "eu.", "apac.", "jp.", "au.", "global.")
+# Inference-profile prefixes come from core.llm.model_policy_install.BEDROCK_PROFILE_PREFIXES.
 # An AWS access key ID (AKIA… long-term, ASIA… temporary): IAM, never a Bedrock API key.
 _ACCESS_KEY_ID = re.compile(r"^(AKIA|ASIA)[A-Z0-9]{16}$")
 _NOT_CONFIGURED = (

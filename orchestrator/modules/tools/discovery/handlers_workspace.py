@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from core.auth.clerk_person import clerk_person_row
-from core.composio.pending_connections import CONNECTED, NOT_CONNECTED, PENDING
+from core.composio.pending_connections import CONNECTED
+from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
 from modules.tools.discovery.memory_off import NOT_SAVED, memory_is_off, memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.memory_owner import owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
@@ -17,17 +18,18 @@ from modules.tools.discovery.rule_replaces import retires_what_it_replaces
 
 logger = logging.getLogger(__name__)
 
-# platform_list_connected_apps: the statuses it lists (the ones the Tools page lists), and what the
-# answer means. An agent's use of a connected app is gated by core/composio/tool_executor.py
-# (assignment, then connection), with the rule in core/composio/agent_apps.py; the note says that rule.
-LISTED_STATUSES = frozenset({CONNECTED, PENDING, NOT_CONNECTED})
-EXTERNAL_APP = "EXTERNAL"  # the assignments agent_apps.assignment_state counts as an agent's apps
+# platform_list_connected_apps: the apps it lists (the connected ones, as the Tools page lists them,
+# PRD-286 R7), and what the answer means. An agent's use of a connected app is gated by
+# core/composio/tool_executor.py (assignment, then connection), with the rule in
+# core/composio/agent_apps.py; the note says that rule.
+LISTED_STATUSES = frozenset({CONNECTED})
 CONNECTED_APPS_NOTE = (
-    "Apps with status active are connected for the whole workspace. pending is as recorded here, not yet "
-    "checked with Composio; added means it is in the workspace but not connected, so the owner reconnects "
-    "it on Tools & Integrations. assigned_to_agents counts the agents that have the app assigned and "
-    "switched on. An agent with no apps assigned can use every active app through composio_execute; an "
-    "agent with apps assigned can use only the active apps assigned and switched on for it."
+    "connected_apps are the apps connected for the whole workspace. needs_connecting are apps that "
+    "agents have assigned and switched on but the workspace has not connected, each with the agents "
+    "that need it: those agents cannot use it until the owner or an admin connects it on Tools & "
+    "Integrations. assigned_to_agents counts the agents that have the app assigned and switched on. "
+    "An agent with no apps assigned can use every connected app through composio_execute; an agent "
+    "with apps assigned can use only the connected apps assigned and switched on for it."
 )
 CONNECTED_APPS_UNREAD = (
     "Could not read this workspace's connected apps. Tell the owner the connections could not be checked "
@@ -154,29 +156,6 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": f"Memory service error: {e}"}
 
 
-def _assignment_counts(db: Session, workspace_id: UUID) -> Dict[str, int]:
-    """How many of the workspace's agents have each app assigned and switched on: the
-    EXTERNAL rows the executor's rule counts (``agent_apps.assignment_state``), each agent
-    once per upper-cased app name (connections are upper-cased; assignments are not always)."""
-    from core.models import Agent
-    from core.models.composio_cache import AgentAppAssignment
-
-    assignments = (
-        db.query(AgentAppAssignment.app_name, AgentAppAssignment.agent_id)
-        .join(Agent, AgentAppAssignment.agent_id == Agent.id)
-        .filter(
-            Agent.workspace_id == workspace_id,
-            AgentAppAssignment.is_active == True,  # noqa: E712
-            AgentAppAssignment.app_type == EXTERNAL_APP,
-        )
-        .all()
-    )
-    agents_by_app: Dict[str, Set[Any]] = {}
-    for row in assignments:
-        agents_by_app.setdefault((row.app_name or "").upper().strip(), set()).add(row.agent_id)
-    return {app: len(agents) for app, agents in agents_by_app.items()}
-
-
 def _roll_back(db: Session) -> None:
     """Leave the caller's session usable after a failed read: a failed statement aborts its transaction."""
     try:
@@ -190,59 +169,66 @@ def _app_name(connection: Dict[str, Any]) -> str:
 
 
 def _is_listed(connection: Dict[str, Any]) -> bool:
-    """The statuses the Tools page lists: active, pending and added (disconnected). Unlike that
-    page, a pending row is not checked with Composio here; it is read as recorded, as
-    ``composio_execute`` reads it."""
+    """Only a connected app is listed (PRD-286 R7): ``active``, as recorded. A pending row is not
+    connected until a listing settles it from Composio's record; nothing here asks Composio."""
     return bool(_app_name(connection)) and (connection.get("status") or "").lower() in LISTED_STATUSES
 
 
-def _listed_app(connection: Dict[str, Any], connected: Set[str], counts: Dict[str, int]) -> Dict[str, Any]:
-    """One connection: active when ``get_connected_apps`` counts it connected, else its own status.
-    ``connected_at`` is given only for a connected app; an added one's is from before it was disconnected."""
+def _listed_app(connection: Dict[str, Any], agents: AgentsByApp) -> Dict[str, Any]:
+    """One connected app, with how many of the workspace's agents have it assigned and switched on."""
     app = _app_name(connection)
-    is_connected = app in connected
-    connected_at = connection.get("connected_at") if is_connected else None
+    connected_at = connection.get("connected_at")
     return {
         "app_name": app,
-        "status": CONNECTED if is_connected else (connection.get("status") or "").lower(),
+        "status": CONNECTED,
         "connected_at": connected_at.isoformat() if connected_at else None,
-        "assigned_to_agents": counts.get(app, 0),
+        "assigned_to_agents": len(agents.get(app, [])),
     }
 
 
-def _connected_apps_answer(listed: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _needs_connecting_answer(waiting: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The apps agents need that are not connected, each named with the agents that need it."""
+    return [
+        {"app_name": app["app_name"], "display_name": app["display_name"],
+         "agents": [agent["name"] for agent in app["agents"]]}
+        for app in waiting
+    ]
+
+
+def _connected_apps_answer(listed: List[Dict[str, Any]], waiting: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
         "success": True,
         "connected_apps": listed,
         "count": len(listed),
-        "connected_count": sum(1 for app in listed if app["status"] == CONNECTED),
+        "connected_count": len(listed),
+        "needs_connecting": _needs_connecting_answer(waiting),
         "note": CONNECTED_APPS_NOTE,
     }
 
 
 async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The workspace's Composio connections, read through ``EntityManager`` as Socials and
-    ``composio_execute`` read them. Before, this listed the apps assigned to some agent, so an
-    app connected for the workspace but assigned to no agent was missing and Auto told the
-    owner it was not connected. ``get_connected_apps`` decides which are connected, and
-    settles a pending row that holds its Composio account id (nothing asks Composio); each
-    app also says how many agents have it assigned. A failed read rolls the session back."""
+    """The workspace's connected apps, read through ``EntityManager`` as Socials and
+    ``composio_execute`` read them, and the apps its agents need that are not connected
+    (``needs_connecting``, PRD-286 §4.2), named with those agents. Before, this listed the apps
+    assigned to some agent, so an app connected for the workspace but assigned to no agent was
+    missing and Auto told the owner it was not connected. A read only: nothing asks Composio and
+    nothing is written. Each app says how many agents have it assigned. A failed read rolls the
+    session back."""
     from core.composio.entity_manager import EntityManager
 
     try:
         manager = EntityManager(db)
         entity = manager.get_entity_by_workspace(workspace_id)
-        if not entity:
-            return _connected_apps_answer([])
-        connected = {app.upper().strip() for app in manager.get_connected_apps(workspace_id)}
-        connections = manager.get_entity_connections(entity["id"])  # read after the settle above
-        counts = _assignment_counts(db, workspace_id)
+        connections = manager.get_entity_connections(entity["id"]) if entity else []
+        listed_rows = [c for c in connections if _is_listed(c)]
+        agents = agents_by_app(db, workspace_id)
+        waiting = needs_connecting(db, workspace_id, connected={_app_name(c) for c in listed_rows}, agents=agents)
     except Exception:
         # Never an empty list here: that would read as "nothing is connected".
         logger.exception("[PlatformExecutor] could not read the connected apps of workspace %s", workspace_id)
         _roll_back(db)
         return {"success": False, "error": CONNECTED_APPS_UNREAD}
-    return _connected_apps_answer([_listed_app(c, connected, counts) for c in connections if _is_listed(c)])
+    return _connected_apps_answer([_listed_app(c, agents) for c in listed_rows], waiting)
 
 
 @defaults_the_source_type  # PRD-256 FX-013: source_type is optional; the turn's driver sets its default
@@ -519,8 +505,13 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
+
+        allowed, reason = check_system_setting_write(str(category), str(key), str(value))
+        if not allowed:
+            return {"success": False, "error": reason, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)

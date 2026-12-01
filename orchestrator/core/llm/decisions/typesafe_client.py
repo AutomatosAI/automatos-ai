@@ -147,6 +147,9 @@ class TypeSafeDecisionClient:
         purpose: str = "decision",
     ) -> Optional[DecisionResult]:
         """One attempt, bounded by ``timeout_s``; ``None`` on any failure."""
+        from core.llm.model_policy_install import enforce_install_chat_model
+
+        enforce_install_chat_model(self.provider, self.model)
         if not self.is_available():
             logger.info("[decision] no %s key — %s skipped", self.provider, purpose)
             return None

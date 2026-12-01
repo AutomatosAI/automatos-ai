@@ -1,7 +1,8 @@
 """PRD-277 Wave 4 part 2 (US-406): prd277_w4b_step_up_20261120, the part's one migration.
 
 * The revision chains onto ``prd277_w4_oidc_sign_ins_20261120``; Wave 6 part 2's
-  ``prd277_w6b_phone_sign_in_20261121`` chains onto it and is the one head both head pins name.
+  ``prd277_w6b_phone_sign_in_20261121`` chains onto it, and PRD-286 Wave 2's
+  ``prd286_w2_added_to_disconnected_20261201`` onto that, the one head both head pins name.
 * Its upgrade adds ``oidc_pending_sign_ins.step_up_session_id`` (a nullable UUID) only when missing,
   writing no row, adding no key and touching no other table; its downgrade drops exactly that column.
 * The model declares the same column: nullable, a UUID, no foreign key.
@@ -38,7 +39,7 @@ TABLE, COLUMN = "oidc_pending_sign_ins", "step_up_session_id"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO)\b")
 # Wave 6 part 2 (US-603) chains onto this revision and adds four more columns to the table.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-SPEND_CAP = "product_spend_cap_20261113"  # the one head, on PHONE_SIGN_IN
+SPEND_CAP = "product_spend_cap_20261113"  # the one head, after PRD-286 Wave 2 on PHONE_SIGN_IN
 
 
 def _constants(path: Path = MIGRATION) -> dict:
@@ -90,7 +91,8 @@ def test_the_revision_chains_onto_part_1_and_wave_6_part_2_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-277 Wave 6 part 2 chained prd277_w6b_phone_sign_in_20261121 onto this revision, so the one
-    # head is Wave 6 part 2's (tests/test_prd277_w6b_phone_sign_in_migration.py pins it).
+    # head was Wave 6 part 2's; PRD-286 Wave 2 chained prd286_w2_added_to_disconnected_20261201 onto
+    # that, so the one head is HEAD (tests/test_prd286_w2_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [PHONE_SIGN_IN]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {SPEND_CAP}

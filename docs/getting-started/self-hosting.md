@@ -53,7 +53,8 @@ message pointing at WSL2. What it needs, and what differs from macOS and Linux:
   standalone `copilot.exe`** (`winget install GitHub.Copilot`). A CLI installed
   with npm runs through a `.cmd` file, which the host refuses: `cmd.exe` would
   read the session's prompt as commands. **Codex** is not served on native
-  Windows; for Codex agents, run the host inside WSL2.
+  Windows (for Codex agents, run the host inside WSL2), and **Antigravity**
+  (`agy`) is macOS-only until Linux and Windows are verified.
 - **No session sandbox.** Claude Code sandboxes its commands on macOS and Linux
   only. Start the host with `--no-session-sandbox` on a machine you accept as
   isolated. Without it, every session is refused with that reason.
@@ -566,7 +567,12 @@ have a value, the request's `request_id`, `workspace_id`, `method` and `path`, t
 `span_id` of a trace being recorded, and `exception`, the whole traceback in one field. A message
 that cannot be built from its arguments is still one record, whose message says so and names the
 error. `workspace_id` is the workspace the request named in its header, not yet checked by
-sign-in. `request_id` is the request's `X-Request-ID`, keeping letters, digits and `._:-`, at
+sign-in, and only when it is a workspace id (a UUID); anything else leaves it out. `path` is
+the route the request was routed to, such as `/api/webhooks/ws/{workspace_key}`, never the
+values in it; a request no route matched carries its path with a webhook's key and a file hash
+collapsed. The access line collapses them too, and leaves out the query of the routes whose query
+carries a credential (sign-in's callback, a webhook's verification, the invitation lookup).
+`request_id` is the request's `X-Request-ID`, keeping letters, digits and `._:-`, at
 most 128 characters, or a new id when none is left; the response, a 500's body and every line of
 the request carry that one value. uvicorn's own lines are written the same way, in each server
 process and, with more than one, in the process that supervises them (the start script points
@@ -659,8 +665,8 @@ Readiness, not liveness, is the signal that it is usable:
 
 | URL | Meaning |
 |---|---|
-| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources), and one entry each for Redis, object storage, the search index, the memory store and the model provider: `up`, `down` or `not configured`, with `checked_at`, or `unchecked` with no time (no check has finished yet, the last result is stale, or the pod's role may not make the check; a refusal for permissions is logged once, naming the permission). Each is checked in the background every `HEALTH_DEPENDENCY_CHECK_SECONDS` (30 s), given `HEALTH_DEPENDENCY_CHECK_TIMEOUT_SECONDS` (3 s); a result older than three intervals and one time limit (93 s by default) counts as none. A bucket or index that does not exist yet reads `up` (the store answered), except a missing index with `S3_VECTORS_CREATE_IF_MISSING` off. The memory store left at its default address reads `not configured` when nothing answers there, so an install that relies on the default address cannot be told apart from one with no memory store when the store is down; set `QDRANT_URL` and it reads `down`. The model provider is never called: its entry is how the last call through the model manager ended (no connection, a time-out, a 5xx or the install's key refused reads `down`; one refused request does not), `unchecked` before the first call and 15 minutes after the last. Only the database changes the status code. `/metrics` carries the same as `automatos_dependency_up{dependency="..."}` (1 up, 0 down, no series otherwise), the database included; each server process reports its own. |
-| `http://localhost:8000/health/ready` | 503 `{"status": "starting"}` until the full boot finished, then 200 `{"status": "ready"}` while the database answers. The database is checked in the background every `HEALTH_READY_CHECK_SECONDS` (5 s), each check given `HEALTH_READY_CHECK_TIMEOUT_SECONDS` (3 s); a full connection pool still counts as ready, and a database that does not answer makes it 503 `{"status": "not_ready"}` until it does. A result older than three check intervals and one time limit (18 s by default) counts as no check at all (503, `"database": "unchecked"`). Redis plays no part. |
+| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources), and one entry each for Redis, object storage, the search index, the memory store and the model provider: `up`, `down` or `not configured`, with `checked_at`, or `unchecked` with no time (no check has finished yet, the last result is stale, or the store refused the pod's role with an explicit access-denied code; that refusal is logged once, naming the permission). A bare 403, which a wrong key, a bad signature or a revoked role also gives, reads `down`; on AWS that includes a role without `s3:ListBucket` on the documents bucket. Each is checked in the background every `HEALTH_DEPENDENCY_CHECK_SECONDS` (30 s), given `HEALTH_DEPENDENCY_CHECK_TIMEOUT_SECONDS` (3 s); a result older than three intervals and one time limit (93 s by default) counts as none. A bucket or index that does not exist yet reads `up` (the store answered) only where Automatos makes it on first use: the documents bucket with `S3_ENDPOINT_URL` set (MinIO), and the index with `S3_VECTORS_CREATE_IF_MISSING` on. Otherwise it reads `down`; on AWS a missing documents bucket is `down`, because Automatos does not create it there. The memory store left at its default address reads `not configured` when nothing answers there, so an install that relies on the default address cannot be told apart from one with no memory store when the store is down; set `QDRANT_URL` and it reads `down`. The model provider is never called: its entry is how the last call through the model manager ended (no connection, a time-out, a 5xx or the install's key refused reads `down` after 3 such calls in a row; fewer leave the entry as it was, and an answered call starts the count again; one refused request does not count), `unchecked` before the first call and 15 minutes after the last. Only the database changes the status code. `/metrics` carries the same as `automatos_dependency_up{dependency="..."}` (1 up, 0 down, no series otherwise), the database included; each server process reports its own. |
+| `http://localhost:8000/health/ready` | 503 `{"status": "starting"}` until the full boot finished, then 200 `{"status": "ready"}` while the database answers. The database is checked in the background every `HEALTH_READY_CHECK_SECONDS` (5 s), each check given `HEALTH_READY_CHECK_TIMEOUT_SECONDS` (3 s; both at least 1 s) on a connection of its own whose connect and TCP timeouts end at that limit; a full connection pool still counts as ready, and a database that does not answer makes it 503 `{"status": "not_ready"}` until it does. A result older than three check intervals and one time limit (18 s by default) counts as no check at all (503, `"database": "unchecked"`). Redis plays no part. |
 | `http://localhost:8000/health/bootstrap` | The per-stage boot report with timings. |
 | `http://localhost:8000/docs` | The OpenAPI reference. |
 
@@ -927,7 +933,7 @@ needs:
 
 - **`COMPOSIO_KEY`** (§7), each channel connected in Composio by the workspace
   (LinkedIn, X, Instagram as a professional account, TikTok, YouTube), and the action
-  cache synced (Settings → Tools → Sync), so every step of a channel's sequence is
+  cache synced (Sync, on the Tools & Integrations page, for system admins), so every step of a channel's sequence is
   known.
 - **X: your own X API app.** Composio removed its managed X credentials in February
   2026, so X is connected in Composio with the workspace's own X app. A refused X

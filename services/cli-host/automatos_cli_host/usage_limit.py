@@ -19,9 +19,20 @@ from typing import Optional, Tuple
 # month") and its rate limits (overall, per model, per session, weekly — all say
 # "rate limit"). Copilot's "No model available. Check policy enablement…" is NOT
 # a limit: it is the organisation's policy, an error the operator has to fix.
+# Antigravity (`agy` 1.5.20, PRD-283 S2.1; read from the binary's strings, not yet
+# seen live): its message "You have exhausted your quota on this model." and its
+# quota reason codes (`MODEL_QUOTA_EXHAUSTED`, `STOP_REASON_QUOTA_EXHAUSTED`, ...);
+# its `MODEL_RATE_LIMITED` reason is already covered above. Older `agy` also showed
+# the quota sentence for an empty Enterprise prepaid wallet; 1.5.20 says "Your
+# organization's prepaid balance is insufficient" instead, which is NOT a limit
+# (billing the operator has to fix), and nor is "image generation quota exceeded"
+# (one tool's quota, not the model's).
 _LIMIT = re.compile(
     r"hit\s+your\s+(?:[\w-]+\s+)?limit\b|usage[ _-]?limit|rate[ _-]?limit|Error:\s*(?:429|529)"
     r"|run out of (?:your )?(?:included )?AI credits|included AI credits for the month"
+    r"|exhausted\s+your\s+quota\s+on\s+this\s+model"
+    # a reason code as a whole token (MODEL_QUOTA_EXHAUSTED), never part of a longer name
+    r"|(?<![A-Za-z0-9])quota[ _-]?exhausted(?![A-Za-z0-9_])"
     r"|\"subtype\"\s*:\s*\"[^\"]*(?:error[^\"]*limit|rate_limit)",
     re.IGNORECASE,
 )

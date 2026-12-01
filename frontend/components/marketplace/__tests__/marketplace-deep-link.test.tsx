@@ -48,16 +48,6 @@ vi.mock('@/components/marketplace/package-detail-modal', () => ({
     </div>
   ),
 }))
-vi.mock('@/components/marketplace/marketplace-app-details-modal', () => ({
-  MarketplaceAppDetailsModal: (props: Closable & { open: boolean; app: { name: string } | null; onConnect: () => void; isConnected: boolean }) =>
-    props.open && props.app ? (
-      <div data-testid="app-modal">
-        {`${props.app.name} ${props.isConnected ? 'connected' : 'not connected'}`}
-        <button onClick={props.onConnect}>Add to Workspace</button>
-        <CloseButton onClose={props.onClose} />
-      </div>
-    ) : null,
-}))
 vi.mock('@/components/marketplace/marketplace-plugin-detail-modal', () => ({
   MarketplacePluginDetailModal: (props: Closable & { open: boolean; pluginId: string; isEnabled: boolean; onEnable: () => void }) =>
     props.open ? (
@@ -96,12 +86,6 @@ function answer(path: string): unknown {
       return query.get('type') === 'recipe' ? { id: 7, name: 'Weekly digest' } : undefined
     case '/api/marketplace/packages/growth-kit':
       return { id: 'p-1', slug: 'growth-kit', name: 'Growth kit', members: [], setup_manifest: {} }
-    case '/api/tools/marketplace':
-      return query.get('search') === 'github'
-        ? { apps: [{ app_name: 'GITHUB_ENTERPRISE', display_name: 'GitHub Enterprise' }, { app_name: 'GITHUB', display_name: 'GitHub', is_connected: false }] }
-        : { apps: [] }
-    case '/api/tools/connected':
-      return { apps: [] }
     case `/api/marketplace/plugins/${PLUGIN_ID}`:
       return { id: PLUGIN_ID, name: 'Linear' }
     case `/api/workspaces/${WORKSPACE}/plugins`:
@@ -143,7 +127,7 @@ async function settle() {
   }
 }
 
-const MODALS = ['item-modal', 'package-modal', 'app-modal', 'plugin-modal', 'llm-modal']
+const MODALS = ['item-modal', 'package-modal', 'plugin-modal', 'llm-modal']
 
 function expectNoModal() {
   for (const id of MODALS) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
@@ -174,7 +158,6 @@ describe('each tab’s item opens its modal', () => {
     ['recipes', '7', 'item-modal', 'recipe 7'],
     ['playbooks', '7', 'item-modal', 'recipe 7'],
     ['packages', 'growth-kit', 'package-modal', 'growth-kit'],
-    ['tools', 'github', 'app-modal', 'GITHUB not connected'],
     ['plugins', PLUGIN_ID, 'plugin-modal', `${PLUGIN_ID} not enabled`],
     ['llms', `openrouter:${FREE_ROUTE}`, 'llm-modal', FREE_ROUTE],
   ])('?tab=%s&item=%s opens %s on it', async (tab, item, modal, shown) => {
@@ -191,26 +174,6 @@ describe('each tab’s item opens its modal', () => {
     expect(api.get.mock.calls.map(([path]) => path)).toEqual([
       '/api/marketplace/llm/catalog?provider=openrouter&search=meta-llama%2Fllama-3.1-70b%3Afree&limit=200',
     ])
-  })
-
-  it('reads an application through the Applications tab’s catalogue and workspace-tools reads', async () => {
-    renderLink({ tab: 'tools', item: 'github', add: '1' })
-    await screen.findByTestId('app-modal')
-    await settle()
-
-    expect(api.get.mock.calls.map(([path]) => path)).toEqual([
-      '/api/tools/marketplace?search=github&limit=1000',
-      '/api/tools/connected',
-    ])
-  })
-
-  it('an application active in this workspace opens as connected, as its tab shows it', async () => {
-    api.get.mockImplementation(async (path: string) =>
-      path === '/api/tools/connected' ? { apps: [{ app_name: 'github', status: 'active' }] } : answer(path),
-    )
-    renderLink({ tab: 'tools', item: 'github', add: '1' })
-
-    expect(await screen.findByText('GITHUB connected')).toBeInTheDocument()
   })
 
   it('opens on the item alone, without add=1 (a shared link)', async () => {
@@ -243,7 +206,6 @@ const UNOPENED: readonly UnopenedCase[] = [
   { name: 'an agent that is not listed', tab: 'agents', item: '999', asked: true },
   { name: 'a package that is not listed', tab: 'packages', item: 'nope', asked: true },
   { name: 'a package key with a path in it', tab: 'packages', item: '../admin', asked: false },
-  { name: 'an application the catalogue does not hold', tab: 'tools', item: 'gitlab', asked: true },
   { name: 'a plugin key that is not a UUID', tab: 'plugins', item: '../../admin/plugins', asked: false },
   { name: 'a plugin that is not listed', tab: 'plugins', item: '11111111-2222-4333-8444-555555555555', asked: true },
   { name: 'an LLM key that is not a route', tab: 'llms', item: 'gpt-4o', asked: false },
@@ -260,6 +222,8 @@ const UNREAD: readonly UnreadCase[] = [
   { name: 'a Themes link (the Themes tab opens its own)', link: { tab: 'themes', item: 'acme.aurora', add: '1' } },
   { name: 'a link with no tab (Themes)', link: { item: 'acme.aurora', add: '1' } },
   { name: 'an overlong item', link: { tab: 'packages', item: 'a'.repeat(257), add: '1' } },
+  // PRD-286 W2 (D1): app/marketplace/page.tsx sends an old Applications link to Tools & Integrations.
+  { name: 'an old Applications link', link: { tab: 'tools', item: 'github', add: '1' } },
 ]
 
 describe('what opens nothing', () => {
@@ -294,7 +258,6 @@ describe('closing the modal', () => {
   it.each([
     ['agents', '12', 'item-modal'],
     ['packages', 'growth-kit', 'package-modal'],
-    ['tools', 'github', 'app-modal'],
     ['plugins', PLUGIN_ID, 'plugin-modal'],
     ['llms', `openrouter:${FREE_ROUTE}`, 'llm-modal'],
   ])('strips item and add from a ?tab=%s link, the tab kept', async (tab, item, modal) => {
@@ -307,23 +270,6 @@ describe('closing the modal', () => {
 })
 
 describe('nothing installs until the click', () => {
-  it('an application is added only when Add to Workspace is clicked', async () => {
-    renderLink({ tab: 'tools', item: 'github', add: '1' })
-    await screen.findByTestId('app-modal')
-    await settle()
-    expect(api.post).not.toHaveBeenCalled()
-
-    api.post.mockResolvedValue({ status: 'added' })
-    fireEvent.click(screen.getByRole('button', { name: 'Add to Workspace' }))
-
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Added to Workspace', expect.anything()))
-    expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/tools/add-to-workspace', { app_name: 'GITHUB' })
-    // The workspace's tools are read again, so the Applications tab behind shows the add too.
-    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === '/api/tools/connected')).toHaveLength(2))
-    api.post.mockClear() // the click's request, made; afterEach checks the load sent none
-  })
-
   it('a plugin is enabled only when Enable is clicked, then shows as enabled', async () => {
     renderLink({ tab: 'plugins', item: PLUGIN_ID, add: '1' })
     await screen.findByTestId('plugin-modal')

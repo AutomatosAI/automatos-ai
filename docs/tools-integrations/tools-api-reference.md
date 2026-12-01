@@ -90,7 +90,7 @@ The `/api/tools` router defines response models for marketplace metadata, aggreg
 
 `marketplace()` accepts optional `category` and `search` filters, plus `limit` and `offset`. The limit is constrained to the range 1–1000. It obtains the workspace’s entity and active connections through `EntityManager`, then forms a set of connected app names from database records; the route comments explicitly state that listing does not make Composio API calls to synchronize pending connections. [orchestrator/api/tools.py:159-181]()
 
-The frontend marketplace tab requests this endpoint with `limit=1000` and, when selected, a category query parameter. It maps the returned app records into the frontend `ComposioApp` shape. [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]()
+The All apps section of the Tools & Integrations page reads this endpoint, with the search text and category the person chose, and loads further pages as they scroll. The `exclude_connected` query parameter leaves out the apps the workspace has connected, so All apps lists only apps that can be connected.
 
 | Parameter | Meaning |
 |---|---|
@@ -98,6 +98,7 @@ The frontend marketplace tab requests this endpoint with `limit=1000` and, when 
 | `search` | Optional search filter. [orchestrator/api/tools.py:159-163]() |
 | `limit` | Page size; defaults to 100 and is bounded from 1 to 1000. [orchestrator/api/tools.py:159-164]() |
 | `offset` | Pagination offset; defaults to 0 and cannot be negative. [orchestrator/api/tools.py:159-164]() |
+| `exclude_connected` | When true, leaves out the apps this workspace has connected; defaults to false. [orchestrator/api/tools.py:192]() |
 
 `INTERNAL_APP_NAMES` identifies `RAG`, `MEMORY`, `NL2SQL`, and `CODEGRAPH` as internal app names. The provided excerpt defines this set but does not show the marketplace filtering implementation that may use it. [orchestrator/api/tools.py:104-104]()
 
@@ -105,7 +106,7 @@ The frontend marketplace tab requests this endpoint with `limit=1000` and, when 
 
 `StatsOut` and `IntegrationsStatusOut` define the data shapes for statistics and integration health, including connected app totals, cache size, key configuration, and sync status. The provided excerpt does not include the route decorators or handler implementations for these models, so exact paths and aggregation behavior are not specified here. [orchestrator/api/tools.py:130-147]()
 
-Sources: `[orchestrator/api/tools.py:104-147]()` `[orchestrator/api/tools.py:159-181]()` `[frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]()`
+Sources: `[orchestrator/api/tools.py:104-147]()` `[orchestrator/api/tools.py:159-181]()`
 
 ---
 
@@ -113,7 +114,7 @@ Sources: `[orchestrator/api/tools.py:104-147]()` `[orchestrator/api/tools.py:159
 
 Workspace app state is associated with a Composio entity. In the marketplace handler, `EntityManager.get_entity_by_workspace()` resolves the entity for `ctx.workspace_id`; `get_entity_connections()` returns its connections; and only records whose status is `active` contribute to the connected-app set. [orchestrator/api/tools.py:168-181]()
 
-The frontend separately fetches `/api/tools/connected` for workspace tools and reads the response’s `apps` field. It also initializes connection and disconnection mutations through `useInitiateConnection()` and `useDisconnectApp()`. [frontend/components/marketplace/marketplace-tools-tab.tsx:154-171]()
+The Tools & Integrations page fetches `/api/tools/connected` for the workspace's connected apps and reads the response’s `apps` field (connected apps only), `total`, and `needs_connecting` (the apps an agent has been given that are not connected yet, with the agents that need them). It connects an app with `POST /api/composio/connect/{app}` and disconnects it with `DELETE /api/composio/connections/{app}`, through `useInitiateConnection()` and `useDisconnectApp()`. Both routes need the `workspace:manage` permission, held by owners and admins.
 
 ### Workspace administration guard
 
@@ -121,13 +122,11 @@ The frontend separately fetches `/api/tools/connected` for workspace tools and r
 
 ### Connection request shape
 
-`ConnectIn` defines the request data used for connection initiation: `app_name`, optional `callback_url`, and optional `auth_scheme` and `auth_config_id` overrides. The comments identify `API_KEY` as an option for Shopify cases where the managed-install flow does not work, and `auth_config_id` as a way to pin a specific Composio configuration. [orchestrator/api/tools.py:149-157]()
+The connect route is `POST /api/composio/connect/{app_name}`. It needs the `workspace:manage` permission and takes an optional JSON body, `InitiateConnectionRequest`, with optional `callback_url`, `auth_scheme` and `auth_config_id`. The comments identify `API_KEY` as an option for Shopify cases where the managed-install flow does not work, and `auth_config_id` as a way to pin a specific Composio configuration. With no body, the callback address defaults to the app's `/tools/callback` page, and a reconnect reuses the auth scheme and configuration stored by an earlier connect. [orchestrator/api/composio.py:82-90]() [orchestrator/api/composio.py:289-300]() [orchestrator/api/composio_connect.py]()
 
-The Composio API defines corresponding hosted-auth request and response models. `InitiateConnectionRequest` accepts a callback URL and optional auth overrides; `InitiateConnectionResponse` returns a redirect URL, app name, and the selected auth configuration and scheme. [orchestrator/api/composio.py:82-98]()
+The route answers `InitiateConnectionResponse`: `redirect_url`, `app_name`, and the selected `auth_config_id` and `auth_scheme`. An empty `redirect_url` means the app is connected and needs no sign-in: it needs none, or Composio already holds a live account for it. Otherwise `redirect_url` is the Composio sign-in link and the connection stays pending until the sign-in is settled. When Composio is not configured the route answers 400 with the reason. When a sign-in cannot be started it answers 503 with a message that names the app, writes nothing, and logs the detail. [orchestrator/api/composio.py:92-98]() [orchestrator/api/composio_connect.py]()
 
-The provided `tools.py` excerpt shows the request model but not the connection route handler; accordingly, this page does not infer the exact `/api/tools` connection route or its persistence steps. [orchestrator/api/tools.py:149-157]()
-
-Sources: `[orchestrator/api/tools.py:73-102]()` `[orchestrator/api/tools.py:149-181]()` `[orchestrator/api/composio.py:82-98]()` `[frontend/components/marketplace/marketplace-tools-tab.tsx:154-171]()`
+Sources: `[orchestrator/api/tools.py:73-102]()` `[orchestrator/api/tools.py:159-181]()` `[orchestrator/api/composio.py:82-98]()` `[orchestrator/api/composio_connect.py]()`
 
 ---
 

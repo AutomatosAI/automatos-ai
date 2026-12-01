@@ -30,7 +30,10 @@ import { ChevronDown, Save, RotateCcw, Loader2 } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { HelpCircle } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
+import type { ModelPolicy } from '@/lib/api/model-policy'
+import { useModelPolicy } from '@/hooks/use-model-policy'
 import { chatProviders, useProviderRegistry } from '@/hooks/use-provider-registry'
+import { ModelPolicyNotice } from './ModelPolicyNotice'
 
 const LLM_BASIC = ['provider', 'model', 'temperature', 'max_tokens'] as const
 const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as const
@@ -50,12 +53,21 @@ const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = 
   },
 }
 
-// PRD-236: LLM providers come from the backend registry (see LLMTierCard body);
-// embeddings keep their own list until W2 puts them on the registry too.
-const EMBEDDING_PROVIDER_OPTIONS = ['openrouter', 'openai', 'google', 'cohere', 'huggingface_local', 'huggingface_api', 'disabled']
+// PRD-236 / PRD-284 US-302: LLM providers come from the backend registry (see
+// LLMTierCard body); embeddings include Bedrock and S3 Vectors for enterprise.
+export const EMBEDDING_PROVIDER_OPTIONS = [
+  'openrouter',
+  'openai',
+  'google',
+  'cohere',
+  'bedrock',
+  'huggingface_local',
+  'huggingface_api',
+  'disabled',
+]
 const LOCAL_MODEL_OPTION = 'local'
 
-const VECTOR_STORE_OPTIONS = ['pgvector', 'faiss', 'chroma', 'pinecone', 'weaviate']
+export const VECTOR_STORE_OPTIONS = ['pgvector', 's3vectors', 'faiss', 'chroma', 'pinecone', 'weaviate']
 
 interface LLMTierCardProps {
   category: 'orchestrator_llm' | 'system_llm' | 'embeddings'
@@ -66,6 +78,7 @@ interface LLMTierCardProps {
   onSave: (updates: Record<string, string>) => Promise<void> | void
   onReset: () => Promise<void> | void
   saving: boolean
+  modelPolicy?: ModelPolicy
 }
 
 function FieldTooltip({ description }: { description: string | null }) {
@@ -90,18 +103,53 @@ function humanizeKey(key: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+function providerOptionsFor(category: string, llmProviderOptions: string[], policy: ModelPolicy): string[] {
+  if (policy.locked && policy.provider) return [policy.provider]
+  return category === 'embeddings' ? EMBEDDING_PROVIDER_OPTIONS : llmProviderOptions
+}
+
+function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {
+  if (!policy.locked) return null
+  if (category === 'embeddings') {
+    return policy.embedding_model ? [policy.embedding_model] : null
+  }
+  return policy.allowed_models.length > 0 ? policy.allowed_models : null
+}
+
+function SelectField(props: {
+  id: string
+  labelEl: React.ReactNode
+  value: string
+  placeholder: string
+  options: string[]
+  disabled?: boolean
+  onChange: (next: string) => void
+}) {
+  return (
+    <div className="space-y-2" key={props.id}>
+      {props.labelEl}
+      <Select value={props.value} onValueChange={props.onChange} disabled={props.disabled}>
+        <SelectTrigger id={props.id}><SelectValue placeholder={props.placeholder} /></SelectTrigger>
+        <SelectContent>
+          {props.options.map((opt) => (
+            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 function renderField(
   setting: SystemSetting,
   category: string,
   value: string,
   onChange: (next: string) => void,
   llmProviderOptions: string[],
+  policy: ModelPolicy,
 ) {
   const id = `${category}_${setting.key}`
   const label = humanizeKey(setting.key)
-  const isProvider = setting.key === 'provider'
-  const isModel = setting.key === 'model'
-  const isVectorStore = setting.key === 'vector_store_type'
   const isBool = setting.value_type === 'boolean' || setting.value_type === 'bool'
   const isNumeric = setting.value_type === 'integer' || setting.value_type === 'float' || setting.value_type === 'int' || setting.value_type === 'number'
   const isFloat = setting.value_type === 'float'
@@ -113,37 +161,52 @@ function renderField(
     </Label>
   )
 
-  if (isProvider) {
-    const options = category === 'embeddings' ? EMBEDDING_PROVIDER_OPTIONS : llmProviderOptions
+  if (setting.key === 'provider') {
+    const options = providerOptionsFor(category, llmProviderOptions, policy)
     return (
-      <div className="space-y-2" key={id}>
-        {labelEl}
-        <Select value={value} onValueChange={onChange}>
-          <SelectTrigger id={id}><SelectValue placeholder="Select provider" /></SelectTrigger>
-          <SelectContent>
-            {options.map((opt) => (
-              <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <SelectField
+        key={id}
+        id={id}
+        labelEl={labelEl}
+        value={value}
+        placeholder="Select provider"
+        options={options}
+        disabled={policy.locked && Boolean(policy.provider)}
+        onChange={onChange}
+      />
     )
   }
 
-  if (isVectorStore) {
+  if (setting.key === 'vector_store_type') {
     return (
-      <div className="space-y-2" key={id}>
-        {labelEl}
-        <Select value={value} onValueChange={onChange}>
-          <SelectTrigger id={id}><SelectValue placeholder="Select vector store" /></SelectTrigger>
-          <SelectContent>
-            {VECTOR_STORE_OPTIONS.map((opt) => (
-              <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <SelectField
+        key={id}
+        id={id}
+        labelEl={labelEl}
+        value={value}
+        placeholder="Select vector store"
+        options={VECTOR_STORE_OPTIONS}
+        onChange={onChange}
+      />
     )
+  }
+
+  if (setting.key === 'model') {
+    const lockedModels = lockedModelOptionsFor(category, policy)
+    if (lockedModels) {
+      return (
+        <SelectField
+          key={id}
+          id={id}
+          labelEl={labelEl}
+          value={value}
+          placeholder="Select model"
+          options={lockedModels}
+          disabled={category === 'embeddings'}
+          onChange={onChange}
+        />
+      )
+    }
   }
 
   if (isBool) {
@@ -158,21 +221,6 @@ function renderField(
           />
           <span className="text-sm text-muted-foreground">{value === 'true' ? 'Enabled' : 'Disabled'}</span>
         </div>
-      </div>
-    )
-  }
-
-  if (isModel || setting.key === 'rerank_model' || setting.key === 'cache_dir') {
-    return (
-      <div className="space-y-2" key={id}>
-        {labelEl}
-        <Input
-          id={id}
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={setting.default_value || ''}
-        />
       </div>
     )
   }
@@ -192,6 +240,22 @@ function renderField(
   )
 }
 
+function normalizeLockedFormData(
+  category: LLMTierCardProps['category'],
+  data: Record<string, string>,
+  policy: ModelPolicy,
+): Record<string, string> {
+  if (!policy.locked) return data
+  const next = { ...data }
+  if (policy.provider && 'provider' in next) {
+    next.provider = policy.provider
+  }
+  if (category === 'embeddings' && policy.embedding_model && 'model' in next) {
+    next.model = policy.embedding_model
+  }
+  return next
+}
+
 export default function LLMTierCard({
   category,
   title,
@@ -201,9 +265,11 @@ export default function LLMTierCard({
   onSave,
   onReset,
   saving,
+  modelPolicy,
 }: LLMTierCardProps) {
   const [formData, setFormData] = useState<Record<string, string>>({})
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const policy = useModelPolicy(modelPolicy)
 
   // PRD-236: the LLM provider options are the registry's chat providers + local.
   const registry = useProviderRegistry()
@@ -217,8 +283,8 @@ export default function LLMTierCard({
     settings.forEach((s) => {
       initial[s.key] = s.value !== null && s.value !== undefined ? s.value : (s.default_value || '')
     })
-    setFormData(initial)
-  }, [settings])
+    setFormData(normalizeLockedFormData(category, initial, policy))
+  }, [settings, category, policy])
 
   const config = TIER_FIELD_GROUPS[category]
 
@@ -246,7 +312,7 @@ export default function LLMTierCard({
   }
 
   const handleSave = () => {
-    onSave(formData)
+    onSave(normalizeLockedFormData(category, formData, policy))
   }
 
   return (
@@ -259,10 +325,12 @@ export default function LLMTierCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        <ModelPolicyNotice locked={policy.locked} />
+
         {/* Basic fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {basicSettings.map((s) =>
-            renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions),
+            renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions, policy),
           )}
         </div>
 
@@ -278,7 +346,7 @@ export default function LLMTierCard({
             <CollapsibleContent className="mt-3">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {advancedSettings.map((s) =>
-                  renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions),
+                  renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions, policy),
                 )}
               </div>
             </CollapsibleContent>

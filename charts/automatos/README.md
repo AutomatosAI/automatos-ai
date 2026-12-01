@@ -171,8 +171,8 @@ or is one the API would refuse at start.
 | `edition.enterprise.oidc.clientId` | `OIDC_CLIENT_ID` | Required. The application's client id at the provider. |
 | `edition.enterprise.oidc.displayName` | `OIDC_DISPLAY_NAME` | The sign-in button's text, 1 to 64 characters, no `<` or `>`. Empty: "your organisation". |
 | `edition.enterprise.oidc.scopes` | `OIDC_SCOPES` | Separated by spaces, `openid` among them. Empty: `openid profile email`. |
-| `edition.enterprise.oidc.requiredClaims` | `OIDC_REQUIRED_CLAIMS` | The access rule: `claim=value` rules separated by `;`. The API requires one for an issuer many organisations share, and checks the rules' syntax at start. |
-| `edition.enterprise.oidc.endpointHosts` | `OIDC_ENDPOINT_HOSTS` | Host names, besides the issuer's, where the provider's metadata may put its token endpoint and keys. |
+| `edition.enterprise.oidc.requiredClaims` | `OIDC_REQUIRED_CLAIMS` | The access rule: `claim=value` rules separated by `;`. The API requires one for an issuer many organisations share, and checks the rules' syntax at start. At a shared issuer the rule must name your organisation (`hd=<domain>` for Google, `tid=<tenant-id>` for Microsoft); start-up cannot check that. |
+| `edition.enterprise.oidc.endpointHosts` | `OIDC_ENDPOINT_HOSTS` | Host names, besides the issuer's, where the provider's metadata may put its token endpoint and keys. They must resolve to public addresses: only the issuer's own host may resolve to a private one. |
 | `edition.enterprise.oidc.caConfigMap`, `caKey` | `OIDC_CA_BUNDLE_FILE` | A ConfigMap you create in the release's namespace holding the CA of a provider with a private certificate, under `caKey` (`ca.crt`). Mounted read-only at `/etc/automatos/oidc-ca` in the API and the Job. |
 | `edition.enterprise.defaultRole` | `ENTERPRISE_DEFAULT_ROLE` | `none` (the default), `viewer`, `editor` or `admin`: the role in the default workspace for anyone the access rule lets in. Any role but `none` needs `requiredClaims`. |
 | `edition.enterprise.bootstrapAdmins` | `ENTERPRISE_BOOTSTRAP_ADMINS` | `sub:<subject>` and `email:<address>` entries, separated by commas: install admins at their first sign-in. The API checks the entries at start. |
@@ -182,6 +182,11 @@ or is one the API would refuse at start.
 | `edition.enterprise.hostedServices.cloudItems` | `ENTERPRISE_CALLS_CLOUD_ITEMS` | `false` (the default) or `true`: the agents, Playbooks, packages and plugins a Sync brings from Automatos Cloud. Needs `cloudSync`. |
 | `edition.enterprise.devicePairing` | `ENTERPRISE_DEVICE_PAIRING` | `true` (the default) or `false`: whether people may pair their phones (PRD-277 US-601). Each person pairs their own phone from Settings, signed in as themselves, and the phone acts as that person with their current role. |
 | `edition.enterprise.deviceTokenMaxAgeDays` | `ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS` | `90` (the default): how many days, from 1 to 3650, a phone keeps its token after its person last paired it or signed in on it (PRD-277 US-601). There is no "off". |
+| `edition.enterprise.models.provider` | `ENTERPRISE_LLM_PROVIDER` | Empty (unlocked, the default) or `bedrock` (PRD-284 US-201). Locks the install to AWS Bedrock via workload identity (`config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` required). All-or-none: leave every field under `models` empty when `provider` is empty. |
+| `edition.enterprise.models.chat.foundationModels`, `chat.inferenceProfiles` | `ENTERPRISE_ALLOWED_MODELS` | Direct Bedrock chat model IDs (without a profile prefix, e.g. `amazon.nova-lite-v1:0`) and geographic inference profile IDs (starting with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`). Combined and deduplicated into a comma-separated allowlist. At least one entry is required when locked; embedding model IDs (`amazon.titan-embed-*`, `cohere.embed-*`) are refused here. |
+| `edition.enterprise.models.default` | `ENTERPRISE_DEFAULT_MODEL` | Default chat model ID (must be in `chat`). Required when `chat` lists more than one model; defaults to the sole entry when length is 1. |
+| `edition.enterprise.models.system` | `ENTERPRISE_SYSTEM_MODEL` | System LLM model ID (must be in `chat`). Optional; defaults to `default`. |
+| `edition.enterprise.models.embedding` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Required when `provider` is `bedrock`. Currently supports `amazon.titan-embed-text-v2:0` (1024 dimensions), automatically deriving all PRD-278 US-501 embedding and vector dimension settings. |
 
 The hosted services are off by default: an enterprise install calls none of Automatos's hosted
 services until you switch one on. Each is `true` or `false`, written without quotes; rendering
@@ -214,7 +219,7 @@ it or signed in on it longer ago than that is removed at its next request.
 Until that request, Settings lists the phone as expired and no push is sent to it.
 
 Signing in on a phone needs the provider to return `auth_time` in the ID token when the phone asks
-for a fresh sign-in, no earlier than the sign-in's start: Entra's optional claim, Google's
+for a fresh sign-in, no earlier than 60 seconds before the sign-in's start: Entra's optional claim, Google's
 project setting "Session age claims", Cognito's managed login (the PRD's §5.9). Without it every phone sign-in is refused and
 the app is told `sign_in_refused`; the reason is recorded in the `auth:sign_in_refused` audit row
 and in the API's warning log line. Such a phone pairs with a code from Settings instead.
@@ -281,6 +286,63 @@ Behind ingress-nginx with its default settings, which sets `X-Forwarded-For` and
 address it saw and passes on the `X-Forwarded-For` it received as `X-Original-Forwarded-For`, name
 `X-Original-Forwarded-For` and count the proxies in front of ingress-nginx.
 
+### Install-wide Bedrock model lock (`edition.enterprise.models`)
+
+`edition.enterprise.models` (PRD-284 US-201) locks an enterprise install to AWS Bedrock models and
+embeddings on first boot, mirroring `automatos-enterprise`'s `workload_roles.models` shape. It is
+read only when `edition.authEdition` is `enterprise` and rendered into both the API and the
+migration Job.
+
+- **Unlocked by default.** When `models.provider` is empty, nothing is rendered. Rendering stops if
+  any of `chat.foundationModels`, `chat.inferenceProfiles`, `default`, `system` or `embedding` is
+  set while `provider` is empty (all-or-none lock).
+- **Bedrock workload identity required.** Setting `models.provider: bedrock` requires
+  `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and a non-empty `config.AWS_REGION` (not
+  `AWS_DEFAULT_REGION`). Any other `provider` value is refused.
+- **Direct models vs geographic inference profiles.** Put direct foundation models (such as
+  `amazon.nova-lite-v1:0`) in `chat.foundationModels` and geographic inference profiles (starting
+  with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`) in `chat.inferenceProfiles`. Every model
+  ID (and the remainder after an inference profile's geo prefix) must match
+  `^[a-z0-9-]+\.[A-Za-z0-9.:_-]+$` (no wildcards, whitespace, commas or double geo prefixes).
+  Rendering stops on a profile prefix in `foundationModels`, on a missing or non-canonical prefix in
+  `inferenceProfiles`, on any embedding model ID (`amazon.titan-embed-*`, `cohere.embed-*`) in
+  `chat`, and on a regional prefix that does not match `config.AWS_REGION` (`eu.` → `eu-*`,
+  `us.` → `us-*`, `apac.` → `ap-*`, `au.` → `ap-southeast-*`, `jp.` → `ap-northeast-*`; `global.`
+  is allowed in any region).
+- **Default, system and embedding models.** When the combined `chat` list has one model, `default`
+  may be left empty and defaults to that entry; with more than one model, `default` is required.
+  `system` defaults to `default`. Both must appear in `chat`. `embedding` is required when locked
+  (currently `amazon.titan-embed-text-v2:0`) and derives `EMBEDDING_PROVIDER=bedrock`,
+  `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS=1024`, `S3_VECTORS_DIMENSION=1024` and
+  `FIELD_EMBEDDING_DIM=1024`.
+- **No conflicting raw `config` keys.** In the enterprise edition, `ENTERPRISE_LLM_PROVIDER`,
+  `ENTERPRISE_ALLOWED_MODELS`, `ENTERPRISE_DEFAULT_MODEL`, `ENTERPRISE_SYSTEM_MODEL` and
+  `ENTERPRISE_EMBEDDING_MODEL` are always refused in `config`. When `models.provider` is set, raw
+  `config` keys `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`,
+  `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` and
+  `AWS_BEARER_TOKEN_BEDROCK` are also refused.
+
+Example locked Bedrock values (EU region):
+
+```yaml
+edition:
+  authEdition: enterprise
+  enterprise:
+    models:
+      provider: bedrock
+      chat:
+        foundationModels:
+          - amazon.nova-lite-v1:0
+        inferenceProfiles:
+          - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+      default: eu.anthropic.claude-haiku-4-5-20251001-v1:0
+      system: amazon.nova-lite-v1:0
+      embedding: amazon.titan-embed-text-v2:0
+config:
+  AWS_USE_WORKLOAD_IDENTITY: "true"
+  AWS_REGION: eu-north-1
+```
+
 ## The worker in a namespace of its own
 
 `worker.namespace` puts the worker in a namespace other than the release's, so it can have its own pod security level, network rules and quotas. A Secret, a ServiceAccount and a PersistentVolumeClaim belong to one namespace, and the chart never creates a namespace, so you provide, before `helm install`:
@@ -331,7 +393,7 @@ Rendering stops with a message on a combination that cannot work:
   - to call any of Automatos's hosted services, each switched on under `edition.enterprise.hostedServices` (`themeRevocations`, `cloudSync`, `cloudItems`; all off by default, so nothing is called until you do).
   The chart then runs the enterprise web image (`frontend.enterpriseImage`), gives it `BACKEND_INTERNAL_URL`, `MEDIA_ORIGINS` (`frontend.mediaOrigins`) and `ENTERPRISE_CALLS_CLOUD_SYNC` (`edition.enterprise.hostedServices.cloudSync`), and gives the API and the migration Job the settings in [The enterprise edition](#the-enterprise-edition).
 - **`edition.authEdition` must be exactly `local`, `enterprise` or `saas`**, in lower case with no spaces; rendering stops on any other spelling. 0.10.0 documented `local` alone and rendered any value.
-- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (the three `ENTERPRISE_CALLS_*` hosted service settings among them) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`.
+- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (including the three `ENTERPRISE_CALLS_*` hosted service settings and the five `ENTERPRISE_LLM_PROVIDER`, `ENTERPRISE_ALLOWED_MODELS`, `ENTERPRISE_DEFAULT_MODEL`, `ENTERPRISE_SYSTEM_MODEL` and `ENTERPRISE_EMBEDDING_MODEL` model-lock settings) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. When `edition.enterprise.models.provider` is set, `config` also refuses `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` and `AWS_BEARER_TOKEN_BEDROCK`, and requires `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` (not `AWS_DEFAULT_REGION`).
 - **A released chart names one web image per published edition**, each by digest: `frontend.image` (local) and `frontend.enterpriseImage` (enterprise).
 - **`config.LOG_FORMAT` reaches the worker too** (PRD-282 US-303): set to `json`, the API and the worker each write one JSON record per line; the migration Job is given it as well, but the migration tool's own output stays text. Unset, nothing in the render changes. The API now honours `config.LOG_LEVEL` (`INFO` by default), which it ignored before: check yours before upgrading, since `DEBUG` now writes debug lines and is for a development install. Rendering now stops on a `LOG_LEVEL` or `LOG_FORMAT` the code does not read.
 
