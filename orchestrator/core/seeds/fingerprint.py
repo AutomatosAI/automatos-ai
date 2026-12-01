@@ -87,10 +87,12 @@ INPUT_GLOBS = ("scripts/seed_*.py",)
 UNHASHED_MODULES = ("core.models", "core.database", "config")
 # The config values the seeders read (seed_local_first_run, seed_system_settings,
 # seed_brand_designer, install_policy_seed, leader_stage and seed_models for your own model
-# server's list). AUTH_EDITION is read through core.editions.
+# server's list and the two size settings that judge its entries). AUTH_EDITION is read
+# through core.editions.
 CONFIG_NAMES = (
     "AUTH_EDITION",
     "CLI_RUNTIME_ENABLED",
+    "CONTEXT_FIT_MARGIN",
     "DEFAULT_WORKSPACE_ID",
     "ENTERPRISE_ALLOWED_MODELS",
     "ENTERPRISE_DEFAULT_MODEL",
@@ -99,6 +101,7 @@ CONFIG_NAMES = (
     "ENTERPRISE_SYSTEM_MODEL",
     "LOCAL_OPERATOR_EMAIL",
     "NEXT_PUBLIC_API_URL",
+    "OWN_MODEL_MIN_INPUT_TOKENS",
     "OWN_MODEL_MODELS",
 )
 # Never inputs: bytecode a run writes, and editor or Finder files on a bind mount.

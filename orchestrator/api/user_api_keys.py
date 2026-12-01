@@ -6,6 +6,7 @@ CRUD endpoints for user-provided API keys (Bring Your Own Key).
 Keys are encrypted at rest using the platform's EncryptionService.
 """
 
+import asyncio
 import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime
@@ -41,6 +42,10 @@ KEY_MIN_LENGTH = 8  # every provider whose key is not optional (PRD-285 §5.3)
 # A key this short is masked whole: showing any of it would show most of it.
 MASK_WHOLE_BELOW = KEY_MIN_LENGTH
 MASK_WHOLE = "********"
+# PRD-285 §5.3: the install's key for its own model server is OWN_MODEL_API_KEY and nothing else.
+OWN_SERVER_PLATFORM_KEY_REFUSED = (
+    "This install's key for its own model server is set with OWN_MODEL_API_KEY, not here."
+)
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
@@ -288,7 +293,9 @@ async def _validate_provider_key(
             tested_at=tested_at,
         )
     try:
-        message = check(provider, raw_key, base_url, workspace_id)
+        # The check is a blocking network call (up to AZURE_CHECK_TIMEOUT_SECONDS at a dead address):
+        # it runs in a worker thread so the event loop keeps serving every other request.
+        message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
     except KeyCheckFailed as refused:  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
         return ApiKeyValidation(valid=False, message=str(refused), tested_at=tested_at)
     except Exception as e:
@@ -324,17 +331,31 @@ def _workspace_key_provider(body: ApiKeyCreate) -> str:
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
-    refusal = workspace_key_refusal(provider)
-    if refusal:
-        raise HTTPException(400, refusal)
+    _refuse_workspace_key(provider)
     return provider
 
 
-def _key_to_store(provider: str, raw: str) -> str:
+def _refuse_workspace_key(provider: str) -> None:
+    """400 with ``workspace_key_refusal``'s sentence when this edition keeps the provider from a
+    workspace's own key (PRD-285 §5.2): checked when a key is saved and again when it is tested."""
+    refusal = workspace_key_refusal(provider) if provider_registry.get_spec(provider) else None
+    if refusal:
+        raise HTTPException(400, refusal)
+
+
+# PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in
+# place of the install's own key (OWN_MODEL_API_KEY).
+NO_KEY_NO_ADDRESS = "Enter your model server's address, or a key for this install's model server."
+
+
+def _key_to_store(provider: str, raw: str, endpoint: Optional[str] = None) -> str:
     """The key saved and checked: as given, or the no-key placeholder for an empty key where the
-    provider's key is optional (PRD-285 §5.3), so the row always decrypts to a key to send."""
+    provider's key is optional (PRD-285 §5.3), so the row always decrypts to a key to send. An empty
+    key with no address of its own is a 400 (``NO_KEY_NO_ADDRESS``)."""
     spec = provider_registry.get_spec(provider)
     if spec is not None and spec.key_optional and not raw.strip():
+        if not endpoint:
+            raise HTTPException(400, NO_KEY_NO_ADDRESS)
         return provider_registry.NO_KEY_PLACEHOLDER
     return raw
 
@@ -382,7 +403,7 @@ async def add_api_key(
     provider = _workspace_key_provider(body)
     endpoint = _key_endpoint(provider, body.base_url)
     workspace_id = _key_workspace(provider, body.workspace_id)
-    raw_key = _key_to_store(provider, body.api_key)
+    raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
     encrypted = encryption.encrypt(raw_key)
 
@@ -482,6 +503,7 @@ async def test_api_key(
     if not row:
         raise HTTPException(404, "API key not found")
     _enforce_install_provider(row.provider)
+    _refuse_workspace_key(row.provider)
 
     encryption = get_encryption_service()
     raw_key = encryption.decrypt(row.encrypted_key)
@@ -555,6 +577,9 @@ def _set_platform_key_provider(body: "PlatformKeyCreate") -> str:
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
+    spec = provider_registry.get_spec(provider)
+    if spec is not None and spec.kind == provider_registry.KIND_OWN:
+        raise HTTPException(400, OWN_SERVER_PLATFORM_KEY_REFUSED)
     if not provider_registry.platform_key_allowed(provider):
         # PRD-236 §Terms: NVIDIA's trial endpoint is BYO key only in saas.
         raise HTTPException(

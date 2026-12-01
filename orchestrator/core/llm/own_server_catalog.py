@@ -58,6 +58,9 @@ def _entry_fields(entry: Any) -> Dict[str, Any]:
     if not isinstance(model_id, str) or not model_id.strip() or len(model_id.strip()) > MAX_MODEL_ID_LENGTH:
         return {"refused": "model_id must be a name of 1 to 255 characters"}
     model_id = model_id.strip()
+    name_refusal = own.name_refusal(model_id)
+    if name_refusal:
+        return {"refused": name_refusal}
     context_window = entry.get("context_window")
     max_output = entry.get("max_output_tokens")
     if max_output is None and isinstance(context_window, int) and not isinstance(context_window, bool):
@@ -123,7 +126,10 @@ def _deactivate_unnamed(db: Any, named_ids: set) -> int:
 
 
 def _install_for_workspaces(db: Any, rows: List[Any], default_workspace_id: Optional[str]) -> int:
-    """Install each row for every active workspace that has never had it, so the pickers list it."""
+    """Install each row for every active workspace that has never had it, so the pickers list it. With
+    no rows, nothing is asked of the database: most installs name no models of their own."""
+    if not rows:
+        return 0
     from core.llm.bedrock_catalog import _active_workspace_ids
     from core.models.core import WorkspaceModel
 

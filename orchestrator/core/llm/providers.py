@@ -498,7 +498,9 @@ def to_public_dict(spec: ProviderSpec, billing: Optional[bool] = None,
         "embeddings": spec.embeddings,
         "byok": workspace_key_allowed(spec.slug, guarded),
         "key_optional": spec.key_optional,
-        "platform_key": platform_key_allowed(spec.slug, billing),
+        # Your own model server's install key is OWN_MODEL_API_KEY only (PRD-285 §5.3): the platform
+        # keys card never offers it, though the resolver still reads that setting.
+        "platform_key": spec.kind != KIND_OWN and platform_key_allowed(spec.slug, billing),
         "hosts_vendor_models": spec.hosts_vendor_models,
         "free": spec.free,
         "key_placeholder": spec.key_placeholder,

@@ -36,7 +36,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.llm import endpoint_check, key_resolver
 from core.llm import own_server_models as own
-from core.llm.byok_endpoint import endpoint_http_client
+from core.llm.byok_endpoint import endpoint_http_client, workspace_key_refusal
 from core.llm.providers import NO_KEY_PLACEHOLDER
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,11 @@ def _workspace(ctx: RequestContext) -> Any:
 
 
 def _require_own_server(db: Session, workspace_id: Any) -> None:
-    """409 unless this workspace's calls go to its own server."""
+    """409 unless this workspace's calls go to its own server. Where this edition does not allow a
+    workspace's own server (PRD-285 §5.2), the 409 says so, whatever row was saved before."""
+    refusal = workspace_key_refusal(own.OWN_SERVER)
+    if refusal:
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal)
     try:
         serving = own.serving_workspace(db, workspace_id)
     except own.ServingServerUnknown as unknown:
@@ -98,11 +102,12 @@ def _workspace_server(db: Session, workspace_id: Any) -> Tuple[str, str]:
 
 
 def _listed(listed: List[Any], added: set) -> List[Dict[str, Any]]:
-    """The server's models as the screen reads them: name, reported window or null, already added."""
+    """The server's models as the screen reads them: name, reported window or null, already added. A
+    name longer than a model name may be (``MAX_NAME_LENGTH``) is left out: it could never be added."""
     models = []
     for item in listed:
         model_id = getattr(item, "id", None)
-        if isinstance(model_id, str) and model_id:
+        if isinstance(model_id, str) and model_id and len(model_id) <= MAX_NAME_LENGTH:
             models.append({"model_id": model_id, "context_window": own.reported_context_window(item),
                            "added": model_id in added})
     return models
@@ -157,6 +162,9 @@ def add_model(
     model_id = body.model_id.strip()
     if not model_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, NAME_REQUIRED)
+    name_refused = own.name_refusal(model_id)
+    if name_refused:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, name_refused)
     _enforce_marketplace_model_policy(own.OWN_SERVER, model_id)  # PRD-284's install lock
     _require_own_server(db, workspace_id)
     max_output = body.max_output_tokens

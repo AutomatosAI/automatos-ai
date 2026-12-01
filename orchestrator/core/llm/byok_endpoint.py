@@ -30,6 +30,9 @@ from core.llm.clients.azure_v1 import v1_base_url
 
 # PRD-285 §5.2: an address kept as typed must name its scheme; the server calls nothing else.
 _ADDRESS_SCHEMES = ("http://", "https://")
+MALFORMED_ADDRESS = "That address can't be read. Check it and try again."
+# A key in the address's query would be stored and logged in clear; the key field is encrypted.
+QUERY_REFUSED = "The address can't have a ? or # part. Put the key in the key field."
 
 
 class EndpointRefused(ValueError):
@@ -84,7 +87,7 @@ def clean_endpoint(provider: Optional[str], raw: Optional[str], guarded: Optiona
         return None
     if not takes_endpoint(provider):
         raise EndpointRefused(f"A {provider} key takes no endpoint.")
-    if "@" in urlsplit(text if "://" in text else f"https://{text}").netloc:
+    if "@" in _split(text if "://" in text else f"https://{text}").netloc:
         # A credential in the URL would be stored and logged in clear; the key field is encrypted.
         raise EndpointRefused("Put the key in the key field, not in the endpoint URL.")
     url = _normalised(provider, text)
@@ -102,10 +105,20 @@ def _normalised(provider: Optional[str], text: str) -> str:
             return v1_base_url(text)
         except ValueError as exc:
             raise EndpointRefused(str(exc)) from exc
-    parts = urlsplit(text)
+    parts = _split(text)
     if not text.lower().startswith(_ADDRESS_SCHEMES) or not parts.hostname:
         raise EndpointRefused("The address must start with http:// or https:// and name a host.")
+    if parts.query or parts.fragment:
+        raise EndpointRefused(QUERY_REFUSED)
     return text
+
+
+def _split(text: str) -> Any:
+    """``urlsplit(text)``; a malformed address (``http://[::1``) is an ``EndpointRefused``, not a crash."""
+    try:
+        return urlsplit(text)
+    except ValueError as exc:
+        raise EndpointRefused(MALFORMED_ADDRESS) from exc
 
 
 def endpoint_refusal(url: str, guarded: Optional[bool] = None) -> Optional[str]:

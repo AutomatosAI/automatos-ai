@@ -83,11 +83,17 @@ def _seed_bedrock_catalog() -> None:
 
 def _seed_own_server_models() -> None:
     """PRD-285 §5.4: the install's own model server's models (``OWN_MODEL_MODELS``). Runs before the
-    Bedrock section, so a Bedrock install lock still retires every row it does not allow."""
+    Bedrock section, so a Bedrock install lock still retires every row it does not allow.
+
+    The two size settings decide which entries are accepted (``own_server_models.size_refusal``), so
+    they are read here, where the seed fingerprint sees them (``CONFIG_NAMES``): a change to either
+    runs the seeds again."""
     from config import config
     from core.database.database import get_db_session
     from core.llm.own_server_catalog import sync_own_server_catalog
 
+    logger.info("Own model server models judged with CONTEXT_FIT_MARGIN %s and OWN_MODEL_MIN_INPUT_TOKENS %s",
+                config.CONTEXT_FIT_MARGIN, config.OWN_MODEL_MIN_INPUT_TOKENS)
     with get_db_session() as db:
         sync_own_server_catalog(db, config.OWN_MODEL_MODELS, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
 

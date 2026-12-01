@@ -697,10 +697,11 @@ def list_categories(db: Session = Depends(get_db)):
 
 @router.get("/providers", response_model=List[Dict[str, Any]])
 def list_providers(db: Session = Depends(get_db)):
-    """Serving providers with route counts."""
+    """Serving providers with route counts. The route has no caller's workspace, so ``own_server``
+    counts the install's own rows only, never a workspace's (PRD-285 §5.4)."""
     rows = (
         db.query(LLMModel.serving_provider, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active")
+        .filter(LLMModel.status == "active", own_server.install_rows_clause())
         .group_by(LLMModel.serving_provider)
         .all()
     )

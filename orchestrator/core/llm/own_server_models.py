@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -35,6 +36,8 @@ SOURCING = KIND_OWN  # the registry kind, as on every row (PRD-236 W1)
 DEFAULT_OUTPUT_SHARE_DIVISOR = 4
 DEFAULT_OUTPUT_CAP_TOKENS = 4_096
 MIN_OUTPUT_TOKENS = 1
+# The largest size a model may be given: well above any model's window, well inside the column.
+MAX_SIZE_TOKENS = 10_000_000
 
 # A model found for a call is trusted for this long before it is looked up again. A model just
 # added is never refused because of it: only a found model is remembered.
@@ -45,6 +48,8 @@ KEY_UNREADABLE = "Your model server's key could not be read. Save it again in Se
 CHECK_FAILED = "The models on your own model server could not be checked just now. Try again."
 NOT_YOURS = "That model is not on your own model server."
 NAME_FIXED = "A model's name can't be changed. Remove it and add it again under the new name."
+NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
+CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
 _found: Dict[Tuple[str, str], float] = {}
 
@@ -272,6 +277,9 @@ def size_refusal(context_window: Any, max_output_tokens: Any) -> Optional[str]:
         return "The context window must be a positive number of tokens."
     if not _positive(max_output_tokens):
         return "The most the model may write must be a positive number of tokens."
+    if max(context_window, max_output_tokens) > MAX_SIZE_TOKENS:
+        return (f"The context window and the most the model may write can each be at most "
+                f"{MAX_SIZE_TOKENS:,} tokens.")
     room, needed = room_to_read(context_window, max_output_tokens), min_input_tokens()
     if max_output_tokens >= context_window:
         return (f"The most the model may write ({max_output_tokens:,} tokens) must be less than its "
@@ -279,6 +287,14 @@ def size_refusal(context_window: Any, max_output_tokens: Any) -> Optional[str]:
                 + _room_sentence(room, needed))
     if room < needed:
         return _room_sentence(room, needed)
+    return None
+
+
+def name_refusal(model_id: str) -> Optional[str]:
+    """Why a model name is refused, or None: a control character (a line break, a tab) would be sent
+    to the server and written to the logs as it is. Adding and seeding both ask it."""
+    if any(unicodedata.category(character) == CONTROL_CATEGORY for character in model_id or ""):
+        return NAME_HAS_CONTROL_CHARACTERS
     return None
 
 
@@ -375,11 +391,14 @@ def workspace_row(db: Any, row_id: int, workspace_id: Any) -> Any:
 
 
 def agents_using(db: Any, workspace_id: Any, model_id: str) -> List[str]:
-    """The names of this workspace's agents whose stored model is ``model_id`` on ``own_server``."""
+    """The names of this workspace's agents whose stored model is ``model_id`` on ``own_server``. Auto is
+    one of them: Settings → Orchestrator stores its model on Auto's own row (``sync_auto_llm``). Only
+    each agent's name and model config are read."""
     from core.models.core import Agent
 
-    agents = db.query(Agent).filter(Agent.workspace_id == as_uuid(workspace_id)).order_by(Agent.name).all()
-    return [agent.name for agent in agents if _names_this_model(agent.model_config, model_id)]
+    agents = (db.query(Agent.name, Agent.model_config).filter(Agent.workspace_id == as_uuid(workspace_id))
+              .order_by(Agent.name).all())
+    return [name for name, model_config in agents if _names_this_model(model_config, model_id)]
 
 
 def _names_this_model(model_config: Any, model_id: str) -> bool:
@@ -396,10 +415,11 @@ def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
 
 __all__ = [
     "ACTIVE", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
-    "INACTIVE", "KEY_UNREADABLE", "ModelNotAdded", "NAME_FIXED", "NOT_YOURS", "NO_SERVER", "OWN_SERVER",
+    "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
+    "NOT_YOURS", "NO_SERVER", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
     "default_max_output_tokens", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
-    "missing_row_sentence", "name_taken_sentence", "not_added_sentence", "own_server_row",
+    "missing_row_sentence", "name_refusal", "name_taken_sentence", "not_added_sentence", "own_server_row",
     "refuse_a_model_not_added", "reported_context_window", "row_fields", "row_for_call", "rows_for_server",
     "serving_for_call",
     "serving_workspace", "size_refusal", "workspace_row",

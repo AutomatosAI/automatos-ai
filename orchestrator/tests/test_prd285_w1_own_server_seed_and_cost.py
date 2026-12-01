@@ -307,9 +307,16 @@ def test_the_turn_estimate_carries_the_route_to_the_tool_call():
 
 @pytest.fixture
 def operator_workspace_has_keys(monkeypatch):
-    """The operator workspace holds a key for every provider; the credential store holds none."""
-    monkeypatch.setitem(sys.modules, "core.llm.workspace_keys", types.SimpleNamespace(
-        get_platform_workspace_key=lambda provider, *_a, **_k: f"operator-{provider}-example"))
+    """The operator workspace holds a key for every provider; the credential store holds none. The key
+    store itself is faked (its session and decryption), so the rule in ``get_platform_workspace_key``
+    is the one under test."""
+    session = MagicMock()
+    session.query.return_value.filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(
+        encrypted_key="enc-example")
+    monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "operator-workspace")
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: session)
+    monkeypatch.setattr("core.credentials.encryption.get_encryption_service",
+                        lambda: SimpleNamespace(decrypt=lambda _blob: "operator-example"))
     monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
         get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
     monkeypatch.setattr(config, "AUTH_EDITION", "local")

@@ -185,10 +185,19 @@ def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
 
     The row ``_byok_key`` resolves, so whoever asks which address serves a workspace (PRD-285
     ``own_server_models.serving_workspace``) sees the row its calls use.
+
+    None for a ``workspace_key_unguarded_only`` provider where this edition does not allow a
+    workspace's key (``providers.workspace_key_allowed``): a row saved on ``local`` is not used once
+    the install runs as ``enterprise`` or ``saas`` (PRD-285 §5.2).
     """
+    from core.llm.providers import get_spec, workspace_key_allowed
     from core.models.core import UserApiKey
     from core.models.workspaces import Workspace
 
+    spec = get_spec(provider_name)
+    if spec is not None and spec.workspace_key_unguarded_only and not workspace_key_allowed(provider_name):
+        logger.info("A workspace's own key for '%s' is not used in this edition", provider_name)
+        return None
     workspace = db.query(Workspace).get(workspace_id)
     if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
         return None
@@ -234,31 +243,35 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
     return resolved.base_url if isinstance(resolved, ResolvedKey) else None
 
 
-def _operator_workspace_key(provider_name: str) -> Optional[str]:
-    """The operator workspace's key for ``provider_name``, or None.
-
-    None for your own model server (kind ``own``, PRD-285 §5.2): that tier hands back a key without
-    the address saved with it, so the operator workspace's key would be sent to the install's
-    address. The operator workspace's own server is its own, reached through its own key.
-    """
-    from core.llm.providers import KIND_OWN, get_spec
+def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """The operator workspace's key (never for kind ``own``: ``get_platform_workspace_key``), then
+    the credential store's (``_stored_key``), then the env's."""
+    from core.llm.providers import env_api_key
     from core.llm.workspace_keys import get_platform_workspace_key
+
+    ws_key = get_platform_workspace_key(provider_name)
+    if ws_key:
+        logger.info("Resolved platform key from operator workspace store for '%s' (%s)", provider_name, agent_name)
+        return ResolvedKey(api_key=ws_key, source="platform_workspace", is_byok=False, provider=provider_name)
+    stored = _stored_key(provider_name, agent_name)
+    if stored is not None:
+        return stored
+    key = env_api_key(provider_name)
+    if key:
+        logger.info("Using config API key for %s for %s", provider_name, agent_name)
+        return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
+    return _keyless_install_server(provider_name, agent_name)
+
+
+def _stored_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """The credential store's key for ``provider_name``, or None. Never for your own model server
+    (kind ``own``, PRD-285 §5.3): the install's key for it is ``OWN_MODEL_API_KEY`` and nothing else."""
+    from core.credentials.resolver import get_credential_resolver
+    from core.llm.providers import KIND_OWN, get_spec
 
     spec = get_spec(provider_name)
     if spec is not None and spec.kind == KIND_OWN:
         return None
-    return get_platform_workspace_key(provider_name)
-
-
-def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
-    """The operator workspace's key, then the credential store's, then the env's."""
-    from core.credentials.resolver import get_credential_resolver
-    from core.llm.providers import env_api_key
-
-    ws_key = _operator_workspace_key(provider_name)
-    if ws_key:
-        logger.info("Resolved platform key from operator workspace store for '%s' (%s)", provider_name, agent_name)
-        return ResolvedKey(api_key=ws_key, source="platform_workspace", is_byok=False, provider=provider_name)
     resolver = get_credential_resolver()
     for name in (f"development_{provider_name}_api", f"development_{provider_name}", f"{provider_name}_api",
                  provider_name):
@@ -266,11 +279,7 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
         if key:
             logger.info("Resolved platform API key from credential '%s' for %s", name, agent_name)
             return ResolvedKey(api_key=key, source="platform", is_byok=False, provider=provider_name)
-    key = env_api_key(provider_name)
-    if key:
-        logger.info("Using config API key for %s for %s", provider_name, agent_name)
-        return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
-    return _keyless_install_server(provider_name, agent_name)
+    return None
 
 
 def _keyless_install_server(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
