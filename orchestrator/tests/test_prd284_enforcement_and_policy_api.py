@@ -378,19 +378,26 @@ class TestRuntimeGatesAndCallerDisposition:
             img_proc._generate_image_description(Image.new("RGB", (4, 4)))
 
     @pytest.mark.asyncio
-    async def test_memory_stats_summarise_routes_through_llm_manager(self, lock_enabled):
-        from api.memory_stats import _consolidated_content
+    async def test_memory_stats_summarise_refused_with_422_under_lock(self, lock_enabled):
+        from fastapi import HTTPException
+        from api import memory_stats
 
-        fake_llm = MagicMock()
+        with pytest.raises(DisallowedModelError):
+            await memory_stats._consolidated_content("summarise", ["fact one", "fact two"])
 
-        async def _fake_gen(messages):
-            return SimpleNamespace(content="Consolidated summary via Bedrock")
+        fake_service = MagicMock()
+        body = memory_stats.ConsolidateRequest(memory_ids=["a", "b"], strategy="summarise")
+        ctx = _admin_ctx()
+        targets = [{"id": "a", "memory": "fact one"}, {"id": "b", "memory": "fact two"}]
 
-        fake_llm.generate_response = _fake_gen
-        with patch("core.llm.manager.create_llm_manager", return_value=fake_llm) as mock_factory:
-            result = await _consolidated_content("summarise", ["fact one", "fact two"], workspace_id=uuid4())
-        mock_factory.assert_called_once()
-        assert result == "Consolidated summary via Bedrock"
+        async def _fake_targets(*_args, **_kwargs):
+            return targets
+
+        with patch.object(memory_stats, "_get_memory_service", return_value=fake_service), \
+             patch.object(memory_stats, "_find_targets", side_effect=_fake_targets):
+            with pytest.raises(HTTPException) as exc_info:
+                await memory_stats.consolidate_memories(body, ctx=ctx, db=MagicMock())
+        assert exc_info.value.status_code == 422
 
     @pytest.mark.asyncio
     async def test_rerank_manager_disabled_under_lock(self, lock_enabled):
