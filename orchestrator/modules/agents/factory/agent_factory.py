@@ -253,8 +253,11 @@ class AgentFactory:
     # LLM Config Resolution
     # ==================================================================
 
-    def _get_default_llm_config_from_settings(self) -> Dict[str, Any]:
+    def _get_default_llm_config_from_settings(self, workspace_id: Any = None) -> Dict[str, Any]:
         """Get default LLM config — used when agent has no model_config.
+
+        PRD-285 §5.4: the model's size is read from the row for the server that receives a call
+        from ``workspace_id`` (``core.llm.model_size.sizing_row``).
 
         The single source of truth is Settings > Orchestrator (Auto agent row).
         This fallback is only hit for non-Auto agents without their own config.
@@ -289,8 +292,8 @@ class AgentFactory:
             context_window = 8192
             ceiling = None
             try:
-                from core.models import LLMModel
-                llm_model = self.db_session.query(LLMModel).filter_by(model_id=model).first()
+                from core.llm.model_size import sizing_row
+                llm_model = sizing_row(self.db_session, model, provider, workspace_id)
                 if llm_model:
                     context_window = llm_model.context_window
                     ceiling = llm_model.max_output_tokens
@@ -318,8 +321,9 @@ class AgentFactory:
                 "context_window": 8192,
             }
 
-    def _get_system_llm_config_from_settings(self) -> Dict[str, Any]:
-        """Get System LLM config — the cheap/fast tier for Light power mode."""
+    def _get_system_llm_config_from_settings(self, workspace_id: Any = None) -> Dict[str, Any]:
+        """Get System LLM config — the cheap/fast tier for Light power mode. PRD-285 §5.4: sized by
+        the row for the server that receives a call from ``workspace_id``."""
         try:
             from core.llm.manager import get_system_setting
             from core.llm.defaults import DEFAULT_LLM_PROVIDER, DEFAULT_LLM_MODEL
@@ -335,8 +339,8 @@ class AgentFactory:
             context_window = 8192
             ceiling = None
             try:
-                from core.models import LLMModel
-                llm_model = self.db_session.query(LLMModel).filter_by(model_id=model).first()
+                from core.llm.model_size import sizing_row
+                llm_model = sizing_row(self.db_session, model, provider, workspace_id)
                 if llm_model:
                     context_window = llm_model.context_window
                     ceiling = llm_model.max_output_tokens
@@ -364,13 +368,16 @@ class AgentFactory:
                 "context_window": 8192,
             }
 
-    def _model_ceiling(self, model_id: Optional[str]) -> Optional[int]:
+    def _model_ceiling(self, model_id: Optional[str], provider: Any = None, workspace_id: Any = None) -> Optional[int]:
         """The selected model's own output maximum from the LLM registry, or None
-        when the model isn't found. It caps a budget; it is never the budget."""
+        when the model isn't found. It caps a budget; it is never the budget.
+
+        PRD-285 §5.4: on ``own_server`` the row for the server that receives a call from
+        ``workspace_id``; otherwise the row by name, never an ``own_server`` row."""
         if model_id and self.db_session is not None:
             try:
-                from core.models import LLMModel
-                m = self.db_session.query(LLMModel).filter_by(model_id=model_id).first()
+                from core.llm.model_size import sizing_row
+                m = sizing_row(self.db_session, model_id, provider, workspace_id)
                 if m and m.max_output_tokens:
                     return m.max_output_tokens
             except Exception as e:
@@ -782,7 +789,8 @@ class AgentFactory:
                 return None
 
             effective_ws_id = self._effective_workspace(workspace_id, db_agent)
-            llm_config_dict = self._activation_llm_config(db_agent, agent_id, use_orchestrator_llm, force_llm_tier)
+            llm_config_dict = self._activation_llm_config(
+                db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=effective_ws_id)
             llm_manager, resolved, provider_str = await self._activation_llm_manager(
                 llm_config_dict, db_agent, agent_id, effective_ws_id,
             )
@@ -858,10 +866,13 @@ class AgentFactory:
 
     def _activation_llm_config(
         self, db_agent: Any, agent_id: int, use_orchestrator_llm: bool, force_llm_tier: Optional[str],
+        *, workspace_id: Any = None,
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
-        orchestrator tier from settings, then the orchestrator-seat policy."""
-        llm_config_dict = self._tier_llm_config(db_agent, agent_id, use_orchestrator_llm, force_llm_tier)
+        orchestrator tier from settings, then the orchestrator-seat policy. Sized for
+        ``workspace_id``'s calls (PRD-285 §5.4)."""
+        llm_config_dict = self._tier_llm_config(
+            db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
         is_orchestrator_seat = (
             use_orchestrator_llm
             or force_llm_tier == "orchestrator_llm"
@@ -889,8 +900,11 @@ class AgentFactory:
 
     def _tier_llm_config(
         self, db_agent: Any, agent_id: int, use_orchestrator_llm: bool, force_llm_tier: Optional[str],
+        *, workspace_id: Any = None,
     ) -> Dict[str, Any]:
-        """Resolve LLM config: agent's own model_config → orchestrator-tier defaults."""
+        """Resolve LLM config: agent's own model_config → orchestrator-tier defaults. A model's
+        size is read for the server that receives ``workspace_id``'s calls (PRD-285 §5.4)."""
+        workspace_id = workspace_id or getattr(db_agent, "workspace_id", None)
         agent_model_config = db_agent.model_config or {}
         agent_config = db_agent.configuration or {}
         agent_llm_config = agent_config.get("llm_config") or {}
@@ -898,7 +912,7 @@ class AgentFactory:
         agent_has_model = agent_model_config.get("model_id") and agent_model_config.get("provider")
 
         if force_llm_tier == "system_llm":
-            tier_config = self._get_system_llm_config_from_settings()
+            tier_config = self._get_system_llm_config_from_settings(workspace_id)
             llm_config_dict = {
                 "provider": tier_config.get("provider"),
                 "model": tier_config.get("model"),
@@ -909,9 +923,11 @@ class AgentFactory:
             reason = "force_llm_tier=system_llm"
         elif force_llm_tier == "orchestrator_llm" or use_orchestrator_llm:
             reason = f"force_llm_tier={force_llm_tier}" if force_llm_tier else "use_orchestrator_llm=True"
-            llm_config_dict = self._settings_tier_config(self._get_default_llm_config_from_settings(), agent_llm_config)
+            llm_config_dict = self._settings_tier_config(
+                self._get_default_llm_config_from_settings(workspace_id), agent_llm_config)
         elif agent_has_model:
-            ceiling = self._model_ceiling(agent_model_config.get("model_id"))
+            ceiling = self._model_ceiling(
+                agent_model_config.get("model_id"), agent_model_config.get("provider"), workspace_id)
             llm_config_dict = {
                 "provider": agent_model_config["provider"],
                 "model": agent_model_config["model_id"],
@@ -921,7 +937,8 @@ class AgentFactory:
             }
             reason = "agent model_config"
         else:
-            llm_config_dict = self._settings_tier_config(self._get_default_llm_config_from_settings(), agent_llm_config)
+            llm_config_dict = self._settings_tier_config(
+                self._get_default_llm_config_from_settings(workspace_id), agent_llm_config)
             reason = "no agent model_config"
         self.logger.info(
             f"Agent {agent_id} using LLM: {llm_config_dict.get('provider')}/{llm_config_dict.get('model')} ({reason})"
@@ -1312,6 +1329,7 @@ class AgentFactory:
                         # without a query this lane shipped all 137 every run.
                         query=prompt,
                         conversation=conversation,
+                        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
                     )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its

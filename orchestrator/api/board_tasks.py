@@ -1423,9 +1423,9 @@ def _estimate_board_task_cost_usd(db, task_id: int, agent_id: int) -> float:
                 est_out = 0
         if model_id and not est_out:
             try:
-                from core.models import LLMModel
+                from core.llm.model_size import sizing_row  # PRD-285 §5.4: the row for the agent's server
 
-                m = db.query(LLMModel).filter_by(model_id=model_id).first()
+                m = sizing_row(db, model_id, provider, getattr(agent, "workspace_id", None))
                 est_out = int(m.max_output_tokens or 0) if m else 0
             except Exception:
                 est_out = 0

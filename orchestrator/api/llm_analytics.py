@@ -21,7 +21,8 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.super_admin import require_super_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
-from core.models.core import LLMUsage, LLMModel, UserApiKey, Agent, RecipeExecution
+from core.models.core import LLMUsage, UserApiKey, Agent, RecipeExecution
+from core.llm.model_size import route_row
 from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
 from core.credentials.encryption import get_encryption_service
@@ -674,15 +675,9 @@ def _compared_route(db: Session, workspace_id: Any, since: datetime, raw: str) -
     )
     provider_slug = wanted_provider or (served.provider if served else None)
 
-    registry = None
-    if provider_slug:
-        registry = (
-            db.query(LLMModel)
-            .filter(LLMModel.model_id == mid, LLMModel.serving_provider == provider_slug)
-            .first()
-        )
-    if registry is None:
-        registry = db.query(LLMModel).filter(LLMModel.model_id == mid).first()
+    # PRD-285 §5.4: the route's row (on own_server, this workspace's server's), else a row by name
+    # that is never one server's own_server row.
+    registry = route_row(db, mid, provider_slug, workspace_id)
     return mid, provider_slug or (registry.serving_provider if registry else None), registry
 
 
