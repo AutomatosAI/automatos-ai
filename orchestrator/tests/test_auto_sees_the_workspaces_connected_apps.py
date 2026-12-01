@@ -69,7 +69,9 @@ class _Db:
     def query(self, *entities):
         from core.models.composio_cache import ComposioAppCache
 
-        return _Query(self, [] if ComposioAppCache in entities else self.assigned)
+        # Identity, not ``in``: ``in`` compares with ``==``, which a mapped column answers with SQL.
+        reads_the_cache = any(entity is ComposioAppCache for entity in entities)
+        return _Query(self, [] if reads_the_cache else self.assigned)
 
     def rollback(self):
         self.rolled_back += 1

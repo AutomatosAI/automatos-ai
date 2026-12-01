@@ -34,7 +34,11 @@ async function open(params: Params) {
   return Page({ searchParams: Promise.resolve(params) })
 }
 
-beforeEach(() => redirectMock.mockClear())
+// Braces matter: `mockClear()` returns the mock, and a function returned from `beforeEach` is run
+// as that test's teardown, which would call the redirect with nothing and throw.
+beforeEach(() => {
+  redirectMock.mockClear()
+})
 
 describe('retiredTabTarget', () => {
   it.each([
