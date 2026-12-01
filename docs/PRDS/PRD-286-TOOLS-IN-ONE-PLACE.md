@@ -198,7 +198,7 @@ One component replaces the three copies in the create modal, the configuration m
 | Action | Change |
 |---|---|
 | `platform_list_connected_apps` | Answers the connected apps and `needs_connecting` with agent names. Its note no longer mentions `added`. (Wave 2, with R7.) |
-| `platform_connect_app` (new, write) | Takes `app_name`. Answers "connected" for an app that needs no sign-in or is connected already; otherwise a sign-in link that lasts 10 minutes. Refused with a plain message when the person is not an owner or admin. Web chat draws the existing connect card for it; Automatos Go and channels show the link **[I]**. |
+| `platform_connect_app` (new, write) | Takes `app_name`. Answers "connected" for an app that needs no sign-in or is connected already; otherwise a sign-in link that lasts 10 minutes. Refused with a plain message when the person is not an owner or admin. Web chat draws the existing connect card under the reply, from a typed reply part (`connect_app@1`) that never carries the link. A chat page a theme draws itself, Automatos Go and channels do not draw the card: there the link is in Auto's own words. |
 | `platform_disconnect_app` (new, destructive) | Takes `app_name`. Goes through the approval destructive actions already use, then does R5. |
 | `platform_assign_tool_to_agent` | May assign an app that is not connected. Its answer says so, and the skill tells Auto to offer the connection in the same reply. |
 
@@ -324,6 +324,8 @@ Between Wave 2 and this wave the agent Tools tab lists connected apps only. An a
   - [ ] Seen in a browser on a local install, on a new agent and an existing one.
 
 ### Wave 4 — Auto and docs
+
+The two actions and the connect card land first. Auto's skill text (US-402) is written once, after Wave 5, so that it also covers an expired sign-in. Until it lands, Auto has the actions with little guidance on them.
 
 - **US-401: `platform_connect_app` and `platform_disconnect_app`.**
   - [ ] Both exist in the three-file pattern, call the routes' service, and refuse a person who is not an owner or admin.
