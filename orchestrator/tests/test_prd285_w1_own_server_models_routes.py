@@ -45,6 +45,7 @@ from tests.helpers_prd285_w1_own_server import (
 
 MODELS = "/api/marketplace/llm/own-server/models"
 MODEL = "gpt-oss-20b"
+SMALL_TURN = 4_000  # PRD-285 US-104: the least room to read, lowered for the tests of an 8,000 window
 
 
 @pytest.fixture
@@ -119,7 +120,8 @@ def test_an_added_model_is_free_this_workspaces_and_installed_for_it(sessions, d
                                            WorkspaceModel.model_id == row.id).count() == 1
 
 
-def test_a_small_window_gets_a_quarter_of_it_to_write(sessions, db):
+def test_a_small_window_gets_a_quarter_of_it_to_write(sessions, db, monkeypatch):
+    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", SMALL_TURN)  # 8,000 leaves 5,600 to read
     workspace = add_workspace(db, own_server=True)
     answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": 8_000})
     assert answer.status_code == 201 and answer.json()["max_output_tokens"] == 2_000
@@ -228,7 +230,8 @@ def test_a_model_not_added_cannot_be_saved_and_the_answer_says_where_to_add_it(s
 # ── changing ───────────────────────────────────────────────────────────────
 
 
-def test_a_null_max_output_tokens_resets_to_the_default(sessions, db):
+def test_a_null_max_output_tokens_resets_to_the_default(sessions, db, monkeypatch):
+    monkeypatch.setattr(config, "OWN_MODEL_MIN_INPUT_TOKENS", SMALL_TURN)  # 8,000 leaves 5,600 to read
     workspace = add_workspace(db, own_server=True)
     row = add_workspace_model(db, workspace, MODEL)
     client = _client(sessions, workspace)

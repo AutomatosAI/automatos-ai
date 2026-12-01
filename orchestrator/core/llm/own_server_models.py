@@ -200,8 +200,12 @@ def _cache_key(serving: Optional[UUID], model_id: str) -> Tuple[str, str]:
 
 
 def forget(serving: Any, model_id: str) -> None:
-    """Drop what this process remembers about ``model_id`` on ``serving`` (a change or a removal)."""
+    """Drop what this process remembers about ``model_id`` on ``serving`` (a change or a removal):
+    that it was found, and its window (``core.context_guard``)."""
+    from core.context_guard import forget_own_server_window
+
     _found.pop(_cache_key(as_uuid(serving), model_id), None)
+    forget_own_server_window(as_uuid(serving), model_id)
 
 
 def _found_recently(key: Tuple[str, str]) -> bool:
@@ -249,18 +253,32 @@ def default_max_output_tokens(context_window: int) -> int:
     return max(MIN_OUTPUT_TOKENS, min(share, DEFAULT_OUTPUT_CAP_TOKENS))
 
 
+def _room_sentence(room: int, needed: int) -> str:
+    return (f"This model leaves {max(0, room):,} tokens to read after its answer and the margin, and a "
+            f"turn needs at least {needed:,} (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window "
+            "or a smaller most it may write.")
+
+
 def size_refusal(context_window: Any, max_output_tokens: Any) -> Optional[str]:
     """Why a model of this size is refused, as a plain sentence, or None when it may be used.
 
-    The one place a model's numbers are judged: adding, changing and seeding all ask it.
+    The one place a model's numbers are judged: adding, changing and seeding all ask it. §5.5 rule 4:
+    the room it leaves to read (its window, less the most it may write, less ``CONTEXT_FIT_MARGIN``
+    of the window) must be at least ``OWN_MODEL_MIN_INPUT_TOKENS``; the sentence gives both numbers.
     """
+    from core.llm.fit_settings import min_input_tokens, room_to_read
+
     if not _positive(context_window):
         return "The context window must be a positive number of tokens."
     if not _positive(max_output_tokens):
         return "The most the model may write must be a positive number of tokens."
+    room, needed = room_to_read(context_window, max_output_tokens), min_input_tokens()
     if max_output_tokens >= context_window:
         return (f"The most the model may write ({max_output_tokens:,} tokens) must be less than its "
-                f"context window ({context_window:,} tokens), so it has room to read.")
+                f"context window ({context_window:,} tokens), so it has room to read. "
+                + _room_sentence(room, needed))
+    if room < needed:
+        return _room_sentence(room, needed)
     return None
 
 

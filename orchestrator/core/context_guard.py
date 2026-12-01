@@ -235,20 +235,35 @@ CONTEXT_WINDOW_CACHE_TTL_SECONDS = 300
 _context_windows: "OrderedDict[str, Tuple[int, float]]" = OrderedDict()
 _context_window_lock = threading.Lock()
 
+# PRD-285 §5.4: the server an own_server call goes to, when the caller does not say (read from the
+# workspace's key). A caller holding a built manager says (core.llm.model_size.CallRoute).
+FROM_THE_KEY = object()
+_OWN_KEY_SEPARATOR = "\x00"  # never in a model name, so a server's key never meets a name's
 
-def get_context_window(model_name: str, db_session=None) -> int:
+
+def get_context_window(model_name: str, db_session=None, *, provider: Any = None, workspace_id: Any = None,
+                       serving: Any = FROM_THE_KEY) -> int:
     """
     Look up the context window for a model from the model registry DB.
 
     Falls back to a safe 128K default if the model isn't registered.
 
+    PRD-285 §5.4: on ``own_server`` (``provider``) the window is the ``context_window`` of the row
+    for the server that receives the call: ``serving`` (a workspace, or None for the install's), or
+    when not given the server ``workspace_id``'s key sends to. Any other provider, or none, reads by
+    name as before, and that read never answers with an ``own_server`` row.
+
     F105: the registry's answer (the window, or the default for a model it does not
     hold) is kept per model for ``CONTEXT_WINDOW_CACHE_TTL_SECONDS`` in a bounded LRU
     shared by every thread, so a turn reads the registry at most once per model and
-    window. A read that fails is never kept: the next call reads again.
+    window. A read that fails is never kept: the next call reads again. An ``own_server``
+    window is kept per server and model, and only when its row was found.
     """
     if not model_name:
         return _DEFAULT_CONTEXT_WINDOW
+
+    if db_session and provider is not None and _names_own_server(provider):
+        return _own_server_context_window(db_session, model_name, workspace_id, serving)
 
     if db_session:
         kept = _kept_context_window(model_name)
@@ -266,14 +281,64 @@ def get_context_window(model_name: str, db_session=None) -> int:
     return _DEFAULT_CONTEXT_WINDOW
 
 
+def _names_own_server(provider: Any) -> bool:
+    from core.llm.model_size import is_own_server
+
+    return is_own_server(provider)
+
+
+def own_server_window_key(serving: Any, model_name: str) -> str:
+    """The cache key of a model's window on one server (a workspace's own, or the install's: "")."""
+    return _OWN_KEY_SEPARATOR.join(("own_server", str(serving or ""), model_name))
+
+
+def forget_own_server_window(serving: Any, model_name: str) -> None:
+    """Drop the window this process keeps for ``model_name`` on ``serving`` (a change or a removal)."""
+    with _context_window_lock:
+        _context_windows.pop(own_server_window_key(serving, model_name), None)
+
+
+def _own_server_context_window(db_session: Any, model_name: str, workspace_id: Any, serving: Any) -> int:
+    """The window of the row for the server that receives an ``own_server`` call, else the default.
+
+    A server that cannot be told (the workspace's key unreadable), a missing row or a failed read
+    gives the default, and none of them is kept.
+    """
+    from core.llm import own_server_models as own
+
+    if serving is FROM_THE_KEY:
+        try:
+            serving = own.serving_workspace(db_session, workspace_id)
+        except own.ServingServerUnknown:
+            return _DEFAULT_CONTEXT_WINDOW
+    key = own_server_window_key(serving, model_name)
+    kept = _kept_context_window(key)
+    if kept is not None:
+        return kept
+    try:
+        row = own.row_for_call(db_session, model_name, own.as_uuid(serving))
+    except Exception:  # noqa: BLE001 — logged; an unreadable registry gives the safe default, as by name
+        logger.exception("[ContextGuard] context window of %s on own_server unreadable; using the default",
+                         model_name)
+        return _DEFAULT_CONTEXT_WINDOW
+    window = getattr(row, "context_window", None) if row is not None else None
+    if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
+        return _DEFAULT_CONTEXT_WINDOW
+    _keep_context_window(key, window)
+    return window
+
+
 def _registry_context_window(db_session: Any, model_name: str) -> int:
-    """The registry's context window for ``model_name``, or the default when it holds none."""
+    """The registry's context window for ``model_name``, or the default when it holds none.
+
+    PRD-285 §5.4: a read by name never answers with an ``own_server`` row (one server's model)."""
+    from core.llm.model_size import not_own_server_clause
     from core.models import LLMModel
 
     # Try exact match first (covers both "openai/gpt-5.4" and "gpt-4o")
     row = (
         db_session.query(LLMModel.context_window)
-        .filter(LLMModel.model_id == model_name)
+        .filter(LLMModel.model_id == model_name, not_own_server_clause())
         .first()
     )
     if row and row[0]:
@@ -284,7 +349,7 @@ def _registry_context_window(db_session: Any, model_name: str) -> int:
         bare = model_name.split("/", 1)[1]
         row = (
             db_session.query(LLMModel.context_window)
-            .filter(LLMModel.model_id == bare)
+            .filter(LLMModel.model_id == bare, not_own_server_clause())
             .first()
         )
         if row and row[0]:
@@ -356,6 +421,25 @@ def _thresholds_for_model(context_window: int) -> Tuple[float, int]:
         return 0.75, 4
     return 0.70, 3
 
+
+def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[int, int, int]:
+    """(context window, compaction threshold in tokens, recent turns kept) for the manager's call.
+
+    PRD-285 §5.4: the window is the row for the server that receives the call (the manager's
+    provider, workspace and server). §5.5 rule 2: the threshold is the tier's, lowered so that the
+    request plus the output the call asks for plus the margin fits the window. With no manager, or a
+    call whose numbers already fit, both are as before.
+    """
+    from core.llm.model_size import fitted_threshold, route_of
+
+    route = route_of(llm_manager)
+    window_args = route.window_args() if route is not None else {}
+    context_window = get_context_window(model_name, db_session, **window_args)
+    compact_threshold, keep_recent_turns = _thresholds_for_model(context_window)
+    threshold = fitted_threshold(context_window, int(context_window * compact_threshold), route)
+    return context_window, threshold, keep_recent_turns
+
+
 # PRD-123 Pattern #7: Proactive compaction thresholds
 PROACTIVE_COMPACT_AFTER_TURNS = int(
     __import__("os").getenv("PROACTIVE_COMPACT_AFTER_TURNS", "8")
@@ -386,7 +470,8 @@ class ContextGuard:
         Args:
             messages: LLM-formatted messages (system + user/assistant/tool)
             model_name: Current model name for context window lookup
-            llm_manager: LLMManager instance for summarization calls
+            llm_manager: LLMManager instance for summarization calls; its provider, workspace,
+                server and output budget size the call (PRD-285 §5.5). None sizes it as before.
             workspace_id: For memory flush
             agent_id: For memory flush
             db_session: Optional DB session for model registry lookup
@@ -395,13 +480,11 @@ class ContextGuard:
         Returns:
             (messages, was_compacted, tools) — tools may be None if they don't fit
         """
-        context_window = get_context_window(model_name, db_session)
-        compact_threshold, keep_recent_turns = _thresholds_for_model(context_window)
+        context_window, threshold, keep_recent_turns = _guard_sizes(model_name, db_session, llm_manager)
         # F105: off the event loop. Encoding a long conversation and a new tool set takes
         # seconds, and the turn's stream (and every other request) waited on the loop.
         tool_tokens, current_tokens = await asyncio.to_thread(_count_payload, tools, messages)
         total_tokens = current_tokens + tool_tokens
-        threshold = int(context_window * compact_threshold)
 
         logger.debug(
             "[ContextGuard] tokens=%d (msgs=%d tools=%d) / %d (%.0f%% of %d window)",

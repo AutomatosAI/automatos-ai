@@ -147,6 +147,8 @@ class Config:
     CONTEXT_BUDGET_AWARENESS: int = int(os.getenv("CONTEXT_BUDGET_AWARENESS", "200"))
     CONTEXT_BUDGET_TOOLS: int = int(os.getenv("CONTEXT_BUDGET_TOOLS", "1000"))
     CONTEXT_BUDGET_SYSTEM_PROMPT: int = int(os.getenv("CONTEXT_BUDGET_SYSTEM_PROMPT", "600"))
+    # PRD-285 §5.5: the share of a model's window kept free because the model counts tokens its own way.
+    CONTEXT_FIT_MARGIN: float = float(os.getenv("CONTEXT_FIT_MARGIN", "0.05"))
     # Knowledge awareness: TTL for per-workspace capability map cached in Redis
     MEMORY_AWARENESS_CACHE_TTL_SECONDS: int = int(os.getenv("MEMORY_AWARENESS_CACHE_TTL_SECONDS", "600"))
     # L2 Decay: Ebbinghaus decay rate per hour (higher = faster forgetting).
@@ -703,6 +705,8 @@ class Config:
     # PRD-285 §5.4: the models on that server, a JSON list of {"model_id", "context_window",
     # "max_output_tokens"?, "supports_functions"?, "supports_vision"?}; seeded at the leader stage.
     OWN_MODEL_MODELS: str = os.getenv("OWN_MODEL_MODELS", "")
+    # PRD-285 §5.5 rule 4: the least room to read (window less most output less margin) a model may leave.
+    OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS", "16000"))
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).

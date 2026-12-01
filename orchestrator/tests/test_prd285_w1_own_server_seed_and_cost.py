@@ -60,7 +60,7 @@ def _install_rows(db):
 def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_workspace(db):
     first, second = add_workspace(db), add_workspace(db, name="Second")
     raw = json.dumps([{"model_id": MODEL, "context_window": 131_072},
-                      {"model_id": "qwen3-8b", "context_window": 8_000, "max_output_tokens": 1_000,
+                      {"model_id": "qwen3-8b", "context_window": 32_768, "max_output_tokens": 1_000,
                        "supports_functions": False}])
 
     counts = sync_own_server_catalog(db, raw)
@@ -78,15 +78,15 @@ def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_worksp
 
 
 def test_a_row_the_setting_no_longer_names_is_set_inactive_not_deleted(db):
-    sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 8_000},
-                                            {"model_id": "qwen3-8b", "context_window": 8_000}]))
+    sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 32_768},
+                                            {"model_id": "qwen3-8b", "context_window": 32_768}]))
 
-    counts = sync_own_server_catalog(db, json.dumps([{"model_id": "qwen3-8b", "context_window": 8_000}]))
+    counts = sync_own_server_catalog(db, json.dumps([{"model_id": "qwen3-8b", "context_window": 32_768}]))
 
     rows = _install_rows(db)
     assert {name: row.status for name, row in rows.items()} == {MODEL: "inactive", "qwen3-8b": "active"}
     assert counts["deactivated_models"] == 1
-    sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 8_000}]))
+    sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 32_768}]))
     assert _install_rows(db)[MODEL].status == "active"  # named again: active again
 
 
@@ -104,10 +104,10 @@ def test_a_bad_entry_is_logged_and_skipped_and_the_rest_seed(db, caplog):
     raw = json.dumps([
         {"model_id": MODEL},  # no context window
         {"model_id": "too-big", "context_window": 4_096, "max_output_tokens": 4_096},  # no room to read
-        {"model_id": "", "context_window": 8_000},
+        {"model_id": "", "context_window": 32_768},
         "qwen3-8b",
-        {"model_id": "flagged", "context_window": 8_000, "supports_vision": "yes"},
-        {"model_id": "good", "context_window": 8_000},
+        {"model_id": "flagged", "context_window": 32_768, "supports_vision": "yes"},
+        {"model_id": "good", "context_window": 32_768},
     ])
     with caplog.at_level(logging.WARNING, logger="core.llm.own_server_catalog"):
         counts = sync_own_server_catalog(db, raw)
@@ -120,10 +120,10 @@ def test_a_name_a_workspace_already_added_is_skipped(db, caplog):
     workspace = add_workspace(db, own_server=True)
     add_workspace_model(db, workspace, MODEL)
     with caplog.at_level(logging.WARNING, logger="core.llm.own_server_catalog"):
-        counts = sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 8_000}]))
+        counts = sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 65_536}]))
     db.expire_all()
     (row,) = db.query(LLMModel).filter(LLMModel.model_id == MODEL).all()
-    assert row.workspace_id == workspace and row.context_window != 8_000
+    assert row.workspace_id == workspace and row.context_window != 65_536
     assert counts["upserted"] == 0 and "already added" in caplog.text
 
 
