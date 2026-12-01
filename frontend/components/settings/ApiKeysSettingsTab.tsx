@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button'
 import { providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { useModelPolicy } from '@/hooks/use-model-policy'
+import { canonicalProvider } from '@/lib/api/model-policy'
 import { AddApiKeyDialog } from './AddApiKeyDialog'
 import { ApiKeyProviderRow } from './ApiKeyProviderRow'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
@@ -27,7 +28,7 @@ export function ApiKeysSettingsTab() {
   const PROVIDERS = useMemo(() => {
     const all = providersForByok(registry).map((p) => ({ value: p.slug, label: p.label }))
     if (policy.locked && policy.provider) {
-      return all.filter((p) => p.value === policy.provider)
+      return all.filter((p) => canonicalProvider(p.value) === policy.provider)
     }
     return all
   }, [registry, policy.locked, policy.provider])
@@ -116,10 +117,12 @@ export function ApiKeysSettingsTab() {
                 <ApiKeyProviderRow
                   key={p.value}
                   provider={p}
-                  keys={keys.filter((k) => k.provider === p.value)}
+                  keys={keys.filter((k) => canonicalProvider(k.provider) === canonicalProvider(p.value))}
                   byokOn={byokOverrides[p.value] ?? false}
                   hasPlatformKey={platformKeys[p.value]?.configured ?? false}
                   testingKeyId={testingKeyId}
+                  locked={policy.locked}
+                  lockedProvider={policy.provider}
                   onToggleByok={(enabled) => saveByokMutation.mutate({ ...byokOverrides, [p.value]: enabled })}
                   onTest={(id) => testKeyMutation.mutate(id)}
                   onDelete={setDeleteTarget}

@@ -8,22 +8,22 @@ Proves that:
   unrestricted nav, and deepest marketplace depth).
 * ``GET /api/workspaces/current`` branches on ``editions.current().exposure_profile``
   so an enterprise install never reports ``"local"`` / ``"Local edition"``.
-* ``seed_default_workspace`` seeds ``"Default workspace"`` by default (never
-  ``"Local Workspace"``) and honors an optional configured workspace name.
+* ``seed_default_workspace`` seeds ``"Default workspace"`` (never
+  ``"Local Workspace"``).
 """
 from __future__ import annotations
 
 from types import SimpleNamespace
 from uuid import uuid4
 
+from fastapi import HTTPException
 import pytest
 
-from api.workspaces import _exposure_for_workspace, get_current_workspace
+from api.workspaces import _exposure_for_workspace, get_current_workspace, save_byok_preferences
 from config import config
 from core import editions
 from core.seeds.seed_default_workspace import (
     DEFAULT_WORKSPACE_NAME,
-    default_workspace_name,
     ensure_default_workspace,
 )
 from services.plan_tiers import (
@@ -144,15 +144,8 @@ def test_get_current_workspace_returns_enterprise_exposure(monkeypatch):
     assert payload["exposure"]["nav"] == {"analytics": True, "team": True}
 
 
-def test_default_workspace_name_defaults_and_honors_config_override(monkeypatch):
-    monkeypatch.delattr(config, "ENTERPRISE_DEFAULT_WORKSPACE_NAME", raising=False)
-    assert default_workspace_name() == DEFAULT_WORKSPACE_NAME == "Default workspace"
-
-    monkeypatch.setattr(config, "ENTERPRISE_DEFAULT_WORKSPACE_NAME", "   ", raising=False)
-    assert default_workspace_name() == "Default workspace"
-
-    monkeypatch.setattr(config, "ENTERPRISE_DEFAULT_WORKSPACE_NAME", "  Acme Org  ", raising=False)
-    assert default_workspace_name() == "Acme Org"
+def test_ensure_default_workspace_uses_honest_enterprise_default_name():
+    assert DEFAULT_WORKSPACE_NAME == "Default workspace"
 
     recorded = {}
 
@@ -164,7 +157,7 @@ def test_default_workspace_name_defaults_and_honors_config_override(monkeypatch)
     wid = uuid4()
     assert ensure_default_workspace(_FakeDB(), wid) == "created"
     assert recorded["id"] == str(wid)
-    assert recorded["name"] == "Acme Org"
+    assert recorded["name"] == "Default workspace"
 
 
 @pytest.mark.parametrize("edition_name,expected_profile", [
@@ -175,3 +168,67 @@ def test_default_workspace_name_defaults_and_honors_config_override(monkeypatch)
 def test_current_capabilities_reflect_exposure_profile(monkeypatch, edition_name, expected_profile):
     monkeypatch.setattr(config, "AUTH_EDITION", edition_name)
     assert editions.current().exposure_profile == expected_profile
+
+
+def test_save_byok_preferences_enforces_install_lock_and_allows_disabling(monkeypatch):
+    workspace_id = uuid4()
+    workspace = SimpleNamespace(
+        id=workspace_id,
+        settings={"byok_overrides": {"openrouter": True}},
+    )
+    committed = {"count": 0}
+
+    class _FakeQuery:
+        def get(self, wid):
+            return workspace if wid == workspace_id else None
+
+    class _FakeDB:
+        def query(self, _model):
+            return _FakeQuery()
+
+        def commit(self):
+            committed["count"] += 1
+
+    ctx = SimpleNamespace(workspace_id=workspace_id)
+    monkeypatch.setattr("sqlalchemy.orm.attributes.flag_modified", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        "api.workspaces._active_install_model_policy",
+        lambda: SimpleNamespace(locked=True, provider="bedrock"),
+    )
+
+    with pytest.raises(HTTPException) as exc_other:
+        save_byok_preferences(payload={"byok_overrides": {"openrouter": True}}, ctx=ctx, db=_FakeDB())
+    assert exc_other.value.status_code == 422
+
+    with pytest.raises(HTTPException) as exc_bedrock:
+        save_byok_preferences(payload={"byok_overrides": {"bedrock": True}}, ctx=ctx, db=_FakeDB())
+    assert exc_bedrock.value.status_code == 422
+    assert committed["count"] == 0
+
+    # Disabling a stale override remains permitted under an active install lock.
+    result = save_byok_preferences(payload={"byok_overrides": {"openrouter": False}}, ctx=ctx, db=_FakeDB())
+    assert result == {"status": "saved", "byok_overrides": {"openrouter": False}}
+    assert committed["count"] == 1
+
+
+def test_save_byok_preferences_permits_enabling_when_unlocked(monkeypatch):
+    workspace_id = uuid4()
+    workspace = SimpleNamespace(id=workspace_id, settings={})
+
+    class _FakeQuery:
+        def get(self, wid):
+            return workspace if wid == workspace_id else None
+
+    class _FakeDB:
+        def query(self, _model):
+            return _FakeQuery()
+
+        def commit(self):
+            return None
+
+    ctx = SimpleNamespace(workspace_id=workspace_id)
+    monkeypatch.setattr("sqlalchemy.orm.attributes.flag_modified", lambda *_a, **_k: None)
+    monkeypatch.setattr("api.workspaces._active_install_model_policy", lambda: None)
+
+    result = save_byok_preferences(payload={"byok_overrides": {"openrouter": True}}, ctx=ctx, db=_FakeDB())
+    assert result == {"status": "saved", "byok_overrides": {"openrouter": True}}

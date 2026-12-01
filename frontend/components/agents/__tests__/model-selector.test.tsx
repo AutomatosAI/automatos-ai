@@ -107,4 +107,21 @@ describe('ModelSelector', () => {
     expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     expect(screen.getByTestId('model-unavailable')).toHaveTextContent('Model disallowed by install policy')
   })
+
+  it('synthesizes allowed models when workspace catalog is empty under lock and accepts aws_bedrock alias', () => {
+    hook.useModelPolicy.mockReturnValue({
+      locked: true,
+      provider: 'bedrock',
+      allowed_models: ['amazon.nova-lite-v1:0', 'eu.anthropic.claude-haiku-4-5-20251001-v1:0'],
+      default_model: 'amazon.nova-lite-v1:0',
+      system_model: 'amazon.nova-lite-v1:0',
+      embedding_model: 'amazon.titan-embed-text-v2:0',
+    })
+    hook.useWorkspaceModels.mockReturnValue({ data: [], isLoading: false, error: null })
+    render(<ModelSelector value="amazon.nova-lite-v1:0" provider="aws_bedrock" onChange={vi.fn()} />)
+
+    expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
+    expect(screen.queryByTestId('model-unavailable')).toBeNull()
+    expect(screen.getByText(/served by/)).toHaveTextContent('served by bedrock')
+  })
 })

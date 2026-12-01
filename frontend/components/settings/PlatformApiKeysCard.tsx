@@ -32,6 +32,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { keyPlaceholder, providersForPlatformKeys, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { useModelPolicy } from '@/hooks/use-model-policy'
+import { canonicalProvider } from '@/lib/api/model-policy'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
 
 interface PlatformKeyStatus {
@@ -54,7 +55,7 @@ export function PlatformApiKeysCard() {
   const PROVIDERS = useMemo(() => {
     const all = providersForPlatformKeys(registry).map((p) => ({ value: p.slug, label: p.label }))
     if (policy.locked && policy.provider) {
-      return all.filter((p) => p.value === policy.provider)
+      return all.filter((p) => canonicalProvider(p.value) === policy.provider)
     }
     return all
   }, [registry, policy.locked, policy.provider])

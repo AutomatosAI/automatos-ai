@@ -37,7 +37,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkspaceModels, ModelInfo } from '@/hooks/use-model-api'
 import { useModelPolicy } from '@/hooks/use-model-policy'
-import { isModelAllowedByPolicy } from '@/lib/api/model-policy'
+import {
+  canonicalProvider,
+  isModelAllowedByPolicy,
+  MODEL_DISALLOWED_NOTICE,
+  type ModelPolicy,
+} from '@/lib/api/model-policy'
 import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
 
 interface ModelSelectorProps {
@@ -85,10 +90,49 @@ export function resolveRoute(
 ): ModelInfo | null {
   if (!models || !modelId) return null
   if (provider) {
-    const exact = models.find((m) => m.model_id === modelId && servingProviderOf(m) === provider)
+    const want = canonicalProvider(provider)
+    const exact = models.find(
+      (m) => m.model_id === modelId && canonicalProvider(servingProviderOf(m)) === want,
+    )
     if (exact) return exact
   }
   return models.find((m) => m.model_id === modelId) ?? null
+}
+
+function synthesizeAllowedModel(provider: string, modelId: string, index: number): ModelInfo {
+  return {
+    id: -(index + 1),
+    provider,
+    serving_provider: provider,
+    serving_provider_label: provider,
+    model_id: modelId,
+    display_name: modelId,
+    model_family: provider,
+    context_window: 0,
+    max_output_tokens: 0,
+    input_cost_per_1k: 0,
+    output_cost_per_1k: 0,
+    capabilities: {},
+    recommended_for: [],
+    supports_functions: true,
+    supports_vision: false,
+    supports_streaming: true,
+    status: 'active',
+    tier: 'direct',
+  }
+}
+
+function modelsUnderPolicy(rawModels: ModelInfo[] | undefined, policy: ModelPolicy): ModelInfo[] | undefined {
+  if (!policy.locked) return rawModels
+  const filtered = (rawModels ?? []).filter((m) =>
+    isModelAllowedByPolicy(policy, servingProviderOf(m), m.model_id),
+  )
+  if (!policy.provider || policy.allowed_models.length === 0) return filtered
+  const present = new Set(filtered.map((m) => m.model_id))
+  const missing = policy.allowed_models
+    .filter((id) => !present.has(id))
+    .map((id, idx) => synthesizeAllowedModel(policy.provider!, id, idx))
+  return [...filtered, ...missing]
 }
 
 export function ModelSelector({
@@ -101,11 +145,7 @@ export function ModelSelector({
   const { data: rawModels, isLoading, error } = useWorkspaceModels()
   const policy = useModelPolicy()
 
-  const models = useMemo(() => {
-    if (!rawModels) return rawModels
-    if (!policy.locked) return rawModels
-    return rawModels.filter((m) => isModelAllowedByPolicy(policy, servingProviderOf(m), m.model_id))
-  }, [rawModels, policy])
+  const models = useMemo(() => modelsUnderPolicy(rawModels, policy), [rawModels, policy])
 
   const selectedModel = useMemo(() => resolveRoute(models, value, provider), [models, value, provider])
   const selectValue = selectedModel ? routeKey(servingProviderOf(selectedModel), selectedModel.model_id) : ''
@@ -264,7 +304,7 @@ export function ModelSelector({
             <span>
               {disallowedByPolicy ? (
                 <>
-                  Model disallowed by install policy — select an allowed model.{' '}
+                  {MODEL_DISALLOWED_NOTICE}{' '}
                   (<span className="font-mono">{value}</span>{provider ? ` via ${provider}` : ''})
                 </>
               ) : (

@@ -38,18 +38,12 @@ _INSERT = text(
 )
 
 
-def default_workspace_name() -> str:
-    """Name for the seeded default workspace (optional config override, else ``DEFAULT_WORKSPACE_NAME``)."""
-    configured = str(getattr(config, "ENTERPRISE_DEFAULT_WORKSPACE_NAME", "") or "").strip()
-    return configured or DEFAULT_WORKSPACE_NAME
-
-
 def ensure_default_workspace(db: Session, workspace_id: Union[UUID, str]) -> str:
     """The ``workspaces`` row ``workspace_id`` names, inserted with no owner when missing; not committed.
 
     ``created`` or ``present``.
     """
-    result = db.execute(_INSERT, {"id": str(UUID(str(workspace_id))), "name": default_workspace_name(),
+    result = db.execute(_INSERT, {"id": str(UUID(str(workspace_id))), "name": DEFAULT_WORKSPACE_NAME,
                                   "onboarding": FRESH_ONBOARDING})
     return "created" if result.rowcount == 1 else "present"
 
@@ -64,9 +58,4 @@ def seed_default_workspace(db: Session) -> Dict[str, Any]:
     return {"workspace_id": str(UUID(raw)), "workspace": ensure_default_workspace(db, raw)}
 
 
-__all__ = [
-    "DEFAULT_WORKSPACE_NAME",
-    "default_workspace_name",
-    "ensure_default_workspace",
-    "seed_default_workspace",
-]
+__all__ = ["DEFAULT_WORKSPACE_NAME", "ensure_default_workspace", "seed_default_workspace"]

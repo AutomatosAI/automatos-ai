@@ -240,6 +240,22 @@ function renderField(
   )
 }
 
+function normalizeLockedFormData(
+  category: LLMTierCardProps['category'],
+  data: Record<string, string>,
+  policy: ModelPolicy,
+): Record<string, string> {
+  if (!policy.locked) return data
+  const next = { ...data }
+  if (policy.provider && 'provider' in next) {
+    next.provider = policy.provider
+  }
+  if (category === 'embeddings' && policy.embedding_model && 'model' in next) {
+    next.model = policy.embedding_model
+  }
+  return next
+}
+
 export default function LLMTierCard({
   category,
   title,
@@ -267,8 +283,8 @@ export default function LLMTierCard({
     settings.forEach((s) => {
       initial[s.key] = s.value !== null && s.value !== undefined ? s.value : (s.default_value || '')
     })
-    setFormData(initial)
-  }, [settings])
+    setFormData(normalizeLockedFormData(category, initial, policy))
+  }, [settings, category, policy])
 
   const config = TIER_FIELD_GROUPS[category]
 
@@ -296,7 +312,7 @@ export default function LLMTierCard({
   }
 
   const handleSave = () => {
-    onSave(formData)
+    onSave(normalizeLockedFormData(category, formData, policy))
   }
 
   return (

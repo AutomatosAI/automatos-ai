@@ -434,6 +434,37 @@ def get_byok_preferences(
     return {"byok_overrides": byok_overrides}
 
 
+def _active_install_model_policy():
+    """Return the active install-wide model policy when Wave 1's module is present and locked."""
+    try:
+        from core.llm.model_policy_install import current_install_policy
+    except ImportError:
+        return None
+    policy = current_install_policy()
+    return policy if getattr(policy, "locked", False) else None
+
+
+def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
+    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422).
+
+    Disabling a stale override (``enabled=False``) is always permitted so workspaces
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags.
+    """
+    if not enabled:
+        return
+    policy = _active_install_model_policy()
+    if policy is None:
+        return
+    locked_provider = getattr(policy, "provider", None) or "configured"
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"BYOK override for provider '{provider}' cannot be enabled while this install's "
+            f"model policy is locked to '{locked_provider}'."
+        ),
+    )
+
+
 @router.put("/current/byok-preferences", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def save_byok_preferences(
     payload: Dict[str, Any] = Body(...),
@@ -459,7 +490,9 @@ def save_byok_preferences(
     for provider, enabled in incoming.items():
         if provider not in _ALLOWED_PROVIDERS:
             continue
-        overrides[provider] = bool(enabled)
+        flag = bool(enabled)
+        _enforce_byok_install_lock(provider, flag)
+        overrides[provider] = flag
 
     settings["byok_overrides"] = overrides
     workspace.settings = settings
