@@ -272,7 +272,7 @@ On a chart install, see [On a Helm chart](#on-a-helm-chart).
 
 ## Lock an enterprise install to your own server
 
-An `enterprise` install can be locked to its own model server. Under the lock, every model call the platform makes goes to that server or is refused, and no workspace can add a key for any provider.
+An `enterprise` install can be locked to its own model server. Under the lock, the model calls listed below go to that server or are refused, and no workspace can add a key for any provider.
 
 Set these on the API service (the Helm chart does it for you, see the next section):
 
@@ -296,6 +296,8 @@ What the lock does:
 - Saving a model key is refused for every provider, and the **Models** window is closed: the install's list is the only list.
 - Blog cover images are refused, because a chat server does not make images. Rerank is off.
 - "Where model calls go" in Settings shows each part on your own server, or refused.
+
+The lock covers the calls the API makes to a chat model or an embedding model. Services with a provider key of their own, such as the workspace worker and voice, are set up apart from it: on a locked install, leave their keys out of the Secret.
 
 One provider can be locked at a time: Amazon Bedrock or your own server.
 
