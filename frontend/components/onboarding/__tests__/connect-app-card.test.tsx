@@ -244,6 +244,48 @@ describe('ConnectAppCard (US-019)', () => {
     })
   })
 
+  describe('an app whose sign-in expired (PRD-286 W5)', () => {
+    it('says the sign-in expired and offers Reconnect, through the same OAuth route', async () => {
+      initiateMock.mockResolvedValueOnce({ redirect_url: 'https://oauth.example/authorize', app_name: 'GMAIL' })
+      setConnections([{ app_name: 'GMAIL', status: 'expired' }])
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" expired />)
+
+      const card = screen.getByTestId('connect-app-card')
+      expect(card).toHaveTextContent('Reconnect Gmail')
+      expect(card).toHaveTextContent(
+        'The sign-in to Gmail has expired. Reconnect it right here — it opens a secure sign-in and comes straight back.',
+      )
+      expect(card).not.toHaveTextContent(/Auto needs Gmail/)
+      expect(screen.getByTestId('connect-app-button')).toHaveTextContent('Reconnect Gmail')
+
+      fireEvent.click(screen.getByTestId('connect-app-button'))
+      await waitFor(() =>
+        expect(initiateMock).toHaveBeenCalledWith({
+          appName: 'GMAIL',
+          callbackUrl: `${window.location.origin}/tools/callback?connected=GMAIL`,
+        }),
+      )
+    })
+
+    it('an editor reads that the sign-in expired and who can connect, with no button', () => {
+      ws.role = 'editor'
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" expired />)
+
+      const card = screen.getByTestId('connect-app-card')
+      expect(card).toHaveTextContent('The sign-in to Gmail has expired.')
+      expect(card).not.toHaveTextContent(/right here/i)
+      expect(screen.queryByTestId('connect-app-button')).toBeNull()
+      expect(screen.getByTestId('ask-to-connect')).toHaveTextContent(ASK_TO_CONNECT)
+    })
+
+    it('without the flag, the card reads as before', () => {
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+      expect(screen.getByTestId('connect-app-card')).toHaveTextContent('Auto needs Gmail for this.')
+      expect(screen.getByTestId('connect-app-button')).not.toHaveTextContent(/Reconnect/)
+    })
+  })
+
   it('offers no Connect until the connection list has answered, so a connected app never offers it first', () => {
     setListUnanswered(true)
     const { rerender } = render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)

@@ -7,7 +7,10 @@ export const ASK_TO_CONNECT = 'Ask an owner or admin to connect'
 /** A connected app, for someone who may not change its tools or disconnect it. */
 export const ASK_TO_MANAGE = 'Ask an owner or admin to change or disconnect it'
 export const CONNECT = 'Connect'
+/** PRD-286 §4.7: Connect, for an app whose sign-in expired; the same flow. */
+export const RECONNECT = 'Reconnect'
 export const CONNECTING = 'Connecting…'
+export const SIGN_IN_EXPIRED = 'Sign-in expired'
 export const DISCONNECT = 'Disconnect'
 
 export const NEEDS_CONNECTING_TITLE = 'Needs connecting'
@@ -49,6 +52,16 @@ export function unfinishedMessage(label: string): string {
 /** "Needed by Research Assistant, Writer". */
 export function neededBy(names: readonly string[]): string {
   return names.length > 0 ? `Needed by ${names.join(', ')}` : ''
+}
+
+/** Under Needs connecting, an app whose sign-in expired: "Sign-in expired. Used by Research Assistant, Writer." */
+export function expiredNote(names: readonly string[]): string {
+  return names.length > 0 ? `${SIGN_IN_EXPIRED}. Used by ${names.join(', ')}.` : SIGN_IN_EXPIRED
+}
+
+/** The details popup of an app whose sign-in expired. */
+export function expiredDetail(label: string): string {
+  return `The sign-in to ${label} has expired, so its tools cannot be used. Reconnect it to use them again.`
 }
 
 /** The Disconnect confirmation: the agents that use the app, and what happens to them. */

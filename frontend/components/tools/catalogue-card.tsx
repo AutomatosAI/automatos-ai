@@ -5,6 +5,8 @@
  * with the agents that need it. Logo, name, first category, tool and trigger counts, how the app
  * signs in, and Connect (or who may connect). The card opens the app's details popup; its Connect
  * button connects at once instead. Moved from the Marketplace Applications tab's cards.
+ *
+ * PRD-286 W5: an app whose sign-in expired (Needs connecting) has Reconnect, the same connect.
  */
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
@@ -95,12 +97,14 @@ export function CatalogueCard({ app, viewMode, index, permission, connecting, on
       busy={connecting !== null}
       onConnect={() => onConnect(app)}
       className={list ? 'h-7 text-xs px-2' : 'flex-1 h-8'}
+      reconnect={app.expired === true}
     />
   )
   return (
     <motion.div
       data-testid="catalogue-app-card"
       data-app={app.name}
+      data-expired={app.expired === true ? 'true' : undefined}
       initial={{ opacity: 0, y: list ? 10 : 20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: list ? 10 : 20 }}

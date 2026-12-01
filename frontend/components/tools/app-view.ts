@@ -10,6 +10,7 @@ import type {
   ConnectedApp,
   NeedsConnectingApp,
 } from '@/lib/tools/app-types'
+import { needsConnectingReason } from '@/lib/tools/app-types'
 import { appSlug } from '@/lib/tools/links'
 
 export const NO_DESCRIPTION = 'No description available'
@@ -33,6 +34,9 @@ export interface AppView {
   readonly connectedAt: string | null
   /** The connection row's id, when connected. */
   readonly id?: number
+  /** PRD-286 §4.7: it was connected and the provider ended the sign-in (Needs connecting, reason
+   * `expired`). Its Connect reads Reconnect; the flow is the same. */
+  readonly expired?: boolean
 }
 
 export type SortKey = 'name' | 'updated'
@@ -94,6 +98,7 @@ export function needsConnectingView(app: NeedsConnectingApp): AppView {
     triggers: app.triggers ?? [],
     connected: false,
     connectedAt: null,
+    expired: needsConnectingReason(app) === 'expired',
   }
 }
 
