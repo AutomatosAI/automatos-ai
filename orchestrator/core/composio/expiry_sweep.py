@@ -1,7 +1,7 @@
 """PRD-286 Wave 5 (US-503): the daily check for sign-ins that ended at the provider.
 
 The daily Composio job (``services/composio_sync_scheduler.py``) runs ``check_expired_connections``
-first. For each workspace with ``active`` connections, that workspace's Composio accounts are read
+once its catalogue sync has succeeded. For each workspace with ``active`` connections, that workspace's Composio accounts are read
 in ONE paginated listing (every toolkit, ``auth_config_lookup.every_account``), never one call per
 app. Each ``active`` row whose app has no ACTIVE account there goes through the one function
 (``expired_connections.mark_expired``), which asks Composio once more about that app before it
