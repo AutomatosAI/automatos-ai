@@ -1456,38 +1456,18 @@ class AgentFactory:
             last_error = None
             messages_snapshot = list(messages)  # snapshot before retry loop
 
-            # PRD-201 S5: generalise ContextGuard beyond chat — missions and
-            # heartbeats now get the same model-aware compaction the chat path
-            # already had, run once before the tool loop. Guarded: a compaction
-            # fault must never fail the run.
-            try:
-                from core.context_guard import ContextGuard as _ContextGuard
-                _guard_model = getattr(
-                    getattr(agent_runtime.llm_manager, "config", None), "model", None
-                ) or ""
-                _compacted, _was_compacted, _guarded_tools = await _ContextGuard().check_and_compact(
-                    messages=messages_snapshot,
-                    model_name=_guard_model,
-                    llm_manager=agent_runtime.llm_manager,
-                    workspace_id=str(agent_runtime.workspace_id),
-                    agent_id=agent_runtime.agent_id,
-                    db_session=self.db_session,
-                    tools=tool_schemas,
-                )
-                if _was_compacted:
-                    messages_snapshot = _compacted
-                    self.logger.info(
-                        "[PRD-201 S5] ContextGuard compacted headless context for agent %s",
-                        agent_id,
-                    )
-                if _guarded_tools is None and tool_schemas:
-                    tool_schemas = []
-                    self.logger.warning(
-                        "[PRD-201 S5] ContextGuard dropped tools (over budget) for agent %s",
-                        agent_id,
-                    )
-            except Exception as _cg_err:
-                self.logger.debug("[PRD-201 S5] ContextGuard skipped: %s", _cg_err)
+            # PRD-201 S5: missions, heartbeats and board runs get the chat's model-aware
+            # compaction, once before the tool loop (a guard fault never fails the run).
+            # PRD-285 §5.5, D-5: on a small window, a run whose tools do not fit, or whose
+            # request does not fit at all, is stopped before its first model call.
+            from modules.agents.factory.run_fit import guard_the_run, stopped_result
+
+            _guarded = await guard_the_run(agent_runtime, messages_snapshot, tool_schemas, self.db_session,
+                                           self.logger)
+            if _guarded.stopped:
+                agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+                return stopped_result(agent_runtime, _guarded.stopped)
+            messages_snapshot, tool_schemas = _guarded.messages, _guarded.tools
 
             from core.llm.request_scope import headless_run
 

@@ -430,9 +430,15 @@ def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[in
     request plus the output the call asks for plus the margin fits the window. With no manager, or a
     call whose numbers already fit, both are as before.
     """
-    from core.llm.model_size import fitted_threshold, route_of
+    from core.llm.model_size import route_of
 
-    route = route_of(llm_manager)
+    return _route_sizes(model_name, db_session, route_of(llm_manager))
+
+
+def _route_sizes(model_name: Any, db_session: Any, route: Any) -> Tuple[int, int, int]:
+    """``_guard_sizes`` for a call whose route (``core.llm.model_size.CallRoute``, or None) is known."""
+    from core.llm.model_size import fitted_threshold
+
     window_args = route.window_args() if route is not None else {}
     context_window = get_context_window(model_name, db_session, **window_args)
     compact_threshold, keep_recent_turns = _thresholds_for_model(context_window)
@@ -452,7 +458,14 @@ PROACTIVE_COMPACT_KEEP_RECENT = int(
 class ContextGuard:
     """
     Monitors and auto-compacts conversation context before LLM calls.
+
+    PRD-285 §5.5: ``last_fit`` is the ``core.llm.request_fit.FitRecord`` of the call this guard sized
+    last: how its request measured against a window under 128,000, and whether its tools were left
+    out. None on a larger window (guarded as before) and before any call.
     """
+
+    def __init__(self) -> None:
+        self.last_fit: Optional[Any] = None
 
     async def check_and_compact(
         self,
@@ -479,16 +492,47 @@ class ContextGuard:
 
         Returns:
             (messages, was_compacted, tools) — tools may be None if they don't fit
+
+        PRD-285 §5.7: tools a model on your own server cannot use are not offered or counted
+        (``core.llm.tool_use``). §5.5 rule 3: a window under 128,000 is measured after compaction
+        (``core.context_fit``): tools that do not fit are left out and ``last_fit`` says so; a request
+        that does not fit without them raises ``RequestDoesNotFit``. A larger window: as before.
         """
-        context_window, threshold, keep_recent_turns = _guard_sizes(model_name, db_session, llm_manager)
+        from core.context_fit import GuardedCall, fit_small_window
+        from core.llm.model_size import route_of
+        from core.llm.request_fit import checks_the_fit
+        from core.llm.tool_use import tools_the_route_takes
+
+        self.last_fit = None
+        route = route_of(llm_manager)
+        context_window, threshold, keep_recent_turns = _route_sizes(model_name, db_session, route)
+        tools = await tools_the_route_takes(tools, db_session, route)
         # F105: off the event loop. Encoding a long conversation and a new tool set takes
         # seconds, and the turn's stream (and every other request) waited on the loop.
         tool_tokens, current_tokens = await asyncio.to_thread(_count_payload, tools, messages)
+        call = GuardedCall(
+            model_name=str(model_name or getattr(route, "model", "") or ""), llm_manager=llm_manager,
+            workspace_id=workspace_id, agent_id=agent_id,
+            output_budget=getattr(route, "output_budget", None), context_window=context_window,
+            threshold=threshold, keep_recent_turns=keep_recent_turns,
+        )
+        if not checks_the_fit(context_window):
+            return await self._guard_as_before(messages, tools, tool_tokens, current_tokens, call)
+        self.last_fit, guarded = await fit_small_window(self._compact, messages, tools, tool_tokens,
+                                                        current_tokens, call)
+        return guarded
+
+    async def _guard_as_before(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]],
+                               tool_tokens: int, current_tokens: int, call: Any):
+        """A window of 128,000 or more: tools over 60% of it are dropped, the rest compacted at the threshold."""
+        from core.context_fit import compact_logged
+
+        context_window = call.context_window
         total_tokens = current_tokens + tool_tokens
 
         logger.debug(
             "[ContextGuard] tokens=%d (msgs=%d tools=%d) / %d (%.0f%% of %d window)",
-            total_tokens, current_tokens, tool_tokens, threshold,
+            total_tokens, current_tokens, tool_tokens, call.threshold,
             (total_tokens / context_window) * 100, context_window,
         )
 
@@ -502,29 +546,9 @@ class ContextGuard:
             tools = None
             total_tokens = current_tokens
 
-        if total_tokens <= threshold:
+        if total_tokens <= call.threshold:
             return messages, False, tools
-
-        logger.info(
-            "[ContextGuard] Context at %d/%d tokens (%.0f%%) — compacting",
-            total_tokens, context_window,
-            (total_tokens / context_window) * 100,
-        )
-
-        compacted = await self._compact(
-            messages=messages,
-            llm_manager=llm_manager,
-            workspace_id=workspace_id,
-            agent_id=agent_id,
-            keep_recent_turns=keep_recent_turns,
-        )
-
-        new_tokens = count_message_tokens(compacted)
-        logger.info(
-            "[ContextGuard] Compacted: %d → %d tokens (saved %d)",
-            current_tokens, new_tokens, current_tokens - new_tokens,
-        )
-
+        compacted, _new_tokens = await compact_logged(self._compact, messages, call, total_tokens, current_tokens)
         return compacted, True, tools
 
     async def _compact(

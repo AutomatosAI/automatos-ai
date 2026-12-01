@@ -32,7 +32,7 @@ from modules.context.budget import (
     TokenBudget,
     TokenBudgetManager,
 )
-from core.context_guard import count_tokens, count_tool_tokens, get_context_window
+from core.context_guard import count_tokens, get_context_window
 from core.security.surface import widget_turn
 from modules.context.modes import (
     MODE_CONFIGS,
@@ -55,7 +55,7 @@ from core.observability.tracer import fire_assembly_trace
 from modules.context.sections.conversation import ConversationSection
 from modules.context.sections.skills import SKILL_BODIES_KEY, SkillsSection
 from modules.context.sections.tools import ToolLoadingStrategy, ToolsSection
-from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, small_window_budget
+from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, small_window_budget, tool_tokens_sent
 
 # PRD-127: Ephemeral attachments
 from modules.attachments.resolver import (
@@ -656,7 +656,7 @@ class ContextService:
 
         The caller's ``llm_manager`` (a ``build_context`` keyword) names the provider, workspace,
         server and output budget. On a small window the tool definitions and the prompt's allowance
-        are set aside too (§5.5 rule 3); counting a new tool set is CPU work, so it runs in a thread.
+        are set aside too (§5.5 rule 3), less any a model on your own server cannot use (§5.7).
         """
         from core.llm.model_size import route_of  # the LLM stack loads on first use, not with this module
 
@@ -664,7 +664,7 @@ class ContextService:
         budget = self._get_budget(mode, config, model, self._db_session, route=route)
         if not is_small_window(mode, config, budget):
             return budget
-        tool_tokens = await asyncio.to_thread(count_tool_tokens, tools)
+        tool_tokens = await tool_tokens_sent(tools, self._db_session, route)
         set_aside = tool_tokens + prompt_allowance(section_count)
         return self._get_budget(mode, config, model, self._db_session, route=route, set_aside=set_aside)
 

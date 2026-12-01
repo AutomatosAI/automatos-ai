@@ -33,7 +33,7 @@ from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
 from .list_prices import list_rates
 
-from core.llm import failover, last_call, output_budget, usage_status
+from core.llm import failover, last_call, output_budget, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 
@@ -690,6 +690,7 @@ class LLMManager:
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
         await asyncio.to_thread(self._credit_gate)
+        tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()

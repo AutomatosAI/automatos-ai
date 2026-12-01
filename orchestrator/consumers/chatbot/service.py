@@ -89,6 +89,9 @@ from consumers.chatbot.brand_turn import (  # F337 (night 10): Auto's chat keeps
     a_reply_says_its_banned_words, a_saved_reply_is_on_brand, autos_prompt_carries_the_brand_kit,
 )
 from consumers.chatbot.reply_locale import replies_in_the_persons_locale  # the variant Auto replies in (pt-BR)
+from consumers.chatbot.tools_left_out import (  # PRD-285 §5.5: tools left out are said out loud
+    note_the_fit, says_the_tools_left_out, starts_the_turns_fit, tools_left_out_this_turn,
+)
 from consumers.chatbot.spoken_model import answers_on_the_turns_model  # spoken turns: SPOKEN_MODE_MODEL
 from consumers.chatbot.owner_words import internal_names, internal_vocabulary, owner_words_nudge
 from consumers.chatbot.same_failure import MAX_IDENTICAL_TOOL_FAILURES, same_failure_key as _same_failure_key  # F030
@@ -954,6 +957,7 @@ class StreamingChatService:
             attachment_ids=attachment_ids, model_id=model_id,
         )
 
+    @starts_the_turns_fit  # PRD-285 §5.5: the turn's fit records; a request that cannot fit says why
     async def _guard_context(self, llm_messages, agent_runtime, use_tools):
         """Context Window Guard: the messages and tools, compacted when they overflow the model."""
         from core.context_guard import ContextGuard
@@ -965,6 +969,7 @@ class StreamingChatService:
             workspace_id=str(self.workspace_id) if self.workspace_id else None,
             agent_id=agent_runtime.agent_id, db_session=self.db, tools=use_tools,
         )
+        note_the_fit(_guard.last_fit)
         if _was_compacted:
             logger.info("[ContextGuard] Messages compacted before LLM call")
         return llm_messages, use_tools
@@ -1190,8 +1195,8 @@ class StreamingChatService:
         from consumers.chatbot.app_lookup import apply_app_lookup, asks_the_apps, tool_hints_of
         from consumers.chatbot.early_lookups import the_turns_app_lookup
 
-        if not asks_the_apps(latest_text, agent_id, self.workspace_id, skip_composio):
-            return use_tools, None
+        if tools_left_out_this_turn() or not asks_the_apps(latest_text, agent_id, self.workspace_id, skip_composio):
+            return use_tools, None  # PRD-285 §5.5: a turn whose tools did not fit gains none here
         lookup = await the_turns_app_lookup(self, agent_id, latest_text, tool_hints_of(complexity_assessment))
         return apply_app_lookup(llm_messages, use_tools, lookup, agent_id), lookup.found
 
@@ -1392,6 +1397,7 @@ class StreamingChatService:
     @the_answer_takes_the_receipts  # PRD-256 US-002: a refused write is said above the text, from receipts
     @a_reply_says_its_banned_words  # F337 (night 10): the banned words a reply uses, said after it
     @never_all_clear_unread  # F307 (night 9): never "all clear" while Needs you holds something
+    @says_the_tools_left_out  # PRD-285 §5.5: a reply written without its tools says so, with both numbers
     def _answer_additions(f187_verdict: Optional[Verdict], final_round: Any) -> List[str]:
         """What the answer gains after it streamed, in order: F187's correction
         (a claim its retry kept, an id that does not exist), then F196's note

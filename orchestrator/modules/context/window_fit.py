@@ -19,9 +19,10 @@ whenever the priority 1-2 sections do. A window of 128K or more is budgeted exac
 """
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+from typing import Any, Optional
 
-from core.context_guard import count_tokens
+from core.context_guard import count_tokens, count_tool_tokens
 from core.llm.fit_settings import fit_margin
 from modules.context.ai_identity_rule import (
     AI_IDENTITY_RULE_HEADING,
@@ -63,6 +64,16 @@ def prompt_allowance(section_count: int) -> int:
     return rule_allowance() + JOIN_TOKENS * (max(0, section_count) + 1)
 
 
+async def tool_tokens_sent(tools: Any, db_session: Any, route: Any) -> int:
+    """The tokens of the tool definitions the call sends, as the guard counts them: none for a model on
+    your own server whose row says it cannot use tools (PRD-285 §5.7, ``core.llm.tool_use``). Counting
+    a new tool set is CPU work, so it runs in a thread."""
+    from core.llm.tool_use import tools_the_route_takes  # the LLM stack loads on first use
+
+    sent = await tools_the_route_takes(tools, db_session, route)
+    return await asyncio.to_thread(count_tool_tokens, sent)
+
+
 def small_window_budget(base: TokenBudget, total: int, output_budget: Optional[int], set_aside: int) -> TokenBudget:
     """The budget for a window ``total`` smaller than ``base.total``.
 
@@ -83,5 +94,5 @@ def small_window_budget(base: TokenBudget, total: int, output_budget: Optional[i
 
 __all__ = [
     "JOIN_TOKENS", "MAX_TOKENS_PER_CHAR", "MIN_SCALED_RESPONSE", "base_budget", "is_small_window",
-    "prompt_allowance", "rule_allowance", "small_window_budget",
+    "prompt_allowance", "rule_allowance", "small_window_budget", "tool_tokens_sent",
 ]
