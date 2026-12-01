@@ -185,16 +185,18 @@ def caller_entry(caller: Caller) -> Dict[str, Any]:
     }
 
 
-def own_server_summary() -> Dict[str, Any]:
-    """The install's own server (``OWN_MODEL_BASE_URL``): set or not, and its scheme, host and port."""
+def own_server_summary(show_host: bool = False) -> Dict[str, Any]:
+    """The install's own server (``OWN_MODEL_BASE_URL``): set or not, and, only when ``show_host``
+    (the caller may see the operator's address), its scheme, host and port."""
     address = (config.OWN_MODEL_BASE_URL or "").strip()
-    return {"configured": bool(address), "host": address_label(address) if address else None}
+    return {"configured": bool(address), "host": address_label(address) if address and show_host else None}
 
 
-def where_calls_go() -> Dict[str, Any]:
-    """The answer of ``GET /api/models/where-calls-go``: the install's own server, then each caller."""
+def where_calls_go(show_host: bool = False) -> Dict[str, Any]:
+    """The answer of ``GET /api/models/where-calls-go``: the install's own server, then each caller.
+    The server's host is left out unless ``show_host``."""
     callers: List[Dict[str, Any]] = [caller_entry(caller) for caller in CALLERS]
-    return {"own_server": own_server_summary(), "callers": callers}
+    return {"own_server": own_server_summary(show_host), "callers": callers}
 
 
 __all__ = [

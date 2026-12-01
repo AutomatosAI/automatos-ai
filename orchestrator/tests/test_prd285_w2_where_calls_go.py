@@ -136,7 +136,7 @@ def test_the_route_is_in_the_route_manifest():
 
 
 def test_a_failed_read_is_a_plain_500(monkeypatch):
-    def broken():
+    def broken(**_):
         raise RuntimeError("settings store down: secret-detail")
 
     monkeypatch.setattr(call_map, "where_calls_go", broken)
@@ -209,6 +209,14 @@ def test_embeddings_switched_off_are_shown_off(monkeypatch):
 
 def test_the_installs_server_never_a_workspaces(monkeypatch):
     an_install(monkeypatch, {})
-    assert call_map.own_server_summary() == {"configured": False, "host": None}
+    assert call_map.own_server_summary(show_host=True) == {"configured": False, "host": None}
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "https://models.internal.example:8443/openai/v1")
-    assert call_map.own_server_summary() == {"configured": True, "host": "https://models.internal.example:8443"}
+    assert call_map.own_server_summary(show_host=True) == {
+        "configured": True, "host": "https://models.internal.example:8443"}
+
+
+def test_the_host_is_left_out_unless_asked_for(monkeypatch):
+    an_install(monkeypatch, {})
+    monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", ADDRESS)
+    assert call_map.own_server_summary() == {"configured": True, "host": None}
+    assert call_map.where_calls_go()["own_server"] == {"configured": True, "host": None}

@@ -98,6 +98,20 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
 WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."
 
 
+def may_see_install_host(ctx: RequestContext) -> bool:
+    """Whether the caller may see the install's model-server host. The address is the operator's:
+    on an edition where the person using the app runs the server (``operator_is_user``, the local
+    edition) it is theirs; elsewhere only a system admin sees it (``caller_is_admin``, the check
+    ``require_system_admin`` makes). Every other member sees only whether it is set."""
+    from core import editions
+    from core.auth.roles import caller_is_admin
+
+    if editions.current().operator_is_user:
+        return True
+    user = getattr(ctx, "user", None)
+    return user is not None and caller_is_admin(user)
+
+
 @router.get(
     "/where-calls-go",
     response_model=Dict[str, Any],
@@ -109,11 +123,12 @@ def get_where_calls_go(ctx: RequestContext = Depends(get_request_context_hybrid)
     blog cover image, embeddings, rerank), where it goes now, and whether that is this install's
     own model server (``core/llm/call_map.py``). Names providers and models only: no key, no
     address path, nothing from a workspace's own keys. A plain ``def``: it reads settings and the
-    database in the threadpool. Declared before ``/{model_id}``, which would otherwise take the path."""
+    database in the threadpool. Declared before ``/{model_id}``, which would otherwise take the path.
+    The own server's host goes only to a caller who may see it (``may_see_install_host``)."""
     from core.llm.call_map import where_calls_go
 
     try:
-        return where_calls_go()
+        return where_calls_go(show_host=may_see_install_host(ctx))
     except Exception as exc:
         logger.exception("Reading where model calls go failed")
         raise HTTPException(status_code=500, detail=WHERE_CALLS_GO_UNREADABLE) from exc
