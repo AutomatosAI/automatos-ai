@@ -16,4 +16,4 @@
 # the pull request that makes an older release unable to upgrade in one step (a migration
 # that needs an intermediate release, a removed setting): move it up to the oldest release
 # that still upgrades.
-none
+0.11.0
