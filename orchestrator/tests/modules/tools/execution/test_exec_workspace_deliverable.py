@@ -51,7 +51,17 @@ _STUB_MODULES = {
     "core.models.core": _make_stub_module(
         "core.models.core", Agent=MagicMock(name="AgentStub")
     ),
+    "core.llm": _make_stub_module("core.llm", __path__=[]),
+    "core.llm.usage_context": _make_stub_module(
+        "core.llm.usage_context",
+        LANE_CHAT="chat",
+        current_usage_scope=lambda: {},
+    ),
     "services": _make_stub_module("services", __path__=[]),
+    "services.result_files": _make_stub_module(
+        "services.result_files",
+        worker_read_path=lambda path, *_args, **_kwargs: path,
+    ),
     "services.deliverable_service": _make_stub_module(
         "services.deliverable_service",
         DeliverableService=_STUB_DELIVERABLE_SERVICE,
