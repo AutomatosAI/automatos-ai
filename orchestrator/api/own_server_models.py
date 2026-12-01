@@ -9,6 +9,7 @@ only (the install's models come from ``OWN_MODEL_MODELS`` and nowhere else):
 - ``PATCH /models/{model_row_id}`` changes its size or abilities, never its name;
 - ``DELETE /models/{model_row_id}`` removes it, unless an agent of this workspace uses it.
 
+All four need ``workspace:manage``: the list makes the server call out with the workspace's key.
 Every refusal carries one plain sentence in ``detail``; the screens show it as sent. The rows and
 the rules live in ``core/llm/own_server_models.py``.
 """
@@ -125,13 +126,14 @@ def _own_row_or_404(db: Session, model_row_id: int, workspace_id: Any) -> Any:
     return row
 
 
-@router.get("/models/available")
+@router.get("/models/available", dependencies=[Depends(require_workspace_permission(MANAGE))])
 def available_models(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """What the workspace's own server lists, each with the window it reports (else null) and whether
-    this workspace has added it. A blocking call to the server: a plain ``def``."""
+    this workspace has added it. A blocking call to the server: a plain ``def``. It makes the server
+    call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too."""
     workspace_id = _workspace(ctx)
     address, key = _workspace_server(db, workspace_id)
     try:

@@ -81,8 +81,8 @@ def seed_new_workspace(db, ws_id: UUID, uid: int) -> None:
     # ("Failed to load LLM settings") and left chat with no sane default.
     try:
         from services.workspace_model_seeding import seed_workspace_models
-        if seed_workspace_models(db, ws_id) is not None:
-            db.commit()
+        seed_workspace_models(db, ws_id)
+        db.commit()  # PRD-285: the install's own-server models land even when no primary was set
     except Exception:
         logger.exception("Base-model seed failed for workspace %s — non-fatal", ws_id)
 

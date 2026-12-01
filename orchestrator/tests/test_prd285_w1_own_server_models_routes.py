@@ -26,6 +26,7 @@ import api.llm_marketplace as mp
 import api.own_server_models as osm
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.models.core import LLMModel, WorkspaceModel
@@ -84,7 +85,7 @@ def _client(sessions, workspace_id) -> TestClient:
                                                                                    user=None)
     for route in app.routes:
         for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if dep.call is not None and dep.call.__name__ == "_dep":  # require_workspace_permission
+            if dep.call is not None and getattr(dep.call, PERMISSION_MARKER_ATTR, None):  # require_workspace_permission
                 app.dependency_overrides[dep.call] = lambda: None
     return TestClient(app)
 
@@ -362,7 +363,8 @@ def test_an_unreachable_server_is_502_with_the_plain_sentence(monkeypatch, sessi
     assert answer.json()["detail"] == f"Could not connect to the model server at {SAVED_HOST}."
 
 
-def test_the_routes_are_in_the_manifest_and_the_writes_are_gated():
+def test_the_routes_are_in_the_manifest_and_every_route_is_gated():
+    """All four, the list too: it makes the server call out with the workspace's key, as the key's Test does."""
     import json
     from pathlib import Path
 
@@ -371,6 +373,33 @@ def test_the_routes_are_in_the_manifest_and_the_writes_are_gated():
                          ("DELETE", f"{MODELS}/{{model_row_id}}")):
         assert {"method": method, "path": path} in manifest["routes"]
     assert manifest["route_count"] == len(manifest["routes"])
+    assert len(osm.router.routes) == 4
     for route in osm.router.routes:
-        if route.methods & {"POST", "PATCH", "DELETE"}:
-            assert any(dep.call.__name__ == "_dep" for dep in route.dependant.dependencies), route.path
+        gates = [getattr(dep.call, PERMISSION_MARKER_ATTR, None) for dep in route.dependant.dependencies]
+        assert "workspace:manage" in gates, route.path
+
+
+def test_without_workspace_manage_the_list_is_refused_and_the_server_is_never_asked(monkeypatch, sessions, db):
+    import core.auth.workspace_permission as wp
+
+    asked = []
+    monkeypatch.setattr(wp, "workspace_permission_granted", lambda _db, _ctx, permission: asked.append(permission))
+    calls = _server_lists(monkeypatch, models=[SimpleNamespace(id=MODEL)])
+    workspace = add_workspace(db, own_server=True)
+    app = FastAPI()
+    app.include_router(osm.router)
+
+    def _db():
+        session = sessions()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id=workspace, user=None)
+
+    answer = TestClient(app).get(f"{MODELS}/available")
+
+    assert answer.status_code == 403 and answer.json()["detail"] == "Permission denied: workspace:manage"
+    assert asked == ["workspace:manage"] and calls == []

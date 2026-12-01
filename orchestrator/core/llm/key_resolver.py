@@ -17,6 +17,10 @@ The agent factory and the card now both use this resolver, in the calls' own ord
    still pay for a call. It never answers after the workspace's own key could not be read
    (``OwnKeyLookupFailed``): a workspace's choice is not replaced by the install's identity.
 
+A provider whose calls are never sent elsewhere (your own model server, PRD-285 §5.6) never
+resolves from 2-5 after the workspace's own key could not be read: the install's key would send
+the call to a server the workspace did not choose.
+
 A provider that is BYO-key only in this edition never resolves from 2-5 (PRD-236).
 ``own_keys_only`` (PRD-265) stops at 1: a workspace whose credits can't pay for the
 platform's keys runs on its own keys or not at all.
@@ -72,6 +76,8 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
             return byok
     if own_keys_only:
         return None
+    if own_key_lookup_failed and _stays_with_the_workspaces_choice(provider_name, agent_name):
+        return None
     from core.llm.providers import platform_key_allowed
 
     if not platform_key_allowed(provider_name):
@@ -81,6 +87,22 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
     if platform is not None:
         return platform
     return _role_key(provider_name, agent_name, own_key_lookup_failed=own_key_lookup_failed)
+
+
+def _stays_with_the_workspaces_choice(provider_name: str, agent_name: str) -> bool:
+    """After the workspace's own key could not be read: is no platform tier allowed to answer?
+
+    True for a provider whose calls are never sent elsewhere (``never_rerouted``: your own model
+    server, PRD-285 §5.6). The install's key would send the call to the install's server, not the
+    one the workspace chose, so the call fails with the no-key sentence instead. The twin of the
+    rule for the install's own role (``_role_key``)."""
+    from core.llm.providers import never_rerouted
+
+    if not never_rerouted(provider_name):
+        return False
+    logger.warning("Not using the install's key for %s (%s): the workspace's own key could not be read",
+                   provider_name, agent_name)
+    return True
 
 
 def _own_key_names(provider_name: str) -> tuple:
