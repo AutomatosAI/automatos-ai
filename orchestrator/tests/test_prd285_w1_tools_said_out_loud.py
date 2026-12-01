@@ -21,6 +21,7 @@ httpx mock transport behind the real SDK; runs go through the real ``execute_wit
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from datetime import datetime, timezone
@@ -425,6 +426,123 @@ def test_a_large_window_chat_reply_and_board_run_are_as_today(db, monkeypatch, w
     llm = _LLM()
     result = _run(monkeypatch, llm, _tools(int(window * 0.65)))
     assert result["status"] == "success" and llm.offered[0] == []  # dropped over 60%, as today; not stopped
+
+
+# ── what the turn adds after its guard is measured before the first call ───
+
+
+def _text(tokens: int, word: str = "hello ") -> str:
+    """About ``tokens`` tokens of ``word``, whatever the tokenizer counts a word as."""
+    per_word = cg.count_tokens(word * 1_000) / 1_000
+    return word * int(tokens / per_word)
+
+
+def _conversation(turns: int, tokens_each: int) -> list:
+    body = _text(tokens_each)
+    return [CHAT[0]] + [{"role": "user" if i % 2 == 0 else "assistant", "content": body} for i in range(turns)]
+
+
+def _passages(tokens: int) -> dict:
+    """The retrieval-first message: the cited passages, a system message added after the guard."""
+    return {"role": "system", "content": "## Passages from your documents\n" + _text(tokens, "passage ")}
+
+
+def _turn_with_passages(db, manager, conversation, tools, passages):
+    """One turn: its guard (``_prepare_messages``), the passages added after it (``_retrieval_first``),
+    the measure right before the first call, and the additions its reply ends with."""
+    from consumers.chatbot.tools_left_out import guard_the_first_call
+
+    service, runtime = _chat_service(db), NS(llm_manager=manager, agent_id=7)
+
+    async def turn():
+        guarded, kept = await service._guard_context([dict(m) for m in conversation], runtime, tools)
+        first_measure = (list(guarded), kept)
+        sent, sent_tools = await guard_the_first_call(guarded + [passages], kept, runtime, workspace_id=None, db=db)
+        return first_measure, (sent, sent_tools), StreamingChatService._answer_additions(None, _final_round())
+
+    return asyncio.run(turn())
+
+
+def test_passages_that_push_a_32767_request_over_are_brought_back_inside_by_compaction(db, no_summary):
+    add_install_model(db, MODEL, window=SMALL)
+    manager = _manager()
+    conversation, passages = _conversation(10, 2_000), _passages(7_000)
+    threshold = cg._guard_sizes(MODEL, db, manager)[1]
+    assert cg.count_message_tokens(conversation) + cg.count_tool_tokens(SMALL_TOOLS) <= threshold
+    assert cg.count_message_tokens(conversation + [passages]) > threshold
+
+    (first, _kept), (sent, sent_tools), additions = _turn_with_passages(db, manager, conversation, SMALL_TOOLS,
+                                                                        passages)
+
+    assert first == conversation  # the first measure saw no passages and changed nothing
+    assert passages in sent and len(sent) < len(first) + 1  # the older turns were compacted, the passages kept
+    assert cg.count_message_tokens(sent) + cg.count_tool_tokens(SMALL_TOOLS) <= _limit(manager)
+    assert sent_tools == SMALL_TOOLS and additions == [] and len(no_summary) == 1
+
+
+def test_passages_that_leave_no_room_for_the_tools_send_the_32767_request_without_them(db, no_summary):
+    add_install_model(db, MODEL, window=SMALL)
+    manager = _manager()
+    tools, passages = _tools(15_000), _passages(14_000)
+    tool_tokens, limit = cg.count_tool_tokens(tools), _limit(manager)
+    assert cg.count_message_tokens(CHAT) + tool_tokens <= limit < cg.count_message_tokens(CHAT + [passages]) + tool_tokens
+
+    (_first, kept), (sent, sent_tools), additions = _turn_with_passages(db, manager, CHAT, tools, passages)
+
+    assert kept == tools  # they fitted at the first measure
+    assert sent_tools is None and passages in sent and cg.count_message_tokens(sent) <= limit
+    assert additions == [f"\n\n{_notice(tool_tokens)}"]
+
+
+def test_passages_a_32767_model_cannot_read_stop_the_turn_before_the_call(db, monkeypatch, no_summary):
+    add_install_model(db, MODEL, window=SMALL)
+    built = []
+    monkeypatch.setattr(LLMManager, "_create_provider", staticmethod(lambda llm_config: built.append(llm_config)))
+    manager, passages = _manager(), _passages(30_000)
+
+    with pytest.raises(TurnFailed) as failed:
+        _turn_with_passages(db, manager, CHAT, SMALL_TOOLS, passages)
+
+    record = failed.value.__cause__.record
+    assert str(failed.value) == CANNOT_FIT_SENTENCE.format(model=MODEL, window=SMALL, needed=record.needed)
+    assert record.message_tokens >= cg.count_message_tokens([passages])
+    assert built == [] and manager.provider is None and no_summary == []
+
+
+@pytest.mark.parametrize("window", [128_000, 200_000])
+@pytest.mark.parametrize("turns, tokens_each, tools, passage_tokens", [
+    (10, 2_000, SMALL_TOOLS, 7_000), (0, 0, _tools(15_000), 14_000), (0, 0, SMALL_TOOLS, 30_000),
+])
+def test_the_same_turns_on_a_large_window_send_todays_request(db, no_summary, window, turns, tokens_each, tools,
+                                                              passage_tokens):
+    from consumers.chatbot.tools_left_out import guard_the_first_call
+
+    add_install_model(db, MODEL, window=window)
+    service, runtime = _chat_service(db), NS(llm_manager=_manager(), agent_id=7)
+    conversation = _conversation(turns, tokens_each) if turns else CHAT
+
+    async def turn():
+        guarded, kept = await service._guard_context([dict(m) for m in conversation], runtime, tools)
+        messages = guarded + [_passages(passage_tokens)]
+        return (messages, kept), await guard_the_first_call(messages, kept, runtime, workspace_id=None, db=db)
+
+    (messages, kept), (sent, sent_tools) = asyncio.run(turn())
+
+    assert sent is messages and sent_tools is kept and kept == tools  # today's request, untouched
+    assert no_summary == []
+
+
+def test_the_turn_measures_again_after_its_additions_and_before_its_first_call():
+    import consumers.chatbot.service as chat_service
+
+    source = inspect.getsource(chat_service)
+    added = [source.index(marker) for marker in (
+        "self._inject_pinned_documents(llm_messages, chat_id)", "+ _mission_directive", "+ _assign_directive",
+        "await self._inject_composio_tools(", "narrowed_actions_prompt_line()",
+        "self._retrieval_first(latest_text, llm_messages")]
+    measured = source.index("await guard_the_first_call(")
+    first_call = source.index("self._stream_llm_call(agent_runtime.llm_manager, llm_messages, use_tools)")
+    assert max(added) < measured < first_call
 
 
 # ── a model on your own server that cannot use tools ───────────────────────

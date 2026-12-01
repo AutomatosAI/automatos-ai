@@ -90,7 +90,8 @@ from consumers.chatbot.brand_turn import (  # F337 (night 10): Auto's chat keeps
 )
 from consumers.chatbot.reply_locale import replies_in_the_persons_locale  # the variant Auto replies in (pt-BR)
 from consumers.chatbot.tools_left_out import (  # PRD-285 §5.5: tools left out are said out loud
-    guard_the_retry, note_the_fit, says_the_tools_left_out, starts_the_turns_fit, tools_left_out_this_turn)
+    guard_the_first_call, guard_the_retry, note_the_fit, says_the_tools_left_out, starts_the_turns_fit,
+    tools_left_out_this_turn)
 from consumers.chatbot.spoken_model import answers_on_the_turns_model  # spoken turns: SPOKEN_MODE_MODEL
 from consumers.chatbot.owner_words import internal_names, internal_vocabulary, owner_words_nudge
 from consumers.chatbot.same_failure import MAX_IDENTICAL_TOOL_FAILURES, same_failure_key as _same_failure_key  # F030
@@ -2728,6 +2729,8 @@ class StreamingChatService:
             if not force_text_only:
                 async for _frame in self._retrieval_first(latest_text, llm_messages, agent_runtime, chat_id, _prefetched):
                     yield _frame
+            llm_messages, use_tools = await guard_the_first_call(  # PRD-285 §5.5: what the first call sends
+                llm_messages, use_tools, agent_runtime, workspace_id=self.workspace_id, db=self.db)
 
             # Generate LLM response
             logger.info(f"Generating response with agent {agent_runtime.metadata.name}")
