@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 PENDING = "pending"
 CONNECTED = "active"
 DISCONNECTED = "disconnected"  # PRD-286 R2, R5: an ended sign-in and a Disconnect
+# PRD-286 Wave 5 (§4.7): was connected, and the provider ended the sign-in. Written only by
+# core.composio.expired_connections.mark_expired; not connected (R7), so Connect signs in again.
+EXPIRED = "expired"
 
 # Composio's connected-account statuses (docs.composio.dev → Connected Accounts).
 COMPOSIO_CONNECTED = "ACTIVE"

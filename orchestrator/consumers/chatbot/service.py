@@ -2105,7 +2105,7 @@ class StreamingChatService:
         # Deterministic errors — stop immediately (unless we have followup instructions)
         deterministic_error_types = {
             "composio_not_assigned",
-            "composio_not_connected",
+            "composio_not_connected", "composio_sign_in_expired",  # PRD-286 W5: reconnect, not retry
             "composio_action_not_allowed",
             "composio_missing_workspace",
             "invalid_parameters",

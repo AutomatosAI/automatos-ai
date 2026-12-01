@@ -25,6 +25,7 @@ from core.database.database import get_db, get_db_session
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from api.composio_account_events import account_event_answer
 from api.composio_connect import connect_workspace_app, disconnect_workspace_app
 from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
 from core.composio.client import ComposioClient, get_composio_client
@@ -383,11 +384,7 @@ async def handle_webhook(
             raise HTTPException(status_code=401, detail="Invalid webhook signature")
     elif webhook_secret and x_composio_signature:
         # Legacy format: plain HMAC hex digest
-        expected_sig = hmac.new(
-            webhook_secret.encode(),
-            body,
-            hashlib.sha256
-        ).hexdigest()
+        expected_sig = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(x_composio_signature, expected_sig):
             raise HTTPException(status_code=401, detail="Invalid webhook signature")
     elif webhook_secret:
@@ -413,7 +410,9 @@ async def handle_webhook(
         payload = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
-
+    expired = await account_event_answer(db, payload)  # PRD-286 W5 (US-501): a sign-in ended at the provider
+    if expired is not None:
+        return expired
     logger.info("Webhook received — raw keys: %s", list(payload.keys()))
 
     # Normalise V3 payload format.
@@ -485,7 +484,6 @@ async def handle_webhook(
     if not trigger_name:
         logger.warning("Webhook missing trigger_name — full payload: %s", str(payload)[:500])
         raise HTTPException(status_code=400, detail="Missing trigger_name")
-    
     logger.info(f"Received webhook: {trigger_name} for entity {entity_id}")
 
     # Determine ingestor by trigger_name prefix and build RequestEnvelope

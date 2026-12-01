@@ -109,10 +109,13 @@ def test_a_failed_run_is_raised_so_the_queue_retries_it(monkeypatch, module_name
     async def broken(*args, **kwargs):
         raise RuntimeError("upstream unavailable")
 
+    expiry_checks = []  # PRD-286 W5: the Composio job's sign-in check never does real work here
+    monkeypatch.setattr("core.composio.expiry_sweep.check_expired_connections", lambda: expiry_checks.append(1))
     monkeypatch.setattr(target, broken)
     runner = getattr(importlib.import_module(module_name), getter)()
     with pytest.raises(RuntimeError, match="upstream unavailable"):
         asyncio.run(getattr(runner, method)())
+    assert expiry_checks == [], "a failed sync is retried without the sign-in check"
 
 
 def test_an_edge_build_that_failed_in_its_child_is_not_retried(monkeypatch):
