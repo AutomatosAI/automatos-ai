@@ -171,6 +171,10 @@ class EditionCapabilities:
         registered (``MODULE_ENTITLEMENT_*``, PRD-288 §9.5, D18): ``plan`` asks the workspace's plan,
         which gives core's default when it lists no module; ``default`` gives core's default (a
         module made only of data parts is allowed, any other is not).
+    all_workspaces_admin: a system admin manages every workspace on the install from Workspace Admin
+        (``/admin/workspaces``: pause, resume, delete, plans and credits), the hosted service's console
+        for its tenants. The menu shows the entry only where this is on (PRD-288 US-105), as the
+        browser did for the hosted edition alone; elsewhere it is off.
     """
 
     sign_in: str
@@ -203,6 +207,7 @@ class EditionCapabilities:
     device_tokens_age_out: bool
     exposure_profile: str
     module_entitlement: str
+    all_workspaces_admin: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -236,6 +241,7 @@ _LOCAL = EditionCapabilities(
     device_tokens_age_out=False,
     exposure_profile=EXPOSURE_LOCAL,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
+    all_workspaces_admin=False,
 )
 
 _SAAS = EditionCapabilities(
@@ -269,6 +275,7 @@ _SAAS = EditionCapabilities(
     device_tokens_age_out=False,
     exposure_profile=EXPOSURE_PLAN,
     module_entitlement=MODULE_ENTITLEMENT_PLAN,
+    all_workspaces_admin=True,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -306,6 +313,7 @@ _ENTERPRISE = EditionCapabilities(
     device_tokens_age_out=True,
     exposure_profile=EXPOSURE_ENTERPRISE,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
+    all_workspaces_admin=False,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
