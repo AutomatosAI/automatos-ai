@@ -77,16 +77,16 @@ export function keyWouldAdd(count: number): string {
   return `A key would add ${count} ${count === 1 ? 'model' : 'models'}.`
 }
 
+export function groupKeyRefused(label: string): string {
+  return `The key saved for ${label} was refused by the provider. An owner or admin can replace it.`
+}
+
 export function groupModelCount(count: number): string {
   return `${count} ${count === 1 ? 'model' : 'models'}`
 }
 
 export function addKeyFor(label: string): string {
   return `Add a key for ${label}`
-}
-
-export function showGroup(label: string, open: boolean): string {
-  return `${open ? 'Hide' : 'Show'} ${label} models`
 }
 
 // Filters

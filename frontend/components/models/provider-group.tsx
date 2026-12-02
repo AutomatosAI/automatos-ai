@@ -1,0 +1,80 @@
+'use client'
+
+/**
+ * PRD-287 §4.4 — one provider's models. A callable provider is drawn open with who pays; a provider
+ * with no working key is drawn closed, saying so in words and with a lock, with what a key would
+ * add. The header toggles the group, and its state is announced (`aria-expanded`).
+ */
+import { useId } from 'react'
+import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
+
+import { ClosedGroupInfo } from './closed-group'
+import type { ModelGroup } from './group-models'
+import { NO_WORKING_KEY, groupModelCount, whoPaysLabel } from './model-copy'
+import { ModelRow } from './model-row'
+import type { CatalogModel } from './model-types'
+import type { PickMode } from './pick-mode'
+import type { KeyPermission } from './use-key-permission'
+
+export interface ProviderGroupProps {
+  group: ModelGroup
+  open: boolean
+  onToggle: (group: ModelGroup) => void
+  permission: KeyPermission
+  onAddKey: (group: ModelGroup) => void
+  mode: PickMode
+  onDetails: (model: CatalogModel) => void
+}
+
+function GroupState({ group }: { group: ModelGroup }) {
+  if (!group.callable) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+        <Lock className="h-3 w-3" aria-hidden="true" />
+        {NO_WORKING_KEY}
+      </span>
+    )
+  }
+  const pays = whoPaysLabel(group.info?.who_pays)
+  return pays ? <span className="text-xs text-muted-foreground">{pays}</span> : null
+}
+
+export function ProviderGroupSection({ group, open, onToggle, permission, onAddKey, mode, onDetails }: ProviderGroupProps) {
+  const ids = useId()
+  const count = group.info?.model_count ?? group.models.length
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <section
+      aria-labelledby={`${ids}-heading`}
+      className="space-y-2"
+      data-testid="model-group"
+      data-provider={group.provider}
+      data-callable={group.callable ? 'true' : 'false'}
+    >
+      <h3 id={`${ids}-heading`} className="text-sm font-semibold">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={`${ids}-body`}
+          onClick={() => onToggle(group)}
+          className="flex w-full items-center gap-2 rounded-xl px-1 py-1 text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Chevron className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <span>{group.label}</span>
+          <span className="text-xs font-normal text-muted-foreground">{groupModelCount(count)}</span>
+          <span className="ml-auto font-normal"><GroupState group={group} /></span>
+        </button>
+      </h3>
+      <div id={`${ids}-body`} className="space-y-2">
+        {!group.callable && group.info && <ClosedGroupInfo group={group} permission={permission} onAddKey={onAddKey} />}
+        {open && group.models.length > 0 && (
+          <ul className="space-y-2">
+            {group.models.map((model) => (
+              <ModelRow key={model.id} model={model} mode={mode} onDetails={onDetails} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
