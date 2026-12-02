@@ -320,6 +320,18 @@ def platform_key_allowed(provider: Optional[str], billing: Optional[bool] = None
     return not (spec.byok_only and billing)
 
 
+# PRD-287 D14: why a workspace's own key is refused while the install keeps keys to itself.
+WORKSPACE_KEYS_REFUSED = (
+    "This install does not allow a workspace's own model keys: its models run on the install's keys."
+)
+
+
+def workspace_keys_allowed() -> bool:
+    """May a workspace use a model key of its own (``WORKSPACE_KEYS_ALLOWED``, PRD-287 D14)? Off, the routes
+    that save a key or switch one on refuse, and the key resolver never reads a workspace's own key."""
+    return bool(config.WORKSPACE_KEYS_ALLOWED)
+
+
 def platform_key_slugs(billing: Optional[bool] = None) -> List[str]:
     return [s.slug for s in _SPECS if platform_key_allowed(s.slug, billing)]
 
@@ -619,9 +631,11 @@ def describe_usage_provider(provider: Optional[str]) -> Dict[str, object]:
 
 def public_registry() -> Dict[str, object]:
     """The registry with the running edition's name, each provider's ``platform_key`` by its billing
-    and its endpoint's example and note by whether it guards a workspace's endpoint."""
+    and its endpoint's example and note by whether it guards a workspace's endpoint, and whether a
+    workspace may add a key of its own (``workspace_keys``, PRD-287 D14)."""
     capabilities = editions.current()
     return {
         "edition": editions.current_name(),
+        "workspace_keys": workspace_keys_allowed(),
         "providers": [to_public_dict(s, capabilities.billing, capabilities.guards_user_endpoints) for s in _SPECS],
     }

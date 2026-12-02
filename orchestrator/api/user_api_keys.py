@@ -27,6 +27,7 @@ from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.own_server_limits import checks_for
+from api.workspace_keys_gate import refuse_when_keys_kept_to_install
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -408,6 +409,7 @@ async def add_api_key(
     db: Session = Depends(get_db),
 ):
     """Add a new BYOK API key for the current workspace."""
+    refuse_when_keys_kept_to_install()  # PRD-287 D14
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
@@ -508,6 +510,7 @@ async def test_api_key(
     db: Session = Depends(get_db),
 ):
     """Test if a BYOK API key is valid by making a minimal API call."""
+    refuse_when_keys_kept_to_install()  # PRD-287 D14
     row = (
         db.query(UserApiKey)
         .filter(UserApiKey.id == key_id, UserApiKey.workspace_id == ctx.workspace_id)

@@ -196,11 +196,13 @@ def with_workload_identity(llm_config: Any) -> Any:
 
 def own_keys_readable() -> bool:
     """Is a workspace's own key read at all on this install? Never under any install model lock
-    (PRD-284, PRD-285 §5.9). ``own_key_row`` and the presence read that says which providers a
-    workspace can call (``services.provider_access``) both ask this one rule."""
+    (PRD-284, PRD-285 §5.9), nor while the install keeps keys to itself (``WORKSPACE_KEYS_ALLOWED`` off,
+    PRD-287 D14); a key saved earlier stays saved. ``own_key_row`` and the presence read that says which
+    providers a workspace can call (``services.provider_access``) both ask this one rule."""
     from core.llm.model_policy_install import current_install_policy
+    from core.llm.providers import workspace_keys_allowed
 
-    return current_install_policy() is None
+    return current_install_policy() is None and workspace_keys_allowed()
 
 
 def switched_on_providers(workspace: Any) -> frozenset:
@@ -240,7 +242,8 @@ def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
     from core.models.workspaces import Workspace
 
     if not own_keys_readable():
-        logger.info("A workspace's own key for '%s' is not read under the install model lock", provider_name)
+        logger.info("A workspace's own key for '%s' is not read on this install (a model lock, or "
+                    "WORKSPACE_KEYS_ALLOWED off)", provider_name)
         return None
     workspace = db.query(Workspace).get(workspace_id)
     if provider_name not in switched_on_providers(workspace):

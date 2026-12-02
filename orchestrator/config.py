@@ -763,6 +763,9 @@ class Config:
     # provider keys for background workers (embeddings, system LLM) and the
     # pilot chat fallback. Empty = disabled (legacy credential-store-only).
     PLATFORM_KEY_WORKSPACE_ID: str = os.getenv("PLATFORM_KEY_WORKSPACE_ID", "")
+    # PRD-287 D14: may a workspace use a model key of its own? On by default. Off, keys are kept to the install:
+    # saving a key or switching one on is refused, and a key saved earlier is kept but never used.
+    WORKSPACE_KEYS_ALLOWED: bool = os.getenv("WORKSPACE_KEYS_ALLOWED", "true").lower() in ("true", "1", "yes")
 
     # =============================================================================
     # URLS (Backend, Frontend, API)
