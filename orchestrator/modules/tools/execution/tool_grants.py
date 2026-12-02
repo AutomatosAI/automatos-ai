@@ -90,14 +90,26 @@ def tool_call_subject_id(workspace_id: UUID | str, action: str, params: Any) -> 
     """Deterministic ``subject_id`` for a tool call: workspace + action + params.
 
     Human-readable prefix (the action) + digest — fits the 255-char column and
-    keeps the P2-15 approvals queue debuggable.
+    keeps the P2-15 approvals queue debuggable. PRD-289 §5.6: a call made in a
+    room's turn is keyed by the room and its asker too (``asked_in_a_room``).
     """
     digest = hashlib.sha256(
-        "|".join([str(workspace_id), str(action or ""), params_hash(params)]).encode(
+        "|".join([str(workspace_id), str(action or ""), params_hash(params), *asked_in_a_room()]).encode(
             "utf-8", "ignore"
         )
     ).hexdigest()
     return f"{action}:{digest[:32]}"
+
+
+def asked_in_a_room() -> list:
+    """PRD-289 §5.6: in a room's turn, the room and the asker, so the same call another member's mention
+    makes there raises its own card and is never answered by, or run on, theirs; [] in any other turn,
+    whose key is unchanged. The resume of a room's card runs under the same mark
+    (``services.rooms.approvals.runs_in_its_room``), so its retry lands on its own card."""
+    from core.security.room_turn import current_room_turn
+
+    turn = current_room_turn()
+    return [] if turn is None else [f"room:{turn.room_id}", f"asker:{turn.asker_id}"]
 
 
 def _risk_class_for(action: str, permission_level: Optional[str]) -> str:
@@ -508,6 +520,7 @@ async def _dispatch_approval_pending(
 
 __all__ = [
     "GRANT_CONSUMED_BY",
+    "asked_in_a_room",
     "attach_ask_grant",
     "canonical_params",
     "consume_tool_grant",

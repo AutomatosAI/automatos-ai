@@ -236,8 +236,10 @@ _ANSWER_CMD = re.compile(r"^/answer\s+(\d+)\s+(.+)$", re.IGNORECASE | re.DOTALL)
 def _pending_questions(db: Session, workspace_id: Any) -> list:
     """The workspace's open (pending) question-kind grants."""
     from core.models.approval_grants import ApprovalGrant, GrantStatus, KIND_QUESTION
+    from services.rooms.approvals import open_outside_rooms
 
-    return (
+    # PRD-289 §5.6: a room's question is its asker's to answer, in the app; Telegram can't say who replies.
+    return open_outside_rooms(db, (
         db.query(ApprovalGrant)
         .filter(
             ApprovalGrant.workspace_id == workspace_id,
@@ -245,7 +247,7 @@ def _pending_questions(db: Session, workspace_id: Any) -> list:
             ApprovalGrant.status == GrantStatus.PENDING.value,
         )
         .all()
-    )
+    ))
 
 
 def _find_pending_question(db: Session, workspace_id: Any, ask_id: int):
