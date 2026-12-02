@@ -36,6 +36,8 @@ FAILED = "failed"
 # A Save's refresh did not run: the provider's list was refreshed less than SAVE_REFRESH_INTERVAL ago.
 FRESH = "fresh"
 SAVE_REFRESH_INTERVAL = timedelta(minutes=10)
+# What a log line calls a provider the registry does not hold.
+NOT_IN_REGISTRY = "unknown"
 
 _lock = threading.Lock()
 _in_flight: Set[str] = set()
@@ -52,8 +54,18 @@ def refresh_after_save(provider: str, workspace_id: Any) -> Optional[Future]:
             return None
         return _submit(provider, workspace_id)
     except Exception:  # noqa: BLE001 — never raised into the Save that asked
-        logger.exception("[catalog-refresh] the %s list could not be handed to its refresh", provider)
+        # ``provider`` comes from the request that carried the key: the log names it as the registry does,
+        # never as the request sent it (CodeQL py/clear-text-logging-sensitive-data).
+        logger.exception("[catalog-refresh] the %s list could not be handed to its refresh", _registry_name(provider))
         return None
+
+
+def _registry_name(provider: str) -> str:
+    """``provider`` as the registry names it, for a log line; ``NOT_IN_REGISTRY`` for a name it does not hold."""
+    from core.llm import providers as provider_registry
+
+    spec = provider_registry.get_spec(provider)
+    return spec.slug if spec else NOT_IN_REGISTRY
 
 
 def _submit(provider: str, workspace_id: Any) -> Optional[Future]:

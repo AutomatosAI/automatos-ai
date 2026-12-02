@@ -137,6 +137,18 @@ def test_a_refresh_that_cannot_start_never_fails_the_save(save, monkeypatch):
     assert save.run("anthropic").is_active is True
 
 
+@pytest.mark.parametrize("sent, logged", [("nvidia", "nvidia"), ("as-typed", catalog_refresh.NOT_IN_REGISTRY)])
+def test_a_refresh_that_cannot_start_logs_the_registrys_name_never_what_was_sent(monkeypatch, caplog, sent, logged):
+    def _broken(*_args):
+        raise RuntimeError("no threads left")
+
+    monkeypatch.setattr("core.services.provider_catalog_sync.SYNCABLE_PROVIDERS", (sent,))
+    monkeypatch.setattr(catalog_refresh, "_submit", _broken)
+    assert catalog_refresh.refresh_after_save(sent, "ws-1") is None
+    assert f"the {logged} list could not be handed to its refresh" in caplog.text
+    assert sent == logged or sent not in caplog.text
+
+
 def test_a_failed_refresh_is_logged_and_answered_never_raised(monkeypatch, caplog):
     class _Failing:
         def __init__(self, _db):
