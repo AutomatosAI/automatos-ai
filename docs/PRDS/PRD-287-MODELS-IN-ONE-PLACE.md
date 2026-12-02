@@ -493,8 +493,9 @@ Every story ships with the test that fails without it. CI is the gate.
     `models`; an old `?tab=model-keys` link lands there and the address is rewritten (`MOVED_SETTINGS_TABS`).
     Header: usable models and providers from `provider_groups`; a system admin sees when the list was last
     updated and Update list (the existing per-provider sync, in turn). Default model: Auto's model through the
-    closed field and `PUT /api/workspaces/current/orchestrator`, with "Reset to this install's default"; the read
-    says no "follows" flag, so the field compares with `/api/models/platform-default`. Providers: the Model keys
+    closed field and `PUT /api/workspaces/current/orchestrator`, with "Reset to this install's default" (it saves
+    `/api/models/platform-default`'s pair); "follows" is the read's `follows_install_default`, as in Auto's
+    settings. Your own server's added models are the catalogue's rows on `own_server`. Providers: the Model keys
     card restructured into one block per provider (key state, who pays, count, saved endpoint for key
     managers through a new `base_url` on the key read). Replace is the screen's: `POST /api/keys` with the new
     key; if its check does not pass the new row is deleted and the old key kept; if it passes the old keys are
