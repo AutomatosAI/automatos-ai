@@ -3,7 +3,8 @@
 ``module_row(db, ctx, state)`` builds exactly the shape §9.3 shows, in its order:
 
 * the card: id, name, description, icon, version, publisher, ``reviewed`` (a signing key verified
-  the package) and ``href`` (the module's page, ``/m/<namespace>/<slug>``);
+  the package, and that key is still trusted: ``signer.py``) and ``href`` (the module's page,
+  ``/m/<namespace>/<slug>``);
 * ``state`` and the three states, each ``{value, reason}``, ``read_only`` and ``visible`` (for this
   caller, D16);
 * ``core_version``: the range it needs, and whether this build's version could be compared (D14);
@@ -89,7 +90,7 @@ def _card(state: ModuleState) -> Dict[str, Any]:
     return {
         "id": manifest.id, "name": manifest.name, "description": manifest.description, "icon": manifest.icon,
         "version": state.package.version, "publisher": manifest.publisher,
-        "reviewed": state.package.signed_key_id is not None, "href": page_path(manifest.id),
+        "reviewed": state.reviewed, "href": page_path(manifest.id),
     }
 
 

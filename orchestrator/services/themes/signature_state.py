@@ -39,6 +39,11 @@ id) when the key that verified is one the hosted feed revoked. Every place that 
 signature without the on-load cache applies it: the upload check and the installed list
 (``signed_upload``), and the admin report and signature paste (``review``).
 
+``key_still_trusted`` asks the same of a key id alone, for a module's package (PRD-288), which stores
+only the id of the key that verified its signature when it was added: is that key still ``active`` in
+the keys file, and not revoked by the feed? Cached per (key id, key-set fingerprint), like the answers
+below; a keys file that can't be read trusts no key (fail closed, as ``signature_vouches``).
+
 Each answer is cached per (package id, digest, signature, payload fingerprint, key-set
 fingerprint). The payload fingerprint is the sha256 of the rest of what the signed payload is
 rebuilt from (the theme id, the version and the stored file list), so a file list edited after the
@@ -113,12 +118,14 @@ class _AnswerCache:
 
 _answers = _AnswerCache(SIGNATURE_CACHE_SIZE)
 _vouches = _AnswerCache(SIGNATURE_CACHE_SIZE)
+_trusted = _AnswerCache(SIGNATURE_CACHE_SIZE)
 
 
 def clear_cache() -> None:
     """Forget every cached answer (tests; a process restart does the same)."""
     _answers.clear()
     _vouches.clear()
+    _trusted.clear()
 
 
 def _keys_bytes() -> Optional[bytes]:
@@ -150,21 +157,23 @@ def _answer_key(package: ThemePackage, signature: str, key_set: KeySet) -> Hasha
     return package.id, package.digest, signature, _payload_fingerprint(package), key_set.fingerprint
 
 
-def _parsed_keys(package: ThemePackage, key_set: KeySet) -> Optional[Tuple[signature_verify.SigningKey, ...]]:
-    """The keys of the key set, or None (logged) when its file can't be read or parsed."""
+def _parsed_keys(subject: str, key_set: KeySet) -> Optional[Tuple[signature_verify.SigningKey, ...]]:
+    """The keys of the key set, or None (logged, naming ``subject``) when its file can't be read or parsed."""
     if key_set.keys_bytes is None:
-        logger.error("The theme signing keys file can't be read: theme package %s's signature isn't checked on load",
-                     package.id)
+        logger.error("The theme signing keys file can't be read: %s's signature isn't checked on load", subject)
         return None
     try:
         return signature_verify.parse_keys(key_set.keys_bytes.decode(KEYS_ENCODING))
     except UnicodeDecodeError:
-        logger.error("The theme signing keys file isn't UTF-8: theme package %s's signature isn't checked on load",
-                     package.id)
+        logger.error("The theme signing keys file isn't UTF-8: %s's signature isn't checked on load", subject)
     except signature_verify.SigningKeysError as bad:
-        logger.error("The theme signing keys file doesn't load (%s): theme package %s's signature isn't checked "
-                     "on load", bad, package.id)
+        logger.error("The theme signing keys file doesn't load (%s): %s's signature isn't checked on load",
+                     bad, subject)
     return None
+
+
+def _package_subject(package: ThemePackage) -> str:
+    return f"theme package {package.id}"
 
 
 def _status_of(keys: Sequence[signature_verify.SigningKey], key_id: str) -> Optional[str]:
@@ -173,7 +182,7 @@ def _status_of(keys: Sequence[signature_verify.SigningKey], key_id: str) -> Opti
 
 def _check(package: ThemePackage, key_set: KeySet) -> bool:
     """The uncached answer: True when the stored signature fails or its key is revoked."""
-    keys = _parsed_keys(package, key_set)
+    keys = _parsed_keys(_package_subject(package), key_set)
     if keys is None:
         return False
     verdict = signature_verify.package_verdict(package, keys)
@@ -214,7 +223,7 @@ def feed_checked(db: Any, verdict: signature_verify.Verdict) -> signature_verify
 
 def _vouched(package: ThemePackage, key_set: KeySet) -> bool:
     """The uncached answer: an active key verifies the stored signature and the feed didn't revoke it."""
-    keys = _parsed_keys(package, key_set)
+    keys = _parsed_keys(_package_subject(package), key_set)
     if keys is None:
         return False
     verdict = signature_verify.package_verdict(package, keys)
@@ -240,7 +249,25 @@ def signature_vouches(db: Any, package: ThemePackage) -> bool:
     return vouched
 
 
+def key_still_trusted(key_set: KeySet, key_id: str) -> bool:
+    """True when ``key_id`` is an ``active`` key of the key set's keys file that the feed has not revoked.
+
+    For a stored module package, which keeps only the id of the key that verified it. A retired or
+    revoked key, an unknown id and a keys file that can't be read or parsed trust nothing (fail closed).
+    """
+    if key_id in key_set.revoked:
+        return False
+    cache_key = (key_id, key_set.fingerprint)
+    cached = _trusted.get(cache_key)
+    if cached is not None:
+        return cached
+    keys = _parsed_keys(f"the package signed by {key_id}", key_set)
+    trusted = keys is not None and _status_of(keys, key_id) == signature_verify.STATUS_ACTIVE
+    _trusted.put(cache_key, trusted)
+    return trusted
+
+
 __all__ = [
     "KeySet", "SIGNATURE_CACHE_SIZE", "SIGNATURE_DISABLE_REASON", "clear_cache", "current_key_set", "feed_checked",
-    "revoked_key_ids", "signature_fails", "signature_vouches",
+    "key_still_trusted", "revoked_key_ids", "signature_fails", "signature_vouches",
 ]
