@@ -37,6 +37,7 @@ import { useUiStyleOptional, type UiStyleContextValue } from '@/contexts/ui-styl
 import { apiClient } from '@/lib/api-client'
 import { writeCookie } from '@/lib/cookies'
 import { THEME_BOOT_ELEMENT_ID } from '@/lib/theme-host/boot'
+import { bootAddedClasses, restoreBootClasses } from '@/lib/theme-host/boot-classes'
 import {
   HTML_CLASS_PATTERN,
   THEME_HOST_REASON_ATTR,
@@ -167,17 +168,6 @@ for(var k=0;k<add.length;k++){if(C.test(add[k])){d.classList.add(add[k]);}}
 var s=d.style,n=[];for(var m=0;m<s.length;m++){if(s[m].indexOf("--")===0){n.push(s[m]);}}
 for(var p=0;p<n.length;p++){s.removeProperty(n[p]);}
 })();`
-
-/** The classes the root layout's boot put on <html>, read from its JSON element; none if unreadable. */
-function bootAddedClasses(): string[] {
-  try {
-    const boot: unknown = JSON.parse(document.getElementById(THEME_BOOT_ELEMENT_ID)?.textContent || 'null')
-    const added = boot !== null && typeof boot === 'object' ? (boot as { addClasses?: unknown }).addClasses : null
-    return Array.isArray(added) ? added.filter((name): name is string => typeof name === 'string') : []
-  } catch {
-    return []
-  }
-}
 
 /** Takes the installed theme's first paint off <html> and puts Studio's on (see SAFE_MODE_ADD_CLASSES). */
 export function unpaintThemeBoot(): void {
@@ -387,6 +377,8 @@ function installedThemeStyle(uiStyle: UiStyleContextValue | null): UiStyle | nul
 /** PRD-261 A-04a: in every build; it loads a theme only under an installed theme's style. */
 export function ThemeHostProvider({ children }: { children: ReactNode }) {
   const uiStyle = useUiStyleOptional()
+  // Once, when the providers mount: a page React rebuilt in the browser gets its style classes back.
+  useEffect(restoreBootClasses, [])
   const { state, reportRenderFailure } = useThemeLoad(installedThemeStyle(uiStyle))
   useThemeHostAttributes(state.status, state.reason)
   useThemeNotice(state.status, state.reason, state.active?.revoked?.reason ?? null, state.withdrawn?.reason ?? null)
