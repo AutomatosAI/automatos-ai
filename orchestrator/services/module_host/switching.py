@@ -1,8 +1,11 @@
 """A workspace manager switches a module on or off in their workspace (PRD-288 §4.4, §4.5, §9.3; US-103, US-104).
 
-**On** (``switch_on``), in one transaction under a lock on the workspace's row for the module
-(``locked_choice``: ``SELECT … FOR UPDATE``, the row made first when there is none), so two requests
-can never both mint a key:
+**On** (``switch_on``), in one transaction: it first locks the module's package row ``FOR SHARE`` and
+reads it again (``packages.locked_package``), so it works from the package as it is now and a removal or
+a replacement of the package waits for it, or it for them; a package gone by then is ``PackageGone``
+(the route's 404). Then it locks the workspace's row for the module (``locked_choice``: ``SELECT … FOR
+UPDATE``, the row made first when there is none), so two requests can never both mint a key. Lock
+order: the package row, then the workspace's row, then the rows of the modules it needs:
 
 * already on: nothing changes and no key is minted;
 * refused with the reason, changing nothing, when the module is not allowed, not present or read-only,
@@ -37,7 +40,7 @@ from core.models.module_host import ModulePackage, WorkspaceModule
 from services.module_host.errors import ManifestRefused
 from services.module_host.manifest import Manifest
 from services.module_host.module_keys import MintedKey, add_module_key, revoke_module_keys
-from services.module_host.packages import Actor, audit_row, manifest_of
+from services.module_host.packages import Actor, audit_row, locked_package, manifest_of
 from services.module_host.states import ModuleState, state_of
 
 SWITCHED_ON = "module:switched_on"
@@ -50,6 +53,13 @@ READ_ONLY_NOW = "{module} is read-only in this workspace, so it can't be switche
 NEED_NOT_ON = "{module} needs the module {need}, which is not on in this workspace. Switch {need} on first."
 NEEDED_BY = "{needed_by} needs {module}, and it is on in this workspace. Switch {needed_by} off first."
 UNREADABLE = "The stored manifest of {module} no longer reads, so it can't be switched on."
+
+
+GONE = "This install no longer holds {module}."
+
+
+class PackageGone(Exception):
+    """The install no longer holds the module's package; nothing was changed. The route answers 404."""
 
 
 class SwitchRefused(Exception):
@@ -85,24 +95,30 @@ def locked_choice(db: Session, workspace_id: Any, module_id: str, *, create: boo
 
 
 def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: Sequence[str]) -> SwitchedOn:
-    """Switch the module on in the actor's workspace and mint its key (module docstring).
-    ``SwitchRefused`` when it may not be; nothing is changed then."""
+    """Switch the module on in the actor's workspace and mint its key (module docstring), from its package
+    as it is under the lock. ``SwitchRefused`` when it may not be, ``PackageGone`` when the install no longer
+    holds it; nothing is changed then."""
     workspace_id, module_id = actor.workspace_id, package.module_id
+    # Lock order: the package row (FOR SHARE), then the workspace's row, then the needed modules' rows.
+    current = locked_package(db, module_id, share=True)
+    if current is None:
+        db.rollback()
+        raise PackageGone(GONE.format(module=module_id))
     choice = locked_choice(db, workspace_id, module_id, create=True)
-    state = state_of(db, workspace_id, package)
-    if state is not None and state.on.value:
-        db.commit()  # nothing changed; this ends the transaction and its lock
-        return SwitchedOn(state=_fresh_state(db, workspace_id, package), key=None)
+    if choice.is_on:
+        db.commit()  # nothing changed; this ends the transaction and its locks
+        return SwitchedOn(state=_fresh_state(db, workspace_id, current), key=None)
+    state = state_of(db, workspace_id, current)
     refusal = UNREADABLE.format(module=module_id) if state is None else _on_refusal(db, state, shown_scopes)
     if refusal is not None:
         db.rollback()
         raise SwitchRefused(refusal)
     key = add_module_key(db, workspace_id, state.manifest)
     choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
-    details = {"version": package.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None}
+    details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None}
     db.add(audit_row(actor, SWITCHED_ON, module_id, details, name=state.manifest.name))
     db.commit()
-    return SwitchedOn(state=_fresh_state(db, workspace_id, package), key=key)
+    return SwitchedOn(state=_fresh_state(db, workspace_id, current), key=key)
 
 
 def switch_off(db: Session, actor: Actor, package: ModulePackage) -> ModuleState:
@@ -203,6 +219,6 @@ def _fresh_state(db: Session, workspace_id: Any, package: ModulePackage) -> Modu
 
 
 __all__ = [
-    "SWITCHED_OFF", "SWITCHED_ON", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off",
+    "GONE", "SWITCHED_OFF", "SWITCHED_ON", "PackageGone", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off",
     "switch_off_without_package", "switch_on",
 ]

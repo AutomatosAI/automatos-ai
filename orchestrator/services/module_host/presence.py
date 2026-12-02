@@ -64,6 +64,6 @@ def presence_of(package: ModulePackage, manifest: Manifest) -> Presence:
 
 
 __all__ = [
-    "FILES_MISSING", "FORM_BUILT_IN", "FORM_SERVICE", "Presence", "has_built_in_part", "has_service_part", "listed_paths",
-    "presence_of",
+    "FILES_MISSING", "FORM_BUILT_IN", "FORM_SERVICE", "Presence", "has_built_in_part", "has_service_part",
+    "listed_paths", "presence_of",
 ]

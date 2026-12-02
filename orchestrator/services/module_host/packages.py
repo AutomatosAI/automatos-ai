@@ -24,6 +24,11 @@ off), revokes every active key of the module in every workspace (``module_keys.r
 and deletes the package. So no key outlives its module's package, and adding the package again later
 finds every workspace off with no key. Only the system-admin route reaches it.
 
+Replacing and removing a package lock its row ``FOR UPDATE`` (``locked_package``) before anything else;
+switching a module on locks it ``FOR SHARE`` before the workspace's row (``switching.switch_on``). So a
+switch on and a removal of the same module run one after the other, and the order is always the package
+row, then workspace rows.
+
 Both write an ``audit_logs`` row in the caller's workspace, in the same transaction as the change.
 ``AuditService.log`` is not used: it commits on its own and swallows a failure, so a package could
 change with no audit row. Here a failed audit write fails the change.
@@ -89,6 +94,14 @@ def package_of(db: Session, module_id: str) -> Optional[ModulePackage]:
     return db.get(ModulePackage, module_id)
 
 
+def locked_package(db: Session, module_id: str, *, share: bool) -> Optional[ModulePackage]:
+    """The package for ``module_id`` read again, its row locked until the transaction ends: ``FOR SHARE``
+    to switch the module on (``share``), ``FOR UPDATE`` to replace or remove the package. None when the
+    install holds none. Lock order on every path: this package row first, then workspace rows."""
+    return (db.query(ModulePackage).filter(ModulePackage.module_id == module_id)
+            .with_for_update(read=share).populate_existing().first())
+
+
 def known_packages(db: Session) -> Tuple[ModulePackage, ...]:
     """Every package the install holds, by module id; their file texts are left unloaded (deferred)."""
     return tuple(db.query(ModulePackage).order_by(ModulePackage.module_id).all())
@@ -125,8 +138,8 @@ def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePac
 def remove_package(db: Session, module_id: str, actor: Actor) -> bool:
     """Delete the module's package and end the module in every workspace (module docstring), in one
     transaction; False when the install holds none. Every workspace's row stays, switched off."""
-    package = (db.query(ModulePackage).filter(ModulePackage.module_id == module_id)
-               .with_for_update().populate_existing().first())
+    # Lock order: the package row first (FOR UPDATE), then the workspace rows it switches off.
+    package = locked_package(db, module_id, share=False)
     if package is None:
         return False
     switched_off = switch_off_everywhere(db, module_id)
@@ -170,7 +183,8 @@ def _fits_size(manifest: Mapping[str, Any], files: Mapping[str, str]) -> None:
 
 def _store(db: Session, manifest: Manifest, request: PackageRequest, files: Mapping[str, str],
            key_id: Optional[str], actor: Actor) -> ModulePackage:
-    package = package_of(db, manifest.id)
+    # Lock order: the package row first (FOR UPDATE), as removing and switching on take it; no workspace row.
+    package = locked_package(db, manifest.id, share=False)
     action = PACKAGE_ADDED if package is None else PACKAGE_REPLACED
     if package is None:
         package = ModulePackage(module_id=manifest.id)
@@ -202,6 +216,7 @@ def audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, A
 
 __all__ = [
     "AUDIT_RESOURCE", "PACKAGE_ADDED", "PACKAGE_REMOVED", "PACKAGE_REPLACED", "Actor", "PackageRequest",
-    "add_package", "audit_row", "known_ids", "known_packages", "manifest_of", "package_of", "package_size",
+    "add_package", "audit_row", "known_ids", "known_packages", "locked_package", "manifest_of", "package_of",
+    "package_size",
     "remove_package", "switch_off_everywhere",
 ]

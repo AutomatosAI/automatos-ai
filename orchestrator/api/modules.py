@@ -11,9 +11,10 @@ Any member may read them (``members:read``); a server key holds no workspace rol
 ``{"scopes": [...]}``, the scopes the manager was shown, and also the fresh sign-in check (``STEP_UP``,
 as ``api/api_keys.py`` builds it) because it mints a key; it answers ``{"module": row, "key":
 {id, prefix, secret} | null}``, the secret shown this once. ``off`` answers ``{"module": row}``. A switch
-the host refuses is a 409 carrying the reason; nothing changes then. ``off`` for a module the install
-holds no readable package for still switches the workspace's row off and revokes its keys, and answers
-``{"module": null}``; it is 404 only when the workspace has no row either.
+the host refuses is a 409 carrying the reason, and a package removed meanwhile is a 404; nothing changes
+then. ``off`` for a module the install holds no readable package for still switches the workspace's row
+off and revokes its keys, and answers ``{"module": null}``; it is 404 only when the workspace has no row
+either.
 
 ``POST /api/modules/{module_id}/install-request`` (``workspace:manage``) files one board ticket asking
 for a module the workspace may use and the install does not have (``services/module_host/
@@ -42,7 +43,9 @@ from services.module_host.install_request import InstallRequestRefused, request_
 from services.module_host.packages import Actor, package_of
 from services.module_host.rows import module_row
 from services.module_host.states import ModuleState, state_of, states_for_workspace
-from services.module_host.switching import SwitchRefused, switch_off, switch_off_without_package, switch_on
+from services.module_host.switching import (
+    PackageGone, SwitchRefused, switch_off, switch_off_without_package, switch_on,
+)
 from services.module_host.visible import viewer_of
 
 router = APIRouter(prefix="/api/modules", tags=["modules"])
@@ -102,6 +105,8 @@ def switch_module_on(module_id: str, body: SwitchOnBody, ctx: RequestContext = D
     state = module_state_or_404(db, ctx, module_id)
     try:
         switched = switch_on(db, _actor(db, ctx), state.package, body.scopes)
+    except PackageGone:
+        raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE) from None
     except SwitchRefused as refused:
         raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
     return {"module": module_row(db, ctx, switched.state),

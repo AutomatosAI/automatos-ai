@@ -11,6 +11,10 @@
   written, and nothing else is deleted. Refused, naming both, while a module that needs it is on.
   Already off answers the row. Switching on again mints a new key.
 * A failure after the key is added leaves no key and no module on: they commit together.
+* Switching on works from the package as it is under its lock, read again, not from the one handed in:
+  a package replaced since is switched on by its new scopes, and one removed since is refused (404 on
+  the route) with no key and the row not on. The package row is locked before the workspace's row, by
+  switching on (``FOR SHARE``), replacing and removing (``FOR UPDATE``).
 * Each workspace sees only its own switch and keys.
 * Removing a package switches the module off and revokes its keys in every workspace, in the same
   transaction; adding it again finds it off with no key. ``off`` with no package still switches the
@@ -21,6 +25,7 @@ Real Postgres, in a transaction rolled back at the end; the request context stan
 from __future__ import annotations
 
 import inspect
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event
@@ -34,7 +39,7 @@ from core.auth import step_up
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
-from core.models.module_host import WorkspaceModule
+from core.models.module_host import ModulePackage, WorkspaceModule
 from core.models.sdk_api_keys import SdkApiKey
 from core.services.api_key_service import ApiKeyService
 from core.workspaces.audit import AuditLog
@@ -430,3 +435,74 @@ def test_switching_on_locks_the_rows_of_the_modules_it_needs_in_id_order(db, ws,
     locked = [s for s in sent if "FROM workspace_modules" in s and "FOR UPDATE" in s]
     assert len(locked) == 2  # the module's own row, then the rows of the modules it needs
     assert "IN (" in locked[1] and "ORDER BY workspace_modules.module_id" in locked[1]
+
+
+# --------------------------------------------------------------------------- the package as it is under the lock
+
+
+def _as_read_earlier(package):
+    """A copy of ``package`` as a request read it before a change: never in the session, so never refreshed."""
+    return ModulePackage(module_id=package.module_id, version=package.version, manifest=dict(package.manifest),
+                         all_files_stored=package.all_files_stored, signed_key_id=package.signed_key_id,
+                         services_confirmed=package.services_confirmed)
+
+
+def test_switching_on_uses_the_package_as_it_is_under_the_lock(db, ws):
+    mid = h.module_id()
+    earlier = _as_read_earlier(_seed(db, ws, h.manifest(mid)))
+    _seed(db, ws, h.manifest(mid, version="0.2.0", scopes=("tasks:read",)))  # replaced since it was read
+    actor = Actor(workspace_id=ws, user_id=None)
+
+    with pytest.raises(switching.SwitchRefused) as refused:
+        switching.switch_on(db, actor, earlier, h.SCOPES)
+    assert refused.value.message == switching.SCOPES_CHANGED.format(module=mid)
+    assert _keys(db, ws, mid) == []
+
+    switched = switching.switch_on(db, actor, earlier, ("tasks:read",))
+    (stored,) = _keys(db, ws, mid)
+    assert list(stored.permissions) == ["tasks:read"] and switched.state.package.version == "0.2.0"
+    (audit,) = _audit(db, ws, mid, switching.SWITCHED_ON)
+    assert audit.details["version"] == "0.2.0"
+
+
+def test_a_switch_on_that_read_the_package_before_its_removal_is_refused(db, ws, owner, monkeypatch):
+    package = _seed(db, ws)
+    mid = package.module_id
+    earlier = _as_read_earlier(package)
+    assert remove_package(db, mid, Actor(workspace_id=ws, user_id=None)) is True
+
+    with pytest.raises(switching.PackageGone):
+        switching.switch_on(db, Actor(workspace_id=ws, user_id=None), earlier, h.SCOPES)
+    assert _keys(db, ws, mid) == []
+    choice = _choice(db, ws, mid)
+    assert choice is None or not choice.is_on
+
+    monkeypatch.setattr(modules_api, "module_state_or_404", lambda session, ctx, module_id: SimpleNamespace(
+        package=earlier))
+    answer = _on(owner, mid)
+    assert (answer.status_code, answer.json()["detail"]) == (404, modules_api.UNKNOWN_MODULE)
+    assert _keys(db, ws, mid, active=True) == []
+
+
+def _first_index(sent, *parts):
+    """The index of the first statement holding every one of ``parts``; it must be there."""
+    found = [index for index, statement in enumerate(sent) if all(part in statement for part in parts)]
+    assert found, parts
+    return found[0]
+
+
+def test_the_package_row_is_locked_before_any_workspace_row(db, ws, owner, test_engine):
+    raw = h.manifest(h.module_id())
+    mid = _seed(db, ws, raw).module_id
+
+    answer, on_sent = _sent(test_engine, lambda: _on(owner, mid))
+    assert answer.status_code == 200
+    assert (_first_index(on_sent, "FROM module_packages", "FOR SHARE")
+            < _first_index(on_sent, "FROM workspace_modules", "FOR UPDATE"))
+
+    _, replace_sent = _sent(test_engine, lambda: _seed(db, ws, raw))
+    _first_index(replace_sent, "FROM module_packages", "FOR UPDATE")
+
+    _, remove_sent = _sent(test_engine, lambda: remove_package(db, mid, Actor(workspace_id=ws, user_id=None)))
+    assert (_first_index(remove_sent, "FROM module_packages", "FOR UPDATE")
+            < _first_index(remove_sent, "UPDATE workspace_modules"))
