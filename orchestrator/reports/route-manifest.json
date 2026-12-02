@@ -1,5 +1,5 @@
 {
-  "route_count": 1089,
+  "route_count": 1095,
   "routes": [
     {
       "method": "GET",
@@ -1811,6 +1811,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/marketplace/llm/catalog"
     },
     {
@@ -2108,6 +2124,14 @@
     {
       "method": "GET",
       "path": "/api/models/stats/"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/models/suggested/{provider}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/models/suggested/{provider}"
     },
     {
       "method": "GET",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Store a document in object storage through the backend and fetch it back by its presigned URL (PRD-262 US-021).
 
-pybuild keeps only botocore's s3, s3vectors, bedrock-runtime, sts, sso and sso-oidc
-models. The fresh-clone smoke builds the production stage from the checkout (PRD-262
+pybuild keeps only botocore's s3, s3vectors, bedrock-runtime, bedrock, sts, sso and
+sso-oidc models. The fresh-clone smoke builds the production stage from the checkout (PRD-262
 US-035), and smoke-images boots the images CI builds; both start MinIO with the backend.
 This step proves, from the host, that the pruned botocore still serves the app's object
 storage. It goes through the chat's attachments, which store a file and do nothing else

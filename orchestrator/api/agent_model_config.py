@@ -46,13 +46,12 @@ def _refuse_a_model_the_policy_bars(db: Session, workspace_id: Any, agent: Agent
 
 def _unknown_model_sentence(db: Session, workspace_id: Any, model_id: str, provider: Any) -> str:
     """Why a model with no catalogue row is refused. PRD-285: on your own model server, that it has not
-    been added to the server that serves this workspace, and where to add it."""
+    been added to the server that serves this workspace, and where to add it. PRD-287 US-204: on Azure,
+    that this workspace has not named the deployment."""
     from core.llm import own_server_models
-    from core.llm.providers import normalize_slug
 
-    if normalize_slug(provider) == own_server_models.OWN_SERVER:
-        return own_server_models.missing_row_sentence(db, model_id, workspace_id)
-    return f"Invalid model_id: {model_id}"
+    return (own_server_models.not_named_sentence(db, model_id, workspace_id, provider)
+            or f"Invalid model_id: {model_id}")
 
 
 def switch_target(db: Session, workspace_id: Any, model_id: str, provider: Any) -> Tuple[Any, Dict[str, Any]]:

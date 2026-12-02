@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import List, Sequence
 
-KEPT_SERVICES = ("s3", "s3vectors", "bedrock-runtime", "sts", "sso", "sso-oidc")
+KEPT_SERVICES = ("s3", "s3vectors", "bedrock-runtime", "bedrock", "sts", "sso", "sso-oidc")
 TOP_LEVEL_FILES = ("_retry.json", "endpoints.json", "partitions.json", "sdk-default-configuration.json")
 PRUNED_PROBE = "dynamodb"  # a service no code calls: its model is gone
 PROBE_REGION = "us-east-1"

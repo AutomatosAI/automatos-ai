@@ -40,7 +40,7 @@ def _row(**kw):
         max_output_tokens=32768, input_cost_per_1k_tokens=0.003, output_cost_per_1k_tokens=0.015,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=False,
         supports_streaming=True, status="active", sourcing="aggregator", category="premium",
-        tags=["function-calling"], is_featured=False, is_default=False, requires_plan=None,
+        tags=["function-calling"], is_featured=False, is_default=False, is_suggested=False, requires_plan=None,
         install_count=0,
     )
     base.update(kw)
@@ -478,10 +478,14 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — module_packages, workspace_modules and sdk_api_keys.module_id; the guard follows it.
     module_host = (versions / "prd288_w1_module_host_20261202.py").read_text()
     assert 'down_revision = "prd287_w1_key_state_and_facts_20261202"' in module_host
-    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-288 Wave 1's
+    # 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto PRD-288 Wave 1's
+    # revision — llm_models.is_suggested and its one-per-provider index; the guard follows it.
+    suggested = (versions / "prd287_w2_suggested_model_20261202.py").read_text()
+    assert 'down_revision = "prd288_w1_module_host_20261202"' in suggested
+    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-287 Wave 2's
     # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
     rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
-    assert 'down_revision = "prd288_w1_module_host_20261202"' in rooms
+    assert 'down_revision = "prd287_w2_suggested_model_20261202"' in rooms
     assert 'EXPECTED_HEAD = "prd289_w1_rooms_20261202"' in guard
 
 
@@ -682,7 +686,9 @@ def test_sync_nvidia_upserts_routes_and_records_a_job(monkeypatch):
 def test_sync_dispatch_refuses_unsyncable_providers():
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic")  # #829 added Anthropic
+    # #829 added Anthropic; PRD-287 Wave 2 the four lists read with a key and Bedrock's own list.
+    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic", "openai", "google", "deepseek", "grok",
+                                  "bedrock")
     with pytest.raises(ValueError):
         ProviderCatalogSync(_Session()).sync("cohere")
 

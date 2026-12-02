@@ -77,6 +77,7 @@ class LLMModelOut(BaseModel):
     tags: List[str] = Field(default_factory=list)
     is_featured: bool = False
     is_default: bool = False
+    is_suggested: bool = False         # its serving provider's suggested model (PRD-287 R12)
     requires_plan: Optional[str]
     install_count: int = 0
     is_installed: bool = False         # THIS route, in this workspace
@@ -204,6 +205,7 @@ def _model_to_out(
         tags=m.tags or [],
         is_featured=m.is_featured or False,
         is_default=m.is_default or False,
+        is_suggested=m.is_suggested or False,  # PRD-287 R12
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),
@@ -220,26 +222,29 @@ def _find_route(db: Session, model_id: str, provider: Optional[str] = None,
 
     PRD-285 §5.4, §5.12: on ``own_server`` only the row for the server that serves ``workspace_id``
     (the install's with no workspace), never another workspace's; a name alone never selects an
-    ``own_server`` row."""
+    ``own_server`` row. PRD-287 US-204: on Azure only the deployment ``workspace_id`` named, and a
+    name alone never selects a row a workspace named."""
     from core.llm.model_policy_install import current_install_policy
+    from core.llm.model_size import not_own_server_clause
 
     route = registry.normalize_slug(provider) if provider else None
-    if route == own_server.OWN_SERVER:
-        return own_server.own_server_row(db, model_id, workspace_id)
+    if registry.model_is_deployment_name(route):
+        return own_server.named_row(db, model_id, workspace_id, route)
     q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
     if current_install_policy() is not None:
         q = q.filter(LLMModel.status == "active")
     if route:
         return q.filter(LLMModel.serving_provider == route).first()
-    q = q.filter(LLMModel.serving_provider != own_server.OWN_SERVER)
+    q = q.filter(not_own_server_clause())
     return q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
 
 
 def route_for_workspace(db: Session, model_id: str, provider: Optional[str], workspace_id: Any) -> Optional[LLMModel]:
-    """The route row a workspace may give an agent. For your own model server only the row for the
-    server that serves this workspace (PRD-285 §5.4), else None; any other provider as
+    """The route row a workspace may give an agent. On a provider whose model names are the customer's
+    own, only that workspace's row (your own model server's for the server that serves it, PRD-285
+    §5.4; an Azure deployment it named, PRD-287 US-204), else None; any other provider as
     ``_get_or_create_from_cache`` finds it."""
-    if registry.normalize_slug(provider) == own_server.OWN_SERVER:
+    if registry.model_is_deployment_name(provider):
         return _find_route(db, model_id, provider, workspace_id)
     return _get_or_create_from_cache(db, model_id, provider)
 
@@ -636,10 +641,11 @@ def compare_models(
 
 @router.get("/categories", response_model=List[Dict[str, Any]])
 def list_categories(db: Session = Depends(get_db)):
-    """List available model categories with counts."""
+    """List available model categories with counts. The route has no caller's workspace, so it counts
+    the install's rows only, never a workspace's own model or named deployment (as ``/providers``)."""
     rows = (
         db.query(LLMModel.category, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active", LLMModel.category.isnot(None))
+        .filter(LLMModel.status == "active", LLMModel.category.isnot(None), own_server.install_rows_clause())
         .group_by(LLMModel.category)
         .all()
     )
