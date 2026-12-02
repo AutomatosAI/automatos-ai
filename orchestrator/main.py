@@ -1220,6 +1220,10 @@ app.include_router(admin_theme_revocations_router)  # PRD-261 C-05e: list, creat
 # aborts boot naming it, unless ALLOW_DEGRADED_BOOT is set. Mounted after the core
 # routers so it never disturbs their catch-all ordering.
 mount_manifest_routers(app, allow_degraded=config.ALLOW_DEGRADED_BOOT)
+# PRD-288 Wave 2: built-in modules (none unless BUILT_IN_MODULES names one), loaded and mounted gated.
+from services.module_host.built_in.loader import load_built_in_modules, mount_built_in_routes  # noqa: E402
+load_built_in_modules()
+mount_built_in_routes(app)
 
 # PRD-73: Monitoring Stack Integration
 # Prometheus /metrics endpoint + request instrumentation
