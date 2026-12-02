@@ -12,13 +12,15 @@ It follows ``core.llm.key_resolver.resolve_provider_key`` lane by lane, in the r
    (R3): the factory's own check (``AgentFactory._platform_unfunded``), for a call that is not
    background work;
 4. a provider that is BYO-key only in this edition (``platform_key_allowed``) has no install lane;
-5. the install's lanes: the operator workspace's key, the credential store, then the install's own
-   (``providers.install_lane``: the env key, the install's own model server's address, the pod's role).
+5. the install's lanes: the operator workspace's key, the install's stored key (only the install's own
+   rows: ``core.llm.install_credentials``), then the install's own (``providers.install_lane``: the env
+   key, the install's own model server's address, the pod's role).
 
 It reads key PRESENCE only. Each store is read with one query that selects the ``provider`` or
 ``name`` column, never a key column: nothing is decrypted, and no key value is returned, logged or
-cached. The credential store also needs an ``api_key`` or ``api_token`` field, which only decrypting
-shows, so a row under one of the resolver's names counts: the answer errs towards "callable" there.
+cached. The install's stored key also needs an ``api_key`` or ``api_token`` field, which only
+decrypting shows, so a row of the install's under one of the resolver's names counts: the answer errs
+towards "callable" there.
 
 ``provider_lanes`` is the same answer before credits; ``services.ai_providers`` builds the list of
 providers a workspace's data goes to on it, so that list does not change with a credit balance.
@@ -29,37 +31,28 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
-from core.llm import key_resolver
+from core.llm import install_credentials, key_resolver
 from core.llm import providers as registry
 from core.models.core import UserApiKey
-from core.models.credentials import Credential
 from core.models.workspaces import Workspace
 from services.credits import routing
 
 logger = logging.getLogger(__name__)
 
-# The names the credential store holds a platform key under, in the resolver's order
-# (key_resolver._stored_key, api/user_api_keys.get_platform_key_status).
-CREDENTIAL_NAME_FORMS: Tuple[str, ...] = (
-    "development_{slug}_api",
-    "development_{slug}",
-    "{slug}_api",
-    "{slug}",
-)
+# The names the install's stored key is kept under, in the resolver's order (one list, kept where it is read).
+CREDENTIAL_NAME_FORMS: Tuple[str, ...] = install_credentials.CREDENTIAL_NAME_FORMS
 
 # Which lane would serve a call (``ProviderAccess.lane``).
 LANE_OWN_KEY = "own_key"                         # the workspace's own key, switch on
 LANE_INSTALL_LOCK = "install_lock"               # the one key an install lock allows
 LANE_OPERATOR_WORKSPACE = "operator_workspace"   # PLATFORM_KEY_WORKSPACE_ID's key
-LANE_CREDENTIAL_STORE = "credential_store"       # the platform credential store
+LANE_CREDENTIAL_STORE = "credential_store"       # the install's stored key (install_credentials)
 LANE_ENV = registry.INSTALL_LANE_ENV
 LANE_INSTALL_SERVER = registry.INSTALL_LANE_OWN_ADDRESS
 LANE_WORKLOAD_IDENTITY = registry.INSTALL_LANE_ROLE
@@ -291,28 +284,13 @@ def operator_workspace_id() -> Optional[uuid.UUID]:
 
 
 def credential_store_slugs(db: Session, slugs: List[str]) -> List[str]:
-    """Those of ``slugs`` with an active, unexpired credential under one of the resolver's names; never
-    your own model server (``key_resolver._stored_key`` never reads one for it).
+    """Those of ``slugs`` the install holds a stored key for; never your own model server
+    (``key_resolver._stored_key`` never reads one for it).
 
-    Read as the resolver reads it: by name, in any workspace (the platform lane of
-    ``CredentialStore.get_credential_by_name``).
+    Read as the resolver reads it: only the install's own rows, in the install's workspace or with no
+    workspace (``install_credentials.providers_with_install_key``), by presence in one query.
     """
-    slug_by_name = {form.format(slug=slug): slug for slug in slugs if not _is_own_kind(slug)
-                    for form in CREDENTIAL_NAME_FORMS}
-    if not slug_by_name:
-        return []
-    now = datetime.now(timezone.utc).replace(tzinfo=None)  # the column is naive UTC
-    rows = (
-        db.query(Credential.name)
-        .filter(
-            Credential.name.in_(sorted(slug_by_name)),
-            Credential.is_active.is_(True),
-            or_(Credential.expires_at.is_(None), Credential.expires_at > now),
-        )
-        .distinct()
-        .all()
-    )
-    return sorted({slug_by_name[row.name] for row in rows})
+    return install_credentials.providers_with_install_key(db, [slug for slug in slugs if not _is_own_kind(slug)])
 
 
 def _chat_slugs_as_stored(stored: Iterable[Optional[str]]) -> List[str]:

@@ -29,6 +29,7 @@ import pytest
 
 from api import llm_marketplace
 from config import config
+from core.llm import install_credentials
 from core.llm import providers as registry
 from core.llm.key_resolver import carries_calls, resolve_provider_key
 from core.models.core import UserApiKey
@@ -60,9 +61,9 @@ def _lock(monkeypatch, provider: str) -> None:
 def world(monkeypatch):
     """The local edition, no lock, no key anywhere, credits that never stop anything.
 
-    ``world.operator`` and ``world.stored`` are the providers with a key in the operator workspace and in
-    the credential store: the resolver reads them through ``get_platform_workspace_key`` and the credential
-    resolver, the presence read through ``operator_workspace_slugs`` and ``credential_store_slugs``.
+    ``world.operator`` and ``world.stored`` are the providers with a key in the operator workspace and among
+    the install's stored keys: the resolver reads them through ``get_platform_workspace_key`` and
+    ``install_credentials``, the presence read through ``operator_workspace_slugs`` and ``credential_store_slugs``.
     """
     for spec in registry.REGISTRY.values():
         if spec.env_key:
@@ -74,13 +75,12 @@ def world(monkeypatch):
     keys_read_as_stored(monkeypatch)
     state = SimpleNamespace(operator=set(), stored=set(), funding=Funding(FUNDED_BY_LOCAL))
 
-    def stored_field(name, _field):
-        return "stored-key" if any(name == f"{slug}_api" for slug in state.stored) else None
+    def stored_credential(name):
+        return {"api_key": "stored-key"} if any(name == f"{slug}_api" for slug in state.stored) else {}
 
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys", types.SimpleNamespace(
         get_platform_workspace_key=lambda provider: "operator-key" if provider in state.operator else None))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=stored_field)))
+    monkeypatch.setattr(install_credentials, "install_credential_data", stored_credential)
     monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: sorted(state.operator))
     monkeypatch.setattr(provider_access, "credential_store_slugs",
                         lambda _db, slugs: sorted(state.stored & set(slugs)))

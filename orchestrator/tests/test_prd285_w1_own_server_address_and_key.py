@@ -423,8 +423,7 @@ def test_with_no_address_anywhere_no_client_is_built_and_the_error_names_your_ow
 @pytest.fixture
 def platform_tiers_stubbed(monkeypatch):
     """No operator-workspace key and no credential-store key: only the env tier can answer."""
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
 

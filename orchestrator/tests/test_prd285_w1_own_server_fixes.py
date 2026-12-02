@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import sys
 import types
-from types import SimpleNamespace
 
 import pytest
 
@@ -50,8 +49,7 @@ def install(monkeypatch):
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", INSTALL_KEY)
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", OPENROUTER_KEY, raising=False)
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
 

@@ -41,12 +41,15 @@ from modules.rag import (
     ImageExtraction,
     FormulaExtraction
 )
-from core.credentials.resolver import get_credential_resolver
+from core.llm import install_credentials
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 
 logger = logging.getLogger(__name__)
+
+# The provider whose key the multimodal processor's vision calls use.
+OPENAI_PROVIDER = "openai"
 
 # Initialize router
 router = APIRouter(prefix="/api/knowledge", tags=["📚 Knowledge Base"])
@@ -327,8 +330,9 @@ async def upload_document_multimodal(
             openai_allowed, _reason = check_install_provider("openai")
             openai_key = None
             if openai_allowed:
-                resolver = get_credential_resolver()
-                openai_key = resolver.get_credential_field("development_openai", "api_key")
+                # The install's own stored OpenAI key (install_credentials), or none
+                stored = install_credentials.install_key(OPENAI_PROVIDER)
+                openai_key = stored[1] if stored else None
             processor = create_multimodal_processor(openai_key)
             
             # Process document

@@ -47,7 +47,7 @@ def install(monkeypatch):
     """The local edition, Auto's model as a fresh install seeds it, no provider key in the
     environment, and one active OpenAI key in the platform-key workspace."""
     from core.credentials import encryption
-    from core.llm import manager
+    from core.llm import install_credentials, manager
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", Fernet.generate_key().decode(), raising=False)
@@ -57,7 +57,7 @@ def install(monkeypatch):
     settings = {"orchestrator_llm": dict(FRESH_INSTALL)}
     monkeypatch.setattr(manager, "get_system_setting",
                         lambda category, key, default=None: settings.get(category, {}).get(key, default))
-    manager._credential_cache.clear()
+    install_credentials.forget()
 
     db = _database_or_skip()
     ws = str(uuid.uuid4())
@@ -88,13 +88,13 @@ def test_an_openai_key_alone_leaves_auto_s_seeded_model_without_one_and_the_line
 
 
 def test_the_same_key_runs_auto_once_auto_s_model_is_an_openai_one(install):
-    from core.llm import manager
+    from core.llm import install_credentials
     from services.proactive.runner import heartbeat_llm
     from services.readiness import probes
 
     ws, settings = install
     settings["orchestrator_llm"] = {"provider": "openai", "model": "gpt-4o-mini"}
-    manager._credential_cache.clear()
+    install_credentials.forget()
     finding = probes.model_route(None, ws)
     assert (finding.state, finding.where) == ("ready", "OpenAI gpt-4o-mini")
     assert heartbeat_llm(ws, None).config.api_key == OPENAI_KEY

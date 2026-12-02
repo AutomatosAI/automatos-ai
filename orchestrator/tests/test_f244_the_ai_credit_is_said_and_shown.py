@@ -71,9 +71,8 @@ def tiers(monkeypatch):
     found = {"workspace": None, "credential": None}
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: found["workspace"]))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: NS(get_credential_field=lambda name, field:
-                                           found["credential"] if (name, field) == ("openrouter", "api_key") else None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data",
+                        lambda name: {"api_key": found["credential"]} if name == "openrouter" else {})
     return found
 
 

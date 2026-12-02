@@ -25,6 +25,9 @@ from core.security.rate_limiter import check_rate_limit
 from config import config
 
 logger = logging.getLogger(__name__)
+
+# The provider whose key CodeGraph's embeddings call (OpenAI's embeddings API).
+OPENAI_PROVIDER = "openai"
 router = APIRouter(prefix="/api/code-graph", tags=["code-graph"])
 
 # Request/Response Models
@@ -84,20 +87,20 @@ def get_openai_key() -> str:
     Future: Will support multiple embedding providers via LLM service settings.
     """
     try:
-        from core.credentials.resolver import get_credential_resolver
-        resolver = get_credential_resolver()
+        from core.llm import install_credentials
         # Try to get from LLM service settings first
         from core.llm.manager import get_provider_and_model_from_settings, get_credential_data
-        
+
         provider, _ = get_provider_and_model_from_settings("codegraph")
         cred_data = get_credential_data(provider, service_name="codegraph")
         api_key = cred_data.get("api_key")
-        
+
         if api_key:
             return api_key
-        
-        # Fallback to direct credential lookup
-        return resolver.get_credential_field("development_openai", "api_key")
+
+        # Then the install's own stored OpenAI key (install_credentials), then the env key
+        stored = install_credentials.install_key(OPENAI_PROVIDER)
+        return stored[1] if stored else (config.OPENAI_API_KEY or "")
     except Exception:
         return config.OPENAI_API_KEY or ""
 

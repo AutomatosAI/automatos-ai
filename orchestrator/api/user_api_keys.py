@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -25,7 +26,7 @@ from core.models.model_catalog_columns import KEY_NOT_CHECKED
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
-from core.llm import key_state
+from core.llm import install_credentials, key_state
 from core.services import catalog_refresh
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
 from core.llm.model_policy_install import byok_override_refusal, check_install_provider, current_install_policy
@@ -50,6 +51,21 @@ KEYS_PERMISSION = "workspace:manage"  # what saving, testing or removing a key n
 OWN_SERVER_PLATFORM_KEY_REFUSED = (
     "This install's key for its own model server is set with OWN_MODEL_API_KEY, not here."
 )
+# The install's stored keys (System Settings, a system admin's): the type a key is saved as when no type
+# is named like it, and the sentences for a save or a status read that could not complete.
+GENERIC_CREDENTIAL_TYPE = "generic_api"
+INSTALL_KEY_NOT_SAVED = "The key could not be saved. Try again."
+INSTALL_KEYS_UNREADABLE = "The install's keys could not be read just now. Try again."
+NOT_AN_INSTALL_KEY_PROVIDER = "There is no provider of that name with an install key."
+NO_INSTALL_KEY = "The install holds no stored key for that provider."
+# The longest install key System Settings accepts: room for any provider's key, never an unbounded body.
+KEY_MAX_LENGTH = 4096
+# The credential audit record of a change to the install's key (CredentialAuditLog, as the credential store
+# writes it): the action, and where the change was made. Never the key.
+AUDIT_CREATED = "created"
+AUDIT_UPDATED = "updated"
+AUDIT_REMOVED = "deactivated"
+AUDIT_SOURCE = "system_settings"
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
@@ -106,7 +122,7 @@ class ApiKeyTestResult(BaseModel):
 
 class PlatformKeyCreate(BaseModel):
     provider: str = Field(..., description="LLM provider name")
-    api_key: str = Field(..., min_length=8, description="The raw API key")
+    api_key: str = Field(..., min_length=8, max_length=KEY_MAX_LENGTH, description="The raw API key")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
@@ -443,41 +459,21 @@ async def test_api_key(
 
 
 @router.get("/platform-status")
-async def get_platform_key_status(
+def get_platform_key_status(
     ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
 ):
-    """
-    Return which providers have platform-level API keys configured.
-
-    Checks the credential store for each supported provider.
-    Returns boolean only — never exposes key values.
-    """
-    from core.credentials.resolver import get_credential_resolver
-
-    resolver = get_credential_resolver()
-    result = {}
-
-    for provider in provider_registry.platform_key_slugs():
-        configured = False
-        cred_names = [
-            f"development_{provider}_api",
-            f"development_{provider}",
-            f"{provider}_api",
-            provider,
-        ]
-        for cred_name in cred_names:
-            try:
-                key = resolver.get_credential_field(cred_name, "api_key")
-                if not key:
-                    key = resolver.get_credential_field(cred_name, "api_token")
-                if key:
-                    configured = True
-                    break
-            except Exception:
-                continue
-        result[provider] = {"configured": configured}
-
-    return {"platform_keys": result}
+    """Which providers the install holds a stored key for, as booleans: only the install's own
+    credentials count, in the install's workspace or with no workspace
+    (``install_credentials.providers_with_install_key``). Presence only: nothing is decrypted, and no key
+    value is returned. Any signed-in member may read it. A plain ``def``: the read is synchronous."""
+    slugs = provider_registry.platform_key_slugs()
+    try:
+        configured = set(install_credentials.providers_with_install_key(db, slugs))
+    except Exception as exc:
+        logger.exception("The install's stored keys could not be read for the status")
+        raise HTTPException(503, INSTALL_KEYS_UNREADABLE) from exc
+    return {"platform_keys": {slug: {"configured": slug in configured} for slug in slugs}}
 
 
 @router.get("/providers")
@@ -512,148 +508,163 @@ def _set_platform_key_provider(body: "PlatformKeyCreate") -> str:
     return provider
 
 
-def _set_platform_key_create(
-    db: Session, ctx: RequestContext, provider: str, cred_name: str, encrypted_data
-) -> Dict[str, Any]:
-    """Create the platform credential row (no existing one for this workspace)."""
-    from core.models.credentials import Credential, CredentialType
+def _install_key_provider(provider: str) -> str:
+    """The registry's slug for ``provider``, whose install key the route removes; 404 when the registry
+    holds no such provider, or holds it as your own model server (whose key is ``OWN_MODEL_API_KEY``)."""
+    spec = provider_registry.get_spec(provider)
+    if spec is None or spec.kind == provider_registry.KIND_OWN:
+        raise HTTPException(404, NOT_AN_INSTALL_KEY_PROVIDER)
+    return spec.slug
 
-    cred_type = (
-        db.query(CredentialType)
-        .filter(CredentialType.name == cred_name)
+
+def _install_workspace() -> Any:
+    """The install's own workspace, where its stored keys are kept (``install_credentials``), or a 409
+    that names ``PLATFORM_KEY_WORKSPACE_ID`` when the install has none."""
+    workspace_id = install_credentials.install_workspace_id()
+    if workspace_id is None:
+        raise HTTPException(409, install_credentials.NO_INSTALL_WORKSPACE)
+    return workspace_id
+
+
+def _install_credential_row(db: Session, cred_name: str, workspace_id: Any) -> Any:
+    """The install's active credential ``cred_name`` in its own workspace, or None."""
+    from core.models.credentials import Credential
+
+    return (
+        db.query(Credential)
+        .filter(Credential.name == cred_name, Credential.is_active.is_(True), Credential.workspace_id == workspace_id)
         .first()
     )
-    if not cred_type:
-        cred_type = (
-            db.query(CredentialType)
-            .filter(CredentialType.name == "generic_api")
-            .first()
-        )
-    if not cred_type:
-        raise HTTPException(500, "No suitable credential type found — run seed data")
 
-    new_cred = Credential(
-        name=cred_name,
-        credential_type_id=cred_type.id,
-        workspace_id=ctx.workspace_id,
-        encrypted_data=encrypted_data,
-        environment="development",
-        description=f"Platform API key for {provider}",
-        is_active=True,
-        test_status="not_tested",
-        created_by=str(ctx.user.id) if ctx.user and ctx.user.id else None,
+
+def _install_key_type_id(db: Session, cred_name: str) -> int:
+    """The credential type the install's key is saved as: the one named like it, else ``generic_api``."""
+    from core.models.credentials import CredentialType
+
+    for type_name in (cred_name, GENERIC_CREDENTIAL_TYPE):
+        cred_type = db.query(CredentialType).filter(CredentialType.name == type_name).first()
+        if cred_type:
+            return cred_type.id
+    raise HTTPException(500, "No suitable credential type found — run seed data")
+
+
+@dataclass(frozen=True)
+class _Actor:
+    """Who changed the install's key, and from where, for its audit record."""
+
+    user_id: Optional[str]
+    ip_address: Optional[str]
+
+
+def _actor(ctx: RequestContext, request: Request) -> _Actor:
+    """The signed-in person's id and the request's address."""
+    user_id = getattr(getattr(ctx, "user", None), "id", None)
+    return _Actor(user_id=str(user_id) if user_id else None,
+                  ip_address=request.client.host if request.client else None)
+
+
+def _audit_install_key(db: Session, credential_id: int, action: str, actor: _Actor, slug: str) -> None:
+    """One ``CredentialAuditLog`` row, with the fields the credential store writes for its own changes: who
+    did ``action`` to which of the install's credentials, for which provider. Never the key."""
+    from core.models.credentials import CredentialAuditLog
+
+    db.add(CredentialAuditLog(
+        credential_id=credential_id, action=action, user_id=actor.user_id, ip_address=actor.ip_address,
+        success=True, error_message=None, audit_metadata={"provider": slug, "source": AUDIT_SOURCE},
         created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow(),
+    ))
+
+
+def _store_install_key(db: Session, actor: _Actor, slug: str, encrypted_data: str, workspace_id: Any) -> str:
+    """Save the install's key for ``slug`` in the install's own workspace: the row there is updated (and no
+    longer expires), or one is created; either way with its audit row. Committed; answers ``updated`` or
+    ``created``."""
+    from core.models.credentials import Credential
+
+    cred_name = install_credentials.saved_credential_name(slug)
+    now = datetime.utcnow()
+    existing = _install_credential_row(db, cred_name, workspace_id)
+    if existing is not None:
+        existing.encrypted_data = encrypted_data
+        existing.expires_at = None  # a key saved again is usable again
+        existing.test_status = "not_tested"
+        existing.updated_at = now
+        _audit_install_key(db, existing.id, AUDIT_UPDATED, actor, slug)
+        db.commit()
+        return "updated"
+    row = Credential(
+        name=cred_name, credential_type_id=_install_key_type_id(db, cred_name), workspace_id=workspace_id,
+        encrypted_data=encrypted_data, environment="development", description=f"The install's API key for {slug}",
+        is_active=True, test_status="not_tested", created_at=now, updated_at=now, created_by=actor.user_id,
     )
-    db.add(new_cred)
+    db.add(row)
+    db.flush()  # the row's id, for its audit row
+    _audit_install_key(db, row.id, AUDIT_CREATED, actor, slug)
     db.commit()
-    logger.info(f"Platform key created for provider={provider}")
-
-    return {"status": "created", "provider": provider}
+    return "created"
 
 
-@router.put("/platform", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.put("/platform", dependencies=[Depends(require_workspace_permission("workspace:manage")),
+                                       Depends(require_system_admin)])
 def set_platform_key(
     body: PlatformKeyCreate,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """
-    Create or update a platform-level API key for a provider.
+    """Create or update the install's stored key for a provider.
 
-    Stores an encrypted credential named ``{provider}_api`` in the
-    credentials table so the CredentialResolver picks it up for all
-    workspaces.
+    The install's keys are set by a system admin (``require_system_admin``; the local edition's operator
+    is one). The key is kept in the install's own workspace (``install_credentials.install_workspace_id``),
+    whichever workspace the admin is working in, as the credential ``{provider}_api``; the install's lane
+    reads only its own workspace's rows and rows with no workspace. An update clears the row's expiry. Each
+    save writes an audit row (who, from where, which credential; never the key). 409 when the install has
+    no workspace of its own.
     """
-    from core.models.credentials import Credential
-    from sqlalchemy import and_
-
     provider = _set_platform_key_provider(body)
-
-    if not ctx.workspace_id:
-        raise HTTPException(400, "Workspace context required")
-
-    cred_name = f"{provider}_api"
-
+    spec = provider_registry.get_spec(provider)
+    slug = spec.slug if spec else provider
+    workspace_id = _install_workspace()
     try:
-        encryption = get_encryption_service()
-        encrypted_data = encryption.encrypt_dict({"api_key": body.api_key})
-
-        existing = (
-            db.query(Credential)
-            .filter(and_(
-                Credential.name == cred_name,
-                Credential.is_active == True,
-                Credential.workspace_id == ctx.workspace_id,
-            ))
-            .first()
-        )
-
-        if existing:
-            existing.encrypted_data = encrypted_data
-            existing.test_status = "not_tested"
-            existing.updated_at = datetime.utcnow()
-            db.commit()
-            logger.info(f"Platform key updated for provider={provider}")
-            try:
-                from core.credentials.resolver import get_credential_resolver
-                get_credential_resolver().clear_cache(cred_name)
-            except Exception:
-                pass
-            return {"status": "updated", "provider": provider}
-
-        return _set_platform_key_create(db, ctx, provider, cred_name, encrypted_data)
-
+        encrypted_data = get_encryption_service().encrypt_dict({"api_key": body.api_key})
+        status = _store_install_key(db, _actor(ctx, request), slug, encrypted_data, workspace_id)
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as exc:
         db.rollback()
-        logger.exception(f"Platform key save failed for provider={provider}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"{type(e).__name__}: {str(e)[:500]}",
-        )
+        logger.exception("The install's key could not be saved for provider=%s", slug)
+        raise HTTPException(500, INSTALL_KEY_NOT_SAVED) from exc
+    install_credentials.forget()
+    # Nothing from the request body is logged (the body carries the key): the registry's own slug.
+    logger.info("The install's key %s for provider=%s", status, slug)
+    return {"status": status, "provider": slug}
 
 
-@router.delete("/platform/{provider}", status_code=200, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.delete("/platform/{provider}", status_code=200, dependencies=[
+    Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
 def remove_platform_key(
     provider: str,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Remove (deactivate) a platform-level API key for a provider."""
-    from core.models.credentials import Credential
-    from sqlalchemy import and_
-
-    provider = provider.lower()
-    cred_name = f"{provider}_api"
-
-    # SECURITY: scope to caller's workspace to prevent cross-tenant deletion (OWASP A01:2021)
-    if not ctx.workspace_id:
-        raise HTTPException(400, "Workspace context required")
-
-    cred = (
-        db.query(Credential)
-        .filter(and_(
-            Credential.name == cred_name,
-            Credential.is_active == True,
-            Credential.workspace_id == ctx.workspace_id,
-        ))
-        .first()
-    )
-    if not cred:
-        raise HTTPException(404, f"No platform key found for {provider}")
-
-    cred.is_active = False
-    cred.updated_at = datetime.utcnow()
+    """Remove (deactivate) the install's stored key for a provider: every credential the install's lane
+    could read for it (``install_credentials.install_key_rows``: each of its install-key names, in the
+    install's own workspace or with no workspace), whichever workspace the admin is working in. A system
+    admin's (``require_system_admin``). The provider is the registry's, by its slug; 404 for a provider the
+    registry does not hold, or when the install holds no key for it; 409 when the install has no workspace
+    of its own. Each credential removed gets an audit row. The answer says how many were removed."""
+    slug = _install_key_provider(provider)
+    workspace_id = _install_workspace()
+    rows = install_credentials.install_key_rows(db, slug, workspace_id)
+    if not rows:
+        raise HTTPException(404, NO_INSTALL_KEY)
+    now, actor = datetime.utcnow(), _actor(ctx, request)
+    for row in rows:
+        row.is_active = False
+        row.updated_at = now
+        _audit_install_key(db, row.id, AUDIT_REMOVED, actor, slug)
     db.commit()
-
-    # Clear resolver cache
-    try:
-        from core.credentials.resolver import get_credential_resolver
-        get_credential_resolver().clear_cache(cred_name)
-    except Exception:
-        pass
-
-    logger.info(f"Platform key deactivated for provider={provider}")
-    return {"status": "removed", "provider": provider}
+    install_credentials.forget()
+    logger.info("The install's key removed for provider=%s (%d credential(s))", slug, len(rows))
+    return {"status": "removed", "provider": slug, "removed": len(rows)}

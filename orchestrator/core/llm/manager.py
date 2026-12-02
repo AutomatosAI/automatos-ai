@@ -156,239 +156,86 @@ def get_provider_and_model_from_settings(service_name: str = "orchestrator") -> 
     return provider_str, model_str
 
 
-from cachetools import TTLCache, cached as ttl_cached
-_credential_cache = TTLCache(maxsize=32, ttl=300)
+# The credential type a provider's stored credential is, for the lookup by type (``get_credential_data``).
+_CREDENTIAL_TYPE_BY_PROVIDER = {
+    "openai": "openai_api",
+    "anthropic": "anthropic_api",
+    "google": "google_api",
+    "azure": "azure_openai",
+    "huggingface": "huggingface_api",
+    "aws_bedrock": "aws_bedrock_api",
+    "bedrock": "aws_bedrock_api",
+    "grok": "xai_api",
+    "xai": "xai_api",
+    "openrouter": "openrouter_api",
+}
+_DEVELOPMENT = "development"
+_HUGGINGFACE = "huggingface"
+_BEDROCK_NAMES = ("aws_bedrock", "bedrock")
 
-@ttl_cached(cache=_credential_cache)
+
+def _credential_names(provider: str, environment: str) -> Tuple[str, ...]:
+    """The names a provider's stored credential is looked up under, in order, each once: the
+    environment's and the plain forms, the provider's own spellings, HuggingFace's and Bedrock's own."""
+    names = [f"{environment}_{provider}_api", f"{environment}_{provider}", f"{provider}_api", provider,
+             provider.lower(), provider.capitalize(), provider.title()]
+    lowered = provider.lower()
+    if lowered == _HUGGINGFACE:
+        names += ["HuggingFace", "huggingface", "Huggingface", f"{environment}_HuggingFace",
+                  f"{environment}_huggingface"]
+    if environment != _DEVELOPMENT:
+        names += [f"{_DEVELOPMENT}_{provider}_api", f"{_DEVELOPMENT}_{provider}"]
+        if lowered == _HUGGINGFACE:
+            names += [f"{_DEVELOPMENT}_HuggingFace", f"{_DEVELOPMENT}_huggingface"]
+    if lowered in _BEDROCK_NAMES:
+        names += [f"{environment}_aws_bedrock", f"{environment}_bedrock", f"{environment}_aws",
+                  "aws_bedrock", "bedrock", "aws"]
+    return tuple(dict.fromkeys(names))
+
+
+def _mapped_credential_name(provider: str, service_name: str) -> Optional[str]:
+    """The credential name a system setting maps ``provider`` to for the service's tier
+    (``{category}.credential_name_{provider}``, e.g. ``orchestrator_llm.credential_name_openai``), or None."""
+    category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
+    name = get_system_setting(category, f"credential_name_{provider.lower()}", None)
+    return name.strip() if name and name.strip() else None
+
+
 def get_credential_data(provider: str, environment: str = None, service_name: str = "orchestrator") -> Dict[str, Any]:
+    """The stored credential a settings tier's calls to ``provider`` use, decrypted, or {}.
+
+    Only the install's own credentials are read (``core.llm.install_credentials``): one in the install's
+    own workspace, or one with no workspace. In order: the name a system setting maps the provider to
+    (``_mapped_credential_name``); the provider's names (``_credential_names``), for a provider with a
+    credential type; then the first credential of that type, in ``environment`` and then in ``development``.
+    The env key is the caller's to add (``settings_credential_fields``). Reads are cached by
+    ``install_credentials`` and seen at once after a system admin saves or removes an install key.
     """
-    Get credential data for a provider from credential system.
-    
-    Uses prioritized credential resolution with multiple fallback strategies:
-    1. Check system settings for explicit credential name mapping (MVP: orchestrator_llm.credential_name_{provider})
-    2. Try standard pattern: {environment}_{provider}_api
-    3. Try without _api suffix: {environment}_{provider}
-    4. Try provider name directly (case variations)
-    5. Try by credential type (find any credential of matching type)
-    6. Fallback to environment variables
-    
-    Args:
-        provider: Provider name ('openai', 'anthropic', etc.)
-        environment: Environment name ('development', 'production', etc.)
-        service_name: Service name ('orchestrator', 'codegraph', etc.) for settings lookup
-        
-    Returns:
-        Dictionary of credential data
-    """
-    if environment is None:
-        environment = config.ENVIRONMENT or 'development'
-    
-    try:
-        from core.credentials.resolver import get_credential_resolver
-        
-        resolver = get_credential_resolver()
-        
-        # MVP: Strategy 0 - Check system settings for explicit credential name mapping
-        # e.g., orchestrator_llm.credential_name_openai = "development_openai"
-        category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
-        credential_name_setting_key = f"credential_name_{provider.lower()}"
-        
-        # Try to get explicit credential name from system settings
-        explicit_credential_name = get_system_setting(category, credential_name_setting_key, None)
-        
-        # Check if explicit credential name is set (not None and not empty string)
-        if explicit_credential_name and explicit_credential_name.strip():
-            try:
-                cred_data = resolver.get_dict(explicit_credential_name, environment=environment, silent=True)
-                if cred_data and len(cred_data) > 0:
-                    logger.info(
-                        f"Found credential '{explicit_credential_name}' for provider '{provider}' "
-                        f"(via system setting {category}.{credential_name_setting_key})"
-                    )
-                    return cred_data
-            except Exception as e:
-                logger.debug(
-                    f"Explicit credential name '{explicit_credential_name}' from settings not found: {e}"
-                )
-        else:
-            logger.debug(
-                f"No explicit credential mapping found in {category}.{credential_name_setting_key}, "
-                f"falling back to flexible lookup"
-            )
-        
-        # Map provider names to credential type names (for type-based lookup)
-        credential_type_map = {
-            "openai": "openai_api",
-            "anthropic": "anthropic_api",
-            "google": "google_api",
-            "azure": "azure_openai",
-            "huggingface": "huggingface_api",
-            "aws_bedrock": "aws_bedrock_api",
-            "bedrock": "aws_bedrock_api",
-            "grok": "xai_api",
-            "xai": "xai_api",
-            "openrouter": "openrouter_api"
-        }
-        
-        credential_type = credential_type_map.get(provider.lower())
-        if not credential_type:
-            logger.warning(f"Unknown provider for credential lookup: {provider}")
-            return {}
-        
-        # Strategy 1: Try standard naming pattern with _api suffix
-        credential_name_variations = [
-            f"{environment}_{provider}_api",      # production_openai_api (standard)
-            f"{environment}_{provider}",          # production_openai (user's format)
-            f"{provider}_api",                     # openai_api (simple)
-            provider,                              # openai (provider name only)
-            provider.lower(),                      # openai (lowercase)
-            provider.capitalize(),                 # Openai (capitalized)
-            provider.title(),                      # HuggingFace → Huggingface
-        ]
-        
-        # Also try case-insensitive variations
-        if provider.lower() == "huggingface":
-            credential_name_variations.extend([
-                "HuggingFace",
-                "huggingface",
-                "Huggingface",
-                f"{environment}_HuggingFace",
-                f"{environment}_huggingface",
-            ])
-        
-        # If not in development, also try development environment variations early
-        if environment != 'development':
-            credential_name_variations.extend([
-                f"development_{provider}_api",
-                f"development_{provider}",
-            ])
-            if provider.lower() == "huggingface":
-                credential_name_variations.extend([
-                    "development_HuggingFace",
-                    "development_huggingface",
-                ])
-        
-        # AWS Bedrock credential variations
-        if provider.lower() in ["aws_bedrock", "bedrock"]:
-            credential_name_variations.extend([
-                f"{environment}_aws_bedrock",
-                f"{environment}_bedrock",
-                f"{environment}_aws",
-                "aws_bedrock",
-                "bedrock",
-                "aws",
-            ])
-        
-        # Try each credential name variation in the current environment
-        for cred_name in credential_name_variations:
-            try:
-                # If credential name starts with 'development_', try in development environment
-                lookup_env = 'development' if cred_name.startswith('development_') else environment
-                cred_data = resolver.get_dict(cred_name, environment=lookup_env, silent=True)
-                if cred_data and len(cred_data) > 0:
-                    logger.info(f"Found credential '{cred_name}' for provider '{provider}' (env: {lookup_env})")
-                    return cred_data
-            except Exception as e:
-                logger.debug(f"Credential name '{cred_name}' not found: {e}")
-                continue
-        
-        # Strategy 2: Try to find by credential type (if name-based lookup failed)
-        # Search for any active credential of the matching type in the environment
-        try:
-            from core.database.database import SessionLocal
-            from core.credentials.service import CredentialStore
-            from core.models.credentials import CredentialType
-            
-            db = SessionLocal()
-            try:
-                store = CredentialStore(db)
-                
-                # Find credential type ID
-                cred_type = store.get_credential_type_by_name(credential_type)
-                if cred_type:
-                    # Find any active credential of this type in the environment
-                    credentials = store.list_credentials(
-                        credential_type_id=cred_type.id,
-                        environment=environment,
-                        active_only=True
-                    )
-                    
-                    if credentials:
-                        # Use the first active credential found
-                        cred = credentials[0]
-                        logger.info(
-                            f"Found credential '{cred.name}' (type: {credential_type}) "
-                            f"for provider '{provider}'"
-                        )
-                        decrypted = store.get_decrypted_credential(
-                            cred.id,
-                            service_name="llm_provider"
-                        )
-                        return decrypted
-            finally:
-                db.close()
-        except Exception as e:
-            logger.debug(f"Type-based credential lookup failed: {e}")
-        
-        # Strategy 3: If current environment failed, try 'development' as fallback
-        if environment != 'development':
-            logger.debug(f"Trying 'development' environment as fallback for provider '{provider}'")
-            
-            # First try name-based lookup in development
-            try:
-                for cred_name in credential_name_variations:
-                    try:
-                        cred_data = resolver.get_dict(cred_name, environment='development', silent=True)
-                        if cred_data and len(cred_data) > 0:
-                            logger.info(f"Found credential '{cred_name}' in 'development' environment for provider '{provider}'")
-                            return cred_data
-                    except Exception as e:
-                        logger.debug(f"Credential name '{cred_name}' not found in development: {e}")
-                        continue
-            except Exception as e:
-                logger.debug(f"Name-based lookup in development failed: {e}")
-            
-            # Then try type-based lookup in development
-            try:
-                from core.database.database import SessionLocal
-                from core.credentials.service import CredentialStore
-                
-                db = SessionLocal()
-                try:
-                    store = CredentialStore(db)
-                    cred_type = store.get_credential_type_by_name(credential_type)
-                    if cred_type:
-                        credentials = store.list_credentials(
-                            credential_type_id=cred_type.id,
-                            environment='development',
-                            active_only=True
-                        )
-                        
-                        if credentials:
-                            cred = credentials[0]
-                            logger.info(
-                                f"Found credential '{cred.name}' in 'development' environment "
-                                f"(type: {credential_type}) for provider '{provider}'"
-                            )
-                            decrypted = store.get_decrypted_credential(
-                                cred.id,
-                                service_name="llm_provider"
-                            )
-                            return decrypted
-                finally:
-                    db.close()
-            except Exception as e:
-                logger.debug(f"Type-based lookup in development failed: {e}")
-        
-        logger.debug(
-            f"No stored credential for provider '{provider}' (tried: {credential_name_variations}), "
-            f"falling back to env var"
-        )
+    from core.llm import install_credentials
+
+    environment = environment or config.ENVIRONMENT or _DEVELOPMENT
+    mapped = _mapped_credential_name(provider, service_name)
+    if mapped:
+        data = install_credentials.install_credential_data(mapped)
+        if data:
+            logger.info(f"Found credential '{mapped}' for provider '{provider}' (via its system setting)")
+            return data
+    credential_type = _CREDENTIAL_TYPE_BY_PROVIDER.get(provider.lower())
+    if not credential_type:
+        logger.debug(f"No stored credential type for provider '{provider}'; its env key is the caller's")
         return {}
-        
-    except Exception as e:
-        logger.debug(f"Credential resolver not available: {e}")
-        return {}
+    for name in _credential_names(provider, environment):
+        data = install_credentials.install_credential_data(name)
+        if data:
+            logger.info(f"Found credential '{name}' for provider '{provider}'")
+            return data
+    for type_environment in dict.fromkeys((environment, _DEVELOPMENT)):
+        data = install_credentials.install_credential_data_of_type(credential_type, type_environment)
+        if data:
+            logger.info(f"Found a credential of type '{credential_type}' for provider '{provider}'")
+            return data
+    logger.debug(f"No stored credential for provider '{provider}', falling back to env var")
+    return {}
 
 
 @dataclass(frozen=True)

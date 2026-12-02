@@ -394,8 +394,7 @@ def test_with_workload_identity_a_keyless_bedrock_model_resolves_and_signs_with_
     from config import config
     from core.llm.key_resolver import is_workload_identity, resolve_provider_key
 
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: types.SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", True)
