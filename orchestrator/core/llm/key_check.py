@@ -21,6 +21,7 @@ from config import config
 from core.llm import providers as provider_registry
 from core.llm.anthropic_workspace import workspace_headers
 from core.llm.endpoint_check import KEY_REFUSED_STATUSES, KeyCheckFailed
+from core.llm.key_cut import cut_key
 
 # A customer's endpoint (Azure's, your own model server's) must answer the key check quickly or the save fails.
 AZURE_CHECK_TIMEOUT_SECONDS = 15.0
@@ -74,13 +75,15 @@ def refusal_status(exc: BaseException) -> Optional[int]:
     return None
 
 
-def _failed(exc: Exception, tested_at: datetime) -> ApiKeyValidation:
-    """``valid=False`` in the provider's words, saying whether the key itself was refused."""
+def _failed(exc: Exception, tested_at: datetime, raw_key: Optional[str]) -> ApiKeyValidation:
+    """``valid=False`` in the provider's words, saying whether the key itself was refused. The key is cut
+    from the provider's full text first, and only then is the text shortened (``key_cut``)."""
     refused = refusal_status(exc) is not None
+    said = cut_key(str(exc), raw_key)
     if isinstance(exc, KeyCheckFailed):  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
-        return ApiKeyValidation(valid=False, message=str(exc), tested_at=tested_at,
+        return ApiKeyValidation(valid=False, message=said, tested_at=tested_at,
                                 failure=FAILED_KEY if refused else FAILED_CHECK)
-    return ApiKeyValidation(valid=False, message=f"Invalid key: {str(exc)[:INVALID_KEY_CHARS]}", tested_at=tested_at,
+    return ApiKeyValidation(valid=False, message=f"Invalid key: {said[:INVALID_KEY_CHARS]}", tested_at=tested_at,
                             failure=FAILED_KEY if refused else FAILED_ERROR)
 
 
@@ -218,7 +221,7 @@ async def validate_provider_key(
         # it runs in a worker thread so the event loop keeps serving every other request.
         message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
     except Exception as e:  # noqa: BLE001 — a failed check is the answer: valid=False, in the provider's words
-        return _failed(e, tested_at)
+        return _failed(e, tested_at, raw_key)
     return ApiKeyValidation(valid=True, message=message, tested_at=tested_at,
                             checked=not isinstance(message, NotChecked))
 

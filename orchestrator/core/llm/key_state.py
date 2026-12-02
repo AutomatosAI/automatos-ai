@@ -20,11 +20,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from core.llm import key_cut
 from core.llm.key_check import FAILED_CHECK, FAILED_KEY, ApiKeyValidation
 from core.models.model_catalog_columns import CHECK_MESSAGE_LENGTH, KEY_NOT_CHECKED, KEY_REFUSED, KEY_WORKS
 
 # What stands in for the key wherever a provider's words repeat it.
-KEY_CUT = "[key]"
+KEY_CUT = key_cut.KEY_CUT
 
 
 def state_after_a_persons_check(validation: ApiKeyValidation) -> Optional[str]:
@@ -42,11 +43,11 @@ def state_after_a_background_check(validation: ApiKeyValidation) -> Optional[str
 
 
 def said(message: Optional[str], raw_key: Optional[str]) -> Optional[str]:
-    """``message`` shortened for ``check_message``, with ``raw_key`` cut out wherever it appears."""
+    """``message`` for ``check_message``: the key cut out (whole or in part, ``key_cut``), then shortened.
+    The same cut as the message the Save and Test answers carry (``key_check._failed``)."""
     if not message:
         return None
-    text = message.replace(raw_key, KEY_CUT) if raw_key else message
-    return text[:CHECK_MESSAGE_LENGTH]
+    return key_cut.cut_key(message, raw_key)[:CHECK_MESSAGE_LENGTH]
 
 
 def state_values(state: str, validation: ApiKeyValidation, raw_key: Optional[str]) -> Dict[str, Any]:
