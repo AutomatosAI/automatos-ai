@@ -7,8 +7,9 @@ cluster namespace of a module's service, ``automatos-m-<namespace>-<slug>``, is 
 namespace's limit, and two ids never share one: with no hyphen in a namespace, the first hyphen after
 ``automatos-m-`` always ends the namespace (``a-b.c`` and ``a.b-c`` would both have given ``automatos-m-a-b-c``).
 
-Everything a module adds is named from its id (§4.2): its page ``/m/<namespace>/<slug>``, its built-in routes
-under ``/api/m/<namespace>/<slug>`` (PRD-288 §10.2), its permission keys
+Everything a module adds is named from its id (§4.2): its page ``/m/<namespace>/<slug>`` and the built-in pages
+under it (``page_href``, §10.4), its built-in routes under ``/api/m/<namespace>/<slug>`` (PRD-288 §10.2), its
+permission keys
 ``<id>:<name>``, its cluster namespace. The ``automatos`` namespace is reserved (``RESERVED_NAMESPACES``): a
 manifest in it is taken only with Automatos's signature (``signature.py``, D13).
 """
@@ -78,6 +79,14 @@ def api_prefix(module_id: str) -> str:
     return f"{API_PREFIX}/{parsed.namespace}/{parsed.slug}"
 
 
+def page_href(module_id: str, path: str) -> str:
+    """A page of the module (§10.4): its own page ``/m/<namespace>/<slug>`` for the empty path, else
+    ``/m/<namespace>/<slug>/<path>``. The manifest checked ``path`` (``manifest_pages.py``); ``ManifestRefused`` for a
+    text that is no module id."""
+    own = page_path(module_id)
+    return f"{own}/{path}" if path else own
+
+
 def cluster_namespace(module_id: str) -> str:
     """The cluster namespace of the module's service, ``automatos-m-<namespace>-<slug>`` (at most 63 characters)."""
     parsed = parse_module_id(module_id)
@@ -95,6 +104,6 @@ def permission_key_name(module_id: str, key: str) -> Optional[str]:
 
 
 __all__ = [
-    "API_PREFIX", "CLUSTER_NAMESPACE_MAX", "ModuleId", "RESERVED_NAMESPACES", "api_prefix", "cluster_namespace", "is_module_id", "page_path",
-    "parse_module_id", "permission_key_name",
+    "API_PREFIX", "CLUSTER_NAMESPACE_MAX", "ModuleId", "RESERVED_NAMESPACES", "api_prefix", "cluster_namespace",
+    "is_module_id", "page_href", "page_path", "parse_module_id", "permission_key_name",
 ]
