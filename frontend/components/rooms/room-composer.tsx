@@ -56,6 +56,8 @@ function listKey(event: KeyboardEvent<HTMLTextAreaElement>, mention: MentionDraf
 export function RoomComposer({ members, allowAgents, self, sending, onSend, onStop }: RoomComposerProps) {
   const box = useRef<HTMLTextAreaElement>(null)
   const mention = useMentionDraft({ members, agents: allowAgents, self })
+  const latest = useRef(mention.draft)
+  latest.current = mention.draft
   const listOpen = mention.options.length > 0
 
   const placeCaret = (caret: number | null) => {
@@ -77,7 +79,8 @@ export function RoomComposer({ members, allowAgents, self, sending, onSend, onSt
     if (!text || sending) return
     mention.replace({ text: '', mentions: [] })
     const result = await onSend({ text, mentions: mentionsToSend(held) })
-    if (!result.sent) mention.replace(held)
+    // A refused message comes back to the box, unless something new was typed there meanwhile.
+    if (!result.sent && !latest.current.text.trim()) mention.replace(held)
     if (result.error) toast.error(result.error)
   }
 

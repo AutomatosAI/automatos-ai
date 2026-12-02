@@ -4,7 +4,8 @@
  * The saved rows are the truth. A pending message shows only until its saved row is among the messages held, so a
  * room_changed refetch that brings the saved rows in while a reply still streams never shows it twice:
  * - the person's own message is saved when a held message has its id (the stream's header, or the 201 answer), or,
- *   before the id is known, when a held message by the person has the same text and was written since it was sent;
+ *   before the id is known, when a message by the person with the same text is held that was not held when it was sent
+ *   (so the same words sent twice never hide the second);
  * - an agent's reply is saved when a held message is by that agent and answers the same message.
  * When the post ends, the page asks for the newest messages again and then drops every pending one.
  */
@@ -19,20 +20,20 @@ export interface PendingOwn {
   readonly savedId: string | null
   readonly sentAt: string
   readonly replyTo: string | null
+  /** The saved messages held when it was sent: none of them can be its saved row. */
+  readonly heldIds: readonly string[]
 }
 
 export const PENDING_PREFIX = 'pending:'
-const CLOCK_SLACK_MS = 60_000
 
 function ownIsSaved(own: PendingOwn, saved: readonly RoomMessage[], me: number | null): boolean {
   if (own.savedId) return saved.some((message) => message.id === own.savedId)
   if (me === null) return false
-  const since = Date.parse(own.sentAt) - CLOCK_SLACK_MS
   return saved.some((message) => (
-    message.author?.type === 'user'
+    !own.heldIds.includes(message.id)
+    && message.author?.type === 'user'
     && message.author.id === me
     && messageText(message.parts) === own.text
-    && Date.parse(message.createdAt ?? '') >= since
   ))
 }
 

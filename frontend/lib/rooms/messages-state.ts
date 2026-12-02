@@ -24,9 +24,10 @@ export const EMPTY_MESSAGES: RoomMessagesState = Object.freeze({
   loaded: false,
 })
 
+/** A message with no readable time sorts last, in the order the server gave. */
 function timeOf(message: RoomMessage): number {
   const time = message.createdAt ? Date.parse(message.createdAt) : Number.NaN
-  return Number.isNaN(time) ? 0 : time
+  return Number.isNaN(time) ? Number.MAX_SAFE_INTEGER : time
 }
 
 /** `held` and `incoming` merged by id (incoming wins), oldest first; a tie keeps the order the server gave. */

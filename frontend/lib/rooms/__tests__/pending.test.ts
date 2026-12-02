@@ -27,7 +27,7 @@ function saved(id: string, overrides: Partial<RoomMessage> = {}): RoomMessage {
   }
 }
 
-const OWN: PendingOwn = { key: 'k1', text: 'hello @Auto', savedId: null, sentAt: SENT_AT, replyTo: null }
+const OWN: PendingOwn = { key: 'k1', text: 'hello @Auto', savedId: null, sentAt: SENT_AT, replyTo: null, heldIds: [] }
 const TURN: RoomTurn = { agentId: 7, agentName: 'Auto', replyTo: 'mine', text: 'Working on it' }
 const AUTO_REPLY = saved('reply', {
   role: 'assistant',
@@ -59,10 +59,12 @@ describe('withPending', () => {
     expect(after.map((message) => [message.id, message.pending === true])).toEqual([['m0', false], ['mine', false]])
   })
 
-  it('before the id is known, matches the saved row by author and text, written since it was sent', () => {
+  it('before the id is known, matches a saved row by author and text that was not held when it was sent', () => {
     expect(ids({ saved: [MY_SAVED], own: OWN, turns: [], me: ME, myName: 'Ada' })).toEqual(['mine'])
-    const older = saved('old', { parts: [{ type: 'text', text: 'hello @Auto' }], createdAt: '2026-12-01T10:00:00+00:00' })
-    expect(ids({ saved: [older], own: OWN, turns: [], me: ME, myName: 'Ada' })).toHaveLength(2)
+    const same = saved('same', { parts: [{ type: 'text', text: 'hello @Auto' }], createdAt: '2026-12-02T09:59:50+00:00' })
+    const again = { ...OWN, heldIds: ['same'] }
+    expect(ids({ saved: [same], own: again, turns: [], me: ME, myName: 'Ada' })).toHaveLength(2)
+    expect(ids({ saved: [same, MY_SAVED], own: again, turns: [], me: ME, myName: 'Ada' })).toEqual(['same', 'mine'])
   })
 
   it('drops a pending reply once the agent’s saved reply to the same message is held: no duplicate', () => {

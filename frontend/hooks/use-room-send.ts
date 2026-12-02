@@ -47,20 +47,29 @@ function resultOf(outcome: RoomPostOutcome): SendResult {
   }
 }
 
-export function useRoomSend(roomId: string, onSettled: () => Promise<void>): RoomSendHandle {
+/**
+ * `heldIds` answers the ids of the saved messages on the page when a message is sent, so a saved row that was
+ * already there is never taken for the new one (lib/rooms/pending.ts).
+ */
+export function useRoomSend(roomId: string, onSettled: () => Promise<void>, heldIds: () => readonly string[]): RoomSendHandle {
   const [own, setOwn] = useState<PendingOwn | null>(null)
   const [turns, setTurns] = useState<readonly RoomTurn[]>([])
   const [sending, setSending] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const settle = useRef(onSettled)
+  const held = useRef(heldIds)
   settle.current = onSettled
+  held.current = heldIds
 
   // Leaving the room (or the page) abandons the reading; the server keeps the reply and the room shows it.
-  useEffect(() => () => controller.current?.abort(), [roomId])
+  useEffect(() => {
+    const reading = controller
+    return () => reading.current?.abort()
+  }, [roomId])
 
   const send = useCallback(async (input: PostRoomMessageInput): Promise<SendResult> => {
     const key = `${Date.now()}`
-    setOwn({ key, text: input.text, savedId: null, sentAt: new Date().toISOString(), replyTo: input.replyTo ?? null })
+    setOwn({ key, text: input.text, savedId: null, sentAt: new Date().toISOString(), replyTo: input.replyTo ?? null, heldIds: held.current() })
     setTurns([])
     setSending(true)
     const reading = new AbortController()

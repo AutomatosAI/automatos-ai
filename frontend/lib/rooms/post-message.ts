@@ -48,6 +48,8 @@ export type RoomPostOutcome =
 
 export const MESSAGE_ID_HEADER = 'X-Room-Message-Id'
 export const SEND_FAILED = 'The message was not sent. Check your connection and try again.'
+/** The message was saved but the reply's stream broke off; the room shows whatever was saved. */
+export const REPLY_INTERRUPTED = 'Your message was sent, but the reply stopped arriving. The room shows what was saved.'
 const REFUSED_FALLBACK = 'The message was not sent.'
 const JSON_TYPE = 'application/json'
 const LOG_PREFIX = '[room-post]'
@@ -131,7 +133,23 @@ async function refusalOf(response: Response): Promise<RoomPostOutcome> {
   return { kind: 'refused', status: response.status, message: sentence ?? REFUSED_FALLBACK }
 }
 
-async function outcomeOf(response: Response, handlers: RoomPostHandlers): Promise<RoomPostOutcome> {
+/** Read the replies of a message that is already saved: a broken stream is the reply's error, never a failed send. */
+async function streamedOutcome(
+  body: ReadableStream<Uint8Array>,
+  messageId: string | null,
+  handlers: RoomPostHandlers,
+  signal: AbortSignal,
+): Promise<RoomPostOutcome> {
+  try {
+    return { kind: 'streamed', messageId, error: await readRoomStream(body, handlers.onTurns) }
+  } catch (error) {
+    if (signal.aborted) throw error
+    console.warn(LOG_PREFIX, 'the reply stream broke off after the message was saved', error)
+    return { kind: 'streamed', messageId, error: REPLY_INTERRUPTED }
+  }
+}
+
+async function outcomeOf(response: Response, handlers: RoomPostHandlers, signal: AbortSignal): Promise<RoomPostOutcome> {
   if (!response.ok) return refusalOf(response)
   if ((response.headers.get('content-type') ?? '').includes(JSON_TYPE)) {
     return { kind: 'saved', message: (await response.json()) as RoomMessage }
@@ -139,8 +157,7 @@ async function outcomeOf(response: Response, handlers: RoomPostHandlers): Promis
   const messageId = response.headers.get(MESSAGE_ID_HEADER)
   if (messageId) handlers.onPosted(messageId)
   if (!response.body) return { kind: 'streamed', messageId, error: null }
-  const error = await readRoomStream(response.body, handlers.onTurns)
-  return { kind: 'streamed', messageId, error }
+  return streamedOutcome(response.body, messageId, handlers, signal)
 }
 
 /** Post one message, and read the agents' replies when it mentioned any. Never throws. */
@@ -158,7 +175,7 @@ export async function postRoomMessage(
       body: JSON.stringify(postBody(input)),
       signal,
     }))
-    return await outcomeOf(response, handlers)
+    return await outcomeOf(response, handlers, signal)
   } catch (error) {
     if (signal.aborted) return { kind: 'aborted' }
     console.warn(LOG_PREFIX, 'the message did not reach the room', error)

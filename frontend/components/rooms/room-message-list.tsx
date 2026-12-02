@@ -2,8 +2,9 @@
 
 /**
  * PRD-289 Wave 1 (US-108) — the open room's messages, oldest first. "Load earlier" asks the page before the oldest one
- * held (`before`). The list follows the newest message as it lands or as a reply is written, and stays put while older
- * pages are added above. When another person's mention has an agent answering (`turnInFlight`), a line says so.
+ * held (`before`). The list follows the newest message as it lands or as a reply is written, while the reader is at
+ * the bottom (or has just written it); it stays put while they read further up, and while older pages are added above.
+ * When another person's mention has an agent answering (`turnInFlight`), a line says so.
  */
 import { useEffect, useRef } from 'react'
 import { Loader2, MessagesSquare } from 'lucide-react'
@@ -16,6 +17,8 @@ export const LOAD_EARLIER = 'Load earlier messages'
 export const AGENT_ANSWERING = 'An agent is answering…'
 export const NO_MESSAGES_TITLE = 'No messages yet'
 export const NO_MESSAGES_TEXT = 'Say hello. Type @ to bring in a member or an agent.'
+/** How near the bottom (px) still counts as reading the newest messages. */
+const FOLLOW_SLACK_PX = 80
 
 export interface RoomMessageListProps {
   readonly views: readonly RoomMessageView[]
@@ -32,16 +35,29 @@ function newestMark(views: readonly RoomMessageView[]): string {
   return newest ? `${newest.id}:${newest.text.length}` : ''
 }
 
+function nearBottom(box: HTMLElement): boolean {
+  return box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_SLACK_PX
+}
+
 export function RoomMessageList({ views, hasMore, loadingEarlier, onLoadEarlier, answering }: RoomMessageListProps) {
   const bottom = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
   const mark = newestMark(views)
+  const mineNewest = views[views.length - 1]?.mine === true
 
   useEffect(() => {
-    if (mark) bottom.current?.scrollIntoView?.({ block: 'end' })
-  }, [mark])
+    if (mark && (following.current || mineNewest)) bottom.current?.scrollIntoView?.({ block: 'end' })
+  }, [mark, mineNewest])
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 md:px-4" aria-live="polite" aria-relevant="additions">
+    <div
+      className="min-h-0 flex-1 overflow-y-auto px-2 py-3 md:px-4"
+      aria-live="polite"
+      aria-relevant="additions"
+      onScroll={(event) => {
+        following.current = nearBottom(event.currentTarget)
+      }}
+    >
       {hasMore && (
         <div className="flex justify-center pb-2">
           <Button variant="ghost" size="sm" onClick={onLoadEarlier} disabled={loadingEarlier}>

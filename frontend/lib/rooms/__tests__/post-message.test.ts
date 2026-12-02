@@ -16,7 +16,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 
 import { parseChatLine } from '@/lib/chat/turn-frames'
-import { MESSAGE_ID_HEADER, SEND_FAILED, foldRoomFrame, postBody, postRoomMessage, type RoomTurn } from '../post-message'
+import { MESSAGE_ID_HEADER, REPLY_INTERRUPTED, SEND_FAILED, foldRoomFrame, postBody, postRoomMessage, type RoomTurn } from '../post-message'
 
 const INPUT = { text: 'Ask @Auto and @Researcher', mentions: [{ type: 'agent' as const, id: 7 }, { type: 'agent' as const, id: 9 }] }
 
@@ -129,6 +129,27 @@ describe('postRoomMessage', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([lines])))
     const outcome = await postRoomMessage('room-1', INPUT, handlers(), new AbortController().signal)
     expect(outcome).toEqual({ kind: 'streamed', messageId: 'm-1', error: 'The model stopped answering.' })
+  })
+
+  it('is still a sent message when the reply stream breaks off after the save', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let sent = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          controller.error(new TypeError('network'))
+          return
+        }
+        sent = true
+        controller.enqueue(new TextEncoder().encode(`${turnFrame(7, 'Auto', 'm-1')}0:"Half"\n`))
+      },
+    })
+    const headers = new Headers({ 'content-type': 'text/plain; charset=utf-8', [MESSAGE_ID_HEADER]: 'm-1' })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers, body } as unknown as Response))
+    const seen = handlers()
+    const outcome = await postRoomMessage('room-1', INPUT, seen, new AbortController().signal)
+    expect(outcome).toEqual({ kind: 'streamed', messageId: 'm-1', error: REPLY_INTERRUPTED })
+    expect(seen.onPosted).toHaveBeenCalledWith('m-1')
   })
 
   it('answers the backend’s own sentence on a refusal', async () => {

@@ -6,7 +6,7 @@
  * room, or a reply ends, its newest messages are asked again and so are the room and the list (whose newest message
  * and order changed). A change made here (rename, a member) is written into the cache at once.
  */
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Room } from '@/lib/rooms/types'
 import { useRoomEvents } from './use-room-events'
@@ -32,7 +32,10 @@ export function useOpenRoom(roomId: string) {
     await refreshRoom()
   }, [reloadLatest, refreshRoom])
 
-  const send = useRoomSend(roomId, settle)
+  const shown = useRef(messages.messages)
+  shown.current = messages.messages
+  const heldIds = useCallback(() => shown.current.map((message) => message.id), [])
+  const send = useRoomSend(roomId, settle, heldIds)
 
   useRoomEvents(roomId, (route) => {
     if (route.target === 'open-room') void settle()
