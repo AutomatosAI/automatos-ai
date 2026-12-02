@@ -77,6 +77,7 @@ class LLMModelOut(BaseModel):
     tags: List[str] = Field(default_factory=list)
     is_featured: bool = False
     is_default: bool = False
+    is_suggested: bool = False         # its serving provider's suggested model (PRD-287 R12)
     requires_plan: Optional[str]
     install_count: int = 0
     is_installed: bool = False         # THIS route, in this workspace
@@ -204,6 +205,7 @@ def _model_to_out(
         tags=m.tags or [],
         is_featured=m.is_featured or False,
         is_default=m.is_default or False,
+        is_suggested=bool(getattr(m, "is_suggested", False)),  # PRD-287 R12; a row stub may not carry it
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),
