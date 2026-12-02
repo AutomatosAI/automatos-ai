@@ -169,6 +169,12 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-277 US-704 -- which of Automatos's hosted services this install calls
     # (GET /api/hosted-services): any signed-in caller; the enterprise web app reads it.
     RouterSpec("api.hosted_services"),
+    # PRD-288 W1 -- the modules this install knows, with their states for the workspace
+    # (GET /api/modules, /api/modules/{module_id}): any member.
+    RouterSpec("api.modules"),
+    # PRD-288 W1 -- the operator adds, replaces or removes a module's package
+    # (PUT/DELETE /api/modules/{module_id}/package): a system admin, after a fresh sign-in check.
+    RouterSpec("api.module_packages"),
 )
 
 
