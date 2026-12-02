@@ -167,6 +167,19 @@ def _person(name: str, workspace=HOME) -> RequestContext:
     return RequestContext(workspace_id=workspace, user=user, auth_type="clerk")
 
 
+def _session_person(user_pk: int, name: str, workspace=HOME) -> RequestContext:
+    """An Enterprise OIDC session context (``core/auth/session_lane.py``): no Clerk id, PK in raw_claims."""
+    from core.auth.principal import AUTH_SESSION_CLAIM_SOURCE
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+
+    user = UserContext(
+        id=f"{name}@example.com",
+        email=f"{name}@example.com",
+        raw_claims={"source": AUTH_SESSION_CLAIM_SOURCE, "user_id": user_pk},
+    )
+    return RequestContext(workspace_id=workspace, user=user, auth_type=SESSION_AUTH_TYPE)
+
+
 def _client(world, ctx: RequestContext) -> TestClient:
     app = FastAPI()
     app.include_router(themes_files.router)
@@ -648,3 +661,50 @@ def test_read_stored_file_reads_a_bucket_not_made_yet_as_a_missing_file(monkeypa
     assert serve.read_stored_file("themes/_workspace/ws/acme/ink/1.0.0/", "dist/no-bucket.js") is None
     with pytest.raises(serve.ThemeStorageUnavailable):
         serve.read_stored_file("skins/acme/", "dist/entry.js")
+
+
+# --- Enterprise OIDC session lane -----------------------------------------------------------
+
+
+def test_enterprise_session_person_resolves_memberships_and_reads_boot_and_files(world, monkeypatch):
+    """An Enterprise OIDC session (auth_type='session') resolves workspace memberships and serves boot + files."""
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+    from services.themes import membership
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    assert SESSION_AUTH_TYPE in membership.PERSON_AUTH_TYPES
+
+    _, install = _private(world, TEAM, opted_in=(ALICE,))
+    alice = _session_person(ALICE, "alice", workspace=HOME)  # header-less request resolves HOME, install is in TEAM
+
+    resolved = membership.caller_membership(world.db, alice)
+    assert resolved.user_pk == ALICE
+    assert resolved.every_workspace is False
+    assert resolved.workspace_ids == frozenset({HOME, TEAM})
+
+    boot = _boot(world, alice, install.id)
+    assert boot.status_code == 200
+    body = boot.json()
+    assert body["addClasses"] == ["studio", "hello"]
+    assert body["prepaint"] == PREPAINT
+    assert boot.headers["cache-control"] == "private, no-store"
+
+    served = _file(world, alice, ENTRY)
+    assert served.status_code == 200
+    assert served.content == world.package.files[ENTRY].data
+    _assert_serving_headers(served)
+
+
+def test_enterprise_session_non_member_gets_404_on_boot_and_files(world, monkeypatch):
+    """An Enterprise OIDC session user who is not a member of the install's workspace still gets 404."""
+    from services.themes import membership
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    _, install = _private(world, TEAM, opted_in=(BOB,))
+    bob = _session_person(BOB, "bob", workspace=HOME)
+
+    resolved = membership.caller_membership(world.db, bob)
+    assert resolved.user_pk == BOB
+    assert not resolved.includes(TEAM)
+    assert _boot(world, bob, install.id).status_code == 404
+    assert _file(world, bob, ENTRY).status_code == 404
