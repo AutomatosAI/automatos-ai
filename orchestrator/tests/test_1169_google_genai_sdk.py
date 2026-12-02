@@ -18,7 +18,7 @@ import httpx
 import pytest
 from google.genai.errors import ClientError
 
-import api.user_api_keys as uak
+from core.llm import key_check
 from core.llm.clients import google_client
 from core.llm.clients.base import LLMConfig, LLMProvider
 
@@ -131,14 +131,14 @@ def test_a_request_of_system_messages_alone_is_sent_as_the_users_turn(gemini):
 
 
 def test_no_key_fails_the_call_with_the_setup_message(gemini):
-    with pytest.raises(ValueError, match="Google API key not configured"):
+    with pytest.raises(ValueError, match=r"No API key for Google \S+: add a Google or OpenRouter key"):  # #1678
         asyncio.run(_provider(None).generate_response([{"role": "user", "content": "hi"}]))
 
 
 def test_the_key_check_lists_models_with_that_key_and_fails_on_a_refusal(gemini):
     seen, reply = gemini
-    assert uak._check_google("google", "key-to-check", None) == uak.KEY_VALID
+    assert key_check._check_google("google", "key-to-check", None) == key_check.KEY_VALID
     assert seen[0].url.path.endswith("/models") and seen[0].headers["x-goog-api-key"] == "key-to-check"
     reply["status"] = 403
     with pytest.raises(ClientError):
-        uak._check_google("google", "bad-key", None)
+        key_check._check_google("google", "bad-key", None)

@@ -27,7 +27,7 @@ def test_the_local_credit_card_reads_the_key_the_calls_use(monkeypatch):
     from config import config
     from core.llm import key_resolver
 
-    monkeypatch.setattr(type(config), "IS_LOCAL_EDITION", True)
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(key_resolver, "resolve_provider_key", lambda db, provider, workspace_id=None, agent_name="":
                         key_resolver.ResolvedKey("sk-or-operator", "platform_workspace", False, provider))
     assert llm_analytics._resolve_openrouter_key("ws-1", db=None) == "sk-or-operator"
@@ -43,6 +43,9 @@ class _NoKeyRows:
     def order_by(self, *a):
         return self
 
+    def get(self, *a):  # the workspace the own-key read looks up (key_resolver.own_key_row)
+        return None
+
     def first(self):
         return None
 
@@ -54,7 +57,7 @@ def test_the_hosted_card_never_reads_the_operators_key(monkeypatch):
     from config import config
     from core.llm import key_resolver
 
-    monkeypatch.setattr(type(config), "IS_LOCAL_EDITION", False)
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "")
     monkeypatch.setattr(key_resolver, "resolve_provider_key", lambda *a, **k: pytest.fail("the operator's key"))
     with pytest.raises(HTTPException) as refused:
@@ -68,9 +71,8 @@ def tiers(monkeypatch):
     found = {"workspace": None, "credential": None}
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: found["workspace"]))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: NS(get_credential_field=lambda name, field:
-                                           found["credential"] if (name, field) == ("openrouter", "api_key") else None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data",
+                        lambda name: {"api_key": found["credential"]} if name == "openrouter" else {})
     return found
 
 
@@ -256,7 +258,7 @@ def test_new_work_has_the_credit_looked_at_at_most_every_quarter_hour(watch, mon
     async def check(workspace_id):
         checked.append(workspace_id)
 
-    monkeypatch.setattr(type(config), "IS_LOCAL_EDITION", True)
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(watch.module, "check_credit", check)
     guard = watch.module.watches_the_credit(lambda db, ws, what: "over the day's ceiling")
 
@@ -267,7 +269,7 @@ def test_new_work_has_the_credit_looked_at_at_most_every_quarter_hour(watch, mon
 
     assert asyncio.run(starts()) == ["over the day's ceiling"] * 2       # the guard's answer is unchanged
     assert checked == ["ws-7"]
-    monkeypatch.setattr(type(config), "IS_LOCAL_EDITION", False)
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     monkeypatch.setattr(watch.module, "_last_check", {})
     asyncio.run(starts())
     assert checked == ["ws-7"]                                            # the hosted edition never looks

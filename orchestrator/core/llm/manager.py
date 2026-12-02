@@ -10,28 +10,31 @@ import re
 import time
 import asyncio
 import logging
+from dataclasses import dataclass, replace
 from typing import Tuple, Dict, Any, List, Optional
 from functools import lru_cache
 
 from config import config
 from core.llm.owner_words_stream import in_owner_words
 
-from .clients.base import LLMProvider, LLMConfig
+from .clients.base import LLMProvider, LLMConfig, live_stream
 from .clients.openai_client import OpenAIProvider
 from .clients.anthropic_client import AnthropicProvider
 from .clients.google_client import GoogleProvider
 from .turn_order import reprompts_in_the_users_turn
 from .clients.azure_client import AzureProvider
 from .clients.huggingface_client import HuggingFaceProvider
-from .clients.bedrock_client import BedrockProvider
+from .clients.bedrock_client import BedrockProvider, DEFAULT_REGION as BEDROCK_DEFAULT_REGION
 from .clients.grok_client import GrokProvider
 from .clients.openai_compatible_client import OpenAICompatibleProvider
-from .providers import get_spec, env_api_key, ADAPTER_OPENAI_COMPATIBLE
+from .providers import (get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, base_url_for,
+                        ADAPTER_OPENAI_COMPATIBLE, KIND_OWN, env_key_counts_for_chat)
 from .byok_endpoint import with_key_endpoint
 from .vendor_fit import fitted, keyless_via_openrouter
+from .key_resolver import with_workload_identity
 from .list_prices import list_rates
 
-from core.llm import failover, output_budget, usage_status
+from core.llm import failover, key_refusals, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 
@@ -153,239 +156,201 @@ def get_provider_and_model_from_settings(service_name: str = "orchestrator") -> 
     return provider_str, model_str
 
 
-from cachetools import TTLCache, cached as ttl_cached
-_credential_cache = TTLCache(maxsize=32, ttl=300)
+# The credential type a provider's stored credential is, for the lookup by type (``get_credential_data``).
+_CREDENTIAL_TYPE_BY_PROVIDER = {
+    "openai": "openai_api",
+    "anthropic": "anthropic_api",
+    "google": "google_api",
+    "azure": "azure_openai",
+    "huggingface": "huggingface_api",
+    "aws_bedrock": "aws_bedrock_api",
+    "bedrock": "aws_bedrock_api",
+    "grok": "xai_api",
+    "xai": "xai_api",
+    "openrouter": "openrouter_api",
+}
+_DEVELOPMENT = "development"
+_HUGGINGFACE = "huggingface"
+_BEDROCK_NAMES = ("aws_bedrock", "bedrock")
 
-@ttl_cached(cache=_credential_cache)
+
+def _credential_names(provider: str, environment: str) -> Tuple[str, ...]:
+    """The names a provider's stored credential is looked up under, in order, each once: the
+    environment's and the plain forms, the provider's own spellings, HuggingFace's and Bedrock's own."""
+    names = [f"{environment}_{provider}_api", f"{environment}_{provider}", f"{provider}_api", provider,
+             provider.lower(), provider.capitalize(), provider.title()]
+    lowered = provider.lower()
+    if lowered == _HUGGINGFACE:
+        names += ["HuggingFace", "huggingface", "Huggingface", f"{environment}_HuggingFace",
+                  f"{environment}_huggingface"]
+    if environment != _DEVELOPMENT:
+        names += [f"{_DEVELOPMENT}_{provider}_api", f"{_DEVELOPMENT}_{provider}"]
+        if lowered == _HUGGINGFACE:
+            names += [f"{_DEVELOPMENT}_HuggingFace", f"{_DEVELOPMENT}_huggingface"]
+    if lowered in _BEDROCK_NAMES:
+        names += [f"{environment}_aws_bedrock", f"{environment}_bedrock", f"{environment}_aws",
+                  "aws_bedrock", "bedrock", "aws"]
+    return tuple(dict.fromkeys(names))
+
+
+def _mapped_credential_name(provider: str, service_name: str) -> Optional[str]:
+    """The credential name a system setting maps ``provider`` to for the service's tier
+    (``{category}.credential_name_{provider}``, e.g. ``orchestrator_llm.credential_name_openai``), or None."""
+    category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
+    name = get_system_setting(category, f"credential_name_{provider.lower()}", None)
+    return name.strip() if name and name.strip() else None
+
+
 def get_credential_data(provider: str, environment: str = None, service_name: str = "orchestrator") -> Dict[str, Any]:
+    """The stored credential a settings tier's calls to ``provider`` use, decrypted, or {}.
+
+    Only the install's own credentials are read (``core.llm.install_credentials``): one in the install's
+    own workspace, or one with no workspace. In order: the name a system setting maps the provider to
+    (``_mapped_credential_name``); the provider's names (``_credential_names``), for a provider with a
+    credential type; then the first credential of that type, in ``environment`` and then in ``development``.
+    The env key is the caller's to add (``settings_credential_fields``). Reads are cached by
+    ``install_credentials`` and seen at once after a system admin saves or removes an install key.
     """
-    Get credential data for a provider from credential system.
-    
-    Uses prioritized credential resolution with multiple fallback strategies:
-    1. Check system settings for explicit credential name mapping (MVP: orchestrator_llm.credential_name_{provider})
-    2. Try standard pattern: {environment}_{provider}_api
-    3. Try without _api suffix: {environment}_{provider}
-    4. Try provider name directly (case variations)
-    5. Try by credential type (find any credential of matching type)
-    6. Fallback to environment variables
-    
-    Args:
-        provider: Provider name ('openai', 'anthropic', etc.)
-        environment: Environment name ('development', 'production', etc.)
-        service_name: Service name ('orchestrator', 'codegraph', etc.) for settings lookup
-        
-    Returns:
-        Dictionary of credential data
+    from core.llm import install_credentials
+
+    environment = environment or config.ENVIRONMENT or _DEVELOPMENT
+    mapped = _mapped_credential_name(provider, service_name)
+    if mapped:
+        data = install_credentials.install_credential_data(mapped)
+        if data:
+            logger.info(f"Found credential '{mapped}' for provider '{provider}' (via its system setting)")
+            return data
+    credential_type = _CREDENTIAL_TYPE_BY_PROVIDER.get(provider.lower())
+    if not credential_type:
+        logger.debug(f"No stored credential type for provider '{provider}'; its env key is the caller's")
+        return {}
+    for name in _credential_names(provider, environment):
+        data = install_credentials.install_credential_data(name)
+        if data:
+            logger.info(f"Found credential '{name}' for provider '{provider}'")
+            return data
+    for type_environment in dict.fromkeys((environment, _DEVELOPMENT)):
+        data = install_credentials.install_credential_data_of_type(credential_type, type_environment)
+        if data:
+            logger.info(f"Found a credential of type '{credential_type}' for provider '{provider}'")
+            return data
+    logger.debug(f"No stored credential for provider '{provider}', falling back to env var")
+    return {}
+
+
+@dataclass(frozen=True)
+class _CredentialFields:
+    """What a settings tier's stored credential gives its config (``_credential_fields``)."""
+
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None  # a Bedrock config's region
+    organization_id: Optional[str] = None
+    secret_key: Optional[str] = None  # for AWS Bedrock IAM auth
+
+
+def _settings_provider(provider_str: str, model_override: Optional[str]) -> LLMProvider:
+    """The provider a settings tier names (``providers.stored_provider_enum``; with
+    ``AWS_USE_WORKLOAD_IDENTITY`` on, Bedrock under either stored name: PRD-278 US-105).
+
+    An unknown provider with a slash-format model runs on OpenRouter (provider="qwen" +
+    model="qwen/qwen3-coder-next"); any other unknown provider is an error.
     """
-    if environment is None:
-        environment = config.ENVIRONMENT or 'development'
-    
-    try:
-        from core.credentials.resolver import get_credential_resolver
-        
-        resolver = get_credential_resolver()
-        
-        # MVP: Strategy 0 - Check system settings for explicit credential name mapping
-        # e.g., orchestrator_llm.credential_name_openai = "development_openai"
-        category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
-        credential_name_setting_key = f"credential_name_{provider.lower()}"
-        
-        # Try to get explicit credential name from system settings
-        explicit_credential_name = get_system_setting(category, credential_name_setting_key, None)
-        
-        # Check if explicit credential name is set (not None and not empty string)
-        if explicit_credential_name and explicit_credential_name.strip():
-            try:
-                cred_data = resolver.get_dict(explicit_credential_name, environment=environment, silent=True)
-                if cred_data and len(cred_data) > 0:
-                    logger.info(
-                        f"Found credential '{explicit_credential_name}' for provider '{provider}' "
-                        f"(via system setting {category}.{credential_name_setting_key})"
-                    )
-                    return cred_data
-            except Exception as e:
-                logger.debug(
-                    f"Explicit credential name '{explicit_credential_name}' from settings not found: {e}"
-                )
-        else:
-            logger.debug(
-                f"No explicit credential mapping found in {category}.{credential_name_setting_key}, "
-                f"falling back to flexible lookup"
-            )
-        
-        # Map provider names to credential type names (for type-based lookup)
-        credential_type_map = {
-            "openai": "openai_api",
-            "anthropic": "anthropic_api",
-            "google": "google_api",
-            "azure": "azure_openai",
-            "huggingface": "huggingface_api",
-            "aws_bedrock": "aws_bedrock_api",
-            "bedrock": "aws_bedrock_api",
-            "grok": "xai_api",
-            "xai": "xai_api",
-            "openrouter": "openrouter_api"
-        }
-        
-        credential_type = credential_type_map.get(provider.lower())
-        if not credential_type:
-            logger.warning(f"Unknown provider for credential lookup: {provider}")
-            return {}
-        
-        # Strategy 1: Try standard naming pattern with _api suffix
-        credential_name_variations = [
-            f"{environment}_{provider}_api",      # production_openai_api (standard)
-            f"{environment}_{provider}",          # production_openai (user's format)
-            f"{provider}_api",                     # openai_api (simple)
-            provider,                              # openai (provider name only)
-            provider.lower(),                      # openai (lowercase)
-            provider.capitalize(),                 # Openai (capitalized)
-            provider.title(),                      # HuggingFace → Huggingface
-        ]
-        
-        # Also try case-insensitive variations
-        if provider.lower() == "huggingface":
-            credential_name_variations.extend([
-                "HuggingFace",
-                "huggingface",
-                "Huggingface",
-                f"{environment}_HuggingFace",
-                f"{environment}_huggingface",
-            ])
-        
-        # If not in development, also try development environment variations early
-        if environment != 'development':
-            credential_name_variations.extend([
-                f"development_{provider}_api",
-                f"development_{provider}",
-            ])
-            if provider.lower() == "huggingface":
-                credential_name_variations.extend([
-                    "development_HuggingFace",
-                    "development_huggingface",
-                ])
-        
-        # AWS Bedrock credential variations
-        if provider.lower() in ["aws_bedrock", "bedrock"]:
-            credential_name_variations.extend([
-                f"{environment}_aws_bedrock",
-                f"{environment}_bedrock",
-                f"{environment}_aws",
-                "aws_bedrock",
-                "bedrock",
-                "aws",
-            ])
-        
-        # Try each credential name variation in the current environment
-        for cred_name in credential_name_variations:
-            try:
-                # If credential name starts with 'development_', try in development environment
-                lookup_env = 'development' if cred_name.startswith('development_') else environment
-                cred_data = resolver.get_dict(cred_name, environment=lookup_env, silent=True)
-                if cred_data and len(cred_data) > 0:
-                    logger.info(f"Found credential '{cred_name}' for provider '{provider}' (env: {lookup_env})")
-                    return cred_data
-            except Exception as e:
-                logger.debug(f"Credential name '{cred_name}' not found: {e}")
-                continue
-        
-        # Strategy 2: Try to find by credential type (if name-based lookup failed)
-        # Search for any active credential of the matching type in the environment
-        try:
-            from core.database.database import SessionLocal
-            from core.credentials.service import CredentialStore
-            from core.models.credentials import CredentialType
-            
-            db = SessionLocal()
-            try:
-                store = CredentialStore(db)
-                
-                # Find credential type ID
-                cred_type = store.get_credential_type_by_name(credential_type)
-                if cred_type:
-                    # Find any active credential of this type in the environment
-                    credentials = store.list_credentials(
-                        credential_type_id=cred_type.id,
-                        environment=environment,
-                        active_only=True
-                    )
-                    
-                    if credentials:
-                        # Use the first active credential found
-                        cred = credentials[0]
-                        logger.info(
-                            f"Found credential '{cred.name}' (type: {credential_type}) "
-                            f"for provider '{provider}'"
-                        )
-                        decrypted = store.get_decrypted_credential(
-                            cred.id,
-                            service_name="llm_provider"
-                        )
-                        return decrypted
-            finally:
-                db.close()
-        except Exception as e:
-            logger.debug(f"Type-based credential lookup failed: {e}")
-        
-        # Strategy 3: If current environment failed, try 'development' as fallback
-        if environment != 'development':
-            logger.debug(f"Trying 'development' environment as fallback for provider '{provider}'")
-            
-            # First try name-based lookup in development
-            try:
-                for cred_name in credential_name_variations:
-                    try:
-                        cred_data = resolver.get_dict(cred_name, environment='development', silent=True)
-                        if cred_data and len(cred_data) > 0:
-                            logger.info(f"Found credential '{cred_name}' in 'development' environment for provider '{provider}'")
-                            return cred_data
-                    except Exception as e:
-                        logger.debug(f"Credential name '{cred_name}' not found in development: {e}")
-                        continue
-            except Exception as e:
-                logger.debug(f"Name-based lookup in development failed: {e}")
-            
-            # Then try type-based lookup in development
-            try:
-                from core.database.database import SessionLocal
-                from core.credentials.service import CredentialStore
-                
-                db = SessionLocal()
-                try:
-                    store = CredentialStore(db)
-                    cred_type = store.get_credential_type_by_name(credential_type)
-                    if cred_type:
-                        credentials = store.list_credentials(
-                            credential_type_id=cred_type.id,
-                            environment='development',
-                            active_only=True
-                        )
-                        
-                        if credentials:
-                            cred = credentials[0]
-                            logger.info(
-                                f"Found credential '{cred.name}' in 'development' environment "
-                                f"(type: {credential_type}) for provider '{provider}'"
-                            )
-                            decrypted = store.get_decrypted_credential(
-                                cred.id,
-                                service_name="llm_provider"
-                            )
-                            return decrypted
-                finally:
-                    db.close()
-            except Exception as e:
-                logger.debug(f"Type-based lookup in development failed: {e}")
-        
-        logger.debug(
-            f"No stored credential for provider '{provider}' (tried: {credential_name_variations}), "
-            f"falling back to env var"
+    provider = stored_provider_enum(provider_str)
+    if provider is not None:
+        return provider
+    if model_override and "/" in model_override:
+        logger.info(f"Unknown provider '{provider_str}', routing '{model_override}' through OpenRouter")
+        return LLMProvider.OPENROUTER
+    raise ValueError(
+        f"Unknown LLM provider: '{provider_str}'. "
+        f"Supported providers: {[p.value for p in LLMProvider]}"
+    )
+
+
+def _settings_model(service_name: str) -> str:
+    """The model a service's settings tier names; an error when none is set."""
+    _, model = get_provider_and_model_from_settings(service_name)
+    if not model:
+        raise ValueError(
+            f"No model configured for service '{service_name}'. "
+            f"Please set the model in Settings > System LLM."
         )
-        return {}
-        
-    except Exception as e:
-        logger.debug(f"Credential resolver not available: {e}")
-        return {}
+    return model
+
+
+def _bedrock_fields(cred_data: Dict[str, Any]) -> _CredentialFields:
+    """AWS Bedrock: a Bedrock API key (the recommended single key), else an IAM key pair.
+    The region rides in ``base_url`` for compatibility with LLMConfig. With
+    ``AWS_USE_WORKLOAD_IDENTITY`` on, a credential that names no region is given none here:
+    ``key_resolver.with_workload_identity`` gives it the install's (PRD-278 US-105)."""
+    api_key = cred_data.get("bedrock_api_key")
+    secret_key = None
+    if not api_key:
+        api_key = cred_data.get("aws_access_key_id")
+        secret_key = cred_data.get("aws_secret_access_key")
+    unnamed = None if runs_on_workload_identity(LLMProvider.AWS_BEDROCK.value) else BEDROCK_DEFAULT_REGION
+    return _CredentialFields(api_key=api_key, base_url=cred_data.get("aws_region", unnamed), secret_key=secret_key)
+
+
+_FIELDS_BY_PROVIDER = {
+    LLMProvider.OPENAI: lambda c: _CredentialFields(c.get("api_key"), c.get("base_url"), c.get("organization_id")),
+    LLMProvider.ANTHROPIC: lambda c: _CredentialFields(c.get("api_key"), c.get("base_url")),
+    LLMProvider.GOOGLE: lambda c: _CredentialFields(c.get("api_key")),
+    LLMProvider.AZURE: lambda c: _CredentialFields(c.get("api_key"), c.get("endpoint_url") or c.get("base_url")),
+    LLMProvider.HUGGINGFACE: lambda c: _CredentialFields(c.get("api_token") or c.get("api_key")),
+    LLMProvider.AWS_BEDROCK: _bedrock_fields,
+    LLMProvider.GROK: lambda c: _CredentialFields(c.get("api_key") or c.get("api_token")),
+}
+
+
+def _credential_fields(provider: LLMProvider, cred_data: Dict[str, Any]) -> _CredentialFields:
+    """The key, base URL, organization and secret a stored credential gives ``provider``.
+    OpenRouter / NVIDIA / DeepSeek (PRD-236): the key, and the credential's base URL if it
+    carries one (else the registry's, in the client)."""
+    read = _FIELDS_BY_PROVIDER.get(provider)
+    if read is not None:
+        return read(cred_data)
+    spec = get_spec(provider.value)
+    if spec is not None and spec.adapter == ADAPTER_OPENAI_COMPATIBLE:
+        return _CredentialFields(api_key=cred_data.get("api_key") or cred_data.get("api_token"),
+                                 base_url=cred_data.get("base_url") or None)
+    return _CredentialFields()
+
+
+def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields, for_chat: bool = False) -> _CredentialFields:
+    """``fields`` with the operator workspace's key over a drifted credential-store copy (the
+    stored platform slot held a provider-side-deleted key for months while every background
+    LLM call 401'd, 2026-07-30), then the env key when there is still none (PRD-236: the
+    registry knows each provider's config attribute; ``for_chat``: only where it counts for chat, PRD-287
+    R7). HuggingFace has no env key: a missing credential is an error."""
+    from core.llm.workspace_keys import get_platform_workspace_key
+
+    ws_key = get_platform_workspace_key(provider.value)
+    if ws_key:
+        fields = _CredentialFields(api_key=ws_key)
+    if not fields.api_key and provider != LLMProvider.HUGGINGFACE and (env_key_counts_for_chat(provider.value) or not for_chat):
+        fields = replace(fields, api_key=env_api_key(provider.value))
+    if not fields.api_key and provider == LLMProvider.HUGGINGFACE:
+        raise ValueError(
+            "HuggingFace credential not found. Create an active credential such as "
+            "'development_huggingface' (or environment-specific variation) in the credential store."
+        )
+    return fields
+
+
+def settings_credential_fields(provider: LLMProvider, service_name: str, for_chat: bool = False) -> _CredentialFields:
+    """The credentials a settings tier's calls to ``provider`` use: the stored credential's fields, then the
+    operator workspace's key and the env key (``_with_platform_keys``; a chat call passes ``for_chat``). The
+    Bedrock embedding provider reads its credentials here too, with ``for_chat`` off (PRD-278 US-501).
+
+    Your own model server (kind ``own``, PRD-285 §5.3), locked or not, reads no stored credential and
+    no ``credential_name_*`` mapping: a stored address would send ``OWN_MODEL_API_KEY`` to a server the
+    install did not name. Its key is ``OWN_MODEL_API_KEY`` (the client sends the no-key placeholder
+    without one) and its address ``OWN_MODEL_BASE_URL``, as the resolver's path has it."""
+    if getattr(get_spec(provider.value), "kind", None) == KIND_OWN:
+        return _CredentialFields(api_key=env_api_key(provider.value), base_url=base_url_for(provider.value))
+    cred_data = get_credential_data(provider.value, service_name=service_name)
+    return _with_platform_keys(provider, _credential_fields(provider, cred_data), for_chat)
 
 
 class LLMManager:
@@ -428,8 +393,9 @@ class LLMManager:
         
         built_from_settings = config is None
         if config is None:
-            config = keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model)
-        elif not config.api_key:
+            config = with_workload_identity(  # PRD-278: a keyless Bedrock tier on the install's role
+                keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model))
+        elif not config.api_key and not config.workload_identity:
             config = self._with_stored_credential(config, service_name)
         if is_byok and not config.base_url:
             config = with_key_endpoint(config, workspace_id)  # #873: Azure's own resource URL
@@ -476,12 +442,12 @@ class LLMManager:
     ) -> LLMConfig:
         """
         Load LLM configuration from system settings or environment.
-        
+
         Args:
             service_name: Service name for per-service settings
             provider_override: Optional provider override
             model_override: Optional model override
-            
+
         Returns:
             LLMConfig instance
         """
@@ -490,114 +456,24 @@ class LLMManager:
             provider_str = provider_override.lower()
         else:
             provider_str, _ = get_provider_and_model_from_settings(service_name)
-        
-        # Validate provider - route unknown providers with slash-format models
-        # through OpenRouter (e.g. provider="qwen" + model="qwen/qwen3-coder-next")
-        try:
-            provider = LLMProvider(provider_str)
-        except ValueError:
-            if model_override and "/" in model_override:
-                logger.info(f"Unknown provider '{provider_str}', routing '{model_override}' through OpenRouter")
-                provider = LLMProvider.OPENROUTER
-            else:
-                raise ValueError(
-                    f"Unknown LLM provider: '{provider_str}'. "
-                    f"Supported providers: {[p.value for p in LLMProvider]}"
-                )
-        
-        # Get model from settings or use override
-        if model_override:
-            model = model_override
-        else:
-            _, model = get_provider_and_model_from_settings(service_name)
-            if not model:
-                raise ValueError(
-                    f"No model configured for service '{service_name}'. "
-                    f"Please set the model in Settings > System LLM."
-                )
-        
+        provider = _settings_provider(provider_str, model_override)
+        model = model_override if model_override else _settings_model(service_name)
+
         # Get other settings with defaults
         category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
-        
         temperature = float(get_system_setting(category, "temperature", "0.7"))
         max_tokens = int(get_system_setting(category, "max_tokens", "2000"))
-        
-        # Get credential data (pass service_name for settings lookup)
-        cred_data = get_credential_data(provider.value, service_name=service_name)
-        
-        # Extract API key and other credential fields
-        api_key = None
-        base_url = None
-        organization_id = None
-        secret_key = None  # For AWS Bedrock IAM auth
-        
-        _spec = get_spec(provider.value)
-        if provider == LLMProvider.OPENAI:
-            api_key = cred_data.get("api_key")
-            base_url = cred_data.get("base_url")
-            organization_id = cred_data.get("organization_id")
-        elif provider == LLMProvider.ANTHROPIC:
-            api_key = cred_data.get("api_key")
-            base_url = cred_data.get("base_url")
-        elif provider == LLMProvider.GOOGLE:
-            api_key = cred_data.get("api_key")
-        elif provider == LLMProvider.AZURE:
-            api_key = cred_data.get("api_key")
-            base_url = cred_data.get("endpoint_url") or cred_data.get("base_url")
-        elif provider == LLMProvider.HUGGINGFACE:
-            api_key = cred_data.get("api_token") or cred_data.get("api_key")
-        elif provider == LLMProvider.AWS_BEDROCK:
-            # AWS Bedrock - simplified to use new API Keys by default
-            # Primary method: New Bedrock API Key (single key - recommended)
-            api_key = cred_data.get("bedrock_api_key")
-            
-            # Fallback: Traditional IAM method (if API key not found)
-            if not api_key:
-                api_key = cred_data.get("aws_access_key_id")
-                secret_key = cred_data.get("aws_secret_access_key")
-            
-            # Region is stored in base_url for compatibility with LLMConfig
-            aws_region = cred_data.get("aws_region", "us-east-1")
-            base_url = aws_region  # Store region in base_url field
-        elif provider == LLMProvider.GROK:
-            api_key = cred_data.get("api_key") or cred_data.get("api_token")
-        elif _spec is not None and _spec.adapter == ADAPTER_OPENAI_COMPATIBLE:
-            # OpenRouter / NVIDIA / DeepSeek (PRD-236): key from the credential,
-            # base URL from the credential if it carries one, else the registry.
-            api_key = cred_data.get("api_key") or cred_data.get("api_token")
-            base_url = cred_data.get("base_url") or None
 
-        # Operator workspace key overrides a drifted credential-store copy —
-        # the stored platform slot held a provider-side-deleted key for months
-        # while every background LLM call 401'd (2026-07-30).
-        from core.llm.workspace_keys import get_platform_workspace_key
-        ws_key = get_platform_workspace_key(provider.value)
-        if ws_key:
-            api_key = ws_key
-            base_url = None
-            organization_id = None
-            secret_key = None
-
-        # Fallback to environment variables if credentials not found (except HuggingFace)
-        if not api_key and provider != LLMProvider.HUGGINGFACE:
-            # PRD-236: the registry knows each provider's config attribute.
-            api_key = env_api_key(provider.value)
-
-        if not api_key and provider == LLMProvider.HUGGINGFACE:
-            raise ValueError(
-                "HuggingFace credential not found. Create an active credential such as "
-                "'development_huggingface' (or environment-specific variation) in the credential store."
-            )
-        
+        fields = settings_credential_fields(provider, service_name, for_chat=True)
         return LLMConfig(
             provider=provider,
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
-            api_key=api_key,
-            base_url=base_url,
-            organization_id=organization_id,
-            secret_key=secret_key if provider == LLMProvider.AWS_BEDROCK else None
+            api_key=fields.api_key,
+            base_url=fields.base_url,
+            organization_id=fields.organization_id,
+            secret_key=fields.secret_key if provider == LLMProvider.AWS_BEDROCK else None
         )
     
     # Patterns that indicate the configured model is dead/removed, not a transient error
@@ -619,6 +495,9 @@ class LLMManager:
     @staticmethod
     def _create_provider(config: LLMConfig):
         """Create the appropriate provider instance from a config."""
+        from core.llm.model_policy_install import enforce_install_chat_model
+
+        enforce_install_chat_model(config.provider.value if config.provider else None, config.model)
         if config.provider == LLMProvider.OPENAI:
             return OpenAIProvider(config)
         elif config.provider == LLMProvider.ANTHROPIC:
@@ -661,21 +540,23 @@ class LLMManager:
         actionable messages so they can fix their configuration.
 
         PRD-238 S2: pass ``on_delta(kind, text)`` to receive text and reasoning deltas live when the
-        provider can stream (F264: in Auto's words); providers without ``stream_response`` answer whole.
+        provider streams this call (F264: in Auto's words); any other call answers whole (``live_stream``).
         """
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
         await asyncio.to_thread(self._credit_gate)
+        tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()
-        try:
-            with output_budget.call_budget(budget):
-                stream = getattr(self.provider, "stream_response", None) if on_delta is not None else None
+        try:  # PRD-282: /health watches the call; PRD-285: "too large" reads the guard's row (calls_by)
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
+                stream = live_stream(self.provider, on_delta)
                 if stream is not None:
                     response = await in_owner_words(stream, messages, tools, on_delta)
                 else:
                     response = await self.provider.generate_response(messages, tools)
+                call.answered(response)
             self._track_usage(response, start, status=usage_status.call_status(response))  # F295
             self._note_success(budget)
             self._note_cut(response, budget)
@@ -689,11 +570,13 @@ class LLMManager:
             return await failover.answer_on_failover(self, target, messages, tools)
 
     def _call_failed(self, exc: Exception, start: float, budget: Optional[int]) -> None:
-        self._track_usage(None, start, status="error")
+        self._track_usage(getattr(exc, "partial_response", None), start, status="error")
         self._remember_refusal(exc)
         self._note_refusal(exc, budget)
 
     def _raise_unavailable(self, exc: Exception) -> None:
+        if getattr(exc, "names_the_server", False) is True:  # PRD-285 US-105: your own server's sentence stays
+            return
         if self._is_retriable_model_error(exc):
             raise ValueError(f"Model '{self.config.model}' is unavailable or has been removed. "
                              "Please select a different model in Settings.") from exc
@@ -706,8 +589,8 @@ class LLMManager:
         start = time.monotonic()
         budget = self._call_budget()
         try:
-            with output_budget.call_budget(budget):
-                response = self.provider.generate_response_sync(messages)
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
+                response = call.answered(self.provider.generate_response_sync(messages))
             self._track_usage(response, start, status=usage_status.call_status(response))  # F295
             self._note_cut(response, budget)
             return response
@@ -744,10 +627,16 @@ class LLMManager:
         """PRD-265 US-004: platform-funded customer work needs credits — the one
         gate every construction site passes (services.credits.gate). Raises
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
-        running cost has reached the workspace's balance)."""
+        running cost has reached the workspace's balance).
+
+        First ``ModelNotAdded`` refuses a call with no row it may run on (``calling_workspace``'s)."""
+        from core.llm.own_server_models import refuse_a_model_not_added
+        from core.llm.usage_tracker import calling_workspace
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
+        caller = calling_workspace(ctx.get("workspace_id"))
+        refuse_a_model_not_added(getattr(self, "config", None), caller, bool(ctx.get("is_byok")))
         before_platform_call(
             workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
             purpose=self._credit_purpose(),
@@ -804,11 +693,10 @@ class LLMManager:
                                       model=getattr(getattr(self, "config", None), "model", "unknown"))
 
     def _remember_refusal(self, exc: Exception) -> None:
-        """F141: the provider refused this model for good (the typed error says so):
-        record it for the route and for the agent that asked, whatever lane the
-        call came from (core.llm.model_refusals)."""
+        """F141: a refusal for good is recorded for the route (on the install's key) and the agent that
+        asked (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
         if getattr(exc, "definitive", False) is not True:
-            return
+            return key_refusals.note_failed_call(self, exc)  # checks a refused workspace key once more
         try:
             from .model_refusals import record_model_refusal
             from .usage_context import current_usage_scope
@@ -818,6 +706,7 @@ class LLMManager:
                 provider=exc.provider,
                 model=exc.model,
                 said=exc.said,
+                own_key=bool(self._tracking_ctx.get("is_byok")),
             )
         except Exception:  # noqa: BLE001 — never mask the refusal itself
             logger.warning("[model-refusal] not recorded", exc_info=True)
@@ -833,8 +722,7 @@ class LLMManager:
         """
         latency_ms = int((time.monotonic() - start) * 1000)
         counts = usage_counts(response)
-        # Cost audit logging — always log regardless of workspace
-        self._log_cost_audit(
+        self._log_cost_audit(  # cost audit logging: always, whatever the workspace
             input_tokens=counts.input_tokens,
             output_tokens=counts.output_tokens,
             latency_ms=latency_ms,
@@ -852,10 +740,10 @@ class LLMManager:
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
-            from .usage_tracker import UsageTracker, resolve_workspace_id
+            from .usage_tracker import UsageTracker, calling_workspace
 
             scope = current_usage_scope()
-            ws = resolve_workspace_id(self._tracking_ctx.get("workspace_id") or scope.get("workspace_id"))
+            ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
             with usage_scope(charge_class=call_class(self._credit_purpose())):
@@ -1051,9 +939,14 @@ MODEL_COST_MAP: Dict[str, Tuple[float, float]] = dict(
 
 def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> float:
     """Rough USD estimate for one LLM call; conservative default for unknown models."""
+    from core.llm.bedrock_catalog import bedrock_model_rates
+
     listed = list_rates(model, input_tokens)
     if listed is not None:
         return (input_tokens / 1000 * listed[0]) + (output_tokens / 1000 * listed[1])
+    bedrock = bedrock_model_rates(model)
+    if bedrock is not None:
+        return (input_tokens / 1000 * bedrock[0]) + (output_tokens / 1000 * bedrock[1])
     model_lower = (model or "").lower()
     for key, (inp_rate, out_rate) in MODEL_COST_MAP.items():
         if key in model_lower:

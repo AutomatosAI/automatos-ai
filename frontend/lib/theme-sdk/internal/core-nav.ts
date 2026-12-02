@@ -1,13 +1,11 @@
 /**
- * PRD-261 A-10a — the core nav items a theme's frame may draw: the Studio menu
- * (lib/studio-menu.ts) after the same three filters StudioSidebar applies (the edition's routes,
- * the admin role gate, the plan-tier exposure). Pure data, no React and no icons: a theme draws
- * its own. The routes stay in the menu, never a second list here.
+ * PRD-261 A-10a, PRD-288 §9.4 — the core nav items a theme's frame may draw: the menu core
+ * serves (lib/menu), which core has already cut to this caller's edition, role and plan. Pure
+ * data, no React and no icons: a theme draws its own. Each item's group is its section's label,
+ * so a module's section reaches a theme as one more group. The routes stay in the served menu,
+ * never a second list here.
  */
-import type { WorkspaceExposure } from '@/components/workspace-provider'
-import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition'
-import { isNavItemVisible } from '@/lib/nav-exposure'
-import { STUDIO_MENU_FOOTER, STUDIO_MENU_PRIMARY } from '@/lib/studio-menu'
+import type { MenuDocument, MenuEntry } from '@/lib/menu/types'
 
 export interface CoreNavItem {
   readonly id: string
@@ -15,7 +13,7 @@ export interface CoreNavItem {
   /** One line about the page; null when the menu has none. */
   readonly description: string | null
   readonly href: string
-  /** The menu group ('OPERATIONS', 'WORKFORCE', 'WORKSPACE'); null for the footer. */
+  /** The menu group: its section's label ('OPERATIONS', or a module's); null for the footer. */
   readonly group: string | null
   /** Opens in a new tab (Docs). */
   readonly external: boolean
@@ -28,46 +26,23 @@ export interface CoreNav {
   readonly footer: readonly CoreNavItem[]
 }
 
-export interface CoreNavAccess {
-  /** A platform admin; unknown is not one. */
-  readonly isAdmin: boolean
-  /** The workspace's plan-tier exposure, as the workspace provider has it. */
-  readonly exposure: WorkspaceExposure | null | undefined
-}
+/** The core nav before any menu is known: nothing to draw yet. */
+export const EMPTY_CORE_NAV: CoreNav = Object.freeze({ primary: Object.freeze([]), footer: Object.freeze([]) })
 
-interface MenuEntry {
-  readonly id: string
-  readonly label: string
-  readonly desc?: string
-  readonly href: string
-  readonly group?: string
-  readonly external?: boolean
-  readonly requiredRole?: 'admin'
-}
-
-function roleAllows(item: MenuEntry, isAdmin: boolean): boolean {
-  return !item.requiredRole || isAdmin
-}
-
-function toCoreItem(item: MenuEntry): CoreNavItem {
+function toCoreItem(entry: MenuEntry, group: string | null): CoreNavItem {
   return Object.freeze({
-    id: item.id,
-    label: item.label,
-    description: item.desc ?? null,
-    href: item.href,
-    group: item.group ?? null,
-    external: item.external === true,
+    id: entry.id,
+    label: entry.label,
+    description: entry.description,
+    href: entry.href,
+    group,
+    external: entry.external,
   })
 }
 
-/** The core nav for this edition, role and plan. */
-export function buildCoreNav({ isAdmin, exposure }: CoreNavAccess): CoreNav {
-  const navExposure = navExposureForEdition(exposure)
-  const primary = filterNavForEdition(STUDIO_MENU_PRIMARY)
-    .filter((item) => roleAllows(item, isAdmin) && isNavItemVisible(item.requiredExposure, navExposure))
-    .map(toCoreItem)
-  const footer = filterNavForEdition(STUDIO_MENU_FOOTER)
-    .filter((item) => roleAllows(item, isAdmin))
-    .map(toCoreItem)
+/** The core nav for a served menu, frozen. */
+export function buildCoreNav(menu: MenuDocument): CoreNav {
+  const primary = menu.sections.flatMap((section) => section.entries.map((entry) => toCoreItem(entry, section.label)))
+  const footer = menu.footer.map((entry) => toCoreItem(entry, null))
   return Object.freeze({ primary: Object.freeze(primary), footer: Object.freeze(footer) })
 }

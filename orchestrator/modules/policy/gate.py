@@ -41,6 +41,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from core.security.room_turn import in_a_room_turn
 from modules.policy import budget as _budget
 from modules.policy import policy_document as _policy_doc
 from modules.policy import pricing as _pricing
@@ -67,6 +68,9 @@ class ToolCall:
     # a caller knows the model + token estimate it passes them; otherwise the
     # budget check uses spend-to-date only (still catches an already-over budget).
     model_id: Optional[str] = None
+    # PRD-285 §5.8: the serving provider of that model, when the caller knows it. A provider
+    # that bills nothing prices the call at 0 whatever another route of the same name costs.
+    model_provider: Optional[str] = None
     est_input_tokens: int = 0
     est_output_tokens: int = 0
     # PRD-192 S1: the EXECUTOR's knowledge of whether this call is a Composio
@@ -136,7 +140,8 @@ class PolicyGate:
         ctx = call.caller_context
         # Full autonomy: Auto runs as admin (the existing dial). Kept here so the
         # gate matches platform_executor's admin path when the flag is on.
-        if self._full_autonomy(call.workspace_id):
+        # PRD-289 §5.6: in a room's turn the dial makes no one an admin.
+        if self._dial_applies(call.workspace_id):
             return Verdict.allow("full-autonomy: agent runs as admin")
 
         if ctx is not None:
@@ -179,8 +184,8 @@ class PolicyGate:
     def _budget_gate(self, call: ToolCall) -> Verdict:
         projected_cost = 0.0
         if call.model_id and (call.est_input_tokens or call.est_output_tokens):
-            priced = _pricing.estimate_cost_usd(
-                self.db, call.model_id, call.est_input_tokens, call.est_output_tokens
+            priced = _pricing.estimate_route_cost_usd(
+                self.db, call.model_id, call.model_provider, call.est_input_tokens, call.est_output_tokens
             )
             projected_cost = priced or 0.0
         decision = _budget.check_budget(
@@ -225,8 +230,9 @@ class PolicyGate:
 
         # Full autonomy short-circuits the ask routing (auto dial). The
         # destructive backstop + super-admin gate are unaffected (they ran
-        # above / run downstream in platform_executor).
-        if self._full_autonomy(call.workspace_id):
+        # above / run downstream in platform_executor). PRD-289 §5.6: in a
+        # room's turn the dial skips no card: it is raised, for the asker.
+        if self._dial_applies(call.workspace_id):
             return Verdict.allow("full-autonomy: act without asking")
 
         permission_level = getattr(action_def, "permission_level", None)
@@ -274,6 +280,10 @@ class PolicyGate:
         ``ToolCall.is_composio`` hint, which takes precedence in ``check()``."""
         name = (tool_name or "")
         return name.startswith("composio_") or name == "composio_execute"
+
+    def _dial_applies(self, workspace_id: Any) -> bool:
+        """Whether the full-autonomy dial is on for this call: never in a room's turn (PRD-289 §5.6)."""
+        return not in_a_room_turn() and self._full_autonomy(workspace_id)
 
     def _full_autonomy(self, workspace_id: Any) -> bool:
         try:

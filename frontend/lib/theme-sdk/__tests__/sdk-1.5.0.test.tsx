@@ -56,6 +56,7 @@ vi.mock('@/hooks/use-agent-api', async (importOriginal) => ({
 
 import * as sdk from '@automatos/theme-sdk'
 import { PAGE_AI_LABEL, useAiLabelStore } from '@/lib/ai-label/store'
+import { satisfiesSdkRange } from '@/lib/theme-host/engines'
 import { useMissionStore } from '@/stores/mission-store'
 
 import { chatEndpoint, endStream, posts, turns } from '../../chat-controller/__tests__/support/chat-wire'
@@ -122,9 +123,9 @@ afterEach(() => {
 })
 
 describe('SDK 1.5.0 — the chat area', () => {
-  it('is the chat area’s own controller, at SDK 1.5.0', () => {
+  it('is the chat area’s own controller, on a host that meets ^1.5.0', () => {
     expect(sdk.useChatController).toBe(chatArea.useChatController)
-    expect(sdk.SDK_VERSION).toBe('1.5.0')
+    expect(satisfiesSdkRange('^1.5.0', sdk.SDK_VERSION)).toBe(true)
   })
 })
 

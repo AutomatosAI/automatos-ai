@@ -1,8 +1,8 @@
 """PRD-270 W2 US-270-13a (§5.3, §5.6, K13) — locally: the catalogue's item entries, and their bundles fetched.
 
-W1's ``feed.parse_catalog`` hands each item of a bundle type (``BUNDLE_TYPES``: agent, Playbook, package,
-plugin) to ``Entries.read``; a theme stays W1's, and any other type is W1's to skip, uncounted (schema 1 is
-additive). An entry (``parse_item_entry``) is refused, counted and never fetched, unless:
+W1's ``feed.parse_catalog`` hands each item of a feed type (``FEED_TYPES``: agent, Playbook, package, plugin)
+to ``Entries.read``; a theme stays W1's, and any other type is W1's to skip, uncounted (schema 1 is additive).
+A module (PRD-288) is a bundle type but never a feed type: its catalogue entry is skipped as an unknown one. An entry (``parse_item_entry``) is refused, counted and never fetched, unless:
 
 * its ``trust`` is exactly 'reviewed': nothing from Automatos Cloud is signed, so nothing is Official;
 * its type, externalId (32 hex), version (K8's), revision (64 hex) and display fields (name, description,
@@ -22,7 +22,9 @@ revision, through W1's guarded GET (``fetch.fetch_bytes``: no redirect, identity
 Cookie or X-Workspace-ID) capped at ``AUTOMATOS_CLOUD_BUNDLE_MAX_KB``. The body's sha256 must be the
 revision; it must be UTF-8 JSON, a bundle ``validate_bundle`` passes, in its canonical form (the same bytes
 on both sides, K8), and of the entry's type, externalId and version. ``fetch_bundles`` does that for each
-entry: one that fails is refused, and the next is fetched.
+entry: one that fails is refused, and the next is fetched. Both ask ``items_gate.brings_items`` before any
+request (PRD-277 US-704): where this install doesn't bring items from Automatos Cloud, every entry is refused
+for that one reason and nothing is requested.
 
 Every refusal is a plain sentence of this module's own, W1's fetch's or the validator's, none of which
 echoes what it received, logged with the type and, once it passed its pattern, the externalId. A leaf for
@@ -44,9 +46,10 @@ from core.models.marketplace_cloud import MarketplaceCloudItem
 from services.marketplace_bundles.canonical import canonical_bytes
 from services.marketplace_bundles.catalog_paths import bundle_path
 from services.marketplace_bundles.errors import BundleError
+from services.marketplace_bundles.items_gate import ITEMS_NOT_SWITCHED_ON, brings_items
 from services.marketplace_bundles.resolve import NOTHING_AWAITED, Awaited, awaited, held_now
 from services.marketplace_bundles.schema import (
-    BUNDLE_TYPES, CATEGORY_MAX, DESCRIPTION_MAX, EXTERNAL_ID_LENGTH, EXTERNAL_ID_PATTERN, ICON_MAX, ICON_PATTERN,
+    CATEGORY_MAX, DESCRIPTION_MAX, EXTERNAL_ID_LENGTH, EXTERNAL_ID_PATTERN, FEED_TYPES, ICON_MAX, ICON_PATTERN,
     NAME_MAX, PUBLISHER_NAME_MAX, REVISION_PATTERN, TAG_MAX, TAGS_MAX, VERSION_MAX, VERSION_PATTERN, choice, listing,
     obj, text,
 )
@@ -63,7 +66,7 @@ ENTRY_WHERE = "entry"  # how a refusal names the entry's fields
 REVISION_LENGTH = 64
 # The keys of an entry this install reads (K11's, less ``bundle``, which is never read: the URL is derived).
 ENTRY_SPEC = obj({
-    "type": choice(BUNDLE_TYPES),
+    "type": choice(FEED_TYPES),
     "externalId": text(EXTERNAL_ID_LENGTH, pattern=EXTERNAL_ID_PATTERN),
     "version": text(VERSION_MAX, pattern=VERSION_PATTERN),
     "revision": text(REVISION_LENGTH, pattern=REVISION_PATTERN),
@@ -158,8 +161,8 @@ def fetch_max_bytes() -> int:
 
 
 def is_bundle_item(item: Any) -> bool:
-    """True for a catalogue item whose type is one of the bundle types (``feed.parse_catalog``'s dispatch)."""
-    return isinstance(item, dict) and isinstance(item.get("type"), str) and item["type"] in BUNDLE_TYPES
+    """True for a catalogue item whose type is one of the feed types (``feed.parse_catalog``'s dispatch)."""
+    return isinstance(item, dict) and isinstance(item.get("type"), str) and item["type"] in FEED_TYPES
 
 
 def _log_refused(item_type: str, external_id: Any, refusal: EntryRefused) -> None:
@@ -259,7 +262,10 @@ def _bundle_of(data: bytes) -> Dict[str, Any]:
 
 
 def _origin() -> str:
-    """The configured Automatos Cloud origin, else ``EntryRefused`` saying why the setting isn't one."""
+    """The configured Automatos Cloud origin, else ``EntryRefused`` saying why: this install doesn't bring items
+    from Automatos Cloud (``items_gate``), or the setting isn't one."""
+    if not brings_items():
+        raise EntryRefused(ITEMS_NOT_SWITCHED_ON)
     try:
         return checked_origin(configured_url())
     except CloudFetchFailed as failed:
@@ -311,7 +317,7 @@ def fetch_bundles(entries: Iterable[CatalogEntry], client_factory: Optional[Clie
 
 
 __all__ = [
-    "BUNDLE_TYPES", "ENTRY_KEYS", "ENTRY_TRUST", "NO_ENTRIES", "CatalogEntry", "Entries", "EntryRefused", "Fetched",
+    "ENTRY_KEYS", "ENTRY_TRUST", "FEED_TYPES", "NO_ENTRIES", "CatalogEntry", "Entries", "EntryRefused", "Fetched",
     "FetchedBundle", "RefusedEntry", "bundle_url", "changed_entries", "fetch_bundle", "fetch_bundles",
     "fetch_max_bytes", "is_bundle_item", "parse_item_entry", "rechecked_entries",
 ]

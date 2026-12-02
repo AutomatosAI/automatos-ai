@@ -23,7 +23,8 @@ from modules.tools.discovery import handlers_assignments
 WS = "dacae30f-7840-40c1-8d03-25c3910affd0"
 NOT_CONNECTED = ("Tool 'GMAIL' assigned to agent 'Shopify Support Agent', but GMAIL is NOT connected for this "
                  "workspace, so the agent cannot use it yet. Tell the owner it is assigned but not connected — "
-                 "never that it is ready. They connect it on Tools & Integrations → Gmail → Connect.")
+                 "never that it is ready — and in this same reply offer to connect it for them. They can also "
+                 "connect it on Tools & Integrations → Gmail → Connect.")
 
 
 class _Query:
@@ -31,6 +32,9 @@ class _Query:
         self.found = found
 
     def filter(self, *a, **k):
+        return self
+
+    def order_by(self, *a):   # the catalogue read for the app's display name
         return self
 
     def first(self):
@@ -41,8 +45,11 @@ class _Db:
     def __init__(self, existing=None):
         self.existing, self.added = existing, []
 
-    def query(self, *a):
-        return _Query(self.existing)
+    def query(self, model, *a):
+        from core.models.composio_cache import ComposioAppCache
+
+        # The catalogue read (the app's own name, before anything is written) finds no entry here.
+        return _Query(None if model is ComposioAppCache else self.existing)
 
     def add(self, obj):
         self.added.append(obj)

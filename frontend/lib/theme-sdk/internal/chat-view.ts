@@ -7,6 +7,10 @@
  * A conversation handed to a theme carries the controller's own view and the `adopt` callback under
  * a module-private symbol, so only a conversation the SDK handed out opens a stream: a theme can
  * read `key`, `chatId` and `title`, and cannot forge the rest.
+ *
+ * SDK 1.6.0: each message handed to a theme has its core message, its chat and whether the chat is read-only kept
+ * beside it, out of the theme's reach (reply-source.ts), so `cards.ReplyExtras` draws the host's cards from the real
+ * message and a forged one draws nothing.
  */
 import type { ChatApprovals, ChatControllerView, ChatConversationView } from '@/lib/chat-controller/view-model'
 import type { FiledApproval } from '@/lib/chat/approvals'
@@ -25,6 +29,7 @@ import type { Chat, ChatMessage, ToolCall } from '@/types'
 
 import type { HostChatApproval, HostChatConversation, HostChatMessage, HostChatSummary, HostToolCall } from '../chat'
 import { hostParts } from './message-parts'
+import { keptWithSource } from './reply-source'
 
 /** What the SDK keeps on a conversation it handed out. */
 export interface OpenedConversation {
@@ -44,6 +49,11 @@ export type ControllerReading = Pick<ChatControllerView, 'messages' | 'streaming
 
 const OPENED: unique symbol = Symbol('automatos.theme-sdk.chat.opened')
 const NO_LINES: readonly string[] = Object.freeze([])
+/**
+ * A themed chat is never read-only: the controller's view has no read-only conversation, and Studio's own chat page
+ * (app/chat/page.tsx) passes `isReadonly={false}` too. Kept for ReplyExtras, which follows Studio's read-only rules.
+ */
+const THEMED_CHAT_READ_ONLY = false
 
 type WithOpened = HostChatConversation & { readonly [OPENED]?: OpenedConversation }
 
@@ -127,7 +137,7 @@ function replyDetails(message: ChatMessage): ReplyDetails {
 
 function hostMessage(message: ChatMessage, core: ControllerReading, chatId: string, writingId: string | null): HostChatMessage {
   const { id } = message
-  return Object.freeze({
+  const copy: HostChatMessage = Object.freeze({
     ...replyDetails(message),
     id,
     role: message.role,
@@ -143,6 +153,7 @@ function hostMessage(message: ChatMessage, core: ControllerReading, chatId: stri
     approvals: Object.freeze(core.approvals.of(id).map((card) => hostApproval(card, chatId, core.approvals))),
     taskCards: Object.freeze(taskCardsOf(message)),
   })
+  return keptWithSource(copy, { message, chatId, readOnly: THEMED_CHAT_READ_ONLY })
 }
 
 /** The conversation as shown (a stopped reply kept), each message copied for a theme, and its title. */

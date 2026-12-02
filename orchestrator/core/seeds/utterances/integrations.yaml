@@ -67,3 +67,67 @@ actions:
     source: authored
   - text: what accounts are linked here
     source: authored
+  platform_connect_app:
+  - text: connect gmail
+    source: example
+  - text: connect my slack account
+    source: example
+  - text: hook up github for the workspace
+    source: example
+  - text: give me the link to connect google calendar
+    source: example
+  - text: can you connect notion for us
+    source: authored
+  - text: link our hubspot account
+    source: authored
+  - text: set up the shopify connection
+    source: authored
+  - text: i need gmail connected so the agent can read the inbox
+    source: authored
+  - text: send me the sign-in link for outlook
+    source: authored
+  - text: connect google drive to this workspace
+    source: authored
+  - text: please wire up jira
+    source: authored
+  - text: authorize linkedin for the team
+    source: authored
+  - text: the agent needs slack, connect it
+    source: authored
+  - text: reconnect gmail, it stopped working
+    source: authored
+  - text: get trello connected
+    source: authored
+  - text: add the airtable integration
+    source: authored
+  platform_disconnect_app:
+  - text: disconnect gmail
+    source: example
+  - text: remove the slack connection
+    source: example
+  - text: unlink github from the workspace
+    source: example
+  - text: disconnect our hubspot account
+    source: authored
+  - text: we don't use notion anymore, disconnect it
+    source: authored
+  - text: revoke the google drive connection
+    source: authored
+  - text: cut off access to my outlook
+    source: authored
+  - text: take jira off the workspace
+    source: authored
+  - text: remove the shopify integration
+    source: authored
+  - text: unhook trello
+    source: authored
+  - text: stop automatos having access to my gmail
+    source: authored
+  - text: delete the linkedin connection
+    source: authored
+  - text: disconnect the calendar app
+    source: authored
+  - text: sign out of airtable for the whole workspace
+    source: authored
+  - text: drop the slack integration
+    source: authored

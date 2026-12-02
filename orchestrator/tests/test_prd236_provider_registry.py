@@ -11,7 +11,7 @@ What is pinned here (PRD-236 §Design):
   Bearer key and NO attribution headers, keeps OpenRouter's headers, and turns
   a 429 into ``ProviderRateLimitError`` carrying the spec's note (S0.2);
 - the BYOK list, the workspace allowlist and the marketplace probe list are
-  the registry, and ``_validate_provider_key`` live-tests NVIDIA (S0.3);
+  the registry, and ``validate_provider_key`` live-tests NVIDIA (S0.3);
 - routing keeps a vendor-prefixed id on a provider that hosts them, the
   legacy mismatch rules are unchanged, and a byok_only provider never
   resolves from the platform tiers in saas (S0.4);
@@ -243,9 +243,9 @@ def test_the_provider_lists_read_the_registry():
 
 
 def test_validate_provider_key_live_tests_nvidia_against_its_base_url(fake_openai):
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
-    result = asyncio.run(_validate_provider_key("nvidia", "nvapi-test-key"))
+    result = asyncio.run(validate_provider_key("nvidia", "nvapi-test-key"))
     assert result.valid is True and result.message == "API key is valid"
     kwargs = fake_openai.created[-1]
     assert kwargs["base_url"] == "https://integrate.api.nvidia.com/v1"
@@ -254,21 +254,21 @@ def test_validate_provider_key_live_tests_nvidia_against_its_base_url(fake_opena
 
 
 def test_validate_provider_key_reports_a_rejected_nvidia_key(fake_openai):
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
     class _Rejecting(fake_openai):
         def __init__(self, **kwargs):
             raise RuntimeError("401 Unauthorized: invalid api key")
 
     sys.modules["openai"].OpenAI = _Rejecting
-    result = asyncio.run(_validate_provider_key("nvidia", "nvapi-bad"))
+    result = asyncio.run(validate_provider_key("nvidia", "nvapi-bad"))
     assert result.valid is False and "401" in result.message
 
 
 def test_validate_provider_key_still_reports_no_live_check_for_key_only_providers():
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
-    result = asyncio.run(_validate_provider_key("cohere", "co-key-123456"))
+    result = asyncio.run(validate_provider_key("cohere", "co-key-123456"))
     assert result.valid is True and "not available" in result.message
 
 
@@ -323,13 +323,7 @@ def test_openrouter_model_id_uses_registry_prefixes():
 @pytest.fixture
 def platform_tiers_stubbed(monkeypatch):
     """No workspace key, no credential-store key: only the env tier can answer."""
-    monkeypatch.setitem(
-        sys.modules,
-        "core.credentials.resolver",
-        types.SimpleNamespace(
-            get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)
-        ),
-    )
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(
         sys.modules,
         "core.llm.workspace_keys",
@@ -453,9 +447,9 @@ def test_providers_endpoint_returns_the_public_registry(monkeypatch):
     nvidia = next(p for p in payload["providers"] if p["slug"] == "nvidia")
     assert nvidia["platform_key"] is False and nvidia["terms_note"]
     assert set(payload["providers"][0].keys()) == {
-        "slug", "label", "kind", "chat", "embeddings", "byok", "platform_key",
+        "slug", "label", "kind", "chat", "embeddings", "byok", "key_optional", "platform_key",
         "hosts_vendor_models", "free", "key_placeholder", "docs_url", "terms_note", "rate_limit_note",
-        "setup_note", "endpoint_placeholder", "workspace_id_placeholder",
+        "setup_note", "endpoint_placeholder", "endpoint_note", "workspace_id_placeholder",
     }
 
 

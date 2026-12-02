@@ -6,18 +6,25 @@ Centralized manager for all embedding operations.
 Reads configuration from General Settings and provides unified interface.
 """
 
+import functools
 import inspect
 import logging
 import threading
-from typing import Optional, List
+from dataclasses import dataclass
+from typing import Optional, List, Tuple
 
 from core.loop_scoped_clients import adopt
+from . import own_server_embeddings
+from .embed_once import embed_once
+from .embedding_options import LOCAL_EMBEDDER_MISSING, local_embedder_installed
 from .clients.base import (
     BaseEmbeddingProvider,
     EmbeddingConfig,
     EmbeddingProvider,
-    DeterministicEmbeddingProvider
+    DeterministicEmbeddingProvider,
+    UnusableEmbeddingProvider,
 )
+from .clients.bedrock_embedding import BedrockEmbeddingProvider, DEFAULT_BEDROCK_EMBEDDING_MODEL
 from .clients.openai_embedding import OpenAIEmbeddingProvider
 from .clients.huggingface_embedding import HuggingFaceLocalEmbeddingProvider
 from .clients.openrouter_embedding import OpenRouterEmbeddingProvider
@@ -28,6 +35,40 @@ logger = logging.getLogger(__name__)
 _embedding_lock = threading.Lock()
 _embedding_manager: Optional["EmbeddingManager"] = None
 _init_logged = False
+
+# The seeded size; a stored "2048" means "not chosen here": VECTOR_STORE_DIMENSIONS decides.
+DEFAULT_DIMENSION = "2048"
+DISABLED = EmbeddingProvider.DISABLED.value
+BEDROCK = EmbeddingProvider.BEDROCK.value
+OWN_SERVER = EmbeddingProvider.OWN_SERVER.value
+HUGGINGFACE_LOCAL = EmbeddingProvider.HUGGINGFACE_LOCAL.value
+# Providers the manager looks up no API key for: the local model; Bedrock, whose provider takes
+# the Bedrock chat client's credentials itself (PRD-278 US-501); and your own model server, whose
+# key is an install setting chosen by its address (PRD-285 §5.10, own_server_embeddings).
+NO_KEY_PROVIDERS = frozenset({HUGGINGFACE_LOCAL, BEDROCK, OWN_SERVER})
+# Providers whose vectors' size comes from the environment, never the stored 'dimensions' setting.
+SIZE_FROM_ENVIRONMENT = frozenset({BEDROCK, OWN_SERVER})
+# Where the size the provider cuts to came from, as the start-up check names it (PRD-278 US-502).
+DIMENSION_FROM_CONFIG = "VECTOR_STORE_DIMENSIONS"
+DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → System Settings → Embeddings)"
+DIMENSION_FROM_OWN_SERVER = "OWN_MODEL_EMBEDDING_DIMENSION"
+
+
+@dataclass(frozen=True)
+class EmbeddingChoice:
+    """What the settings choose: the provider (None when none is set), its model, the size its
+    vectors are cut to and which setting gave that size, and the local model cache."""
+
+    provider: Optional[str]
+    model: Optional[str]
+    dimension: int
+    dimension_setting: str
+    cache_dir: str
+
+    @property
+    def is_set(self) -> bool:
+        """A real provider is set (not unset, not ``disabled``)."""
+        return bool(self.provider) and self.provider != DISABLED
 
 
 def get_system_setting(key: str, default_value: Optional[str] = None) -> Optional[str]:
@@ -51,6 +92,152 @@ def get_credential_field(provider_type: str, field: str = "api_key") -> Optional
     except Exception as e:
         logger.debug(f"Failed to get credential for {provider_type}: {e}")
         return None
+
+
+def _chosen_in_environment() -> Optional[Tuple[str, Optional[str]]]:
+    """The provider and model ``EMBEDDING_PROVIDER`` chooses ahead of the stored settings, or None.
+
+    ``bedrock`` (PRD-278 US-501), with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset), and
+    ``own_server`` (PRD-285 §5.10), with ``EMBEDDING_MODEL`` only: a seeded install's
+    ``embeddings.provider`` row says ``openrouter`` and would otherwise hide either, and its seeded
+    model is not one your own server serves."""
+    from config import config as _config
+
+    named = (_config.EMBEDDING_PROVIDER or "").strip().lower()
+    if named == BEDROCK:
+        return BEDROCK, _config.EMBEDDING_MODEL or DEFAULT_BEDROCK_EMBEDDING_MODEL
+    if named == OWN_SERVER:
+        return OWN_SERVER, _config.EMBEDDING_MODEL
+    return None
+
+
+def _provider_and_model() -> Tuple[Optional[str], Optional[str]]:
+    """The provider and model the settings choose.
+
+    The ``embeddings`` system settings (PRD-197 S2: the canonical short keys), else
+    ``EMBEDDING_PROVIDER`` / ``EMBEDDING_MODEL``. ``EMBEDDING_PROVIDER=bedrock`` and
+    ``EMBEDDING_PROVIDER=own_server`` are read first (``_chosen_in_environment``).
+    PRD-284: an active install model lock pins embeddings to the locked provider/model
+    unless an explicit env override contradicts it (which ``_create_provider`` refuses).
+    """
+    from config import config as _config
+    from core.llm.model_policy_install import current_install_policy
+
+    policy = current_install_policy()
+    if policy is not None:
+        env_provider = (_config.EMBEDDING_PROVIDER or "").strip()
+        env_model = (_config.EMBEDDING_MODEL or "").strip()
+        if not env_provider or policy.allows_provider(env_provider):
+            return policy.provider, env_model or policy.embedding_model
+        return env_provider, env_model or policy.embedding_model
+    chosen = _chosen_in_environment()
+    if chosen is not None:
+        return chosen
+    provider = get_system_setting("provider") or _config.EMBEDDING_PROVIDER
+    model = get_system_setting("model") or _config.EMBEDDING_MODEL
+    return provider, model
+
+
+def configured_provider() -> Optional[str]:
+    """The embedding provider the settings choose, read as the manager reads it (None: unset)."""
+    return _provider_and_model()[0]
+
+
+@functools.lru_cache(maxsize=None)
+def _unreadable_size(stored: str) -> None:
+    """Log, once per process and value, a stored size that is not a number."""
+    logger.warning("The embeddings 'dimensions' system setting is %r, not a number: VECTOR_STORE_DIMENSIONS "
+                   "is used instead", stored[:40])
+
+
+def _cut_size(provider: Optional[str]) -> Tuple[int, str]:
+    """The size the provider's vectors are cut to, and the setting that gave it.
+
+    ``VECTOR_STORE_DIMENSIONS``, unless the ``dimensions`` system setting names another size
+    than its seeded 2048. For Bedrock, always ``VECTOR_STORE_DIMENSIONS``: its every setting
+    comes from the environment, so an operator can fix a size without the API (PRD-278 Wave 5).
+    For your own model server, always its declared ``OWN_MODEL_EMBEDDING_DIMENSION`` (0: not
+    declared), never guessed (PRD-285 §5.10).
+    A stored size that is not a number is logged once and ``VECTOR_STORE_DIMENSIONS`` used.
+    """
+    from config import config as _config
+
+    if provider == OWN_SERVER:
+        return own_server_embeddings.declared_size(), DIMENSION_FROM_OWN_SERVER
+    from_config = int(_config.VECTOR_STORE_DIMENSIONS or DEFAULT_DIMENSION), DIMENSION_FROM_CONFIG
+    if provider == BEDROCK:
+        return from_config
+    stored = str(get_system_setting("dimensions") or DEFAULT_DIMENSION).strip()
+    if stored == DEFAULT_DIMENSION:
+        return from_config
+    try:
+        return int(stored), DIMENSION_FROM_SETTING
+    except ValueError:
+        _unreadable_size(stored)
+        return from_config
+
+
+def read_embedding_choice() -> EmbeddingChoice:
+    """What the settings choose, read as the manager loads its provider: a settings read, so
+    call it off the event loop."""
+    provider, model = _provider_and_model()
+    dimension, source = _cut_size(provider)
+    cache_dir = get_system_setting("cache_dir") or "./model_cache"
+    return EmbeddingChoice(provider=provider, model=model, dimension=dimension, dimension_setting=source,
+                           cache_dir=cache_dir)
+
+
+def _api_key_for(provider_type: str) -> Optional[str]:
+    """The API key for a provider that needs one: the operator workspace's key first (the
+    credential-store copy can drift: a dead openrouter_api row served for months, 2026-07-30),
+    then the credential store, then the env key."""
+    from config import config as _config
+    from core.llm.workspace_keys import get_platform_workspace_key
+
+    api_key = get_platform_workspace_key(provider_type) or get_credential_field(provider_type)
+    if api_key:
+        return api_key
+    env_map = {
+        "openai": "OPENAI_API_KEY",
+        "google": "GOOGLE_API_KEY",
+        "cohere": "COHERE_API_KEY",
+        "huggingface_api": "HUGGINGFACE_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY"
+    }
+    env_var = env_map.get(provider_type)
+    return getattr(_config, env_var, None) if env_var else None
+
+
+def _provider_classes() -> dict:
+    """The provider each built client serves, read when a provider is created."""
+    return {
+        EmbeddingProvider.OPENAI: OpenAIEmbeddingProvider,
+        EmbeddingProvider.OPENROUTER: OpenRouterEmbeddingProvider,
+        EmbeddingProvider.HUGGINGFACE_LOCAL: HuggingFaceLocalEmbeddingProvider,
+        EmbeddingProvider.BEDROCK: BedrockEmbeddingProvider,
+        EmbeddingProvider.OWN_SERVER: OpenAIEmbeddingProvider,  # with an address (PRD-285 §5.10)
+    }
+
+
+def _refused_before_build(choice: EmbeddingChoice) -> Optional[str]:
+    """Why the provider ``choice`` sets cannot be built, read from settings alone (no call, no key
+    lookup); None when nothing stops it. Your own model server with no address, no declared size or no
+    model; the in-process embedder where its library is missing (PRD-285 D-10)."""
+    if choice.provider == OWN_SERVER:
+        return own_server_embeddings.refusal(choice.model)
+    if choice.provider == HUGGINGFACE_LOCAL and not local_embedder_installed():
+        return LOCAL_EMBEDDER_MISSING
+    return None
+
+
+def _embedding_config(choice: EmbeddingChoice, api_key: Optional[str]) -> EmbeddingConfig:
+    """The client settings for ``choice``. Your own model server's come from its install settings only
+    (``own_server_embeddings``): its address and the key that address is given. Every other provider's
+    are built as before."""
+    if choice.provider == OWN_SERVER:
+        return own_server_embeddings.embedding_config(choice.model, cache_dir=choice.cache_dir)
+    return EmbeddingConfig(provider=EmbeddingProvider(choice.provider), model=choice.model,
+                           dimension=choice.dimension, api_key=api_key, cache_dir=choice.cache_dir)
 
 
 class EmbeddingManager:
@@ -81,103 +268,63 @@ class EmbeddingManager:
             await close()
     
     def _load_provider(self):
-        """Load embedding provider from system settings"""
+        """Load the embedding provider the settings choose (``read_embedding_choice``).
+
+        No provider set (unset or ``disabled``): the deterministic stand-in, which refuses to
+        embed. A provider set but unusable (no key, not built, or its set-up failed): a provider
+        that names it and raises on every call (PRD-278 US-503), never the stand-in.
+        """
         try:
-            # PRD-197 S2: read the CANONICAL (embeddings, *) keys. PRD-136
-            # renamed the rows to the short names (provider/model/cache_dir/
-            # dimensions); these reads kept the old long names, so every
-            # lookup missed and the admin embeddings card was a placebo —
-            # it wrote keys nothing ever read back.
-            provider_type = get_system_setting("provider")
-            model = get_system_setting("model")
-            cache_dir = get_system_setting("cache_dir") or "./model_cache"
-            dimension_str = get_system_setting("dimensions") or "2048"
+            choice = read_embedding_choice()
+        except Exception:
+            logger.exception("Could not read the embedding settings; no provider is used")
+            self.provider = DeterministicEmbeddingProvider(dimension=int(DEFAULT_DIMENSION))
+            return
+        logger.debug("Loaded embedding settings: provider=%s, model=%s, dim=%s",
+                     choice.provider, choice.model, choice.dimension)
+        if not choice.is_set:
+            logger.debug("Embedding provider disabled - using deterministic fallback")
+            self.provider = DeterministicEmbeddingProvider(dimension=choice.dimension)
+            return
+        self.provider = self._set_provider(choice)
 
-            logger.debug(f"Loaded embedding settings: provider={provider_type}, model={model}, dim={dimension_str}")
+    def _set_provider(self, choice: EmbeddingChoice) -> BaseEmbeddingProvider:
+        """The provider ``choice`` sets, or ``UnusableEmbeddingProvider`` saying why it cannot be used."""
+        from core.llm.model_policy_install import DisallowedModelError, enforce_install_embedding_model
 
-            # Fallback to config if DB settings failed
-            from config import config as _config
-            if not provider_type:
-                provider_type = _config.EMBEDDING_PROVIDER
-
-            if not model:
-                model = _config.EMBEDDING_MODEL
-
-            if dimension_str == "2048": # If default was used
-                dimension_str = str(_config.VECTOR_STORE_DIMENSIONS or 2048)
-                
-            dimension = int(dimension_str)
-            
-            if not provider_type or provider_type == "disabled":
-                logger.debug("Embedding provider disabled - using deterministic fallback")
-                self.provider = DeterministicEmbeddingProvider(dimension=dimension)
-                return
-            
-            # Get API key for provider (if needed).
-            # Operator workspace key first — the credential-store copy can
-            # drift (dead openrouter_api row served for months, 2026-07-30).
+        enforce_install_embedding_model(choice.provider, choice.model)
+        refused = _refused_before_build(choice)
+        if refused:
+            return UnusableEmbeddingProvider(choice.provider, refused, choice.dimension)
+        try:
             api_key = None
-            if provider_type != "huggingface_local":
-                from core.llm.workspace_keys import get_platform_workspace_key
-                api_key = get_platform_workspace_key(provider_type)
+            if choice.provider not in NO_KEY_PROVIDERS:
+                api_key = _api_key_for(choice.provider)
                 if not api_key:
-                    api_key = get_credential_field(provider_type)
-                
-                # Fallback to environment variables
-                if not api_key:
-                    env_map = {
-                        "openai": "OPENAI_API_KEY",
-                        "google": "GOOGLE_API_KEY",
-                        "cohere": "COHERE_API_KEY",
-                        "huggingface_api": "HUGGINGFACE_API_KEY",
-                        "openrouter": "OPENROUTER_API_KEY"
-                    }
-                    env_var = env_map.get(provider_type)
-                    if env_var:
-                        api_key = getattr(_config, env_var, None)
-                
-                if not api_key:
-                    logger.warning(
-                        f"No API key found for {provider_type} embedding provider. "
-                        "Using deterministic fallback."
-                    )
-                    self.provider = DeterministicEmbeddingProvider(dimension=dimension)
-                    return
-            
-            # Create config
-            config = EmbeddingConfig(
-                provider=EmbeddingProvider(provider_type),
-                model=model,
-                dimension=dimension,
-                api_key=api_key,
-                cache_dir=cache_dir
-            )
-            
-            # Create provider
-            self.provider = self._create_provider(config)
-            logger.debug(
-                f"Initialized {provider_type} embedding provider "
-                f"(model: {model}, dimension: {dimension})"
-            )
-            
-        except Exception as e:
-            logger.error(f"Failed to load embedding provider: {e}. Using fallback.")
-            dimension_str = get_system_setting("dimensions") or "2048"
-            self.provider = DeterministicEmbeddingProvider(dimension=int(dimension_str))
-    
+                    return UnusableEmbeddingProvider(choice.provider, "no API key was found for it", choice.dimension)
+            provider = self._create_provider(_embedding_config(choice, api_key))
+        except DisallowedModelError:
+            raise
+        except Exception as exc:
+            logger.exception("The embedding provider '%s' could not be set up", choice.provider)
+            return UnusableEmbeddingProvider(choice.provider, f"it could not be set up ({type(exc).__name__})",
+                                             choice.dimension)
+        logger.debug("Initialized %s embedding provider (model: %s, dimension: %s)",
+                     choice.provider, choice.model, choice.dimension)
+        return provider
+
     def _create_provider(self, config: EmbeddingConfig) -> BaseEmbeddingProvider:
         """Create embedding provider from config"""
-        if config.provider == EmbeddingProvider.OPENAI:
-            return OpenAIEmbeddingProvider(config)
-        elif config.provider == EmbeddingProvider.OPENROUTER:
-            return OpenRouterEmbeddingProvider(config)
-        elif config.provider == EmbeddingProvider.HUGGINGFACE_LOCAL:
-            return HuggingFaceLocalEmbeddingProvider(config)
-        elif config.provider == EmbeddingProvider.DISABLED:
+        from core.llm.model_policy_install import enforce_install_embedding_model
+
+        if config.provider == EmbeddingProvider.DISABLED:
             return DeterministicEmbeddingProvider(config.dimension)
-        else:
-            logger.warning(f"Unsupported embedding provider: {config.provider}. Using fallback.")
-            return DeterministicEmbeddingProvider(config.dimension)
+        enforce_install_embedding_model(config.provider.value if config.provider else None, config.model)
+        provider_class = _provider_classes().get(config.provider)
+        if provider_class is None:
+            return UnusableEmbeddingProvider(config.provider.value, "no embedding client is built for it",
+                                             config.dimension)
+        return provider_class(config)
     
     def _ensure_provider(self):
         """Lazy-load provider on first use (when database is ready)"""
@@ -200,8 +347,26 @@ class EmbeddingManager:
         if self.provider is None:
             raise ValueError("Embedding provider not initialized")
         
-        return await self.provider.generate_embedding(text)
-    
+        # Inside a chat turn's scope (TURN_EMBED_ONCE) a repeat of the same text is answered
+        # from the turn's memo; with no scope open this is the provider's call, as before.
+        return await embed_once(self._model_key(), text, self.provider.generate_embedding)
+
+    def space_key(self) -> str:
+        """What the vectors this manager makes are, for a cache to key them by: the provider, its
+        model and the size they come back at (as the action index keys its cache). Loads the
+        provider first: a settings read. A vector cached under another key never answers for
+        this one (PRD-278 Wave 5: a switch of model must not serve the old model's vectors)."""
+        self._ensure_provider()
+        info = self.get_provider_info()
+        return f"{info['provider']}:{info['model']}:{info['dimension']}"
+
+    def _model_key(self) -> str:
+        """What tells one embedding space from another: the provider's class, model and dimension."""
+        provider_config = getattr(self.provider, "config", None)
+        model = getattr(provider_config, "model", None)
+        dimension = getattr(provider_config, "dimension", None)
+        return f"{type(self.provider).__name__}:{model}:{dimension}"
+
     def generate_embedding_sync(self, text: str) -> List[float]:
         """
         Generate embedding for text (synchronous).
@@ -263,8 +428,15 @@ class EmbeddingManager:
         return results
 
     def get_dimension(self) -> int:
-        """Get embedding dimension from provider or system settings"""
+        """Get embedding dimension from provider, active install policy, or system settings."""
         if self.provider is None:
+            from core.llm.model_policy_install import current_install_policy
+
+            policy = current_install_policy()
+            if policy is not None:
+                policy_dim = policy.expected_embedding_dimension()
+                if policy_dim is not None:
+                    return policy_dim
             # Read from system settings (canonical short key — PRD-197 S2)
             dimension_str = get_system_setting("dimensions")
             if dimension_str:

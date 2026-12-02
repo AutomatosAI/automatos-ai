@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import functools
 import re
+from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any, AsyncGenerator, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
@@ -57,8 +58,8 @@ from consumers.chatbot.claims_by_kind import EACH_STEP_WAITS
 from consumers.chatbot.claims_not_reports import AUTOMATIC_READS  # the folded read's action (N15-1 reads it too)
 from consumers.chatbot.turn_parts import turn_parts, turn_parts_frames  # PRD-268 US-C12c
 from modules.tools.execution.call_effects import (
-    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, STATUS_IGNORED_SAID,
-    STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
+    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, SIGN_IN_LINK_ONLY,
+    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
 )
 from modules.tools.execution.card_raised import ALREADY_WAITING, already_waiting, is_waiting, receipt_effect
 from modules.tools.execution.claims_in_place import READ_AHEAD
@@ -93,7 +94,8 @@ _SAID = {SENT_BACK: "sent back to its agent", AGENT_SET: "agent set",
          REVIEWED_BY_YOU: "card created, reviewed by you before it closes",  # FX-010 (D7)
          STATUS_IGNORED_SAID: "status ignored: a re-brief sends the card back by itself",  # FX-013
          GIVEN_AGAIN: "given to another agent; it runs again from its brief",  # N17-1
-         NOT_A_STANDING_RULE: "saved as a memory, not a standing rule"}  # N17-4 (F447)
+         NOT_A_STANDING_RULE: "saved as a memory, not a standing rule",  # N17-4 (F447)
+         SIGN_IN_NEEDED: SIGN_IN_LINK_ONLY}  # PRD-286 Wave 4: a connect that handed over a sign-in link
 # Calls whose name reads badly as "<thing> <past verb>".
 _OWN_WORDS = {"assign_tool_to_agent": "tool added", "unassign_tool_from_agent": "tool removed"}
 DOCUMENT_MADE = "document made"   # F351: the calls that make a document the owner finds in Deliverables
@@ -507,7 +509,9 @@ def _frames_once(chat: Any, receipts: List[Receipt], model: Optional[str],
 
 def writes_its_receipts(turn: Stream) -> Stream:
     """Wrap ``StreamingChatService.stream_response_with_agent``: every turn has receipts,
-    whichever agent answers it. A turn that ran no loop sends its frame before its finish."""
+    whichever agent answers it. A turn that ran no loop sends its frame before its finish. A turn
+    closed early (``aclose``: the reader went away) is closed here too, in the same task, so the
+    scopes it opened (whose turn it is, PRD-274) end with it instead of when it is collected."""
     @functools.wraps(turn)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
         for var, fresh in ((_IN_TURN, True), (_PREFETCHED, ()), (_LOOP, None), (_MODEL, None), (_SENT, False),
@@ -517,12 +521,13 @@ def writes_its_receipts(turn: Stream) -> Stream:
         handler = getattr(chat, "streaming_handler", None)
         finish = handler.format_aisdk_finish() if handler is not None else None
         try:
-            async for chunk in turn(chat, *args, **kwargs):
-                frames = (_frames_once(chat, current_receipts() or [], _MODEL.get(), _ABOVE.get() or ())
-                          if finish and chunk == finish else ())
-                for frame in frames:
-                    yield frame
-                yield chunk
+            async with aclosing(turn(chat, *args, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    frames = (_frames_once(chat, current_receipts() or [], _MODEL.get(), _ABOVE.get() or ())
+                              if finish and chunk == finish else ())
+                    for frame in frames:
+                        yield frame
+                    yield chunk
         finally:
             _IN_TURN.set(False)
     return wrapped

@@ -12,7 +12,10 @@ chat turn, a board task and a mission step all record it, in two places:
 - The catalog route (serving provider + model id) becomes ``deprecated``, the
   state PRD-239 S5 defines, for every workspace: a provider's catalog is the same
   for all of them. A catalog sync that lists the model again makes it active
-  (Sync is manual today).
+  (Sync is manual today). Only the install's rows (no workspace) are retired, and
+  only by a refusal on the install's key: a refusal on a workspace's own key says
+  what that key may call, and a workspace's key adds, it never takes away
+  (PRD-287 R9).
 - The agent carries ``model_config.unavailable`` when the refused id is its own
   model. That covers an id no catalog row serves, which the first record cannot
   mark (BEANCOUNTER's), and an agent whose stored provider is a legacy vendor
@@ -46,19 +49,48 @@ def is_the_agents_model(configured: Optional[str], called: Optional[str]) -> boo
     return called == configured or called.endswith("/" + configured)
 
 
+def remembers_refusals(provider: Optional[str]) -> bool:
+    """Is a refusal from ``provider`` remembered? Not from your own model server (PRD-285 B11): its
+    "no such model" means a mistyped name or another model loaded, never a model gone from a
+    catalogue, so the row keeps its status and the agent is not marked. Not from any provider whose
+    model names are the customer's own either (``names_as_given``: an Azure deployment, PRD-287
+    US-204): its "no such deployment" is about one workspace's resource, and the rows of that name are
+    each workspace's own, so one workspace's refusal never retires another's deployment."""
+    from core.llm.providers import KIND_OWN, get_spec
+
+    spec = get_spec(provider)
+    return not (spec is not None and (spec.kind == KIND_OWN or spec.names_as_given))
+
+
+def _retire_route(db: Any, provider: str, model: str, own_key: bool) -> int:
+    """Deprecate the install's row of ``model`` on ``provider`` (no workspace), for a refusal on the
+    install's key; nothing for one on a workspace's own key (R9). The rows retired."""
+    if own_key:
+        return 0
+    return db.execute(
+        text("UPDATE llm_models SET status = 'deprecated', updated_at = now() "
+             "WHERE serving_provider = :provider AND model_id = :model AND workspace_id IS NULL "
+             "AND status <> 'deprecated'"),
+        {"provider": provider, "model": model},
+    ).rowcount
+
+
 @off_loop
-def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, said: str) -> None:
+def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, said: str,
+                         own_key: bool = False) -> None:
     """Record a definitive refusal. Best effort (F105): off the event loop, in its
-    own session, and never raised into the call that was refused."""
+    own session, and never raised into the call that was refused. Nothing is
+    recorded for a provider whose refusals are not remembered (``remembers_refusals``).
+    ``own_key``: the refused call ran on the workspace's own key, so the shared row
+    is left as it is (``_retire_route``); the agent is stamped either way."""
     from core.database.database import SessionLocal
 
+    if not remembers_refusals(provider):
+        logger.info("[model-refusal] %s's answer about %s is not remembered", provider, model)
+        return
     db = SessionLocal()
     try:
-        routes = db.execute(
-            text("UPDATE llm_models SET status = 'deprecated', updated_at = now() "
-                 "WHERE serving_provider = :provider AND model_id = :model AND status <> 'deprecated'"),
-            {"provider": provider, "model": model},
-        ).rowcount
+        routes = _retire_route(db, provider, model, own_key)
         stamped = False
         if agent_id:
             configured = db.execute(
@@ -107,11 +139,14 @@ def unavailable_reason(db: Any, agent: Any) -> Optional[str]:
 
 
 def _route_is_retired(db: Any, provider: Optional[str], model: str) -> bool:
+    """Is the catalogue row for ``model`` on ``provider`` deprecated? Never on a provider whose refusals
+    are not remembered (your own model server, PRD-285 B11): nothing deprecates its rows, and since
+    Wave 4 (§5.12) a name there is held once per server, so a read by provider and name is not one row."""
     from core.llm.providers import normalize_slug
     from core.models.core import LLMModel
 
     route = normalize_slug(provider)
-    if not route:
+    if not route or not remembers_refusals(route):
         return False
     status = (
         db.query(LLMModel.status)

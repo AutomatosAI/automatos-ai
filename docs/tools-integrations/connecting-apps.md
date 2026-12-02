@@ -22,7 +22,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
-- [frontend/components/marketplace/marketplace-tools-tab.tsx](frontend/components/marketplace/marketplace-tools-tab.tsx)
 - [frontend/components/workflows/execution-kitchen.tsx](frontend/components/workflows/execution-kitchen.tsx)
 - [orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py](orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py)
 - [orchestrator/api/composio.py](orchestrator/api/composio.py)
@@ -54,48 +53,80 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes how users discover apps in the tools marketplace and how the frontend and backend represent connection requests. The frontend includes a tools dashboard and a marketplace tools tab; the backend exposes tools and Composio API routers, with `ComposioClient` wrapping the Composio SDK. [frontend/components/marketplace/marketplace-tools-tab.tsx:1-6]() [orchestrator/api/tools.py:35-35]() [orchestrator/api/composio.py:43-43]() [orchestrator/core/composio/client.py:66-75]()
+This page describes how people find, connect and disconnect apps on the Tools & Integrations page, and how the frontend and backend represent a connection. An **app** is a third-party service an agent can use, such as Gmail or GitHub. A **tool** is one action an app gives an agent. **Connected** means the workspace is signed in to that app. The backend exposes the tools and Composio API routers, with `ComposioClient` wrapping the Composio SDK. [orchestrator/api/tools.py:35-35]() [orchestrator/api/composio.py:43-43]() [orchestrator/core/composio/client.py:66-75]()
 
-The provided code excerpts establish the marketplace listing and connection-request interfaces, but do not include the frontend connection handler, OAuth callback route implementation, or the backend’s full connection-initiation endpoint. Accordingly, this page documents the visible contracts and data flow without assuming unshown popup or callback behavior. [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]() [orchestrator/api/composio.py:82-98]() [orchestrator/api/tools.py:149-156]()
+Everything about apps happens on the **Tools & Integrations** page. The Marketplace has no Applications tab. Only a workspace owner or admin can connect or disconnect an app; everyone else can browse and search.
 
-Sources: [frontend/components/marketplace/marketplace-tools-tab.tsx:1-6]() [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]() [orchestrator/api/tools.py:35-35]() [orchestrator/api/tools.py:149-156]() [orchestrator/api/composio.py:43-43]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-75]()
+Sources: [orchestrator/api/tools.py:35-35]() [orchestrator/api/composio.py:43-43]() [orchestrator/core/composio/client.py:66-75]()
+
+---
+
+## The Tools & Integrations page
+
+The page has three parts:
+
+- **Needs connecting** lists apps an agent has been given that are not connected yet, and apps whose sign-in has expired. It is shown only when there are any. An app whose sign-in expired is marked "Sign-in expired", names the agents that use it, and has a **Reconnect** button.
+- **Your apps** lists the connected apps.
+- **All apps** is the catalogue, without the connected apps. A search box and category filters narrow it, and more apps load as you scroll.
+
+Clicking an app opens its details: what it can do (its tools and triggers) and how it signs in. For a connected app, the details also have an on/off switch for each tool, and **Disconnect**.
+
+To connect an app, an owner or admin presses **Connect** on its card or in its details. The sign-in window opens, and when the sign-in finishes the app moves to **Your apps**. An app that needs no sign-in is connected at once.
+
+To connect an app from chat, ask Auto. When a request needs an app that is not connected, Auto can start the connection with the `platform_connect_app` action. If the app needs a sign-in, Auto gives a sign-in link that works for 10 minutes, and web chat shows a connect card under Auto's reply. The same card appears when Auto gives an agent an app that is not connected, so you can connect it there and then. The app is connected once the sign-in is finished. If the app is already connected, or needs no sign-in, Auto says it is connected. Auto can also disconnect an app (`platform_disconnect_app`): the owner confirms on an approval card first, and Auto names the agents that keep the app assigned. Both actions are for a workspace owner or admin, the same as the buttons; anyone else is told to ask one.
+
+To disconnect, press **Disconnect** in the app's details. This signs the app out at the provider. Agents keep the app assigned but cannot use it until it is connected again, and the app then shows under **Needs connecting**.
+
+### When a sign-in expires
+
+A sign-in can end without anyone pressing Disconnect: the provider revokes it, or a token expires. The platform notices and shows the app as expired. It leaves **Your apps** and appears under **Needs connecting** as "Sign-in expired", with the agents that use it and a **Reconnect** button. In an agent's Tools tab, the agent's app is marked "Sign-in expired" with **Reconnect**. Its details popup says the tools cannot be used until it is reconnected, and offers **Disconnect** to an owner or admin. Disconnect ends the expired state: the app goes back to the catalogue, or stays under **Needs connecting** as an app its agents need while an agent still has it assigned.
+
+**Reconnect** is the ordinary sign-in. When it finishes, the app is under **Your apps** again and its agents can use it. An agent whose call reaches an expired app is told the sign-in has expired and to reconnect it. An app that needs no sign-in is never marked expired.
+
+The platform learns of an expiry in three ways: Composio sends an event, an agent's call fails because the account can no longer be used, or a daily check finds it. Each way confirms with Composio first.
+
+Each expiry sends one notification: a bell entry titled "<App>'s sign-in has expired", with the message "Reconnect <App> on Tools & Integrations so its agents can use it again." Every member of the workspace sees the bell entry, and it opens the app on Tools & Integrations. A push notification also goes to the phone app, for owners, admins and editors who have the "needs you" notifications on.
+
+Installing an agent, Playbook or package from the Marketplace assigns the apps the agent needs. They show under **Needs connecting** until someone connects them. An app that needs no sign-in is connected at install.
+
+### Sync
+
+The **Sync** button refreshes the app catalogue for the whole install. It is on the Tools & Integrations page and is shown to system admins only: the operator of a local install, and platform staff on the hosted edition.
 
 ---
 
 ## Connection Architecture & Data Flow
 
-The marketplace tab loads app metadata from `/api/tools/marketplace` and workspace connection data from `/api/tools/connected`. The marketplace response is transformed into the frontend’s `ComposioApp`-shaped records, while the connected-app response is used separately as workspace tool data. [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]() [frontend/components/marketplace/marketplace-tools-tab.tsx:154-164]()
+The page reads the catalogue from `/api/tools/marketplace` and the workspace's connected apps from `/api/tools/connected`. The catalogue read takes `exclude_connected`, which leaves the connected apps out so the All apps section only lists apps that can be connected. The connected read answers `apps` (connected apps only), `total` and `needs_connecting` (the apps an agent has been given that are not connected, with the agents that need them). [orchestrator/api/tools.py:186-230]() [orchestrator/api/tools.py:343-360]()
 
-The backend marketplace endpoint reads active connections for the current workspace through `EntityManager`; its comments specify that this page-load path reads connection state from the database rather than synchronizing pending connections with Composio. The separate `/api/composio/apps` endpoint obtains app metadata through `ComposioClient` and also derives workspace connection status through `EntityManager`. [orchestrator/api/tools.py:159-183]() [orchestrator/api/composio.py:130-180]()
+The backend catalogue endpoint reads active connections for the current workspace through `EntityManager`; its comments specify that this page-load path reads connection state from the database rather than synchronizing pending connections with Composio. The separate `/api/composio/apps` endpoint obtains app metadata through `ComposioClient` and also derives workspace connection status through `EntityManager`. [orchestrator/api/tools.py:159-183]() [orchestrator/api/composio.py:130-180]()
 
 ### Diagram: Natural Language to Code Entity Space — Discovering Apps
 
 ```mermaid
 flowchart LR
     subgraph NaturalLanguageSpace["Natural Language Space"]
-        User["User opens tools marketplace"]
-        Choose["User filters apps by category"]
+        User["User opens Tools & Integrations"]
+        Choose["User searches or filters apps by category"]
     end
 
     subgraph CodeEntitySpace["Code Entity Space"]
-        Tab[MarketplaceToolsTab]
+        Page[ToolsDashboard]
         Endpoint["GET /api/tools/marketplace"]
         Marketplace[marketplace]
         EntityManager[EntityManager]
         AppOut[AppOut]
-        DirectApps[directApps]
     end
 
-    User --> Tab
-    Choose --> Tab
-    Tab -->|"apiClient.get"| Endpoint
+    User --> Page
+    Choose --> Page
+    Page -->|"apiClient.get"| Endpoint
     Endpoint --> Marketplace
     Marketplace --> EntityManager
     Marketplace --> AppOut
-    AppOut -->|"apps response"| DirectApps
 ```
 
-Sources: [frontend/components/marketplace/marketplace-tools-tab.tsx:67-80]() [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]() [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:159-183]()
+Sources: [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:159-183]()
 
 ### Diagram: Natural Language to Code Entity Space — Requesting a Connection
 
@@ -107,34 +138,32 @@ flowchart LR
     end
 
     subgraph CodeEntitySpace["Code Entity Space"]
-        Tab[MarketplaceToolsTab]
-        Hook[useInitiateConnection]
-        ConnectIn[ConnectIn]
-        ComposioRouter["router /api/composio"]
+        Page[ToolsDashboard]
+        Hook[useConnectApp]
+        ComposioRouter["POST /api/composio/connect/{app}"]
         InitiateRequest[InitiateConnectionRequest]
         ComposioClient["ComposioClient.initiate_connection"]
         Response[InitiateConnectionResponse]
     end
 
-    User --> Tab
-    Tab --> Hook
-    Hook -->|"connection request contract"| ConnectIn
-    ConnectIn -.->|"app_name, callback_url, auth overrides"| ComposioRouter
+    User --> Page
+    Page --> Hook
+    Hook -->|useInitiateConnection| ComposioRouter
     ComposioRouter -.-> InitiateRequest
     InitiateRequest -.-> ComposioClient
     ComposioClient -.-> Response
     Response -.-> Auth
 ```
 
-Dotted edges indicate the connection between interface elements, not a verified call chain in the shown excerpts: the hook is imported by the tab and the request/response models are defined by the API, but their implementation is not included. [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:166-168]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-95]()
+Dotted edges indicate the connection between interface elements, not a verified call chain in the shown excerpts: the request and response models are defined by the API, but the route body is not included. [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-95]()
 
-Sources: [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:166-168]() [orchestrator/api/composio.py:43-43]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-95]()
+Sources: [orchestrator/api/composio.py:43-43]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-95]()
 
 ---
 
 ## The Connection Lifecycle
 
-The marketplace representation includes `is_connected`, and its backend derives that value by matching app names against active workspace connections. The Composio app-list response also exposes `is_connected`, with connection data obtained from the workspace’s `ComposioEntity` through `EntityManager`. [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:168-183]() [orchestrator/api/composio.py:50-62]() [orchestrator/api/composio.py:149-179]()
+The catalogue representation includes `is_connected`, and its backend derives that value by matching app names against active workspace connections. The Composio app-list response also exposes `is_connected`, with connection data obtained from the workspace's `ComposioEntity` through `EntityManager`. [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:168-183]() [orchestrator/api/composio.py:50-62]() [orchestrator/api/composio.py:149-179]()
 
 The API defines a connection response with `app_name`, `status`, optional `connected_at`, and optional `connection_id`. The visible model does not define a closed set of status values, so the table below describes the fields and values that can be verified from the provided excerpts rather than asserting a complete state machine. [orchestrator/api/composio.py:74-80]()
 
@@ -144,15 +173,29 @@ The API defines a connection response with `app_name`, `status`, optional `conne
 | `status` | Reports a connection status; the response model does not constrain its possible values. [orchestrator/api/composio.py:74-80]() |
 | `connected_at` | Optional connection timestamp. [orchestrator/api/composio.py:74-80]() |
 | `connection_id` | Optional identifier for the connection. [orchestrator/api/composio.py:74-80]() |
-| `active` | The marketplace endpoint treats connections with this status as connected. [orchestrator/api/tools.py:174-183]() |
+| `active` | The catalogue endpoint treats connections with this status as connected. [orchestrator/api/tools.py:174-183]() |
+| `expired` | The app was connected and the provider ended the sign-in. It is listed under Needs connecting, not as connected. [orchestrator/core/composio/pending_connections.py]() |
+| `disconnected` | The app was connected or attempted before and is not connected now. [orchestrator/core/composio/pending_connections.py]() |
 
 ### Workspace-scoped connection lookup
 
-The tools marketplace endpoint constructs an `EntityManager` using the request database session, looks up the entity for `ctx.workspace_id`, and builds a set from that entity’s active connections. The Composio app-list endpoint follows the same workspace-oriented pattern: it gets the entity for the workspace and reads its connections to determine the connected-app set. [orchestrator/api/tools.py:165-183]() [orchestrator/api/composio.py:149-159]()
+The catalogue endpoint constructs an `EntityManager` using the request database session, looks up the entity for `ctx.workspace_id`, and builds a set from that entity's active connections. The Composio app-list endpoint follows the same workspace-oriented pattern: it gets the entity for the workspace and reads its connections to determine the connected-app set. [orchestrator/api/tools.py:165-183]() [orchestrator/api/composio.py:149-159]()
 
-The marketplace listing intentionally avoids making Composio API calls to synchronize pending connections during normal page loads. Its comments identify post-OAuth callback handling and a manual refresh endpoint as the synchronization paths; the callback implementation itself is not in the supplied excerpt. [orchestrator/api/tools.py:168-173]()
+The catalogue listing intentionally avoids making Composio API calls to synchronize pending connections during normal page loads. Its comments identify post-OAuth callback handling and a manual refresh endpoint as the synchronization paths. [orchestrator/api/tools.py:168-173]()
 
-Sources: [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:159-183]() [orchestrator/api/composio.py:50-62]() [orchestrator/api/composio.py:74-80]() [orchestrator/api/composio.py:149-179]()
+### Routes
+
+| Action | Route |
+|---|---|
+| Read the catalogue (optionally without connected apps) | `GET /api/tools/marketplace?exclude_connected=true` |
+| Read the workspace's connected apps and Needs connecting | `GET /api/tools/connected` |
+| Connect an app | `POST /api/composio/connect/{app}` |
+| Disconnect an app | `DELETE /api/composio/connections/{app}` |
+| Composio's expiry event | `POST /api/composio/webhook` |
+
+Connect and disconnect need the `workspace:manage` permission, which owners and admins hold. [orchestrator/api/composio.py:289-290]() [orchestrator/api/composio.py:328-329]()
+
+Sources: [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:159-183]() [orchestrator/api/composio.py:50-62]() [orchestrator/api/composio.py:74-80]() [orchestrator/api/composio.py:149-179]() [orchestrator/api/composio.py:289-329]()
 
 ---
 
@@ -162,41 +205,35 @@ Sources: [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:159-18
 
 The Composio API defines `InitiateConnectionRequest`, which accepts an optional `callback_url`, `auth_scheme`, and `auth_config_id`. The comments describe the latter two as per-workspace overrides for hosted-auth scheme selection, including an `API_KEY` option and an explicit Composio configuration pin. [orchestrator/api/composio.py:82-90]()
 
-The corresponding `InitiateConnectionResponse` contains a `redirect_url`, `app_name`, and optional selected `auth_config_id` and `auth_scheme`. `ComposioClient` documents `initiate_connection` as returning a redirect URL and the auth configuration actually used, and says that the auth configuration should be persisted against the workspace’s connection row for reconnects. [orchestrator/api/composio.py:92-98]() [orchestrator/core/composio/client.py:80-88]()
+The corresponding `InitiateConnectionResponse` contains a `redirect_url`, `app_name`, and optional selected `auth_config_id` and `auth_scheme`. `ComposioClient` documents `initiate_connection` as returning a redirect URL and the auth configuration actually used, and says that the auth configuration should be persisted against the workspace's connection row for reconnects. [orchestrator/api/composio.py:92-98]() [orchestrator/core/composio/client.py:80-88]()
 
-The frontend marketplace tab imports `useInitiateConnection` and creates the mutation, but the supplied lines do not show how the mutation is invoked, whether it opens a popup, or how it handles a callback. Those details should not be inferred from the hook import alone. [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:166-168]()
+### Apps that need no sign-in
 
-### NO_AUTH and instant activation
-
-The provided excerpts do not show a `NO_AUTH` branch, the backend endpoint that activates such an app, or the persistence operation that would implement instant activation. The marketplace app models expose `auth_schemes`, and the connection-request models expose auth overrides, but those fields alone do not establish the activation behavior. [frontend/components/marketplace/marketplace-tools-tab.tsx:120-131]() [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:149-156]() [orchestrator/api/composio.py:82-98]()
+An app that needs no sign-in is connected as soon as Connect is pressed, and is connected at install when an agent that needs it is installed from the Marketplace. The catalogue exposes each app's `auth_schemes`, which the page shows as how the app signs in. [orchestrator/api/tools.py:107-120]()
 
 ### Authentication flow boundaries
 
-The available code establishes the hosted-auth request/response shape and that the Composio client supports hosted OAuth authentication. It does not show the route body that invokes `ComposioClient.initiate_connection`, the callback URL handler, popup messaging, or the post-callback refresh sequence. The API comments do establish that pending-connection synchronization occurs after the OAuth callback or through manual refresh, rather than on marketplace page loads. [orchestrator/core/composio/client.py:66-75]() [orchestrator/api/composio.py:82-98]() [orchestrator/api/tools.py:168-173]()
+The available code establishes the hosted-auth request/response shape and that the Composio client supports hosted OAuth authentication. The API comments establish that pending-connection synchronization occurs after the OAuth callback or through manual refresh, rather than on catalogue page loads. [orchestrator/core/composio/client.py:66-75]() [orchestrator/api/composio.py:82-98]() [orchestrator/api/tools.py:168-173]()
 
-Sources: [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:120-131]() [frontend/components/marketplace/marketplace-tools-tab.tsx:166-168]() [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:149-156]() [orchestrator/api/tools.py:168-173]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-88]()
+Sources: [orchestrator/api/tools.py:107-120]() [orchestrator/api/tools.py:168-173]() [orchestrator/api/composio.py:82-98]() [orchestrator/core/composio/client.py:66-88]()
 
 ---
 
 ## UI Components
 
-### ToolsDashboard and MarketplaceToolsTab
+### ToolsDashboard
 
-`MarketplaceToolsTab` is the marketplace-facing component in the provided frontend excerpt. It tracks the selected category, current app being connected, details-modal state, selected app, and a local list of apps fetched for display. [frontend/components/marketplace/marketplace-tools-tab.tsx:63-80]()
+`ToolsDashboard` is the component behind the Tools & Integrations page, in both the Classic and Studio styles. It only assembles the page; each part is its own file beside it: `tools-header.tsx` (the header and the Sync button), `app-sections.tsx` (Needs connecting and Your apps), `catalogue-section.tsx` and `catalogue-card.tsx` (All apps), `connected-app-card.tsx`, `tool-details-modal.tsx` (the app details popup, which shows an app's tools and triggers read-only when it is not connected, and with on/off switches and **Disconnect** when it is) and `disconnect-dialog.tsx`. [frontend/components/tools/tools-dashboard.tsx]()
 
-The component requests marketplace data from `/api/tools/marketplace`, passes `limit=1000` and an optional category filter, and maps each returned app into fields including `name`, `display_name`, `categories`, `is_connected`, `auth_schemes`, and `triggers`. It also loads workspace tools from `/api/tools/connected` using a React Query query. [frontend/components/marketplace/marketplace-tools-tab.tsx:103-139]() [frontend/components/marketplace/marketplace-tools-tab.tsx:154-164]()
+The Connect button on a card and in the details popup use one shared hook, `useConnectApp` in `hooks/use-connect-app.ts`, which opens the sign-in window through `useInitiateConnection`. Disconnect uses `useDisconnectApp`. Both mutation hooks are in `hooks/use-composio-api.ts`. [frontend/hooks/use-connect-app.ts]() [frontend/hooks/use-composio-api.ts]()
 
-The tab imports the connection and disconnect hooks, but the available excerpt does not show the action handlers or establish which UI control invokes either mutation. It also imports `useAvailableApps`, while this excerpt uses `directApps`—the state populated from the database-cached marketplace endpoint—as its `apps` value. [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:103-144]() [frontend/components/marketplace/marketplace-tools-tab.tsx:166-171]()
-
-The `ToolsDashboard` implementation is not included in the supplied file contents. Its file is listed among additional files, and the existing page identifies it as a dashboard entry point, but this page does not attribute further behavior to it without the implementation.
-
-Sources: [frontend/components/marketplace/marketplace-tools-tab.tsx:35-40]() [frontend/components/marketplace/marketplace-tools-tab.tsx:63-80]() [frontend/components/marketplace/marketplace-tools-tab.tsx:103-144]() [frontend/components/marketplace/marketplace-tools-tab.tsx:154-171]()
+Sources: [frontend/components/tools/tools-dashboard.tsx]() [frontend/hooks/use-connect-app.ts]() [frontend/hooks/use-composio-api.ts]()
 
 ---
 
 ## Technical Data Flow: Connection Finalization
 
-The backend comments identify the OAuth callback as one point where pending connections are synchronized. The marketplace endpoint then reads active workspace connections from the database to compute each app’s `is_connected` value. The supplied excerpts do not show the callback route’s code or prove which frontend refresh mechanism runs after authorization. [orchestrator/api/tools.py:168-183]()
+The backend comments identify the OAuth callback as one point where pending connections are synchronized. The catalogue endpoint then reads active workspace connections from the database to compute each app's `is_connected` value. The supplied excerpts do not show the callback route's code. [orchestrator/api/tools.py:168-183]()
 
 ### Diagram: Natural Language to Code Entity Space — Finalization Boundary
 
@@ -204,7 +241,7 @@ The backend comments identify the OAuth callback as one point where pending conn
 flowchart LR
     subgraph NaturalLanguageSpace["Natural Language Space"]
         User["User completes hosted authorization"]
-        Refresh["Marketplace displays current connection state"]
+        Refresh["Tools & Integrations displays current connection state"]
     end
 
     subgraph CodeEntitySpace["Code Entity Space"]
@@ -226,7 +263,7 @@ flowchart LR
     EntityManager --> IsConnected
 ```
 
-The named `PENDING`, `CONNECTED`, `settle_pending`, and `is_pending` symbols are imported by `orchestrator/api/tools.py`; the excerpt does not show their use in the callback implementation. The solid marketplace lookup edges reflect the visible endpoint behavior; dotted callback edges represent the callback synchronization boundary described in comments, not a complete verified call chain. [orchestrator/api/tools.py:25-30]() [orchestrator/api/tools.py:168-183]()
+The named `PENDING`, `CONNECTED`, `settle_pending`, and `is_pending` symbols are imported by `orchestrator/api/tools.py`; the excerpt does not show their use in the callback implementation. The solid lookup edges reflect the visible endpoint behavior; dotted callback edges represent the callback synchronization boundary described in comments, not a complete verified call chain. [orchestrator/api/tools.py:25-30]() [orchestrator/api/tools.py:168-183]()
 
 Sources: [orchestrator/api/tools.py:25-30]() [orchestrator/api/tools.py:168-183]() [orchestrator/api/composio.py:30-32]()
 

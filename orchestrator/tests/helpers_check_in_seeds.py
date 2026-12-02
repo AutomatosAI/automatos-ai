@@ -21,6 +21,10 @@ the edge of the action's own code, and the action's code runs from there to its 
 - ``platform_render_preview``: a session's ticket and a template's page: the picture, written
   over HTTP to the session's folder.
 
+``platform_list_connected_apps`` had a seed here until PRD-286 Wave 2: it settled a pending row
+to active through ``EntityManager.get_connected_apps``. That promotion is gone and the action
+writes nothing, so it has no record to reach (the empty-database sweep still covers it).
+
 ``Seed.marks`` are what each writes outside a check-in, so a seed that stops reaching its
 write fails its own test instead of passing quietly. ``Seed.answers`` is part of what each
 answers in a check-in, so a call that never reached its handler cannot pass either.

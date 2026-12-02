@@ -11,36 +11,40 @@ import logging
 import uuid as _uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated, Any, Dict, List, Optional
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func, or_
 from pydantic import BaseModel
 
+from config import config
 from core.database.database import SessionLocal, get_db
 from consumers.chatbot import ChatService, StreamingChatService
-from consumers.chatbot.chat_history import ChatCursorNotFound, history_row
+from consumers.chatbot.chat_history import ChatCursorNotFound, history_row, search_messages, title_taken
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
-from api.chat_dispatch import TurnLane, auto_lane, chosen_agent_lane, response_headers, said_before
+from api.chat_dispatch import TurnLane, apps_skipped, auto_lane, chosen_agent_lane, response_headers, said_before
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
-from api.chat_turn_history import turn_history
+from api.chat_turn_history import spoken_window, turn_history
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
-from api.chat_server_key import (acts_as_its_service_user, keeps_each_end_users_chats_apart,
-                                 what_a_server_key_may_ask)
+from api.agent_execute import IDEMPOTENCY_HEADER
+from api.chat_server_key import (acts_as_its_service_user, answers_a_repeated_key_once, keeps_each_end_users_chats_apart,
+                                 records_a_keyed_turn, what_a_server_key_may_ask, with_its_agents_id)
 from core.auth.scopes import AGENTS_CHAT
 from core.auth.server_key_gate import require_workspace_permission_or_server_key
 from core.auth.dependencies import RequestContext
 from core.auth.principal import resolve_user_pk
 from core.models.core import User
+from core.monitoring import turn_clock
 from core.session_queue import get_session_queue
 from core.utils.timestamps import utc_iso
 from services.board_events import notify_chat_event
 from services.chat_agent_switch import record_agent_switch
 from services.chat_turns import get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
+from services.rooms.access import personal_chat, personal_chat_or_none
 from modules.voice.spoken_stream import spoken_text_frames
 
 logger = logging.getLogger(__name__)
@@ -243,10 +247,7 @@ def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
     first = parts[0] if parts else None
     base = first.text[:_TITLE_MAX_CHARS] if first and first.text else _UNTITLED_CHAT
     title, counter = base, 1
-    while db.execute(
-        text("SELECT 1 FROM chats WHERE user_id = :user_id AND title = :title LIMIT 1"),
-        {"user_id": user_id, "title": title},
-    ).fetchone():
+    while title_taken(db, user_id, title):  # PRD-289: a room's title is not the creator's
         counter += 1
         title = f"{base} ({counter})"
     return title
@@ -255,13 +256,10 @@ def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
 @keeps_each_end_users_chats_apart  # PRD-274 W3: a key's conversation is one end user's, or none's
 def _open_chat(db: Session, chat_service: ChatService, request: ChatRequest, ctx: RequestContext,
                user_id: int, parts: List[MessagePart]) -> str:
-    """The turn's chat id: the request's own chat, or a new one. A stale or unknown id
-    gets a new chat, never an error; another user's chat is refused."""
+    """The turn's chat id: the request's own chat, or a new one. A stale or unknown id, or a room's
+    (PRD-289: a room is no chat here), gets a new chat, never an error; another user's chat is refused."""
     if request.id:
-        chat = chat_service.get_chat(request.id, workspace_id=ctx.workspace_id)
-        if chat:
-            if chat.user_id != user_id:
-                raise HTTPException(status_code=403, detail="Access denied")
+        if personal_chat_or_none(chat_service.get_chat(request.id, workspace_id=ctx.workspace_id), user_id):
             return request.id
     chat = chat_service.create_chat(
         user_id=user_id,
@@ -292,6 +290,7 @@ async def _turn_lane(db: Session, ctx: RequestContext, request: ChatRequest, mes
     return await auto_lane(
         db, ctx.workspace_id, auto_agent_id=get_default_agent_id(db, ctx.workspace_id),
         message_text=message_text, history_length=history_length, before=before,
+        spoken=bool(getattr(request, "spokenMode", False)),  # voice latency C-1 (a caller's request may have none)
     )
 
 
@@ -314,6 +313,7 @@ class _Turn:
     spoken_mode: bool
     locale: Optional[str] = None  # the person's checked BCP 47 tag (pt-BR); None: none named
     lean_request: Any = None  # a lean agent's model and app context (consumers.chatbot.lean_request)
+    agent_chosen: bool = False  # the person chose the agent (agentId): no app-name check (C-3)
 
 
 async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _Turn, messages: List[Dict[str, Any]]):
@@ -334,9 +334,11 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         yield service.streaming_handler.format_aisdk_data("mission-suggestion", {
             "goal": turn.message_text, "complexity": lane.assessment.complexity.value, "agent_id": lane.agent_id,
         })
+    skips_apps = await apps_skipped(lane, spoken=turn.spoken_mode, agent_chosen=turn.agent_chosen,
+                                    workspace_id=turn.workspace_id, text=turn.message_text)  # voice latency C-2, C-3
     reply = service.stream_response_with_agent(
         chat_id=turn.chat_id, messages=messages, agent_id=lane.agent_id, user_id=turn.user_id,
-        skip_composio=lane.skip_composio, complexity_assessment=lane.assessment,
+        skip_composio=skips_apps, complexity_assessment=lane.assessment,
         mission_mode=turn.mission_mode, plan_mode=turn.plan_mode, suggest_mission=lane.suggest_mission,
         is_super_admin=turn.is_super_admin, locale=turn.locale,  # locale: the variant Auto replies in (pt-BR)
         # PRD-221 S3/S4: the sanitized reference set rides into the turn's context_trace and the page-prior action exposure.
@@ -346,7 +348,8 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
     )
     if turn.spoken_mode:
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
-        reply = spoken_text_frames(reply, service.streaming_handler.format_aisdk_text)
+        handler = service.streaming_handler  # B-5: a narration frame names the text the phone was sent
+        reply = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
     async for chunk in reply:
         yield chunk
 
@@ -362,14 +365,16 @@ async def _produce_turn(turn: _Turn):
     try:
         service = StreamingChatService(task_db, workspace_id=turn.workspace_id)
         async with get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"):
+            turn_clock.mark(turn_clock.MARK_LOCKED)
             messages = turn_history(ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
-                                    turn.message_id)
+                                    turn.message_id, recent=spoken_window(turn.spoken_mode))
             async for chunk in _turn_chunks(service, task_db, turn, messages):
                 yield chunk
     finally:
         task_db.close()
 
 
+@records_a_keyed_turn  # PRD-274 W1: a turn run under an Idempotency-Key records how it ended
 def _after_the_turn(workspace_id: Any, chat_id: str, user_id: int, message_id: Any):
     """The turn's ``on_complete``: a turn that did not complete (Stop, a failure outside the
     streaming service) leaves its note (consumers.chatbot.turn_notes). A client that missed
@@ -390,14 +395,22 @@ def _after_the_turn(workspace_id: Any, chat_id: str, user_id: int, message_id: A
 
 
 # Endpoints
-@router.post("")
+@router.post("", dependencies=[Depends(turn_clock.arrives)])  # the turn's clock starts before auth
 async def stream_chat(
     request: ChatRequest,
     ctx: RequestContext = Depends(require_workspace_permission_or_server_key("agents:execute", AGENTS_CHAT)),
-    db: Session = Depends(get_db)
+    _authorised: None = Depends(turn_clock.authorised),  # and marks it once the gate above has answered
+    db: Session = Depends(get_db),
+    idempotency_key: Annotated[Optional[str], Header(alias=IDEMPOTENCY_HEADER)] = None,
 ):
     """Stream chat messages using AI SDK Data Stream format (text/plain)"""
-    logger.info("[chat] RequestContext workspace_id=%s agentId=%s", ctx.workspace_id, request.agentId)
+    return await _chat_turn(request, ctx, db, idempotency_key=idempotency_key)
+
+
+@answers_a_repeated_key_once  # PRD-274 W1: a key's Idempotency-Key runs its turn once; a repeat is answered
+async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, idempotency_key: Optional[str] = None):
+    """The route's turn; ``idempotency_key`` is read by its wrapper only."""
+    request = with_its_agents_id(db, ctx, request)  # a key names its agent by UUID; from here, an integer id
     chat_service = ChatService(db)
     # F145: an admin_only tool is an admin's when the call is made for an active
     # owner/admin of the workspace (the chat threads the driving user) or for a
@@ -410,10 +423,16 @@ async def stream_chat(
     saved = chat_service.save_message(
         chat_id=chat_id, role="user", parts=[part.dict() for part in parts], workspace_id=ctx.workspace_id,
     )
+    turn_clock.mark(turn_clock.MARK_SAVED)
     page_ctx = sanitize_page_context(request.context)
-    history = turn_history(chat_service, chat_id, current_msg, page_ctx)  # the lane's read; the turn reads again
+    window = spoken_window(request.spokenMode)  # voice latency C-4: a spoken turn's recent messages
+    history = ([] if request.agentId and window  # a chosen agent's lane reads none of it
+               else turn_history(chat_service, chat_id, current_msg, page_ctx, recent=window))  # the turn reads again
+    turn_clock.mark(turn_clock.MARK_HISTORY)
     message_text = _message_text(parts)
     lane = await _turn_lane(db, ctx, request, message_text, len(history), said_before(history))
+    turn_clock.mark(turn_clock.MARK_ROUTED)
+    turn_clock.note(ref=request.turnRef)
     logger.info("[chat] agent_id=%s answers the turn", lane.agent_id)
     # The request-scoped ``db`` is never handed to the turn: FastAPI closes it when the
     # response ends, which may be before the turn does.
@@ -422,7 +441,7 @@ async def stream_chat(
         message_id=getattr(saved, "id", None), lane=lane, locale=request.locale,
         message_text=message_text, mission_mode=bool(request.missionMode), plan_mode=bool(request.planMode),
         is_super_admin=_is_super_admin(ctx), page_context=page_ctx, spoken_mode=request.spokenMode,
-        lean_request=lean_request,
+        lean_request=lean_request, agent_chosen=bool(request.agentId),
     )
     # F105 (4 Nov): and it is done with here. Ending its transaction gives the pooled
     # connection back now (as api/voice_speech.py's speak does), instead of it sitting idle
@@ -557,47 +576,9 @@ def search_chat_history(
     order, so with this below the param route ``/api/chat/search`` resolved as
     ``chat_id="search"`` and 404'd (PRD-220 drive-by fix).
     """
-    from datetime import datetime, timedelta
-
     user_id = get_user_id(db, ctx)
-    since = datetime.utcnow() - timedelta(days=min(days, 365))
-    search_term = f"%{q}%"
-
-    rows = db.execute(
-        text("""
-            SELECT m.id, m.chat_id, m.role, m.parts, m.created_at,
-                   c.title AS chat_title
-            FROM messages m
-            JOIN chats c ON c.id = m.chat_id
-            WHERE c.user_id = :user_id
-              AND c.workspace_id = :workspace_id
-              AND m.created_at >= :since
-              AND EXISTS (
-                  SELECT 1 FROM jsonb_array_elements(m.parts) AS p
-                  WHERE p->>'text' ILIKE :search
-              )
-            ORDER BY m.created_at DESC
-            LIMIT :lim
-        """),
-        {"user_id": user_id, "workspace_id": str(ctx.workspace_id), "since": since, "search": search_term, "lim": min(limit, 100)},
-    ).fetchall()
-
-    results = []
-    for r in rows:
-        # Extract text content from parts
-        parts = r.parts if isinstance(r.parts, list) else []
-        text_content = " ".join(
-            p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
-        )
-        results.append({
-            "message_id": str(r.id),
-            "chat_id": str(r.chat_id),
-            "chat_title": r.chat_title,
-            "role": r.role,
-            "content": text_content[:500],
-            "created_at": utc_iso(r.created_at),
-        })
-
+    # PRD-289 (§5.11): the caller's own chats only, never a room (rooms search on /api/rooms).
+    results = search_messages(db, user_id=user_id, workspace_id=ctx.workspace_id, q=q, limit=limit, days=days)
     return {"query": q, "total": len(results), "results": results}
 
 
@@ -615,13 +596,8 @@ def vote_message(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(request.chatId, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-    
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
+    personal_chat(chat_service.get_chat(request.chatId, workspace_id=ctx.workspace_id), user_id)
+
     success = chat_service.vote_message(
         request.chatId,
         request.messageId,
@@ -703,12 +679,7 @@ async def get_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    chat = personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     return {
         "id": str(chat.id),
@@ -738,13 +709,8 @@ def get_chat_messages(
     user_id = get_user_id(db, ctx)
 
     # Verify chat access within workspace
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
     messages = chat_service.get_messages_by_chat_id(chat_id)
     
     return [
@@ -773,12 +739,7 @@ def delete_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     success = chat_service.delete_chat(chat_id)
     return {"success": success}
@@ -795,13 +756,8 @@ def update_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
     success = chat_service.update_chat_title(chat_id, request.title)
     return {"success": success}
 
@@ -819,12 +775,7 @@ def switch_agent(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
     
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    chat = personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     # PRD-67: Allow switching to system agents (CTO) if user has the required role
     new_agent = db.query(Agent).filter(
@@ -873,11 +824,7 @@ async def cancel_chat_turn(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     cancelled = await get_turn_registry().request_cancel(chat_id)
     return {"cancelled": cancelled}

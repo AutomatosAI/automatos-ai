@@ -49,7 +49,7 @@ class ComposioConnection(Base):
     entity_id = Column(Integer, ForeignKey("composio_entities.id", ondelete="CASCADE"), nullable=False, index=True)
 
     app_name = Column(String(100), nullable=False, index=True)  # stored uppercase
-    status = Column(String(50), nullable=False, default="pending")  # pending|active|error|disconnected
+    status = Column(String(50), nullable=False, default="pending")  # pending|active|error|disconnected|expired
     connected_at = Column(DateTime)
     expires_at = Column(DateTime)
     connection_id = Column(String(255))

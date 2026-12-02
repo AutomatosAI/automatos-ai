@@ -77,6 +77,7 @@ export default function SystemLLMSettingsTab({
         formData={formData}
         saving={saving}
         onLLMChange={config.handleLLMChange}
+        onLLMPatch={config.handleLLMPatch}
         onOrchChange={config.handleOrchChange}
         onInputChange={handleInputChange}
         onSave={llmSave.handleSaveLLM}

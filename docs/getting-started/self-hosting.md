@@ -53,7 +53,8 @@ message pointing at WSL2. What it needs, and what differs from macOS and Linux:
   standalone `copilot.exe`** (`winget install GitHub.Copilot`). A CLI installed
   with npm runs through a `.cmd` file, which the host refuses: `cmd.exe` would
   read the session's prompt as commands. **Codex** is not served on native
-  Windows; for Codex agents, run the host inside WSL2.
+  Windows (for Codex agents, run the host inside WSL2), and **Antigravity**
+  (`agy`) is macOS-only until Linux and Windows are verified.
 - **No session sandbox.** Claude Code sandboxes its commands on macOS and Linux
   only. Start the host with `--no-session-sandbox` on a machine you accept as
   isolated. Without it, every session is refused with that reason.
@@ -433,10 +434,15 @@ volumes, and the next `make up` generates all three.
 one, but chat, agents and embeddings have no model to call until you set one of
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`
 or `DEEPSEEK_API_KEY` in `.env` — or add a key later in the UI under
-**Settings → API Keys**, which lists every provider in the registry (OpenAI,
+**Settings → Model keys**, which lists every provider in the registry (OpenAI,
 Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure OpenAI, AWS Bedrock,
 Grok / xAI, Cohere, HuggingFace), validates a key live on save, and stores it
-encrypted in your local database. Models are installed *per route* in
+encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+are not a Bedrock chat key by default, because the default compose file sets them
+to the file store's user: an install that runs Bedrock chat on environment
+credentials sets `BEDROCK_USES_ENVIRONMENT_CREDENTIALS=true` in `envs/api.local`
+(compose does not pass this one from `.env` to the backend) and restarts the
+backend. Models are installed *per route* in
 **Marketplace → LLMs** (one tab per provider): the same model served by NVIDIA
 and by OpenRouter is two cards with two prices, and an installed model is bound
 to the route you chose — the runtime never reroutes a free route to a paid one.
@@ -448,7 +454,11 @@ the key is your agreement with NVIDIA, and Automatos only routes to it
 there is also what embeddings use (`PLATFORM_KEY_WORKSPACE_ID` in
 `envs/api.defaults` points the platform key slot at the local workspace), so
 document uploads index with it; without any embedding provider an upload is
-accepted but its processing ends `failed`.
+accepted but its processing ends `failed`. The install's own keys, under
+*Settings → System Settings*, are set by a system admin (on the local edition,
+you) and are kept in the install's own workspace, `PLATFORM_KEY_WORKSPACE_ID`
+(else, on the local edition, `DEFAULT_WORKSPACE_ID`); the install reads only the
+keys kept there.
 
 **Memory and knowledge search need an embedding provider key: OpenRouter by
 default.** The embedding provider is *Settings → System Settings → Embeddings*
@@ -484,7 +494,7 @@ except the LLM provider you chose (and Composio, if you add a key).
 | `redis` | `automatos_redis` | `redis:7-alpine` | 6379 (`REDIS_PORT`) | Cache, pub/sub, queues. `FLUSHDB`, `FLUSHALL` and `DEBUG` are disabled; 256 MB `allkeys-lru`. Compose sets the backend's `REDIS_URL` to this service, so a `REDIS_URL` for a hosted Redis in `orchestrator/.env` is not picked up inside the container. |
 | `minio-volume-owner` | `automatos_minio_volume_owner` | `redis:7-alpine`, the same image as `redis` | none, and no network | One-shot, before MinIO starts: when root owns MinIO's volume, as on an install made while MinIO still ran as root, it re-owns the volume to uid 65532 once, says so in its log and exits; otherwise it exits at once. It runs as root with only the capabilities `chown` needs. MinIO starts only after it succeeds. |
 | `minio` | `automatos_minio` | `cgr.dev/chainguard/minio` (Chainguard's maintained MinIO build) | 9000 API (`MINIO_PORT`), 9001 console (`MINIO_CONSOLE_PORT`) | S3-compatible object store for documents, generated outputs, plugin packages and images. Runs as the image's own user, uid 65532, never root. The backend creates the documents bucket (`S3_DOCUMENTS_BUCKET`, default `automatos-ai`) and the others the first time it uses them. |
-| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → API Keys**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
+| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → Model keys**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
 | `backend` | `automatos_backend` | `ghcr.io/automatosai/automatos-api`, pulled: CI's build of `./orchestrator` (`production` target); `make build` builds it here | 8000 (`API_PORT`) | The FastAPI API, as CI builds and scans it: the code is inside the image and nothing reloads. `make dev` runs the `development` target instead, with the source bind-mounted and served by `uvicorn --reload`. |
 | `frontend` | `automatos_frontend` | `ghcr.io/automatosai/automatos-frontend`, pulled: CI's build of `./frontend` (`production` target); built here when `.env` changes its `NEXT_PUBLIC_*` values (§1b) | 3000 (`FRONTEND_PORT`) | The Next.js UI (the standalone server). Starts once the backend health check passes. `make dev` runs the `development` target instead (`npm run dev`, source bind-mounted). |
 | `workspace-worker` | `automatos_workspace_worker` | `ghcr.io/automatosai/automatos-workspace-worker`, pulled: CI's build of `./services/workspace-worker` | none — port 8081 stays inside the compose network | The Code Canvas runtime: the container in which agents read, write and run things, confined to your workspace directory (§5). |
@@ -539,6 +549,59 @@ containers; `make reset` removes it with the rest.
 | `orchestrator/config.py` | Code defaults for every remaining dial. The only module that reads the environment. |
 
 You should not need to open the last three for a standard install.
+
+### Logs
+
+The backend writes its logs to the console (`make logs s=backend`). Two settings choose how
+([PRD-282](../PRDS/PRD-282-OPERATING-A-SELF-HOSTED-INSTALL.md) §5.7):
+
+| Setting | Default | Values |
+|---|---|---|
+| `LOG_FORMAT` | `text` | `json`: one JSON record per line, for a log collector. Set it in `envs/api.local`. |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in any case. Set it in `.env`: compose passes it to the backend. |
+
+Any other value of either setting does not stop the backend: it uses the default (`INFO`,
+`text`) and writes one warning that names the setting and the values it takes.
+
+`LOG_LEVEL` applies to uvicorn's own loggers (`uvicorn`, `uvicorn.error`, `uvicorn.access`) as
+well as the app's, so `WARNING` also drops the access lines and the start-up lines. Two kinds of
+logger never go below a floor: the HTTP libraries and the AWS SDK (`botocore`, `boto3`,
+`s3transfer`, `urllib3`, `httpx`) stay at `WARNING`, and loggers under `core.credentials` stay at
+`INFO`, because credential handling is not debug-logged. `DEBUG` is for a development install:
+the app's debug lines were written when they could not be switched on in the backend, and they
+can carry fragments of what people type.
+
+A JSON record holds `time`, `level`, `logger`, `message`, `service` and `version`, then, when they
+have a value, the request's `request_id`, `workspace_id`, `method` and `path`, the `trace_id` and
+`span_id` of a trace being recorded, and `exception`, the whole traceback in one field. A message
+that cannot be built from its arguments is still one record, whose message says so and names the
+error. `workspace_id` is the workspace the request named in its header, not yet checked by
+sign-in, and only when it is a workspace id (a UUID); anything else leaves it out. `path` is
+the route the request was routed to, such as `/api/webhooks/ws/{workspace_key}`, never the
+values in it; a request no route matched carries its path with a webhook's key and a file hash
+collapsed. The access line collapses them too, and leaves out the query of the routes whose query
+carries a credential (sign-in's callback, a webhook's verification, the invitation lookup).
+`request_id` is the request's `X-Request-ID`, keeping letters, digits and `._:-`, at
+most 128 characters, or a new id when none is left; the response, a 500's body and every line of
+the request carry that one value. uvicorn's own lines are written the same way, in each server
+process and, with more than one, in the process that supervises them (the start script points
+uvicorn at `core/monitoring/server_log_config.json`). A text line carries the request's id as
+`req=…`, and uvicorn's access line ends with it.
+
+What is still text with `LOG_FORMAT=json`: the start script's own lines (its banner and its
+boot steps' messages, before uvicorn starts), the migration tool's and the seed loader's output
+when the start script or the migration Job migrates and seeds, and anything a process writes
+before logging is set up, such as a crash while it starts.
+
+The workspace worker reads the same two settings itself, in the same way: an unknown value is
+the default with one warning. With `json` it writes the same fields under its own service name,
+`workspace-worker`, with the backend's request id on the lines of each call the backend makes to
+it; in text, those lines carry `req=…` as the backend's do. Compose passes it `LOG_LEVEL` from
+`.env`, not `LOG_FORMAT`, so under compose it writes text. The Helm chart passes
+`config.LOG_FORMAT` to the backend, the worker and the migration Job's environment, but the
+Job's output stays text; it passes `config.LOG_LEVEL` to the backend and the Job (whose steps
+keep their own level), not the worker, which stays at `INFO`. Rendering the chart stops on a value of either that the
+code would not use (`charts/automatos/README.md`).
 
 ## 4. First boot — what happens and how long it takes
 
@@ -611,8 +674,8 @@ Readiness, not liveness, is the signal that it is usable:
 
 | URL | Meaning |
 |---|---|
-| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources). |
-| `http://localhost:8000/health/ready` | 503 `{"status": "starting"}` until the full boot finished, then 200 `{"status": "ready"}`. |
+| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources), and one entry each for Redis, object storage, the search index, the memory store and the model provider: `up`, `down` or `not configured`, with `checked_at`, or `unchecked` with no time (no check has finished yet, the last result is stale, or the store refused the pod's role with an explicit access-denied code; that refusal is logged once, naming the permission). A bare 403, which a wrong key, a bad signature or a revoked role also gives, reads `down`; on AWS that includes a role without `s3:ListBucket` on the documents bucket. Each is checked in the background every `HEALTH_DEPENDENCY_CHECK_SECONDS` (30 s), given `HEALTH_DEPENDENCY_CHECK_TIMEOUT_SECONDS` (3 s); a result older than three intervals and one time limit (93 s by default) counts as none. A bucket or index that does not exist yet reads `up` (the store answered) only where Automatos makes it on first use: the documents bucket with `S3_ENDPOINT_URL` set (MinIO), and the index with `S3_VECTORS_CREATE_IF_MISSING` on. Otherwise it reads `down`; on AWS a missing documents bucket is `down`, because Automatos does not create it there. The memory store left at its default address reads `not configured` when nothing answers there, so an install that relies on the default address cannot be told apart from one with no memory store when the store is down; set `QDRANT_URL` and it reads `down`. The model provider is never called: its entry is how the last call through the model manager ended (no connection, a time-out, a 5xx or the install's key refused reads `down` after 3 such calls in a row; fewer leave the entry as it was, and an answered call starts the count again; one refused request does not count), `unchecked` before the first call and 15 minutes after the last. Only the database changes the status code. `/metrics` carries the same as `automatos_dependency_up{dependency="..."}` (1 up, 0 down, no series otherwise), the database included; each server process reports its own. |
+| `http://localhost:8000/health/ready` | 503 `{"status": "starting"}` until the full boot finished, then 200 `{"status": "ready"}` while the database answers. The database is checked in the background every `HEALTH_READY_CHECK_SECONDS` (5 s), each check given `HEALTH_READY_CHECK_TIMEOUT_SECONDS` (3 s; both at least 1 s) on a connection of its own whose connect and TCP timeouts end at that limit; a full connection pool still counts as ready, and a database that does not answer makes it 503 `{"status": "not_ready"}` until it does. A result older than three check intervals and one time limit (18 s by default) counts as no check at all (503, `"database": "unchecked"`). Redis plays no part. |
 | `http://localhost:8000/health/bootstrap` | The per-stage boot report with timings. |
 | `http://localhost:8000/docs` | The OpenAPI reference. |
 
@@ -779,8 +842,10 @@ every agent has:
 
 **Search engines, resolved in this order** (`WEB_SEARCH_PROVIDER=auto`):
 
-1. **OpenRouter** — any OpenRouter key the platform can see (env, the
-   operator workspace's key, or this workspace's Settings → API Keys). The
+1. **OpenRouter** — an OpenRouter key from the environment
+   (`OPENROUTER_API_KEY`), the credential store, or the operator workspace's
+   Settings → Model keys (on a local install, the operator workspace is yours).
+   A key saved only in another workspace's Model keys is not used. The
    action runs one cheap completion (`WEB_SEARCH_OPENROUTER_MODEL`, default
    `openai/gpt-4o-mini`) carrying OpenRouter's `openrouter:web_search` server
    tool; the engine (Exa by default) does the searching and the pages come
@@ -877,7 +942,7 @@ needs:
 
 - **`COMPOSIO_KEY`** (§7), each channel connected in Composio by the workspace
   (LinkedIn, X, Instagram as a professional account, TikTok, YouTube), and the action
-  cache synced (Settings → Tools → Sync), so every step of a channel's sequence is
+  cache synced (Sync, on the Tools & Integrations page, for system admins), so every step of a channel's sequence is
   known.
 - **X: your own X API app.** Composio removed its managed X credentials in February
   2026, so X is connected in Composio with the workspace's own X app. A refused X
@@ -1280,7 +1345,7 @@ table that `create_all` had already built. That is a bug in the migration
 edit `alembic_version` or stamp revisions by hand.
 
 **Chat answers nothing; banner "Add an LLM key to bring Auto to life".** No
-model key is stored. Settings → API Keys, or one of the keys in §2.
+model key is stored. Settings → Model keys, or one of the keys in §2.
 
 **Tools page: "Integrations are disabled".** No `COMPOSIO_KEY` (§7) — check the
 variable actually reached the container (`docker compose exec backend env | grep
@@ -1925,10 +1990,12 @@ ones.
   web app, and only when the proxy is on another machine, or on a plain home
   network (above).
 - **An API port that clients can reach around the proxy.**
-  `POST /api/v1/mobile/pair` allows 10 tries per client address per 10 minutes. It
-  reads that address from the first `X-Forwarded-For` hop, so a client that reaches
-  the API directly can write the header itself. Caddy replaces the header by default.
-  Let only the proxy reach the published ports. The limit changes with
+  `POST /api/v1/mobile/pair` allows 10 tries per client address per 10 minutes. The
+  address comes from `orchestrator/core/security/client_ip.py` and its two settings:
+  `CLIENT_IP_HEADER`, the header your proxy writes the address to, and
+  `CLIENT_IP_PROXY_COUNT`, how many of your own proxies append to it. With neither set it
+  is the first `X-Forwarded-For` hop, which Caddy replaces by default. Let only the proxy
+  reach the published ports. The limit changes with
   `RATE_LIMIT_MOBILE_PAIR_IP_MAX` and `RATE_LIMIT_MOBILE_PAIR_IP_WINDOW_SECONDS` in
   `envs/api.local`.
 

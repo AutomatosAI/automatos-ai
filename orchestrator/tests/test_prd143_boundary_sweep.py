@@ -194,7 +194,7 @@ def test_sweep_sources_are_nonvacuous():
         action = _REGISTRY.get(name)
         assert action is not None, f"operator control missing from catalogue: {name}"
         assert action.super_admin_only is False
-    assert len(_LOCKED_API_MODULES) >= 12, (  # 13 until api/heartbeat.py went per-route (2026-09-16)
+    assert len(_LOCKED_API_MODULES) >= 11, (  # 13 -> 12 heartbeat (2026-09-16) -> 11 kpi_api ws-admin (2026-12-02)
         f"manifest router table parsed to {_LOCKED_API_MODULES} — manifest moved?"
     )
 

@@ -31,10 +31,10 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.database.database import get_db, SessionLocal
+from core.database.tls import create_app_engine as create_engine
 from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
 from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTemplate as WorkflowRecipe
@@ -458,6 +458,7 @@ async def _execute_step(
         query=prompt_for_hints or clean_prompt,
         input_data=input_data,
         recipe_memories=recipe_memories if step_order == 1 else None,
+        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the step's own model
     )
 
     messages = [{"role": "system", "content": context.system_prompt}]

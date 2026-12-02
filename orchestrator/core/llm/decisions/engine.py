@@ -44,7 +44,21 @@ MODE_SHADOW = "shadow"
 MODE_LIVE = "live"
 MODES = (MODE_OFF, MODE_SHADOW, MODE_LIVE)
 
-PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM)
+PROVIDER_BEDROCK = "bedrock"
+# PRD-285 US-202: your own model server. The engine asks its questions as a plain prompt and
+# reads a JSON block out of the reply (``llm_adapter``), which any chat model can answer; no
+# structured-output feature of the server is needed, so it runs through the LLM manager as
+# Bedrock does, on the model ``decision_engine.model`` names.
+PROVIDER_OWN_SERVER = "own_server"
+PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_TYPESAFE, PROVIDER_LLM, PROVIDER_BEDROCK, PROVIDER_OWN_SERVER)
+# The routes answered through the LLM manager with a named model (``LLMDecisionAdapter``).
+MANAGER_PROVIDERS = (PROVIDER_BEDROCK, PROVIDER_OWN_SERVER)
+
+# How the backend for a route answers (``route_kind``).
+ROUTE_SYSTEM_LLM = "system_llm"
+ROUTE_MANAGER = "manager"
+ROUTE_CLIENT = "client"
+ROUTE_REFUSED = "refused"
 
 # Stamped on every shadow row, so the rows before and after a change to the questions or
 # the state split cleanly when they are scored. Bump it with every such change. Rows
@@ -134,6 +148,39 @@ def _as_shadow_only(raw: str, name: str) -> str:
         logger.warning("[decision] %s has no live mode — running as shadow", name)
         return MODE_SHADOW
     return mode
+
+
+def route_kind(d: Dials, policy: Any = None) -> str:
+    """How the backend for ``d`` answers under ``policy`` (the active install lock, or None):
+
+    - ``ROUTE_SYSTEM_LLM``: the System LLM tier (``llm``);
+    - ``ROUTE_MANAGER``: the LLM manager on ``d.provider`` with a named model: Bedrock, your own
+      model server, or the lock's own provider;
+    - ``ROUTE_REFUSED``: any other route under a lock (the engine idles);
+    - ``ROUTE_CLIENT``: the TypeSafe client (``typesafe``, ``openrouter``).
+
+    Under a lock the manager route is the lock's own provider's alone (its model is checked against
+    the lock): Bedrock under a Bedrock lock, your own model server under a lock on it (PRD-285 §5.9).
+    """
+    if d.provider == PROVIDER_LLM:
+        return ROUTE_SYSTEM_LLM
+    if policy is None:
+        return ROUTE_MANAGER if d.provider in MANAGER_PROVIDERS else ROUTE_CLIENT
+    if policy.allows_provider(d.provider):
+        return ROUTE_MANAGER
+    return ROUTE_REFUSED
+
+
+def route_model(d: Dials, policy: Any = None) -> str:
+    """The model the route ``d`` sends to: empty on the System LLM route (the tier's own model);
+    on a manager route ``decision_engine.model``, else the lock's system model (empty: the engine
+    idles); on the TypeSafe client its pinned default when the setting is empty."""
+    kind = route_kind(d, policy)
+    if kind == ROUTE_SYSTEM_LLM:
+        return ""
+    if kind == ROUTE_MANAGER:
+        return (d.model or "").strip() or (policy.system_model if policy is not None else "")
+    return d.model or DEFAULT_MODELS.get(d.provider, "")
 
 
 # Detached shadow tasks (fire-and-forget on the running loop). asyncio keeps
@@ -246,17 +293,50 @@ class DecisionEngine:
     def _build_backend(self, d: Dials) -> Any:
         if self._backend_factory is not None:
             return self._backend_factory(d)
-        if d.provider == PROVIDER_LLM:
+        from core.llm.model_policy_install import check_install_chat_model, current_install_policy
+
+        policy = current_install_policy()
+        kind = route_kind(d, policy)
+        if kind == ROUTE_SYSTEM_LLM:
             return LLMDecisionAdapter(timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S))
+        if kind == ROUTE_MANAGER:
+            return self._build_manager_adapter(d, policy, check_install_chat_model)
+        if kind == ROUTE_REFUSED:
+            logger.warning(
+                "[decision] route '%s' is disallowed under active install model policy (%s) — engine idle",
+                d.provider, policy.provider,
+            )
+            return None
         client = TypeSafeDecisionClient(
             provider=d.provider,
-            model=d.model or DEFAULT_MODELS[d.provider],
+            model=route_model(d, policy),
             timeout_s=d.timeout_seconds,
         )
         if not client.is_available():
             logger.info("[decision] route %s has no API key — engine idle", d.provider)
             return None
         return client
+
+    @staticmethod
+    def _build_manager_adapter(d: Dials, policy: Any, check_chat: Callable[..., Any]) -> Any:
+        """The adapter on ``d.provider`` (Bedrock, your own model server, or the lock's provider)
+        with its model (``route_model``); None, and the engine idles, with no model or one the
+        lock refuses."""
+        chosen_model = route_model(d, policy)
+        if not chosen_model:
+            logger.warning("[decision] route '%s' has no model configured — engine idle", d.provider)
+            return None
+        if policy is not None:
+            allowed, reason = check_chat(policy.provider, chosen_model, policy=policy)
+            if not allowed:
+                logger.warning("[decision] model '%s' blocked by install policy (%s) — engine idle",
+                               chosen_model, reason)
+                return None
+        return LLMDecisionAdapter(
+            timeout_s=max(d.timeout_seconds, ADAPTER_MIN_TIMEOUT_S),
+            provider_override=d.provider,
+            model_override=chosen_model,
+        )
 
     # -- the call -----------------------------------------------------------
 
@@ -272,10 +352,10 @@ class DecisionEngine:
         """A result, or None. Bounded by the backend's timeout plus a grace
         second; never raises."""
         d = self.dials()
-        backend = self.backend(d)
-        if backend is None:
-            return None
         try:
+            backend = self.backend(d)
+            if backend is None:
+                return None
             return await asyncio.wait_for(
                 backend.decide(
                     state=state,

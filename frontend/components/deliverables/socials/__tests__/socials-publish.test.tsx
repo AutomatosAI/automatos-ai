@@ -2,16 +2,21 @@
  * PRD-251 Wave 3, US-308 (S3.3f) — the publish controls and receipts in the post
  * view, against a mocked apiClient.
  *
- * - An approved post schedules with the browser's timezone, and publishes now
- *   after a confirmation naming its channels.
- * - A scheduled post shows its slot in its own timezone, reschedules and
- *   unschedules.
+ * - An approved post schedules with the browser's timezone, and publishes now on one
+ *   click of "Publish now to LinkedIn, X", which names its channels: no second step
+ *   (one Publish now, 17 Nov 2026).
+ * - A scheduled post shows its slot in its own timezone, reschedules, unschedules and
+ *   publishes now.
  * - A partially published post shows each channel's permalink and error, and Retry
  *   calls the retry route; a missed post offers Reschedule and Publish now.
  * - A 409 says the post changed and reloads it, as approve does.
  * - apiClient calls publish-now and retry with POST.
  * - PRD-264 EUAI-05: every channel's receipt states its AI label decision, in the
  *   backend's words (GET /ai-labels): the receipt never decides it.
+ *
+ * PRD-251D US-D203: the post view these run against is the post page's: the editor's Activity
+ * card for a post the editor holds (approved, scheduled, missed), the read-only view for one it
+ * does not (published, partly published). The older detail pane is gone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -39,12 +44,17 @@ vi.mock('@/components/workspace-provider', () => ({
 vi.mock('../socials-voice-picker', () => ({ SocialsVoicePicker: () => null }))
 
 import { toast } from 'sonner'
-import { SocialsPostDetail } from '@/components/deliverables/socials/socials-post-detail'
+import { SocialsEditorActivity } from '@/components/deliverables/socials/studio/socials-editor-activity'
+import { EDITOR_STATUSES } from '@/components/deliverables/socials/studio/socials-post-page'
+import { SocialsPostView } from '@/components/deliverables/socials/studio/socials-post-view'
 import { SOCIAL_POST_CHANGED_MESSAGE } from '@/hooks/use-socials-api'
 import type { SocialPost, SocialPostTarget } from '@/lib/api-client'
 import { slotTimeLabel } from '@/lib/social-time'
+import { ITS_CHANNELS, PUBLISH_NOW, publishNowLabel } from '@/components/deliverables/socials/socials-publish-controls'
 
 const HASH = 'a'.repeat(64)
+/** Publish now on the default post: on LinkedIn and X. */
+const PUBLISH_NOW_TO_BOTH = 'Publish now to LinkedIn, X'
 
 function target(toolkit: string, over: Partial<SocialPostTarget> = {}): SocialPostTarget {
   return {
@@ -66,11 +76,16 @@ function post(overrides: Partial<SocialPost> = {}): SocialPost {
 
 let client: QueryClient
 
+/** The post where the post page shows its receipts and publish controls to an owner. */
+function PostHome({ post: p }: { post: SocialPost }) {
+  return EDITOR_STATUSES.has(p.status) ? <SocialsEditorActivity post={p} role="owner" /> : <SocialsPostView post={p} role="owner" />
+}
+
 function renderDetail(p: SocialPost) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <SocialsPostDetail post={p} role="owner" />
+      <PostHome post={p} />
     </QueryClientProvider>,
   )
 }
@@ -95,14 +110,20 @@ describe('an approved post', () => {
     expect(api.scheduleSocialPost).toHaveBeenCalledWith('p1', new Date('2026-11-09T09:30').toISOString(), browserTz)
   })
 
-  it('publishes now only after a confirmation that names its channels', async () => {
+  it('publishes now on one click of a button that names its channels', async () => {
+    expect(publishNowLabel(post())).toBe(PUBLISH_NOW_TO_BOTH)
+    expect(PUBLISH_NOW).toBe('Publish now')
+    // A post with no channel (the server refuses it, 409) still says what the click does.
+    expect(publishNowLabel(post({ targets: [] }))).toBe(`${PUBLISH_NOW} to ${ITS_CHANNELS}`)
+    expect(ITS_CHANNELS).toBe('its channels')
     renderDetail(post())
-    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Publish now' })
-    expect(confirm.textContent).toContain('LinkedIn, X')
-    expect(api.publishSocialPostNow).not.toHaveBeenCalled()
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Publish' }))
+    fireEvent.click(screen.getByRole('button', { name: PUBLISH_NOW_TO_BOTH }))
     await waitFor(() => expect(api.publishSocialPostNow).toHaveBeenCalledWith('p1'))
+    expect(api.publishSocialPostNow).toHaveBeenCalledTimes(1)
+    // No second step: nothing asks again, and there is no other Publish to press.
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
 
   it('shows the privacy level and the AI label a TikTok target will publish with', async () => {
@@ -163,6 +184,13 @@ describe('a scheduled post', () => {
     expect(screen.getByTestId('socials-post-slot').textContent).toContain('18:00 GMT+9')
     fireEvent.click(screen.getByRole('button', { name: 'Unschedule' }))
     await waitFor(() => expect(api.unscheduleSocialPost).toHaveBeenCalledWith('p1'))
+  })
+
+  it('publishes now on one click, before its slot', async () => {
+    renderDetail(scheduled)
+    fireEvent.click(screen.getByRole('button', { name: PUBLISH_NOW_TO_BOTH }))
+    await waitFor(() => expect(api.publishSocialPostNow).toHaveBeenCalledWith('p1'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('reschedules through the schedule route', async () => {
@@ -239,9 +267,9 @@ describe('a missed post', () => {
     renderDetail(post({ status: 'missed', scheduled_for: '2026-11-09T09:00:00Z', timezone: 'Europe/Lisbon' }))
     expect(screen.getByRole('alert').textContent).toContain('Missed its slot')
     expect(screen.getByRole('button', { name: 'Reschedule' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }))
-    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Publish now' })).getByRole('button', { name: 'Publish' }))
+    fireEvent.click(screen.getByRole('button', { name: PUBLISH_NOW_TO_BOTH }))
     await waitFor(() => expect(api.publishSocialPostNow).toHaveBeenCalledWith('p1'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 
@@ -250,8 +278,7 @@ describe('a 409', () => {
     api.publishSocialPostNow.mockRejectedValue(Object.assign(new Error('the post changed'), { status: 409 }))
     renderDetail(post())
     const invalidate = vi.spyOn(client, 'invalidateQueries')
-    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }))
-    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Publish now' })).getByRole('button', { name: 'Publish' }))
+    fireEvent.click(screen.getByRole('button', { name: PUBLISH_NOW_TO_BOTH }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(SOCIAL_POST_CHANGED_MESSAGE))
     expect(invalidate).toHaveBeenCalled()
   })

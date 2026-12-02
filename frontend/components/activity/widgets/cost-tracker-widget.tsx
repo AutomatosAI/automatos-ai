@@ -24,10 +24,12 @@ function CustomTooltip({ active, payload, label }: any) {
 interface CostTrackerWidgetProps {
   period: string
   className?: string
+  enabled?: boolean
 }
 
-export function CostTrackerWidget({ period, className }: CostTrackerWidgetProps) {
-  const { data, isLoading } = useCostTracker(period)
+export function CostTrackerWidget({ period, className, enabled = true }: CostTrackerWidgetProps) {
+  const { data, isLoading } = useCostTracker(period, { enabled })
+  const loading = enabled && isLoading
 
   const totalCost = data?.total_cost ?? 0
   const changePct = data?.change_pct ?? 0
@@ -42,7 +44,7 @@ export function CostTrackerWidget({ period, className }: CostTrackerWidgetProps)
           <DollarSign className="w-4 h-4 text-success" />
           <h3 className="text-sm font-semibold">Cost Tracker</h3>
         </div>
-        {!isLoading && (
+        {!loading && (
           <div className="flex items-center gap-1 text-xs">
             {changePct !== 0 && (
               changePct > 0 ? (
@@ -62,7 +64,7 @@ export function CostTrackerWidget({ period, className }: CostTrackerWidgetProps)
       </div>
 
       <div className="flex-1 px-4 py-3 space-y-3 overflow-hidden">
-        {isLoading ? (
+        {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>

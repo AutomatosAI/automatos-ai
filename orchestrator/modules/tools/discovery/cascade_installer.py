@@ -6,7 +6,7 @@ When a marketplace agent or recipe is installed, this module auto-installs
 all child dependencies: LLM models, skills, tools, and (for recipes)
 referenced agents.
 
-The only manual step left for users is connecting OAuth apps (Gmail, Slack, etc.).
+The only manual step left is connecting apps that need a sign-in (PRD-286 §4.2, D2).
 """
 
 import logging
@@ -18,6 +18,9 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+# An installed app that needs a sign-in: where the person connects it (PRD-286: apps live on Tools & Integrations).
+OAUTH_WARNING = "{tool} requires an OAuth connection. Connect it on Tools & Integrations."
 
 
 @dataclass
@@ -291,8 +294,9 @@ async def cascade_agent_dependencies(
     # --- 3. Install plugins to workspace + assign to cloned agent ---
     await _cascade_plugins(db, workspace_id, marketplace_agent, cloned_agent, result, install_plugin)
 
-    # --- 4. Copy tool assignments ---
+    # --- 4. Copy tool assignments; an app that needs no sign-in is connected at once (D2) ---
     tool_names = _copy_tool_assignments(db, marketplace_agent.id, cloned_agent.id, workspace_id)
+    _connect_no_sign_in_apps(db, workspace_id, tool_names)
 
     for tool_name in tool_names:
         result.installed_dependencies.append({
@@ -310,10 +314,7 @@ async def cascade_agent_dependencies(
                 for dep in result.installed_dependencies:
                     if dep.get("type") == "tool" and dep.get("name") == tool_name:
                         dep["oauth_required"] = True
-                result.warnings.append(
-                    f"{tool_name} requires an OAuth connection. "
-                    f"Connect it at Settings \u2192 Integrations."
-                )
+                result.warnings.append(OAUTH_WARNING.format(tool=tool_name))
 
     logger.info(
         "[CascadeInstaller] Agent '%s' (id=%d) → %d deps installed, %d warnings",
@@ -394,13 +395,11 @@ def _copy_tool_assignments(
 ) -> List[str]:
     """
     Copy tool assignments from a marketplace agent to a cloned workspace agent.
-    Writes to THREE tables:
+    Writes to TWO tables, and no connection row (PRD-286 §4.2):
       - agent_app_assignments (runtime — used by get_tools_for_agent)
       - agent_tool_assignments (display — used by marketplace browse)
-      - composio_connections (workspace — used by Settings > Integrations)
     Returns list of tool_id strings that were copied.
     """
-    from core.composio.entity_manager import EntityManager
     from core.models.composio_cache import AgentAppAssignment
 
     # Read from legacy display table (what marketplace agents use)
@@ -412,12 +411,6 @@ def _copy_tool_assignments(
     tool_names = [row[0] for row in rows if row[0]]
     if not tool_names:
         return []
-
-    # Ensure workspace has a Composio entity for tool connections. Flushed, never committed here: the cascade
-    # runs inside its caller's transaction (a package install's savepoint), and its caller commits.
-    entity_manager = EntityManager(db)
-    entity = entity_manager.get_or_create_entity(workspace_id, commit=False)
-    entity_id = entity["id"]
 
     for tool_name in tool_names:
         upper_name = tool_name.upper()
@@ -451,29 +444,35 @@ def _copy_tool_assignments(
                 VALUES (:agent_id, :tool_id, true, NOW(), NOW())
             """), {"agent_id": target_agent_id, "tool_id": tool_name})
 
-        _add_workspace_connection(db, entity_id, upper_name)
-
     db.flush()
     return [t.upper() for t in tool_names]
 
 
-def _add_workspace_connection(db: Session, entity_id: int, app_name: str) -> None:
-    """The workspace entity's ``composio_connections`` row for ``app_name``, status 'added' (registered, OAuth
-    not yet connected), unless one exists. ``created_at`` is named: it is NOT NULL with only a Python-side
-    default (``ComposioConnection``), so a schema ``create_all`` built (a fresh install, CI) has no server
-    default for it and a row without it is refused."""
-    exists = db.execute(text("""
-        SELECT 1 FROM composio_connections
-        WHERE entity_id = :entity_id AND app_name = :app_name
-    """), {"entity_id": entity_id, "app_name": app_name}).first()
-    if exists:
-        return
-    db.execute(text("""
-        INSERT INTO composio_connections
-            (entity_id, app_name, status, connected_at, created_at, updated_at)
-        VALUES
-            (:entity_id, :app_name, 'added', NOW(), NOW(), NOW())
-    """), {"entity_id": entity_id, "app_name": app_name})
+def _connect_no_sign_in_apps(db: Session, workspace_id: UUID, app_names: List[str]) -> List[str]:
+    """PRD-286 D2: the apps that need no sign-in (cached ``NO_AUTH`` alone) are connected at once,
+    through Connect's no-sign-in activation; nothing when Composio is not configured. Flushed,
+    never committed: the cascade runs in its caller's transaction. Answers the apps connected."""
+    from core.composio.client import composio_available
+    from core.composio.entity_manager import EntityManager
+    from core.composio.pending_connections import activate_no_sign_in, needs_no_sign_in
+    from core.models.composio_cache import ComposioAppCache
+
+    if not app_names or not composio_available():
+        return []
+    rows = (
+        db.query(ComposioAppCache.app_name, ComposioAppCache.auth_schemes)
+        .filter(func.upper(ComposioAppCache.app_name).in_([name.upper() for name in app_names]))
+        .all()
+    )
+    apps = sorted({row.app_name.upper() for row in rows if needs_no_sign_in(row.auth_schemes)})
+    if not apps:
+        return []
+    entity_manager = EntityManager(db)
+    entity = entity_manager.get_or_create_entity(workspace_id, commit=False)
+    for app in apps:
+        activate_no_sign_in(entity_manager, entity["id"], app, commit=False)
+    logger.info("[CascadeInstaller] Connected %s at once: no sign-in needed", ", ".join(apps))
+    return apps
 
 
 # ---------------------------------------------------------------------------
@@ -612,9 +611,7 @@ def _recipe_oauth_warnings(db: Session, marketplace_recipe, cascaded_tools: List
         # Only warn if not already warned by agent cascade
         existing_warnings = {w.split(" requires")[0] for w in result.warnings if "requires" in w}
         if needs_oauth and tool_name not in existing_warnings:
-            result.warnings.append(
-                f"{tool_name} requires an OAuth connection. Connect it at Settings \u2192 Integrations."
-            )
+            result.warnings.append(OAUTH_WARNING.format(tool=tool_name))
 
 
 async def cascade_recipe_dependencies(

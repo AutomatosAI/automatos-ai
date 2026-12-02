@@ -41,6 +41,12 @@ HOSTED_EDITION = (
     "This is the hosted edition of Automatos: each person signs in with their own account, and the "
     "workspace's plan sets how many helpers it may have."
 )
+# PRD-277 G-5 (enterprise): a draft; the owner sets the final wording.
+ORGANISATION_EDITION = (
+    "This install belongs to an organisation and runs on its own infrastructure. People sign in with "
+    "their work accounts, through the organisation's own identity provider. There are no plans, credits "
+    "or billing here."
+)
 # The Settings tabs every owner has (frontend/components/settings/SettingsPanel.tsx;
 # System Settings is a platform admin's only). A test holds the two lists to the page.
 # PRD-251B US-B106 added Socials (the workspace's own Socials switch), in both editions.
@@ -54,13 +60,21 @@ HOSTED_EDITION = (
 # only: the local edition never bills, so there it still has no such tab (#88).
 # PRD-270 US-270-05b added Automatos Cloud (where Marketplace themes sync from, the last Sync,
 # Sync now), in the local edition only and only while the Sync is on: AUTOMATOS_CLOUD_URL=
-# (empty) hides it, so Auto names it only then.
-SETTINGS_TABS = ("Orchestrator", "Webhooks", "API Keys", "Credentials", "Channels", "Notifications",
-                 "Phones & devices", "Voice", "Socials", "Appearance", "Widget SDK")
+# (empty) hides it, so Auto names it only then. PRD-277 US-704: an organisation's install has it too, while its
+# operator has switched the Sync on (ENTERPRISE_CALLS_CLOUD_SYNC) with the URL set.
+# PRD-288 US-106 (D21) added Modules (every module the install knows; a workspace manager switches one
+# on or off), in both editions, after Appearance.
+# Model keys holds the person's own model-provider keys (BYOK), in both editions; "API Keys" used to
+# name it. API keys holds the workspace's own keys, for the widget (public) and a product's backend
+# (server): hosted only, like the Widget SDK it came out of, so it is a hosted tab here.
+SETTINGS_TABS = ("Orchestrator", "Webhooks", "Model keys", "Credentials", "Channels", "Notifications",
+                 "Phones & devices", "Voice", "Socials", "Appearance", "Modules", "Widget SDK")
 LOCAL_LEADING_TABS = ("Profile", "Session mode")
 CLOUD_SYNC_TAB = "Automatos Cloud"
 LOCAL_SETTINGS_TABS = (*LOCAL_LEADING_TABS, CLOUD_SYNC_TAB)
-HOSTED_SETTINGS_TABS = ("Billing",)
+HOSTED_SETTINGS_TABS = ("API keys", "Billing")
+# PRD-277 G-10: an organisation's install shows the hosted tabs but Billing and the Widget SDK.
+ORGANISATION_LEFT_OUT_TABS = frozenset({"Billing", "Widget SDK"})
 NO_SUCH_TAB = "There is no Billing, Plans or Team Management tab."
 HOSTED_NO_SUCH_TAB = ("There is no Plans or Team Management tab: the plan, the credits and payments "
                       "are on the Billing tab.")
@@ -80,15 +94,37 @@ def local_settings_tabs(cloud_sync_on: bool) -> tuple[str, ...]:
     return (*LOCAL_LEADING_TABS, *SETTINGS_TABS, *((CLOUD_SYNC_TAB,) if cloud_sync_on else ()))
 
 
-def edition_facts() -> str:
-    """What this install is, and the Settings tabs it has."""
-    from config import config
+def hosted_settings_tabs() -> tuple[str, ...]:
+    """The hosted edition's tabs: the shared ones, then its own."""
+    return (*SETTINGS_TABS, *HOSTED_SETTINGS_TABS)
 
-    local = config.IS_LOCAL_EDITION
-    cloud_sync_on = bool(str(config.AUTOMATOS_CLOUD_URL or "").strip())
-    tabs = local_settings_tabs(cloud_sync_on) if local else (*SETTINGS_TABS, *HOSTED_SETTINGS_TABS)
-    edition = LOCAL_EDITION if local else HOSTED_EDITION
-    no_such = NO_SUCH_TAB if local else HOSTED_NO_SUCH_TAB
+
+def organisation_settings_tabs(cloud_sync_on: bool = False) -> tuple[str, ...]:
+    """An organisation's install: the hosted tabs, less Billing and the Widget SDK, then Automatos Cloud while
+    its operator has switched the Sync on (PRD-277 US-704)."""
+    kept = tuple(tab for tab in hosted_settings_tabs() if tab not in ORGANISATION_LEFT_OUT_TABS)
+    return (*kept, *((CLOUD_SYNC_TAB,) if cloud_sync_on else ()))
+
+
+def _install_facts(install: str, cloud_sync_on: bool) -> tuple[str, tuple[str, ...], str]:
+    """``(description, tabs, no-such-tab sentence)`` for one ``install_description``."""
+    from core import editions
+
+    if install == editions.INSTALL_OWN_COMPUTER:
+        return LOCAL_EDITION, local_settings_tabs(cloud_sync_on), NO_SUCH_TAB
+    if install == editions.INSTALL_ORGANISATION:
+        return ORGANISATION_EDITION, organisation_settings_tabs(cloud_sync_on), NO_SUCH_TAB
+    return HOSTED_EDITION, hosted_settings_tabs(), HOSTED_NO_SUCH_TAB
+
+
+def edition_facts() -> str:
+    """What this install is, and the Settings tabs it has (``install_description``)."""
+    from config import config
+    from core import editions
+
+    capabilities = editions.current()
+    cloud_sync_on = capabilities.calls_cloud_sync and bool(str(config.AUTOMATOS_CLOUD_URL or "").strip())
+    edition, tabs, no_such = _install_facts(capabilities.install_description, cloud_sync_on)
     return f"{edition} Settings has these tabs: {', '.join(tabs)}. {no_such}"
 
 

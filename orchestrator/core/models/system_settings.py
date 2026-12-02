@@ -8,7 +8,7 @@ Replaces .env file with database-backed settings.
 
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, Float
 from sqlalchemy.sql import func
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from pydantic import BaseModel, field_validator, ConfigDict, ValidationInfo
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 from enum import Enum
@@ -121,6 +121,15 @@ class SystemSettingResponse(BaseModel):
     @classmethod
     def _creator_none_is_system(cls, v):
         return "system" if v is None else v
+
+    # PRD-285 D-10: the in-process embedder is not offered where its library is missing. The
+    # stored row keeps its rules; only what the settings screen is given leaves it out.
+    @field_validator("validation_rules", mode="after")
+    @classmethod
+    def _offered_options(cls, v, info: ValidationInfo):
+        from core.llm.embedding_options import offered_rules
+
+        return offered_rules(info.data.get("category"), info.data.get("key"), v)
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -37,8 +37,9 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
     expect(screen.getByText(INTEGRATIONS_DISABLED_NO_KEY_TITLE)).toBeInTheDocument()
     const text = card.textContent || ''
     expect(text).toContain('Add COMPOSIO_KEY to .env, then docker compose up -d backend')
-    // The user's route back: the Sync button on the marketplace tab.
-    expect(text).toContain('press Sync on Marketplace → Tools')
+    // The user's route back: the Sync button on this page (PRD-286 W2: it left the Marketplace).
+    expect(text).toContain('press Sync on this page')
+    expect(text).not.toContain('Marketplace')
     expect(text).toContain('Reason: COMPOSIO_KEY is not configured')
     expect(text).toContain('Native platform tools keep working')
   })

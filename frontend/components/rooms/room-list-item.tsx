@@ -1,0 +1,54 @@
+'use client'
+
+/**
+ * PRD-289 Wave 1 (US-108) — one room in the list: its name, kind, the newest message (who and what), when, and the
+ * unread mark the chat tabs use (a small primary dot named "Unread", components/chatbot/chat-tabs.tsx).
+ */
+import { Hash } from 'lucide-react'
+import { formatRelative } from '@/lib/format-relative'
+import { FORMER_MEMBER, ROOM_KIND_LABELS } from '@/lib/rooms/constants'
+import type { RoomSummary } from '@/lib/rooms/types'
+import { cn } from '@/lib/utils'
+
+export interface RoomListItemProps {
+  readonly room: RoomSummary
+  readonly active: boolean
+  readonly unread: boolean
+  readonly onOpen: (roomId: string) => void
+}
+
+function preview(room: RoomSummary): string {
+  const last = room.lastMessage
+  if (!last) return 'No messages yet'
+  const who = last.author?.name ?? FORMER_MEMBER
+  return `${who}: ${last.text}`
+}
+
+export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps) {
+  const when = room.lastMessage?.createdAt ?? room.updatedAt
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onOpen(room.id)}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors',
+          active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
+        )}
+      >
+        <Hash aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className={cn('truncate text-sm', unread ? 'font-semibold text-foreground' : 'font-medium')}>{room.title}</span>
+            {unread && <span aria-label="Unread" role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
+            {when && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatRelative(when)}</span>}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {`${ROOM_KIND_LABELS[room.roomKind] ?? room.roomKind} · ${preview(room)}`}
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}

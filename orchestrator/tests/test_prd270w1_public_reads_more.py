@@ -1,4 +1,4 @@
-"""PRD-270 US-270-07b (§5.7, §8-Q9, K10) — the public Marketplace reads for applications, plugins, skills and LLMs.
+"""PRD-270 US-270-07b (§5.7, §8-Q9, K10) — the public Marketplace reads for plugins, skills and LLMs.
 
 ``GET /api/public/marketplace/{type}`` (``api/public_marketplace.py`` over ``services/marketplace_public/``)
 on Postgres, as US-270-07a's suite runs it: the real router on a mini FastAPI app with no request-context
@@ -6,9 +6,10 @@ override, so a 200 is an unauthenticated one; rows flushed on one session and ro
 reads every page, so rows the suite seeded are held to the same rules; the real ``RateLimitStore`` over
 a fake Redis. Proven here:
 
-* each type's catalogue rows only: an app that isn't ``ACTIVE`` or is one of the platform's internal
-  tools, a pending, rejected or deactivated plugin, an inactive skill or a workspace's own skill, an
-  inactive LLM route never appear; one LLM item per route;
+* each type's catalogue rows only: a pending, rejected or deactivated plugin, an inactive skill or a
+  workspace's own skill, an inactive LLM route never appear; one LLM item per route;
+* applications are no public type since PRD-286 Wave 2 (apps are a workspace's Tools page, not the
+  Marketplace): their read is a 404 like any type with no reader;
 * the allowlist, per type: a walk of every key, nested ones too, fails on any key outside ``fields.py``,
   on a scan or security report, an S3 bucket, path or key, a zip or source URL, and on any workspace,
   credential, connection, installed, enabled or API-key field in any spelling; no value of a column off
@@ -16,9 +17,9 @@ a fake Redis. Proven here:
 * nothing of a workspace changes an answer: a skill enabled and a route installed in a workspace leave
   every item as it was, and the member routes' connection, install and key-presence reads are never
   called;
-* each type's plain facts (counts, an ``https``-only icon, the plugin's category and author as a display
+* each type's plain facts (the plugin's category and author as a display
   name, the skill's version, the route's provider, vendor, context window, price tier and capabilities);
-* the four answer through the route with US-270-07a's rules: stable pages and ``more``, the limit cap,
+* the three answer through the route with US-270-07a's rules: stable pages and ``more``, the limit cap,
   an empty page past the end, ``Cache-Control: public, max-age=300`` with a weak ETag and 304, 429 with
   ``Retry-After`` in the ``marketplace-public:ip`` bucket, 404 on a local edition before the limit counts.
 """
@@ -38,12 +39,10 @@ from sqlalchemy import create_engine, event, text
 import api.llm_marketplace as llm_marketplace
 import api.public_marketplace as public_api
 import api.public_rate_limit as rate_limit
-from api.tools import INTERNAL_APP_NAMES
 from api.widgets.rate_limit import RateLimitStore
 from config import config
 from core.composio.entity_manager import EntityManager
 from core.database.database import get_db
-from core.models.composio_cache import ComposioAppCache
 from core.models.core import LLMModel, Skill, WorkspaceModel
 from core.models.marketplace_plugins import MarketplacePlugin, PluginCategory, WorkspaceEnabledSkill
 from services.marketplace_public import fields
@@ -52,7 +51,7 @@ from tests.test_prd264_content_provenance import _FakeRedis
 from tests.test_prd270w1_public_reads import _keys_anywhere, _spelling
 
 ROUTE = "/api/public/marketplace/"
-TYPES = ("applications", "plugins", "skills", "llms")
+TYPES = ("plugins", "skills", "llms")
 MARK = "PRD270-PRIVATE"
 TOP = 10 ** 9  # above any seeded row's count, so the test's rows lead the first page
 FORBIDDEN = {
@@ -69,7 +68,7 @@ STEMS = (
 )
 # The tables each reader may name, and the workspace tables none may (its SQL is recorded as it runs).
 READS_FROM = {
-    "applications": {"composio_apps_cache"}, "plugins": {"marketplace_plugins", "plugin_categories"},
+    "plugins": {"marketplace_plugins", "plugin_categories"},
     "skills": {"skills"}, "llms": {"llm_models"},
 }
 WORKSPACE_TABLES = (
@@ -83,7 +82,7 @@ PAGE_LIMIT, MAX_PAGES = 100, 100
 def engine():
     from core.database.database import get_database_url
 
-    tables = ("composio_apps_cache", "marketplace_plugins", "plugin_categories", "skills", "llm_models",
+    tables = ("marketplace_plugins", "plugin_categories", "skills", "llm_models",
               "workspace_enabled_skills", "workspace_models", "workspaces")
     try:
         eng = create_engine(get_database_url(), pool_pre_ping=True)
@@ -123,31 +122,6 @@ def _workspace(shop):
     shop.db.execute(text("INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), 'prd270 public reads')"),
                     {"id": str(ws)})
     return ws
-
-
-def _app(shop, name, status="ACTIVE", actions=TOP, logo="https://logos.prd270.test/app.svg"):
-    slug = f"prd270-{name}-{shop.tag}".lower()
-    return _add(shop, ComposioAppCache(
-        app_name=slug.upper(), app_slug=slug, display_name=f"{name} {shop.tag}", description=f"{name} for teams.",
-        logo_url=logo, categories=["crm", "", "sales"], auth_schemes=[f"{MARK}-auth"], action_count=actions,
-        trigger_count=3, status=status, app_metadata={"triggers": [{"config": f"{MARK}-trigger"}]},
-    ))
-
-
-def _internal_app(shop):
-    """An internal tool's cache row, ACTIVE and at the top (the seeded one when it exists)."""
-    name = sorted(INTERNAL_APP_NAMES)[0]
-    row = shop.db.query(ComposioAppCache).filter(ComposioAppCache.app_name == name).first()
-    if row is None:
-        return _app_named(shop, name)
-    row.status, row.action_count = "ACTIVE", TOP + 9
-    shop.db.flush()
-    return row
-
-
-def _app_named(shop, name):
-    return _add(shop, ComposioAppCache(app_name=name, app_slug=name.lower(), display_name=name, categories=[],
-                                       auth_schemes=[], action_count=TOP + 9, status="ACTIVE"))
 
 
 def _category(shop):
@@ -194,7 +168,7 @@ def _route(shop, name, serving="openrouter", status="active", installs=TOP, pric
 
 
 def _seed_every_type(shop):
-    return NS(app=_app(shop, "Pipeline"), plugin=_plugin(shop, "Closer kit", category=_category(shop)),
+    return NS(plugin=_plugin(shop, "Closer kit", category=_category(shop)),
               skill=_skill(shop, "brief-writing"), route=_route(shop, "Kimi"))
 
 
@@ -253,11 +227,14 @@ def test_every_public_type_has_a_reader_and_an_allowlist():
     assert set(READERS) == set(fields.ITEM_FIELDS) == {"agents", "playbooks", "packages", *TYPES}
 
 
-def test_only_active_applications_appear_and_never_an_internal_tool(shop):
-    listed, retired, internal = _app(shop, "Pipeline"), _app(shop, "Retired", status="INACTIVE"), _internal_app(shop)
-    apps = _by_key(shop, "applications")
-    assert listed.app_slug in apps and retired.app_slug not in apps and internal.app_slug not in apps
-    assert not any(key.upper() in INTERNAL_APP_NAMES for key in apps)
+def test_applications_are_no_public_type(shop):
+    """PRD-286 Wave 2: apps left the Marketplace for the workspace's Tools page, so the public read
+    of applications is gone: a 404 like any type with no reader, and never cached."""
+    resp = _get(shop, "applications")
+    assert resp.status_code == 404 and resp.json()["detail"] == public_api.NO_SUCH_TYPE
+    assert resp.headers["cache-control"] == "no-store"
+    assert "applications" not in READERS and "applications" not in fields.ITEM_FIELDS
+    assert not hasattr(fields, "APPLICATION_FIELDS")
 
 
 def test_only_approved_active_plugins_appear(shop):
@@ -321,7 +298,7 @@ def test_nothing_of_a_workspace_changes_an_answer(shop, monkeypatch):
     def never(*args, **kwargs):
         raise AssertionError("a public read asked for a workspace's state")
 
-    for name in ("_get_installed_ids", "_get_available_providers"):
+    for name in ("_get_installed_ids", "callable_providers"):
         monkeypatch.setattr(llm_marketplace, name, never)
     for name in ("get_entity_by_workspace", "get_entity_connections"):
         monkeypatch.setattr(EntityManager, name, never)
@@ -343,7 +320,7 @@ def test_a_field_off_the_allowlist_is_refused_before_it_is_answered():
     with pytest.raises(fields.FieldNotAllowed, match="security_status"):
         fields.display_item(fields.PLUGIN_FIELDS, key="p", name="Closer kit", security_status="safe")
     with pytest.raises(fields.FieldNotAllowed, match="isConnected"):
-        fields.display_item(fields.APPLICATION_FIELDS, key="gmail", name="Gmail", isConnected=True)
+        fields.display_item(fields.PLUGIN_FIELDS, key="p", name="Closer kit", isConnected=True)
     with pytest.raises(fields.FieldNotAllowed, match="isInstalled"):
         fields.display_item(fields.LLM_FIELDS, key="openrouter:m", name="M", isInstalled=True)
     with pytest.raises(fields.FieldNotAllowed, match="score"):
@@ -353,19 +330,6 @@ def test_a_field_off_the_allowlist_is_refused_before_it_is_answered():
 # ---------------------------------------------------------------------------
 # Each type's plain facts
 # ---------------------------------------------------------------------------
-
-
-def test_an_application_answers_its_slug_categories_counts_and_an_https_logo_only(shop):
-    listed = _app(shop, "Pipeline")
-    unsafe = [_app(shop, f"Logo {n}", logo=logo, actions=TOP - n) for n, logo in enumerate(
-        ("http://logos.prd270.test/a.svg", "javascript:alert(1)", "https://user:pw@logos.prd270.test/a.svg",
-         "https://logos.prd270.test/a b.svg", "https://[::1"))]
-    apps = _by_key(shop, "applications")
-    item = apps[listed.app_slug]
-    assert item["name"] == listed.display_name and item["icon"] == "https://logos.prd270.test/app.svg"
-    assert item["tags"] == ["crm", "sales"] and item["category"] == "crm" and item["requiredApps"] == []
-    assert item["actionCount"] == TOP and item["triggerCount"] == 3 and item["publisher"] == "Automatos"
-    assert all(apps[app.app_slug]["icon"] is None for app in unsafe)
 
 
 def test_a_plugin_answers_its_category_author_version_and_counts(shop):
@@ -418,15 +382,12 @@ def test_an_llm_route_s_price_tier_follows_the_member_catalogue(shop, prices, mo
 
 
 # ---------------------------------------------------------------------------
-# The route's rules, for the four types
+# The route's rules, for the three types
 # ---------------------------------------------------------------------------
 
 
 def _top_three(shop, kind):
     """Three rows of ``kind`` that lead its first page, in their answer order (most first)."""
-    if kind == "applications":
-        rows = [_app(shop, f"Top {rank}", actions=TOP + rank) for rank in range(3)]
-        return [row.app_slug for row in rows[::-1]]
     if kind == "plugins":
         rows = [_plugin(shop, f"Top {rank}", enables=TOP + rank) for rank in range(3)]
         return [str(row.id) for row in rows[::-1]]

@@ -11,9 +11,16 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core.composio.pending_connections import CONNECTED, EXPIRED, PENDING
 from core.models.composio import ComposioConnection, ComposioEntity
+
+
+def _merged_metadata(current: Optional[Dict[str, Any]], metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The row's connection metadata with the given keys merged in (prior keys kept, None skipped)."""
+    return {**(current or {}), **{k: v for k, v in (metadata or {}).items() if v is not None}}
 
 
 class EntityManager:
@@ -105,29 +112,17 @@ class EntityManager:
         return out
 
     def get_connected_apps(self, workspace_id: UUID) -> List[str]:
+        """The workspace's connected apps: its ``active`` rows, upper-cased. A read that never
+        writes (PRD-286 R1): a ``pending`` row is not connected until a listing settles it
+        from Composio's record, whatever account id it holds."""
         entity = self.get_entity_by_workspace(workspace_id)
         if not entity:
             return []
-        conns = self.get_entity_connections(str(entity["id"]))
-        result = []
-        for c in conns:
-            status = (c.get("status") or "").lower()
-            app = (c.get("app_name") or "").upper()
-            if not app:
-                continue
-            if status == "active":
-                result.append(app)
-            elif status == "pending" and c.get("connection_id"):
-                # OAuth completed on Composio side but our callback missed —
-                # treat as connected and lazily upgrade status to 'active'.
-                self.update_connection_status(
-                    entity_id=str(entity["id"]),
-                    app_name=app,
-                    status="active",
-                    connection_id=c["connection_id"],
-                )
-                result.append(app)
-        return result
+        return [
+            (c.get("app_name") or "").upper()
+            for c in self.get_entity_connections(str(entity["id"]))
+            if c.get("app_name") and (c.get("status") or "").lower() == CONNECTED
+        ]
 
     def get_connection_metadata(
         self, entity_id: int, app_name: str
@@ -154,8 +149,11 @@ class EntityManager:
         status: str = "pending",
         connection_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        commit: bool = True,
         **_: Any,
     ) -> None:
+        """Write the row's status (creating the row), with the account id and metadata when
+        given. ``commit=False`` only flushes, for a caller inside a transaction of its own."""
         try:
             entity_pk = int(entity_id)
         except Exception:
@@ -181,17 +179,38 @@ class EntityManager:
         # Used to pin per-workspace auth_config_id / auth_scheme so reconnects
         # reuse the same scheme that worked the first time.
         if metadata:
-            current = dict(row.connection_metadata or {})
-            current.update({k: v for k, v in metadata.items() if v is not None})
-            row.connection_metadata = current
+            row.connection_metadata = _merged_metadata(row.connection_metadata, metadata)
 
         # Set connected_at for active connections
         if status == "active":
             row.connected_at = row.connected_at or datetime.utcnow()
 
         row.last_synced_at = datetime.utcnow()
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         return None
+
+    def start_sign_in(self, entity_id: Any, app_name: str, metadata: Optional[Dict[str, Any]] = None) -> None:
+        """A sign-in starts (PRD-286 R1): in one write the row is ``pending`` with no account
+        id, the chosen auth config merged into its metadata, so no write leaves a pending row
+        holding an old account id."""
+        entity_pk = int(entity_id)
+        app = (app_name or "").upper()
+        row = (
+            self.db.query(ComposioConnection)
+            .filter(ComposioConnection.entity_id == entity_pk, ComposioConnection.app_name == app)
+            .first()
+        )
+        if row is None:
+            row = ComposioConnection(entity_id=entity_pk, app_name=app)
+            self.db.add(row)
+        row.status = PENDING
+        row.connection_id = None
+        row.connection_metadata = _merged_metadata(row.connection_metadata, metadata)
+        row.last_synced_at = datetime.utcnow()
+        self.db.commit()
 
     def update_connection_status(self, entity_id: str, app_name: str, status: str, **_: Any) -> bool:
         try:
@@ -217,21 +236,56 @@ class EntityManager:
         self.db.commit()
         return True
 
-    def remove_connection(self, entity_id: str, app_name: str) -> bool:
+    def mark_connected(self, entity_id: Any, app_name: str, connection_id: Optional[str]) -> bool:
+        """Set the row ``active`` with its Composio account id, only when it is not active
+        already, and say whether this call changed it (PRD-286 R8). One conditional UPDATE:
+        when two callers settle the same row at once, Postgres makes the second wait for the
+        first and then match nothing, so exactly one of them runs what becoming connected runs."""
         try:
             entity_pk = int(entity_id)
-        except Exception:
+        except (TypeError, ValueError):
             return False
-
-        app = (app_name or "").upper()
-        row = (
+        now = datetime.utcnow()
+        changed = (
             self.db.query(ComposioConnection)
-            .filter(ComposioConnection.entity_id == entity_pk, ComposioConnection.app_name == app)
-            .first()
+            .filter(
+                ComposioConnection.entity_id == entity_pk,
+                ComposioConnection.app_name == (app_name or "").upper(),
+                ComposioConnection.status != CONNECTED,
+            )
+            .update(
+                {
+                    ComposioConnection.status: CONNECTED,
+                    ComposioConnection.connection_id: connection_id,
+                    ComposioConnection.connected_at: func.coalesce(ComposioConnection.connected_at, now),
+                    ComposioConnection.last_synced_at: now,
+                },
+                synchronize_session=False,
+            )
         )
-        if not row:
-            return False
-        self.db.delete(row)
         self.db.commit()
-        return True
+        return changed == 1
 
+    def mark_expired(self, entity_id: Any, app_name: str) -> bool:
+        """Set the row ``expired`` only when it is ``active``, and say whether this call changed it
+        (PRD-286 Wave 5). One conditional UPDATE, as ``mark_connected``: when two detectors notice
+        the same expiry at once, the second matches nothing, so exactly one of them tells the owner.
+        The account id is kept: Composio's expiry event names the row by it."""
+        try:
+            entity_pk = int(entity_id)
+        except (TypeError, ValueError):
+            return False
+        changed = (
+            self.db.query(ComposioConnection)
+            .filter(
+                ComposioConnection.entity_id == entity_pk,
+                ComposioConnection.app_name == (app_name or "").upper(),
+                ComposioConnection.status == CONNECTED,
+            )
+            .update(
+                {ComposioConnection.status: EXPIRED, ComposioConnection.last_synced_at: datetime.utcnow()},
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        return changed == 1

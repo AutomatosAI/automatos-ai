@@ -284,6 +284,7 @@ def test_signals_make_one_model_call_that_records_one_suggestion_through_the_too
     assert len(wired.llm.calls) == 1 and wired.made_llm == [(shop.ws, None)]
     [built] = wired.built
     assert built["mode"].value == "check_in" and built["agent"].name == "Auto"
+    assert built["llm_manager"] is wired.llm  # PRD-285 §5.4: sized by the route of the model that answers
     task = built["task_description"]
     assert SIGNAL_SUMMARY in task and OPEN_TITLE in task and HIDDEN_TITLE in task
     assert "most check-ins should record nothing" in task.lower()
@@ -378,6 +379,7 @@ def test_an_agents_check_in_is_its_heartbeat_in_the_check_in_context_on_the_hear
     assert wired.signal_reads == [] and wired.made_llm == [(shop.ws, shop.agent)]
     [built] = wired.built
     assert built["mode"].value == "check_in" and built["agent"].id == shop.agent
+    assert built["llm_manager"] is wired.llm  # PRD-285 §5.4: sized by the route of the model that answers
     assert "Check the SEO dashboards for a drop." in built["task_description"]
     assert "most check-ins should record nothing" in built["task_description"].lower()
     assert all(context["check_in_agent_id"] == shop.agent for _name, context in wired.executed)
@@ -496,7 +498,7 @@ def test_check_in_is_a_background_lane_the_trial_never_pays_for():
     from services.credits.routing import can_pay, funding_for
 
     assert "check_in" in BACKGROUND_LANES and is_background_lane("check_in")
-    funding = funding_for("pro", Balance(trial=500), edition="saas", background=is_background_lane("check_in"))
+    funding = funding_for("pro", Balance(trial=500), billing=True, background=is_background_lane("check_in"))
     assert not can_pay(funding, 1)
 
 

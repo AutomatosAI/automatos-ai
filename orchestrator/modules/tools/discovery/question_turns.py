@@ -43,6 +43,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_schedule_playbook", "platform_update_system_setting", "platform_update_workspace_settings",
     "platform_update_brand_kit", "platform_propose_brand_kit", "platform_save_approved_brand_kit",
     "platform_create_workspace_skill", "platform_update_skill", "platform_set_skill_script_execution",
+    "platform_connect_app", "platform_disconnect_app",  # PRD-286 Wave 4: a connection, as the channel's
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
              "and where they do it themselves, in the product. Then offer to do it for them; if they say yes in "

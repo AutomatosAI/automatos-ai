@@ -21,10 +21,11 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.super_admin import require_super_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
-from core.models.core import LLMUsage, LLMModel, UserApiKey, Agent, RecipeExecution
+from core.models.core import LLMUsage, Agent, RecipeExecution
+from core.llm.model_size import route_row
 from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
-from core.credentials.encryption import get_encryption_service
+from core import editions
 from core.llm.providers import describe_usage_provider
 from api.llm_marketplace import route_capabilities
 from config import config
@@ -673,15 +674,9 @@ def _compared_route(db: Session, workspace_id: Any, since: datetime, raw: str) -
     )
     provider_slug = wanted_provider or (served.provider if served else None)
 
-    registry = None
-    if provider_slug:
-        registry = (
-            db.query(LLMModel)
-            .filter(LLMModel.model_id == mid, LLMModel.serving_provider == provider_slug)
-            .first()
-        )
-    if registry is None:
-        registry = db.query(LLMModel).filter(LLMModel.model_id == mid).first()
+    # PRD-285 §5.4: the route's row (on own_server, this workspace's server's), else a row by name
+    # that is never one server's own_server row.
+    registry = route_row(db, mid, provider_slug, workspace_id)
     return mid, provider_slug or (registry.serving_provider if registry else None), registry
 
 
@@ -874,37 +869,26 @@ def get_cost_projections(
 def _resolve_openrouter_key(workspace_id, db: Session, byok_only: bool = False) -> str:
     """
     Find the OpenRouter API key for a workspace.
-    Priority: BYOK key in user_api_keys → env OPENROUTER_API_KEY.
+    Priority: the workspace's own key as the resolver reads it (key_resolver.own_key) → env OPENROUTER_API_KEY.
     If byok_only=True, only returns workspace BYOK keys (blocks env fallback).
     Raises HTTPException 404 if not found.
 
-    F244 (night 7): in the local edition the owner pays for every call, so the
-    balance is the one on the key the calls use (core.llm.key_resolver). Night 7's
-    calls ran on the operator workspace's key, and the card said "No OpenRouter API
-    key configured" beside $22.65 of OpenRouter spend. The hosted edition keeps the
-    rule above: a tenant never reads the operator's balance.
+    F244 (night 7): where Automatos does not bill, the owner pays for every call, so the balance
+    is the one on the key the calls use (core.llm.key_resolver): night 7's card said "No OpenRouter
+    API key configured" beside $22.65 of spend on the operator workspace's key. Where it bills, the
+    rule above holds: a tenant never reads the operator's balance.
     """
-    if config.IS_LOCAL_EDITION and not byok_only:
+    if not editions.current().billing and not byok_only:
         from core.llm.key_resolver import resolve_provider_key
 
         resolved = resolve_provider_key(db, "openrouter", workspace_id=workspace_id)
         if resolved is not None:
             return resolved.api_key
-    row = (
-        db.query(UserApiKey)
-        .filter(
-            UserApiKey.workspace_id == workspace_id,
-            UserApiKey.provider == "openrouter",
-            UserApiKey.is_active.is_(True),
-        )
-        .order_by(UserApiKey.created_at.desc())
-        .first()
-    )
-    if row:
-        try:
-            return get_encryption_service().decrypt(row.encrypted_key)
-        except Exception:
-            logger.warning("Failed to decrypt OpenRouter key id=%s", row.id)
+    from core.llm.key_resolver import own_key
+
+    own = own_key(db, "openrouter", workspace_id)  # the key a call would use: lock, setting and switch hold
+    if own is not None:
+        return own.api_key
 
     if not byok_only:
         env_key = config.OPENROUTER_API_KEY
@@ -913,9 +897,9 @@ def _resolve_openrouter_key(workspace_id, db: Session, byok_only: bool = False) 
 
     raise HTTPException(
         404,
-        "No OpenRouter API key configured. Add one in Settings → API Keys."
+        "No OpenRouter API key configured. Add one in Settings → Model keys."
         if byok_only
-        else "No OpenRouter API key configured. Add one in Settings → API Keys or set OPENROUTER_API_KEY.",
+        else "No OpenRouter API key configured. Add one in Settings → Model keys or set OPENROUTER_API_KEY.",
     )
 
 

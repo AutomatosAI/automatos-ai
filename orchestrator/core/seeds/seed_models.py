@@ -205,7 +205,20 @@ def seed_models():
         """))
         
         db.commit()
-        
+
+        from config import config
+        from core.llm.bedrock_catalog import sync_locked_bedrock_catalog
+        from core.llm.own_server_catalog import sync_own_server_catalog
+        from core.llm.own_server_lock import sync_locked_own_server_catalog
+        from core.seeds.install_policy_seed import active_seed_policy
+
+        # PRD-285: the install's own model server's models, before an install lock has the last word.
+        sync_own_server_catalog(db, config.OWN_MODEL_MODELS, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+        policy = active_seed_policy()
+        if policy is not None:
+            sync_locked_bedrock_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+            sync_locked_own_server_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+
         # Verify
         result = db.execute(text("SELECT COUNT(*) FROM llm_models"))
         count = result.scalar()

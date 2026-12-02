@@ -7,7 +7,8 @@
  * - Every 1.3.0 runtime name is still planned in its area's surface file, exported by the host's SDK module and
  *   declared as a value; every 1.3.0 type is still declared in its area's .d.ts.
  * - What 1.4.0 adds is exactly its new names: one runtime name (proactive.useRateBrief) and the types of a message's
- *   parts, the brief's speaking row and its thumbs.
+ *   parts, the brief's speaking row and its thumbs. 1.5.0 adds fields only; 1.6.0 adds cards.ReplyExtras,
+ *   cards.replyWordsAreInExtras and two types. Nothing else appears since 1.3.0.
  * - A theme's 1.3.0 engines range (`^1.3.0`) admits this host's SDK, and BriefVoice is still placed with no props.
  */
 import { readFileSync } from 'fs'
@@ -36,8 +37,9 @@ const SNAPSHOT = JSON.parse(readFileSync(path.join(__dirname, 'support/sdk-1.3.0
 const DECLARED_VALUE = /^export declare (?:const|function|class|let|var) ([A-Za-z_$][\w$]*)/gm
 const DECLARED_TYPE = /^export (?:declare )?(?:type|interface) ([A-Za-z_$][\w$]*)/gm
 
-/** What 1.4.0 adds, area by area: nothing else may appear, and nothing of 1.3.0 may go. */
-const ADDED_IN_1_4_0: Readonly<Record<string, AreaSurface>> = {
+/** What 1.4.0 to 1.6.0 add, area by area: nothing else may appear, and nothing of 1.3.0 may go. */
+const ADDED_SINCE_1_3_0: Readonly<Record<string, AreaSurface>> = {
+  cards: { values: ['ReplyExtras', 'replyWordsAreInExtras'], types: ['ReplyExtraKind', 'ReplyExtrasProps'] },
   chat: { values: [], types: ['HostBriefPart', 'HostMessagePart', 'HostReplyChipsPart', 'HostSuggestionPart', 'HostTextPart'] },
   proactive: { values: ['useRateBrief'], types: ['BriefRated', 'BriefRating', 'RateBriefAction', 'RateBriefInput'] },
   voice: { values: [], types: ['BriefVoiceProps'] },
@@ -83,17 +85,17 @@ describe('SDK 1.4.0 — the 1.3.0 surface unchanged', () => {
     expect(missing(SNAPSHOT.areas[area].types, captured(declarationOf(area), DECLARED_TYPE))).toEqual([])
   })
 
-  it.each(AREAS)('%s adds exactly what 1.4.0 adds', (area) => {
+  it.each(AREAS)('%s adds exactly what 1.4.0 to 1.6.0 add', (area) => {
     const before = SNAPSHOT.areas[area]
-    const expected = ADDED_IN_1_4_0[area] ?? NOTHING_ADDED
+    const expected = ADDED_SINCE_1_3_0[area] ?? NOTHING_ADDED
     expect(added(before.values, planned(area))).toEqual(expected.values)
     expect(added(before.types, captured(declarationOf(area), DECLARED_TYPE))).toEqual(expected.types)
   })
 })
 
 describe('SDK 1.4.0 — a 1.3.0 theme on this host', () => {
-  it('is admitted: the host is 1.5.0 (1.5.0 adds fields only, no name), and ^1.3.0 accepts it', () => {
-    expect(Runtime.SDK_VERSION).toBe('1.5.0')
+  it('is admitted: the host meets ^1.6.0 (1.5.0 adds fields, 1.6.0 two card names), and ^1.3.0 accepts it', () => {
+    expect(satisfiesSdkRange('^1.6.0', Runtime.SDK_VERSION)).toBe(true)
     expect(satisfiesSdkRange('^1.3.0', Runtime.SDK_VERSION)).toBe(true)
   })
 

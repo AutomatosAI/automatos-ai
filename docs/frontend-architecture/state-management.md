@@ -173,14 +173,14 @@ graph TD
     A --> C{useAgentConfig(agentId)}
     A --> D{useAgentModelConfig(agentId)}
     A --> E{useAgentSkills(agentId)}
-    A --> F{useTools()}
+    A --> F{useWorkspaceApps()}
     A --> G{useSystemIcons()}
 
     B -- "Agent Data" --> H[Form State]
     C -- "Config Data" --> H
     D -- "Model Config Data" --> H
     E -- "Assigned Skills" --> H
-    F -- "Available Tools" --> H
+    F -- "Connected Apps" --> H
     G -- "Icon Mappings" --> H
 
     H -- "User Edits" --> I[handleSave]

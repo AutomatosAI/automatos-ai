@@ -113,6 +113,8 @@ ADMIN_ONLY = {
     "platform_set_power_mode", "platform_create_routing_rule", "platform_install_package",
     # PRD-251 Wave 1: the brand kit, as REST (PUT /brand-kit is workspace:manage).
     "platform_update_brand_kit",
+    # PRD-286 Wave 4: connecting and disconnecting an app, as REST (both routes are workspace:manage).
+    "platform_connect_app", "platform_disconnect_app",
 }
 
 

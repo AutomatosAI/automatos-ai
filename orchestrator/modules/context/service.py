@@ -24,7 +24,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from modules.context.budget import (
     DEFAULT_BUDGETS,
@@ -55,6 +55,7 @@ from core.observability.tracer import fire_assembly_trace
 from modules.context.sections.conversation import ConversationSection
 from modules.context.sections.skills import SKILL_BODIES_KEY, SkillsSection
 from modules.context.sections.tools import ToolLoadingStrategy, ToolsSection
+from modules.context.window_fit import base_budget, is_small_window, prompt_allowance, scaled_budget, small_window_budget, tool_tokens_sent
 
 # PRD-127: Ephemeral attachments
 from modules.attachments.resolver import (
@@ -63,6 +64,9 @@ from modules.attachments.resolver import (
     inject_parts_into_last_user_message,
 )
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from core.llm.model_size import CallRoute
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +118,22 @@ def _served_skill_bodies(ctx: SectionContext, sections_included: list[str]) -> l
     if SkillsSection.name not in sections_included:
         return []
     return [dict(body) for body in ctx.kwargs.get(SKILL_BODIES_KEY) or []]
+
+
+def _route_window(model: Optional[str], db_session: Any, route: Optional[CallRoute], default_total: int) -> int:
+    """The window a build is sized to (PRD-285 §5.4).
+
+    With no route, a route to any provider but your own server, or a model other than the route's, the
+    window by name as before. On your own server, the row for the server that receives the call. A build
+    that names no model (task mode: the agent row carries none, so it has always been sized at
+    ``default_total``) takes that window only when it is smaller, so a larger model's build is as before.
+    """
+    from core.llm.model_size import is_own_server
+
+    if route is None or not is_own_server(route.provider) or (model and model != route.model):
+        return get_context_window(model or "", db_session)
+    window = get_context_window(route.model, db_session, **route.window_args())
+    return window if model else min(window or default_total, default_total)
 
 
 class ContextService:
@@ -216,7 +236,7 @@ class ContextService:
 
         # --- 10. PRD-127: Inject attachment parts into messages ---
         formatted_messages, attachment_failures = await self._inject_attachments(
-            formatted_messages, attachment_ids, ctx.workspace_id, resolved_model_id
+            formatted_messages, attachment_ids, ctx.workspace_id, resolved_model_id, ctx.kwargs.get("llm_manager"),
         )
 
         elapsed_ms = (time.perf_counter() - start) * 1000
@@ -262,16 +282,16 @@ class ContextService:
             # --- 4. Render all sections in parallel ---
             rendered = await self._render_sections(sections, ctx)
 
-            # --- 5. Apply token budget (PRD-201 S3: sized to the model window) ---
-            budget = self._get_budget(mode, config, resolved_model_id, self._db_session)
+            # --- 5. Load tools (before the budget: a small window sets their tokens aside, PRD-285) ---
+            tools, tool_choice = await self._load_tools(config, ctx)
+
+            # --- 6. Apply token budget (PRD-201 S3: sized to the model window) ---
+            budget = await self._fitted_budget(mode, config, ctx, resolved_model_id, len(rendered), tools)
             included, trimmed_names = _budget_manager.allocate(rendered, budget)
 
-            # --- 6. Assemble system prompt (PRD-201 S4: cache-stable ordering), the AI rule last (PRD-264) ---
+            # --- 7. Assemble system prompt (PRD-201 S4: cache-stable ordering), the AI rule last (PRD-264) ---
             system_prompt, cacheable_prefix = self._assemble_prompt(included)
             system_prompt = with_rule_for_mode(system_prompt, mode, ctx.db_session, ctx.workspace_id, ctx.widget_mode)
-
-            # --- 7. Load tools ---
-            tools, tool_choice = await self._load_tools(config, ctx)
 
         return _Assembly(
             rendered=rendered, included=included, trimmed_names=trimmed_names, budget=budget,
@@ -281,13 +301,13 @@ class ContextService:
 
     async def _inject_attachments(
         self, messages: list[dict[str, Any]], attachment_ids: Optional[list[str]],
-        workspace_id: str, resolved_model_id: Optional[str],
+        workspace_id: str, resolved_model_id: Optional[str], llm_manager: Any = None,
     ) -> tuple[list[dict[str, Any]], list[dict]]:
         """Step 10 (PRD-127): the turn's attachments, in its last user message.
 
         Returns the messages and the attachments that could not be loaded
         (PRD-223 S0.3). A vision error reaches the caller; any other failure
-        tells the model the content did not arrive.
+        tells the model the content did not arrive. The call's manager names its server (PRD-285 §5.7).
         """
         if not attachment_ids:
             return messages, []
@@ -297,7 +317,7 @@ class ContextService:
             attachment_parts, attachment_failures = await resolver.resolve(
                 attachment_ids=[UUID(aid) for aid in attachment_ids],
                 workspace_id=UUID(workspace_id),
-                model_id=resolved_model_id or "",
+                model_id=resolved_model_id or "", llm_manager=llm_manager,
             )
             if attachment_parts:
                 messages = inject_parts_into_last_user_message(messages, attachment_parts)
@@ -351,6 +371,7 @@ class ContextService:
                 "token_estimate": s.token_estimate,
                 "rendered_nonempty": bool(s.content),
                 "trimmed": s.name in _trimmed_set,
+                "render_ms": s.render_ms,
             }
             for s in assembly.rendered
         ]
@@ -604,6 +625,7 @@ class ContextService:
         """Render all sections in parallel, catching per-section failures."""
 
         async def _safe_render(section: Any) -> RenderedSection:
+            started = time.perf_counter()
             try:
                 content = await section.render(ctx)
             except Exception:
@@ -612,13 +634,14 @@ class ContextService:
                     section.name,
                 )
                 content = ""
-
+            render_ms = round((time.perf_counter() - started) * 1000, 1)
             return RenderedSection(
                 name=section.name,
                 priority=section.priority,
                 content=content or "",
                 token_estimate=count_tokens(content or ""),
                 max_tokens=section.max_tokens,
+                render_ms=render_ms,
             )
 
         results = await asyncio.gather(
@@ -627,12 +650,36 @@ class ContextService:
         )
         return list(results)
 
+    async def _fitted_budget(
+        self, mode: ContextMode, config: ModeConfig, ctx: SectionContext, model: Optional[str],
+        section_count: int, tools: list[dict[str, Any]],
+    ) -> TokenBudget:
+        """The budget for this build, sized to the window of the call's own model (PRD-285 §5.4).
+
+        The caller's ``llm_manager`` (a ``build_context`` keyword) names the provider, workspace,
+        server and output budget. On a small window the tool definitions and the prompt's allowance
+        are set aside too (§5.5 rule 3), less any a model on your own server cannot use (§5.7).
+        """
+        from core.llm.model_size import route_of  # the LLM stack loads on first use, not with this module
+        from core.llm.request_fit import checks_the_fit
+
+        route = route_of(ctx.kwargs.get("llm_manager"))
+        budget = self._get_budget(mode, config, model, self._db_session, route=route)
+        if not is_small_window(mode, config, budget) or not checks_the_fit(budget.total, route):
+            return budget
+        tool_tokens = await tool_tokens_sent(tools, self._db_session, route)
+        set_aside = tool_tokens + prompt_allowance(section_count)
+        return self._get_budget(mode, config, model, self._db_session, route=route, set_aside=set_aside)
+
     @staticmethod
     def _get_budget(
         mode: ContextMode,
         config: ModeConfig,
         model: Optional[str] = None,
         db_session: Any = None,
+        *,
+        route: Optional[CallRoute] = None,
+        set_aside: int = 0,
     ) -> TokenBudget:
         """Resolve the token budget for this mode, sized to the model window.
 
@@ -650,34 +697,30 @@ class ContextService:
         ``available_for_sections`` never goes negative on a small model. The
         priority-≤2-never-dropped invariant lives in ``TokenBudgetManager`` and
         is untouched.
+
+        PRD-285: on your own server the window is its own server's row
+        (``_route_window``). Behind the size rules' gate (``request_fit.checks_the_fit``)
+        a small window reserves the call's own output budget and sets aside the margin
+        and ``set_aside`` (``modules.context.window_fit``); any other small window is
+        scaled as before (``scaled_budget``).
         """
-        base = DEFAULT_BUDGETS.get(mode) or TokenBudget(
-            total=128_000,
-            reserved_for_response=4_096,
-            reserved_for_messages=0,
-        )
+        from core.llm.request_fit import checks_the_fit
 
-        reserved_response = base.reserved_for_response
-        reserved_messages = base.reserved_for_messages
-
+        base = base_budget(mode)
         if config.max_tokens is not None:
             # A deliberate per-mode cap keeps its designed reservations (e.g. the
             # heartbeat tick's 8000/2048) — no scaling.
-            total = config.max_tokens
-        else:
-            total = get_context_window(model or "", db_session) or base.total
-            if 0 < total < base.total:
-                # Small MODEL window — shrink the 128k-sized absolute reservations
-                # so available_for_sections never goes negative.
-                scale = total / base.total
-                reserved_response = max(512, int(reserved_response * scale))
-                reserved_messages = int(reserved_messages * scale)
-
-        return TokenBudget(
-            total=total,
-            reserved_for_response=reserved_response,
-            reserved_for_messages=reserved_messages,
-        )
+            return TokenBudget(total=config.max_tokens, reserved_for_response=base.reserved_for_response,
+                               reserved_for_messages=base.reserved_for_messages)
+        total = _route_window(model, db_session, route, base.total) or base.total
+        if 0 < total < base.total and checks_the_fit(total, route):
+            # Your own server's small window: the answer, the margin, the tools and the
+            # prompt's allowance come off before the sections get their share.
+            return small_window_budget(base, total, route.output_budget, set_aside)
+        if 0 < total < base.total:
+            return scaled_budget(base, total)
+        return TokenBudget(total=total, reserved_for_response=base.reserved_for_response,
+                           reserved_for_messages=base.reserved_for_messages)
 
     @staticmethod
     def _assemble_prompt(sections: list[RenderedSection]) -> tuple[str, Optional[str]]:

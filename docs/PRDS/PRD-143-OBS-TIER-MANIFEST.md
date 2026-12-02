@@ -30,7 +30,7 @@ its own dial, never set it.
 
 ---
 
-## Locked obs/analytics HTTP routers (12)
+## Locked obs/analytics HTTP routers (11)
 
 Router-wide `require_super_admin` (`orchestrator/core/auth/super_admin.py`) —
 every endpoint on these routers returns **403 "Super admin only"** for any
@@ -72,8 +72,19 @@ note does not re-lock it.
 | `orchestrator/api/composio_analytics.py` | `/api/analytics/composio` |
 | `orchestrator/api/database_analytics.py` | `/api/database/analytics` |
 | `orchestrator/api/execution_history.py` | `/api/execution-history` |
-| `orchestrator/api/kpi_api.py` | `/api/kpi` |
 | `orchestrator/api/reports.py` | `/api/reports` |
+
+### Relaxed to own-workspace admin — `orchestrator/api/kpi_api.py`
+
+Not in the table above: every endpoint in `kpi_api.py` (`/api/kpi/cost-tracker`,
+`/api/kpi/agent-performance`, `/api/kpi/playbook-metrics`, `/api/kpi/approval-gates`,
+`/api/kpi/decisions-needed`) is a read-only GET strictly filtered by
+`ctx.workspace_id` backing Command Centre dashboard widgets (including the
+default-visible Cost Tracker). Like `analytics_real.py` (`ws_router`) and
+`llm_analytics.py` (`router`), it carries router-wide `require_workspace_admin`
+so workspace owners/admins across Clerk, Enterprise OIDC sessions, and paired
+devices can read their own workspace's KPIs while plain members and API-key
+principals remain 403 (`test_prd143_obs_routers_batch2.py`).
 
 Prefix-collision notes for sign-off (Open Q1):
 

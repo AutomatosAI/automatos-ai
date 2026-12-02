@@ -48,8 +48,10 @@ class ModelUsageTracker:
         """
         try:
             # Get model pricing information
+            from core.llm.model_size import not_own_server_clause  # PRD-285 §5.4: never one server's row
+
             model = self.db.query(LLMModel).filter(
-                LLMModel.model_id == model_id
+                LLMModel.model_id == model_id, not_own_server_clause()
             ).first()
             
             if not model:

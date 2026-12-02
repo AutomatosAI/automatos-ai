@@ -1,0 +1,1248 @@
+suite: Enterprise install-wide Bedrock model lock (PRD-284 US-201)
+# Made-up values of the right shape: example.com is reserved for examples.
+# Both the API Deployment and the migration Job include automatos.apiEnv. Positive tests assert
+# against both; failedTemplate assertions target templates/migrate-job.yaml because helm-unittest
+# reports render failures against the first template in reverse alphabetical order.
+templates:
+  - templates/api-deployment.yaml
+  - templates/migrate-job.yaml
+release:
+  name: demo
+  namespace: automatos
+set:
+  existingSecret: automatos-secrets
+  edition:
+    authEdition: enterprise
+    enterprise:
+      publicUrl: https://automatos.example.com
+      clientIpHeader: X-Real-IP
+      oidc:
+        issuer: https://id.example.com/realms/automatos
+        clientId: automatos
+  database:
+    sslmode: verify-full
+    caConfigMap: database-ca
+tests:
+  # ── unlocked default & edition isolation ─────────────────────────────────────
+  - it: leaves all model lock and derived embedding env vars unset when models.provider is empty
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: S3_VECTORS_DIMENSION}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FIELD_EMBEDDING_DIM}
+          any: true
+
+  - it: renders cleanly when edition.enterprise.models is null (upgrade compatibility)
+    set:
+      edition: {enterprise: {models: null}}
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+
+  - it: still allows manual LLM and embedding keys in config when models.provider is empty
+    template: templates/api-deployment.yaml
+    set:
+      config:
+        LLM_PROVIDER: bedrock
+        EMBEDDING_PROVIDER: bedrock
+        EMBEDDING_MODEL: amazon.titan-embed-text-v2:0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: LLM_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER, value: bedrock}
+
+  - it: ignores edition.enterprise.models in the local edition
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        authEdition: local
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER}
+          any: true
+
+  - it: ignores edition.enterprise.models in the saas edition and emits zero ENTERPRISE_* model env vars
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        authEdition: saas
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER}
+          any: true
+
+  # ── valid locked Bedrock configurations ──────────────────────────────────────
+  - it: renders single direct foundation model with implicit default/system and Titan v2 in API and migrate Job
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "amazon.nova-lite-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "amazon.nova-lite-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "amazon.nova-lite-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL, value: "amazon.titan-embed-text-v2:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_MODEL, value: "amazon.titan-embed-text-v2:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: S3_VECTORS_DIMENSION, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FIELD_EMBEDDING_DIM, value: "1024"}
+
+  - it: renders multi-model config with foundation model, EU inference profile and explicit default/system in API and migrate Job
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            default: eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            system: amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "amazon.nova-lite-v1:0,eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "amazon.nova-lite-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL, value: "amazon.titan-embed-text-v2:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_MODEL, value: "amazon.titan-embed-text-v2:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: S3_VECTORS_DIMENSION, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FIELD_EMBEDDING_DIM, value: "1024"}
+
+  - it: deduplicates repeated chat model entries and defaults system to default when omitted
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+                - amazon.nova-lite-v1:0
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            default: eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: true
+        AWS_REGION: eu-west-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "amazon.nova-lite-v1:0,eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+
+  - it: accepts us., apac., au., jp. and global. inference profiles in matching AWS regions
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - us.anthropic.claude-haiku-4-5-20251001-v1:0
+                - global.anthropic.claude-sonnet-4-6
+            default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: us-east-1
+    asserts:
+      - hasDocuments:
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0,global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "us.anthropic.claude-haiku-4-5-20251001-v1:0"}
+
+  - it: accepts apac. and au. inference profiles in ap-southeast-2
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - apac.anthropic.claude-haiku-4-5-20251001-v1:0
+                - au.anthropic.claude-sonnet-4-6
+            default: au.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: ap-southeast-2
+    asserts:
+      - hasDocuments:
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "apac.anthropic.claude-haiku-4-5-20251001-v1:0,au.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "au.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "au.anthropic.claude-sonnet-4-6"}
+
+  - it: accepts apac. and jp. inference profiles in ap-northeast-1
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - apac.anthropic.claude-haiku-4-5-20251001-v1:0
+                - jp.anthropic.claude-sonnet-4-6
+            default: jp.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: ap-northeast-1
+    asserts:
+      - hasDocuments:
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "apac.anthropic.claude-haiku-4-5-20251001-v1:0,jp.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "jp.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "jp.anthropic.claude-sonnet-4-6"}
+
+  - it: accepts global. inference profile in any region
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - global.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - hasDocuments:
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: "global.anthropic.claude-sonnet-4-6"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: "global.anthropic.claude-sonnet-4-6"}
+
+  # ── refusal: all-or-none half-locked states ──────────────────────────────────
+  - it: refuses foundationModels set when models.provider is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.provider is empty.*all-or-none install lock"
+
+  - it: refuses inferenceProfiles set when models.provider is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            chat:
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.provider is empty.*all-or-none install lock"
+
+  - it: refuses default set when models.provider is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            default: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.provider is empty.*all-or-none install lock"
+
+  - it: refuses system set when models.provider is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            system: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.provider is empty.*all-or-none install lock"
+
+  - it: refuses embedding set when models.provider is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            embedding: amazon.titan-embed-text-v2:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.provider is empty.*all-or-none install lock"
+
+  # ── refusal: unsupported provider / missing chat or embedding ────────────────
+  - it: refuses any provider other than bedrock
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: anthropic
+            chat:
+              foundationModels:
+                - claude-haiku-4-5
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.provider must be "bedrock" \(ENTERPRISE_LLM_PROVIDER\)'
+
+  - it: refuses locked bedrock when both chat lists are empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat must list at least one model"
+
+  - it: refuses locked bedrock when embedding is empty
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edition.enterprise.models.embedding is required when edition.enterprise.models.provider is "bedrock"'
+
+  - it: refuses an unknown embedding model ID
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: cohere.embed-english-v3
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.embedding must be a supported Bedrock embedding model"
+
+  # ── refusal: embedding models inside chat lists ──────────────────────────────
+  - it: refuses amazon.titan-embed-* inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.titan-embed-text-v2:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must not include embedding model IDs"
+
+  - it: refuses cohere.embed-* inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - cohere.embed-multilingual-v3
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must not include embedding model IDs"
+
+  - it: refuses embedding model ID inside chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - eu.cohere.embed-english-v3
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.inferenceProfiles must not include embedding model IDs"
+
+  # ── refusal: prefix placement & geography mismatches ─────────────────────────
+  - it: refuses inference profile prefix inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must contain direct foundation model IDs without an inference profile prefix"
+
+  - it: refuses non-canonical prefix inside chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - uk.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-west-2
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.inferenceProfiles entries must start with a canonical Bedrock inference profile prefix"
+
+  - it: refuses bare foundation model ID inside chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.inferenceProfiles entries must start with a canonical Bedrock inference profile prefix"
+
+  - it: refuses us. inference profile in an eu-* AWS_REGION
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - us.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'profile prefix "us\." does not match config.AWS_REGION \(eu-north-1\)'
+
+  - it: refuses eu. inference profile in a us-* AWS_REGION
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: us-east-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'profile prefix "eu\." does not match config.AWS_REGION \(us-east-1\)'
+
+  - it: refuses apac. inference profile in a non-ap-* AWS_REGION
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - apac.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'profile prefix "apac\." does not match config.AWS_REGION \(eu-north-1\)'
+
+  - it: refuses au. inference profile in ap-northeast-1 (requires ap-southeast-*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - au.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: ap-northeast-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'profile prefix "au\." does not match config.AWS_REGION \(ap-northeast-1\)'
+
+  - it: refuses jp. inference profile in ap-southeast-2 (requires ap-northeast-*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - jp.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: ap-southeast-2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'profile prefix "jp\." does not match config.AWS_REGION \(ap-southeast-2\)'
+
+  # ── refusal: default & system model validation ───────────────────────────────
+  - it: refuses more than one chat model without an explicit default
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+              inferenceProfiles:
+                - eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.default is required when more than one chat model is listed"
+
+  - it: refuses default model not in the combined chat list
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            default: eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.default must be one of the chat models listed"
+
+  - it: refuses system model not in the combined chat list
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            system: eu.anthropic.claude-haiku-4-5-20251001-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.system must be one of the chat models listed"
+
+  # ── refusal: missing workload identity or AWS_REGION ─────────────────────────
+  - it: refuses locked bedrock without config.AWS_USE_WORKLOAD_IDENTITY
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'requires config.AWS_USE_WORKLOAD_IDENTITY: "true"'
+
+  - it: refuses locked bedrock when config.AWS_USE_WORKLOAD_IDENTITY is false
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "false"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'requires config.AWS_USE_WORKLOAD_IDENTITY: "true"'
+
+  - it: refuses locked bedrock without config.AWS_REGION
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires a non-empty config.AWS_REGION"
+
+  # ── refusal: raw config keys managed by edition.enterprise.models ────────────
+  - it: refuses ENTERPRISE_LLM_PROVIDER in raw config in enterprise edition
+    template: templates/migrate-job.yaml
+    set:
+      config:
+        ENTERPRISE_LLM_PROVIDER: bedrock
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.ENTERPRISE_LLM_PROVIDER: in the enterprise edition the chart sets it from edition.enterprise"
+
+  - it: refuses ENTERPRISE_ALLOWED_MODELS in raw config in enterprise edition
+    template: templates/migrate-job.yaml
+    set:
+      config:
+        ENTERPRISE_ALLOWED_MODELS: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.ENTERPRISE_ALLOWED_MODELS: in the enterprise edition the chart sets it from edition.enterprise"
+
+  - it: refuses ENTERPRISE_DEFAULT_MODEL in raw config in enterprise edition
+    template: templates/migrate-job.yaml
+    set:
+      config:
+        ENTERPRISE_DEFAULT_MODEL: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.ENTERPRISE_DEFAULT_MODEL: in the enterprise edition the chart sets it from edition.enterprise"
+
+  - it: refuses ENTERPRISE_SYSTEM_MODEL in raw config in enterprise edition
+    template: templates/migrate-job.yaml
+    set:
+      config:
+        ENTERPRISE_SYSTEM_MODEL: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.ENTERPRISE_SYSTEM_MODEL: in the enterprise edition the chart sets it from edition.enterprise"
+
+  - it: refuses ENTERPRISE_EMBEDDING_MODEL in raw config in enterprise edition
+    template: templates/migrate-job.yaml
+    set:
+      config:
+        ENTERPRISE_EMBEDDING_MODEL: amazon.titan-embed-text-v2:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.ENTERPRISE_EMBEDDING_MODEL: in the enterprise edition the chart sets it from edition.enterprise"
+
+  - it: refuses raw config.LLM_PROVIDER when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        LLM_PROVIDER: bedrock
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.LLM_PROVIDER cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.LLM_MODEL when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        LLM_MODEL: amazon.nova-lite-v1:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.LLM_MODEL cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.EMBEDDING_PROVIDER when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        EMBEDDING_PROVIDER: bedrock
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.EMBEDDING_PROVIDER cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.EMBEDDING_MODEL when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        EMBEDDING_MODEL: amazon.titan-embed-text-v2:0
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.EMBEDDING_MODEL cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.VECTOR_STORE_DIMENSIONS when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        VECTOR_STORE_DIMENSIONS: "1024"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.VECTOR_STORE_DIMENSIONS cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.S3_VECTORS_DIMENSION when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        S3_VECTORS_DIMENSION: "1024"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.S3_VECTORS_DIMENSION cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.FIELD_EMBEDDING_DIM when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        FIELD_EMBEDDING_DIM: "1024"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.FIELD_EMBEDDING_DIM cannot be set when edition.enterprise.models.provider is set"
+
+  - it: refuses raw config.AWS_BEARER_TOKEN_BEDROCK when models.provider is set
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+        AWS_BEARER_TOKEN_BEDROCK: not-a-real-token
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.AWS_BEARER_TOKEN_BEDROCK cannot be set when edition.enterprise.models.provider is set"
+
+  # ── refusal: unknown keys, malformed entries & migration Job parity ──────────
+  - it: refuses unknown keys under edition.enterprise.models
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            unknownKey: foo
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.unknownKey is not a supported key"
+
+  - it: refuses unknown keys under edition.enterprise.models.chat
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              extraModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.extraModels is not a supported key"
+
+  - it: refuses commas or whitespace inside a model ID
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - "amazon.nova-lite-v1:0,amazon.nova-pro-v1:0"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "with no wildcards, whitespace or commas"
+
+  - it: refuses wildcards in chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - "amazon.nova-*"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "with no wildcards, whitespace or commas"
+
+  - it: refuses wildcards in chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "eu.anthropic.claude-*"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "valid Bedrock model ID after the profile prefix.*with no wildcards, whitespace or commas"
+
+  - it: refuses double geography prefixes in chat.inferenceProfiles (eu.us.*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "eu.us.anthropic.claude-sonnet-4-6"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain a double inference profile prefix"
+
+  - it: refuses double geography prefixes in chat.inferenceProfiles (global.eu.*)
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "global.eu.anthropic.claude-sonnet-4-6"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain a double inference profile prefix"
+
+  - it: refuses scalar edition.enterprise.models instead of a map
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models: "bedrock"
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models must be a map of provider, chat, default, system and embedding"
+
+  - it: refuses scalar chat.foundationModels instead of a list
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels: "amazon.nova-2-lite-v1:0"
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must be a list of Bedrock foundation model IDs"
+
+  - it: refuses non-string entries inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - 123
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels entries must be strings"
+
+  - it: refuses unquoted boolean false for config.AWS_USE_WORKLOAD_IDENTITY
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: false
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'requires config.AWS_USE_WORKLOAD_IDENTITY: "true"'
+
+  - it: refuses bare profile prefix without a model ID in chat.inferenceProfiles
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              inferenceProfiles:
+                - "eu."
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.inferenceProfiles entries must start with a canonical Bedrock inference profile prefix"
+
+  - it: refuses global. inference profile inside chat.foundationModels
+    template: templates/migrate-job.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - global.anthropic.claude-sonnet-4-6
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "edition.enterprise.models.chat.foundationModels must contain direct foundation model IDs without an inference profile prefix"

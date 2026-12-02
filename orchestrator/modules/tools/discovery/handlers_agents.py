@@ -11,6 +11,7 @@ from modules.tools.discovery.agent_listing import (
     assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
 )
 from modules.tools.discovery.agent_made_by import describes_the_agent, lists_the_team
+from modules.tools.discovery.agent_profiles import profiles_of
 from modules.tools.discovery.agent_runtime import sets_the_runtime_on_create, sets_the_runtime_on_update
 from services.session_capability_gaps import agent_session_view
 
@@ -127,6 +128,7 @@ def _described(db: Session, agent: Any) -> Dict[str, Any]:
         **runs_on(config, mc.get("model_id") or config.get("model") or config.get("llm_model"),
                   mc.get("provider") or config.get("provider") or config.get("llm_provider")),
         "runtime": _runtime_of(config),
+        **profiles_of(agent),  # #371: public_id, runtime_profile, memory_profile (PRD-274)
         **agent_session_view(agent),  # F430: a CLI agent's session tools and its skills' gaps
         "temperature": mc.get("temperature"),
         "max_tokens": mc.get("max_tokens"),
@@ -219,10 +221,11 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
     model_id = params.get("model_id") or params.get("model")  # back-compat
     model_note = None
     if model_id:
-        from api.llm_marketplace import _get_or_create_from_cache
+        from api.llm_marketplace import route_for_workspace
         from core.llm.model_policy import check_model_for_agent
 
-        resolved = _get_or_create_from_cache(db, model_id, params.get("provider"))
+        # PRD-285: a model on your own model server only through the row for the server serving this workspace
+        resolved = route_for_workspace(db, model_id, params.get("provider"), workspace_id)
         not_offered = _model_not_offered(resolved, model_id)
         if not_offered:
             default_id = model_config.get("model_id")
@@ -355,10 +358,10 @@ def _validate_update_model(db: Session, workspace_id: UUID, agent: Any, params: 
     model_id = params.get("model_id")
     if not model_id:
         return None, None
-    from api.llm_marketplace import _get_or_create_from_cache
+    from api.llm_marketplace import route_for_workspace
     from core.llm.model_policy import check_model_for_agent
 
-    route = _get_or_create_from_cache(db, model_id, params.get("provider"))
+    route = route_for_workspace(db, model_id, params.get("provider"), workspace_id)  # PRD-285: the serving server's row
     not_offered = _model_not_offered(route, model_id)
     if not_offered:
         current = (agent.model_config or {}).get("model_id") or "the default model"

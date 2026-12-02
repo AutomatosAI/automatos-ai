@@ -121,7 +121,7 @@ Every cell is sourced: **(m)** = read from munder's code; **(v)** = verified on 
 | **Codex** | hooks | `CODEX_HOME` per agent + `config.toml` tables (m, v) | Claude-shaped, identity (v) | `Stop` | ChatGPT login; **this machine is on an API key** (v) | ✓ |
 | **Grok** | hooks | `GROK_HOME` exists (m); munder writes a *global* `~/.grok/hooks/` file instead (m) — §13 | Claude events, **camelCase fields**, snake_case names; extras `PostToolUseFailure`, `PermissionDenied`, `StopFailure`, `Notification` (m) | `Stop` | xAI login (?) | ✗ |
 | Kimi Code | hooks (?) | (?) — munder ships no bridge; "supports lifecycle hooks" (m) | (?) | `Stop` (?) | Moonshot login (?) | ✗ |
-| Antigravity | hooks | none in munder — writes *global* `~/.gemini/config/hooks.json` + `antigravity-cli/hooks.json`, merged under a key (m) | `PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop`; **event name passed as argv**, payload carries none (m) | `Stop` | Google login (m) | ✗ |
+| **Antigravity** | hooks (updated, PRD-283) | per-session `--settings <plugin_dir>/settings.json` + `--add-dir <plugin_dir>` ephemeral plugin in `<state_dir>/sessions/.host-config/<task_id>/` (inside `off_limits`, outside `extra_dirs`; v: `agy 1.5.20` macOS) | `SessionStart, PreInvocation, PreToolUse, PostToolUse, Stop`; camelCase protojson with `hookEventName` and nested `toolCall`; `PreToolUse` lift is `{"decision": "auto_approve"}` under `toolPermission: "request-review"` (v) | `process_exit` (`-p`) | Google OAuth in OS keyring; refuse `modelProvider: "gemini"` API-key mode; offline probe: `~/.gemini/antigravity-cli/installation_id` exists (v), though whether it survives `agy /logout` is unverified (PRD-283 Verify #2), so a signed-out CLI is caught at runtime by `authentication required` | ✓ |
 | Gemini CLI | hooks | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` per agent; auth stays in the normal home, settings are layered (m) | `SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent` → translated (m) | `AfterAgent`→`Stop` | Google login (m) | ✗ |
 | OpenCode | hooks | `OPENCODE_CONFIG_DIR` per agent; plugin in `plugin/` **and** `plugins/` (m) | `tool.execute.before/after`, `session.idle` (m) | `session.idle`→`Stop` | BYOK, or OAuth into *another vendor's* plan — see §9.4 | ✗ |
 | Pi | hooks | `PI_CODING_AGENT_DIR` per agent; extension; copies `models.json` (m) | `tool_call, tool_result, agent_end` (m) | `agent_end`→`Stop` | BYOK (m) | ✗ |
@@ -174,8 +174,8 @@ class CliPreset:
     # ── hooks ───────────────────────────────────────────────────────────── (rev 2)
     hook_events: FrozenSet[str]               # the bus events THIS CLI can deliver
     hook_timeout_literal: Any                 # what the CLI's config expects: 540 (s) / 30 (s) / 30000 (ms)
-    allow_is_silence: bool                    # agy: any stdout object = a decision; allow = write nothing
-    event_name_source: EventNameSource        # payload | argv   (agy passes the event on argv)
+    allow_is_silence: bool                    # unused by agy 1.5.20 (PRD-283: silence denies under request-review; explicit auto_approve allows)
+    event_name_source: EventNameSource        # payload | argv   (Copilot camelCase-only hooks pass --event; agy 1.5.20 sends hookEventName in payload)
 
     # ── environment ─────────────────────────────────────────────────────────
     config_home_env: Optional[str]            # "CODEX_HOME", "GROK_HOME", "OPENCODE_CONFIG_DIR", …
@@ -226,8 +226,9 @@ class CliAdapter(Protocol):
     def render_response(self, event: str, reply: CanonicalReply) -> Optional[str]:   # rev 2
         """The bus's answer (allow / deny+reason / block+reason / additionalContext /
         continue=false) → the bytes THIS CLI expects on the hook's stdout. None =
-        write nothing. Claude and Codex: the Claude wire shape. Gemini/agy/grok:
-        {decision, reason}. agy: allow MUST be None (§5)."""
+        write nothing. Claude and Codex: the Claude wire shape. Gemini/grok:
+        {decision, reason}. agy 1.5.20 (PRD-283): PreToolUse allow → {decision: "auto_approve"},
+        deny → {decision: "deny", reason}, PostToolUse/Stop → {}."""
 
     def tool_intent(self, tool_name: str, tool_input: Mapping[str, Any]) -> ToolIntent:
         """What the call DOES, not what it is called: a class plus the fields the
@@ -282,11 +283,8 @@ those shims teach, now preset fields:
 
 - **Gemini and Grok** want `{decision: "deny", reason}` where Claude wants
   `hookSpecificOutput.permissionDecision`. A name map, nothing more.
-- **Antigravity fail-closes on any stdout object.** An empty or decision-less JSON object is a
-  DENY. So `allow` must be *no output at all* → `allow_is_silence: true`, and `render_response`
-  returns `None`. Get this wrong and every tool call in an agy session is refused.
-- **Antigravity's payload carries no event name** — munder passes it as argv to the shim →
-  `event_name_source: argv`.
+- **Antigravity (`agy 1.5.20`, updated in PRD-283):** munder's older shim assumed empty stdout meant allow (`allow_is_silence: true`). Verified live on `agy 1.5.20` in headless `-p` under `toolPermission: "request-review"`, empty stdout and `{"decision": "allow"}` both auto-deny; `PreToolUse` requires explicit `{"decision": "auto_approve"}` to allow and `{"decision": "deny", "reason": ...}` to hard-block.
+- **Antigravity event name (`agy 1.5.20`, updated in PRD-283):** payloads now carry camelCase `hookEventName` (as well as `conversationId`, `transcriptPath`, `cwd`, and nested `toolCall`); `event_name_source: argv` (`--event`) remains useful as a fallback (and is used by Copilot's camelCase-only hooks).
 
 Where the translation lives: **in the host, in the adapter — not in per-CLI shims.** munder ships
 one shim per CLI because its shim is the translator. Ours (`hook_shim.py`) forwards bytes and
@@ -373,7 +371,7 @@ shortest budget there is. munder shipped that through v0.3.7 and every worker di
 | Claude | `timeout` | s | 540 (gated events), 60 | hold-open for the approvals inbox, under the CLI's 600 s default |
 | Codex | `timeout` | s | **30** | clears cold-start by two orders; caps a wedged shim well under 600 |
 | Gemini | `timeout` | **ms** | 30000 | munder's value |
-| Antigravity | `timeout` | — | 0 | munder writes 0 and it works there; treat as unverified |
+| Antigravity | `timeout` | s | **600** (PreToolUse), **60** | verified on `agy 1.5.20` (default `30 s`; PRD-283 D5) |
 
 Hence `hook_timeout_literal` on the preset: the value the CLI's own config expects, verbatim, not a
 number the host converts. Verifiable for Codex with no model spend: `codex app-server` →
@@ -610,7 +608,7 @@ plan, are not.** `auth_probe` per preset, checked in `preflight()`, refusing wit
 | **Codex** | ChatGPT login | `auth.json` exists **and** mode ≠ `api_key` (`codex doctor` reports it) | `OPENAI_API_KEY`, `CODEX_API_KEY`, `OPENAI_BASE_URL` |
 | Grok | xAI — **verify** | (?) | `XAI_API_KEY` (?) |
 | Kimi | Moonshot — **verify** | (?) | (?) |
-| Antigravity | Google | in `~/.gemini` (m) | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| Antigravity | Google account (OAuth in the OS keyring) | `~/.gemini/antigravity-cli/installation_id` exists and `settings.json` is not in `modelProvider: "gemini"` API-key mode (v, PRD-283). The marker shows `agy` was set up, not that it is still signed in (the files left after `agy /logout` are unrecorded); `turn_end.py` catches `authentication required` at runtime | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `VERTEX_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, the Gemini/Vertex base URLs, `ANTIGRAVITY_*`, `AGY_*`; keeps `GOOGLE_CLOUD_PROJECT` (`presets.py`) |
 | Gemini CLI | Google | in `GEMINI_CLI_HOME` (m) | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 | **Copilot** | GitHub Copilot seat | `config.json` names the account and holds no plaintext token (keychain), else `gh auth status` (Copilot runs `gh auth token` itself) | `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_ALLOW_ALL`, `COPILOT_PROVIDER_*` (BYOK), … (`presets.py`) |
 | Cursor | Cursor | `cursor-agent models` lists "for this account" (v) | `CURSOR_API_KEY` (?) |
@@ -721,7 +719,7 @@ CI-only, no spend, no live CLI (workspace rule).
 - **Policy neutrality**: the existing `policy` suite re-run through `ToolIntent` for both CLIs —
   identical verdicts. This is the proof the rules did not change.
 - **Translation round trip**: a recorded payload per event per CLI → canonical → the reply →
-  `render_response` → the bytes that CLI documents. **agy allow → `None`.** Gemini deny →
+  `render_response` → the bytes that CLI documents. **agy 1.5.20 allow → `{"decision": "auto_approve"}` (PRD-283).** Gemini deny →
   `{decision, reason}`.
 - **Turn end**: `stop_hook` ends on `Stop`; `process_exit` ends on exit and reads stdout;
   `pty_idle` ends after the quiet window and marks the ticket `ungated`.
@@ -824,7 +822,7 @@ verified*, the order that keeps every step shippable is:
 | 0 | the §8.2 filter, the seam with Claude alone | fixes a live bug; proves the refactor is behaviour-neutral |
 | 1 | **Codex** | tier-2, identity translation, every fact verified except the six in §6.10; binary present |
 | 2 | **Gemini CLI**, **Grok** | tier-2 with a name-map translation each; Gemini's isolation story is the cleanest of the twelve (munder); Grok needs D-5 and the binary |
-| 3 | **Antigravity** | tier-2 but global-config write + argv event names + fail-closed allow — three sharp edges, all modelled by rev 2 fields |
+| 3 | **Antigravity** | **Shipped on macOS (PRD-283); Linux and Windows wait on S2.2.** Verified on `agy 1.5.20`: hooks tier via `-p`, per-session `--settings` (`toolPermission: "request-review"`) + `--add-dir` ephemeral plugin (zero global or repo writes), camelCase translation with `{"decision": "auto_approve"}` lift, Streamable HTTP MCP via `call_mcp_tool` |
 | 4 | **Kimi** | tier-2 *if* its hooks are as munder says; nobody has written the bridge — a genuine spike |
 | 1b | **Copilot** | PRD-253: hooks tier after all (the seed row above was read from munder's code, not the binary); `copilot -p`, a per-agent `COPILOT_HOME`, identity translation; built right after Codex for the bank PoC |
 | 5 | **Cursor** | seed tier; blocked on D-3; Cursor is on this machine and its `--output-format stream-json` print mode is worth a look as a structured-stdout bridge before declaring it ungated |

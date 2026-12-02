@@ -13,9 +13,14 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { get: getMock } }))
 
 import {
+  type ProviderRegistry,
   STATIC_PROVIDER_FALLBACK,
   chatProviders,
+  endpointLabel,
+  endpointNote,
+  endpointPlaceholder,
   hostsVendorModels,
+  keyIsOptional,
   keyPlaceholder,
   loadProviderRegistry,
   providerNotes,
@@ -110,5 +115,76 @@ describe('helpers', () => {
 
   it('chat providers exclude key-only ones', () => {
     expect(chatProviders(STATIC_PROVIDER_FALLBACK).map((p) => p.slug)).not.toContain('cohere')
+  })
+})
+
+describe('your own model server (PRD-285)', () => {
+  const ownServerRegistry: ProviderRegistry = {
+    edition: 'enterprise',
+    providers: [
+      STATIC_PROVIDER_FALLBACK.providers[0],
+      STATIC_PROVIDER_FALLBACK.providers[5],
+      {
+        ...STATIC_PROVIDER_FALLBACK.providers[0],
+        slug: 'own_server',
+        label: 'Your own model server',
+        kind: 'own',
+        free: true,
+        platform_key: false,
+        endpoint_placeholder: 'http://model-server:8000/v1',
+        setup_note: 'Include /v1 in the address if your server needs it.',
+        key_optional: true,
+      },
+    ],
+  }
+
+  it('lets its key be empty, and no other provider\'s', () => {
+    expect(keyIsOptional(ownServerRegistry, 'own_server')).toBe(true)
+    expect(keyIsOptional(ownServerRegistry, 'openai')).toBe(false)
+    expect(keyIsOptional(ownServerRegistry, 'azure')).toBe(false)
+    expect(keyIsOptional(STATIC_PROVIDER_FALLBACK, 'own_server')).toBe(false)
+  })
+
+  it('calls its address field "Address", and Azure\'s still "Endpoint"', () => {
+    expect(endpointLabel(ownServerRegistry, 'own_server')).toBe('Address')
+    expect(endpointLabel(ownServerRegistry, 'azure')).toBe('Endpoint')
+  })
+
+  it('has no address note where the edition does not guard it', () => {
+    expect(endpointNote(ownServerRegistry, 'own_server')).toBeNull()
+    expect(endpointNote(STATIC_PROVIDER_FALLBACK, 'azure')).toBeNull()
+  })
+})
+
+describe('your own model server on a shared install (PRD-285 Wave 4)', () => {
+  const note = 'This install calls only a public https:// address.'
+  const guardedRegistry: ProviderRegistry = {
+    edition: 'saas',
+    providers: [
+      STATIC_PROVIDER_FALLBACK.providers[0],
+      { ...STATIC_PROVIDER_FALLBACK.providers[5], endpoint_note: note },
+      {
+        ...STATIC_PROVIDER_FALLBACK.providers[0],
+        slug: 'own_server',
+        label: 'Your own model server',
+        kind: 'own',
+        byok: true,
+        platform_key: false,
+        endpoint_placeholder: 'https://models.example.com/v1',
+        endpoint_note: note,
+        key_optional: true,
+      },
+    ],
+  }
+
+  it('offers it for a workspace key, as the registry says', () => {
+    expect(providersForByok(guardedRegistry).map((p) => p.slug)).toContain('own_server')
+  })
+
+  it('carries the public https:// example and the note for its address, and Azure\'s note too', () => {
+    expect(endpointPlaceholder(guardedRegistry, 'own_server')).toBe('https://models.example.com/v1')
+    expect(endpointNote(guardedRegistry, 'own_server')).toBe(note)
+    expect(endpointNote(guardedRegistry, 'azure')).toBe(note)
+    expect(endpointNote(guardedRegistry, 'openai')).toBeNull()
   })
 })

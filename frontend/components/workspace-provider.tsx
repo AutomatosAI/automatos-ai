@@ -5,6 +5,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
+import { enterpriseWorkspaceHeaders, withSession } from '@/lib/enterprise/session-transport'
 
 const ACCEPT_INVITATION_ROUTE = /^\/accept-invitation(\/|$|\?)/
 
@@ -46,9 +47,9 @@ export interface WorkspaceOnboarding {
  */
 export interface WorkspaceExposure {
     plan: string
-    display_name?: string
-    display_price_usd?: number
-    price_label?: string
+    display_name?: string | null
+    display_price_usd?: number | null
+    price_label?: string | null
     families: Record<string, boolean>
     marketplace_depth: number
     /** Visibility per gated nav key (e.g. { analytics: false, team: false }). */
@@ -73,6 +74,8 @@ export interface Workspace {
     socials?: WorkspaceSocialsState
     /** `available` is the SaaS plan gate for Auto Live, `enabled` this workspace's own switch. */
     voiceLive?: WorkspaceVoiceLiveState
+    /** PRD-289: the install has rooms switched on (ROOMS_ENABLED); false until the server says so. */
+    rooms?: boolean
     webhookUrl?: string
     webhookKey?: string
     settings?: {
@@ -150,6 +153,7 @@ function workspaceFrom(data: any): Workspace {
         onboarding: data.onboarding ?? undefined,
         socials: data.socials ?? undefined,
         voiceLive: data.voice_live ?? undefined,
+        rooms: data.rooms === true,
         webhookUrl: data.webhook_url,
         webhookKey: data.webhook_key,
         settings: data.settings || {},
@@ -188,14 +192,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             setIsLoading(true)
             const token = await getToken()
 
+            // PRD-277 US-501: enterprise names the workspace its session provider stored and
+            // sends the session cookie (withSession); every other edition sends what it sent before.
             const response = await fetch(
                 `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`,
-                {
+                withSession({
                     headers: {
                         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                        ...enterpriseWorkspaceHeaders(),
                         'Content-Type': 'application/json',
                     },
-                }
+                })
             )
 
             if (await followPendingInvitation(response)) return

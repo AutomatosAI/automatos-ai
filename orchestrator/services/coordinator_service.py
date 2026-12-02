@@ -625,7 +625,7 @@ def _narrate_mission(
         origin_chat = cfg.get("origin_chat_id") if isinstance(cfg, dict) else None
 
         from core.database.database import SessionLocal
-        from services.chat_messenger import deliver_background_message
+        from services.chat_messenger import ORIGIN_AGENT_KEY, deliver_background_message
 
         # PRD-227 P227-RVW-1: narration must NEVER commit or roll back the
         # coordinator's SHARED session. ChatService.save_message hard-commits,
@@ -651,7 +651,7 @@ def _narrate_mission(
                 chat_id=str(origin_chat) if origin_chat else None,
                 clerk_user_id=getattr(run, "created_by", None),
                 link_type="mission",
-                link_id=str(run.id),
+                link_id=str(run.id), author_agent_id=cfg.get(ORIGIN_AGENT_KEY) if isinstance(cfg, dict) else None,
             )
             # PRD-227 P227-RVW-5: flush the trailing chat_changed pg_notify so the
             # open launching chat lights up at SSE latency. save_message hard-commits

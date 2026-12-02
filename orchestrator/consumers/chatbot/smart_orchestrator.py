@@ -173,6 +173,7 @@ class SmartChatOrchestrator:
         attachment_ids: Optional[List[str]] = None,
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
+        llm_manager: Optional[Any] = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request for the LLM.
@@ -191,6 +192,8 @@ class SmartChatOrchestrator:
             complexity_assessment: Optional PRD-68 AutoBrain assessment
             attachment_ids: PRD-127 ephemeral attachments to resolve
             model_id: PRD-127 model identifier for vision capability check
+            llm_manager: PRD-285 §5.5 — the turn's manager: the prompt is sized
+                to its model's window, output budget and tools
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -269,6 +272,7 @@ class SmartChatOrchestrator:
             user_name=self.state.user_name,
             # PRD-206 S7: the driving human for the Q7 private-scope guard.
             viewer_subject_id=viewer_subject_id,
+            llm_manager=llm_manager,  # PRD-285 §5.5: sized to the call's own model
         )
 
         # ─── 4. Update conversation state ───

@@ -225,7 +225,7 @@ class ActivityService:
             )
             chats = (
                 self.db.query(Chat)
-                .filter(ws_filter, Chat.updated_at >= since)
+                .filter(ws_filter, Chat.updated_at >= since, Chat.room_kind.is_(None))  # PRD-289: only a room has a room_kind; its members alone see it
                 .order_by(desc(Chat.updated_at))
                 .limit(max_rows)
                 .all()
@@ -1070,7 +1070,7 @@ class ActivityService:
         return scheduled_task_items(self.db, self.workspace_id, now, horizon)
 
     def _social_post_items(self, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:
-        """PRD-251 D10 (US-307): scheduled social posts (services/activity_social_items.py)."""
+        """PRD-251 D10 (US-307): the social posts still to go out (services/activity_social_items.py)."""
         return social_post_items(self.db, self.workspace_id, now, horizon)
 
     def _board_task_sla_items(

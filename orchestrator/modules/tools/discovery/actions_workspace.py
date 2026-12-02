@@ -122,8 +122,12 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
         name="platform_list_connected_apps",
         description=(
             "List external apps connected to the workspace via Composio (Slack, "
-            "Gmail, GitHub, etc.) with connection status. Use to check what "
-            "integrations are available before using Composio tools."
+            "Gmail, GitHub, etc.), and the apps the workspace's agents need that "
+            "are not connected yet, with the agents that need each. Use to check "
+            "what integrations are available before using Composio tools, and before "
+            "saying an app is connected after a sign-in. To connect one, "
+            "platform_connect_app with its app_name; to disconnect one, "
+            "platform_disconnect_app with its app_name (the person approves first)."
         ),
         category="integrations",
         parameters={

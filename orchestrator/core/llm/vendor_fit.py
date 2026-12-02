@@ -37,8 +37,10 @@ from core.llm.providers import (
     REGISTRY,
     ProviderSpec,
     env_api_key,
+    env_key_counts_for_chat,
     get_spec,
     mismatched_vendor,
+    never_rerouted,
     normalize_slug,
     openrouter_model_id,
     openrouter_prefix_for,
@@ -76,8 +78,10 @@ def _routes_for_prefixed(spec: ProviderSpec, model: str) -> List[Route]:
 
 
 def _routes(spec: ProviderSpec, model: str) -> Optional[List[Route]]:
-    """The providers to try for ``model``, best first; None when ``spec`` serves it."""
-    if spec.adapter in _OWN_ID_ADAPTERS:
+    """The providers to try for ``model``, best first; None when ``spec`` serves it. A provider
+    whose model field is the server's own name (``names_as_given``: Azure, your own model server,
+    PRD-285 §5.1) serves whatever it is given."""
+    if spec.adapter in _OWN_ID_ADAPTERS or spec.names_as_given:
         return None
     if "/" in model:
         return None if spec.hosts_vendor_models else _routes_for_prefixed(spec, model)
@@ -90,7 +94,8 @@ def _routes(spec: ProviderSpec, model: str) -> Optional[List[Route]]:
 
 def _has_key(slug: str, service_name: str) -> bool:
     """Does the manager's key chain (credential store, operator workspace, env) hold
-    a key for ``slug``? The same tiers ``LLMManager._load_config_from_settings`` reads."""
+    a key for ``slug``? The same tiers ``LLMManager._load_config_from_settings`` reads, the env key
+    only where it counts for a chat call (``env_key_counts_for_chat``, PRD-287 R7)."""
     from core.llm import manager
     from core.llm.workspace_keys import get_platform_workspace_key
 
@@ -98,7 +103,7 @@ def _has_key(slug: str, service_name: str) -> bool:
     value = (spec.enum_value if spec else None) or slug
     cred = manager.get_credential_data(value, service_name=service_name) or {}
     return bool(cred.get("api_key") or cred.get("api_token")
-                or get_platform_workspace_key(value) or env_api_key(slug))
+                or get_platform_workspace_key(value) or (env_key_counts_for_chat(slug) and env_api_key(slug)))
 
 
 @lru_cache(maxsize=WARNED_MISMATCHES)
@@ -120,6 +125,10 @@ def fitted(service_name: str, model: Optional[str]) -> Tuple[Optional[str], Opti
     if not model:
         return None, model
     from core.llm import manager
+    from core.llm.model_policy_install import current_install_policy
+
+    if current_install_policy() is not None:
+        return None, model
 
     try:
         provider, own_model = manager.get_provider_and_model_from_settings(service_name)
@@ -146,10 +155,15 @@ def keyless_via_openrouter(load: ConfigLoader, service_name: str, provider: Opti
     """``load(service_name, provider, model)``, re-loaded on OpenRouter (the model in
     OpenRouter's id form: a Claude is dotted) when the provider it names has no key,
     OpenRouter lists that vendor and OpenRouter has a key. Unchanged otherwise, so a
-    keyless call with no OpenRouter key fails as it did."""
+    keyless call with no OpenRouter key fails as it did, and so does a call for a provider whose
+    calls are never rerouted (your own model server, PRD-285 §5.6)."""
     config = load(service_name, provider, model)
+    from core.llm.model_policy_install import current_install_policy
+
+    if current_install_policy() is not None:
+        return config
     slug = normalize_slug(config.provider.value) or config.provider.value
-    if config.api_key or slug == OPENROUTER or not openrouter_prefix_for(slug):
+    if config.api_key or slug == OPENROUTER or never_rerouted(slug) or not openrouter_prefix_for(slug):
         return config
     if not _has_key(OPENROUTER, service_name):
         return config

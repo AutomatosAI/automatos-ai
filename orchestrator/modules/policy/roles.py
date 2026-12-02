@@ -106,7 +106,8 @@ class WorkspaceRole(str, Enum):
 # Canonical strings (G1): ``resource:action``; ``resource:*`` is the full grant
 # on a resource. Deliberate shape (dossier auth-identity C.2, S3–S6 specs):
 #
-# - ``viewer`` is read-only: no create/update/delete/execute anywhere.
+# - ``viewer`` is read-only: no create/update/delete/execute anywhere. The one
+#   exception is ``rooms:post`` below: a viewer talks in the rooms they are in.
 # - ``editor`` authors and runs but does not destroy or administer:
 #   create/read/update on the five content/execution resources, plus
 #   ``execute`` on agents/missions/playbooks (S3/S4: "editor can" create,
@@ -117,6 +118,13 @@ class WorkspaceRole(str, Enum):
 #   ``owner`` changes member roles, manages/deletes/bills the workspace.
 # - ``socials:approve`` (PRD-251 D6) approves a social post for publishing:
 #   owner, admin and editor hold it; a viewer never does.
+# - ``rooms:*`` (PRD-289 team chat, D8): ``rooms:read`` reads the rooms the
+#   person is a member of (every role); ``rooms:post`` posts in them (every
+#   role; mentioning an agent also needs ``agents:execute``); ``rooms:create``
+#   makes a room, whose maker is its room owner (owner, admin, editor);
+#   ``rooms:manage`` renames, deletes and changes the members of ANY room in the
+#   workspace, member or not (owner, admin). A room's own owner manages that
+#   room without it. Reading a room always needs its membership.
 ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
     WorkspaceRole.OWNER: frozenset({
         "workspace:manage", "workspace:delete", "workspace:billing",
@@ -125,6 +133,7 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "agents:*", "missions:*", "playbooks:*", "documents:*", "knowledge:*",
         "audit:view",
         "socials:approve",
+        "rooms:*",
     }),
     WorkspaceRole.ADMIN: frozenset({
         "workspace:manage",
@@ -132,6 +141,7 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "agents:*", "missions:*", "playbooks:*", "documents:*", "knowledge:*",
         "audit:view",
         "socials:approve",
+        "rooms:*",
     }),
     WorkspaceRole.EDITOR: frozenset({
         "members:read",
@@ -141,11 +151,13 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "documents:create", "documents:read", "documents:update",
         "knowledge:create", "knowledge:read", "knowledge:update",
         "socials:approve",
+        "rooms:create", "rooms:read", "rooms:post",
     }),
     WorkspaceRole.VIEWER: frozenset({
         "members:read",
         "agents:read", "missions:read", "playbooks:read",
         "documents:read", "knowledge:read",
+        "rooms:read", "rooms:post",
     }),
 }
 
@@ -168,3 +180,42 @@ def workspace_has_permission(role: Optional[str], permission: str) -> bool:
         return True
     resource = permission.split(":", 1)[0]
     return f"{resource}:*" in permissions
+
+
+# ---------------------------------------------------------------------------
+# A module's permission keys (PRD-288 D16)
+# ---------------------------------------------------------------------------
+
+# A module names its permission keys ``<namespace>.<slug>:<name>``. Which workspace roles hold
+# one is decided by its name alone: ``read`` from viewer up, ``write`` from editor up, and
+# ``manage`` and every other name by admins and owners. ``ROLE_PERMISSIONS`` is unchanged:
+# a module's keys are not core's resources, and a workspace cannot change this rule yet.
+MODULE_KEY_READ = "read"
+MODULE_KEY_WRITE = "write"
+MODULE_KEY_MANAGE = "manage"
+MODULE_KEY_SEPARATOR = ":"
+_MODULE_KEY_HOLDERS: Dict[str, FrozenSet[WorkspaceRole]] = {
+    MODULE_KEY_READ: frozenset(WorkspaceRole),
+    MODULE_KEY_WRITE: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR}),
+}
+_MODULE_KEY_DEFAULT_HOLDERS: FrozenSet[WorkspaceRole] = frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN})
+
+
+def module_key_held(role: Optional[str], key: str) -> bool:
+    """True when workspace ``role`` holds a module's permission key ``key`` (PRD-288 D16).
+
+    ``key`` is ``<namespace>.<slug>:<name>``; its name decides: ``read`` is held from viewer up,
+    ``write`` from editor up, ``manage`` and any other name by admin and owner. ``None`` or an
+    unknown role, and a key with no name, hold nothing (fail-closed, as :func:`workspace_has_permission`).
+    The caller resolves the role: the local operator and a super admin are ``owner``.
+    """
+    if not role or not isinstance(key, str) or MODULE_KEY_SEPARATOR not in key:
+        return False
+    try:
+        role_enum = WorkspaceRole(role)
+    except ValueError:
+        return False
+    name = key.rsplit(MODULE_KEY_SEPARATOR, 1)[1]
+    if not name:
+        return False
+    return role_enum in _MODULE_KEY_HOLDERS.get(name, _MODULE_KEY_DEFAULT_HOLDERS)

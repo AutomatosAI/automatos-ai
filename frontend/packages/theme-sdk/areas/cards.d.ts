@@ -11,9 +11,14 @@
  * marks and controls in the look's tokens, and their calls are the host's (Start and Hide, Check again, the brief's
  * thumbs). Each throws, naming the card and the prop, when a prop is of the wrong kind; a row, an item or a line that
  * isn't one is left out. What a card hands back (a row, Start's answer, a calibration answer) is a frozen copy.
+ *
+ * SDK 1.6.0 adds ReplyExtras: the host's own cards under one of Auto's replies, for what the reply carries, as Studio
+ * draws them. A theme places it once under each reply, so a card core adds later appears with no release of the theme.
+ * replyWordsAreInExtras says when one of those cards holds the reply's words, so the theme doesn't draw them twice.
  */
 import type { ReactElement, ReactNode } from 'react'
 
+import type { HostChatMessage } from './chat'
 import type {
   Brief,
   BriefRow,
@@ -318,6 +323,23 @@ export interface ReplyChipsProps {
   readonly className?: string
 }
 
+/** A kind of card a reply can carry beyond its words. New kinds may be added in a later 1.x. */
+export type ReplyExtraKind = 'brief' | 'suggestion' | 'connect_app' | 'calibration' | 'follow_up' | 'reply_chips'
+
+export interface ReplyExtrasProps {
+  /** A message the chat area handed out (useChatController's `messages`). Any other value draws nothing. */
+  readonly message: HostChatMessage
+  /** The kinds this theme draws itself, which the host then leaves out. Default: none. An unknown name is ignored. */
+  readonly skip?: readonly ReplyExtraKind[]
+  /**
+   * Sends one of the reply's chips as the person's message. Chips are drawn only when this is given; a theme gives it on
+   * the conversation's newest message only. The calibration card's Something's off goes through it too, and is
+   * disabled without it. Returning false (the controller's `send` refused: a turn is running) gives the chips back.
+   */
+  readonly onReply?: (reply: string) => void
+  readonly className?: string
+}
+
 /** The host's tool approval card for `data` (a protected surface). */
 export declare function ToolApproval(props: ToolApprovalProps): ReactElement
 
@@ -394,3 +416,22 @@ export declare function CalibrationCard(props: CalibrationCardProps): ReactEleme
 
 /** Two or three answers under Auto's last message, gone once a newer one exists; a tap hands its text to `onReply` once. */
 export declare function ReplyChips(props: ReplyChipsProps): ReactElement
+
+/**
+ * The host's own cards under one of Auto's replies (SDK 1.6.0), for what the reply carries, as Studio draws them: the
+ * day's brief and the open suggestions, the "Connect <App>" cards, the calibration card, the follow-up lines, then the
+ * reply chips (only with `onReply`). Each takes the width the theme gives it, with `className` on its wrapper. It draws
+ * nothing for a message the chat area did not hand out, for a person's message, and when the reply carries nothing it
+ * would draw. Place it once under each reply: a card core adds later appears with no release of the theme. The brief
+ * and calibration cards hold the reply's own words: ask `replyWordsAreInExtras(message, skip)` before drawing
+ * `message.text` under it, so the words never show twice.
+ */
+export declare function ReplyExtras(props: ReplyExtrasProps): ReactElement | null
+
+/**
+ * True when a card ReplyExtras draws for this message holds the reply's words (the day's brief, or the calibration), so
+ * a theme that places ReplyExtras does not draw `message.text` for it as well. `skip` is the same list the theme gives
+ * ReplyExtras: a kind it skips is not counted. False for a message the chat area did not hand out. A `skip` that is
+ * not a list throws a TypeError.
+ */
+export declare function replyWordsAreInExtras(message: HostChatMessage, skip?: readonly ReplyExtraKind[]): boolean

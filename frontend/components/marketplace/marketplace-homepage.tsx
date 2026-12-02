@@ -23,7 +23,7 @@ import { SyncButton } from './cloud/sync-button'
 import { CloudItemsLayer } from './cloud/cloud-items-layer'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { useMarketplaceTabs } from './marketplace-tab-set'
-import { POPULAR_TITLE, VISITOR_EYEBROW, VISITOR_LEDE } from './public/copy'
+import { MEMBER_LEDE, POPULAR_TITLE, VISITOR_EYEBROW, VISITOR_LEDE } from './public/copy'
 import { apiClient, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { useFeaturedItems, useToggleFeatured } from '@/hooks/use-marketplace-api'
@@ -250,10 +250,6 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
           <MarketplacePackagesTab searchQuery={searchQuery} />
         </TabsContent>
 
-        <TabsContent value="tools" className="mt-0">
-          <tabs.Tools searchQuery={searchQuery} />
-        </TabsContent>
-
         <TabsContent value="agents" className="mt-0">
           <MarketplaceAgentsTab searchQuery={searchQuery} />
         </TabsContent>
@@ -276,7 +272,8 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
 
 export function MarketplaceHomepage() {
   const { workspaceId } = useWorkspace()
-  const { isAdmin } = useSystemRole()
+  // AdminWorkspaceSwitcher reads /api/admin/analytics/dashboard (strictly super_admin-only).
+  const { isAdmin, isSuperAdmin } = useSystemRole()
   // Signed out on SaaS: the public reads, the visitor's tabs and words (PRD-270 §5.7, one page).
   const { signedIn, source } = useMarketplaceAccess()
   const tabs = useMarketplaceTabs()
@@ -344,11 +341,11 @@ export function MarketplaceHomepage() {
         title="Community"
         titleAccent="Marketplace"
         eyebrow={signedIn ? 'Workspace · what to install' : VISITOR_EYEBROW}
-        lede={signedIn ? 'Tools, agents, skills, and playbooks shared by the community. Install with one click; everything is sandboxed and reversible.' : VISITOR_LEDE}
+        lede={signedIn ? MEMBER_LEDE : VISITOR_LEDE}
         actions={
           <>
             <SyncButton />
-            {isAdmin && (
+            {isSuperAdmin && (
               <AdminWorkspaceSwitcher onWorkspaceChange={handleAdminWorkspaceChange} />
             )}
             <Badge variant="outline" className="text-xs px-2.5 py-1 border-border">

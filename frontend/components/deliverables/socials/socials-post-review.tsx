@@ -11,9 +11,20 @@
  * - Request changes needs a comment; reject takes an optional reason.
  * - F256: a post with no channel publishes nothing, so Approve waits for one and says why;
  *   with ``onEdit`` (the Queue) the hint opens the post to add one (3 Oct 2026).
- * - Approve & post now approves and publishes at once (socials-approve-post-now.tsx).
+ * - One Approve (17 Nov 2026, Gerard: "are you sure, are you really sure?"): one button, whose
+ *   label says what the server does with the post (studio/queue-model.ts `approveLabel`):
+ *   "Approve · posts 12:00" schedules it into its slot (planned, else a schedule kept from before an
+ *   edit), "Approve & post now to X" publishes it at once on its one click (it sends `post_now`, and
+ *   the server publishes only if it agrees), and plain "Approve" leaves it approved. The separate
+ *   Approve & post now and its second question are gone; only unsourced claims still ask first (D7).
+ *   A publish that did not start after the approval says so ("Approved, but posting didn't start").
+ * - PRD-251D US-D108: a post whose file was made before its last change to what a render reads
+ *   (`file_current` false) is refused by the server, so Approve is off, and the sentence the
+ *   server refuses with says so beside Render again, the full render that makes the file from the
+ *   post as it is. The Queue's pane and the editor's approve card both show it here.
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -22,12 +33,13 @@ import type { SocialPost } from '@/lib/api-client'
 import {
   SOCIAL_POST_REVIEW_STALE_MESSAGE,
   useApproveSocialPost,
+  useRenderSocialPost,
   useSocialPostAction,
   type SocialPostAction,
 } from '@/hooks/use-socials-api'
-import { ApproveAndPostNow } from './socials-approve-post-now'
 import { SOCIAL_COMMENT_MAX_CHARS } from './socials-status'
-import { hasChannels, unsourcedClaims } from './socials-review'
+import { FILE_OLDER_THAN_WORDS, hasChannels, unsourcedClaims } from './socials-review'
+import { approveLabel, approvePostsNow } from './studio/queue-model'
 
 type Asking = 'changes' | 'reject' | null
 
@@ -102,8 +114,8 @@ interface SocialsPostReviewProps {
   post: SocialPost
   /** Unsaved edits on screen: approving them would approve what the server does not have. */
   dirty: boolean
-  /** PRD-251B US-B111: the Queue's wording, "Approve · publishes HH:MM". */
-  approveLabel?: string
+  /** The time Approve's label reads the post's slot against (the Queue's clock); now by default. */
+  now?: Date
   /** PRD-251B US-B111: Request changes sends the post back to Auto instead of its author. */
   sendBack?: SendBack
   /** PRD-251B US-B111: more actions beside these (the Queue's Make another take). */
@@ -127,7 +139,31 @@ function NoChannelHint({ onEdit }: { onEdit?: () => void }) {
   )
 }
 
-export function SocialsPostReview({ post, dirty, approveLabel = 'Approve', sendBack, extra, onEdit }: SocialsPostReviewProps) {
+/** PRD-251D US-D108: the full render of a post that has a file, here and in its Activity card (post-notices.tsx). */
+export const RENDER_AGAIN = 'Render again'
+
+/** Whether the post's file is older than what it holds. A post read without the flag counts as
+ * current, as the server counts a post with no render record. */
+export function fileOlderThanWords(post: Pick<SocialPost, 'file_current'>): boolean {
+  return post.file_current === false
+}
+
+/** The sentence in place of a working Approve, and the full render that makes the file again
+ * (off while the screen holds unsaved edits: it would render the post as it was saved). */
+function FileOlderHint({ postId, disabled }: { postId: string; disabled: boolean }) {
+  const render = useRenderSocialPost()
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="text-xs text-muted-foreground">{FILE_OLDER_THAN_WORDS}</p>
+      <Button size="sm" variant="outline" onClick={() => render.mutate({ postId })} disabled={disabled || render.isLoading}>
+        {render.isLoading && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />}
+        {RENDER_AGAIN}
+      </Button>
+    </div>
+  )
+}
+
+export function SocialsPostReview({ post, dirty, now, sendBack, extra, onEdit }: SocialsPostReviewProps) {
   const [asking, setAsking] = useState<Asking>(null)
   const [confirmClaims, setConfirmClaims] = useState<string[] | null>(null)
   const [stale, setStale] = useState(false)
@@ -135,6 +171,8 @@ export function SocialsPostReview({ post, dirty, approveLabel = 'Approve', sendB
   const approve = useApproveSocialPost({ onStale: () => setStale(true), onUnsourced: setConfirmClaims })
   const busy = act.isLoading || approve.isLoading
   const goesNowhere = !hasChannels(post)
+  const fileOlder = fileOlderThanWords(post)  // PRD-251D US-D108: the server refuses its approval
+  const approveOff = busy || dirty || confirmClaims !== null || goesNowhere || fileOlder
 
   // A new version on screen is the one to review: a confirmation for the old one goes.
   useEffect(() => {
@@ -144,7 +182,7 @@ export function SocialsPostReview({ post, dirty, approveLabel = 'Approve', sendB
   const run = (action: SocialPostAction) => act.mutate({ postId: post.id, action }, { onSuccess: () => setAsking(null) })
   const approveShown = (overrideUnsourced = false) => {
     setStale(false)
-    approve.mutate({ postId: post.id, contentHash: post.content_hash, overrideUnsourced })
+    approve.mutate({ postId: post.id, contentHash: post.content_hash, overrideUnsourced, postNow: approvePostsNow(post) })
   }
   const startApprove = () => {
     const claims = unsourcedClaims(post)
@@ -160,10 +198,9 @@ export function SocialsPostReview({ post, dirty, approveLabel = 'Approve', sendB
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={startApprove} disabled={busy || dirty || confirmClaims !== null || goesNowhere}>
-          {approveLabel}
+        <Button size="sm" onClick={startApprove} disabled={approveOff}>
+          {approveLabel(post, now)}
         </Button>
-        <ApproveAndPostNow post={post} disabled={busy || dirty || confirmClaims !== null || goesNowhere} />
         <Button size="sm" variant="outline" onClick={() => setAsking('changes')} disabled={busy}>
           Request changes
         </Button>
@@ -179,6 +216,7 @@ export function SocialsPostReview({ post, dirty, approveLabel = 'Approve', sendB
         </Button>
       </div>
       {goesNowhere && <NoChannelHint onEdit={onEdit} />}
+      {fileOlder && <FileOlderHint postId={post.id} disabled={dirty || busy} />}
       {confirmClaims && (
         <UnsourcedConfirmation
           claims={confirmClaims}

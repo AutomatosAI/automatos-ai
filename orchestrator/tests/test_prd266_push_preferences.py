@@ -252,10 +252,10 @@ def test_get_with_no_rows_shows_the_six_push_rows_on_and_the_push_types_map(ws, 
 
     body = _get(make_client(ctx))
 
-    assert len(PUSH_SWITCH_EVENTS) == 7
+    assert len(PUSH_SWITCH_EVENTS) == 8  # PRD-286 W5 added app_sign_in_expired
     assert _switches(body) == dict.fromkeys(PUSH_SWITCH_EVENTS, True)
     assert body["push_types"] == {
-        "needs_answer": ["question_pending", "approval_pending", "mission_plan_ready"],
+        "needs_answer": ["question_pending", "approval_pending", "mission_plan_ready", "app_sign_in_expired"],
         "review": ["review_pending"],
         "auto_message": ["auto_message"],
         "suggestion": ["suggestion_ready"],

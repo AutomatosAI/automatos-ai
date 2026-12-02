@@ -136,44 +136,22 @@ Sources: [orchestrator/config.py:48-57](), [orchestrator/config.py:75-93](), [.g
 
 ### PostgreSQL
 
-`Config.get_database_url()` returns the configured `DATABASE_URL`. When that URL is absent, the method returns the absent value; the shown implementation does not construct a URL from the individual `POSTGRES_*` attributes. For a configured URL, it leaves URLs containing one of the listed local-host strings unchanged. For other hosts, it appends `sslmode=require` unless the URL already contains `sslmode`. [orchestrator/config.py:59-72]()
+The main engine's address comes from `get_database_url()` in `core/database/database.py`: the credential resolver's PostgreSQL parameters, else `DATABASE_URL`, else the individual `POSTGRES_*` attributes. TLS on every connection to the application's database is decided by `core/database/tls.py` from two settings (PRD-278):
 
 | Variable or function | Role |
 |---|---|
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Individual PostgreSQL configuration attributes. [orchestrator/config.py:48-56]() |
 | `DATABASE_URL` | Direct database URL read by `Config`; documented as overriding individual parameters. [orchestrator/config.py:48-57]() |
-| `Config.get_database_url()` | Returns the direct URL and applies the non-local `sslmode=require` rule. [orchestrator/config.py:59-72]() |
+| `DATABASE_SSLMODE` | libpq's `sslmode` for every connection to the application's database: `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`. `verify-full` checks the server's certificate against the CA and its host name. Set, it wins over an `sslmode` in the address. `verify-ca` and `verify-full` also set libpq's `gssencmode=disable`, over any in the address (see below). Any other value stops start-up. |
+| `DATABASE_SSLROOTCERT` | The CA file that check uses: a readable file holding at least one PEM certificate. Only with `verify-ca` or `verify-full`; otherwise start-up stops. |
+| `main_engine_url()` | With `DATABASE_SSLMODE` unset and `ENVIRONMENT=production`, adds `sslmode=require` to the main engine's address when it names no `sslmode`; otherwise the address is used as given. [orchestrator/core/database/tls.py]() |
+| `create_app_engine()`, `database_tls()` | Give each driver the two settings in the form it takes: libpq's `sslmode`/`sslrootcert` keywords (SQLAlchemy and psycopg2), an `ssl` argument for asyncpg, and `PGSSLMODE`/`PGSSLROOTCERT` (with `PGGSSENCMODE=disable` for `verify-ca` and `verify-full`) for the entrypoint's `pg_isready` and `psql`. [orchestrator/core/database/tls.py]() |
 
-Sources: [orchestrator/config.py:48-72]()
+With neither setting, no connection gains a keyword, and each connects as it did before the settings existed. The workspace worker reads the same two settings in `services/workspace-worker/worker_config.py`. On Kubernetes, the chart's `database.*` values set them and mount the CA (see `charts/automatos/README.md`).
 
-**Diagram: `Config.get_database_url()` Decision Flow**
+Where Kerberos credentials are present, libpq uses GSSAPI encryption in preference to TLS whatever `sslmode` says, and then checks no certificate. So with `verify-ca` or `verify-full`, the connections that read `DATABASE_SSLMODE` (the app's engines, the RAG code's psycopg2 connections, migrations, the seed loader, the worker's write, and the entrypoint's `pg_isready` and `psql`) also get `gssencmode=disable`, and the certificate check that was asked for is the one in force. With `require`, and with the setting unset (where production adds `sslmode=require` to an address that names none), GSSAPI encryption can still be used when Kerberos credentials are present: an encrypted channel that Kerberos authenticates. An install that wants the certificate checked sets `verify-ca` or `verify-full`. A `gssencmode` named in a libpq service file is read before the environment, so the entrypoint's `PGGSSENCMODE` does not override one.
 
-```mermaid
-flowchart TD
-    Start["Config.get_database_url"]
-    Read["Read Config.DATABASE_URL"]
-    Present{"URL is set"}
-    Local{"URL contains localhost, 127.0.0.1, postgres, or db"}
-    HasSSL{"URL contains sslmode"}
-    ReturnOriginal["Return URL unchanged"]
-    AddQuery["Append sslmode=require with ?"]
-    AddParameter["Append sslmode=require with &"]
-    ReturnResult["Return resulting URL"]
-
-    Start --> Read
-    Read --> Present
-    Present -->|"No"| ReturnOriginal
-    Present -->|"Yes"| Local
-    Local -->|"Yes"| ReturnOriginal
-    Local -->|"No"| HasSSL
-    HasSSL -->|"Yes"| ReturnResult
-    HasSSL -->|"No and no query string"| AddQuery
-    HasSSL -->|"No and query string exists"| AddParameter
-    AddQuery --> ReturnResult
-    AddParameter --> ReturnResult
-```
-
-Sources: [orchestrator/config.py:59-72]()
+Sources: [orchestrator/config.py](), [orchestrator/core/database/tls.py](), [orchestrator/core/database/database.py]()
 
 ### Redis
 
@@ -252,6 +230,12 @@ Sources: [orchestrator/core/llm/manager.py:40-67](), [orchestrator/core/llm/mana
 | `COHERE_API_KEY` | Listed in the configuration-surface inventory. [orchestrator/reports/config-surface.json:87-89]() |
 | `DEEPSEEK_API_KEY` | Listed in the configuration-surface inventory. [orchestrator/reports/config-surface.json:147-150]() |
 | `OPENAI_API_KEY` | Not established by the shown inventory excerpt; consult the complete inventory and provider implementation before relying on it. [orchestrator/reports/config-surface.json:1-3]() |
+| `BEDROCK_USES_ENVIRONMENT_CREDENTIALS` | Off by default. On, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` count as a Bedrock key for chat calls, and Bedrock is offered as callable on them; off, they do not, because the default compose file sets them to the file store's user (PRD-287 R7). Off, and with the pod's role off too, a Bedrock chat call that has no saved key of its own is refused with a configuration message; it never signs with the server's own AWS credentials. The pod's own role (`AWS_USE_WORKLOAD_IDENTITY`), an install lock that names Bedrock and a Bedrock key a workspace saved work either way; Bedrock embeddings and S3 storage ignore it. An install that runs Bedrock chat on environment credentials switches it on. [orchestrator/config.py](), [orchestrator/core/llm/providers.py]() (`env_chat_key`) |
+| `PLATFORM_KEY_WORKSPACE_ID` | The install's own workspace: where the install's stored provider keys are kept, and the operator workspace whose own model keys the install's calls also use. Unset on the local edition, the install's own workspace is `DEFAULT_WORKSPACE_ID`, its one workspace. Where several people share the install (the hosted and enterprise editions) there is no such fallback: name the workspace here, and name one that only the install's administrators manage, because whoever manages that workspace manages the install's keys. The install's keys are set by a system admin in System Settings (`PUT /api/keys/platform`, `DELETE /api/keys/platform/{provider}`), and are saved in the install's own workspace whichever workspace the admin is working in; removing a provider's key removes every credential the install reads for it (each of its install-key names, in this workspace or with no workspace); with neither setting naming a workspace, both refuse and name this setting. The install's calls, its "can this workspace call this provider" answer and `GET /api/keys/platform-status` read only the install's own credentials: one in this workspace, or one with no workspace. At start the server logs a warning, by provider name, for a key of an install-key name that sits only in another workspace: a system admin saves it again in System Settings. [orchestrator/core/llm/install_credentials.py](), [orchestrator/api/user_api_keys.py]() |
+| `WORKSPACE_KEYS_ALLOWED` | On by default. Off, the install keeps model keys to itself (PRD-287 D14): saving a workspace's own key (`POST /api/keys`), testing one (`POST /api/keys/{id}/test`) and switching a "use my key" switch on (`PUT /api/workspaces/current/byok-preferences`, and Auto's workspace-settings action) are refused with HTTP 422 and the reason; a key saved earlier is kept but never used or counted (the Analytics OpenRouter card, the web search and onboarding checks and the credits rule follow the same rule), and `GET /api/keys/providers` answers `workspace_keys: false`. [orchestrator/config.py](), [orchestrator/core/llm/key_resolver.py]() (`own_keys_readable`) |
+| `MODEL_CATALOG_REFRESH_ENABLED` | On by default. The daily job that refreshes the model list of every provider the install itself can call, then checks each workspace's saved keys that are due (PRD-287 R10). Off, the job is not scheduled; a list still refreshes when a key is saved and passes, or when a system admin starts a refresh. [orchestrator/config.py](), [orchestrator/services/model_catalog_scheduler.py]() |
+| `MODEL_CATALOG_REFRESH_HOUR_UTC` | The hour of the day, in UTC, at which the daily job runs. Default `5`. [orchestrator/config.py]() |
+| `MODEL_KEY_RECHECK_AFTER_HOURS` | How long a key's last check holds before the daily job checks it again. Default `20`, so a key is checked at most once a day, and not again soon after a person's Test. Only keys whose "use my key" switch is on are checked, at most 200 in a run. [orchestrator/config.py](), [orchestrator/core/llm/key_daily_check.py]() |
 
 Sources: [orchestrator/reports/config-surface.json:1-3](), [orchestrator/reports/config-surface.json:11-13](), [orchestrator/reports/config-surface.json:33-35](), [orchestrator/reports/config-surface.json:87-89](), [orchestrator/reports/config-surface.json:147-150]()
 

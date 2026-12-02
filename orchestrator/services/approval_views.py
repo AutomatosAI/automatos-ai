@@ -54,7 +54,7 @@ from modules.tools.formatting.card_digest import params_digest
 from services.grant_owners import grant_owners
 from services.ticket_numbers import format_number
 
-__all__ = ["PLAN_STEPS_SHOWN", "grant_view", "mission_plan_view", "view_of"]
+__all__ = ["PLAN_STEPS_SHOWN", "grant_number", "grant_view", "mission_plan_view", "view_of"]
 
 # An approval grant's id: ASCII digits, within the grants table's integer column.
 _GRANT_ID = re.compile(r"[0-9]{1,10}")
@@ -75,6 +75,15 @@ def view_of(db: Session, workspace_id: Any, view_id: str, language: str) -> Opti
     except ValueError:
         return None
     return mission_plan_view(db, workspace_id, mission_id, language)
+
+
+def grant_number(view_id: str) -> Optional[int]:
+    """The approval grant's id ``view_id`` names, by ``view_of``'s rule; None when it names no grant."""
+    said = str(view_id or "").strip()
+    if not _GRANT_ID.fullmatch(said):
+        return None
+    number = int(said)
+    return number if number <= MAX_GRANT_ID else None
 
 
 def mission_plan_view(db: Session, workspace_id: Any, mission_id: UUID, language: str) -> Optional[Dict[str, Any]]:

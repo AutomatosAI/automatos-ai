@@ -86,13 +86,13 @@ def test_a_known_but_unserved_cli_is_honest_not_a_fallback(monkeypatch):
     """A CLI in the registry without an adapter (the picker and the claim filter
     know it) is never run as another CLI."""
     import automatos_cli_host.adapters as reg
-    assert has_adapter("claude") and has_adapter("codex") and has_adapter("copilot")
+    assert has_adapter("claude") and has_adapter("codex") and has_adapter("copilot") and has_adapter("antigravity")
     monkeypatch.delitem(reg._ADAPTERS, "codex")
     with pytest.raises(NotServed):
         adapter_for("codex")
     with pytest.raises(UnknownCli):
         adapter_for("grok")
-    assert list(adapters()) == ["claude", "copilot"]
+    assert list(adapters()) == ["claude", "copilot", "antigravity"]
 
 
 def test_a_ticket_for_an_unserved_cli_errors_before_any_process(tmp_path):
@@ -124,6 +124,22 @@ def test_tool_intent_says_what_a_call_does(tmp_path):
     assert PresetAdapter(CODEX).tool_intent("unified_exec", {"cmd": "ls"}).cls is ToolClass.UNKNOWN
 
 
+def test_the_web_fetch_subagent_is_a_web_read_and_no_other_subagent_is(tmp_path):
+    """13 Nov 2026: Claude Code 2.1.32x reads a page only through its ``web-fetch``
+    subagent, and the gate denied every Agent call, so no session could open a page.
+    That one subagent is a web read; any other subagent is still denied."""
+    a = ClaudeAdapter(CLAUDE)
+    ctx = policy.PolicyContext(cwd=tmp_path)
+    fetch = {"subagent_type": "web-fetch", "description": "Read a page", "prompt": "Fetch https://x and summarise"}
+    for tool in ("Agent", "Task"):
+        assert a.tool_intent(tool, fetch).cls is ToolClass.WEB
+        assert policy.decide(a.tool_intent(tool, fetch), ctx).allow
+    for other in ({"subagent_type": "general-purpose", "prompt": "p"}, {"subagent_type": "Explore"}, {"prompt": "p"}):
+        assert a.tool_intent("Agent", other).cls is ToolClass.UNKNOWN
+        assert policy.decide(a.tool_intent("Agent", other), ctx).behavior == "deny"
+    assert a.tool_intent("Agent", "web-fetch").cls is ToolClass.UNKNOWN       # not a mapping: nothing to read
+
+
 def test_policy_verdicts_are_the_same_through_intents(tmp_path):
     """The proof the seam changed nothing: the pre-seam verdicts, now reached
     through ToolIntent, for every class the policy knows."""
@@ -137,6 +153,7 @@ def test_policy_verdicts_are_the_same_through_intents(tmp_path):
     assert d("Bash", {"command": "rm -rf build"}).behavior == "ask"
     assert d("WebFetch", {"url": "https://x"}).allow
     assert d("Task", {}).behavior == "deny"
+    assert d("Agent", {"subagent_type": "general-purpose", "prompt": "do it"}).behavior == "deny"
     # a multi-path write is judged on EVERY path
     two = a.tool_intent("Edit", {"file_path": str(tmp_path / "ok.py")})
     outside = two.__class__(tool="Edit", cls=ToolClass.FILE_WRITE, paths=(str(tmp_path / "ok.py"), "/etc/x"))
@@ -405,6 +422,60 @@ def test_claude_launch_carries_the_mcp_config_under_strict_and_never_the_token(t
         system_prompt_path=session_dir / "system_prompt.md", task_id="201", session_id="sid",
     )
     assert "--mcp-config" not in adapter.launch_args(plain, adapter.prepare(plain))
+
+
+def test_claude_trusts_the_ticket_folder_it_adds_so_no_dialog_stalls_the_launch(fake_home, tmp_path):
+    """Claude Code 2.1.326 asks before it adds a folder it was never trusted in;
+    an unattended ticket stalled on that question until the host gave up."""
+    from automatos_cli_host.adapters.claude import is_directory_trusted
+
+    cwd = tmp_path / "repo"
+    session_dir = tmp_path / "sessions" / "353"
+    cwd.mkdir()
+    session_dir.mkdir(parents=True)
+    adapter = ClaudeAdapter(CLAUDE)
+    ctx = LaunchContext(
+        cwd=cwd, session_dir=session_dir, ticket_path=session_dir / "ticket.md",
+        system_prompt_path=session_dir / "system_prompt.md", task_id="353", session_id="sid",
+    )
+    args = adapter.launch_args(ctx, adapter.prepare(ctx))
+    assert args[args.index("--add-dir") + 1] == str(session_dir)
+    assert is_directory_trusted(cwd, fake_home)
+    assert is_directory_trusted(session_dir, fake_home)
+
+
+def test_claude_says_so_when_the_ticket_folder_is_still_untrusted(fake_home, tmp_path, monkeypatch, caplog):
+    """A trust write that did not hold (another writer replaced ~/.claude.json in
+    between, say) is a warning in the host log, not a silent launch that stalls on
+    Claude Code's trust question."""
+    import logging
+
+    from automatos_cli_host.adapters import claude as claude_adapter
+
+    monkeypatch.setattr(claude_adapter, "record_directory_trust", lambda cwd, home=None: False)
+    session_dir = tmp_path / "sessions" / "354"
+    session_dir.mkdir(parents=True)
+    ctx = LaunchContext(
+        cwd=tmp_path, session_dir=session_dir, ticket_path=session_dir / "ticket.md",
+        system_prompt_path=session_dir / "system_prompt.md", task_id="354", session_id="sid",
+    )
+    with caplog.at_level(logging.WARNING, logger="automatos.cli_host.adapters.claude"):
+        ClaudeAdapter(CLAUDE).prepare(ctx)
+    assert "task 354" in caplog.text and "trust question" in caplog.text
+
+
+def test_only_claude_code_is_asked_for_the_hook_of_a_turn_that_failed():
+    """A Claude Code turn that ends on an API error fires StopFailure instead of Stop
+    (its hooks reference). Unregistered, the host never heard of it and the session
+    sat at its prompt until the 4 h timeout. Codex and Copilot were never checked
+    against it, so their hook files do not gain it."""
+    from automatos_cli_host.adapters.claude import build_settings
+    from automatos_cli_host.presets import COPILOT
+
+    hooks = build_settings(CLAUDE, python="/usr/bin/python3")["hooks"]
+    assert hooks["StopFailure"][0]["hooks"][0]["command"].endswith("-m automatos_cli_host.hook_shim")
+    assert "matcher" not in hooks["StopFailure"][0]                  # every error type, rate_limit included
+    assert "StopFailure" not in CODEX.hook_events and "StopFailure" not in COPILOT.hook_events
 
 
 def test_claude_reads_our_mcp_tools_as_platform_and_everyone_elses_as_unknown():

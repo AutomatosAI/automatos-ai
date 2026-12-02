@@ -7,14 +7,16 @@ from typing import List, Optional
 from core.auth.hybrid import get_request_context_hybrid as get_request_context
 from core.auth.dependencies import RequestContext
 from core.auth.actor import resolve_internal_user_id
-from core.auth.clerk import get_clerk_auth
-from core.auth.user_link import user_id_for_invitee
+from core.auth.clerk import clerk_in_use, get_clerk_auth
+from core.auth import people
 from core.database.database import get_db
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.step_up import require_step_up
 from config import config
 from modules.policy.roles import WorkspaceRole
-from core.workspaces.invitations import WorkspaceInvitation, invite_member_to_workspace
+from core.workspaces.invitations import (
+    INVITATIONS_OFF, WorkspaceInvitation, invitations_available, invite_member_to_workspace,
+)
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from core.models.workspaces import Workspace
@@ -40,6 +42,13 @@ STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 # Public router for accept-invitation — uses Clerk JWT directly without going
 # through workspace resolution (the invitee may not yet be a member of any workspace).
 public_router = APIRouter(prefix="/api/team", tags=["team"])
+
+
+def require_invitations() -> None:
+    """404 where the install has no invitations (PRD-277 §4: off in enterprise), before the
+    caller is looked at, so nothing is stored and nothing is sent to Clerk."""
+    if not invitations_available():
+        raise HTTPException(status_code=404, detail=INVITATIONS_OFF)
 
 
 # The canonical resolver lives in core.auth.actor; the module-level name is kept
@@ -214,7 +223,9 @@ def list_team_members(
     # A-07f asks for step-up when the role is not 'member'. 'member' is not a WorkspaceRole:
     # invite_member_to_workspace answers 400 for it, the body's default included. So every
     # invite that can succeed (admin, editor, viewer) grants access, and every invite needs it.
-    dependencies=[Depends(require_workspace_permission("members:invite")), Depends(STEP_UP)],
+    dependencies=[
+        Depends(require_invitations), Depends(require_workspace_permission("members:invite")), Depends(STEP_UP),
+    ],
 )
 async def invite_member(
     workspace_id: str,
@@ -251,6 +262,12 @@ async def invite_member(
         created_at=invitation.created_at.isoformat()
     )
 
+def _membership_refusal(refused: Exception) -> HTTPException:
+    """The Team page's answer to a membership change ``core.auth.people`` refused: 404 for a member
+    not in this workspace, else 400, each with the service's own message."""
+    return HTTPException(404 if isinstance(refused, people.MemberNotFound) else 400, str(refused))
+
+
 @router.patch(
     "/members/{member_id}/role",
     dependencies=[Depends(require_workspace_permission("members:change_role")), Depends(STEP_UP)],
@@ -262,33 +279,12 @@ def update_member_role(
     ctx: RequestContext = Depends(get_request_context),
     db: Session = Depends(get_db)
 ):
-    """Change a member's role."""
-    
-    member = db.query(WorkspaceMember).filter(
-        WorkspaceMember.id == member_id,
-        WorkspaceMember.workspace_id == workspace_id
-    ).first()
-    
-    if not member:
-        raise HTTPException(404, "Member not found")
-    
-    # Can't change owner's role
-    if member.role == WorkspaceRole.OWNER.value:
-        raise HTTPException(400, "The owner's role cannot be changed.")
-    # F152: a workspace has one owner, so nobody else is made owner.
-    if str(request.role).strip().lower() == WorkspaceRole.OWNER.value:
-        raise HTTPException(400, "A workspace has one owner: make them an admin, editor or viewer.")
-
-    # Validate role
-    valid_roles = [r.value for r in WorkspaceRole if r != WorkspaceRole.OWNER]
-    if request.role not in valid_roles:
-        raise HTTPException(400, f"Invalid role: {request.role}")
-    
-    old_role = member.role
-    member.role = request.role
-    db.commit()
-
-    # TODO: Update role in Clerk metadata via API if needed
+    """Change a member's role (through the people service, ``core.auth.people``, which holds the
+    rules: the member must be in this workspace, and its one owner stays its one owner, F152)."""
+    try:
+        old_role = people.change_member_role(db, workspace_id, member_id, request.role)
+    except (people.MemberNotFound, people.MembershipRefused) as refused:
+        raise _membership_refusal(refused) from None
 
     actor_internal_id = _resolve_internal_user_id(db, ctx)
     if not actor_internal_id:
@@ -315,23 +311,17 @@ async def remove_member(
     ctx: RequestContext = Depends(get_request_context),
     db: Session = Depends(get_db)
 ):
-    """Remove a member from the workspace."""
-    
-    member = db.query(WorkspaceMember).filter(
-        WorkspaceMember.id == member_id,
-        WorkspaceMember.workspace_id == workspace_id
-    ).first()
-    
-    if not member:
-        raise HTTPException(404, "Member not found")
-    
-    if member.role == WorkspaceRole.OWNER.value:
-        raise HTTPException(400, "Cannot remove workspace owner")
-    
+    """Remove a member from the workspace (through the people service, ``core.auth.people``, which
+    holds the rules: the member must be in this workspace, and is never its owner)."""
+    try:
+        member = people.member_to_remove(db, workspace_id, member_id)
+    except (people.MemberNotFound, people.MembershipRefused) as refused:
+        raise _membership_refusal(refused) from None
+
     # Remove from Clerk Org
     # We need the Clerk User ID logic here. We assume member.user_id -> User -> clerk_user_id
     user = db.query(User).filter(User.id == member.user_id).first()
-    if user and user.clerk_user_id and ctx.user.org_id:
+    if user and user.clerk_user_id and ctx.user.org_id and clerk_in_use():
         clerk = get_clerk_auth()
         try:
             await clerk.remove_from_org(ctx.user.org_id, user.clerk_user_id)
@@ -339,8 +329,10 @@ async def remove_member(
             logger.error(f"Failed to remove from Clerk: {e}")
             # Continue to remove locally even if clerk fails (e.g. out of sync)
 
-    member.is_active = False
-    db.commit()
+    try:
+        people.end_membership(db, workspace_id, member_id)
+    except (people.MemberNotFound, people.MembershipRefused) as refused:
+        raise _membership_refusal(refused) from None
 
     actor_internal_id = _resolve_internal_user_id(db, ctx)
     if not actor_internal_id:
@@ -365,7 +357,7 @@ async def remove_member(
 @router.get(
     "/invitations",
     response_model=List[InvitationResponse],
-    dependencies=[Depends(require_workspace_permission("members:invite"))],
+    dependencies=[Depends(require_invitations), Depends(require_workspace_permission("members:invite"))],
 )
 def list_pending_invitations(
     workspace_id: str,
@@ -394,7 +386,7 @@ def list_pending_invitations(
 
 @router.delete(
     "/invitations/{invitation_id}",
-    dependencies=[Depends(require_workspace_permission("members:invite"))],
+    dependencies=[Depends(require_invitations), Depends(require_workspace_permission("members:invite"))],
 )
 async def revoke_pending_invitation(
     workspace_id: str,
@@ -478,39 +470,9 @@ def _acceptable_invitation(db: Session, token: str):
     return invitation, workspace
 
 
-def _join_from_invitation(db: Session, invitation: WorkspaceInvitation, user_id: int) -> bool:
-    """Make ``user_id`` an active member in the invitation's role; True when they already were.
-
-    Idempotent: an existing inactive row is reactivated. Marks the invitation accepted
-    the first time. Not committed: the caller commits.
-    """
-    member = db.query(WorkspaceMember).filter(
-        WorkspaceMember.workspace_id == invitation.workspace_id,
-        WorkspaceMember.user_id == user_id,
-    ).first()
-
-    already_member = bool(member and member.is_active)
-    if member:
-        member.is_active = True
-        member.role = invitation.role
-    else:
-        db.add(WorkspaceMember(
-            workspace_id=invitation.workspace_id,
-            user_id=user_id,
-            role=invitation.role,
-            invited_by=invitation.invited_by,
-            invited_at=invitation.created_at,
-            joined_at=datetime.utcnow(),
-            is_active=True,
-        ))
-
-    if not invitation.accepted_at:
-        invitation.accepted_at = datetime.utcnow()
-        invitation.accepted_by_user_id = user_id
-    return already_member
-
-
-@public_router.post("/accept-invitation", response_model=AcceptInvitationResponse)
+@public_router.post(
+    "/accept-invitation", response_model=AcceptInvitationResponse, dependencies=[Depends(require_invitations)],
+)
 def accept_invitation(
     payload: AcceptInvitationRequest,
     request: Request,
@@ -534,8 +496,8 @@ def accept_invitation(
     # Resolve or create the User row for this Clerk user: by Clerk ID, else a new
     # row. A row that already has the email (case-insensitive), linked to a Clerk
     # ID or not, is a 409: the token's email never attaches an existing row.
-    user_id = user_id_for_invitee(db, clerk_user_id, user_email or None, name=user_name)
-    already_member = _join_from_invitation(db, invitation, user_id)
+    user_id = people.person_for_invitee(db, clerk_user_id, user_email or None, name=user_name)
+    already_member = people.join_from_invitation(db, invitation, user_id)
 
     db.commit()
 
@@ -560,7 +522,7 @@ def accept_invitation(
     )
 
 
-@public_router.get("/invitation-info")
+@public_router.get("/invitation-info", dependencies=[Depends(require_invitations)])
 def get_invitation_info(token: str, db: Session = Depends(get_db)):
     """Public lookup of invitation metadata by token (for UI rendering before
     the user is signed in). Returns workspace name, inviter email, role.

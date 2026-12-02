@@ -72,6 +72,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from config import config
+from core import editions
 from core.media_render_bundle import build_bundle, render_size, voice_script, with_slot_files, with_voice_files
 from core.media_render_client import (
     BAD_RESPONSE,
@@ -101,7 +102,7 @@ from modules.socials.post_fields import resolved_fields
 from core.social_templates import (
     SOCIAL_VIDEO, SocialTemplateError, empty_required_slots, is_social_format, validate_social_blocks,
 )
-from modules.socials import ai_media, channel_sizes, deepfake_label, notify, service, spoken_fields
+from modules.socials import ai_media, channel_sizes, deepfake_label, notify, post_look, service, spoken_fields
 from modules.socials.media_store import MediaNameError, MediaStore, content_type_for, media_key, media_route
 from modules.socials.recipes import footage as footage_recipes
 from modules.socials.recipes import voice as voice_recipes
@@ -157,13 +158,10 @@ class RenderFailure(Exception):
         self.report = {"code": code, **dict(report or {})}
 
 
-def _local_edition() -> bool:
-    return (config.AUTH_EDITION or "").strip().lower() == "local"
-
-
 def unavailable_message(exc: MediaRenderUnavailable) -> str:
-    """What a user is told when there is no renderer to reach."""
-    if _local_edition():
+    """What a user is told when there is no renderer to reach: the compose command where
+    the person using the app runs the server (``operator_is_user``)."""
+    if editions.current().operator_is_user:
         return MEDIA_PROFILE_MESSAGE
     return NOT_CONFIGURED_MESSAGE if exc.code == NOT_CONFIGURED else UNREACHABLE_MESSAGE
 
@@ -239,7 +237,7 @@ def bundle_for(
         reference=f"{EXECUTION_PREFIX}{post.id}",
         blocks=blocks,
         values=resolved.values,
-        brand_kit=brand_kit,
+        brand_kit=post_look.kit_with_look(brand_kit, getattr(post, "look", None)),  # PRD-251D US-D301: its accent
         fallback_name=fallback_name,
         keep_slots=footage_slots,
         fmt=template.format,
@@ -247,7 +245,7 @@ def bundle_for(
         story_safe=is_story(post),
     )
     bundle = ai_media.with_inputs(bundle, post, footage_slots, blocks.get("slots"))  # PRD-264 EUAI-06a
-    return deepfake_label.with_label(bundle, post)  # PRD-264 EUAI-08a: the AI-generated label
+    return deepfake_label.with_label(post_look.with_look(bundle, blocks, getattr(post, "look", None), brand_kit), post)  # US-D301, EUAI-08a
 
 
 def is_story(post: Any) -> bool:

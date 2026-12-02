@@ -141,6 +141,7 @@ from modules.tools.discovery.confirmation_gate import asks_at_the_confirmation_g
 from modules.tools.discovery.check_in_lane import carries_the_check_in, reads_only_in_a_check_in  # PRD-268 US-C02b/C03b
 from modules.tools.discovery.session_ticket import carries_the_session_ticket  # PRD-255 US-012
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
+from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, the_dial_skips_no_card)  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
@@ -187,14 +188,11 @@ from modules.tools.discovery.handlers_autonomy import (
     set_autonomy_level as handle_set_autonomy_level,
 )
 from modules.tools.discovery.handlers_assignments import (
-    assign_tool_to_agent,
-    assign_skill_to_agent,
-    assign_plugin_to_agent,
-    configure_agent_heartbeat,
+    assign_tool_to_agent, assign_skill_to_agent, assign_plugin_to_agent, configure_agent_heartbeat,
 )
-from modules.tools.discovery.handlers_activity import (
-    get_activity_feed,
-)
+from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
+from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
+from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_field import (
     field_query,
     field_inject,
@@ -379,11 +377,11 @@ _DRIVER_AWARE_ACTIONS = (
 def _workspace_role_for_clerk(db, workspace_id, clerk_user_id) -> Optional[str]:
     """Resolve the driving user's workspace role, fresh, at the gate.
 
-    Keyed by the server-threaded clerk principal (``caller_context.user_id``)
-    — never by anything the model can write. Any failure returns ``None`` and
-    the caller falls closed to the ask.
-    """
+    Keyed by the ``users.id`` the server-threaded clerk principal names
+    (``caller_context.user_id``), never by anything the model can write. Any failure
+    returns ``None`` and the caller falls closed to the ask."""
     try:
+        from core.auth.clerk_person import clerk_person_pk_expression
         from core.models.core import User
         from core.workspaces.models import WorkspaceMember
 
@@ -393,7 +391,7 @@ def _workspace_role_for_clerk(db, workspace_id, clerk_user_id) -> Optional[str]:
             .filter(
                 WorkspaceMember.workspace_id == workspace_id,
                 WorkspaceMember.is_active.is_(True),
-                User.clerk_user_id == str(clerk_user_id),
+                User.id == clerk_person_pk_expression(str(clerk_user_id)),
             )
             .first()
         )
@@ -431,7 +429,7 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
     """
     from core.security.surface import widget_turn
 
-    if widget_turn():  # F155: a widget visitor's instruction is no approval
+    if widget_turn() or no_instruction_is_approval():  # F155: a widget visitor's, PRD-289: a room's, is none
         return False
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if not ctx.get("conversation_id"):
@@ -442,9 +440,9 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
             return False
         role = _workspace_role_for_clerk(db, workspace_id, clerk_id)
         return role in ("owner", "admin")
-    from config import config as app_config
+    from core import editions
 
-    if not app_config.IS_LOCAL_EDITION:
+    if editions.current().sign_in != editions.SIGN_IN_NONE:
         return False
     from core.security.driving_user import driver_is_workspace_admin
 
@@ -460,7 +458,7 @@ ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url"})
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
     """Whether the full-autonomy dial skips this action's confirmation card."""
-    return bool(full_autonomy and action_def is not None
+    return bool(full_autonomy and action_def is not None and not the_dial_skips_no_card()  # PRD-289: not a room's
                 and action_def.name not in ASKS_EVEN_UNDER_FULL_AUTONOMY)
 
 
@@ -598,8 +596,8 @@ class PlatformActionExecutor:
         """
         from core.security.surface import widget_turn
 
-        if widget_turn():  # F155: a public widget's visitor is never an admin
-            return False
+        if widget_turn() or in_a_room_turn():  # F155: a widget's visitor never is; PRD-289: in a room, the asker
+            return not widget_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
         if full_autonomy:
             return True
         if caller_context is None:
@@ -712,9 +710,7 @@ class PlatformActionExecutor:
                         # F151: machine-readable, so a lane (HARNESS) can hold the
                         # change for an owner's or admin's approval.
                         "required_role": "owner_or_admin",
-                        "error": (
-                            f"Action '{action_name}' requires workspace admin or owner role."
-                        ),
+                        "error": admin_refusal(action_name),  # PRD-286 W4: some say who to ask
                     }
 
             # 2026-08-06 (Gerard): a destructive/write action INSTRUCTED by a
@@ -772,6 +768,7 @@ class PlatformActionExecutor:
 
         return Cleared(action_def, full_autonomy, approved_via_grant_id, human_directed)
 
+    @kept_to_the_room  # PRD-289 §5.6: in a room's turn, memory writes and one person's own things are refused
     @answers_the_question_first  # F381 (night 11): a how-to question changes no agent, tool, task or setting
     @follows_the_owner  # F241/F280/F281/F289 (night 8): a call in the owner's chat follows their words
     @carries_the_session_ticket  # PRD-255 US-012: the session's ticket, server-side, to the tools that write there
@@ -1018,7 +1015,8 @@ class PlatformActionExecutor:
         params = self._attributed(action_name, params, caller_context)
         params = _carried_from_the_chat(action_name, params, caller_context)
         params = _kept_with_the_memory(action_name, params, caller_context)
-        return self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(
         self, action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]],
@@ -1429,6 +1427,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_get_agent_heartbeat": get_agent_heartbeat,
     "platform_unassign_skill_from_agent": unassign_skill_from_agent,
     "platform_unassign_tool_from_agent": unassign_tool_from_agent,
+    "platform_connect_app": connect_app,  # PRD-286 Wave 4: Auto connects an app as Connect does
+    "platform_disconnect_app": disconnect_app,  # PRD-286 Wave 4: and disconnects one, after the click
     # Owner escalation channel
     "platform_notify_owner": notify_owner,
     # Full-autonomy dial (per-workspace setting)

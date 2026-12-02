@@ -40,6 +40,7 @@ from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
+from services.module_host.module_keys import is_host_tag, module_tag
 from services.ticket_numbers import ticket_number
 
 logger = logging.getLogger(__name__)
@@ -85,24 +86,47 @@ def created_ticket_answer(db: Session, task: BoardTask) -> Dict[str, Any]:
 
 
 
+def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
+    """``columns`` with the tag ``module:<id>`` when a module's key files the ticket (PRD-288 D17), so the
+    board shows which module made it; the same ``columns`` for anyone else. Any tag only the module host
+    gives (``module:...``, ``module-install``) that the key sent is dropped first: a module names itself
+    and no other."""
+    module_id = getattr(ctx, "module_id", None)
+    if not module_id:
+        return columns
+    tags = columns.get("tags")
+    listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
+    return {**columns, "tags": [*(tag for tag in listed if not is_host_tag(tag)), module_tag(module_id)]}
+
+
 def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
                 attach: Optional[Callable[[Session, BoardTask], None]] = None) -> BoardTask:
     """Files a ticket with checked ``columns`` and, when it is created assigned to an agent,
     hands it to the dispatch loop. The board's create route and an agent's
     ``POST /api/agents/{id}/execute`` (``api.agent_execute``) both file through here. ``attach``
     adds rows that belong to the ticket (a run's callback) in the same commit, before the
-    dispatch loop can claim it."""
+    dispatch loop can claim it. A ticket a module's key files carries the tag ``module:<id>`` (PRD-288)."""
     task = BoardTask(
         workspace_id=ctx.workspace_id,
         created_by_type=_filer_type(ctx),
         created_by_id=ctx.user.clerk_user_id or ctx.user.id,
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
-        **columns,
+        **with_module_tag(ctx, columns),
     )
     db.add(task)
-    db.flush()  # the id the notice carries
+    db.flush()  # the id the consent and the notice carry
     if attach is not None:
         attach(db, task)
+    dispatched = task.status == "assigned" and bool(task.assigned_agent_id) and task.source_type != "recipe"
+    # PRD-234 D16: the operator created AND assigned it — on the local edition that
+    # is the approval, staged here so it commits with the ticket: committed after it,
+    # the dispatcher could claim the row first and park it. PRD-274 W1: a server key
+    # is not the operator; its ticket meets the workspace's approval policy.
+    if dispatched and task.created_by_type != API_KEY_FILER:
+        consent_for_created_ticket(
+            db, workspace_id=ctx.workspace_id, task=task,
+            actor=actor_ref(ctx), why=WHY_CREATED_AND_ASSIGNED, commit=False,
+        )
 
     # PRD-180 S1 (F090): push the new card to subscribed Command Centres.
     # F118: a NOTIFY is delivered when its transaction commits — issue it before the commit
@@ -117,16 +141,7 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
     # PRD-161: assignment = immediate dispatch via the board loop (Q39/Q40).
     # A created-as-assigned task notifies the claimant; the dispatch loop claims
     # it (FOR UPDATE SKIP LOCKED) and runs it — no inline launch, no heartbeat wait.
-    if task.status == "assigned" and task.assigned_agent_id and task.source_type != "recipe":
-        # PRD-234 D16: the operator created AND assigned it — on the local edition
-        # that is the approval; recorded before the dispatcher can claim the row.
-        # PRD-274 W1: a server key is not the operator; its ticket meets the
-        # workspace's approval policy (always_ask holds it for the owner).
-        if task.created_by_type != API_KEY_FILER:
-            consent_for_created_ticket(
-                db, workspace_id=ctx.workspace_id, task=task,
-                actor=actor_ref(ctx), why=WHY_CREATED_AND_ASSIGNED,
-            )
+    if dispatched:
         _note_no_host_for_cli(db, task)
         notify_task_available(db, workspace_id=ctx.workspace_id, task_id=task.id)
         db.commit()  # F118: the wake rides this commit

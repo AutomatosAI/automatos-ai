@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from core.auth.clerk_person import clerk_person_row
+from core.composio.pending_connections import CONNECTED, EXPIRED
+from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
 from modules.tools.discovery.memory_off import NOT_SAVED, memory_is_off, memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.memory_owner import owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
@@ -15,6 +17,27 @@ from modules.tools.discovery.memory_write import memory_metadata, memory_params_
 from modules.tools.discovery.rule_replaces import retires_what_it_replaces
 
 logger = logging.getLogger(__name__)
+
+# platform_list_connected_apps: the apps it lists (the connected ones, as the Tools page lists them,
+# PRD-286 R7), and what the answer means. An agent's use of a connected app is gated by
+# core/composio/tool_executor.py (assignment, then connection), with the rule in
+# core/composio/agent_apps.py; the note says that rule.
+LISTED_STATUSES = frozenset({CONNECTED})
+CONNECTED_APPS_NOTE = (
+    "connected_apps are the apps connected for the whole workspace. needs_connecting are apps that "
+    "agents have assigned and switched on but the workspace has not connected, each with the agents "
+    "that need it: those agents cannot use it until the owner or an admin connects it on Tools & "
+    "Integrations, or you connect it with platform_connect_app (app_name). One with reason 'expired' "
+    "was connected and its sign-in has expired: say so and offer platform_connect_app to reconnect it. "
+    "assigned_to_agents counts the "
+    "agents that have the app assigned and switched on. "
+    "An agent with no apps assigned can use every connected app through composio_execute; an agent "
+    "with apps assigned can use only the connected apps assigned and switched on for it."
+)
+CONNECTED_APPS_UNREAD = (
+    "Could not read this workspace's connected apps. Tell the owner the connections could not be checked "
+    "just now, never that an app is not connected."
+)
 
 
 def _resolve_owner_subject(db: Session, raw_user_id: Any) -> Optional[str]:
@@ -28,10 +51,7 @@ def _resolve_owner_subject(db: Session, raw_user_id: Any) -> Optional[str]:
     if s.isdigit():
         return f"user:{int(s)}"
     try:
-        row = db.execute(
-            text("SELECT id FROM users WHERE clerk_user_id = :cid LIMIT 1"),
-            {"cid": s},
-        ).fetchone()
+        row = clerk_person_row(db, s)
     except Exception:
         logger.warning("[PlatformExecutor] owner-subject resolution failed", exc_info=True)
         return None
@@ -139,35 +159,86 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": f"Memory service error: {e}"}
 
 
-async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    from core.models import Agent
-    from core.models.composio_cache import AgentAppAssignment
+def _roll_back(db: Session) -> None:
+    """Leave the caller's session usable after a failed read: a failed statement aborts its transaction."""
+    try:
+        db.rollback()
+    except Exception:
+        logger.exception("[PlatformExecutor] rollback after a failed connected-apps read failed too")
 
-    assignments = (
-        db.query(
-            AgentAppAssignment.app_name,
-            AgentAppAssignment.app_type,
-            func.count(AgentAppAssignment.id).label("agent_count"),
-        )
-        .filter(AgentAppAssignment.is_active == True)
-        .join(Agent, AgentAppAssignment.agent_id == Agent.id)
-        .filter(Agent.workspace_id == workspace_id)
-        .group_by(AgentAppAssignment.app_name, AgentAppAssignment.app_type)
-        .all()
-    )
 
+def _app_name(connection: Dict[str, Any]) -> str:
+    return (connection.get("app_name") or "").upper().strip()
+
+
+def _is_listed(connection: Dict[str, Any]) -> bool:
+    """Only a connected app is listed (PRD-286 R7): ``active``, as recorded. A pending row is not
+    connected until a listing settles it from Composio's record; nothing here asks Composio."""
+    return bool(_app_name(connection)) and (connection.get("status") or "").lower() in LISTED_STATUSES
+
+
+def _is_expired(connection: Dict[str, Any]) -> bool:
+    """A connection whose sign-in ended at the provider (PRD-286 Wave 5): it needs connecting again."""
+    return (connection.get("status") or "").lower() == EXPIRED
+
+
+def _listed_app(connection: Dict[str, Any], agents: AgentsByApp) -> Dict[str, Any]:
+    """One connected app, with how many of the workspace's agents have it assigned and switched on."""
+    app = _app_name(connection)
+    connected_at = connection.get("connected_at")
+    return {
+        "app_name": app,
+        "status": CONNECTED,
+        "connected_at": connected_at.isoformat() if connected_at else None,
+        "assigned_to_agents": len(agents.get(app, [])),
+    }
+
+
+def _needs_connecting_answer(waiting: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The apps that need connecting, each named with the agents that need it and why
+    (``reason``: ``expired``, its sign-in expired; ``agents``, an agent needs it)."""
+    return [
+        {"app_name": app["app_name"], "display_name": app["display_name"],
+         "agents": [agent["name"] for agent in app["agents"]], "reason": app["reason"]}
+        for app in waiting
+    ]
+
+
+def _connected_apps_answer(listed: List[Dict[str, Any]], waiting: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
         "success": True,
-        "connected_apps": [
-            {
-                "app_name": a.app_name,
-                "app_type": a.app_type,
-                "assigned_to_agents": a.agent_count,
-            }
-            for a in assignments
-        ],
-        "count": len(assignments),
+        "connected_apps": listed,
+        "count": len(listed),
+        "connected_count": len(listed),
+        "needs_connecting": _needs_connecting_answer(waiting),
+        "note": CONNECTED_APPS_NOTE,
     }
+
+
+async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The workspace's connected apps, read through ``EntityManager`` as Socials and
+    ``composio_execute`` read them, and the apps its agents need that are not connected
+    (``needs_connecting``, PRD-286 §4.2), named with those agents. Before, this listed the apps
+    assigned to some agent, so an app connected for the workspace but assigned to no agent was
+    missing and Auto told the owner it was not connected. A read only: nothing asks Composio and
+    nothing is written. Each app says how many agents have it assigned. A failed read rolls the
+    session back."""
+    from core.composio.entity_manager import EntityManager
+
+    try:
+        manager = EntityManager(db)
+        entity = manager.get_entity_by_workspace(workspace_id)
+        connections = manager.get_entity_connections(entity["id"]) if entity else []
+        listed_rows = [c for c in connections if _is_listed(c)]
+        agents = agents_by_app(db, workspace_id)
+        waiting = needs_connecting(db, workspace_id, connected={_app_name(c) for c in listed_rows}, agents=agents,
+                                   expired={_app_name(c) for c in connections if _is_expired(c)})
+    except Exception:
+        # Never an empty list here: that would read as "nothing is connected".
+        logger.exception("[PlatformExecutor] could not read the connected apps of workspace %s", workspace_id)
+        _roll_back(db)
+        return {"success": False, "error": CONNECTED_APPS_UNREAD}
+    return _connected_apps_answer([_listed_app(c, agents) for c in listed_rows], waiting)
 
 
 @defaults_the_source_type  # PRD-256 FX-013: source_type is optional; the turn's driver sets its default
@@ -215,6 +286,8 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
                 return memory_off_answer(NOT_SAVED)
             # F103: the model must not tell the owner "noted" over a lost write.
             return {"success": False, "error": f"Memory NOT saved — {result['error']}. Tell the owner it was not stored."}
+        if result.get("skipped"):  # PRD-274 §5.5, F103: a held write saved nothing, so it is never "Stored"
+            return {"success": False, "error": f"Memory NOT saved — {result['skipped']}. Tell them it was not stored."}
 
         user_id = service.namespace(ws_id).resolve(agent_id_int)
         return {
@@ -333,11 +406,16 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
 
         if key == "byok_overrides":
             # Same semantics as PUT /api/workspaces/current/byok-preferences:
-            # merge, provider-whitelisted, booleans only.
+            # merge, provider-whitelisted, booleans only; under an install lock none is switched on.
             from api.workspaces import _ALLOWED_PROVIDERS
+            from core.llm.model_policy_install import byok_overrides_refusal, current_install_policy
 
             if not isinstance(value, dict):
                 return {"success": False, "error": "byok_overrides value must be an object of provider -> bool"}
+            refused = byok_overrides_refusal({p: on for p, on in value.items() if p in _ALLOWED_PROVIDERS},
+                                             current_install_policy())
+            if refused:
+                return {"success": False, "error": refused}
             overrides = dict(settings.get("byok_overrides", {}))
             ignored = [p for p in value if p not in _ALLOWED_PROVIDERS]
             for provider, enabled in value.items():
@@ -403,8 +481,9 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
     returns them raw to admin sessions; the tool deliberately does not)."""
     try:
         from core.models.system_settings import SystemSetting
+        from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
-        query = db.query(SystemSetting)
+        query = db.query(SystemSetting).filter(SystemSetting.category.notin_(RESERVED_SETTING_CATEGORIES))
         category = params.get("category")
         if category:
             query = query.filter(SystemSetting.category == category)
@@ -441,9 +520,15 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting
+        from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
-        setting = (
+        allowed, reason = check_system_setting_write(str(category), str(key), str(value))
+        if not allowed:
+            return {"success": False, "error": reason, "status_code": 422}
+
+        setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)
             .filter(SystemSetting.category == category, SystemSetting.key == key)
             .first()

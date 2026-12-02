@@ -28,6 +28,8 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from config import config
+from core import editions
+from core.models.rooms import CHAT_KIND_ROOM
 from modules.voice import live_billing, retell_api
 from modules.voice.live_socket import CALL_STATUS_SUPERSEDED, LIVE_CALL_STATUSES
 
@@ -95,7 +97,7 @@ def plan_allows_voice_live(plan: Optional[str]) -> bool:
     layers treat it; a workspace without a plan is the entry tier. The local edition is
     never plan-gated. The mint refuses on it; ``GET /api/voice/live-status`` reports it.
     """
-    if config.IS_LOCAL_EDITION:
+    if not editions.current().billing:
         return True
     from services.plan_tiers import family_enabled
 
@@ -108,7 +110,7 @@ def require_voice_live_plan(db: Session, workspace_id: Any) -> None:
     for a tier table that turns it off. Then D-6: a call is paid by the minute from credits,
     so a workspace that pays in credits and has none left is refused (402, coded
     ``credits_exhausted``) before Retell is asked (``live_billing.has_credits``)."""
-    if config.IS_LOCAL_EDITION:
+    if not editions.current().billing:
         return
     from core.models.workspaces import Workspace
     from services.credits.routing import CREDITS_EXHAUSTED_CODE
@@ -173,14 +175,16 @@ def bind_chat(db: Session, workspace_id: Any, user_id: int, chat_id: Optional[st
 
 
 def _own_chat(db: Session, workspace_id: Any, user_id: int, chat_id: str) -> str:
-    """The on-screen chat's id, when it is the caller's own in this workspace."""
+    """The on-screen chat's id, when it is the caller's own in this workspace. PRD-289 (§5.11): a room
+    is no chat here, for its creator too (a call writes personal turns): it answers as an unknown id."""
     from core.models.core import Chat
 
     try:
         chat_uuid = uuid.UUID(str(chat_id))
     except ValueError as exc:
         raise MintRefused(400, CHAT_NOT_VALID) from exc
-    chat = db.query(Chat).filter(Chat.id == chat_uuid, Chat.workspace_id == workspace_id).first()
+    chat = db.query(Chat).filter(Chat.id == chat_uuid, Chat.workspace_id == workspace_id,
+                                 Chat.kind != CHAT_KIND_ROOM).first()
     if chat is None:
         raise MintRefused(400, CHAT_NOT_IN_WORKSPACE)
     if int(chat.user_id) != int(user_id):
@@ -200,6 +204,7 @@ def _voice_thread(db: Session, workspace_id: Any, user_id: int) -> str:
             Chat.user_id == int(user_id),
             Chat.workspace_id == workspace_id,
             Chat.title.like(VOICE_THREAD_TITLE_LIKE),
+            Chat.kind != CHAT_KIND_ROOM,  # PRD-289: a room titled like a voice thread is never one
         )
         .order_by(Chat.created_at.desc())
         .first()

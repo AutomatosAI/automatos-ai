@@ -117,9 +117,10 @@ def atom_system_prompt(metadata: Any, *, identity: str, memory_block: str, facts
 
 
 async def resolve_atom_attachments(db: Any, llm_messages: List[Dict[str, Any]], attachment_ids: List[str], *,
-                                   workspace_id: Any, model_id: Optional[str]) -> None:
+                                   workspace_id: Any, model_id: Optional[str], llm_manager: Any = None) -> None:
     """PRD-127: put the turn's attachments into its last user message. The full
-    path's ContextService.build_context does this; ATOM bypasses it."""
+    path's ContextService.build_context does this; ATOM bypasses it. On your own model server the
+    row for the call's route says whether the model reads images (PRD-285 §5.7)."""
     from uuid import UUID
 
     from modules.attachments.resolver import (
@@ -132,7 +133,7 @@ async def resolve_atom_attachments(db: Any, llm_messages: List[Dict[str, Any]], 
         parts, failures = await AttachmentResolver(db_session=db).resolve(
             attachment_ids=[UUID(a) for a in attachment_ids],
             workspace_id=UUID(str(workspace_id)),
-            model_id=model_id or "",
+            model_id=model_id or "", llm_manager=llm_manager,
         )
         if parts:
             inject_parts_into_last_user_message(llm_messages, parts)

@@ -1,0 +1,127 @@
+"""A room's members as they are shown and counted (PRD-289 Wave 1, §5.1).
+
+A room's roster is its active ``chat_members`` rows, less every person who is no longer an active
+member of the room's workspace: somebody who leaves the workspace is out of its rooms at once, read
+when the request arrives. "Active in the workspace" is the permission gate's own rule (the workspace's
+owner, or an active ``workspace_members`` row: ``core.auth.person``), read for many people at once. On
+an edition with one person (``local``, D10) that person is the install's operator, whom the gate
+treats as the workspace's owner, so every person member counts.
+
+Agents count while their row exists (deleting an agent deletes its memberships). Every read here is a
+read: nothing is written.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from core import editions
+from core.auth import person as people
+from core.models.core import Agent, User
+from core.models.rooms import MENTION_AGENT, MENTION_USER, ChatMember
+
+UNNAMED_PERSON = "Someone"
+UNNAMED_AGENT = "An agent"
+
+
+@dataclass(frozen=True)
+class RosterEntry:
+    """One shown member: a person (``kind`` ``user``) or an agent, with their name and room role."""
+
+    kind: str
+    id: int
+    name: str
+    role: str
+    added_at: Optional[datetime]
+
+
+@dataclass(frozen=True)
+class Roster:
+    """A room's shown members, oldest membership first."""
+
+    entries: Tuple[RosterEntry, ...]
+
+    @property
+    def people(self) -> Tuple[RosterEntry, ...]:
+        return tuple(entry for entry in self.entries if entry.kind == MENTION_USER)
+
+    @property
+    def agents(self) -> Tuple[RosterEntry, ...]:
+        return tuple(entry for entry in self.entries if entry.kind == MENTION_AGENT)
+
+    def holds(self, kind: str, member_id: int) -> bool:
+        """Whether ``kind``/``member_id`` is a shown member."""
+        return any(entry.kind == kind and entry.id == member_id for entry in self.entries)
+
+
+def active_people(db: Any, workspace_id: Any, user_ids: Iterable[int]) -> FrozenSet[int]:
+    """Of ``user_ids``, the people active in the workspace now; all of them on a one-person edition."""
+    wanted = frozenset(int(user_id) for user_id in user_ids)
+    if not wanted or not editions.current().multi_person:
+        return wanted
+    return people.who_may_open_workspace(db, sorted(wanted), workspace_id)
+
+
+def shown_rows(db: Any, workspace_id: Any, rows: Sequence[ChatMember]) -> List[ChatMember]:
+    """``rows`` (active memberships) less the people no longer active in the workspace, in order."""
+    active = active_people(db, workspace_id, [row.user_id for row in rows if row.user_id is not None])
+    return [row for row in rows if row.user_id is None or row.user_id in active]
+
+
+def shown_rows_by_room(db: Any, workspace_id: Any, room_ids: Sequence[Any]) -> Dict[Any, List[ChatMember]]:
+    """Each room's shown memberships, for many rooms of one workspace in two reads."""
+    if not room_ids:
+        return {}
+    rows = db.query(ChatMember).filter(ChatMember.chat_id.in_(list(room_ids)), ChatMember.left_at.is_(None)).order_by(
+        ChatMember.created_at.asc(), ChatMember.id.asc()).all()
+    by_room: Dict[Any, List[ChatMember]] = defaultdict(list)
+    for row in shown_rows(db, workspace_id, rows):
+        by_room[row.chat_id].append(row)
+    return dict(by_room)
+
+
+def names_of(db: Any, user_ids: Iterable[int], agent_ids: Iterable[int]) -> Tuple[Mapping[int, str], Mapping[int, str]]:
+    """The display names of these people (``users.name``, else ``username``) and agents."""
+    users = sorted({int(user_id) for user_id in user_ids})
+    agents = sorted({int(agent_id) for agent_id in agent_ids})
+    user_names = {row.id: row.name or row.username for row in
+                  db.query(User.id, User.name, User.username).filter(User.id.in_(users)).all()} if users else {}
+    agent_names = {row.id: row.name for row in
+                   db.query(Agent.id, Agent.name).filter(Agent.id.in_(agents)).all()} if agents else {}
+    return user_names, agent_names
+
+
+def entries_of(db: Any, rows: Sequence[ChatMember]) -> Tuple[RosterEntry, ...]:
+    """``rows`` as roster entries, with names."""
+    user_names, agent_names = names_of(db, [r.user_id for r in rows if r.user_id is not None],
+                                       [r.agent_id for r in rows if r.agent_id is not None])
+    return tuple(_entry(row, user_names, agent_names) for row in rows)
+
+
+def _entry(row: ChatMember, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> RosterEntry:
+    if row.user_id is not None:
+        return RosterEntry(MENTION_USER, row.user_id, user_names.get(row.user_id) or UNNAMED_PERSON, row.role,
+                           row.created_at)
+    return RosterEntry(MENTION_AGENT, row.agent_id, agent_names.get(row.agent_id) or UNNAMED_AGENT, row.role,
+                       row.created_at)
+
+
+def room_roster(db: Any, room: Any) -> Roster:
+    """``room``'s shown members, with names, oldest membership first."""
+    rows = db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.left_at.is_(None)).order_by(
+        ChatMember.created_at.asc(), ChatMember.id.asc()).all()
+    return Roster(entries=entries_of(db, shown_rows(db, room.workspace_id, rows)))
+
+
+__all__ = [
+    "Roster",
+    "RosterEntry",
+    "active_people",
+    "entries_of",
+    "names_of",
+    "room_roster",
+    "shown_rows",
+    "shown_rows_by_room",
+]

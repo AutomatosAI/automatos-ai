@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 from core.models import LLMModel
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -124,14 +125,17 @@ class ModelRegistry:
         })
     """
     
-    def __init__(self, db_session: Session):
+    def __init__(self, db_session: Session, workspace_id: Any = None):
         """
         Initialize model registry.
         
         Args:
             db_session: SQLAlchemy database session
+            workspace_id: The caller's workspace (PRD-285 §5.4): it lists and looks up only the
+                ``own_server`` rows of the server that serves it; with none, only the install's.
         """
         self.db = db_session
+        self.workspace_id = workspace_id
         self._cache: Optional[Dict[str, ModelInfo]] = None
         self.logger = logging.getLogger(__name__)
     
@@ -148,7 +152,7 @@ class ModelRegistry:
         Returns:
             List of ModelInfo objects
         """
-        query = self.db.query(LLMModel).filter(LLMModel.status == status)
+        query = self.db.query(LLMModel).filter(LLMModel.status == status, self._listed())
         
         if provider:
             query = query.filter(LLMModel.provider == provider)
@@ -159,26 +163,45 @@ class ModelRegistry:
         self.logger.info(f"Retrieved {len(result)} models (provider={provider}, status={status})")
         return result
     
-    def get_model(self, model_id: str, provider: Optional[str] = None) -> Optional[ModelInfo]:
+    def get_model(
+        self,
+        model_id: str,
+        provider: Optional[str] = None,
+        *,
+        active_only: bool = True,
+    ) -> Optional[ModelInfo]:
         """
         Get specific model by ID.
         
         Args:
             model_id: Unique model identifier (e.g., 'gpt-4', 'claude-3-opus-20240229')
+            provider: Optional serving provider slug to disambiguate routes
+            active_only: When True (default), restrict lookup to ``status == 'active'`` rows
             
         Returns:
             ModelInfo if found, None otherwise
         """
+        from core.llm.model_size import not_own_server_clause
+        from core.llm.providers import model_is_deployment_name, normalize_slug
+
+        route = normalize_slug(provider) if provider else None
+        # PRD-285 §5.4: on your own model server only the row for the server that serves the
+        # caller's workspace, never another provider's row or a row found by name alone; on Azure only
+        # the deployment the caller's workspace named (PRD-287 US-204).
+        if model_is_deployment_name(route):
+            return self._named_model(model_id, route)
         # PRD-236 W1: a vendor id may exist once per serving provider; prefer
         # the caller's route, then OpenRouter's row, then any row.
         q = self.db.query(LLMModel).filter(LLMModel.model_id == model_id)
+        if active_only:
+            q = q.filter(LLMModel.status == "active")
         model = None
-        if provider:
-            from core.llm.providers import normalize_slug
-            route = normalize_slug(provider)
-            if route:
-                model = q.filter(LLMModel.serving_provider == route).first()
+        if route:
+            model = q.filter(LLMModel.serving_provider == route).first()
         if model is None:
+            # PRD-285 §5.4: a name alone never selects a row on your own model server (it is one server's),
+            # nor a deployment a workspace named (PRD-287 US-204)
+            q = q.filter(not_own_server_clause())
             model = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
         
         if model:
@@ -188,6 +211,28 @@ class ModelRegistry:
         self.logger.warning(f"Model not found: {model_id}")
         return None
     
+    def _listed(self):
+        """The rows this registry's caller may see (PRD-285 §5.4): every row not on ``own_server``,
+        and the ``own_server`` rows of the server that serves its workspace (the install's with none)."""
+        from core.llm.own_server_models import install_rows_clause, listed_clause
+
+        if self.workspace_id is None:
+            return install_rows_clause()
+        return listed_clause(self.db, self.workspace_id)
+
+    def _named_model(self, model_id: str, route: str) -> Optional[ModelInfo]:
+        """The caller's workspace's row on a provider whose model names are the customer's own: on
+        ``own_server`` the row for the server that serves it, on Azure the deployment it named; else None.
+
+        ``named_row`` reads active rows only, so ``active_only`` changes nothing here."""
+        from core.llm.own_server_models import named_row
+
+        row = named_row(self.db, model_id, self.workspace_id, route)
+        if row is None:
+            self.logger.warning(f"Model not found on {route}: {model_id}")
+            return None
+        return self._model_to_info(row)
+
     def get_models_by_provider(self, provider: str) -> List[ModelInfo]:
         """
         Get all models for a specific provider.
@@ -423,15 +468,16 @@ class ModelRegistry:
 
 
 # Convenience function for quick access
-def get_model_registry(db_session: Session) -> ModelRegistry:
+def get_model_registry(db_session: Session, workspace_id: Any = None) -> ModelRegistry:
     """
     Get a ModelRegistry instance.
     
     Args:
         db_session: SQLAlchemy database session
+        workspace_id: The caller's workspace (PRD-285 §5.4), when it has one
         
     Returns:
         ModelRegistry instance
     """
-    return ModelRegistry(db_session)
+    return ModelRegistry(db_session, workspace_id)
 

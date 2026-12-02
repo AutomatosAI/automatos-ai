@@ -1,5 +1,5 @@
 {
-  "route_count": 1047,
+  "route_count": 1095,
   "routes": [
     {
       "method": "GET",
@@ -1499,6 +1499,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/hosted-services"
+    },
+    {
+      "method": "GET",
       "path": "/api/keys"
     },
     {
@@ -1807,6 +1811,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/marketplace/llm/catalog"
     },
     {
@@ -1840,6 +1860,22 @@
     {
       "method": "POST",
       "path": "/api/marketplace/llm/models/{model_id:path}/uninstall"
+    },
+    {
+      "method": "POST",
+      "path": "/api/marketplace/llm/own-server/models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/marketplace/llm/own-server/models/available"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
     },
     {
       "method": "GET",
@@ -1959,6 +1995,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/menu"
+    },
+    {
+      "method": "GET",
       "path": "/api/missions"
     },
     {
@@ -2071,6 +2111,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/models/policy"
+    },
+    {
+      "method": "GET",
       "path": "/api/models/providers/"
     },
     {
@@ -2082,8 +2126,48 @@
       "path": "/api/models/stats/"
     },
     {
+      "method": "DELETE",
+      "path": "/api/models/suggested/{provider}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/models/suggested/{provider}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/where-calls-go"
+    },
+    {
       "method": "GET",
       "path": "/api/models/{model_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/install-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/off"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/on"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/package"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/modules/{module_id}/package"
     },
     {
       "method": "GET",
@@ -2347,6 +2431,54 @@
     },
     {
       "method": "GET",
+      "path": "/api/rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/search"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/leave"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/{room_id}/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/members"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/{room_id}/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/messages"
+    },
+    {
+      "method": "GET",
       "path": "/api/routing/cache/stats"
     },
     {
@@ -2440,6 +2572,10 @@
     {
       "method": "PATCH",
       "path": "/api/sites/{site_id}/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/socials/brand-kit/preview-fonts"
     },
     {
       "method": "GET",
@@ -2696,6 +2832,10 @@
     {
       "method": "GET",
       "path": "/api/socials/templates"
+    },
+    {
+      "method": "POST",
+      "path": "/api/socials/templates/{template_id}/preview-page"
     },
     {
       "method": "GET",
@@ -2962,14 +3102,6 @@
       "path": "/api/tools/"
     },
     {
-      "method": "POST",
-      "path": "/api/tools/add-to-workspace"
-    },
-    {
-      "method": "POST",
-      "path": "/api/tools/connect"
-    },
-    {
       "method": "GET",
       "path": "/api/tools/connected"
     },
@@ -2990,10 +3122,6 @@
       "path": "/api/tools/refresh-connections"
     },
     {
-      "method": "DELETE",
-      "path": "/api/tools/remove-from-workspace/{app_name}"
-    },
-    {
       "method": "GET",
       "path": "/api/tools/stats"
     },
@@ -3008,10 +3136,6 @@
     {
       "method": "GET",
       "path": "/api/tools/sync/history"
-    },
-    {
-      "method": "GET",
-      "path": "/api/tools/workspace"
     },
     {
       "method": "GET",
@@ -3052,6 +3176,58 @@
     {
       "method": "GET",
       "path": "/api/v1/approval-grants/{grant_id}/view"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/oidc/phone/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/oidc/phone/continue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/phone/waiting"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/people/{user_id}/deactivate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/people/{user_id}/sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/people/{user_id}/sessions/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/people/{user_id}/system-role"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/sessions/{session_id}/revoke"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/sign-in-page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/sign-out"
     },
     {
       "method": "POST",
@@ -3323,6 +3499,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/mobile/sign-in/exchange"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/reports"
     },
     {
@@ -3468,6 +3648,10 @@
     {
       "method": "POST",
       "path": "/api/v1/tasks/{task_id}/cancel"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/tasks/{task_id}/pull-request"
     },
     {
       "method": "POST",
@@ -4136,6 +4320,14 @@
     {
       "method": "PATCH",
       "path": "/api/workspaces/{workspace_id}/team/members/{member_id}/role"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/team/waiting"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/team/waiting/{user_id}"
     },
     {
       "method": "GET",

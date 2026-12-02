@@ -174,8 +174,15 @@ def team_filtered_view(graph: nx.Graph, agent_team: Optional[str]) -> nx.Graph:
 
     If agent_team is None (no team restriction), returns the original graph
     unchanged. Otherwise creates a filtered view that excludes team-blocked
-    nodes and all edges touching them.
+    nodes and all edges touching them. PRD-289 §5.6: in a room's turn, whatever
+    the team, the view a room may read (``modules.knowledge.room_graph``).
     """
+    from core.security.room_turn import in_a_room_turn
+
+    if in_a_room_turn():
+        from modules.knowledge.room_graph import room_view
+
+        return room_view(graph)
     if agent_team is None:
         return graph
     visible = [

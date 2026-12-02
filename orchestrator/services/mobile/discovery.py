@@ -3,16 +3,26 @@
 ``GET /.well-known/automatos.json`` (``api/well_known.py``) answers ``build_discovery``, so one
 app binary can talk to hosted Studio and to a self-hosted install alike:
 
-* ``schema`` is ``automatos-discovery/v1``. When ``auth.modes`` later gains ``"oidc"``
-  (PRD-257, §4.11) the schema stays v1: the app treats a mode it does not know as "not
-  supported by this app version". This build never emits ``"oidc"``.
-* ``edition`` is ``AUTH_EDITION``. saas signs in with Clerk: ``auth.modes ["clerk"]`` and
+* ``schema`` is ``automatos-discovery/v1``. ``auth.modes`` may hold ``"oidc"`` (enterprise only)
+  and the schema stays v1: the app picks the first mode it supports and treats a mode it does
+  not know as "not supported by this app version".
+* ``edition`` is the edition's name (``editions.current_name``). saas signs in with Clerk: ``auth.modes ["clerk"]`` and
   ``clerk {publishable_key, frontend_api}``, the frontend API decoded from the publishable key
   (``clerk_frontend_api``; no setting of its own). local signs in with a paired device:
   ``auth.modes ["device"]``, ``clerk`` null, and ``pairing.enabled`` only while the install
   takes paired devices (``LOCAL_REMOTE_ACCESS=paired``, ``services.mobile.remote_access``).
+  enterprise (PRD-277 US-602) lists ``["oidc", "device"]``, or ``["oidc"]`` while
+  ``ENTERPRISE_DEVICE_PAIRING`` is off, with ``pairing.enabled`` to match, ``clerk`` null and
+  ``oidc {start_url, exchange_url, app_link, code_challenge_method}``: Automatos's own start and
+  code-exchange addresses, the app link key a phone names and ``S256`` (US-603), and nothing about
+  the identity provider. Between the two, the install's own page asks the person to confirm the
+  sign-in; the code reaches the app link only after their Continue.
+  The ``local`` and ``saas`` documents carry no ``oidc`` key. Any other way of signing in raises
+  ``DiscoveryUnavailable``: never a Clerk block it would not honour.
 * ``api_url`` and ``web_url`` are ``services.mobile.urls``'s, the helpers the pair link uses
-  (K15): a local install never advertises the hosted API.
+  (K15): a local install never advertises the hosted API. In enterprise both, and so
+  ``oidc.start_url`` and ``oidc.exchange_url``, are the install's configured public address (``FRONTEND_URL``), whatever
+  the request's host or scheme.
 * ``push.expo`` says whether this server sends notifications through Expo's push service
   (``services.push.consent.expo_push_allowed``, W2 K13): always on SaaS; on a local install
   only once the operator agreed. It is read from the DB settings table on every call.
@@ -23,7 +33,10 @@ app binary can talk to hosted Studio and to a self-hosted install alike:
   from config on every call (``CONFIGURED_CAPABILITIES``): ``tts`` only with ``VOICE_TTS_URL``,
   so a phone never asks a server with no voice for one; ``suggestion_push`` only while
   ``SUGGESTION_PUSH_ENABLED`` is on (PRD-268 K9, K20: it ships off); ``calibration`` only while
-  ``CALIBRATION_ENABLED`` is on (PRD-268 K15, K21: it ships off).
+  ``CALIBRATION_ENABLED`` is on (PRD-268 K15, K21: it ships off); ``turn_timing`` only while
+  ``CHAT_TURN_TIMING_ENABLED`` is on, so turning it off also stops phones sending ``turnRef``;
+  ``spoken_unit_ends`` only while ``SPOKEN_MODE_UNIT_ENDS`` is on, and ``tts_first_clause`` only
+  with ``VOICE_TTS_URL`` and while ``VOICE_TTS_FIRST_CLAUSE`` is on (both ship off).
 
 Names and capabilities only, never a secret: the publishable key is the one key in the body,
 and it is public by design (the web app ships it in its bundle). A misconfigured address or
@@ -37,6 +50,9 @@ from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from config import config
+from core import editions
+from core.auth.phone_sign_in import CHALLENGE_METHOD
+from core.monitoring import turn_clock
 from modules.voice.speech import is_configured as voice_tts_configured
 from services.calibration.switch import calibration_enabled
 from services.mobile.remote_access import MODE_PAIRED
@@ -48,11 +64,31 @@ DISCOVERY_SCHEMA = "automatos-discovery/v1"
 SERVER_NAME = "Automatos"
 AUTH_MODE_CLERK = "clerk"
 AUTH_MODE_DEVICE = "device"
+AUTH_MODE_OIDC = "oidc"
+# PRD-277 §5.7: where a phone starts signing in, on this API (api/auth_oidc.py's /start).
+OIDC_START_PATH = "/api/v1/auth/oidc/start"
+# US-603: where the phone exchanges its one-time code (api/mobile_devices.py's /sign-in/exchange).
+OIDC_EXCHANGE_PATH = "/api/v1/mobile/sign-in/exchange"
+# The one app link Automatos Go names at the start (core.auth.phone_sign_in.APP_LINKS).
+GO_APP_LINK = "go"
+# A sign-in kind this build has no discovery block for.
+SIGN_IN_NOT_BUILT = "this build cannot tell phones how to sign in to this edition"
 # A Clerk publishable key is one of these prefixes, then base64 of "<frontend API host>$".
 CLERK_KEY_PREFIXES = ("pk_test_", "pk_live_")
 CLERK_KEY_TERMINATOR = "$"
 BASE64_BLOCK = 4
 PUBLISHABLE_KEY_SETTING = "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
+
+
+def spoken_unit_ends_enabled() -> bool:
+    """Whether phones may end a sentence at the end of a spoken turn's text so far."""
+    return config.SPOKEN_MODE_UNIT_ENDS
+
+
+def first_clause_enabled() -> bool:
+    """Whether phones may ask the server voice for a long first sentence's first clause alone."""
+    return voice_tts_configured() and config.VOICE_TTS_FIRST_CLAUSE
+
 
 # Capability name -> (method, path) of the live route that implements it. Only what this build
 # implements. spoken_mode: ``spokenMode`` on the chat request (US-007a). voice_live: the Auto
@@ -74,27 +110,48 @@ PUBLISHABLE_KEY_SETTING = "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
 # (PRD-268 US-C24); the app opens its approval sheet from a card or a push only when this is listed.
 # calibration: Auto says back what it thinks it knows from the titles of the person's recent work,
 # after their consent, once per workspace (PRD-268 US-C22b); listed only while it is switched on.
+# turn_timing: this server times its chat turns (core/monitoring/turn_clock.py), so a phone may
+# send ``turnRef`` on a voice turn's chat request and on that reply's speech requests; listed
+# only while CHAT_TURN_TIMING_ENABLED is true.
+# spoken_unit_ends: every text frame of a spoken turn is a whole speech unit, so a sentence that
+# ends the text so far has ended; listed only while SPOKEN_MODE_UNIT_ENDS is true.
+# tts_first_clause: the phone may ask for the first clause of a long first sentence as its own
+# speech request; listed only with VOICE_TTS_URL and while VOICE_TTS_FIRST_CLAUSE is true.
+# menu: core serves the menu (PRD-288 US-105, §9.4): core's entries, then a section for each module
+# the caller may see. modules: the modules this install knows, with their states for the caller's
+# workspace (US-101). Both are listed in every edition; which modules an install has is told only
+# to a signed-in member, through those routes, never here (D22).
 CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "approval_view": ("GET", "/api/v1/approval-grants/{grant_id}/view"),
     "brief": ("POST", "/api/proactive/brief/open"),
     "calibration": ("POST", "/api/auto/calibration"),
     "digest": ("GET", "/api/notification-preferences"),
     "digest_now": ("POST", "/api/v1/mobile/digest/now"),
+    "menu": ("GET", "/api/menu"),
     "mobile_theme": ("GET", "/api/themes/mobile/{install_id}"),
+    "modules": ("GET", "/api/modules"),
     "push": ("POST", "/api/v1/mobile/devices"),
     "readiness": ("GET", "/api/readiness"),
+    # PRD-266 §4.8 US-016a: "Report this" on an AI reply; the app offers it only when this is listed.
+    "report_content": ("POST", "/api/v1/reports"),
     "spoken_mode": ("POST", "/api/chat"),
+    "spoken_unit_ends": ("POST", "/api/chat"),
     "suggestion_push": ("POST", "/api/v1/mobile/devices"),
     "suggestions": ("GET", "/api/proactive/suggestions"),
     "tts": ("POST", "/api/voice/speech"),
+    "tts_first_clause": ("POST", "/api/voice/speech"),
+    "turn_timing": ("POST", "/api/chat"),
     "voice_live": ("POST", "/api/voice/web-call"),
 })
 # The capabilities this build implements that need the server set up for them, each with the
 # check that says it is. The others are listed whenever this build runs.
 CONFIGURED_CAPABILITIES: Mapping[str, Callable[[], bool]] = MappingProxyType({
     "calibration": calibration_enabled,
+    "spoken_unit_ends": spoken_unit_ends_enabled,
     "suggestion_push": suggestion_push_enabled,
     "tts": voice_tts_configured,
+    "tts_first_clause": first_clause_enabled,
+    "turn_timing": turn_clock.enabled,
 })
 
 
@@ -131,12 +188,32 @@ def _clerk_block() -> Dict[str, str]:
     return {"publishable_key": key, "frontend_api": frontend_api}
 
 
-def _auth_and_pairing() -> Tuple[Dict[str, Any], Dict[str, bool]]:
-    """The ``auth`` and ``pairing`` blocks for this edition and remote-access mode."""
-    if config.IS_LOCAL_EDITION:
+def _oidc_auth_and_pairing(api_address: str) -> Tuple[Dict[str, Any], Dict[str, bool]]:
+    """Enterprise (PRD-277 US-602, §5.7): sign-in first, then pairing while ``device_pairing`` is on.
+
+    ``oidc`` holds only Automatos's own addresses on this API (D-8: the phone talks to Automatos,
+    never to the identity provider), so nothing about the provider is published: where a phone
+    starts and exchanges its code, the app link it names, and the one PKCE method (US-603).
+    """
+    pairs = editions.current().device_pairing
+    modes = [AUTH_MODE_OIDC, AUTH_MODE_DEVICE] if pairs else [AUTH_MODE_OIDC]
+    api = api_address.rstrip("/")
+    oidc = {"start_url": api + OIDC_START_PATH, "exchange_url": api + OIDC_EXCHANGE_PATH,
+            "app_link": GO_APP_LINK, "code_challenge_method": CHALLENGE_METHOD}
+    return {"modes": modes, "clerk": None, "oidc": oidc}, {"enabled": pairs}
+
+
+def _auth_and_pairing(api_address: str) -> Tuple[Dict[str, Any], Dict[str, bool]]:
+    """The ``auth`` and ``pairing`` blocks for this edition's ``sign_in`` and remote-access mode."""
+    sign_in = editions.current().sign_in
+    if sign_in == editions.SIGN_IN_NONE:
         auth = {"modes": [AUTH_MODE_DEVICE], "clerk": None}
         return auth, {"enabled": config.LOCAL_REMOTE_ACCESS == MODE_PAIRED}
-    return {"modes": [AUTH_MODE_CLERK], "clerk": _clerk_block()}, {"enabled": False}
+    if sign_in == editions.SIGN_IN_CLERK:
+        return {"modes": [AUTH_MODE_CLERK], "clerk": _clerk_block()}, {"enabled": False}
+    if sign_in == editions.SIGN_IN_OIDC:
+        return _oidc_auth_and_pairing(api_address)
+    raise DiscoveryUnavailable(SIGN_IN_NOT_BUILT)
 
 
 def offered_capabilities() -> List[str]:
@@ -155,11 +232,11 @@ def build_discovery(request_base_url: str) -> Dict[str, Any]:
         addresses = {"api_url": api_url(request_base_url), "web_url": web_url()}
     except MobileUrlError as misconfigured:
         raise DiscoveryUnavailable(str(misconfigured)) from misconfigured
-    auth, pairing = _auth_and_pairing()
+    auth, pairing = _auth_and_pairing(addresses["api_url"])
     return {
         "schema": DISCOVERY_SCHEMA,
         "name": SERVER_NAME,
-        "edition": config.AUTH_EDITION,
+        "edition": editions.current_name(),
         **addresses,
         "auth": auth,
         "pairing": pairing,

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from automatos_cli_host import allowlist, env, policy, session, session_prompt, transcript
+from automatos_cli_host import __version__, allowlist, capabilities, env, policy, session, session_prompt, transcript
 from automatos_cli_host.adapters import claude as claude_adapter
 from automatos_cli_host.adapters.base import LaunchContext, Prepared
 from automatos_cli_host.host import HostRefused, check_backend
@@ -278,10 +278,11 @@ def test_capabilities_announce_the_allowed_directories(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     cfg = HostConfig(url="http://127.0.0.1:8000", state_dir=tmp_path / "state", allow_dirs=[repo],
-                     name="mac", cli_binaries={"claude": str(tmp_path / "no-such-claude")})
-    caps = session.host_capabilities(cfg)
+                     name="mac", cli_binaries={"claude": str(tmp_path / "no-such-claude"),
+                                               "antigravity": str(tmp_path / "no-such-agy")})
+    caps = capabilities.host_capabilities(cfg)
     assert caps["allow_dirs"] == [str(repo.resolve())] or caps["allow_dirs"] == [str(repo)]
-    assert caps["host_version"] == session.__version__
+    assert caps["host_version"] == __version__
     # CLI adapter design §8.2: every CLI the registry knows is announced; ``providers``
     # is only what would actually run — the backend's claim filter reads it.
     assert caps["clis"]["claude"]["served"] is False and "not installed" in caps["clis"]["claude"]["reason"]
@@ -331,6 +332,18 @@ def test_check_backend_refuses_non_local_or_disabled():
     with pytest.raises(HostRefused):
         check_backend(_Api({"edition": "local", "cli_runtime_enabled": False}))
     assert check_backend(_Api({"edition": "local", "cli_runtime_enabled": True}))["edition"] == "local"
+
+
+def test_check_backend_reads_session_mode_when_the_backend_reports_it():
+    """A backend that says whether it has session mode is believed over its edition's name."""
+    with pytest.raises(HostRefused):
+        check_backend(_Api({"edition": "saas", "session_mode": False, "cli_runtime_enabled": True}))
+    with pytest.raises(HostRefused):
+        check_backend(_Api({"edition": "local", "session_mode": False, "cli_runtime_enabled": True}))
+    with pytest.raises(HostRefused):
+        check_backend(_Api({"edition": "local", "session_mode": True, "cli_runtime_enabled": False}))
+    health = {"edition": "local", "session_mode": True, "cli_runtime_enabled": True}
+    assert check_backend(_Api(health))["edition"] == "local"
 
 
 # The one sanctioned mention of the keychain: GitHub Copilot's sandbox setting that

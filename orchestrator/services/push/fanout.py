@@ -13,6 +13,8 @@ those write.
 1. ``recipients.recipients`` — who may be pushed this type, membership and role read now.
 2. ``eligible_devices`` — their active ios/android phones in this workspace with push on, an
    Expo token and a push key: ``clerk`` rows on SaaS, ``paired`` rows on a local install (§8),
+   and in enterprise only those inside their token's maximum age (PRD-277 US-601,
+   ``services.mobile.token_age.within_max_age_filters``: the device lane's own rule),
    none at all from a local install until the operator agreed (``consent``, K13), minus the
    people whose push switch for the event is off (K7: a ``notification_preferences`` row with
    destination ``push``; the person's row wins over the workspace's, no row means on). The
@@ -44,23 +46,25 @@ import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from config import config
+from core.auth.device import token_kinds
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import BoardTask
 from core.models.mobile_devices import MobileDevice, MobileDeviceKind, MobileDeviceStatus
 from core.models.mobile_push import MobilePushTicket
 from core.models.proactive import ProactiveSuggestion
 from core.models.workspaces import Workspace
+from services.mobile import token_age
 from services.mobile.events import PUSH_FAILED, with_event
 from services.push import consent
 from services.push.payload import (
+    FOLLOWS_SWITCH,
     SUGGESTION,
     build_payload,
     push_type_for,
@@ -89,14 +93,26 @@ GRANT_LINK_TYPES = ("question", "approval_grant")
 # A review's link is the ticket's id (US-012a).
 TICKET_LINK_TYPE = "task"
 
-# A person's push switch for one event (K7): theirs, or the workspace's (user_id NULL).
+# A person's push switch for one event (K7): theirs, or the workspace's (user_id NULL). The rows of
+# the event and of the event whose switch it follows when it has none of its own (FOLLOWS_SWITCH).
 _PUSH_SWITCHES_SQL = text(
-    "SELECT user_id, enabled FROM notification_preferences "
-    "WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event_type "
+    "SELECT user_id, enabled, event_type FROM notification_preferences "
+    "WHERE workspace_id = CAST(:ws AS uuid) AND event_type IN :events "
     "  AND destination = :destination AND (user_id IS NULL OR user_id IN :uids)"
-).bindparams(bindparam("uids", expanding=True))
+).bindparams(bindparam("uids", expanding=True), bindparam("events", expanding=True))
 
 COUNT_KEYS = ("recipients", "devices", "sent", "refused", "disabled")
+
+# A plan that makes a week of posts files one approval per post within minutes (18 Nov: five pushes in
+# eleven minutes). For these links the first push of a run is sent and the rest stay in the bell: a sibling
+# notification of the same type and link type, made in the last COALESCE_WINDOW, means the person was just told.
+COALESCED_LINK_TYPES = ("social_post",)
+COALESCE_WINDOW = timedelta(minutes=10)
+_RECENT_SIBLING_SQL = text(
+    "SELECT 1 FROM notifications "
+    "WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event_type AND link_type = :link_type "
+    "  AND id <> CAST(:notification_id AS uuid) AND created_at >= :since LIMIT 1"
+)
 
 # Push delivery's own threads (each holds one event's Expo requests while Expo answers),
 # never core.best_effort's, which write usage and billing rows.
@@ -158,21 +174,25 @@ def _workspace_uuid(workspace_id: Any) -> uuid.UUID:
     return workspace_id if isinstance(workspace_id, uuid.UUID) else uuid.UUID(str(workspace_id))
 
 
-def _edition_kind() -> str:
-    """§8: SaaS phones sign in with Clerk; a local install's phones are paired."""
-    return (MobileDeviceKind.PAIRED if config.IS_LOCAL_EDITION else MobileDeviceKind.CLERK).value
+def _edition_kinds() -> Tuple[str, ...]:
+    """§8: the kinds of phone push reaches here: those whose token the device lane takes
+    (``core.auth.device.token_kinds``: paired, and in enterprise signed in on the phone), else
+    (SaaS) phones signed in with Clerk."""
+    return token_kinds() or (MobileDeviceKind.CLERK.value,)
 
 
 def _device_filters(workspace_id: Any) -> Tuple[Any, ...]:
-    """A phone push can reach in this workspace, whoever holds it."""
+    """A phone push can reach in this workspace, whoever holds it: in enterprise, only one inside its
+    token's maximum age (``token_age.within_max_age_filters``, none elsewhere)."""
     return (
         MobileDevice.workspace_id == _workspace_uuid(workspace_id),
-        MobileDevice.kind == _edition_kind(),
+        MobileDevice.kind.in_(_edition_kinds()),
         MobileDevice.status == MobileDeviceStatus.ACTIVE.value,
         MobileDevice.push_enabled.is_(True),
         MobileDevice.expo_push_token.isnot(None),
         MobileDevice.push_key.isnot(None),
         MobileDevice.platform.in_(PUSH_PLATFORMS),
+        *token_age.within_max_age_filters(_now()),
     )
 
 
@@ -189,18 +209,29 @@ def _event_pushes(db: Session, event: PushEvent) -> bool:
     return may_push_suggestion(db, event, _now())
 
 
+def _switch_on(rows: Sequence[Tuple[bool, str]], event_type: str) -> Optional[bool]:
+    """One scope's switch from its ``(enabled, event_type)`` rows: the event's own rows, else those of
+    the event it follows (PRD-286 Wave 5); None when the scope has neither."""
+    own = [enabled for enabled, named in rows if named == event_type]
+    chosen = own or [enabled for enabled, _named in rows]
+    return all(chosen) if chosen else None
+
+
 def _switched_off(db: Session, event: PushEvent, user_ids: Sequence[int]) -> Set[int]:
-    """The people whose push switch for this event is off: their own row, else the workspace's."""
+    """The people whose push switch for this event is off: their own row, else the workspace's. An
+    event with no row of its own follows the switch it is named to follow (``FOLLOWS_SWITCH``)."""
+    followed = FOLLOWS_SWITCH.get(event.event_type)
     rows = db.execute(_PUSH_SWITCHES_SQL, {
-        "ws": str(event.workspace_id), "event_type": event.event_type,
+        "ws": str(event.workspace_id), "events": [event.event_type, *([followed] if followed else [])],
         "destination": PUSH_DESTINATION, "uids": list(user_ids),
     }).fetchall()
-    default_on = all(bool(enabled) for person, enabled in rows if person is None)
-    own: Dict[int, bool] = {}
-    for person, enabled in rows:
-        if person is not None:
-            own[int(person)] = own.get(int(person), True) and bool(enabled)
-    return {person for person in user_ids if not own.get(person, default_on)}
+    scopes: Dict[Optional[int], List[Tuple[bool, str]]] = {}
+    for person, enabled, named in rows:
+        scopes.setdefault(None if person is None else int(person), []).append((bool(enabled), str(named)))
+    default = _switch_on(scopes.get(None, []), event.event_type)
+    default_on = True if default is None else default
+    own = {person: _switch_on(held, event.event_type) for person, held in scopes.items() if person is not None}
+    return {person for person in user_ids if not (default_on if own.get(person) is None else own[person])}
 
 
 def eligible_devices(db: Session, event: PushEvent, user_ids: Iterable[int]) -> List[MobileDevice]:
@@ -473,15 +504,35 @@ def _worth_handing_over(db: Session, event: PushEvent) -> bool:
         return has_eligible_device(db, event.workspace_id)
 
 
+def _joins_a_recent_push(db: Session, event: PushEvent) -> bool:
+    """Whether this event is a later one of a run whose first push just went out (``COALESCED_LINK_TYPES``).
+
+    Read in a savepoint, so a failed read never aborts the caller's transaction.
+    """
+    if event.link_type not in COALESCED_LINK_TYPES or not event.notification_id:
+        return False
+    with db.begin_nested():
+        row = db.execute(_RECENT_SIBLING_SQL, {
+            "ws": str(event.workspace_id), "event_type": event.event_type, "link_type": event.link_type,
+            "notification_id": str(event.notification_id), "since": _now() - COALESCE_WINDOW,
+        }).first()
+    return row is not None
+
+
 def hand_over(db: Session, event: PushEvent) -> bool:
     """Hand the event's push to ``deliver`` off the event loop, when there is anyone to push to.
 
     No recipient work here (``deliver`` reads who, at send time). False, with nothing handed
-    over, when no phone in the workspace can be pushed; False and logged when the check
-    itself fails. Never raises.
+    over, when no phone in the workspace can be pushed or the event is a later one of a run
+    (``_joins_a_recent_push``: its bell row stands); False and logged when the check itself
+    fails. Never raises.
     """
     try:
         if not _worth_handing_over(db, event):
+            return False
+        if _joins_a_recent_push(db, event):
+            logger.info("Push hand-over: %s %s joins a run already pushed in workspace %s",
+                        event.event_type, event.notification_id, event.workspace_id)
             return False
         _deliver_off_loop(event)
     except SQLAlchemyError as failure:

@@ -25,11 +25,13 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from config import config
+from core import editions
 from core.llm.clients.base import LLMProvider
 
 KIND_DIRECT = "direct"          # the vendor's own API
 KIND_AGGREGATOR = "aggregator"  # many vendors behind one paid API (OpenRouter)
 KIND_HOSTED_OPEN = "hosted_open"  # open models hosted by a third party (NVIDIA)
+KIND_OWN = "own"                # a model server the organisation runs itself (PRD-285)
 
 ADAPTER_OPENAI = "openai"
 ADAPTER_ANTHROPIC = "anthropic"
@@ -45,6 +47,25 @@ VALIDATION_MODELS_LIST = "models_list"
 VALIDATION_NONE = "none"
 
 ATTRIBUTION_TITLE = "Automatos AI"
+
+# How a workspace key's saved endpoint is normalised (``ProviderSpec.endpoint_form``, PRD-285 §5.2).
+ENDPOINT_AS_GIVEN = "as_given"    # stored exactly as typed, after trimming
+ENDPOINT_AZURE_V1 = "azure_v1"    # Azure's resource URL, rewritten to its /openai/v1/ base
+
+# PRD-285 §5.3: what is stored, and sent as the bearer, for a server that needs no key. The
+# OpenAI client library needs a non-empty key; a server that takes none ignores it.
+NO_KEY_PLACEHOLDER = "no-key-needed"
+
+# What a key's own endpoint is called on screen and in a refusal: "address" for your own model server
+# (PRD-285: its screens say "Address"), "endpoint" for every other provider (Azure's resource URL, #873).
+ENDPOINT_NOUN_OWN = "address"
+ENDPOINT_NOUN = "endpoint"
+# PRD-285 §5.12: shown under the endpoint input where the edition guards a workspace's endpoint
+# (``guards_user_endpoints``): the guard at save and the pin at call take only a public https:// address.
+PUBLIC_ENDPOINT_NOTE = (
+    "This install calls only a public https:// address: one inside a private network, or plain http://, "
+    "is refused."
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,24 @@ class ProviderSpec:
     endpoint_placeholder: Optional[str] = None  # set: a key carries its own endpoint (#873)
     # set: a key may carry the workspace it bills (an organization-level Anthropic key, 9 Oct 2026)
     workspace_id_placeholder: Optional[str] = None
+    # PRD-278 US-103: the client can sign with the pod's own cloud role (the SDK's chain)
+    # in place of a key, when AWS_USE_WORKLOAD_IDENTITY is on.
+    workload_identity: bool = False
+    # PRD-285 §5.1: the model field is the server's own name for the model (an Azure deployment,
+    # a model on your own server). It is never read as another vendor's name, never rewritten.
+    names_as_given: bool = False
+    key_optional: bool = False             # PRD-285 §5.3: a key may be left empty
+    # PRD-285 §5.6: a call meant for this provider is never sent to another provider.
+    no_fallback: bool = False
+    # PRD-285 §5.12: the endpoint input's placeholder where the edition guards a workspace's endpoint
+    # (``guards_user_endpoints``): there only a public https:// address is taken. None: the one above.
+    public_endpoint_placeholder: Optional[str] = None
+    endpoint_form: str = ENDPOINT_AS_GIVEN  # how a key's saved endpoint is normalised
+    # The config.py attribute holding the install's own endpoint, for a provider whose key carries one.
+    install_endpoint_key: Optional[str] = None
+    # PRD-287 R7: the config.py switch that must be on for the env key to count for chat calls, for a
+    # provider whose env key other services share (Bedrock's AWS_ACCESS_KEY_ID is also the file store's).
+    env_key_switch: Optional[str] = None
 
     @property
     def chat(self) -> bool:
@@ -116,6 +155,15 @@ _ANTHROPIC_SETUP = (
     "the workspace's page in the Console."
 )
 _ANTHROPIC_WORKSPACE_PLACEHOLDER = "wrkspc_… (organization-level keys only)"
+
+# PRD-285: a model server the organisation runs (vLLM, Ollama, LM Studio, llama.cpp, TGI).
+_OWN_SERVER_SETUP = (
+    "The address is where your server answers the OpenAI protocol; include /v1 where the "
+    "server needs it. The model names are your server's own."
+)
+_OWN_SERVER_ENDPOINT_PLACEHOLDER = "http://model-server:8000/v1"
+_OWN_SERVER_PUBLIC_ENDPOINT_PLACEHOLDER = "https://models.example.com/v1"
+_OWN_SERVER_KEY_PLACEHOLDER = "Leave empty if your server needs no key"
 
 _SPECS: Tuple[ProviderSpec, ...] = (
     ProviderSpec(
@@ -162,11 +210,13 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         slug="azure", label="Azure OpenAI (Microsoft Foundry)", kind=KIND_DIRECT, adapter=ADAPTER_AZURE,
         enum_value="azure", env_key="AZURE_OPENAI_API_KEY", aliases=("azure_openai",),
         docs_url=_AZURE_DOCS, setup_note=_AZURE_SETUP, endpoint_placeholder=_AZURE_ENDPOINT_PLACEHOLDER,
+        names_as_given=True, endpoint_form=ENDPOINT_AZURE_V1, install_endpoint_key="AZURE_OPENAI_ENDPOINT",
     ),
     ProviderSpec(
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,
         enum_value="aws_bedrock", env_key="AWS_ACCESS_KEY_ID", aliases=("aws_bedrock",),
-        docs_url="https://console.aws.amazon.com/bedrock",
+        docs_url="https://console.aws.amazon.com/bedrock", workload_identity=True, embeddings=True,
+        env_key_switch="BEDROCK_USES_ENVIRONMENT_CREDENTIALS",
     ),
     ProviderSpec(
         slug="grok", label="Grok / xAI", kind=KIND_DIRECT, adapter=ADAPTER_GROK,
@@ -182,6 +232,15 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         slug="huggingface", label="HuggingFace", kind=KIND_DIRECT, adapter=ADAPTER_HUGGINGFACE,
         enum_value="huggingface", env_key=None, embeddings=True,  # credential store only
         docs_url="https://huggingface.co/settings/tokens",
+    ),
+    ProviderSpec(
+        slug="own_server", label="Your own model server", kind=KIND_OWN, adapter=ADAPTER_OPENAI_COMPATIBLE,
+        enum_value="own_server", env_key="OWN_MODEL_API_KEY", base_url_key="OWN_MODEL_BASE_URL",
+        install_endpoint_key="OWN_MODEL_BASE_URL", byok_only=True, free=True, price_multiplier=0.0,
+        validation=VALIDATION_MODELS_LIST, names_as_given=True, key_optional=True, no_fallback=True,
+        endpoint_placeholder=_OWN_SERVER_ENDPOINT_PLACEHOLDER,
+        public_endpoint_placeholder=_OWN_SERVER_PUBLIC_ENDPOINT_PLACEHOLDER,
+        key_placeholder=_OWN_SERVER_KEY_PLACEHOLDER, setup_note=_OWN_SERVER_SETUP,
     ),
 )
 
@@ -246,21 +305,35 @@ def routable_provider_names() -> frozenset:
     return frozenset(names)
 
 
-def platform_key_allowed(provider: Optional[str], edition: Optional[str] = None) -> bool:
+def platform_key_allowed(provider: Optional[str], billing: Optional[bool] = None) -> bool:
     """May the operator hold a platform-level key for this provider?
 
-    ``byok_only`` providers are refused in the saas edition (PRD-236 §Terms).
-    In the local edition the operator IS the user, so their key is their own.
+    ``byok_only`` providers are refused where Automatos bills (PRD-236 §Terms): it
+    would be reselling the key. Where it does not bill, the operator pays the
+    provider, so their key is their own. ``billing`` defaults to the running
+    edition's capability (``core.editions``).
     """
     spec = get_spec(provider)
     if spec is None:
         return False
-    edition = (edition or config.AUTH_EDITION or "saas").lower()
-    return not (spec.byok_only and edition == "saas")
+    billing = editions.current().billing if billing is None else billing
+    return not (spec.byok_only and billing)
 
 
-def platform_key_slugs(edition: Optional[str] = None) -> List[str]:
-    return [s.slug for s in _SPECS if platform_key_allowed(s.slug, edition)]
+# PRD-287 D14: why a workspace's own key is refused while the install keeps keys to itself.
+WORKSPACE_KEYS_REFUSED = (
+    "This install does not allow a workspace's own model keys: its models run on the install's keys."
+)
+
+
+def workspace_keys_allowed() -> bool:
+    """May a workspace use a model key of its own (``WORKSPACE_KEYS_ALLOWED``, PRD-287 D14)? Off, the routes
+    that save a key or switch one on refuse, and the key resolver never reads a workspace's own key."""
+    return bool(config.WORKSPACE_KEYS_ALLOWED)
+
+
+def platform_key_slugs(billing: Optional[bool] = None) -> List[str]:
+    return [s.slug for s in _SPECS if platform_key_allowed(s.slug, billing)]
 
 
 def enum_for(provider: Optional[str]) -> Optional[LLMProvider]:
@@ -278,6 +351,73 @@ def env_api_key(provider: Optional[str]) -> Optional[str]:
     if spec is None or not spec.env_key:
         return None
     return getattr(config, spec.env_key, None) or None
+
+
+def env_chat_key(provider: Optional[str]) -> Optional[str]:
+    """The env key as the key of a chat call: ``env_api_key``, except for a provider whose env key other
+    services share (``env_key_switch``) while that switch is off. PRD-287 R7 (D22): the default compose
+    file sets ``AWS_ACCESS_KEY_ID`` to the file store's user, which is no Bedrock key. The key resolver's
+    env tier and ``install_lane`` read this, and a settings tier's chat call the same rule
+    (``env_key_counts_for_chat``), so what is offered and what is called agree. Bedrock embeddings and
+    object storage read the env key as before."""
+    return env_api_key(provider) if env_key_counts_for_chat(provider) else None
+
+
+def env_key_counts_for_chat(provider: Optional[str]) -> bool:
+    """False only for a provider whose env key other services share (``env_key_switch``) while that
+    switch is off (PRD-287 R7): its env key is then no key for a chat call."""
+    spec = get_spec(provider)
+    return not (spec is not None and spec.env_key_switch and not getattr(config, spec.env_key_switch, False))
+
+
+def runs_on_workload_identity(provider: Optional[str]) -> bool:
+    """True when this provider's calls are signed by the pod's own cloud role, with no key.
+
+    PRD-278 US-103: the env tier knows a provider by its key (``env_key``), and Bedrock's
+    is ``AWS_ACCESS_KEY_ID``, which an install on the pod's role leaves unset. With
+    ``AWS_USE_WORKLOAD_IDENTITY`` on, that absence is not "not set up" for a provider
+    whose client can use the role.
+    """
+    spec = get_spec(provider)
+    return bool(spec and spec.workload_identity and config.AWS_USE_WORKLOAD_IDENTITY)
+
+
+def stored_provider_enum(provider: Optional[str]) -> Optional[LLMProvider]:
+    """The ``LLMProvider`` a provider name stored on an agent or a settings tier runs as, or None.
+
+    The name's own value (``LLMProvider(name)``), for the paths that accept nothing else: agent
+    activation and the settings loader. PRD-278 US-105: with ``AWS_USE_WORKLOAD_IDENTITY`` on, a
+    provider whose calls the install's role signs (Bedrock) runs as its member under any name the
+    registry knows for it (``bedrock``, ``aws_bedrock``), through ``enum_for``, as agent creation
+    and the spoken model already do.
+    """
+    if runs_on_workload_identity(provider):
+        return enum_for(provider)
+    try:
+        return LLMProvider(provider)
+    except ValueError:
+        return None
+
+
+def workload_identity_region(provider: Optional[str], named: Optional[str] = None, *,
+                             on_role: bool = False) -> Optional[str]:
+    """The region a call for ``provider`` goes to, with ``AWS_USE_WORKLOAD_IDENTITY`` on and a
+    provider whose calls the install's role signs (Bedrock), PRD-278 US-105:
+
+    - a call on the install's role (``on_role``): the install's region, ``AWS_REGION``;
+    - a config that carries its own key: the region that key names (``named``), and
+      ``AWS_REGION`` when it names none.
+
+    None when the setting is off or for any other provider: the caller keeps its own region.
+    A Bedrock config carries its region in ``base_url``.
+    """
+    if not runs_on_workload_identity(provider):
+        return None
+    if named and not on_role:
+        return named
+    from core.llm.clients.bedrock_client import DEFAULT_REGION
+
+    return config.AWS_REGION or DEFAULT_REGION
 
 
 def base_url_for(provider: Optional[str]) -> Optional[str]:
@@ -300,9 +440,75 @@ def hosts_vendor_models(provider: Optional[str]) -> bool:
 
 
 def model_is_deployment_name(provider: Optional[str]) -> bool:
-    """Is this provider's model field a name the customer chose (Azure deployments, #873)?"""
+    """Is this provider's model field a name the customer chose (Azure deployments, #873; a
+    model on your own server, PRD-285)? The spec's ``names_as_given``."""
     spec = get_spec(provider)
-    return bool(spec and spec.adapter == ADAPTER_AZURE)
+    return bool(spec and spec.names_as_given)
+
+
+def never_rerouted(provider: Optional[str]) -> bool:
+    """Is a call meant for this provider never sent to another one (``no_fallback``, PRD-285 §5.6)?"""
+    spec = get_spec(provider)
+    return bool(spec and spec.no_fallback)
+
+
+def install_endpoint(provider: Optional[str]) -> Optional[str]:
+    """The install's own endpoint for a provider whose key carries one (``install_endpoint_key``), or None."""
+    spec = get_spec(provider)
+    if spec is None or not spec.install_endpoint_key:
+        return None
+    return getattr(config, spec.install_endpoint_key, None) or None
+
+
+# How the install itself calls a provider with no workspace's key and no stored key (``install_lane``),
+# in the order the key resolver tries them (``key_resolver._platform_key``, then ``_role_key``).
+INSTALL_LANE_ENV = "env"                      # the config's env key
+INSTALL_LANE_OWN_ADDRESS = "install_server"   # the install's own model server's address, no key (PRD-285 §5.3)
+INSTALL_LANE_ROLE = "workload_identity"       # the pod's own cloud role (PRD-278 US-103)
+
+
+def install_lane(provider: Optional[str]) -> Optional[str]:
+    """Which of the install's own lanes serves this provider, or None: an env key (``env_chat_key``), then,
+    for a provider whose key is optional, the install's own endpoint (PRD-285 §5.3), then the pod's own
+    role (PRD-278 US-103). Presence only: never the key."""
+    if env_chat_key(provider):
+        return INSTALL_LANE_ENV
+    spec = get_spec(provider)
+    if spec and spec.key_optional and install_endpoint(provider):
+        return INSTALL_LANE_OWN_ADDRESS
+    return INSTALL_LANE_ROLE if runs_on_workload_identity(provider) else None
+
+
+def install_can_call(provider: Optional[str]) -> bool:
+    """Can the install itself call this provider, with no workspace's key (``install_lane``)?"""
+    return install_lane(provider) is not None
+
+
+def _guards_endpoints(guarded: Optional[bool]) -> bool:
+    """``guarded`` when given, else the running edition's ``guards_user_endpoints``, read now."""
+    return editions.current().guards_user_endpoints if guarded is None else guarded
+
+
+def endpoint_noun(provider: Optional[str]) -> str:
+    """What a key's own endpoint is called for this provider: "address" for your own model server
+    (kind ``own``, PRD-285), else "endpoint"."""
+    spec = get_spec(provider)
+    return ENDPOINT_NOUN_OWN if spec is not None and spec.kind == KIND_OWN else ENDPOINT_NOUN
+
+
+def endpoint_placeholder_for(spec: ProviderSpec, guarded: Optional[bool] = None) -> Optional[str]:
+    """The endpoint input's example for ``spec``: its public one where the edition guards a workspace's
+    endpoint and it has one (``public_endpoint_placeholder``, PRD-285 §5.12), else its own; None for a
+    provider whose key takes no endpoint."""
+    if spec.public_endpoint_placeholder and _guards_endpoints(guarded):
+        return spec.public_endpoint_placeholder
+    return spec.endpoint_placeholder
+
+
+def endpoint_note(spec: ProviderSpec, guarded: Optional[bool] = None) -> Optional[str]:
+    """``PUBLIC_ENDPOINT_NOTE`` for a provider whose key takes an endpoint, where the edition guards a
+    workspace's endpoint (PRD-285 §5.12); else None."""
+    return PUBLIC_ENDPOINT_NOTE if spec.endpoint_placeholder and _guards_endpoints(guarded) else None
 
 
 # A bare model id that names its vendor, for the factory's mismatch rule.
@@ -353,8 +559,12 @@ def price_multiplier_for(provider: Optional[str]) -> float:
     return float(spec.price_multiplier) if spec else 1.0
 
 
-def to_public_dict(spec: ProviderSpec, edition: Optional[str] = None) -> Dict[str, object]:
-    """The registry as the UI sees it — never a key, never a config attribute name."""
+def to_public_dict(spec: ProviderSpec, billing: Optional[bool] = None,
+                   guarded: Optional[bool] = None) -> Dict[str, object]:
+    """The registry as the UI sees it — never a key, never a config attribute name. A workspace may add
+    its own key for every provider (``byok``). Where the edition guards a workspace's endpoint
+    (``guarded``, default the running edition's), a key's endpoint is a public https:// address: the
+    input's example (``endpoint_placeholder_for``) and its note (``endpoint_note``) say so (PRD-285 §5.12)."""
     return {
         "slug": spec.slug,
         "label": spec.label,
@@ -362,7 +572,10 @@ def to_public_dict(spec: ProviderSpec, edition: Optional[str] = None) -> Dict[st
         "chat": spec.chat,
         "embeddings": spec.embeddings,
         "byok": True,
-        "platform_key": platform_key_allowed(spec.slug, edition),
+        "key_optional": spec.key_optional,
+        # Your own model server's install key is OWN_MODEL_API_KEY only (PRD-285 §5.3): the platform
+        # keys card never offers it, though the resolver still reads that setting.
+        "platform_key": spec.kind != KIND_OWN and platform_key_allowed(spec.slug, billing),
         "hosts_vendor_models": spec.hosts_vendor_models,
         "free": spec.free,
         "key_placeholder": spec.key_placeholder,
@@ -370,7 +583,8 @@ def to_public_dict(spec: ProviderSpec, edition: Optional[str] = None) -> Dict[st
         "terms_note": spec.terms_note,
         "rate_limit_note": spec.rate_limit_note,
         "setup_note": spec.setup_note,
-        "endpoint_placeholder": spec.endpoint_placeholder,
+        "endpoint_placeholder": endpoint_placeholder_for(spec, guarded),
+        "endpoint_note": endpoint_note(spec, guarded),
         "workspace_id_placeholder": spec.workspace_id_placeholder,
     }
 
@@ -415,9 +629,13 @@ def describe_usage_provider(provider: Optional[str]) -> Dict[str, object]:
     }
 
 
-def public_registry(edition: Optional[str] = None) -> Dict[str, object]:
-    edition = (edition or config.AUTH_EDITION or "saas").lower()
+def public_registry() -> Dict[str, object]:
+    """The registry with the running edition's name, each provider's ``platform_key`` by its billing
+    and its endpoint's example and note by whether it guards a workspace's endpoint, and whether a
+    workspace may add a key of its own (``workspace_keys``, PRD-287 D14)."""
+    capabilities = editions.current()
     return {
-        "edition": edition,
-        "providers": [to_public_dict(s, edition) for s in _SPECS],
+        "edition": editions.current_name(),
+        "workspace_keys": workspace_keys_allowed(),
+        "providers": [to_public_dict(s, capabilities.billing, capabilities.guards_user_endpoints) for s in _SPECS],
     }

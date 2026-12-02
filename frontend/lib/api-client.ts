@@ -3,7 +3,7 @@
  * API Client — one transport (Clerk auth + workspace header + error handling)
  * over the backend API. Real failures surface honestly: PRD-168 S3 removed the
  * mock fallback/data system; dev uses the real PRD-153 local stack.
- * Base URL: NEXT_PUBLIC_API_URL.
+ * Base URL: NEXT_PUBLIC_API_URL; relative in enterprise (lib/api-base-url.ts).
  */
 
 import type {
@@ -35,8 +35,18 @@ import type {
   SocialPostedResponse,
   SocialVoiceExample,
 } from './socials-results-types'
+import type {
+  ModuleInstallRequestResult,
+  ModuleRow,
+  ModuleSwitchOffResult,
+  ModuleSwitchOnResult,
+} from './modules/types'
+import { moduleOf, modulesOf } from './modules/rows'
+import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
 import { cloudInstallGate } from './marketplace/cloud-install-gate'
+// PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
+import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
 
 interface ApiResponse<T = any> {
   data: T
@@ -557,6 +567,9 @@ export interface SocialPost {
   status: SocialPostStatus
   /** P256-FIX-SOC-5: where its render stands (when it started, when it gives up, why it waits or failed). */
   render?: SocialPostRender | null
+  /** PRD-251D US-D108: false when its file was made before its last change to what a render reads, so
+   * Approve waits for a render. The server always sends it; a post read without it counts as current. */
+  file_current?: boolean
   content_hash: string
   approved_hash: string | null
   approved_by: string | null
@@ -580,6 +593,8 @@ export interface SocialPost {
   /** PRD-251C: the batch a weekly or monthly plan made it in ("2026-W43", "2026-11"). */
   batch_key?: string | null
   music?: SocialPostMusic
+  /** PRD-251D US-D301: the post's own look on its template, each key optional (absent: the kit's own); a render setting. */
+  look?: { mode?: 'light' | 'dark'; accent?: 'bold' | 'sparing'; logo?: boolean } | null
   /** F378: on a retake's answer, what the composer had to say (its warnings, its questions for the owner). */
   take?: { warnings: string[]; questions: string[] }
   created_at: string
@@ -687,6 +702,8 @@ export interface CreateSocialPostInput {
   length_seconds?: number | null
   /** Slot name → `{ prompt }`; `null` asks for no footage. */
   footage?: Record<string, { prompt: string }> | null
+  /** PRD-251D US-D301: the post's look (light or dark, the accent, the logo); `null` is the kit's own. */
+  look?: SocialPost['look']
 }
 
 /** POST /api/socials/compose (US-207): what the composer asks for. */
@@ -698,6 +715,8 @@ export interface SocialComposeInput {
   /** PRD-251B (US-B103): the editor's chosen template and length, honoured by the proposal. */
   template_id?: string | null
   length_seconds?: number | null
+  /** The template fields the person filled in (name → value): kept as written; Auto writes the rest. */
+  given_variables?: Record<string, string | number | boolean>
 }
 
 /** The composer's draft proposal: checked by the server, never saved until "Save draft". */
@@ -735,6 +754,8 @@ export interface UpdateSocialPostInput {
   media?: Record<string, string[]>
   /** PRD-251B: the music (a render setting): null the template's track, {track: null} none. */
   music?: SocialPostMusic
+  /** PRD-251D US-D301: the post's look (a render setting); `null` is the kit's own. */
+  look?: SocialPost['look']
 }
 
 /** GET /api/socials/voices: what a post can be spoken with (D11, D15). */
@@ -834,8 +855,35 @@ export interface SocialTemplateSummary {
   fields_cut_out?: Record<string, string[]>
   /** F377: 'software' for a video told on a software product's own screens; null for any business. */
   made_for?: string | null
+  /** PRD-251D US-D301: the look choices it takes: 'mode' (light or dark) only when built on paper, 'accent' and 'logo' always. */
+  looks?: Array<'mode' | 'accent' | 'logo'>
   /** The sample text of those fields (what the thumbnail shows): greyed in as each empty field's example. */
   sample_data?: Record<string, string | number | boolean>
+}
+
+/** POST /api/socials/templates/{id}/preview-page (PRD-251D US-D201): what the editor has on screen. */
+export interface SocialPreviewPageInput {
+  /** Each filled field's value; a field left out is empty. */
+  values: Record<string, string | number | boolean>
+  /** One of the template's sizes ("1080x1350"); null for its first. */
+  size: string | null
+  /** A ticked channel posts it as a story: a 9:16 keeps the story's safe zone. */
+  story: boolean
+  /** The photo spots the post holds a picture for: each shows a marker where the picture goes. */
+  photos: string[]
+  /** PRD-251D US-D301: the look on screen, sent only when the post has one. */
+  look?: SocialPost['look']
+}
+
+/** The template as one self-contained page, and the version of the kit's font faces it expects. */
+export interface SocialPreviewPage {
+  html: string
+  fonts_version: string
+}
+
+/** GET /api/socials/brand-kit/preview-fonts: the kit's @font-face rules, each file a data: URI. */
+export interface SocialPreviewFonts {
+  css: string
 }
 
 /** GET /api/socials/footage (D12, D15): the generation toolkit a render would use per kind, or why none. */
@@ -1403,19 +1451,8 @@ class ApiClient {
     // CRITICAL: Point directly to production backend since Next.js proxy is disabled
     // Frontend runs locally on Mac, backend on remote server
 
-    // Try multiple ways to get the API URL (build-time and runtime)
-    this.baseUrl =
-      (typeof window !== 'undefined' && (window as any).__NEXT_PUBLIC_API_URL__) || // Runtime injection
-      process.env.NEXT_PUBLIC_API_URL || // Build-time env var
-      (typeof window !== 'undefined' && (window as any).NEXT_PUBLIC_API_URL) || // Runtime fallback
-      ''
-
-    // Warn if baseUrl is not set (will cause 404s)
-    if (!this.baseUrl && typeof window !== 'undefined') {
-      console.error('❌ NEXT_PUBLIC_API_URL is not set! API calls will fail.')
-      console.error('Set NEXT_PUBLIC_API_URL in Railway frontend service variables')
-      console.error('Current env:', process.env.NEXT_PUBLIC_API_URL || 'NOT SET')
-    }
+    // Try multiple ways to get the API URL (build-time and runtime); relative in enterprise (PRD-277 US-505)
+    this.baseUrl = apiBaseUrl()
 
     // Default headers - NO API KEY, will use Clerk JWT
     this.defaultHeaders = {
@@ -1447,7 +1484,7 @@ class ApiClient {
 
   /** Auth headers (Clerk JWT + workspace) for use with raw fetch. */
   async getAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { ...sessionHeadersForAnyMethod() }
     if (typeof window !== 'undefined') {
       const workspaceId = _adminWorkspaceOverride || localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
       if (workspaceId) headers['X-Workspace-ID'] = workspaceId
@@ -1529,10 +1566,10 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(url, {
+      const response = await fetch(url, withSession({
         ...config,
         redirect: 'follow' // Follow redirects automatically
-      })
+      }))
 
       if (!response.ok) throw await httpErrorOf(response)
 
@@ -1557,10 +1594,10 @@ class ApiClient {
    */
   async requestBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
     const token = await this.clerkTokenOrNull()
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+    const response = await fetch(`${this.baseUrl}${endpoint}`, withSession({
       ...options,
       headers: this.requestHeaders(options, options.body, token),
-    })
+    }))
     if (!response.ok) throw await httpErrorOf(response)
     return response.blob()
   }
@@ -2253,11 +2290,11 @@ class ApiClient {
     const url = `${BACKEND_URL}/api/knowledge/graph/import`
     console.log('[GraphImport] Uploading to:', url, 'file:', file.name, file.size, 'bytes')
 
-    const response = await fetch(url, {
+    const response = await fetch(url, withSession({
       method: 'POST',
       headers,
       body: formData,
-    })
+    }))
 
     console.log('[GraphImport] Response:', response.status, response.statusText)
 
@@ -2286,7 +2323,7 @@ class ApiClient {
       } catch (_) {}
     }
 
-    const response = await fetch(url, { method: 'POST', headers })
+    const response = await fetch(url, withSession({ method: 'POST', headers }))
     if (!response.ok) {
       const errorText = await response.text()
       throw new Error(errorText || `HTTP ${response.status}`)
@@ -2338,11 +2375,11 @@ class ApiClient {
     const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || ''
     const url = `${BACKEND_URL}/api/attachments`
 
-    const response = await fetch(url, {
+    const response = await fetch(url, withSession({
       method: 'POST',
       headers,
       body: formData,
-    })
+    }))
 
     if (!response.ok) {
       const errorText = await response.text()
@@ -2631,125 +2668,6 @@ class ApiClient {
   }
 
   // ===== TOOLS / INTEGRATIONS ENDPOINTS =====
-  async getTools(params?: { status?: string; category?: string; provider?: string; search?: string; skip?: number; limit?: number }) {
-    // Tools UI reads from rewrite `/api/tools/*` endpoints.
-    const status = params?.status
-    const category = params?.category
-    const search = params?.search
-    const skip = params?.skip ?? 0
-    const limit = params?.limit ?? 20
-
-    // Connected tools only (active connections)
-    if (status === 'active') {
-      const connected = (await this.request('/api/tools/connected')) as any
-      const apps: any[] = connected?.apps || []
-
-      const stableId = (s: string) => {
-        // Simple deterministic hash -> negative int (avoids collisions with DB ids)
-        let h = 0
-        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-        return h === 0 ? -1 : -Math.abs(h)
-      }
-
-      let normalized = apps.map((a: any) => ({
-        id: a.id ?? stableId(String(a.app_name || '')),
-        name: a.app_name,
-        description: a.description || '',
-        display_name: a.display_name,  // Keep display_name for search
-        integration_url: 'composio://',
-        capabilities: {},
-        credentials_schema: {},
-        status: a.status || 'active',  // Use actual status from API (active/added/pending)
-        enabled: true,
-        provider: 'Composio',
-        version: '1.0.0',
-        icon: a.logo_url,
-        logo: a.logo_url,
-        category: (a.categories || [])[0] || 'Integration',
-        tags: a.categories || [],
-        metadata: {
-          action_count: a.action_count || 0,
-          trigger_count: a.trigger_count || 0,
-          auth_schemes: a.auth_schemes || [],
-          triggers: a.triggers || [],
-        },
-        updated_at: null,
-      }))
-
-      // Apply search filter if provided (same logic as backend)
-      if (search) {
-        const searchLower = search.toLowerCase()
-        normalized = normalized.filter((tool: any) =>
-          (tool.display_name || '').toLowerCase().includes(searchLower) ||
-          (tool.name || '').toLowerCase().includes(searchLower) ||
-          (tool.description || '').toLowerCase().includes(searchLower)
-        )
-      }
-
-      const paged = normalized.slice(skip, skip + limit)
-      const total = normalized.length
-      const pages = limit ? Math.ceil(total / limit) : 1
-      return {
-        data: paged,
-        pagination: {
-          total,
-          skip,
-          limit,
-          pages,
-          current_page: limit ? Math.floor(skip / limit) + 1 : 1,
-        },
-      }
-    }
-
-    // Marketplace (cached) tools
-    const q = new URLSearchParams()
-    if (category) q.append('category', category)
-    if (search) q.append('search', search)
-    q.append('limit', String(Math.min(limit, 500)))
-    q.append('offset', String(skip))
-
-    const marketplace = (await this.request(`/api/tools/marketplace?${q.toString()}`)) as any
-    const apps: any[] = marketplace?.apps || []
-
-    const normalized = apps.map((a: any) => ({
-      id: a.id,
-      name: a.app_name,
-      description: a.description || '',
-      integration_url: 'composio://',
-      capabilities: {},
-      credentials_schema: {},
-      status: a.is_connected ? 'active' : 'available',
-      enabled: !!a.is_connected,
-      provider: 'Composio',
-      version: '1.0.0',
-      icon: a.logo_url,
-      logo: a.logo_url,
-      category: (a.categories || [])[0] || 'Integration',
-      tags: a.categories || [],
-      metadata: {
-        action_count: a.action_count || 0,
-        trigger_count: a.trigger_count || 0,
-        auth_schemes: a.auth_schemes || [],
-        triggers: a.triggers || [],  // Include triggers array from API
-      },
-      updated_at: marketplace?.last_synced || null,
-    }))
-
-    const total = marketplace?.total_apps ?? normalized.length
-    const pages = limit ? Math.ceil(total / limit) : 1
-
-    return {
-      data: normalized,
-      pagination: {
-        total,
-        skip,
-        limit,
-        pages,
-        current_page: limit ? Math.floor(skip / limit) + 1 : 1,
-      },
-    }
-  }
-
   async getToolCategories() {
     const stats = (await this.request('/api/tools/stats')) as any
     const categories = stats?.categories || {}
@@ -2761,11 +2679,6 @@ class ApiClient {
       .sort((a, b) => b.count - a.count) // Sort by count descending (most popular first)
       .slice(0, 15) // Take top 15 most popular categories
     return allCategories
-  }
-
-  async getWorkspaceTools() {
-    // All workspace tools (connected + not connected)
-    return this.request('/api/tools/workspace')
   }
 
   async getToolsStats() {
@@ -3055,11 +2968,11 @@ class ApiClient {
     // Use raw fetch for multipart upload — don't set Content-Type header
     const headers = await this.getAuthHeaders()
     const url = `${this.baseUrl}/api/admin/plugins/upload`
-    const response = await fetch(url, {
+    const response = await fetch(url, withSession({
       method: 'POST',
       headers,
       body: formData
-    })
+    }))
     if (!response.ok) {
       let detail = response.statusText
       try {
@@ -3493,20 +3406,20 @@ class ApiClient {
     return this.request<SocialPost>(`/api/socials/posts/${postId}/submit`, { method: 'POST' })
   }
 
-  /** Approve the version the reviewer saw (D6): `contentHash` is that version's
-   * `content_hash`. A post that changed since answers 409; one with unsourced claims
-   * answers 422 naming them unless `overrideUnsourced` (D7, the second confirmation). */
+  /** Approve the version the reviewer saw (D6). `postNow` (its button said "Approve & post now"): the server publishes
+   * it at once if it agrees (no slot, no schedule). It answers scheduled, publishing (`posting_not_started` if that did
+   * not start) or approved; 409 when changed since; 422 naming unsourced claims unless `overrideUnsourced` (D7). */
   async approveSocialPost(
     postId: string,
     contentHash: string,
-    options: { comment?: string; overrideUnsourced?: boolean } = {},
-  ): Promise<SocialPost> {
-    return this.request<SocialPost>(`/api/socials/posts/${postId}/approve`, {
+    options: { comment?: string; overrideUnsourced?: boolean; postNow?: boolean } = {},
+  ): Promise<SocialPost & { posting_not_started?: boolean }> {
+    return this.request<SocialPost & { posting_not_started?: boolean }>(`/api/socials/posts/${postId}/approve`, {
       method: 'POST',
       body: JSON.stringify({
         content_hash: contentHash,
         comment: options.comment || null,
-        override_unsourced: !!options.overrideUnsourced,
+        override_unsourced: !!options.overrideUnsourced, post_now: !!options.postNow,
       }),
     })
   }
@@ -3597,6 +3510,22 @@ class ApiClient {
   async listSocialTemplates(format?: string): Promise<SocialTemplateSummary[]> {
     const query = format ? `?format=${encodeURIComponent(format)}` : ''
     return this.request<SocialTemplateSummary[]>(`/api/socials/templates${query}`)
+  }
+
+  /** POST /api/socials/templates/{id}/preview-page (PRD-251D US-D201): the image template as one
+   * self-contained page for the words on screen, filled and escaped on the server. It runs only in
+   * a frame with sandbox="allow-scripts"; 422 says why a template or a value cannot make one. */
+  async getSocialTemplatePreviewPage(templateId: string, input: SocialPreviewPageInput): Promise<SocialPreviewPage> {
+    return this.request<SocialPreviewPage>(`/api/socials/templates/${templateId}/preview-page`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  }
+
+  /** GET /api/socials/brand-kit/preview-fonts (PRD-251D US-D201): the kit's font faces for the
+   * instant preview, fetched once per kit (the page's `fonts_version`). */
+  async getSocialPreviewFonts(): Promise<SocialPreviewFonts> {
+    return this.request<SocialPreviewFonts>('/api/socials/brand-kit/preview-fonts')
   }
 
   /** The workspace's connected social channels and the post kinds each can publish (D8). */
@@ -3903,6 +3832,11 @@ class ApiClient {
     return this.request<{ installs: InstalledTheme[] }>('/api/themes/installed')
   }
 
+  /** GET /api/menu (PRD-288 §9.4): the menu for this caller, unchecked; hooks/use-menu.ts checks it. */
+  async getMenu(): Promise<unknown> {
+    return this.request<unknown>('/api/menu')
+  }
+
   /** PUT /api/themes/choice: the member's choice here; answers the active theme it gives (403 when members may not choose). */
   async putThemeChoice(choice: ThemeChoiceValue): Promise<unknown> {
     return this.request<unknown>('/api/themes/choice', { method: 'PUT', body: JSON.stringify({ choice }) })
@@ -4111,6 +4045,41 @@ class ApiClient {
   /** POST /api/admin/themes/revocations/sync/pull: Check now; 502 with the pull's error, 409 with no feed URL. */
   async pullThemeRevocations(): Promise<ThemeRevocationSyncStatus> {
     return this.request<ThemeRevocationSyncStatus>('/api/admin/themes/revocations/sync/pull', { method: 'POST' })
+  }
+
+  // ===== PRD-288 Wave 1: the module host (§9.3; every route is scoped to the caller's workspace) =====
+  /** GET /api/modules: every module the install knows, with its states for this workspace (any member). */
+  async getModules(): Promise<ModuleRow[]> {
+    return modulesOf(await this.request<unknown>('/api/modules'))
+  }
+
+  /** GET /api/modules/{id}: one module (any member); 404 for one the install does not know. */
+  async getModule(moduleId: string): Promise<ModuleRow> {
+    return moduleOf(await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}`))
+  }
+
+  /**
+   * POST /api/modules/{id}/on: switch it on with the scopes the person was shown (manage + step-up). Other
+   * scopes than the manifest's change nothing and the answer says to look again. The key's secret comes once.
+   */
+  async switchModuleOn(moduleId: string, scopes: readonly string[]): Promise<ModuleSwitchOnResult> {
+    return this.request<ModuleSwitchOnResult>(`/api/modules/${encodeURIComponent(moduleId)}/on`, {
+      method: 'POST',
+      body: JSON.stringify({ scopes }),
+    })
+  }
+
+  /** POST /api/modules/{id}/off: switch it off and revoke its key; nothing else is deleted (manage). */
+  async switchModuleOff(moduleId: string): Promise<ModuleSwitchOffResult> {
+    return this.request<ModuleSwitchOffResult>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
+  }
+
+  /** POST /api/modules/{id}/install-request: file one Task for the operator, or answer the one open (manage). */
+  async requestModuleInstall(moduleId: string): Promise<ModuleInstallRequestResult> {
+    return this.request<ModuleInstallRequestResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/install-request`,
+      { method: 'POST' },
+    )
   }
 }
 

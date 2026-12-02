@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { fetchPlatformDefaultRoute, getDefaultModelConfig } from '@/lib/llm-defaults'
+import { canonicalProvider } from '@/lib/api/model-policy'
 import { SystemSetting, getSettingsForCategory } from '@/lib/api/system-settings'
 import {
   ConnectedChannel,
@@ -89,20 +90,31 @@ export function useOrchestratorConfig() {
   }, [])
 
   const handleOrchChange = (key: string, value: string | boolean) => {
-    if (orchConfig) setOrchConfig({ ...orchConfig, [key]: value })
+    setOrchConfig((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
   const handleLLMChange = (key: string, value: string | number | string[] | null) => {
-    if (orchConfig) setOrchConfig({ ...orchConfig, llm: { ...(orchConfig.llm || EMPTY_LLM_CONFIG), [key]: value } })
+    setOrchConfig((prev) =>
+      prev ? { ...prev, llm: { ...(prev.llm || EMPTY_LLM_CONFIG), [key]: value } } : prev,
+    )
+  }
+  const handleLLMPatch = (patch: Record<string, string | number | string[] | null>) => {
+    setOrchConfig((prev) =>
+      prev ? { ...prev, llm: { ...(prev.llm || EMPTY_LLM_CONFIG), ...patch } } : prev,
+    )
   }
   const handleHeartbeatChange = (key: string, value: string | boolean | number) => {
-    if (orchConfig) setOrchConfig({ ...orchConfig, heartbeat: { ...orchConfig.heartbeat, [key]: value } })
+    setOrchConfig((prev) =>
+      prev ? { ...prev, heartbeat: { ...prev.heartbeat, [key]: value } } : prev,
+    )
   }
   const handleHarnessChange = (key: string, value: string) => {
-    if (orchConfig) setOrchConfig({ ...orchConfig, harness: { ...orchConfig.harness, [key]: value } })
+    setOrchConfig((prev) =>
+      prev ? { ...prev, harness: { ...prev.harness, [key]: value } } : prev,
+    )
   }
   return {
     orchConfig, setOrchConfig, orchLoading,
-    handleOrchChange, handleLLMChange, handleHeartbeatChange, handleHarnessChange,
+    handleOrchChange, handleLLMChange, handleLLMPatch, handleHeartbeatChange, handleHarnessChange,
   }
 }
 
@@ -119,7 +131,9 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
     }
     try {
       setSelfSaving(true)
-      await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm: orchConfig.llm }) })
+      const normalizedProvider = canonicalProvider(orchConfig.llm.provider) || orchConfig.llm.provider
+      const llmPayload = { ...orchConfig.llm, provider: normalizedProvider }
+      await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm: llmPayload }) })
       toast.success('LLM settings saved')
     } catch (err) {
       toast.error('Failed to save LLM settings')

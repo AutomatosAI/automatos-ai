@@ -196,13 +196,14 @@ def _assign_model_config(agent: Any, model_config: Dict[str, Any]) -> None:
         flag_modified(agent, "model_config")
 
 
-def restamp_inheriting_auto_agents(db: Session) -> Dict[str, Any]:
-    """Move every inheriting Auto row to the platform default as it reads now
-    (``default_route``); ``{"target", "moved", "current", "chosen", "by_route"}``.
+def restamp_inheriting_auto_agents(db: Session, *, target: Optional[Route] = None) -> Dict[str, Any]:
+    """Move every inheriting Auto row to ``target`` (or the platform default as it
+    reads now via ``default_route``); ``{"target", "moved", "current", "chosen", "by_route"}``.
     The rows stay locked until the caller commits; it flushes, the caller commits."""
     from core.llm.new_agent_model import default_route
 
-    plan = plan_restamp(auto_agent_rows(db, lock=True), default_route())
+    resolved_target = target if target is not None else default_route()
+    plan = plan_restamp(auto_agent_rows(db, lock=True), resolved_target)
     counts = plan.counts()  # before the moves: by_route reads each row's old pair
     for agent, new_config in plan.moves:
         _assign_model_config(agent, new_config)

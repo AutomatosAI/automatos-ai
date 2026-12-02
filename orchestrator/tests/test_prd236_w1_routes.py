@@ -40,7 +40,7 @@ def _row(**kw):
         max_output_tokens=32768, input_cost_per_1k_tokens=0.003, output_cost_per_1k_tokens=0.015,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=False,
         supports_streaming=True, status="active", sourcing="aggregator", category="premium",
-        tags=["function-calling"], is_featured=False, is_default=False, requires_plan=None,
+        tags=["function-calling"], is_featured=False, is_default=False, is_suggested=False, requires_plan=None,
         install_count=0,
     )
     base.update(kw)
@@ -425,7 +425,68 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # a new nullable column and a partial index; the guard follows it.
     spent = (versions / "credit_ledger_sub_tenant_20261113.py").read_text()
     assert 'down_revision = "product_workspaces_20261113"' in spent
-    assert 'EXPECTED_HEAD = "credit_ledger_sub_tenant_20261113"' in guard
+    # 2026-11-16 (PRD-251D Wave 3, US-D301): prd251d_wave3 chains onto that —
+    # social_posts.look, a new nullable column; the guard follows it.
+    looks = (versions / "prd251d_wave3.py").read_text()
+    assert 'down_revision = "credit_ledger_sub_tenant_20261113"' in looks
+    # 2026-11-16 (Automatos for products, Wave 1): chat_turn_keys_20261116 chains onto
+    # credit_ledger_sub_tenant_20261113 too — a new table only. A second head beside prd251d_wave3:
+    # the two merged minutes apart on 17 Nov, each green without the other.
+    turn_keys = (versions / "chat_turn_keys_20261116.py").read_text()
+    assert 'down_revision = "credit_ledger_sub_tenant_20261113"' in turn_keys
+    # 2026-11-17: merge_heads_20261117 joins the two. A database deployed from the two-headed main
+    # is stamped at both (alembic upgrade heads, plural), so neither is re-chained (the
+    # prd266_merge_heads lesson). Pure merge, no schema operations; the guard follows it.
+    joined = (versions / "merge_heads_20261117.py").read_text()
+    assert 'down_revision = (' in joined
+    assert '"prd251d_wave3"' in joined and '"chat_turn_keys_20261116"' in joined
+    assert "from alembic import op" not in joined
+    # 2026-11-20 (PRD-277 Wave 2, US-201 and US-203): prd277_w2_identities_20261120 chains onto
+    # the merge — user_identities, a new table, and users.system_role, a new nullable column;
+    # the guard follows it.
+    people = (versions / "prd277_w2_identities_20261120.py").read_text()
+    assert 'down_revision = "merge_heads_20261117"' in people
+    # 2026-11-20 (PRD-277 Wave 3, US-301): prd277_w3_sessions_20261120 chains onto Wave 2's
+    # revision — auth_sessions, a new table; the guard follows it.
+    sessions = (versions / "prd277_w3_sessions_20261120.py").read_text()
+    assert 'down_revision = "prd277_w2_identities_20261120"' in sessions
+    # 2026-11-20 (PRD-277 Wave 4, US-402): prd277_w4_oidc_sign_ins_20261120 chains onto Wave 3's
+    # revision — oidc_pending_sign_ins, a new table; the guard follows it.
+    sign_ins = (versions / "prd277_w4_oidc_sign_ins_20261120.py").read_text()
+    assert 'down_revision = "prd277_w3_sessions_20261120"' in sign_ins
+    # 2026-11-20 (PRD-277 Wave 4 part 2, US-406): prd277_w4b_step_up_20261120 chains onto Wave 4's
+    # first revision — oidc_pending_sign_ins.step_up_session_id, a new nullable column; the guard follows it.
+    step_up = (versions / "prd277_w4b_step_up_20261120.py").read_text()
+    assert 'down_revision = "prd277_w4_oidc_sign_ins_20261120"' in step_up
+    # 2026-11-21 (PRD-277 Wave 6 part 2, US-603): prd277_w6b_phone_sign_in_20261121 chains onto Wave 4
+    # part 2's revision — the 'oidc' device kind and the columns a phone's sign-in keeps; the guard follows it.
+    phone = (versions / "prd277_w6b_phone_sign_in_20261121.py").read_text()
+    assert 'down_revision = "prd277_w4b_step_up_20261120"' in phone
+    # 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto Wave 6
+    # part 2's revision — composio_connections 'added' rows become 'disconnected'; the guard follows it.
+    moved = (versions / "prd286_w2_added_to_disconnected_20261201.py").read_text()
+    assert 'down_revision = "prd277_w6b_phone_sign_in_20261121"' in moved
+    # 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto PRD-286
+    # Wave 2's revision — a model name once per workspace on llm_models; the guard follows it.
+    per_workspace = (versions / "prd285_w4_models_per_workspace_20261202.py").read_text()
+    assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in per_workspace
+    # 2026-12-02 (PRD-287 Wave 1, US-102 and US-104): prd287_w1_key_state_and_facts_20261202 chains onto
+    # PRD-285 Wave 4's revision — a key's state and a model's facts, new columns only; the guard follows it.
+    key_state = (versions / "prd287_w1_key_state_and_facts_20261202.py").read_text()
+    assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in key_state
+    # 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto PRD-287 Wave 1's
+    # revision — module_packages, workspace_modules and sdk_api_keys.module_id; the guard follows it.
+    module_host = (versions / "prd288_w1_module_host_20261202.py").read_text()
+    assert 'down_revision = "prd287_w1_key_state_and_facts_20261202"' in module_host
+    # 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto PRD-288 Wave 1's
+    # revision — llm_models.is_suggested and its one-per-provider index; the guard follows it.
+    suggested = (versions / "prd287_w2_suggested_model_20261202.py").read_text()
+    assert 'down_revision = "prd288_w1_module_host_20261202"' in suggested
+    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-287 Wave 2's
+    # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
+    rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
+    assert 'down_revision = "prd287_w2_suggested_model_20261202"' in rooms
+    assert 'EXPECTED_HEAD = "prd289_w1_rooms_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
@@ -435,7 +496,11 @@ def test_orm_row_is_keyed_by_route():
     assert {"serving_provider", "sourcing", "external_id"} <= cols
     assert "tier" not in cols
     uniques = [tuple(c.name for c in u.columns) for u in LLMModel.__table__.constraints if u.__class__.__name__ == "UniqueConstraint"]
-    assert ("serving_provider", "model_id") in uniques
+    # PRD-285 W4 (§5.12): one row per route and workspace; NULLS NOT DISTINCT keeps the install's rows
+    # (no workspace) one per route, as the rule before it did.
+    assert ("serving_provider", "model_id", "workspace_id") in uniques
+    (rule,) = [u for u in LLMModel.__table__.constraints if u.name == "uq_llm_models_provider_model"]
+    assert rule.dialect_options["postgresql"]["nulls_not_distinct"] is True
     assert not LLMModel.__table__.c.model_id.unique
 
 
@@ -621,7 +686,9 @@ def test_sync_nvidia_upserts_routes_and_records_a_job(monkeypatch):
 def test_sync_dispatch_refuses_unsyncable_providers():
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic")  # #829 added Anthropic
+    # #829 added Anthropic; PRD-287 Wave 2 the four lists read with a key and Bedrock's own list.
+    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic", "openai", "google", "deepseek", "grok",
+                                  "bedrock")
     with pytest.raises(ValueError):
         ProviderCatalogSync(_Session()).sync("cohere")
 

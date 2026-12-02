@@ -17,7 +17,11 @@ resolver is stubbed. What is pinned:
   twin and no API numbers starts at 0 tokens and no price;
 - an id Anthropic no longer lists goes ``deprecated``, but an undated alias of a
   listed id (``claude-sonnet-4-5`` of ``claude-sonnet-4-5-20250929``) stays
-  active: Anthropic still answers it, and a deprecated route stops routing;
+  active: Anthropic still answers it, and a deprecated route stops routing. Only
+  a list read with the install's key retires (PRD-287 R9): one read with a
+  workspace's own key, or an empty one, retires nothing. The mirror rule: a list
+  read with a workspace's own key inserts missing routes and never sets an
+  existing route active again; the install's key does, as before;
 - a call on an unpriced route (NULL input and output price) is priced from the
   fallbacks, never booked at $0 from the row; an explicit 0 stays 0; the
   OpenRouter-cache fallback also tries a direct Anthropic id's OpenRouter twin;
@@ -177,10 +181,79 @@ def test_the_owners_key_reads_every_page_and_the_models_land_in_the_catalogue(ca
     assert (bare["display_name"], bare["context_window"], bare["max_output_tokens"]) == ("Claude Haiku 829.3", 0, 0)
     assert bare["input_cost_per_1k_tokens"] is None and bare["output_cost_per_1k_tokens"] is None
 
+    # PRD-287 R9: a list read with a workspace's own key retires nothing (the install's key does, below).
+    assert _row(catalog, GONE)["status"] == "active" and _row(catalog, ALIAS)["status"] == "active"
+    assert result["deprecated"] == 0
+    assert _last_job(catalog)["status"] == "completed"
+
+
+@pytest.fixture
+def installs_key(monkeypatch):
+    """The key resolver answers with the install's own Anthropic key (no workspace's)."""
+    from core.llm import key_resolver
+
+    monkeypatch.setattr(key_resolver, "resolve_provider_key", lambda db, provider, workspace_id=None, agent_name="":
+                        key_resolver.ResolvedKey(api_key=KEY, source="env", is_byok=False, provider=provider))
+
+
+def test_the_installs_key_retires_what_anthropic_no_longer_lists_but_keeps_an_alias(catalog, installs_key,
+                                                                                    monkeypatch):
+    from core.services.provider_catalog_sync import ProviderCatalogSync
+
+    _seed(catalog)
+    _anthropic_answers(monkeypatch, _paged([]))
+
+    result = ProviderCatalogSync(catalog).sync("anthropic")
+
     assert _row(catalog, GONE)["status"] == "deprecated"
     assert _row(catalog, ALIAS)["status"] == "active"
     assert result["deprecated"] >= 1
-    assert _last_job(catalog)["status"] == "completed"
+
+
+def test_an_empty_answer_to_the_installs_key_retires_nothing(catalog, installs_key, monkeypatch):
+    from core.services.provider_catalog_sync import ProviderCatalogSync
+
+    _seed(catalog)
+    _anthropic_answers(monkeypatch, lambda request: httpx.Response(200, json={"data": [], "has_more": False}))
+
+    result = ProviderCatalogSync(catalog).sync("anthropic")
+
+    assert (result["models_synced"], result["deprecated"]) == (0, 0)
+    assert _row(catalog, GONE)["status"] == "active" and _row(catalog, EXISTING)["status"] == "active"
+
+
+def _retire(db, model_id):
+    db.execute(text("UPDATE llm_models SET status = 'deprecated' WHERE serving_provider = 'anthropic' "
+                    "AND model_id = :m"), {"m": model_id})
+
+
+def test_a_workspaces_own_key_inserts_what_is_missing_and_never_brings_back_a_retired_route(catalog, owners_key,
+                                                                                         monkeypatch):
+    _seed(catalog)
+    _retire(catalog, EXISTING)  # the platform retired it; one workspace's key still lists it
+    _anthropic_answers(monkeypatch, _paged([]))
+
+    result = _sync_endpoint(catalog, uuid4())
+
+    assert result["status"] == "completed"
+    retired = _row(catalog, EXISTING)
+    assert retired["status"] == "deprecated"                  # its state is the platform's, not the key's
+    assert retired["display_name"] == "Claude Sonnet 829.1"    # what the API says still refreshes it
+    assert _row(catalog, NEW_WITH_TWIN)["status"] == "active"  # a missing route is inserted, active
+    assert _row(catalog, NEW_BARE)["status"] == "active"
+
+
+def test_the_installs_key_sets_a_listed_route_active_as_before(catalog, installs_key, monkeypatch):
+    from core.services.provider_catalog_sync import ProviderCatalogSync
+
+    _seed(catalog)
+    _retire(catalog, EXISTING)
+    _anthropic_answers(monkeypatch, _paged([]))
+
+    ProviderCatalogSync(catalog).sync("anthropic")
+
+    assert _row(catalog, EXISTING)["status"] == "active"
+    assert _row(catalog, NEW_WITH_TWIN)["status"] == "active"
 
 
 def test_anthropic_is_syncable_and_shows_when_it_was_last_synced(catalog, owners_key, monkeypatch):

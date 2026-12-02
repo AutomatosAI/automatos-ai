@@ -100,7 +100,9 @@ class _DB:
                     db._model_calls = calls + 1
                     if calls == 0:
                         return [m for m in db._models if m.is_default]
-                    return [m for m in db._models if m.is_featured]
+                    if calls == 1:
+                        return [m for m in db._models if m.is_featured]
+                    return []  # PRD-285: the install's own-server models; none in this fake
             return _ModelQ()
         if target is WorkspaceModel.model_id or getattr(target, "key", "") == "model_id":
             return _Q(self._existing)
@@ -108,6 +110,11 @@ class _DB:
 
     def add(self, obj):
         self.added.append(obj)
+
+    def begin_nested(self):
+        import contextlib
+
+        return contextlib.nullcontext()
 
     def get(self, _id):  # pragma: no cover
         return self._ws

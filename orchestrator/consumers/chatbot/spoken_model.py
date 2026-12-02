@@ -19,6 +19,11 @@ is empty, when the agent runs on it already, when the policy blocks it, when no 
 provider is open to the workspace (a BYO-key-only provider in this edition, or no key at all), or
 when the agent runs on the workspace's own key and the spoken model would run on the platform's.
 
+``SPOKEN_MODE_PROVIDER=own_server`` (PRD-285 US-202) sends spoken turns to your own model server,
+on ``SPOKEN_MODE_MODEL`` as the server names it. The model must be a row on the server that
+serves the turn (the workspace's own server when it saved one, else the install's): without one
+the turn stays on the agent's own model, said once at info.
+
 A lean turn's request may name its model instead, from the agent's allow-list
 (``consumers.chatbot.lean_request``). It moves the same way, held to the agent's policy (not
 Auto's seat), and stays on the agent's own model for the same reasons, said once at info.
@@ -33,6 +38,8 @@ import logging
 from typing import Any, AsyncGenerator, Callable, Optional
 
 from config import config
+from core.llm.request_scope import QUICK_ASK, set_spoken_turn, spoken_turn
+from core.monitoring import turn_clock
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +91,8 @@ async def runtime_on(factory: Any, runtime: Any, workspace_id: Any, wanted: Any,
     if model == agent_model:
         return runtime
     workspace = factory._effective_workspace(workspace_id, runtime)
-    reason = _policy_refusal(factory, workspace, provider, model, orchestrator_seat)
+    reason = (_policy_refusal(factory, workspace, provider, model, orchestrator_seat)
+              or _row_refusal(factory, workspace, provider, model))
     resolved = None if reason else await _spoken_key(factory, runtime, provider, workspace)
     reason = reason or _key_refusal(runtime, provider, resolved)
     if reason:
@@ -108,6 +116,27 @@ def _policy_refusal(factory: Any, workspace: Any, provider: str, model: str, orc
     return None if allowed else reason
 
 
+def _row_refusal(factory: Any, workspace: Any, provider: str, model: str) -> Optional[str]:
+    """Why a model on your own model server can't answer here: it has no row on the server that
+    serves this workspace (its own server when it saved one, else the install's), PRD-285 US-202.
+    A call for it would be refused (``own_server_models.refuse_a_model_not_added``), so the turn
+    stays on the agent's model instead. A row that cannot be read (a database error) is logged and
+    counts as no row: the turn stays on the agent's model. None for any other provider."""
+    from core.llm import own_server_models as own
+    from core.llm.model_size import is_own_server
+
+    if not is_own_server(provider):
+        return None
+    try:
+        row = own.own_server_row(factory.db_session, model, workspace)
+    except Exception:  # logged; the turn keeps the agent's model
+        logger.exception("[spoken] the own model server row for %s could not be read", model)
+        row = None
+    if row is None:
+        return f"{model} is not on the model server that serves this workspace"
+    return None
+
+
 async def _spoken_key(factory: Any, runtime: Any, provider: str, workspace: Any) -> Any:
     """The key that pays for the spoken model's calls, by the factory's own rule (PRD-265: the
     workspace's own keys only when its credits can't pay for the platform's)."""
@@ -119,7 +148,9 @@ async def _spoken_key(factory: Any, runtime: Any, provider: str, workspace: Any)
 
 def _key_refusal(runtime: Any, provider: str, resolved: Any) -> Optional[str]:
     """Why the key found can't carry the turn, or None when it can."""
-    if resolved is None or not resolved.api_key:
+    from core.llm.key_resolver import carries_calls
+
+    if not carries_calls(resolved):  # a key, or the pod's own role (PRD-278 US-103)
         return f"no {provider} key is open to this workspace"
     if runtime.is_byok and not resolved.is_byok:
         return "the agent runs on the workspace's own key"
@@ -130,15 +161,18 @@ def _spoken_manager(factory: Any, runtime: Any, provider: str, model: str, resol
     """The spoken model's manager: the agent's settings and output budget, capped by the spoken
     model's own ceiling, on the resolved key, booked to the agent and the workspace."""
     from core.llm import LLMConfig, LLMManager
-    from core.llm.providers import enum_for
+    from core.llm.key_resolver import is_workload_identity
+    from core.llm.providers import enum_for, workload_identity_region
 
     agent = runtime.llm_manager.config
-    ceiling = factory._model_ceiling(model)
+    ceiling = factory._model_ceiling(model, provider, workspace)  # PRD-285 §5.4: the row for its server
     llm_config = LLMConfig(
-        provider=enum_for(provider), model=model, temperature=agent.temperature,
+        provider=enum_for(provider), model=model, base_url=workload_identity_region(provider),  # PRD-278 US-105
+        temperature=agent.temperature,
         max_tokens=factory._output_budget(agent.max_tokens, ceiling), output_ceiling=ceiling,
         api_key=resolved.api_key, top_p=agent.top_p, frequency_penalty=agent.frequency_penalty,
         presence_penalty=agent.presence_penalty, stop=agent.stop, timeout=agent.timeout,
+        workload_identity=is_workload_identity(resolved),
     )
     return LLMManager(config=llm_config, workspace_id=workspace, agent_id=runtime.agent_id,
                       is_byok=resolved.is_byok)
@@ -159,12 +193,14 @@ class TurnAgents:
 
     async def activate_agent(self, agent_id: int, **kwargs: Any) -> Any:
         runtime = await self._factory.activate_agent(agent_id, **kwargs)
+        turn_clock.mark(turn_clock.MARK_AGENT)
         if runtime is None:
             return None
         if self._requested is not None:
             runtime = await self._on_the_requested_model(runtime, kwargs.get("workspace_id"))
         elif self._spoken:
             runtime = await self._on_the_spoken_model(runtime, kwargs.get("workspace_id"))
+        turn_clock.mark(turn_clock.MARK_TURN_MODEL)
         logger.info(TURN_MODEL_LOG, model_of(runtime), str(self._spoken).lower())
         return runtime
 
@@ -190,10 +226,13 @@ def answers_on_the_turns_model(turn: Stream) -> Stream:
     """Wrap ``StreamingChatService._stream_response_with_agent_scoped``: the agent the turn
     activates answers on the turn's model, the spoken model on a spoken turn. The service is
     built for one turn; its own factory is put back when the turn ends. A service built
-    without a factory runs its turn as it is."""
+    without a factory runs its turn as it is. Every turn also says which spoken surface its
+    model calls answer (``core.llm.request_scope``): a quick ask, the surface it was started
+    in (Auto Live), or none on a turn that is read; what was there before is put back."""
     @functools.wraps(turn)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
         factory = getattr(chat, "agent_factory", None)
+        before = set_spoken_turn((spoken_turn() or QUICK_ASK) if kwargs.get("spoken_mode") else "")
         if factory is not None:
             chat.agent_factory = TurnAgents(factory, spoken=bool(kwargs.get("spoken_mode")),
                                             requested=_requested_model(chat))
@@ -201,6 +240,7 @@ def answers_on_the_turns_model(turn: Stream) -> Stream:
             async for chunk in turn(chat, *args, **kwargs):
                 yield chunk
         finally:
+            set_spoken_turn(before)
             if factory is not None:
                 chat.agent_factory = factory
     return wrapped

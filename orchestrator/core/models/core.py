@@ -1,4 +1,3 @@
-
 """
 Database Models for Automatos AI System
 =======================================
@@ -26,6 +25,9 @@ from uuid import uuid4
 from core.playbook_steps import steps_in_order
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
+from core.models.user_identities import UserSystemRoleColumns
+from core.models.rooms import RoomChatColumns, RoomMessageColumns, room_chat_table_args, room_message_table_args
+from core.models.model_catalog_columns import LLMModelFactsColumns, LLMModelSuggestedColumns, UserApiKeyCheckColumns, one_suggested_per_provider
 
 # Define PriorityLevel locally to avoid circular imports
 class PriorityLevel(str, Enum):
@@ -53,16 +55,17 @@ workflow_agents = Table('workflow_agents', Base.metadata,
 # LLM MODEL REGISTRY (PRD-15: Multi-Model Configuration)
 # ===================================================================
 
-class LLMModel(Base):
+class LLMModel(LLMModelFactsColumns, LLMModelSuggestedColumns, Base):  # PRD-287: facts (US-104), suggested (US-205)
     """
     Registry of available LLM models from different providers.
     Stores model metadata, capabilities, costs, and recommended use cases.
     """
     __tablename__ = 'llm_models'
     __table_args__ = (
-        # PRD-236 W1: one row per ROUTE — the same vendor id may be served by
-        # several providers ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA).
-        UniqueConstraint('serving_provider', 'model_id', name='uq_llm_models_provider_model'),
+        # PRD-236 W1: one row per ROUTE ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA). PRD-285 W4 (§5.12):
+        # and per workspace; NULLS NOT DISTINCT keeps two install rows (no workspace) of one name a clash.
+        UniqueConstraint('serving_provider', 'model_id', 'workspace_id', name='uq_llm_models_provider_model', postgresql_nulls_not_distinct=True),
+        one_suggested_per_provider(),  # PRD-287 R12: at most one suggested model for each serving provider
     )
 
     id = Column(Integer, primary_key=True)
@@ -154,7 +157,7 @@ class WorkspaceModel(Base):
     )
 
 
-class UserApiKey(Base):
+class UserApiKey(UserApiKeyCheckColumns, Base):  # PRD-287 R4: the key's state
     """BYOK (Bring Your Own Key) — user-provided API keys per workspace."""
     __tablename__ = 'user_api_keys'
 
@@ -1119,7 +1122,7 @@ class Task(Base):
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
-class User(Base):
+class User(UserSystemRoleColumns, Base):  # PRD-277 US-203: users.system_role
     """User model with Clerk authentication (PRD-37: SaaS Foundation)"""
     __tablename__ = 'users'
     
@@ -1214,7 +1217,7 @@ class WebSocketMessage(BaseModel):
 # PRD-27: CHAT MODELS
 # ===================================================================
 
-class Chat(Base):
+class Chat(RoomChatColumns, Base):  # PRD-289 W1: chats.room_kind; 'room' is a kind (core.models.rooms)
     """Chat session with user (PRD-27)"""
     __tablename__ = 'chats'
 
@@ -1249,7 +1252,7 @@ class Chat(Base):
 
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'public')", name='check_chat_visibility'),
-        CheckConstraint("kind IN ('user', 'auto')", name='check_chat_kind'),
+        *room_chat_table_args(),  # check_chat_kind ('user', 'auto', 'room') and ck_chats_room_kind
         Index('ix_chats_workspace_user', 'workspace_id', 'user_id'),
         Index('ix_chats_workspace_end_user', 'workspace_id', 'end_user_id',
               postgresql_where=text("end_user_id IS NOT NULL")),
@@ -1281,7 +1284,7 @@ class PinnedDocument(Base):
     )
 
 
-class Message(Base):
+class Message(RoomMessageColumns, Base):  # PRD-289 W1: a room message's author, mentions, reply_to
     """Individual message within a chat (PRD-27)"""
     __tablename__ = 'messages'
     
@@ -1316,7 +1319,7 @@ class Message(Base):
     votes = relationship("Vote", back_populates="message", cascade="all, delete-orphan")
     
     __table_args__ = (
-        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'),
+        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'), *room_message_table_args(),
         {'extend_existing': True}
     )
 

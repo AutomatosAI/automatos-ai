@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 PROVIDER_CLAUDE = "claude"
 PROVIDER_CODEX = "codex"
 PROVIDER_COPILOT = "copilot"
+PROVIDER_ANTIGRAVITY = "antigravity"
 
 # What ``claude --model`` accepts: an alias or a full model id. Deliberately
 # narrow — a session agent never carries an OpenRouter id (PRD-223: the model
@@ -84,6 +85,14 @@ CLI_PRESETS: Dict[str, CliPresetInfo] = {
         "auto · claude-sonnet-4.6 · gpt-5.4",
         takeover="copilot --resume {session_id}",
         takeover_note=AGENT_HOME_NOTE,
+    ),
+    # PRD-283: Google Antigravity CLI, run as ``agy -p`` with per-session --settings and off-limits plugin dir.
+    PROVIDER_ANTIGRAVITY: CliPresetInfo(
+        PROVIDER_ANTIGRAVITY, "Antigravity", "antigravity", _codex_model_ok,
+        "A model your Antigravity account offers (run `agy models`, for example gemini-4-neon-high or "
+        "gemini-3.8-flash-medium). Blank = the CLI's default.",
+        "gemini-4-neon-high · gemini-3.8-flash-medium",
+        takeover="agy --resume {session_id}",
     ),
 }
 

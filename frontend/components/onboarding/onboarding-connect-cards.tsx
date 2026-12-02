@@ -1,7 +1,9 @@
 'use client'
 
-import { useConnectedApps } from '@/hooks/use-composio-api'
 import { useWorkspace } from '@/components/workspace-provider'
+import { useWorkspaceApps } from '@/hooks/use-tools-api'
+import { needsConnectingReason } from '@/lib/tools/app-types'
+import type { NeedsConnectingApp } from '@/lib/tools/app-types'
 import { ConnectAppCard } from './connect-app-card'
 
 /**
@@ -10,37 +12,44 @@ import { ConnectAppCard } from './connect-app-card'
  * During the build stage of onboarding (`onboarding.stage === 'building'`), Auto
  * "requests the 1–2 app connections inline" (see the OnboardingSection building
  * block). This surfaces a {@link ConnectAppCard} in chat for each app the
- * workspace has been asked to connect but hasn't finished — i.e. every Composio
- * connection NOT yet `active` (a `pending`/`added` row). Those rows are the real,
- * existing signal of "an app Auto asked for": no new state, route, or event bus,
- * and no dependency on the plan/proposal machinery (the Q1-gated W2·S1/S2 kit,
- * out of this wave). It renders nothing when there is nothing mid-connect.
+ * workspace's agents need and the workspace has not connected: `needs_connecting`
+ * of `GET /api/tools/connected` (PRD-286 §4.2), the same read the Tools page's
+ * Needs connecting section draws. It renders nothing when nothing is needed.
+ *
+ * PRD-286 W5: an app whose sign-in expired is in that list too; its card says so and offers Reconnect.
  */
+function uniqueApps(apps: readonly NeedsConnectingApp[]): NeedsConnectingApp[] {
+  const seen = new Set<string>()
+  return apps.filter((app) => {
+    const name = app.app_name.toUpperCase()
+    if (seen.has(name)) return false
+    seen.add(name)
+    return true
+  })
+}
+
 export function OnboardingConnectCards({ className = '' }: { className?: string }) {
   const { workspace } = useWorkspace()
   const isBuilding = workspace?.onboarding?.stage === 'building'
-  const { data: connections = [] } = useConnectedApps({ enabled: isBuilding })
+  const { data } = useWorkspaceApps({ enabled: isBuilding })
 
   if (!isBuilding) return null
 
-  // Apps requested but not yet connected — the ones still needing the user.
-  const seen = new Set<string>()
-  const pending = connections.filter((c) => {
-    const app = (c.app_name || '').toUpperCase()
-    if (!app || c.status === 'active' || seen.has(app)) return false
-    seen.add(app)
-    return true
-  })
-
-  if (pending.length === 0) return null
+  const needed = uniqueApps(data?.needs_connecting ?? [])
+  if (needed.length === 0) return null
 
   return (
     <div
       data-testid="onboarding-connect-cards"
       className={['space-y-2', className].filter(Boolean).join(' ')}
     >
-      {pending.map((c) => (
-        <ConnectAppCard key={c.app_name} appName={c.app_name} />
+      {needed.map((app) => (
+        <ConnectAppCard
+          key={app.app_name}
+          appName={app.app_name}
+          displayName={app.display_name ?? undefined}
+          expired={needsConnectingReason(app) === 'expired'}
+        />
       ))}
     </div>
   )

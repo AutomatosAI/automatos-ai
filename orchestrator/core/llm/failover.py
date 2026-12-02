@@ -35,8 +35,14 @@ def _is_refusal(exc: BaseException) -> bool:
 
 def failover_for(exc: BaseException, model: Optional[str]) -> Optional[str]:
     """The model to ask again after ``exc`` refused ``model``, or None to fail the call."""
+    from core.llm.model_policy_install import check_install_chat_model
+
     target = failover_model()
     if target is None or not _is_refusal(exc) or target == (model or ""):
+        return None
+    allowed, reason = check_install_chat_model(None, target)
+    if not allowed:
+        logger.warning("[failover] skipping disallowed failover model %s: %s", target, reason)
         return None
     return target
 

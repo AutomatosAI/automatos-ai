@@ -23,6 +23,7 @@ const FRONTEND = path.resolve(__dirname, '..', '..')
 const NO_HEADER: Record<string, string> = {
   '/': 'redirects to the workspace entry point',
   '/chat': 'a conversation surface, not a document page',
+  '/rooms': 'a conversation surface like /chat (PRD-289): the list column carries the Rooms heading',
   '/x/[...path]': "a theme's own route (registerRoute): the theme draws the page and its head, or the member is sent to /chat (or the 404)",
   '/missions': 'redirects to the Assignments Missions tab',
   '/playbooks': 'redirects to the Assignments Playbooks tab',
@@ -35,6 +36,7 @@ const NO_HEADER: Record<string, string> = {
   '/auth/signin/[[...rest]]': 'Clerk flow',
   '/auth/signup/[[...rest]]': 'Clerk flow',
   '/sign-in/[[...rest]]': 'Clerk flow',
+  '/sign-in/phone': "auth flow: where a phone's sign-in waits for Continue (enterprise)",
   '/sign-up/[[...rest]]': 'Clerk flow',
 }
 

@@ -88,10 +88,12 @@ export interface FollowUpLinesProps {
   readonly chatId: string
   /** The follow-ups the message's turn scheduled, as its parts name them. */
   readonly followUps: readonly TurnFollowUp[]
+  /** The wrapper's class: by default Studio's, lined up with the message's bubble (a theme's ReplyExtras passes its own). */
+  readonly className?: string
 }
 
 /** A line for each follow-up the message's turn scheduled that the caller's list holds; nothing when it holds none. */
-export function FollowUpLines({ chatId, followUps }: FollowUpLinesProps) {
+export function FollowUpLines({ chatId, followUps, className = ALIGNED_CLASS }: FollowUpLinesProps) {
   const { data } = useFollowUps(chatId)
   const held = followUps.flatMap((named) => {
     const row = data?.find((followUp) => followUp.id === named.followUpId)
@@ -99,7 +101,7 @@ export function FollowUpLines({ chatId, followUps }: FollowUpLinesProps) {
   })
   if (held.length === 0) return null
   return (
-    <div className={ALIGNED_CLASS} data-testid="follow-up-lines">
+    <div className={className} data-testid="follow-up-lines">
       {held.map(({ row, at }) => (
         <FollowUpLine key={row.id} chatId={chatId} followUp={row} at={at} />
       ))}

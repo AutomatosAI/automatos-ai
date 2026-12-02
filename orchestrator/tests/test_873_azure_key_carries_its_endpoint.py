@@ -27,7 +27,8 @@ import api.user_api_keys as uak
 import core.llm.byok_endpoint as be
 import core.llm.key_resolver as kr
 import core.security.web_access as web_access
-from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, _validate_provider_key
+from core.llm import key_check
+from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, validate_provider_key
 
 RESOURCE = "https://contoso.openai.azure.com"
 V1 = "https://contoso.openai.azure.com/openai/v1/"
@@ -112,11 +113,11 @@ def test_self_hosted_keeps_a_private_endpoint(local, resolves_to):
 
 def test_saas_needs_the_endpoint_and_self_hosted_can_use_the_env_one(monkeypatch):
     monkeypatch.setattr(be.config, "AZURE_OPENAI_ENDPOINT", RESOURCE)
-    assert be.endpoint_required("azure", "saas") is True
-    assert be.endpoint_required("azure", "local") is False
+    assert be.endpoint_required("azure", True) is True
+    assert be.endpoint_required("azure", False) is False
     monkeypatch.setattr(be.config, "AZURE_OPENAI_ENDPOINT", None)
-    assert be.endpoint_required("azure", "local") is True
-    assert be.endpoint_required("openai", "saas") is False
+    assert be.endpoint_required("azure", False) is True
+    assert be.endpoint_required("openai", True) is False
 
 
 def test_the_save_answers_400_with_the_reason(saas, resolves_to):
@@ -159,27 +160,27 @@ def _fake_openai(monkeypatch, *, status=None):
 
 def test_the_key_is_checked_against_its_own_endpoint(monkeypatch):
     calls = _fake_openai(monkeypatch)
-    result = asyncio.run(_validate_provider_key("azure", "azure-key-0001", V1))
+    result = asyncio.run(validate_provider_key("azure", "azure-key-0001", V1))
     assert result.valid is True and result.message == "API key is valid"
     assert calls[0]["base_url"] == V1 and calls[0]["api_key"] == "azure-key-0001"
-    assert calls[0]["max_retries"] == 0 and calls[0]["timeout"] == uak.AZURE_CHECK_TIMEOUT_SECONDS
+    assert calls[0]["max_retries"] == 0 and calls[0]["timeout"] == key_check.AZURE_CHECK_TIMEOUT_SECONDS
 
 
 def test_a_refused_key_is_saved_inactive(monkeypatch):
     _fake_openai(monkeypatch, status=401)
-    result = asyncio.run(_validate_provider_key("azure", "azure-key-bad", V1))
+    result = asyncio.run(validate_provider_key("azure", "azure-key-bad", V1))
     assert result.valid is False and "401" in result.message
 
 
 def test_an_endpoint_without_a_models_list_says_the_key_was_not_checked(monkeypatch):
     _fake_openai(monkeypatch, status=404)
-    result = asyncio.run(_validate_provider_key("azure", "azure-key-0001", V1))
+    result = asyncio.run(validate_provider_key("azure", "azure-key-0001", V1))
     assert result.valid is True and "not checked" in result.message
 
 
 def test_no_endpoint_anywhere_never_claims_a_check(monkeypatch):
-    monkeypatch.setattr(uak.config, "AZURE_OPENAI_ENDPOINT", None)
-    result = asyncio.run(_validate_provider_key("azure", "azure-key-0001"))
+    monkeypatch.setattr(key_check.config, "AZURE_OPENAI_ENDPOINT", None)
+    result = asyncio.run(validate_provider_key("azure", "azure-key-0001"))
     assert result.valid is True and "no endpoint" in result.message
 
 
@@ -212,7 +213,7 @@ def test_add_api_key_stores_the_endpoint_and_checks_the_key_there(monkeypatch, l
         seen.update(provider=provider, base_url=base_url)
         return ApiKeyValidation(valid=False, message="Invalid key: 401", tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _check)
+    monkeypatch.setattr(uak, "validate_provider_key", _check)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
     db = _KeysDB()
@@ -286,7 +287,7 @@ def test_the_openai_sdk_sends_through_our_client_and_never_follows_a_redirect():
 
 def test_the_saas_key_check_uses_the_pinned_client(monkeypatch, saas):
     calls = _fake_openai(monkeypatch)
-    asyncio.run(_validate_provider_key("azure", "azure-key-0001", V1))
+    asyncio.run(validate_provider_key("azure", "azure-key-0001", V1))
     assert calls[0]["http_client"].follow_redirects is False
 
 

@@ -26,6 +26,12 @@ Team policy (unchanged from PRD-124, now centralized):
   only".
 
 Grep ``build_retrieval_filters`` to enumerate every scoped search path.
+
+PRD-289 Wave 1 (§5.6, US-106): in a turn an agent runs in a room (``core.security.room_turn``) every search
+is ``shared_only``: it reads only what no team limits and no person keeps, the rule a server key's reads
+follow (``services.document_key_access.REACHABLE_WHERE``), whatever team the agent has. It counts as a
+restriction, so every path that post-filters a restricted search does, and a candidate with no document
+id is not passed through in a room's turn (``modules.rag.room_documents``).
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, List, Optional, Sequence, Set
 
+from core.security.room_turn import in_a_room_turn
 from core.team_access import normalize_teams
 
 
@@ -50,6 +57,7 @@ class RetrievalFilters:
 
     workspace_id: str
     team_terms: List[str] = field(default_factory=list)
+    shared_only: bool = False  # PRD-289: a room's turn reads no document a team limits or a person keeps
 
     @property
     def team(self) -> Optional[str]:
@@ -58,7 +66,7 @@ class RetrievalFilters:
 
     @property
     def has_team_restriction(self) -> bool:
-        return bool(self.team_terms)
+        return bool(self.team_terms) or self.shared_only
 
     def sql_params(self) -> dict:
         """Bind params for :data:`SCOPE_WHERE_TEAM` / :func:`scope_where_clause`."""
@@ -117,7 +125,8 @@ def build_retrieval_filters(
     elif context and context.get("team"):
         raw_terms = [context["team"]]
 
-    return RetrievalFilters(workspace_id=ws or "", team_terms=normalize_teams(raw_terms))
+    return RetrievalFilters(workspace_id=ws or "", team_terms=normalize_teams(raw_terms),
+                            shared_only=in_a_room_turn())
 
 
 # --- Scope application ------------------------------------------------------
@@ -135,6 +144,10 @@ SCOPE_WHERE_WORKSPACE_ONLY = "workspace_id = CAST(:workspace_id AS uuid)"
 
 def scope_where_clause(filters: RetrievalFilters) -> str:
     """Return the ``documents`` WHERE predicate for ``filters`` (no leading AND)."""
+    if filters.shared_only:
+        from services.document_key_access import REACHABLE_WHERE
+
+        return f"{SCOPE_WHERE_WORKSPACE_ONLY} AND {REACHABLE_WHERE}"
     if filters.has_team_restriction:
         return SCOPE_WHERE_TEAM
     return SCOPE_WHERE_WORKSPACE_ONLY

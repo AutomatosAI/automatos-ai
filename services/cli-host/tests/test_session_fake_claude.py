@@ -19,6 +19,7 @@ from pathlib import Path
 from automatos_cli_host.config import HostConfig
 from automatos_cli_host.hook_server import HookServer
 from automatos_cli_host.session import Session
+from automatos_cli_host.session_files import host_config_dir
 
 from conftest import FAKE_CLAUDE
 
@@ -74,9 +75,11 @@ def test_happy_turn(short_tmp, fake_home, env_clean):
     assert out.transcript_path and Path(out.transcript_path).exists()
     assert s.proc is not None and s.proc.poll() is not None      # terminated after Stop
 
-    # Session files live under the host's state dir — nothing in the repo.
+    # Session files live under the host's state dir — nothing in the repo. The CLI's
+    # settings sit in the host-only config folder, out of the session's own folder.
     sdir = short_tmp / "state" / "sessions" / "42"
-    assert (sdir / "ticket.md").exists() and (sdir / "settings.json").exists() and (sdir / "system_prompt.md").exists()
+    assert (sdir / "ticket.md").exists() and (sdir / "system_prompt.md").exists()
+    assert (host_config_dir(sdir) / "settings.json").exists() and not (sdir / "settings.json").exists()
     assert not (workdir / ".automatos").exists()
     # The trust decision for the registered directory was recorded where Claude reads it.
     state = json.loads((fake_home / ".claude.json").read_text())
@@ -183,6 +186,22 @@ def test_a_session_that_never_starts_is_an_error_not_a_four_hour_wait(short_tmp,
     s, out = _run(short_tmp, _ticket(workdir), cfg=cfg)
     assert out.status == "error" and out.exit_reason == "no_session_start"
     assert "login screen" in (out.error or "") and s.proc.poll() is not None
+
+
+def test_a_turn_that_ends_on_an_api_error_fails_at_once_with_its_words(short_tmp, fake_home, env_clean, monkeypatch):
+    """The API dropped a response a minute in: Claude Code printed the error, fired
+    StopFailure (never Stop) and sat at its empty prompt until the 4 h session
+    timeout failed the ticket as "session exceeded 14400 s"."""
+    workdir = short_tmp / "ws" / "repo"
+    workdir.mkdir(parents=True)
+    monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "api-error")
+    started = time.monotonic()
+    s, out = _run(short_tmp, _ticket(workdir))
+    assert time.monotonic() - started < 60                       # not the 120 s session timeout
+    assert (out.status, out.exit_reason) == ("error", "api_error"), out.error
+    assert "API Error: Connection lost mid-response" in out.error and "session exceeded" not in out.error
+    assert out.resets_at is None and "API Error" not in out.result_text     # a failure, never the answer
+    assert s.proc is not None and s.proc.poll() is not None      # the host ended the idle session
 
 
 def test_a_note_written_in_the_ticket_folder_lands_in_the_deliverables_folder(short_tmp, fake_home, env_clean, monkeypatch):

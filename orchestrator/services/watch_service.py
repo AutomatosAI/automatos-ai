@@ -145,6 +145,7 @@ def _say_cancelled_in_chat(
             clerk_user_id=getattr(watch, "created_by", None),
             link_type="watch",
             link_id=str(getattr(watch, "id", "")) or None,
+            author_agent_id=getattr(watch, "owner_agent_id", None),  # PRD-289: a room's post is its agent's
         )
     except Exception:  # noqa: BLE001 -- the report is an optimisation
         logger.warning(

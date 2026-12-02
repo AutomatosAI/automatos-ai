@@ -8,9 +8,16 @@ string literals (honours the project's no-hardcoded-values rule).
 
 Scope format is ``"<resource>:<action>"``, matching the existing convention in
 ``VALID_PERMISSIONS`` (e.g. ``"documents:read"``, ``"agents:execute"``).
+
+``VALID_PERMISSIONS`` is the list of scopes a key can be given. It lives here so the key routes
+(``api/api_keys.py`` imports it, and ``api/admin_products.py`` reads it through there) and the module host
+(``services/module_host/manifest.py``, PRD-288 D15: a manifest lists only scopes core can give a
+server key) read the same list; a service never imports an ``api`` module.
 """
 
 from __future__ import annotations
+
+from typing import List
 
 # Board task read access for SDK keys (PRD-09 Slice 2 — read-only board).
 TASKS_READ = "tasks:read"
@@ -26,9 +33,45 @@ MEMORY_READ = "memory:read"
 MEMORY_WRITE = "memory:write"
 # A server key starts a Playbook (POST /api/workflow-recipes/{id}/execute) and writes a Deliverable
 # (POST /api/documents/generate). A run it starts is an outside product's input, never the owner's
-# words (services/playbook_given.TRIGGER_STARTS).
+# words (services/playbook_given.TRIGGER_STARTS). documents:write also uploads (POST
+# /api/documents/upload) and deletes (DELETE /api/documents/{id}) the workspace's knowledge
+# documents, as memory:write also erases.
 PLAYBOOKS_EXECUTE = "playbooks:execute"
 DOCUMENTS_WRITE = "documents:write"
+# A server key lists (GET /api/documents), gets (GET /api/documents/{id}) and searches (POST
+# /api/documents/search) the workspace's knowledge documents. It reaches only documents no team
+# limits and none private to a person (services/document_key_access.py).
+DOCUMENTS_READ = "documents:read"
 # A server key chats with a lean agent (POST /api/chat, api/chat_server_key.py), as its own
 # service user. Not "chat": that scope is the widget's, and would grant this by accident.
 AGENTS_CHAT = "agents:chat"
+# A server key reports an agent's reply (POST /api/v1/reports) in a chat its own service user holds,
+# for the end user it names (services/content_reports/reporter.py). It reaches no other chat.
+REPORTS_WRITE = "reports:write"
+
+# PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
+# workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
+# Nothing ever CHECKED workflows:* (grep-verified), so already-minted keys
+# carrying the old strings lose nothing; the validator only shapes new mints.
+VALID_PERMISSIONS: List[str] = [
+    "chat",
+    "blog",
+    DOCUMENTS_READ,  # PRD-274 W1: a server key also lists, gets and searches knowledge documents
+    DOCUMENTS_WRITE,  # and uploads and deletes them (api/documents.py)
+    "data:query",
+    "data:execute",
+    "agents:read",
+    "agents:execute",
+    "missions:read",
+    "missions:execute",
+    "playbooks:read",
+    "playbooks:execute",
+    # Board task scopes (PRD-09). Named constant = single source of truth shared
+    # with the board auth gate in core/auth/hybrid.py.
+    TASKS_READ,
+    TASKS_WRITE,  # PRD-274 W1: a server key files a ticket (core/auth/server_key_gate.py)
+    MEMORY_READ,  # PRD-274 W1: a server key reads and stores the workspace's memory
+    MEMORY_WRITE,
+    AGENTS_CHAT,  # PRD-274 W1: a server key chats with a lean agent (api/chat_server_key.py)
+    REPORTS_WRITE,  # a server key reports a reply in its own chats (api/content_reports.py)
+]

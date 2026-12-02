@@ -393,8 +393,11 @@ class FutureAGIService:
 
         PRD-262 US-006: the turn reads only the cached flag, never the database. While
         the flag is fresh and says no prompt has scoring on, nothing is scheduled.
+        PRD-289 §5.6: a room's turn schedules nothing: what is said in a room stays in the room.
         """
-        if not (input_text and output_text) or not self.is_available:
+        from core.security.room_turn import in_a_room_turn
+
+        if not (input_text and output_text) or not self.is_available or in_a_room_turn():
             return
         flag = self._scoring_flag
         if flag is not None and flag.fresh(time.monotonic()) and not flag.enabled:
@@ -453,7 +456,7 @@ class FutureAGIService:
     # ------------------------------------------------------------------
 
     async def _collect_optimization_dataset(self, limit: int = 20) -> List[Dict[str, str]]:
-        """Collect recent chat input/output pairs from the messages table."""
+        """Collect recent chat input/output pairs from the messages table; a room's are left out."""
         from core.database.database import SessionLocal
 
         db = SessionLocal()
@@ -471,6 +474,7 @@ class FutureAGIService:
                       AND created_at > m1.created_at
                   )
                 WHERE m1.role = 'user'
+                  AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = m1.chat_id AND c.kind = 'room')
                 ORDER BY m1.created_at DESC
                 LIMIT :limit
             """), {"limit": limit}).fetchall()

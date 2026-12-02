@@ -19,6 +19,7 @@ from core.database.database import get_db
 from core.models import Agent
 from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
+from services.plan_tiers import exposure_for_workspace
 from services.workspace_view import ai_providers_or_none, masked_settings
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
 from services.orchestrator_auto_agent import (
@@ -112,7 +113,6 @@ def get_current_workspace(
 
         member_role = resolve_workspace_role(db, ctx) or "viewer"
 
-    from services.plan_tiers import exposure_for_local_edition, exposure_for_plan
     from modules.voice.live_settings import voice_live_state
 
     return {
@@ -122,17 +122,10 @@ def get_current_workspace(
         "plan": workspace.plan,
         "role": member_role,
         "plan_limits": workspace.plan_limits or {},
-        # PRD-222 W2·S1b (US-024): exposure profile derived from PLAN_TIERS for
-        # this workspace's plan — nav visibility, capability families,
-        # marketplace depth + tier display info. Field addition only, same route
-        # (route-manifest unchanged). Hidden ≠ deleted (D5): the client trims
-        # nav/marketplace labels; no route or data is removed.
-        "exposure": (
-            # PRD-233 S7: the local edition is never plan-gated (see plan_tiers).
-            exposure_for_local_edition()
-            if config.AUTH_EDITION == "local"
-            else exposure_for_plan(workspace.plan or "basic")
-        ),
+        # PRD-222 W2·S1b (US-024) & PRD-284 US-301: exposure profile resolved from
+        # editions.current().exposure_profile — plan-derived in SaaS, unrestricted
+        # local or enterprise edition otherwise (hidden ≠ deleted, D5).
+        "exposure": exposure_for_workspace(workspace),
         # PRD-222 W1S2: server-side onboarding stage + trial snapshot ({stage,
         # trial}). Field addition only — no new route (route-manifest unchanged).
         # PRD-222 W2·S6 (US-022) retired the legacy new-workspace boolean — its
@@ -145,6 +138,9 @@ def get_current_workspace(
         # Settings → Voice → Auto Live: `available` is the plan gate, `enabled`
         # the workspace's own switch. Field addition only.
         "voice_live": voice_live_state(workspace),
+        # PRD-289 Wave 1: whether this install has rooms switched on (ROOMS_ENABLED). The web app shows
+        # its Rooms menu item and page only then; every /api/rooms route answers 404 while it is off.
+        "rooms": bool(config.ROOMS_ENABLED),
         "webhook_url": webhook_url,
         "webhook_key": workspace.webhook_key,
         "settings": settings,
@@ -425,6 +421,32 @@ def get_byok_preferences(
     return {"byok_overrides": byok_overrides}
 
 
+def _active_install_model_policy():
+    """The install-wide model lock (Bedrock, or the install's own model server), or None when the
+    install is not locked: ``current_install_policy`` returns a policy only under a lock."""
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy()
+
+
+def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
+    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422), whichever
+    provider the lock holds (Bedrock, or the install's own model server).
+
+    Disabling a stale override (``enabled=False``) is always permitted so workspaces
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    page sends only the override it switches, so another stale override left on never blocks it.
+    The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
+    """
+    from core.llm.model_policy_install import byok_override_refusal
+
+    if not enabled:
+        return
+    refused = byok_override_refusal(provider, enabled, _active_install_model_policy())
+    if refused:
+        raise HTTPException(status_code=422, detail=refused)
+
+
 @router.put("/current/byok-preferences", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def save_byok_preferences(
     payload: Dict[str, Any] = Body(...),
@@ -450,7 +472,9 @@ def save_byok_preferences(
     for provider, enabled in incoming.items():
         if provider not in _ALLOWED_PROVIDERS:
             continue
-        overrides[provider] = bool(enabled)
+        flag = bool(enabled)
+        _enforce_byok_install_lock(provider, flag)
+        overrides[provider] = flag
 
     settings["byok_overrides"] = overrides
     workspace.settings = settings
@@ -868,11 +892,12 @@ def _validate_orchestrator_model(db: Session, workspace_id, llm_payload: Any) ->
     if not (llm_payload and isinstance(llm_payload, dict) and llm_payload.get("model_id")):
         return
     requested_model = str(llm_payload["model_id"]).strip()
-    from api.llm_marketplace import _get_or_create_from_cache
+    from api.llm_marketplace import route_for_workspace
     from core.llm.model_policy import check_model_for_agent
 
     requested_provider = llm_payload.get("provider")
-    if not requested_model or _get_or_create_from_cache(db, requested_model, requested_provider) is None:
+    # PRD-285: a model on your own model server only through the row for the server serving this workspace
+    if not requested_model or route_for_workspace(db, requested_model, requested_provider, workspace_id) is None:
         raise HTTPException(
             422,
             f"Unknown model '{requested_model}' — not found in the model catalog. "

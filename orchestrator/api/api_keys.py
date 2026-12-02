@@ -19,9 +19,9 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.scopes import AGENTS_CHAT, MEMORY_READ, MEMORY_WRITE, TASKS_READ, TASKS_WRITE
+from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
-from core.services.api_key_service import ApiKeyService
+from core.services.api_key_service import ApiKeyService, ModuleKeyRevokeRefused
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -34,31 +34,8 @@ router = APIRouter(prefix="/api/api-keys", tags=["API Keys"])
 # A key or anonymous caller cannot reverify, so in SaaS it is refused (step_up_unavailable).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
-# PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
-# workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
-# Nothing ever CHECKED workflows:* (grep-verified), so already-minted keys
-# carrying the old strings lose nothing; the validator only shapes new mints.
-VALID_PERMISSIONS = [
-    "chat",
-    "blog",
-    "documents:read",
-    "documents:write",
-    "data:query",
-    "data:execute",
-    "agents:read",
-    "agents:execute",
-    "missions:read",
-    "missions:execute",
-    "playbooks:read",
-    "playbooks:execute",
-    # Board task scopes (PRD-09). Named constant = single source of truth shared
-    # with the board auth gate in core/auth/hybrid.py.
-    TASKS_READ,
-    TASKS_WRITE,  # PRD-274 W1: a server key files a ticket (core/auth/server_key_gate.py)
-    MEMORY_READ,  # PRD-274 W1: a server key reads and stores the workspace's memory
-    MEMORY_WRITE,
-    AGENTS_CHAT,  # PRD-274 W1: a server key chats with a lean agent (api/chat_server_key.py)
-]
+# The scopes a key can be given: core/auth/scopes.py VALID_PERMISSIONS, imported above (PRD-288: the
+# module host reads the same list, and a service never imports an api module).
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
@@ -141,6 +118,8 @@ class ApiKeyCreateResponse(BaseModel):
 
 
 class ApiKeyListItem(BaseModel):
+    """One key as the list shows it: masked, with the module it belongs to (PRD-288), if any."""
+
     id: str
     name: str
     key_prefix: str = Field(..., description="Masked key prefix")
@@ -156,6 +135,7 @@ class ApiKeyListItem(BaseModel):
     created_at: Optional[datetime] = None
     last_used_at: Optional[datetime] = None
     is_active: Optional[bool] = None
+    module_id: Optional[str] = Field(None, description="The module this key belongs to (PRD-288), or null")
 
 
 class RevokeResponse(BaseModel):
@@ -237,16 +217,15 @@ def revoke_api_key(
     key_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
-    """Revoke (deactivate) an SDK API key."""
+) -> RevokeResponse:
+    """Revoke (deactivate) an SDK API key. A module's key is 409: switching its module off revokes it."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    revoked = ApiKeyService.revoke_api_key(
-        db=db,
-        key_id=key_id,
-        workspace_id=ctx.workspace_id,
-    )
+    try:
+        revoked = ApiKeyService.revoke_api_key(db=db, key_id=key_id, workspace_id=ctx.workspace_id)
+    except ModuleKeyRevokeRefused as refused:  # PRD-288 D17: switching the module off revokes it
+        raise HTTPException(409, refused.message) from None
     if not revoked:
         raise HTTPException(404, "API key not found")
 

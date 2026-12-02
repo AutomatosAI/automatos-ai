@@ -97,9 +97,10 @@ def test_matrix_speaks_canonical_vocabulary_only():
     assert "missions:*" in all_perms and "playbooks:*" in all_perms
     resources = {p.split(":", 1)[0] for p in all_perms}
     # PRD-251 D6 adds ``socials`` (``socials:approve``, owner/admin/editor).
+    # PRD-289 D8 adds ``rooms`` (``rooms:create|read|post|manage``).
     assert resources == {
         "workspace", "members", "agents", "missions", "playbooks",
-        "documents", "knowledge", "audit", "socials",
+        "documents", "knowledge", "audit", "socials", "rooms",
     }, f"unexpected permission resources: {sorted(resources)}"
 
 

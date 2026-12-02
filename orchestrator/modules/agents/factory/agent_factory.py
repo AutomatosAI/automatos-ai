@@ -23,9 +23,14 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from sqlalchemy.orm import Session
 
 from config import config
-from core.llm import LLMConfig, LLMManager, LLMProvider, LLMResponse, create_llm_manager
+from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
-from core.llm.key_resolver import ResolvedKey, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
+from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
+from core.llm.no_key import not_set_up_sentence
+from core.llm.providers import (
+    model_is_deployment_name, never_rerouted, platform_key_allowed, runs_on_workload_identity, stored_provider_enum,
+    workload_identity_region,
+)
 from core.models import Agent, Base, PriorityLevel, Skill
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
@@ -35,9 +40,24 @@ from core.observability.genai import traced_agent_run
 
 logger = logging.getLogger(__name__)
 
+
+def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
+    """The error an agent gets when no key can pay for ``provider``'s calls: on creation, and
+    on activation for a provider the install's role signs for (PRD-278 US-105) or one whose calls
+    are never rerouted (your own model server, PRD-285 §5.6: what it lacks is an address)."""
+    not_set_up = not_set_up_sentence(provider, model)
+    if not_set_up:
+        return ValueError(not_set_up)
+    return ValueError(
+        f"No API key available for {provider}. "
+        f"Add one in Settings → Model keys, or set platform fallback "
+        f"({provider.upper()}_API_KEY env var on the API service)."
+    )
+
+
 # F040: statuses that mean "the owner has switched this agent off". Anything
 # else runs — a new status word should not silently disable a fleet.
-INACTIVE_AGENT_STATUSES = frozenset({"inactive", "disabled", "paused", "archived", "suspended"})
+from core.agent_statuses import INACTIVE_AGENT_STATUSES  # noqa: E402 (one definition: PRD-286's app lists read it too)
 
 
 # Lazy imports (avoid circular deps)
@@ -233,8 +253,11 @@ class AgentFactory:
     # LLM Config Resolution
     # ==================================================================
 
-    def _get_default_llm_config_from_settings(self) -> Dict[str, Any]:
+    def _get_default_llm_config_from_settings(self, workspace_id: Any = None) -> Dict[str, Any]:
         """Get default LLM config — used when agent has no model_config.
+
+        PRD-285 §5.4: the model's size is read from the row for the server that receives a call
+        from ``workspace_id`` (``core.llm.model_size.sizing_row``).
 
         The single source of truth is Settings > Orchestrator (Auto agent row).
         This fallback is only hit for non-Auto agents without their own config.
@@ -269,8 +292,8 @@ class AgentFactory:
             context_window = 8192
             ceiling = None
             try:
-                from core.models import LLMModel
-                llm_model = self.db_session.query(LLMModel).filter_by(model_id=model).first()
+                from core.llm.model_size import sizing_row
+                llm_model = sizing_row(self.db_session, model, provider, workspace_id)
                 if llm_model:
                     context_window = llm_model.context_window
                     ceiling = llm_model.max_output_tokens
@@ -298,8 +321,9 @@ class AgentFactory:
                 "context_window": 8192,
             }
 
-    def _get_system_llm_config_from_settings(self) -> Dict[str, Any]:
-        """Get System LLM config — the cheap/fast tier for Light power mode."""
+    def _get_system_llm_config_from_settings(self, workspace_id: Any = None) -> Dict[str, Any]:
+        """Get System LLM config — the cheap/fast tier for Light power mode. PRD-285 §5.4: sized by
+        the row for the server that receives a call from ``workspace_id``."""
         try:
             from core.llm.manager import get_system_setting
             from core.llm.defaults import DEFAULT_LLM_PROVIDER, DEFAULT_LLM_MODEL
@@ -315,8 +339,8 @@ class AgentFactory:
             context_window = 8192
             ceiling = None
             try:
-                from core.models import LLMModel
-                llm_model = self.db_session.query(LLMModel).filter_by(model_id=model).first()
+                from core.llm.model_size import sizing_row
+                llm_model = sizing_row(self.db_session, model, provider, workspace_id)
                 if llm_model:
                     context_window = llm_model.context_window
                     ceiling = llm_model.max_output_tokens
@@ -344,13 +368,16 @@ class AgentFactory:
                 "context_window": 8192,
             }
 
-    def _model_ceiling(self, model_id: Optional[str]) -> Optional[int]:
+    def _model_ceiling(self, model_id: Optional[str], provider: Any = None, workspace_id: Any = None) -> Optional[int]:
         """The selected model's own output maximum from the LLM registry, or None
-        when the model isn't found. It caps a budget; it is never the budget."""
+        when the model isn't found. It caps a budget; it is never the budget.
+
+        PRD-285 §5.4: on ``own_server`` the row for the server that receives a call from
+        ``workspace_id``; otherwise the row by name, never an ``own_server`` row."""
         if model_id and self.db_session is not None:
             try:
-                from core.models import LLMModel
-                m = self.db_session.query(LLMModel).filter_by(model_id=model_id).first()
+                from core.llm.model_size import sizing_row
+                m = sizing_row(self.db_session, model_id, provider, workspace_id)
                 if m and m.max_output_tokens:
                     return m.max_output_tokens
             except Exception as e:
@@ -423,6 +450,14 @@ class AgentFactory:
                 f"Provider '{provider_str}' unknown; routing bare model '{model_id}' through OpenRouter"
             )
             return "openrouter", model_id
+
+        # PRD-278 US-105: with AWS_USE_WORKLOAD_IDENTITY on, a Bedrock agent's model ID is
+        # Bedrock's own (an inference profile's ARN carries a slash; a bare id names no other
+        # vendor): it is never moved. An ID Bedrock does not serve fails there, in Bedrock's words.
+        # PRD-285 §5.1: a provider whose model field is the server's own name (``names_as_given``:
+        # Azure, your own model server) keeps it, slash or vendor-like prefix and all.
+        if runs_on_workload_identity(provider_str) or model_is_deployment_name(provider_str):
+            return provider_str, model_id
 
         # Slash-format model IDs belong to a provider that hosts vendor-prefixed
         # ids (OpenRouter, NVIDIA — registry ``hosts_vendor_models``). Any other
@@ -505,11 +540,12 @@ class AgentFactory:
             presence_penalty=getattr(model_config, 'presence_penalty', None),
             stop=getattr(model_config, 'stop', None),
             timeout=getattr(model_config, 'timeout', None),
+            workload_identity=is_workload_identity(resolved),
         )
 
-        # Bedrock uses IAM auth
+        # Bedrock uses IAM auth. On the pod's role (PRD-278) the server holds no secret to give.
         if effective_provider in ("aws_bedrock", "bedrock"):
-            llm_config.secret_key = config.AWS_SECRET_ACCESS_KEY
+            llm_config.secret_key = None if config.AWS_USE_WORKLOAD_IDENTITY else config.AWS_SECRET_ACCESS_KEY
             llm_config.base_url = config.AWS_REGION or "us-east-1"
 
         self.logger.info(
@@ -548,7 +584,10 @@ class AgentFactory:
         resolved = await self._resolve_api_key(
             effective_provider, agent_name, workspace_id=workspace_id, own_keys_only=own_only,
         )
-        if not resolved and effective_provider != "openrouter":
+        if not resolved and effective_provider != "openrouter" and not self._stays_put(effective_provider):
+            # PRD-278 US-105: a provider the install's role signs for, with
+            # AWS_USE_WORKLOAD_IDENTITY on, is never moved to OpenRouter; nor is
+            # your own model server (PRD-285 §5.6).
             # 2026-08-29 (Gerard, the Harbourline failure): provider resolution is
             # KEY-AVAILABILITY-DRIVEN. A vendor model with no direct vendor key
             # must route via OpenRouter when that key exists — never error while
@@ -571,12 +610,14 @@ class AgentFactory:
 
             raise paused_error(unfunded)  # no credits, and no key of its own
         if not resolved:
-            raise ValueError(
-                f"No API key available for {effective_provider}. "
-                f"Add one in Settings → API Keys, or set platform fallback "
-                f"({effective_provider.upper()}_API_KEY env var on the API service)."
-            )
+            raise no_key_error(effective_provider, effective_model_id)
         return provider, effective_provider, effective_model_id, resolved
+
+    @staticmethod
+    def _stays_put(provider: str) -> bool:
+        """Is a keyless call for ``provider`` never moved to OpenRouter: one the install's role
+        signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?"""
+        return runs_on_workload_identity(provider) or never_rerouted(provider)
 
     async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
         """Verify LLM connection with minimal test."""
@@ -748,7 +789,8 @@ class AgentFactory:
                 return None
 
             effective_ws_id = self._effective_workspace(workspace_id, db_agent)
-            llm_config_dict = self._activation_llm_config(db_agent, agent_id, use_orchestrator_llm, force_llm_tier)
+            llm_config_dict = self._activation_llm_config(
+                db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=effective_ws_id)
             llm_manager, resolved, provider_str = await self._activation_llm_manager(
                 llm_config_dict, db_agent, agent_id, effective_ws_id,
             )
@@ -824,10 +866,13 @@ class AgentFactory:
 
     def _activation_llm_config(
         self, db_agent: Any, agent_id: int, use_orchestrator_llm: bool, force_llm_tier: Optional[str],
+        *, workspace_id: Any = None,
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
-        orchestrator tier from settings, then the orchestrator-seat policy."""
-        llm_config_dict = self._tier_llm_config(db_agent, agent_id, use_orchestrator_llm, force_llm_tier)
+        orchestrator tier from settings, then the orchestrator-seat policy. Sized for
+        ``workspace_id``'s calls (PRD-285 §5.4)."""
+        llm_config_dict = self._tier_llm_config(
+            db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
         is_orchestrator_seat = (
             use_orchestrator_llm
             or force_llm_tier == "orchestrator_llm"
@@ -855,8 +900,11 @@ class AgentFactory:
 
     def _tier_llm_config(
         self, db_agent: Any, agent_id: int, use_orchestrator_llm: bool, force_llm_tier: Optional[str],
+        *, workspace_id: Any = None,
     ) -> Dict[str, Any]:
-        """Resolve LLM config: agent's own model_config → orchestrator-tier defaults."""
+        """Resolve LLM config: agent's own model_config → orchestrator-tier defaults. A model's
+        size is read for the server that receives ``workspace_id``'s calls (PRD-285 §5.4)."""
+        workspace_id = workspace_id or getattr(db_agent, "workspace_id", None)
         agent_model_config = db_agent.model_config or {}
         agent_config = db_agent.configuration or {}
         agent_llm_config = agent_config.get("llm_config") or {}
@@ -864,7 +912,7 @@ class AgentFactory:
         agent_has_model = agent_model_config.get("model_id") and agent_model_config.get("provider")
 
         if force_llm_tier == "system_llm":
-            tier_config = self._get_system_llm_config_from_settings()
+            tier_config = self._get_system_llm_config_from_settings(workspace_id)
             llm_config_dict = {
                 "provider": tier_config.get("provider"),
                 "model": tier_config.get("model"),
@@ -875,9 +923,11 @@ class AgentFactory:
             reason = "force_llm_tier=system_llm"
         elif force_llm_tier == "orchestrator_llm" or use_orchestrator_llm:
             reason = f"force_llm_tier={force_llm_tier}" if force_llm_tier else "use_orchestrator_llm=True"
-            llm_config_dict = self._settings_tier_config(self._get_default_llm_config_from_settings(), agent_llm_config)
+            llm_config_dict = self._settings_tier_config(
+                self._get_default_llm_config_from_settings(workspace_id), agent_llm_config)
         elif agent_has_model:
-            ceiling = self._model_ceiling(agent_model_config.get("model_id"))
+            ceiling = self._model_ceiling(
+                agent_model_config.get("model_id"), agent_model_config.get("provider"), workspace_id)
             llm_config_dict = {
                 "provider": agent_model_config["provider"],
                 "model": agent_model_config["model_id"],
@@ -887,7 +937,8 @@ class AgentFactory:
             }
             reason = "agent model_config"
         else:
-            llm_config_dict = self._settings_tier_config(self._get_default_llm_config_from_settings(), agent_llm_config)
+            llm_config_dict = self._settings_tier_config(
+                self._get_default_llm_config_from_settings(workspace_id), agent_llm_config)
             reason = "no agent model_config"
         self.logger.info(
             f"Agent {agent_id} using LLM: {llm_config_dict.get('provider')}/{llm_config_dict.get('model')} ({reason})"
@@ -933,11 +984,11 @@ class AgentFactory:
         provider_str = llm_config_dict.get("provider") or DEFAULT_LLM_PROVIDER
         model_id_str = llm_config_dict.get("model", DEFAULT_LLM_MODEL)
         provider_str, model_id_str = self._resolve_provider_for_model(provider_str, model_id_str)
-        try:
-            LLMProvider(provider_str)
-        except ValueError:
+        if stored_provider_enum(provider_str) is None:
             # Safety net: any provider that survived the resolver without being
             # normalised (e.g. stale enum value) is forced through OpenRouter.
+            # With AWS_USE_WORKLOAD_IDENTITY on, Bedrock under either stored name
+            # is a provider of its own here (PRD-278 US-105).
             self.logger.warning(
                 f"Provider '{provider_str}' is not a valid LLMProvider enum; forcing OpenRouter"
             )
@@ -965,21 +1016,26 @@ class AgentFactory:
             provider_str, agent_name, workspace_id=effective_ws_id, own_keys_only=own_only,
         )
 
-        # Fallback: if direct provider has no credential, try OpenRouter
-        if (not resolved or not resolved.api_key) and provider_str != "openrouter":
-            self.logger.warning(
-                f"No credential for provider '{provider_str}' — falling back to OpenRouter for '{model_id_str}'"
+        # Fallback: if direct provider has no credential, try OpenRouter. With no OpenRouter key either the
+        # agent keeps its own model, which its no-key error names (#1678); an own-keys-only provider never
+        # does, as its client would read the env key the resolver refused. Not under PRD-278 US-105,
+        # and never for your own model server (PRD-285 §5.6): its call is not sent anywhere else.
+        if not carries_calls(resolved) and provider_str != "openrouter" and not self._stays_put(provider_str):
+            routed = await self._resolve_api_key(
+                "openrouter", agent_name, workspace_id=effective_ws_id, own_keys_only=own_only,
             )
-            original_provider = (llm_config_dict.get("provider") or "").lower()
-            model_id_str = self._openrouter_model_id(original_provider, model_id_str)
-            provider_str = "openrouter"
-            resolved = await self._resolve_api_key(
-                provider_str, agent_name, workspace_id=effective_ws_id, own_keys_only=own_only,
-            )
-        if own_only and (not resolved or not resolved.api_key):
+            stays = not carries_calls(routed) and platform_key_allowed(provider_str)
+            self.logger.warning(f"No credential for provider '{provider_str}'; "
+                                f"{'no OpenRouter key either' if stays else 'falling back to OpenRouter'} for '{model_id_str}'")
+            if not stays:
+                model_id_str = self._openrouter_model_id((llm_config_dict.get("provider") or "").lower(), model_id_str)
+                provider_str, resolved = "openrouter", routed
+        if own_only and not carries_calls(resolved):
             from services.credits.routing import paused_error
 
             raise paused_error(unfunded)
+        if not carries_calls(resolved) and self._stays_put(provider_str):
+            raise no_key_error(provider_str, model_id_str)  # PRD-278 US-105, PRD-285 §5.6: never another provider
         return provider_str, model_id_str, resolved
 
     async def _activation_llm_manager(
@@ -990,8 +1046,9 @@ class AgentFactory:
             llm_config_dict, db_agent.name, effective_ws_id,
         )
         llm_config = LLMConfig(
-            provider=LLMProvider(provider_str),
+            provider=stored_provider_enum(provider_str),
             model=model_id_str,
+            base_url=workload_identity_region(provider_str),  # Bedrock's region; None leaves the client's
             temperature=llm_config_dict.get("temperature", 0.7),
             max_tokens=llm_config_dict.get("max_tokens", DEFAULT_MAX_OUTPUT_TOKENS),
             output_ceiling=llm_config_dict.get("output_ceiling"),
@@ -1001,6 +1058,7 @@ class AgentFactory:
             presence_penalty=llm_config_dict.get("presence_penalty"),
             stop=llm_config_dict.get("stop"),
             timeout=llm_config_dict.get("timeout"),
+            workload_identity=is_workload_identity(resolved),
         )
         llm_manager = LLMManager(
             config=llm_config,
@@ -1271,6 +1329,7 @@ class AgentFactory:
                         # without a query this lane shipped all 137 every run.
                         query=prompt,
                         conversation=conversation,
+                        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
                     )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its
@@ -1369,7 +1428,7 @@ class AgentFactory:
                     _parts, _att_failures = await _resolver.resolve(
                         attachment_ids=[_UUID(a) for a in attachment_ids],
                         workspace_id=_UUID(str(agent_runtime.workspace_id)),
-                        model_id=_model_id or "",
+                        model_id=_model_id or "", llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.7
                     )
                     if _parts:
                         messages = inject_parts_into_last_user_message(messages, _parts)
@@ -1397,38 +1456,18 @@ class AgentFactory:
             last_error = None
             messages_snapshot = list(messages)  # snapshot before retry loop
 
-            # PRD-201 S5: generalise ContextGuard beyond chat — missions and
-            # heartbeats now get the same model-aware compaction the chat path
-            # already had, run once before the tool loop. Guarded: a compaction
-            # fault must never fail the run.
-            try:
-                from core.context_guard import ContextGuard as _ContextGuard
-                _guard_model = getattr(
-                    getattr(agent_runtime.llm_manager, "config", None), "model", None
-                ) or ""
-                _compacted, _was_compacted, _guarded_tools = await _ContextGuard().check_and_compact(
-                    messages=messages_snapshot,
-                    model_name=_guard_model,
-                    llm_manager=agent_runtime.llm_manager,
-                    workspace_id=str(agent_runtime.workspace_id),
-                    agent_id=agent_runtime.agent_id,
-                    db_session=self.db_session,
-                    tools=tool_schemas,
-                )
-                if _was_compacted:
-                    messages_snapshot = _compacted
-                    self.logger.info(
-                        "[PRD-201 S5] ContextGuard compacted headless context for agent %s",
-                        agent_id,
-                    )
-                if _guarded_tools is None and tool_schemas:
-                    tool_schemas = []
-                    self.logger.warning(
-                        "[PRD-201 S5] ContextGuard dropped tools (over budget) for agent %s",
-                        agent_id,
-                    )
-            except Exception as _cg_err:
-                self.logger.debug("[PRD-201 S5] ContextGuard skipped: %s", _cg_err)
+            # PRD-201 S5: missions, heartbeats and board runs get the chat's model-aware
+            # compaction, once before the tool loop (a guard fault never fails the run).
+            # PRD-285 §5.5, D-5: on a small window, a run whose tools do not fit, or whose
+            # request does not fit at all, is stopped before its first model call.
+            from modules.agents.factory.run_fit import guard_the_run, stopped_result
+
+            _guarded = await guard_the_run(agent_runtime, messages_snapshot, tool_schemas, self.db_session,
+                                           self.logger)
+            if _guarded.stopped:
+                agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+                return stopped_result(agent_runtime, _guarded.stopped)
+            messages_snapshot, tool_schemas = _guarded.messages, _guarded.tools
 
             from core.llm.request_scope import headless_run
 

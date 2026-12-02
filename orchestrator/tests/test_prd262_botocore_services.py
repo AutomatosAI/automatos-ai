@@ -1,18 +1,19 @@
 """PRD-262 US-021: botocore ships only the services we call.
 
 pybuild deletes every service model under ``botocore/data`` except s3, s3vectors,
-bedrock-runtime, sts, sso and sso-oidc, and keeps the top-level files. A client for any
+bedrock-runtime, bedrock (PRD-287 US-203: the model list an install with no lock reads), sts,
+sso and sso-oidc, and keeps the top-level files. A client for any
 other service then raises UnknownServiceError in the image, which the backend shards
 would never see: they install the full botocore on the runner. This suite checks:
 
 - the Dockerfile: the prune RUN sits in pybuild, after US-020's strip and before the
-  base stage copies /install, and keeps exactly the six. botocore is in the second half
+  base stage copies /install, and keeps exactly the seven. botocore is in the second half
   of US-022's two-layer install, /install/rest, which the prune names. Run here with
-  ``sh`` on a fake ``botocore/data``, it keeps those six and the top-level files, deletes every other
+  ``sh`` on a fake ``botocore/data``, it keeps those seven and the top-level files, deletes every other
   service (names that share a prefix with a kept one included), and fails before it
   deletes anything when a kept service is missing;
 - the guard for future code and botocore bumps: every boto3 client or resource built
-  anywhere in orchestrator/ names one of the six, as a string literal;
+  anywhere in orchestrator/ names one of the seven, as a string literal;
 - scripts/ci/image_botocore.py, which CI runs inside the image: its list is the
   Dockerfile's, the botocore the runner installed has its top-level files and kept
   services, it builds each kept client offline (the s3 one presigning with SigV4, as the
@@ -49,7 +50,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DOCKERFILE = (ORCHESTRATOR / "Dockerfile").read_text(encoding="utf-8")
 SCRIPT = ROOT / "scripts" / "ci" / "image_botocore.py"
 SCRIPT_RUN = "docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_botocore.py"
-PRD_SERVICES = frozenset({"s3", "s3vectors", "bedrock-runtime", "sts", "sso", "sso-oidc"})
+# PRD-262 named six; PRD-287 US-203 added bedrock, the control plane the model list is read from.
+PRD_SERVICES = frozenset({"s3", "s3vectors", "bedrock-runtime", "bedrock", "sts", "sso", "sso-oidc"})
 # PRD-262 US-022: botocore is outside the lock's stable set, so it installs into the rest half.
 DATA = "/install/rest/lib/python3.11/site-packages/botocore/data"
 _CONTINUATION = re.compile(r"\\[ \t]*\n")
@@ -278,7 +280,7 @@ def test_the_walk_finds_the_clients_the_app_builds():
     services = {call.service for calls in found.values() for call in calls}
     assert {"s3", "s3vectors", "bedrock-runtime"} <= services, services
     assert [call.service for call in found["core/storage/s3.py"]] == ["s3"], "the storage factory's client"
-    assert {call.service for call in found["core/llm/clients/bedrock_client.py"]} == {"bedrock-runtime"}
+    assert {call.service for call in found["core/llm/clients/bedrock_client.py"]} == {"bedrock-runtime", "bedrock"}
 
 
 @pytest.mark.parametrize("source,expected", [

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -307,7 +308,8 @@ def stats(
     )
 
 
-@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")),
+                                    Depends(require_system_admin)])  # PRD-287: install-wide
 def sync(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -323,7 +325,7 @@ def sync(
     return result
 
 
-@router.get("/sync/history")
+@router.get("/sync/history", dependencies=[Depends(require_system_admin)])  # PRD-287: install-wide
 def sync_history(
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),

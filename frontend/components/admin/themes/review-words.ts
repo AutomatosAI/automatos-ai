@@ -17,6 +17,8 @@ export const PICK_A_VERSION = 'Choose a version on the left to read its report.'
 export const LLM_DID_NOT_RUN = 'LLM stage did not run'
 export const LOCAL_REVIEW_NOTE =
   'Local edition: there is no isolated review job here, so your approval is the review.'
+export const ENTERPRISE_REVIEW_NOTE =
+  'Enterprise edition: there is no isolated review job here, so your approval is the review.'
 export const NOTE_NEEDS_DIGEST = 'A passing note must hold the kit summary line'
 /** api/admin_themes.py REASON_MAX: the longest reject or deactivate reason the server takes. */
 export const REASON_MAX = 2000
@@ -86,6 +88,8 @@ export const SYNC_TITLE = 'Revocation sync'
 export const CHECK_NOW = 'Check now'
 export const SYNC_OFF =
   "Revocation sync is off: this install has no feed address (THEME_REVOCATIONS_URL), so it doesn't follow the Automatos revocation list."
+export const SYNC_NOT_SWITCHED_ON =
+  "Revocation sync is off: this install's operator hasn't switched on Automatos's theme revocation list, so this install won't hear of a theme or signing key Automatos revokes from now on. The revocations and revoked keys it already pulled still apply, and so do revocations set here."
 export const SYNC_STALE =
   "No check of the Automatos revocation list has worked in the last 7 days. Until one does, this install may miss a revocation, and feed rows can be lifted here."
 export const SYNC_CHECKED = 'Revocation list checked.'

@@ -1,7 +1,8 @@
 /**
  * PRD-268 US-W01b — where each board-stream frame goes (lib/live/route-frame.ts): board_changed invalidates the board
  * and is told as automatos:board-changed, chat_changed as automatos:chat-changed, suggestion_changed as
- * automatos:suggestion-changed (which the open suggestions list asks again on), each with the frame's data as its
+ * automatos:suggestion-changed (which the open suggestions list asks again on), room_changed as automatos:room-changed
+ * (PRD-289: the Rooms page), each with the frame's data as its
  * detail; any other frame does nothing. The hook that reads the stream routes every frame here, and is at most 50
  * code lines (K4).
  */
@@ -24,6 +25,8 @@ import { SUGGESTION_REFRESH_EVENTS } from '@/hooks/use-suggestions'
 import { FRAME_EVENTS, routeFrame, type FrameSinks } from '@/lib/live/route-frame'
 
 const SUGGESTION_DATA = { workspace_id: 'ws-1', suggestion_id: 's-1', user_id: 3, status: 'started', event: 'suggestion_changed' }
+// PRD-289: a room's event names ids only, and no user (the server sends it to the room's members only).
+const ROOM_DATA = { workspace_id: 'ws-1', chat_id: 'room-1', message_id: 'm-1', event: 'room_changed' }
 
 function sinks() {
   const dispatched: Event[] = []
@@ -44,6 +47,7 @@ describe('routeFrame', () => {
       ['board_changed', 'automatos:board-changed', { task_id: 7 }],
       ['chat_changed', 'automatos:chat-changed', { chat_id: 'c-9', user_id: 3 }],
       ['suggestion_changed', 'automatos:suggestion-changed', SUGGESTION_DATA],
+      ['room_changed', 'automatos:room-changed', ROOM_DATA],
     ]
     for (const [name, eventName, data] of cases) {
       const { routed, dispatched } = sinks()
@@ -51,7 +55,7 @@ describe('routeFrame', () => {
       expect(dispatched.map((event) => event.type)).toEqual([eventName])
       expect(detailOf(dispatched[0])).toEqual(data)
     }
-    expect(Object.keys(FRAME_EVENTS).sort()).toEqual(['board_changed', 'chat_changed', 'suggestion_changed'])
+    expect(Object.keys(FRAME_EVENTS).sort()).toEqual(['board_changed', 'chat_changed', 'room_changed', 'suggestion_changed'])
   })
 
   it('board_changed still invalidates the board, before its event; no other frame does', () => {
@@ -64,6 +68,7 @@ describe('routeFrame', () => {
     expect(order).toEqual(['invalidate', 'automatos:board-changed'])
     routeFrame({ event: 'chat_changed', data: null }, board.routed)
     routeFrame({ event: 'suggestion_changed', data: SUGGESTION_DATA }, board.routed)
+    routeFrame({ event: 'room_changed', data: ROOM_DATA }, board.routed)
     expect(board.invalidateBoard).not.toHaveBeenCalled()
   })
 

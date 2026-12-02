@@ -5,7 +5,10 @@
   it (``pk_test_`` / ``pk_live_`` + base64 of ``"<host>$"``); a key that is not Clerk's is a
   500 naming the setting, never the value. ``pairing.enabled`` is false.
 * local: ``auth.modes ["device"]``, ``clerk`` null, ``pairing.enabled`` only in paired mode.
-  No ``"oidc"`` mode in either edition (§4.11).
+  No ``"oidc"`` mode in either edition (§4.11), and both documents are pinned byte for byte.
+* enterprise (PRD-277 US-602): ``auth.modes ["oidc", "device"]``, or ``["oidc"]`` while
+  ``ENTERPRISE_DEVICE_PAIRING`` is off, ``pairing.enabled`` to match, and ``auth.oidc`` holding
+  only the start address on this API, a route the app serves; ``"oidc"`` appears only here.
 * ``push.expo`` (W2 US-010c, K13): true on saas; on a local install the operator's stored
   answer, none here (``test_prd266_push_consent.py`` stores one).
 * K15: a local install still on the hosted ``PUBLIC_API_HOST`` answers with the request's own
@@ -17,7 +20,10 @@
 * ``capabilities`` is ``CAPABILITY_ROUTES``'s names once every one that needs setup has it
   (``tts`` needs ``VOICE_TTS_URL``: ``test_voice_tts_speech.py``; ``suggestion_push`` needs
   ``SUGGESTION_PUSH_ENABLED``: ``test_prd268w2_suggestion_push_rules.py``; ``calibration`` needs
-  ``CALIBRATION_ENABLED``: ``test_prd268w3_calibration_routes.py``), and the live app (a clean subprocess,
+  ``CALIBRATION_ENABLED``: ``test_prd268w3_calibration_routes.py``; ``turn_timing`` needs
+  ``CHAT_TURN_TIMING_ENABLED``, here; ``spoken_unit_ends`` needs ``SPOKEN_MODE_UNIT_ENDS``, here;
+  ``tts_first_clause`` needs ``VOICE_TTS_URL`` and ``VOICE_TTS_FIRST_CLAUSE``:
+  ``test_voice_tts_speech.py``), and the live app (a clean subprocess,
   the ``test_prd261_c1_wire.py`` probe) serves every mapped route, and serves the discovery
   route once, from ``api.well_known``, with no request-context dependency.
 * The route is a plain ``def``, registered by ``RouterSpec``, listed in the route manifest, and
@@ -57,6 +63,7 @@ from api import well_known  # noqa: E402
 from config import HOSTED_PUBLIC_API_HOST, config  # noqa: E402
 from core.auth import hybrid  # noqa: E402
 from core.auth.dependencies import RequestContext  # noqa: E402
+from core.monitoring import turn_clock  # noqa: E402
 from services.mobile import discovery  # noqa: E402
 from services.push import consent  # noqa: E402
 
@@ -68,7 +75,10 @@ CLERK_HOST = "clerk.prd266.test"
 PUBLISHABLE_KEY = "pk_live_" + base64.b64encode(f"{CLERK_HOST}$".encode()).decode()
 # The names §4.1 gives capabilities; a build lists the ones it implements.
 KNOWN_CAPABILITIES = {"push", "spoken_mode", "voice_live", "mobile_theme", "report_content", "digest", "digest_now",
-                      "tts", "brief", "suggestions", "readiness", "suggestion_push", "approval_view", "calibration"}
+                      "tts", "brief", "suggestions", "readiness", "suggestion_push", "approval_view", "calibration",
+                      "turn_timing", "spoken_unit_ends", "tts_first_clause",
+                      # PRD-288 D22: this install serves a menu and modules.
+                      "menu", "modules"}
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE", "DSN")
 PUBLIC_KEY_SETTING = "CLERK_PUBLISHABLE_KEY"
 
@@ -166,6 +176,119 @@ def test_no_oidc_mode_is_ever_emitted(client, saas, monkeypatch, edition, mode):
     body = _document(client)
 
     assert "oidc" not in body["auth"]["modes"] and "oidc" not in json.dumps(body)
+
+
+def _exact_bytes(document: dict) -> bytes:
+    """The body FastAPI writes for ``document``, key order and spacing included."""
+    return json.dumps(document, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
+
+
+def test_the_saas_document_is_pinned_byte_for_byte(client, saas):
+    expected = {
+        "schema": SCHEMA, "name": "Automatos", "edition": "saas", "api_url": f"https://{HOSTED_PUBLIC_API_HOST}",
+        "web_url": FRONTEND,
+        "auth": {"modes": ["clerk"], "clerk": {"publishable_key": PUBLISHABLE_KEY, "frontend_api": CLERK_HOST}},
+        "pairing": {"enabled": False}, "push": {"expo": True}, "capabilities": discovery.offered_capabilities(),
+    }
+
+    assert client.get(DISCOVERY).content == _exact_bytes(expected)
+
+
+@pytest.mark.parametrize("mode, enabled", [("off", False), ("paired", True)])
+def test_the_local_document_is_pinned_byte_for_byte(client, local, monkeypatch, mode, enabled):
+    monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", mode)
+    expected = {
+        "schema": SCHEMA, "name": "Automatos", "edition": "local", "api_url": "http://testserver",
+        "web_url": "http://localhost:3000", "auth": {"modes": ["device"], "clerk": None},
+        "pairing": {"enabled": enabled}, "push": {"expo": False}, "capabilities": discovery.offered_capabilities(),
+    }
+
+    assert client.get(DISCOVERY).content == _exact_bytes(expected)
+
+
+@pytest.fixture
+def enterprise(monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    monkeypatch.setattr(config, "CLERK_PUBLISHABLE_KEY", PUBLISHABLE_KEY)  # left over: never advertised
+    monkeypatch.setattr(config, "FRONTEND_URL", FRONTEND)
+    monkeypatch.setattr(config, "PUBLIC_API_HOST", HOSTED_PUBLIC_API_HOST)
+    monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", "off")
+    monkeypatch.setattr(config, "ENTERPRISE_DEVICE_PAIRING", "true")
+    monkeypatch.setattr(consent, "get_system_setting", lambda category, key, default=None: default)
+    return config
+
+
+START_URL = FRONTEND + discovery.OIDC_START_PATH
+# PRD-277 US-603: the start and exchange addresses, the app link key and the one PKCE method.
+OIDC_BLOCK = {"start_url": START_URL, "exchange_url": FRONTEND + "/api/v1/mobile/sign-in/exchange",
+              "app_link": "go", "code_challenge_method": "S256"}
+
+
+@pytest.mark.parametrize("remote_access", ["off", "open", "paired"])
+def test_enterprise_offers_sign_in_then_pairing(client, enterprise, monkeypatch, remote_access):
+    monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", remote_access)  # local's switch decides nothing here
+
+    body = _document(client)
+
+    assert set(body) == SECTIONS and body["schema"] == SCHEMA and body["edition"] == "enterprise"
+    assert body["auth"] == {"modes": ["oidc", "device"], "clerk": None, "oidc": OIDC_BLOCK}
+    assert body["pairing"] == {"enabled": True}
+    assert body["push"] == {"expo": False}
+
+
+@pytest.mark.parametrize("switch", ["false", "off", "0", "no", "malformed"])
+def test_enterprise_with_pairing_off_offers_sign_in_only(client, enterprise, monkeypatch, switch):
+    monkeypatch.setattr(config, "ENTERPRISE_DEVICE_PAIRING", switch)
+
+    body = _document(client)
+
+    assert body["auth"] == {"modes": ["oidc"], "clerk": None, "oidc": OIDC_BLOCK}
+    assert body["pairing"] == {"enabled": False}
+
+
+@pytest.mark.parametrize("public_api_host", [HOSTED_PUBLIC_API_HOST, "api.elsewhere.example"])
+def test_enterprise_names_only_its_configured_address_whatever_the_request_says(client, enterprise, monkeypatch,
+                                                                                public_api_host):
+    monkeypatch.setattr(config, "PUBLIC_API_HOST", public_api_host)
+
+    body = _document(client, headers={"host": "attacker.example", "x-forwarded-proto": "http"})
+
+    assert (body["api_url"], body["web_url"]) == (FRONTEND, FRONTEND)
+    assert body["auth"]["oidc"] == OIDC_BLOCK and START_URL.startswith("https://")
+    for other in ("attacker.example", "testserver", "http://", public_api_host):
+        assert other not in json.dumps(body)
+
+
+def test_enterprise_publishes_nothing_about_the_identity_provider(client, enterprise, planted_secrets, monkeypatch):
+    monkeypatch.setattr(config, "OIDC_ISSUER", "https://idp.prd277.test/realm")
+    monkeypatch.setattr(config, "OIDC_CLIENT_ID", "prd277-client-id")
+
+    response = client.get(DISCOVERY)
+
+    assert response.status_code == 200, response.text
+    assert set(response.json()["auth"]["oidc"]) == {"start_url", "exchange_url", "app_link", "code_challenge_method"}
+    assert "idp.prd277.test" not in response.text and "prd277-client-id" not in response.text
+    leaked = sorted(name for name, value in planted_secrets.items() if value in response.text)
+    assert leaked == []
+
+
+def test_the_start_address_is_a_route_the_app_serves():
+    manifest = json.loads((ORCH / "reports" / "route-manifest.json").read_text(encoding="utf-8"))
+
+    assert {"method": "GET", "path": discovery.OIDC_START_PATH} in manifest["routes"]
+    assert {"method": "POST", "path": discovery.OIDC_EXCHANGE_PATH} in manifest["routes"]
+
+
+@pytest.mark.parametrize("edition", ["saas", "local", "enterprise"])
+def test_oidc_is_emitted_only_in_enterprise(client, saas, monkeypatch, edition):
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+    monkeypatch.setattr(config, "ENTERPRISE_DEVICE_PAIRING", "true")
+    monkeypatch.setattr(consent, "get_system_setting", lambda category, key, default=None: default)
+
+    body = _document(client)
+
+    assert ("oidc" in body["auth"]["modes"]) is (edition == "enterprise")
+    assert ("oidc" in body["auth"]) is (edition == "enterprise")
 
 
 # --------------------------------------------------------------------------- the Clerk frontend API
@@ -305,10 +428,13 @@ def test_no_secret_setting_appears_in_the_body(client, saas, planted_secrets, mo
 def test_capabilities_are_the_mapped_names_and_only_known_ones(client, saas, monkeypatch, edition):
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
     # Every capability that needs setup has it: Auto's server voice is configured, and the
-    # suggestion push and calibration are switched on.
+    # suggestion push, calibration, turn timing, unit ends and the first clause are switched on.
     monkeypatch.setattr(config, "VOICE_TTS_URL", "http://voice-tts:8100")
     monkeypatch.setattr(config, "SUGGESTION_PUSH_ENABLED", True)
     monkeypatch.setattr(config, "CALIBRATION_ENABLED", True)
+    monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
+    monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", True)
+    monkeypatch.setattr(config, "VOICE_TTS_FIRST_CLAUSE", True)
 
     capabilities = _document(client)["capabilities"]
 
@@ -318,12 +444,80 @@ def test_capabilities_are_the_mapped_names_and_only_known_ones(client, saas, mon
 
 
 @pytest.mark.parametrize("edition", ["saas", "local"])
+def test_report_content_is_listed_on_the_content_reports_route(client, saas, monkeypatch, edition):
+    """PRD-266 US-016a: the app offers "Report this" on an AI reply only when this build lists
+    ``report_content``, and the route needs no setup, so both editions list it."""
+    from api.content_reports import CONTENT_REPORTS_PREFIX
+
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+
+    assert "report_content" in _document(client)["capabilities"]
+    assert discovery.CAPABILITY_ROUTES["report_content"] == ("POST", CONTENT_REPORTS_PREFIX)
+
+
+@pytest.mark.parametrize("edition", ["saas", "local"])
 def test_mobile_theme_is_listed_on_the_mobile_theme_route(client, saas, monkeypatch, edition):
     """PRD-261 M-04: the app offers installed themes on the phone only when this build lists them."""
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
 
     assert "mobile_theme" in _document(client)["capabilities"]
     assert discovery.CAPABILITY_ROUTES["mobile_theme"] == ("GET", "/api/themes/mobile/{install_id}")
+
+
+@pytest.mark.parametrize("edition", ["saas", "local"])
+def test_turn_timing_is_listed_only_while_chat_turn_timing_is_on(client, saas, monkeypatch, edition):
+    """Voice-latency A-3: a phone sends ``turnRef`` only to a server that lists ``turn_timing``,
+    so the server's switch is also the phones' off switch."""
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+
+    monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", False)
+    assert "turn_timing" not in _document(client)["capabilities"]
+    assert "turn_timing" not in discovery.offered_capabilities()
+
+    monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
+    assert "turn_timing" in _document(client)["capabilities"]
+    assert "turn_timing" in discovery.offered_capabilities()
+    assert discovery.CAPABILITY_ROUTES["turn_timing"] == ("POST", "/api/chat")
+    assert discovery.CONFIGURED_CAPABILITIES["turn_timing"] is turn_clock.enabled
+
+
+def test_the_two_first_audio_switches_ship_off():
+    """Voice-latency E-12: with neither set, discovery lists neither name."""
+    assert config.SPOKEN_MODE_UNIT_ENDS is False
+    assert config.VOICE_TTS_FIRST_CLAUSE is False
+
+
+@pytest.mark.parametrize("edition", ["saas", "local"])
+def test_spoken_unit_ends_is_listed_only_while_its_switch_is_on(client, saas, monkeypatch, edition):
+    """Voice-latency E-12: a phone ends a sentence at the end of the text so far only on a
+    server that lists ``spoken_unit_ends``; the switch ships off, so the name is absent."""
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+
+    monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", False)
+    assert "spoken_unit_ends" not in _document(client)["capabilities"]
+    assert "spoken_unit_ends" not in discovery.offered_capabilities()
+
+    monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", True)
+    assert "spoken_unit_ends" in _document(client)["capabilities"]
+    assert "spoken_unit_ends" in discovery.offered_capabilities()
+    assert discovery.CAPABILITY_ROUTES["spoken_unit_ends"] == ("POST", "/api/chat")
+    assert discovery.CONFIGURED_CAPABILITIES["spoken_unit_ends"] is discovery.spoken_unit_ends_enabled
+
+
+@pytest.mark.parametrize("edition", ["saas", "local"])
+def test_with_both_first_audio_switches_off_the_document_lists_what_it_did(client, saas, monkeypatch, edition):
+    """Voice-latency E-12: off is the document as it was, less nothing and plus nothing."""
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+    monkeypatch.setattr(config, "VOICE_TTS_URL", "http://voice-tts:8100")
+    monkeypatch.setattr(config, "SUGGESTION_PUSH_ENABLED", True)
+    monkeypatch.setattr(config, "CALIBRATION_ENABLED", True)
+    monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
+    monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", False)
+    monkeypatch.setattr(config, "VOICE_TTS_FIRST_CLAUSE", False)
+
+    capabilities = _document(client)["capabilities"]
+
+    assert capabilities == sorted(set(discovery.CAPABILITY_ROUTES) - {"spoken_unit_ends", "tts_first_clause"})
 
 
 _PROBE = """

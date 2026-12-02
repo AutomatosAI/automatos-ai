@@ -1,146 +1,162 @@
 /**
- * PRD-233 S7 — edition-aware navigation (desktop Sidebar).
+ * PRD-288 §9.4 — the classic rail draws the menu core serves, and keeps everything it had.
  *
- * `local`: the SaaS-only surfaces (Team Management, Workspace Admin) are absent
- * from the rail by the explicit SAAS_ONLY_ROUTES list — NOT by role: the local
- * operator is deliberately super_admin, so the role gate alone would show
- * Workspace Admin. Plan-tier exposure is neutralised locally: the backend derives
- * the `basic` profile from the plan-less local workspace (nav.analytics=false),
- * which must not hide Analytics on the operator's own instance.
+ * Before PRD-288 this file pinned the rail's own filters over its fixed list (PRD-233 S7: the
+ * edition's list, not the role, hid Team and Workspace Admin locally; the plan exposure did not
+ * hide Analytics there). Core applies those rules now, so each case pins the same outcome through
+ * a served menu, and that the rail adds no filter of its own, in either edition.
  *
- * `saas`: the rail is exactly today's — role gate + US-024 exposure gating.
- *
- * The real seam is exercised: the edition env is stubbed and the module graph is
- * reset per test (the seam reads NEXT_PUBLIC_AUTH_EDITION once at import).
+ * What stays the rail's own (§9.4, "Unchanged"): each core entry's classic icon and colour (a
+ * module's entry takes the served icon and the default colour), an admin's own icon through the
+ * served icon_key, the Chat History button, collapsing on click, and its own Docs and Settings
+ * links at the foot (Settings for everyone). What changes: it says "Command Centre", and an entry
+ * is active on its sub-pages through the one resolver.
  */
+import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { BarChart3, Box, Database, MessageCircle, Radar } from 'lucide-react'
+
+import type { MenuDocument } from '@/lib/menu/types'
+import { CORE_HREFS, CORE_MENU, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 // Dynamic imports transform the whole rail (framer-motion, lucide) on first use;
 // under CI/parallel load that can exceed vitest's 5s default and a timed-out
 // render would leak DOM into the next case. Generous budget + explicit cleanup.
 vi.setConfig({ testTimeout: 30_000 })
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/chat' }))
+const nav = vi.hoisted(() => ({ pathname: '/agents' }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+// One stable object: a fresh one per render would be a new dependency on every render.
+const icons = vi.hoisted(() => ({ data: {} as Record<string, string> }))
 vi.mock('@/hooks/use-system-config-api', () => ({
-  useSystemIcons: () => ({ data: {} }),
+  useSystemIcons: () => icons,
+}))
+vi.mock('@/components/shared', () => ({
+  PremiumIcon: ({ name }: { name: string }) => <span data-testid="premium-icon" data-name={name} />,
 }))
 
-// The local operator is super_admin (role-context.tsx) ⇒ isAdmin is TRUE locally.
-const roleRef = vi.hoisted(() => ({ current: { systemRole: 'super_admin', isAdmin: true } }))
-vi.mock('@/contexts/role-context', () => ({
-  useSystemRole: () => roleRef.current,
-}))
+type Served = MenuDocument | 'failed'
 
-const workspaceRef = vi.hoisted(() => ({ current: null as any }))
-vi.mock('@/components/workspace-provider', () => ({
-  useWorkspace: () => ({ workspace: workspaceRef.current }),
-}))
-
-// The exact exposure GET /api/workspaces/current returns for the plan-less local
-// workspace (exposure_for_plan(None or "basic")) — the trap S7 must not fall into.
-const LOCAL_BASIC_EXPOSURE = {
-  plan: 'basic',
-  families: { codegraph: false, nl2sql: false, team: false, voice: false },
-  marketplace_depth: 1,
-  nav: { analytics: false, team: false },
-}
-const BUSINESS_EXPOSURE = {
-  plan: 'business',
-  families: { codegraph: true, nl2sql: true, team: true, voice: true },
-  marketplace_depth: 3,
-  nav: { analytics: true, team: true },
-}
-
-// Today's desktop rail, in order (the saas invariant).
-const SAAS_RAIL = [
-  '/chat', '/command-center', '/assignments', '/deliverables',
-  '/agents', '/tools', '/documents', '/marketplace',
-  '/team', '/analytics', '/admin/workspaces',
-]
-
-async function renderSidebar(edition: 'local' | 'saas') {
+async function renderSidebar(served: Served, edition: 'local' | 'saas' = 'saas', onToggle: (collapsed: boolean) => void = () => {}) {
   vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
+  const store = await import('@/lib/menu/store')
+  if (served === 'failed') store.markMenuFailed()
+  else store.showMenu(served)
   const { Sidebar } = await import('../sidebar')
-  return render(<Sidebar collapsed={false} onToggle={() => {}} />)
+  return render(<Sidebar collapsed={false} onToggle={onToggle} />)
 }
 
 function railHrefs(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('nav a')).map((a) => a.getAttribute('href') ?? '')
 }
 
+function railIcon(container: HTMLElement, href: string): SVGElement | null {
+  return container.querySelector(`nav a[href="${href}"] svg`)
+}
+
+/** What an icon draws (its shapes), to compare one icon with another. */
+function shapesOf(Icon: typeof Box): string {
+  return render(<Icon />).container.querySelector('svg')?.innerHTML ?? ''
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllEnvs()
   vi.resetModules()
-  workspaceRef.current = null
-  roleRef.current = { systemRole: 'super_admin', isAdmin: true }
+  nav.pathname = '/agents'
+  icons.data = {}
 })
 
-describe('Sidebar — local edition (PRD-233 S7)', () => {
-  it('hides Team Management + Workspace Admin even though the operator is super_admin', async () => {
-    workspaceRef.current = { exposure: BUSINESS_EXPOSURE }
-    const { container } = await renderSidebar('local')
-
-    expect(screen.queryByText('Team Management')).toBeNull()
-    expect(screen.queryByText('Workspace Admin')).toBeNull()
-    expect(container.querySelector('a[href="/team"]')).toBeNull()
-    expect(container.querySelector('a[href="/admin/workspaces"]')).toBeNull()
-  })
-
-  it('keeps Analytics despite the basic-tier exposure the plan-less local workspace gets', async () => {
-    workspaceRef.current = { exposure: LOCAL_BASIC_EXPOSURE }
-    const { container } = await renderSidebar('local')
-
-    expect(screen.getByText('Analytics')).toBeInTheDocument()
-    expect(container.querySelector('a[href="/analytics"]')).not.toBeNull()
-    expect(screen.getByText('Knowledge Base')).toBeInTheDocument()
-    expect(screen.getByText('Marketplace')).toBeInTheDocument()
-    expect(screen.getByText('Chat')).toBeInTheDocument()
-    expect(screen.queryByText('Team Management')).toBeNull()
-    expect(screen.queryByText('Workspace Admin')).toBeNull()
-  })
-
-  it('renders today\'s rail minus exactly the SaaS-only entries, in order (workspace still loading)', async () => {
-    workspaceRef.current = null
-    const { container } = await renderSidebar('local')
-
-    expect(railHrefs(container)).toEqual(SAAS_RAIL.filter((h) => h !== '/team' && h !== '/admin/workspaces'))
-  })
-
-  it('still offers Settings in the footer', async () => {
-    const { container } = await renderSidebar('local')
-    expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
-  })
-})
-
-describe('Sidebar — saas edition renders exactly as today', () => {
-  it('admin on business: full rail in today\'s order', async () => {
-    workspaceRef.current = { exposure: BUSINESS_EXPOSURE }
-    const { container } = await renderSidebar('saas')
-
-    expect(railHrefs(container)).toEqual(SAAS_RAIL)
+describe('the classic rail draws the served menu', () => {
+  it("draws core's entries in the served order, and says Command Centre", async () => {
+    const { container } = await renderSidebar(CORE_MENU)
+    expect(railHrefs(container)).toEqual(CORE_HREFS)
+    expect(screen.getByText('Command Centre')).toBeInTheDocument()
+    expect(screen.queryByText('Command Center')).toBeNull()
     expect(screen.getByText('Team Management')).toBeInTheDocument()
     expect(screen.getByText('Workspace Admin')).toBeInTheDocument()
-    expect(screen.getByText('Analytics')).toBeInTheDocument()
   })
 
-  it('non-admin on basic: US-024 exposure still hides Analytics + Team, role gate hides Workspace Admin', async () => {
-    roleRef.current = { systemRole: 'user', isAdmin: false }
-    workspaceRef.current = { exposure: LOCAL_BASIC_EXPOSURE }
-    const { container } = await renderSidebar('saas')
-
-    expect(screen.queryByText('Analytics')).toBeNull()
+  it("draws the local edition's menu as served (no Team, no Workspace Admin), keeping Analytics", async () => {
+    const { container } = await renderSidebar(menuWithout(CORE_MENU, ['team', 'admin']), 'local')
+    expect(railHrefs(container)).toEqual(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces'))
+    expect(screen.getByText('Analytics')).toBeInTheDocument()
     expect(screen.queryByText('Team Management')).toBeNull()
     expect(screen.queryByText('Workspace Admin')).toBeNull()
-    expect(railHrefs(container)).toEqual(SAAS_RAIL.filter((h) => !['/team', '/analytics', '/admin/workspaces'].includes(h)))
   })
 
-  it('unknown exposure fails open (loading / solo) — unchanged', async () => {
-    workspaceRef.current = null
-    await renderSidebar('saas')
+  it('applies no edition, role or plan filter of its own', async () => {
+    const { container } = await renderSidebar(CORE_MENU, 'local')
+    expect(railHrefs(container)).toEqual(CORE_HREFS)
+  })
 
-    expect(screen.getByText('Analytics')).toBeInTheDocument()
-    expect(screen.getByText('Team Management')).toBeInTheDocument()
+  it('keeps each core entry\'s classic icon and colour, whatever icon the menu names', async () => {
+    const { container } = await renderSidebar(CORE_MENU)
+    expect(railIcon(container, '/chat')?.innerHTML).toBe(shapesOf(MessageCircle))
+    expect(railIcon(container, '/chat')).toHaveClass('text-primary')
+    expect(railIcon(container, '/command-center')?.innerHTML).toBe(shapesOf(Radar))
+    expect(railIcon(container, '/command-center')).toHaveClass('text-[hsl(var(--info))]')
+    expect(railIcon(container, '/documents')?.innerHTML).toBe(shapesOf(Database))
+    expect(railIcon(container, '/documents')).toHaveClass('text-[hsl(var(--success))]')
+    expect(railIcon(container, '/analytics')?.innerHTML).toBe(shapesOf(BarChart3))
+    expect(railIcon(container, '/analytics')).toHaveClass('text-cyan-400')
+  })
+
+  it("draws a module's entry after core's, with the default icon and colour", async () => {
+    const { container } = await renderSidebar(menuWithModule(CORE_MENU))
+    expect(railHrefs(container)).toEqual([...CORE_HREFS, '/m/automatos/example'])
+    expect(screen.getByText('Example')).toBeInTheDocument()
+    expect(railIcon(container, '/m/automatos/example')?.innerHTML).toBe(shapesOf(Box))
+    expect(railIcon(container, '/m/automatos/example')).toHaveClass('text-muted-foreground')
+  })
+
+  it("draws an admin's own icon for an entry through its served icon_key, and for Settings", async () => {
+    icons.data = { nav_chat: 'chat-premium.png', nav_settings: 'settings-premium.png' }
+    const { container } = await renderSidebar(CORE_MENU)
+    const premium = screen.getAllByTestId('premium-icon').map((el) => el.getAttribute('data-name'))
+    expect(premium).toEqual(['chat-premium.png', 'settings-premium.png'])
+    expect(railIcon(container, '/chat')).toBeNull()
+  })
+
+  it('marks an entry active on its sub-pages, and collapses on a click', async () => {
+    nav.pathname = '/missions/7'
+    const onToggle = vi.fn()
+    const { container } = await renderSidebar(CORE_MENU, 'saas', onToggle)
+    const assignments = container.querySelector('nav a[href="/assignments"]') as HTMLElement
+    expect(assignments).toHaveClass('bg-primary/10')
+    expect(container.querySelectorAll('nav a.bg-primary\\/10')).toHaveLength(1)
+    fireEvent.click(assignments)
+    expect(onToggle).toHaveBeenCalledWith(true)
+  })
+
+  it('offers the Chat History button on a chat page, and it asks for the history panel', async () => {
+    nav.pathname = '/chat'
+    const heard = vi.fn()
+    window.addEventListener('automatos:chat-history-toggle', heard)
+    await renderSidebar(CORE_MENU)
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle chat history' }))
+    window.removeEventListener('automatos:chat-history-toggle', heard)
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no Chat History button away from chat', async () => {
+    await renderSidebar(CORE_MENU)
+    expect(screen.queryByRole('button', { name: 'Toggle chat history' })).toBeNull()
+  })
+
+  it('keeps its own Docs and Settings links at the foot, whatever the served footer holds', async () => {
+    const { container } = await renderSidebar(menuWithout(CORE_MENU, ['settings', 'docs']))
+    expect(container.querySelector('a[href="https://docs.automatos.app"]')).toHaveAttribute('target', '_blank')
+    expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
+    expect(screen.getByText('Profile, API keys, preferences')).toBeInTheDocument()
+  })
+
+  it('says so and offers to try again when no menu could be loaded and none is kept', async () => {
+    const { container } = await renderSidebar('failed')
+    expect(railHrefs(container)).toEqual([])
+    expect(screen.getByText('The menu could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
   })
 })

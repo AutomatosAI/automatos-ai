@@ -25,13 +25,17 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import LLMModel, WorkspaceModel
 from core.models.openrouter_cache import OpenRouterModelCache
+from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
+from core.services.model_facts import facts_out
+from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm", tags=["LLM Marketplace"])
@@ -73,12 +77,17 @@ class LLMModelOut(BaseModel):
     tags: List[str] = Field(default_factory=list)
     is_featured: bool = False
     is_default: bool = False
+    is_suggested: bool = False         # its serving provider's suggested model (PRD-287 R12)
     requires_plan: Optional[str]
     install_count: int = 0
     is_installed: bool = False         # THIS route, in this workspace
-    key_available: bool = True         # the workspace can call this route today
+    key_available: bool = True         # callable for this workspace now (services.provider_access, PRD-287 R1)
     terms_note: Optional[str] = None
     rate_limit_note: Optional[str] = None
+    # PRD-287 US-104: what the model takes in, and whether it answers in JSON or reasons; None: not known
+    input_modalities: Optional[List[str]] = None
+    supports_json_mode: Optional[bool] = None
+    supports_reasoning: Optional[bool] = None
 
     class Config:
         from_attributes = True
@@ -196,22 +205,57 @@ def _model_to_out(
         tags=m.tags or [],
         is_featured=m.is_featured or False,
         is_default=m.is_default or False,
+        is_suggested=m.is_suggested or False,  # PRD-287 R12
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),
         key_available=(available_providers is None) or (m.serving_provider in available_providers),
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
+        **facts_out(m),
     )
 
 
-def _find_route(db: Session, model_id: str, provider: Optional[str] = None) -> Optional[LLMModel]:
-    """The catalogue row for a model id — the caller's route, else OpenRouter's, else any."""
-    q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
+def _find_route(db: Session, model_id: str, provider: Optional[str] = None,
+                workspace_id: Any = None) -> Optional[LLMModel]:
+    """The catalogue row for a model id — the caller's route, else OpenRouter's, else any.
+
+    PRD-285 §5.4, §5.12: on ``own_server`` only the row for the server that serves ``workspace_id``
+    (the install's with no workspace), never another workspace's; a name alone never selects an
+    ``own_server`` row. PRD-287 US-204: on Azure only the deployment ``workspace_id`` named, and a
+    name alone never selects a row a workspace named."""
+    from core.llm.model_policy_install import current_install_policy
+    from core.llm.model_size import not_own_server_clause
+
     route = registry.normalize_slug(provider) if provider else None
+    if registry.model_is_deployment_name(route):
+        return own_server.named_row(db, model_id, workspace_id, route)
+    q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
+    if current_install_policy() is not None:
+        q = q.filter(LLMModel.status == "active")
     if route:
         return q.filter(LLMModel.serving_provider == route).first()
+    q = q.filter(not_own_server_clause())
     return q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
+
+
+def route_for_workspace(db: Session, model_id: str, provider: Optional[str], workspace_id: Any) -> Optional[LLMModel]:
+    """The route row a workspace may give an agent. On a provider whose model names are the customer's
+    own, only that workspace's row (your own model server's for the server that serves it, PRD-285
+    §5.4; an Azure deployment it named, PRD-287 US-204), else None; any other provider as
+    ``_get_or_create_from_cache`` finds it."""
+    if registry.model_is_deployment_name(provider):
+        return _find_route(db, model_id, provider, workspace_id)
+    return _get_or_create_from_cache(db, model_id, provider)
+
+
+def _enforce_marketplace_model_policy(provider: Optional[str], model_id: str) -> None:
+    """Enforce PRD-284 install model lock on marketplace install writes (HTTP 422)."""
+    from core.llm.model_policy_install import check_install_chat_model
+
+    allowed, reason = check_install_chat_model(provider, model_id)
+    if not allowed:
+        raise HTTPException(status_code=422, detail=reason)
 
 
 def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str] = None) -> Optional[LLMModel]:
@@ -227,6 +271,10 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
         return m
     route = registry.normalize_slug(provider) if provider else None
     if route not in (None, "openrouter"):
+        return None
+    from core.llm.model_policy_install import check_install_chat_model
+
+    if not check_install_chat_model("openrouter", model_id)[0]:
         return None
 
     # F141: a model OpenRouter stopped listing (the sync made it inactive) never
@@ -264,55 +312,6 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
     db.flush()
     logger.info(f"Auto-created OpenRouter route from cache: {model_id}")
     return m
-
-
-def _get_available_providers(db: Session, workspace_id) -> set:
-    """Serving providers the workspace can call today (a key resolves for them).
-
-    Checks: 1) BYOK keys (UserApiKey), 2) the credential store (platform keys),
-    3) the operator's env keys where a platform key is allowed in this edition
-    (the local edition's .env). Never the key values — presence only.
-    """
-    available: set = set()
-
-    if workspace_id:
-        try:
-            from core.models.core import UserApiKey
-            byok_providers = (
-                db.query(UserApiKey.provider)
-                .filter(
-                    UserApiKey.workspace_id == workspace_id,
-                    UserApiKey.is_active == True,
-                )
-                .distinct()
-                .all()
-            )
-            available.update(p[0] for p in byok_providers)
-        except Exception:
-            pass  # table may not exist yet
-
-    try:
-        from core.credentials.resolver import get_credential_resolver
-        resolver = get_credential_resolver()
-        for provider in registry.platform_key_slugs():
-            if provider in available:
-                continue
-            for variation in [f"{provider}_api", provider]:
-                try:
-                    key = resolver.get_credential_field(variation, "api_key")
-                    if key:
-                        available.add(provider)
-                        break
-                except Exception:
-                    continue
-    except Exception:
-        pass
-
-    for provider in registry.platform_key_slugs():
-        if provider not in available and registry.env_api_key(provider):
-            available.add(provider)
-
-    return available
 
 
 def _get_installed_ids(db: Session, workspace_id) -> set:
@@ -380,15 +379,16 @@ def _apply_sort(query, sort_by: Optional[str]):
 
 # ── Endpoints ─────────────────────────────────────────────────────────
 
-def _browse_catalog_counts(db, provider):
-    """Active-model counts per serving provider and per vendor (vendor counts honour the provider filter)."""
+def _browse_catalog_counts(db, provider, listed):
+    """Active-model counts per serving provider and per vendor (vendor counts honour the provider filter),
+    over the rows ``listed`` lets the workspace see (PRD-285)."""
     provider_counts = dict(
         db.query(LLMModel.serving_provider, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active")
+        .filter(LLMModel.status == "active", listed)
         .group_by(LLMModel.serving_provider)
         .all()
     )
-    vendor_query = db.query(LLMModel.provider, func.count(LLMModel.id)).filter(LLMModel.status == "active")
+    vendor_query = db.query(LLMModel.provider, func.count(LLMModel.id)).filter(LLMModel.status == "active", listed)
     if provider:
         vendor_query = vendor_query.filter(LLMModel.serving_provider == registry.normalize_slug(provider))
     vendor_counts = dict(vendor_query.group_by(LLMModel.provider).all())
@@ -416,7 +416,8 @@ def browse_catalog(
     """The per-route catalogue: one card per (serving provider, model)."""
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    base = db.query(LLMModel).filter(LLMModel.status == "active")
+    listed = own_server.listed_clause(db, ctx.workspace_id)  # PRD-285: never another workspace's own row
+    base = db.query(LLMModel).filter(LLMModel.status == "active", listed)
     query = _apply_filters(
         base, provider=provider, vendor=vendor, category=category, price_tier=price_tier,
         min_context=min_context, max_cost=max_cost, capability=capability,
@@ -425,11 +426,11 @@ def browse_catalog(
     total = query.count()
     models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
 
-    provider_counts, vendor_counts = _browse_catalog_counts(db, provider)
+    provider_counts, vendor_counts = _browse_catalog_counts(db, provider, listed)
 
 
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     labels = {
         slug: (registry.get_spec(slug).label if registry.get_spec(slug) else slug.title())
         for slug in provider_counts
@@ -463,14 +464,14 @@ def browse_models(
 ):
     """Browse routes as a flat list (the catalog endpoint carries the facets)."""
     query = _apply_filters(
-        db.query(LLMModel).filter(LLMModel.status == "active"),
+        db.query(LLMModel).filter(LLMModel.status == "active", own_server.listed_clause(db, ctx.workspace_id)),
         provider=provider, vendor=vendor, category=category, price_tier=price_tier,
         min_context=min_context, max_cost=max_cost, capability=capability,
         supports_tools=None, supports_vision=None, search=search,
     )
     models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return [_model_to_out(m, installed, available) for m in models]
 
 
@@ -493,11 +494,12 @@ def get_installed_models(
 
     models = (
         db.query(LLMModel)
-        .filter(LLMModel.status == "active", LLMModel.id.in_(installed_ids))
+        .filter(LLMModel.status == "active", LLMModel.id.in_(installed_ids),
+                own_server.listed_clause(db, ctx.workspace_id))  # PRD-285: only the serving server's rows
         .order_by(LLMModel.serving_provider, LLMModel.display_name)
         .all()
     )
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return [_model_to_out(m, installed_ids, available) for m in models]
 
 
@@ -514,7 +516,7 @@ def get_installed_ids(
         return {"model_ids": [], "routes": []}
     rows = (
         db.query(LLMModel.serving_provider, LLMModel.model_id)
-        .filter(LLMModel.id.in_(installed_llm_ids))
+        .filter(LLMModel.id.in_(installed_llm_ids), own_server.listed_clause(db, ctx.workspace_id))
         .all()
     )
     return {
@@ -530,12 +532,12 @@ def get_model_detail(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Full detail for one route."""
-    m = _get_or_create_from_cache(db, model_id, provider)
+    """Full detail for one route. On ``own_server``, the row for the server that serves this workspace."""
+    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}")
     installed = _get_installed_ids(db, ctx.workspace_id)
-    return _model_to_out(m, installed, _get_available_providers(db, ctx.workspace_id))
+    return _model_to_out(m, installed, callable_providers(db, ctx.workspace_id))
 
 
 @router.post("/models/{model_id:path}/install", response_model=InstallResult, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -549,9 +551,11 @@ def install_model(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    m = _get_or_create_from_cache(db, model_id, provider)
+    _enforce_marketplace_model_policy(provider, model_id)
+    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)  # PRD-285: never another workspace's row
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}" + (f" on {provider}" if provider else ""))
+    _enforce_marketplace_model_policy(m.serving_provider, m.model_id)
 
     existing = (
         db.query(WorkspaceModel)
@@ -589,7 +593,7 @@ def uninstall_model(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    m = _find_route(db, model_id, provider)
+    m = _find_route(db, model_id, provider, ctx.workspace_id)
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}")
 
@@ -621,25 +625,27 @@ def compare_models(
     for key in keys:
         if ":" in key and "/" not in key.split(":", 1)[0]:
             prov, mid = key.split(":", 1)
-            m = _find_route(db, mid, prov)
+            m = _find_route(db, mid, prov, ctx.workspace_id)
             if m:
                 models.append(m)
         else:
-            models.extend(db.query(LLMModel).filter(LLMModel.model_id == key).all())
+            models.extend(db.query(LLMModel).filter(
+                LLMModel.model_id == key, own_server.listed_clause(db, ctx.workspace_id)).all())
     if not models:
         raise HTTPException(404, "No models found")
 
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return CompareOut(models=[_model_to_out(m, installed, available) for m in models])
 
 
 @router.get("/categories", response_model=List[Dict[str, Any]])
 def list_categories(db: Session = Depends(get_db)):
-    """List available model categories with counts."""
+    """List available model categories with counts. The route has no caller's workspace, so it counts
+    the install's rows only, never a workspace's own model or named deployment (as ``/providers``)."""
     rows = (
         db.query(LLMModel.category, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active", LLMModel.category.isnot(None))
+        .filter(LLMModel.status == "active", LLMModel.category.isnot(None), own_server.install_rows_clause())
         .group_by(LLMModel.category)
         .all()
     )
@@ -648,10 +654,11 @@ def list_categories(db: Session = Depends(get_db)):
 
 @router.get("/providers", response_model=List[Dict[str, Any]])
 def list_providers(db: Session = Depends(get_db)):
-    """Serving providers with route counts."""
+    """Serving providers with route counts. The route has no caller's workspace, so ``own_server``
+    counts the install's own rows only, never a workspace's (PRD-285 §5.4)."""
     rows = (
         db.query(LLMModel.serving_provider, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active")
+        .filter(LLMModel.status == "active", own_server.install_rows_clause())
         .group_by(LLMModel.serving_provider)
         .all()
     )
@@ -669,7 +676,8 @@ def sync_status(db: Session = Depends(get_db)):
     return {"last_synced": ProviderCatalogSync(db).last_synced(), "syncable": list(SYNCABLE_PROVIDERS)}
 
 
-@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage")),
+                                               Depends(require_system_admin)])  # PRD-287: install-wide
 def sync_provider(
     provider: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

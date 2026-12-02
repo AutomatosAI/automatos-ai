@@ -6,7 +6,7 @@ request unless the caller's first sign-in factor was verified within the last
 ``max_age_minutes`` minutes, so code running in the page as the user (an
 installed theme) cannot finish these routes silently.
 
-Edition gate (``AUTH_EDITION``, never the caller's role):
+Edition gate (the ``step_up`` capability, ``core.editions``; never the caller's role):
 
 ==========  ==================================================================
 edition     behaviour
@@ -18,6 +18,15 @@ edition     behaviour
             other context (``api_key``, ``sdk_key``, ``anonymous``) is refused:
             none of them has a person who can sign in again.
 ==========  ==================================================================
+
+``enterprise`` (``reauth``: sign in again at the identity provider, PRD-277 US-406) goes
+through one seam, ``confirm_by_signing_in_again``, and never reads Clerk's ``fva``. A session
+context passes when the time its person last proved who they are
+(``core.auth.session_lane.session_auth_time``, from ``auth_sessions.auth_time``) is within the
+max age; an older one, or none, is sent to sign in again (``sign_in_again_body``: the code,
+a message and ``/api/v1/auth/oidc/start?step_up=1``, never a ``clerk_error``); every other context
+(a device, a key) is refused. When the person signs in again, ``core.auth.step_up_sign_in``
+replaces the session with a new one carrying the fresh ``auth_time``.
 
 The ``fva`` claim ("factor verification age") is Clerk's session-token claim
 ``[first_factor_minutes, second_factor_minutes]``, ``-1`` for a factor never
@@ -52,9 +61,10 @@ from typing import Any, Callable, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
-from config import config
+from core import editions
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.session_lane import SESSION_AUTH_TYPE, session_auth_time
 
 logger = logging.getLogger(__name__)
 
@@ -74,13 +84,16 @@ FACTOR_NOT_VERIFIED = -1
 
 STEP_UP_CODE = "step_up_required"
 STEP_UP_UNAVAILABLE_CODE = "step_up_unavailable"
+STEP_UP_NOT_BUILT = "This action needs you to sign in again, which this build cannot do yet."
+# Where the web app sends the browser to sign in again (core.auth.step_up_sign_in.STEP_UP_START;
+# that module imports the sign-in flow, so a test pins the two together instead of an import).
+SIGN_IN_AGAIN_START = "/api/v1/auth/oidc/start?step_up=1"
 
 # Marker stamped on every step-up dependency (its max age, in minutes), so the
 # wire story's test can find exactly the routes that carry it on the route table.
 STEP_UP_MARKER_ATTR = "_step_up_max_age_minutes"
 
 _CLERK_AUTH_TYPE = "clerk"
-_LOCAL_EDITION = "local"
 _SECONDS_PER_MINUTE = 60.0
 
 
@@ -157,8 +170,20 @@ def first_factor_is_fresh(claims: Any, max_age_minutes: int, now: float) -> bool
     return age + _minutes_since_issued(claims, now) < max_age_minutes
 
 
-def _is_local_edition() -> bool:
-    return str(getattr(config, "AUTH_EDITION", "") or "").strip().lower() == _LOCAL_EDITION
+def _skips_step_up() -> bool:
+    return editions.current().step_up == editions.STEP_UP_SKIP
+
+
+def _reads_clerk_freshness() -> bool:
+    return editions.current().step_up == editions.STEP_UP_CLERK_FRESHNESS
+
+
+def _refuse_not_built(auth_type: Any) -> HTTPException:
+    logger.warning("step-up refused: confirming a %s context is not built for this edition", auth_type)
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": STEP_UP_UNAVAILABLE_CODE, "message": STEP_UP_NOT_BUILT},
+    )
 
 
 def _refuse_without_person(auth_type: Any) -> HTTPException:
@@ -172,11 +197,52 @@ def _refuse_without_person(auth_type: Any) -> HTTPException:
     )
 
 
+def _confirms_by_signing_in_again() -> bool:
+    return editions.current().step_up == editions.STEP_UP_REAUTH
+
+
+def sign_in_again_body(max_age_minutes: int) -> Dict[str, Any]:
+    """The 403 body where people step up by signing in again (PRD-277 §5.5): the code the web app
+    recognises, a plain message, and where to send the browser. No Clerk ``clerk_error``."""
+    return {
+        "code": STEP_UP_CODE,
+        "detail": (
+            "Confirm it's you to continue: sign in again. This action needs a sign-in "
+            f"from the last {max_age_minutes} minutes."
+        ),
+        "step_up": {"start": SIGN_IN_AGAIN_START, "max_age_minutes": max_age_minutes},
+    }
+
+
+def confirm_by_signing_in_again(ctx: Any, max_age_minutes: int, now: float) -> None:
+    """Step-up where people confirm by signing in again at the identity provider (``reauth``, US-406).
+
+    A session context passes when its ``auth_time`` (``session_lane.session_auth_time``: when its
+    person last proved who they are, from ``auth_sessions.auth_time``) is less than
+    ``max_age_minutes`` before ``now``. An older one, and one with no ``auth_time`` (the epoch a
+    token without one records), is ``StepUpRequired`` with ``sign_in_again_body``: the web app
+    sends the person through ``/start?step_up=1``. Every other context (a device, a key, no
+    person) is refused: none has a person who can sign in again here.
+    """
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type != SESSION_AUTH_TYPE:
+        raise _refuse_without_person(auth_type)
+    signed_in_at = session_auth_time(ctx)
+    if signed_in_at is not None and now - signed_in_at < max_age_minutes * _SECONDS_PER_MINUTE:
+        return
+    raise StepUpRequired(sign_in_again_body(max_age_minutes))
+
+
 def check_step_up(ctx: Any, max_age_minutes: int, now: float) -> None:
     """Raise unless ``ctx`` satisfies step-up in the current edition."""
-    if _is_local_edition():
+    if _skips_step_up():
+        return
+    if _confirms_by_signing_in_again():
+        confirm_by_signing_in_again(ctx, max_age_minutes, now)
         return
     auth_type = getattr(ctx, "auth_type", None)
+    if not _reads_clerk_freshness():
+        raise _refuse_not_built(auth_type)
     if auth_type != _CLERK_AUTH_TYPE:
         raise _refuse_without_person(auth_type)
     claims = getattr(getattr(ctx, "user", None), "raw_claims", None)

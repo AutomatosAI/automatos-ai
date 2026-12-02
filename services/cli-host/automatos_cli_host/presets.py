@@ -60,10 +60,14 @@ def hold_seconds(ask_timeout: Optional[float]) -> float:
     (``UNSET_HOLD_SECONDS`` when unset), never past ``MAX_HOLD_SECONDS``."""
     return min(float(ask_timeout or UNSET_HOLD_SECONDS), MAX_HOLD_SECONDS)
 
+# A Claude Code turn that ends on an API error fires this instead of Stop (its hooks
+# reference). Only Claude Code's is verified, so the other rows leave it out and
+# their hook files stay as they were.
+TURN_FAILED_EVENT = "StopFailure"
 # The bus (design §5): every event the host models. A preset lists the subset its CLI delivers.
 BUS_EVENTS: FrozenSet[str] = frozenset({
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
-    "Notification", "Stop", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd",
+    "Notification", "Stop", TURN_FAILED_EVENT, "SubagentStop", "PreCompact", "PostCompact", "SessionEnd",
 })
 
 
@@ -100,6 +104,9 @@ class CliPreset:
     session_id_excludes_worktree: bool = False  # Copilot: no --session-id beside --worktree; SessionStart reports its id
     worktree_takes_name: bool = False         # Claude: ``--worktree <name>``; Codex names its own
     system_prompt_flag: Optional[str] = None  # "--append-system-prompt-file"; None ⇒ the soul rides the bus (§6.9)
+    # PRD-283 D4: injected systemMessage steps persist in conversation trajectory across turns,
+    # so a resumed turn injects only the follow-up ticket rather than re-prepending the system prompt.
+    persists_injected_context: bool = False
     initial_prompt: str = PROMPT_POSITIONAL
     initial_prompt_flag: Optional[str] = None
     name_flag: Optional[str] = None           # "--name" — how the session shows in the CLI's own UI
@@ -236,7 +243,7 @@ CODEX = CliPreset(
     initial_prompt=PROMPT_POSITIONAL,
     ungated_stance=("-a", "never", "-s", "workspace-write"),   # approvals off, OS sandbox on
     required_args=("--dangerously-bypass-hook-trust",),        # trusts OUR hook file; not a gate bypass (§6.4)
-    hook_events=BUS_EVENTS - {"Notification"},
+    hook_events=BUS_EVENTS - {"Notification", TURN_FAILED_EVENT},
     # SECONDS, and 0 floors to 1 s (§6.3). A held call outlasts the shim's wait (D4):
     # with approvals off, a hook Codex timed out first would leave the call to Codex.
     hook_timeouts={"*": 30, "PreToolUse": HELD_HOOK_TIMEOUT_SECONDS, "PermissionRequest": HELD_HOOK_TIMEOUT_SECONDS},
@@ -270,7 +277,7 @@ COPILOT = CliPreset(
     session_id_flag="--session-id",            # a new session with the backend's pre-assigned uuid
     resume_flag="--resume",                    # an unknown id fails; --session-id would silently start fresh
     add_dir_flag="--add-dir",
-    mcp_config_flag="--additional-mcp-config", # value: "@<session>/mcp.json"
+    mcp_config_flag="--additional-mcp-config", # value: "@<host config folder>/mcp.json"
     worktree_args=("--worktree",),
     worktree_takes_name=True,
     # F236 (build 6, 3 Oct): 1.0.91's own parser refuses --resume beside --name or
@@ -292,7 +299,7 @@ COPILOT = CliPreset(
     # "No authentication information found" (F233). Without a credential, -p exits
     # with that error; it never waits on a login prompt.
     required_args=("--no-ask-user", "--disable-builtin-mcps", "--no-remote", "--no-auto-update"),
-    hook_events=BUS_EVENTS - {"PostCompact"},
+    hook_events=BUS_EVENTS - {"PostCompact", TURN_FAILED_EVENT},
     # SECONDS (``timeoutSec``). A timed-out Copilot hook FAILS OPEN, so a held call
     # must be answered by the shim first (D4).
     hook_timeouts={"*": 60, "PreToolUse": HELD_HOOK_TIMEOUT_SECONDS, "PermissionRequest": HELD_HOOK_TIMEOUT_SECONDS},
@@ -326,7 +333,56 @@ COPILOT = CliPreset(
     docs_url="https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
 )
 
-REGISTRY: Dict[str, CliPreset] = {p.id: p for p in (CLAUDE, CODEX, COPILOT)}
+# Google Antigravity CLI (PRD-283): hooks tier via ``agy -p``, with per-session
+# ``--settings`` (toolPermission=request-review) and an off-limits sibling plugin
+# directory passed via ``--add-dir`` (zero writes to repo or ~/.gemini config files).
+ANTIGRAVITY = CliPreset(
+    id="antigravity",
+    label="Antigravity",
+    binary="agy",
+    tier=TIER_HOOKS,
+    turn_end=TURN_END_PROCESS_EXIT,
+    startup_timeout_seconds=30,
+    model_flag="--model",
+    session_id_flag=None,                      # agy mints its own UUID; learned on SessionStart / PreInvocation
+    resume_flag="--resume",                    # alias of --conversation
+    add_dir_flag="--add-dir",                  # repeatable: session_dir + off-limits plugin_dir + deliverables dir
+    mcp_config_flag=None,                      # MCP rides inside <plugin_dir>/.agents/plugins/automatos/mcp_config.json
+    worktree_args=(),                          # agy 1.5.20 has no --worktree flag (PRD-283 O3)
+    system_prompt_flag=None,                   # soul + ticket ride PreInvocation -> injectSteps (PRD-283 D4)
+    persists_injected_context=True,            # injected systemMessage steps persist across resumed turns
+    initial_prompt=PROMPT_FLAG,
+    initial_prompt_flag="-p",
+    ungated_stance=(),                         # no allow flag; --settings pins toolPermission=request-review (D3)
+    plan_stance=(),                            # Plan = Wave P read-only plan turn (D10)
+    required_args=("--disable-slash-commands",),
+    hook_events=frozenset({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", TURN_FAILED_EVENT}),
+    hook_timeouts={"*": 60, "PreToolUse": HELD_HOOK_TIMEOUT_SECONDS},
+    config_home_scope=SCOPE_NONE,              # per-session --settings + off-limits plugin_dir; ~/.gemini config untouched
+    strip_env=frozenset({
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_BASE", "GOOGLE_VERTEX_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI",
+    }),
+    strip_env_prefixes=("ANTIGRAVITY_", "AGY_"),
+    keep_env=frozenset({"GOOGLE_CLOUD_PROJECT"}),
+    extra_env={"AGY_CLI_DISABLE_AUTO_UPDATE": "true"},
+    forbidden_args=(
+        "--dangerously-skip-permissions", "--mode auto", "--mode=auto", "--mode accept-edits", "--mode=accept-edits",
+        "--remote-control", "--remote-agent", "--continue", "-c", "-i", "--prompt-interactive",
+        "--input-format", "--output-format", "acp",
+    ),
+    auth_probe=AuthProbe(
+        kind="antigravity_login",
+        code="antigravity_not_logged_in",
+        refusal="Antigravity CLI is not signed in with your Google account on this machine. Run `agy` once in your "
+                "terminal and sign in, then retry.",
+    ),
+    install_hint="Antigravity CLI is not installed on this machine (no `agy` on your PATH). Install it and run `agy` "
+                 "to sign in.",
+    docs_url="https://antigravity.google/docs/cli/reference",
+)
+
+REGISTRY: Dict[str, CliPreset] = {p.id: p for p in (CLAUDE, CODEX, COPILOT, ANTIGRAVITY)}
 DEFAULT_CLI = CLAUDE.id
 
 

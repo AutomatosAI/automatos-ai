@@ -83,6 +83,8 @@ _MOVED = (
     moved("chats", CHATS, "Chats; the Auto thread becomes the target's Auto thread."),
     moved("messages", CHATS, "The chats' messages."),
     moved("pinned_documents", CHATS, "Documents pinned to a chat."),
+    moved("chat_members", CHATS, "A room's members (PRD-289): its people and agents, their roles, who added "
+          "them and when they left."),
     child("votes", "chats", "chat_id", CHATS, "Thumbs up and down on messages."),
     # ── Deliverables ────────────────────────────────────────────────────────
     moved("deliverables", DELIVERABLES, "Deliverables; each file goes in files/ by content hash."),
@@ -113,6 +115,8 @@ _NOT_MOVED = (
     not_moved("workspace_signing_secrets", "The secret this install signs callbacks with; the new install makes "
               "its own, and the receiver is given it.", secret_table=True, secret_columns=("secret_encrypted",)),
     not_moved("run_callbacks", "Where this install POSTs a run's ending, and how the delivery went."),
+    not_moved("chat_turn_keys", "Which of a server key's chat turns ran under an Idempotency-Key, kept a day; "
+              "the key stays behind, as keys do.", secret_columns=("api_key_id",)),
     not_moved("user_api_keys", _CONNECTION, secret_table=True, secret_columns=("encrypted_key",)),
     not_moved("channel_connections", _CONNECTION, secret_table=True, secret_columns=("webhook_url",)),
     not_moved("composio_entities", _CONNECTION, secret_table=True),
@@ -130,6 +134,8 @@ _NOT_MOVED = (
     not_moved("cloud_documents", "Sync state of a cloud-drive connection; the documents themselves move."),
     not_moved("cloud_sync_jobs", _TELEMETRY),
     not_moved("approval_grants", "Approvals are decisions made on this install (§5.3)."),
+    not_moved("workspace_modules", "Which modules the workspace switched on here (PRD-288). A module is this install's: "
+              "the new install may not have it, and switching it on there mints that install's own key."),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
     not_moved("jobs", "Work queued on this install finishes here; the new install rebuilds its schedules "

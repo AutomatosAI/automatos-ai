@@ -25,6 +25,12 @@
  *
  * PRD-268 US-W06: a message that carries the person's calibration (`calibration@1`) has its card, with Reject, Sounds
  * right and Something's off, and its live state from the server (thread-calibration.tsx).
+ *
+ * PRD-286 W4: a reply that asked the person to connect an app has the inline connect card for each, right under its
+ * cards (thread-connect-apps.tsx), so the person connects without leaving the conversation.
+ *
+ * Theme SDK 1.6.0: a theme's `cards.ReplyExtras` (lib/theme-sdk/host-cards/reply-extras.tsx) draws the same pieces in
+ * the same order, without Studio's alignment: each piece takes its wrapper's class, Studio's by default.
  */
 import type { ReactNode } from 'react'
 import { BriefVoice } from '@/components/voice/brief-voice'
@@ -34,6 +40,7 @@ import { BriefCard } from './brief-card'
 import { FollowUpLines, type FollowUpLinesProps } from './follow-up-line'
 import { usePinnedSuggestionIds } from './mission-suggestion-presence'
 import { SuggestionCard } from './suggestion-card'
+import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -51,11 +58,13 @@ export interface ThreadCardsProps {
   readonly followUps?: FollowUpLinesProps
   /** US-W06: the calibration the message carries, with its chat; none when it carries none. */
   readonly calibration?: ThreadCalibrationProps
+  /** PRD-286 W4: the apps the reply asked the person to connect; none when it asked for none. */
+  readonly connectApps?: ThreadConnectAppsProps
 }
 
-function Aligned({ children }: { readonly children: ReactNode }) {
+function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
   return (
-    <div className={ALIGNED_CLASS} data-testid="thread-cards">
+    <div className={className} data-testid="thread-cards">
       {children}
     </div>
   )
@@ -66,11 +75,17 @@ function ThreadBrief({ brief }: { readonly brief: Brief }) {
   return <BriefCard brief={brief} listen={<BriefVoice spoken={brief.spoken} />} />
 }
 
+interface WithSuggestionsProps {
+  readonly brief: Brief | null
+  readonly ids: readonly string[]
+  readonly className: string
+}
+
 /**
  * The brief, if any, then each named suggestion that is open (or was just started here) and not pinned above the
  * composer; nothing when none shows.
  */
-function WithSuggestions({ brief, ids }: { readonly brief: Brief | null; readonly ids: readonly string[] }) {
+function WithSuggestions({ brief, ids, className }: WithSuggestionsProps) {
   const { data } = useSuggestions()
   const { kept, keep } = useKeptStarted()
   const pinned = usePinnedSuggestionIds()
@@ -81,7 +96,7 @@ function WithSuggestions({ brief, ids }: { readonly brief: Brief | null; readonl
     .filter((suggestion): suggestion is Suggestion => suggestion !== undefined)
   if (brief === null && cards.length === 0) return null
   return (
-    <Aligned>
+    <Aligned className={className}>
       {brief !== null ? <ThreadBrief brief={brief} /> : null}
       {cards.map((suggestion) => (
         <SuggestionCard key={suggestion.id} suggestion={suggestion} primary={false} onStarted={() => keep(suggestion, 0)} />
@@ -90,23 +105,29 @@ function WithSuggestions({ brief, ids }: { readonly brief: Brief | null; readonl
   )
 }
 
+export interface BriefAndSuggestionCardsProps extends Pick<ThreadCardsProps, 'brief' | 'suggestionIds'> {
+  /** The wrapper's class: by default Studio's, lined up with the message's bubble (a theme's ReplyExtras passes its own). */
+  readonly className?: string
+}
+
 /** A message's brief and suggestion cards, lined up with its bubble; nothing when it carries neither. */
-function Cards({ brief, suggestionIds }: Pick<ThreadCardsProps, 'brief' | 'suggestionIds'>) {
-  if (suggestionIds.length > 0) return <WithSuggestions brief={brief} ids={suggestionIds} />
+export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIGNED_CLASS }: BriefAndSuggestionCardsProps) {
+  if (suggestionIds.length > 0) return <WithSuggestions brief={brief} ids={suggestionIds} className={className} />
   if (brief === null) return null
   return (
-    <Aligned>
+    <Aligned className={className}>
       <ThreadBrief brief={brief} />
     </Aligned>
   )
 }
 
-/** A message's cards, its calibration, its follow-up lines, then its reply chips while it is the chat's newest;
- * nothing when it carries none. */
-export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration }: ThreadCardsProps) {
+/** A message's cards, its connect cards, its calibration, its follow-up lines, then its reply chips while it is the
+ * chat's newest; nothing when it carries none. */
+export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration, connectApps }: ThreadCardsProps) {
   return (
     <>
-      <Cards brief={brief} suggestionIds={suggestionIds} />
+      <BriefAndSuggestionCards brief={brief} suggestionIds={suggestionIds} />
+      {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}
       {replyChips ? <ThreadReplyChips {...replyChips} /> : null}

@@ -100,7 +100,7 @@ from sqlalchemy.orm import Session
 
 from api.socials_campaigns import router as campaigns_router
 from api.socials_channels import router as channels_router
-from api import socials_brand, socials_compose, socials_preview, socials_render_crops
+from api import socials_brand, socials_compose, socials_instant_preview, socials_preview, socials_publish, socials_render_crops
 from api.socials_publish import router as publish_router
 from api.socials_compose import router as compose_router
 from api.socials_delete import router as delete_router
@@ -149,7 +149,7 @@ for sub_router in (
     channels_router, targets_router, compose_router, campaigns_router, publish_router, templates_router,
     slots_router, media_upload_router,  # PRD-251B: planned slots (US-B105), an uploaded visual (US-B109)
     retake_router, plans_router,  # PRD-251B: another take (US-B111); plans and their bank (US-B202, US-B203)
-    delete_router,  # 3 Oct 2026: deleting a post that has not gone out
+    delete_router, socials_instant_preview.router,  # 3 Oct 2026: deleting a post that has not gone out; PRD-251D US-D201
     history_router,  # PRD-251C US-C103: what the workspace posted
 ):
     router.include_router(sub_router)  # their routes take this router's prefix and gate (the composer: US-207)
@@ -196,6 +196,7 @@ class CreateSocialPostRequest(_Strict):
     # D12: {slot: {"prompt"}}, footage or stills from a connected generation toolkit.
     footage: Optional[Dict[str, Any]] = None
     music: Optional[Dict[str, Any]] = None  # PRD-251B: the template's track (null), another, or none
+    look: Optional[Dict[str, Any]] = None  # PRD-251D US-D301: mode, accent, logo (modules/socials/post_look.py)
     # PRD-251B (B5): the chosen video length, one the template declares (US-B103 checks).
     length_seconds: Optional[int] = Field(None, ge=1)
 
@@ -212,6 +213,7 @@ class UpdateSocialPostRequest(_Strict):
     voice: Optional[Dict[str, Any]] = None
     footage: Optional[Dict[str, Any]] = None
     music: Optional[Dict[str, Any]] = None  # PRD-251B: the template's track (null), another, or none
+    look: Optional[Dict[str, Any]] = None  # PRD-251D US-D301: mode, accent, logo (modules/socials/post_look.py)
     # PRD-251B (B5): the chosen video length, one the template declares (US-B103 checks).
     length_seconds: Optional[int] = Field(None, ge=1)
 
@@ -221,6 +223,7 @@ class ApproveRequest(_Strict):
     content_hash: str = Field(..., pattern=service.CONTENT_HASH_PATTERN)
     override_unsourced: bool = False
     comment: Optional[str] = None
+    post_now: bool = False  # its button said "Approve & post now": publish it at once, if the server agrees
 
 
 class RequestChangesRequest(_Strict):
@@ -704,26 +707,25 @@ def approve_social_post(  # a plain def (F105): it awaits nothing, and its write
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Approve the version the reviewer saw (D6). ``content_hash`` differs from
-    the post's → 409 with the current hash. An edit another worker commits
-    after the load is caught by the compare-and-set → the same 409, nothing
-    written. Every source is resolved again first (D7): a claim whose source is
-    gone from the workspace counts as unsourced, and so does a value in a field the
-    post's template marks a claim, flagged or not (F433). The approved post's files are
-    then copied into the workspace's socials folders (``workspace_copies``)."""
+    """Approve the version the reviewer saw (D6). ``content_hash`` differs from the post's → 409 with the
+    current hash; an edit another worker commits after the load is caught by the compare-and-set → the same
+    409, nothing written. Every source is resolved again first (D7): a claim whose source is gone counts as
+    unsourced, and so does a value in a field the post's template marks a claim, flagged or not (F433). Its files
+    are then copied to the workspace's socials folders (``workspace_copies``). One Approve (17 Nov 2026): a slot
+    ahead, or a schedule kept from an edit, schedules it; ``post_now`` publishes one with neither (socials_publish)."""
     post = _load(db, ctx, post_id)
     unresolved = post_sources.unresolved(db, ctx.workspace_id, post.sources)
     claims = template_claims.names(db, ctx.workspace_id, post.template_id)  # a query: before the mutation
     try:
         service.approve(
             post, _actor(ctx), content_hash=body.content_hash, override_unsourced=body.override_unsourced,
-            comment=body.comment, unresolved_sources=unresolved, template_claims=claims,
+            comment=body.comment, unresolved_sources=unresolved, template_claims=claims, keep_schedule=True,
         )
         saved = _commit_unchanged(db, post, status=service.NEEDS_APPROVAL, content_hash=body.content_hash)
     except service.SocialsError as exc:
         _raise_for(exc)
     workspace_copies.copy_when_approved(db, post)
-    return saved
+    return socials_publish.publish_on_approval(db, ctx, post, post_now=body.post_now) or saved  # after the commit
 
 
 @router.post("/posts/{post_id}/request-changes", dependencies=[CAN_REVIEW])
@@ -822,8 +824,10 @@ async def render_social_post(
     post = _load(db, ctx, post_id)
     actor = _actor(ctx)
     workspace = _workspace(db, ctx)
-    flow = socials_preview.preview_post if body is not None and body.preview else render_post
+    preview_only = body is not None and body.preview
+    flow = socials_preview.preview_post if preview_only else render_post
     try:
+        await socials_compose.write_missing_fields(db, workspace, post, actor, preview_only=preview_only)
         return await flow(db, workspace, post, actor)
     except (service.SocialsError, render_quota.RenderQuotaExceeded) as exc:
         _raise_for(exc)

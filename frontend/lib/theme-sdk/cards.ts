@@ -13,7 +13,10 @@
  * - the composer: AiLabelFence, once the host's AI label fence, now its children alone (PRD-264 EUAI-11a);
  * - CorePage: core's own page inside a theme's page;
  * - the proactive defaults (SDK 1.3.0, PRD-268 US-C21e): BriefCard, SuggestionCard, StatusLabel, ReadinessList,
- *   CalibrationCard and ReplyChips, the host's own (components/proactive/*), whose data the proactive area reads.
+ *   CalibrationCard and ReplyChips, the host's own (components/proactive/*), whose data the proactive area reads;
+ * - ReplyExtras (SDK 1.6.0): the host's cards under one of Auto's replies, for what the reply carries, as Studio draws
+ *   them (host-cards/reply-extras.tsx), so a card core adds later appears in a theme with no release of the theme;
+ *   and replyWordsAreInExtras, whether one of those cards holds the reply's words, so a theme doesn't draw them twice.
  *
  * The names are the plan's (surface/cards.json); the types are declared again for themes in
  * packages/theme-sdk/areas/cards.d.ts.
@@ -66,3 +69,6 @@ export type {
   SuggestionCardProps,
   SuggestionCardVariant,
 } from './host-cards/proactive-props'
+
+export { ReplyExtras, replyWordsAreInExtras } from './host-cards/reply-extras'
+export type { ReplyExtraKind, ReplyExtrasProps } from './host-cards/proactive-props'

@@ -350,14 +350,25 @@ def _extract_image_from_response(content: str) -> Optional[tuple]:
 async def _image_from_model(workspace_id: UUID, full_prompt: str, context: str) -> tuple:
     """(mime, base64) from the configured image model; raises :class:`ImageNotMade`.
 
-    The cost path of every image this tool makes: one OpenRouter call through
-    the LLM manager, tracked as ``blog_cover_gen`` / ``cover_image``. The prompt
-    goes through the generation guard first (PRD-264 ART5-1): a refusal makes nothing.
+    The cost path of every image this tool makes: one call through the LLM manager, on the
+    provider and model the settings name (``BLOG_COVER_PROVIDER``, OpenRouter by default, and
+    ``BLOG_COVER_MODEL``: PRD-285 US-202), tracked as ``blog_cover_gen`` / ``cover_image``.
+    Your own model server makes no images and is refused with a sentence. The prompt goes
+    through the generation guard first (PRD-264 ART5-1): a refusal makes nothing.
     """
-    from config import config
     from core import generation_guard
     from core.llm import create_llm_manager
+    from core.llm.caller_routes import cover_image_refusal, cover_image_route
+    from core.llm.model_policy_install import DisallowedModelError, enforce_install_chat_model
 
+    provider, model = cover_image_route()
+    refused = cover_image_refusal(provider)
+    if refused:
+        raise ImageNotMade(refused)
+    try:
+        enforce_install_chat_model(provider, model)
+    except DisallowedModelError as exc:
+        raise ImageNotMade(str(exc)) from exc
     request = generation_guard.GenerationRequest(path=IMAGE_GUARD_PATH, texts=(full_prompt,))
     verdict = await generation_guard.check(request, workspace_id=workspace_id)
     if not verdict.allowed:
@@ -365,8 +376,8 @@ async def _image_from_model(workspace_id: UUID, full_prompt: str, context: str) 
     try:
         llm = create_llm_manager(
             service_name="blog_cover_gen",
-            provider="openrouter",
-            model=config.BLOG_COVER_MODEL,
+            provider=provider,
+            model=model,
             workspace_id=str(workspace_id),
             request_type="cover_image",
         )

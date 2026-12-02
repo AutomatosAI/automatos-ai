@@ -28,6 +28,7 @@ from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
 
+from core.llm import key_resolver
 from services.credits.ledger import BUCKET_TRIAL, SPEND_ORDER, Balance, read_balance
 
 logger = logging.getLogger(__name__)
@@ -125,11 +126,12 @@ def is_free_workspace(db: Any, workspace_id: Any) -> bool:
     return str(workspace_id) in free_workspace_ids(db, [workspace_id])
 
 
-def funding_for(plan: Optional[str], balance: Balance, *, edition: str, background: bool = False,
+def funding_for(plan: Optional[str], balance: Balance, *, billing: bool, background: bool = False,
                 free: bool = False) -> Funding:
     """Pure: how platform-key calls for a workspace on ``plan`` are paid for.
+    ``billing`` is the edition's capability (``core.editions``): off, the owner pays the providers.
     ``free`` — a free owner's workspace — is an allowance whatever the plan."""
-    if edition == "local":
+    if not billing:
         return Funding(FUNDED_BY_LOCAL)
     metered, platform_ai = _plan_facts(plan)
     if free or not metered:
@@ -141,10 +143,11 @@ def funding_for(plan: Optional[str], balance: Balance, *, edition: str, backgrou
 def workspace_funding(db: Any, workspace_id: Any, *, background: bool = False) -> Funding:
     """:func:`funding_for` for a stored workspace: the plan and balance of the workspace that pays for it
     (itself, or a product's owner, ``services.credits.payer``)."""
-    from config import config
+    from core import editions
     from core.models.workspaces import Workspace
 
-    if config.AUTH_EDITION == "local":
+    billing = editions.current().billing
+    if not billing:
         return Funding(FUNDED_BY_LOCAL)
     from services.credits.payer import payer_of
 
@@ -153,7 +156,7 @@ def workspace_funding(db: Any, workspace_id: Any, *, background: bool = False) -
     if payer != str(workspace_id):  # PRD-274 W5d: a product's workspace spends its owner's credits, on its plan
         workspace = db.query(Workspace).get(payer)
     plan = getattr(workspace, "plan", None)
-    return funding_for(plan, read_balance(db, payer), edition=config.AUTH_EDITION, background=background,
+    return funding_for(plan, read_balance(db, payer), billing=billing, background=background,
                        free=is_free_workspace(db, payer))
 
 
@@ -167,10 +170,12 @@ def paused_error(funding: Funding) -> CreditsExhaustedError:
 
 
 def has_own_keys(workspace: Any) -> bool:
-    """True when the workspace has switched on any key of its own (BYOK)."""
-    settings = getattr(workspace, "settings", None) or {}
-    overrides = settings.get("byok_overrides") or {}
-    return isinstance(overrides, dict) and any(bool(v) for v in overrides.values())
+    """True when the workspace has switched on any key of its own (BYOK), on an install that reads a
+    workspace's own key at all (``key_resolver.own_keys_readable``: no install model lock,
+    ``WORKSPACE_KEYS_ALLOWED`` on). Where none is read, a switch left on pays for nothing (PRD-287 D14)."""
+    if not key_resolver.own_keys_readable():
+        return False
+    return bool(key_resolver.switched_on_providers(workspace))
 
 
 def background_allowed(db: Any, workspace_id: Any) -> bool:

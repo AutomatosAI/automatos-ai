@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 interface PlaybookMetricsWidgetProps {
   period: string
   className?: string
+  enabled?: boolean
 }
 
 function formatDuration(seconds: number): string {
@@ -16,8 +17,9 @@ function formatDuration(seconds: number): string {
   return `${Math.floor(mins / 60)}h ${mins % 60}m`
 }
 
-export function PlaybookMetricsWidget({ period, className }: PlaybookMetricsWidgetProps) {
-  const { data, isLoading } = usePlaybookMetrics(period)
+export function PlaybookMetricsWidget({ period, className, enabled = true }: PlaybookMetricsWidgetProps) {
+  const { data, isLoading } = usePlaybookMetrics(period, { enabled })
+  const loading = enabled && isLoading
 
   const playbooks = data?.playbooks ?? []
 
@@ -28,13 +30,13 @@ export function PlaybookMetricsWidget({ period, className }: PlaybookMetricsWidg
           <BookOpen className="w-4 h-4 text-violet-400" />
           <h3 className="text-sm font-semibold">Playbook Metrics</h3>
         </div>
-        {!isLoading && playbooks.length > 0 && (
+        {!loading && playbooks.length > 0 && (
           <span className="text-[10px] text-muted-foreground">{playbooks.length} playbooks</span>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-2">
-        {isLoading ? (
+        {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>

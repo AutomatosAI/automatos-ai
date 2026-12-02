@@ -89,6 +89,20 @@ def test_a_long_deliverable_on_a_thinking_model_is_capped_by_its_ceiling(built):
     assert built()._long_budget == SONNET_CEILING
 
 
+def test_bedrock_ergo_gets_thinking_allowance_without_openrouter_cache(monkeypatch):
+    from core.llm import output_budget
+
+    monkeypatch.setattr(budget_snapshot, "_snapshot", _snapshot(models={}))
+    ergo_facts = budget_snapshot.model_facts("global.amazon.ergo-1.0")
+    assert ergo_facts == ModelFacts(thinks=True, ceiling=131_072)
+    assert budget_snapshot.model_facts("amazon.ergo-1.0") == ergo_facts
+
+    expected = 1024 + int(1024 * config.LLM_THINKING_ALLOWANCE_RATIO)
+    assert output_budget.with_thinking(1024, "global.amazon.ergo-1.0") == expected
+    assert expected > 1024
+    assert output_budget.with_thinking(1024, "eu.amazon.nova-2-lite-v1:0") == 1024
+
+
 # ── 2. the planner says the plan was cut ───────────────────────────────────
 
 class _CutProvider:

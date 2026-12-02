@@ -42,6 +42,7 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'content_report', // PRD-266 US-016a: services/content_reports/service.py (the owner's notice)
   'chat', // PRD-266 US-012b: services/notification_events/auto_message.py (Auto messaged you)
   'suggestion', // PRD-268 US-C08a: services/proactive/delivery.py (suggestion_ready)
+  'app_connection', // PRD-286 US-505: core/composio/expiry_notice.py (a sign-in expired; link_id = the app, lower case)
 ] as const
 
 function row(link_type: string | null, link_id: string | null = null): NotificationRow {
@@ -89,6 +90,12 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
       '/chat?chatId=0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d',
     )
     expect(linkFor(row('chat'))).toBe('/chat')
+  })
+
+  it('PRD-286 US-505: an expired sign-in opens that app on Tools & Integrations', () => {
+    expect(linkFor(row('app_connection', 'gmail'))).toBe('/tools?app=gmail')
+    expect(linkFor(row('app_connection', 'GOOGLE_DRIVE'))).toBe('/tools?app=google_drive')
+    expect(linkFor(row('app_connection'))).toBe('/tools')
   })
 
   it('routes question → the Questions tab (PRD-225)', () => {

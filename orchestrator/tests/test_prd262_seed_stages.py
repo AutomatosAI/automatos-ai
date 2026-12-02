@@ -237,8 +237,9 @@ def test_a_failed_starters_pass_leaves_the_leaders_stored_fingerprint_as_it_was(
 
 def test_the_leaders_sections_are_the_old_lifespan_block_in_order():
     assert [name for name, _section in leader_stage.SECTIONS] == [
-        "System prompts", "System settings", "Credential types", "Auto persona doctrine backfill",
-        "Built-in skills", "Socials package", "Marketplace packages",
+        "System prompts", "System settings", "Your own model server's models", "Bedrock model catalog",
+        "Suggested models", "Credential types",
+        "Auto persona doctrine backfill", "Built-in skills", "Socials package", "Marketplace packages",
     ]
 
 

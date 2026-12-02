@@ -15,11 +15,15 @@ entity's: the lookups that find one fall back to the whole toolkit (#749).
 """
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 PAGE_SIZE = 100
 MAX_PAGES = 20  # 2,000 configs for one toolkit is a runaway, not a project: stop reading
 ENABLED = "ENABLED"
+
+
+class AccountListIncomplete(RuntimeError):
+    """Composio still had more accounts after the page limit: the list is not the whole of them."""
 
 
 def toolkit_auth_configs(composio: Any, app_slug: str) -> List[Any]:
@@ -64,8 +68,46 @@ def toolkit_accounts(composio: Any, entity_id: str, app_slug: str, auth_config_i
     return [a for a in every if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug]
 
 
+def _every_page(composio: Any, query: Dict[str, Any], what: str) -> List[Any]:
+    """Every connected account ``query`` names, every page followed. Raises
+    ``AccountListIncomplete`` when Composio has more after the page limit."""
+    accounts: List[Any] = []
+    cursor = None
+    for _ in range(MAX_PAGES):
+        page = composio.connected_accounts.list(**query, limit=PAGE_SIZE, **({"cursor": cursor} if cursor else {}))
+        accounts.extend(_items(page))
+        cursor = getattr(page, "next_cursor", None)
+        if not cursor:
+            break
+    if cursor:
+        raise AccountListIncomplete(f"{what}: more than {MAX_PAGES} pages of connected accounts")
+    return accounts
+
+
+def account_slug(account: Any) -> str:
+    """The toolkit a connected account belongs to, lower-case ("" when Composio names none)."""
+    return (getattr(getattr(account, "toolkit", None), "slug", "") or "").lower()
+
+
+def every_toolkit_account(composio: Any, entity_id: str, app_slug: str) -> List[Any]:
+    """Every connected account the entity holds for the toolkit, under any of its configs
+    and in any status, every page followed. Disconnect removes them all (PRD-286 R5).
+    Raises ``AccountListIncomplete`` when Composio has more after the page limit: a part
+    of the list must never be taken for the whole (Disconnect would report success)."""
+    slug = app_slug.lower()
+    accounts = _every_page(composio, {"user_ids": [entity_id], "toolkit_slugs": [slug]}, slug)
+    return [a for a in accounts if account_slug(a) == slug]
+
+
+def every_account(composio: Any, entity_id: str) -> List[Any]:
+    """Every connected account the entity holds, of every toolkit and in any status, in one
+    paginated listing (PRD-286 Wave 5: the daily check reads a workspace in one call). Raises
+    ``AccountListIncomplete`` when Composio has more after the page limit."""
+    return _every_page(composio, {"user_ids": [entity_id]}, "every toolkit")
+
+
 def _items(page: Any) -> List[Any]:
     return list(getattr(page, "items", None) or getattr(page, "data", None) or [])
 
 
-__all__ = ["newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]
+__all__ = ["AccountListIncomplete", "account_slug", "every_account", "every_toolkit_account", "newest_enabled", "toolkit_accounts", "toolkit_auth_configs"]

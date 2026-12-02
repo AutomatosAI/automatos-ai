@@ -85,6 +85,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tup
 from consumers.chatbot import claims_by_kind as kinds
 from consumers.chatbot.claim_check import NOT_DONE
 from consumers.chatbot.claims_not_reports import looked_something_up, not_a_report, recalled
+from modules.tools.execution.call_effects import SIGN_IN_LINK_ONLY
 from modules.tools.execution.composio_action import is_slug, slug_stems
 
 Receipt = Dict[str, Any]
@@ -282,6 +283,12 @@ def _placed(*words: str) -> Backs:
     return _any(_SENDS, _has(*words))
 
 
+def _connected(r: Receipt) -> bool:
+    """A connect that connected (platform_connect_channel, platform_connect_app): one that only handed
+    over a sign-in link connected nothing yet (PRD-286 Wave 4), so it backs no "connected"."""
+    return _starts("connect_")(r) and not _says(SIGN_IN_LINK_ONLY)(r)
+
+
 # The verb families: the claim's verb → what done write backs it. A verb in none is backed by its
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
@@ -310,7 +317,7 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"deleted", "cancelled", "canceled", "archived", "unassigned"}),
      _any(_starts("delete_", "unassign_", "remove_", "cancel_", "archive_"), _says("moved to cancelled"))),
     # F379 (FX-007 keeps it): "I've removed the tasting notes from the carousel" is an edit of the post.
-    (frozenset({"removed"}), _starts("delete_", "unassign_", "remove_", "update_", "edit_")),
+    (frozenset({"removed"}), _starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_")),
     (frozenset({"scheduled"}),
      _any(_starts("schedule_", "create_playbook", "create_schedule", "update_schedule"), _CALENDAR)),
     (frozenset({"assigned"}), _any(_starts("assign_"), _says("agent set", "sent back to its agent"))),
@@ -327,7 +334,9 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"booked"}), _any(_placed("book", "booking", "bookings"), _CALENDAR)),
     (frozenset({"ordered", "purchased"}), _placed("order", "orders", "purchase", "purchases")),
     (frozenset({"paid"}), _placed("pay", "payment", "payments", "charge", "charges")),
-    (frozenset({"connected", "linked"}), _starts("connect_", "link_", "install_", "update_")),
+    (frozenset({"connected", "linked"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
+    (frozenset({"disconnected"}), _starts("disconnect_")),
 )
 # The families' two-word verbs: a claim's particle is read with its verb only for these.
 _PHRASAL = frozenset(verb for verbs, _ in FAMILIES for verb in verbs if " " in verb)
@@ -384,11 +393,31 @@ COMPLETED_ACTION = re.compile(
     rf"|(?P<opens>{_LEAD}{_NUMBERED}?{_FIRST_ADVERBS}(?:{_LOOKED_AND})?{_DID}(?(numbered)|{_OBJECT}))", re.I)
 
 
+# PRD-286 Wave 4: "I've sent you the sign-in link", "I've started the sign-in for Gmail" are true after a
+# connect that handed over a sign-in link. Only when what each such verb names, up to the next "and", comma
+# or clause break, is the sign-in and no mail: a link never backs "I sent the email" nor "…and sent the invoice".
+# The link went to the person in the chat: "sent the sign-in link to Declan" is no link handed over ("to you" is).
+_SIGN_IN_VERBS = frozenset({"sent", "given", "started", "initiated"})
+_THE_SIGN_IN = re.compile(r"\b(?:sign|log)[- ]?in\b|\blogin\b|\bconnect(?:ing|ion)\b|\blink\b.*\bconnect|"
+                          r"\bconnect\w*\b.*\blink\b", re.I)
+_MAIL = re.compile(r"\b(?:e-?mails?|mail(?:ed)?|messages?|texts?|sms|dms?|invoices?)\b"
+                   r"|\bto\s+(?!(?:you|yourself|your|connect|sign|log|finish|open|use)\b)\w", re.I)
+_OBJECT_END = r"(?=\b(?:and|then)\b|[,;:—–]|$)"
+
+
+def _names_the_sign_in(verb: str, sentence: str) -> bool:
+    """Whether every ``verb`` in the sentence names the sign-in it handed over (``_THE_SIGN_IN``)."""
+    named = [found.group(1) for found in re.finditer(rf"\b{verb}\b(.*?){_OBJECT_END}", sentence, re.I)]
+    return bool(named) and all(_THE_SIGN_IN.search(said) and not _MAIL.search(said) for said in named)
+
+
 def _family(verb: str, sentence: str) -> Optional[Backs]:
     """What backs a claim of ``verb``: "sent … back" is a card sent back, not a send; "moved to
-    <column>" is the move to that column."""
+    <column>" is the move to that column; a sign-in link sent or started is the link handed over."""
     if verb == "sent" and _SENT_BACK.search(sentence):
         return _any(_BACK, _moved)
+    if verb in _SIGN_IN_VERBS and _names_the_sign_in(verb, sentence):
+        return _any(_of(verb) or _unfamiliar(verb), _says(SIGN_IN_LINK_ONLY))
     where = _MOVED_TO.search(sentence) if verb == "moved" else None
     if where:
         return _WHERE[where.group(1).lower()]

@@ -182,7 +182,45 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # products.reuse_existing_key (a new column) and a unique partial index on workspaces: one per (product, external id).
 # 2026-11-13 (Automatos for products, Wave 5d): credit_ledger_sub_tenant_20261113 chains onto that —
 # credit_ledger.sub_tenant_id (a new nullable column) and its partial index: what each product workspace spent.
-EXPECTED_HEAD = "credit_ledger_sub_tenant_20261113"
+# 2026-11-16 (PRD-251D Wave 3, US-D301): prd251d_wave3 chains onto that — the ONE migration of
+# the wave: social_posts.look (a new nullable JSON column), a post's own look on its template.
+# 2026-11-16 (Automatos for products, Wave 1): chat_turn_keys_20261116 chains onto
+# credit_ledger_sub_tenant_20261113 too — chat_turn_keys (a new table only). It and prd251d_wave3
+# merged minutes apart on 17 Nov, each green without the other: two heads on main.
+# 2026-11-17: merge_heads_20261117 joins the two — a pure merge, no schema operations. Neither
+# is re-chained: a database that ran `alembic upgrade heads` is stamped at both, and refuses a
+# rewritten lineage (the prd266_merge_heads lesson).
+# 2026-11-20 (PRD-277 Wave 2, US-201 and US-203): prd277_w2_identities_20261120 chains onto
+# merge_heads_20261117 — user_identities (a new table) and users.system_role (a new nullable
+# column with its CHECK): a person's (issuer, subject) link and an install-wide role.
+# 2026-11-20 (PRD-277 Wave 3, US-301): prd277_w3_sessions_20261120 chains onto
+# prd277_w2_identities_20261120 — auth_sessions, a new table: the sessions Automatos issues.
+# 2026-11-20 (PRD-277 Wave 4, US-402): prd277_w4_oidc_sign_ins_20261120 chains onto
+# prd277_w3_sessions_20261120 — oidc_pending_sign_ins, a new table: sign-ins started, not finished.
+# 2026-11-20 (PRD-277 Wave 4 part 2, US-406): prd277_w4b_step_up_20261120 chains onto
+# prd277_w4_oidc_sign_ins_20261120 — oidc_pending_sign_ins.step_up_session_id, a new nullable column.
+# 2026-11-21 (PRD-277 Wave 6 part 2, US-603): prd277_w6b_phone_sign_in_20261121 chains onto
+# prd277_w4b_step_up_20261120 — ck_mobile_devices_kind allows 'oidc', two nullable columns on
+# mobile_devices and four on oidc_pending_sign_ins: signing in on the phone.
+# 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto
+# prd277_w6b_phone_sign_in_20261121 — a data step only: composio_connections rows 'added' become
+# 'disconnected' (no schema change, nothing deleted).
+# 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto
+# prd286_w2_added_to_disconnected_20261201 — uq_llm_models_provider_model becomes unique on
+# (serving_provider, model_id, workspace_id) NULLS NOT DISTINCT: a model name once per workspace.
+# 2026-12-02 (PRD-287 Wave 1, US-102 and US-104): prd287_w1_key_state_and_facts_20261202 chains onto
+# prd285_w4_models_per_workspace_20261202 — new nullable or defaulted columns only: a key's state on
+# user_api_keys, and what a model accepts, JSON output and reasoning on llm_models.
+# 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto
+# prd287_w1_key_state_and_facts_20261202 — module_packages and workspace_modules (new tables) and
+# sdk_api_keys.module_id (a new nullable column): the modules an install knows, each workspace's choice.
+# 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto
+# prd288_w1_module_host_20261202 — llm_models.is_suggested (not null, false by default) and its partial
+# unique index: at most one suggested model for each serving provider. No row is written.
+# 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto
+# prd287_w2_suggested_model_20261202 — rooms: chats.kind allows 'room', chats.room_kind, the
+# chat_members table, and four nullable columns on messages (authors, mentions, reply_to).
+EXPECTED_HEAD = "prd289_w1_rooms_20261202"
 
 
 def _literal(node: ast.AST):

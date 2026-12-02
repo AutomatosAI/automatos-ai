@@ -27,6 +27,13 @@ export interface ThreadCalibrationProps {
   readonly calibration: Calibration
   /** A read-only chat has no composer to send "Something's off" through. */
   readonly isReadonly?: boolean
+  /**
+   * Sends "Something's off" as the person's message; false when it was not sent. By default Studio's composer takes it
+   * through the reply-chip path; a theme's ReplyExtras passes the theme's own `onReply`.
+   */
+  readonly send?: (text: string) => unknown
+  /** The wrapper's class: by default Studio's, lined up with the message's bubble (a theme's ReplyExtras passes its own). */
+  readonly className?: string
 }
 
 /** What the server holds as answered, for this calibration only. */
@@ -35,15 +42,16 @@ function answeredOf(view: CalibrationView): CalibrationAnswered {
 }
 
 /** The calibration a message carries, as a card with its answers; Something's off goes to the composer. */
-export function ThreadCalibration({ chatId, calibration, isReadonly = false }: ThreadCalibrationProps) {
+export function ThreadCalibration({ chatId, calibration, isReadonly = false, send, className = ALIGNED_CLASS }: ThreadCalibrationProps) {
   const { data } = useCalibrationView()
   const answering = useAnswerCalibration()
   const mine = data !== undefined && data.calibration?.id === calibration.id ? data : null
   const somethingOff = () => {
-    if (!sendReplyChip(chatId, SOMETHING_OFF)) console.warn(LOG_PREFIX, "no composer sent Something's off: a turn is streaming")
+    const sent = send ? send(SOMETHING_OFF) !== false : sendReplyChip(chatId, SOMETHING_OFF)
+    if (!sent) console.warn(LOG_PREFIX, "no composer sent Something's off: a turn is streaming")
   }
   return (
-    <div className={ALIGNED_CLASS} data-testid="thread-calibration">
+    <div className={className} data-testid="thread-calibration">
       <CalibrationCard
         calibration={calibration}
         answered={mine ? answeredOf(mine) : undefined}

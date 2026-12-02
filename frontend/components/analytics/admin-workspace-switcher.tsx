@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useCallback } from 'react'
+import { useEffect, useCallback, useMemo } from 'react'
 import { Building } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useQueryClient } from '@tanstack/react-query'
+import { useSystemRole } from '@/contexts/role-context'
 import { setAdminWorkspaceOverride, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useAdminWorkspaceAnalytics } from '@/hooks/use-unified-analytics'
 
@@ -12,11 +13,14 @@ interface Props {
 }
 
 export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
+  // /api/admin/analytics/dashboard is strictly super_admin-only (core/auth/super_admin.py).
+  // Enterprise install admins carry system_role='admin', so skip fetching and rendering for them.
+  const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
-  const { data } = useAdminWorkspaceAnalytics(30)
+  const { data } = useAdminWorkspaceAnalytics(30, { enabled: isSuperAdmin })
   const current = getAdminWorkspaceOverride() || 'mine'
 
-  const workspaces = data?.workspaces ?? []
+  const workspaces = useMemo(() => data?.workspaces ?? [], [data?.workspaces])
 
   const handleChange = useCallback((value: string) => {
     if (value === 'mine') {
@@ -40,6 +44,8 @@ export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
       setAdminWorkspaceOverride(null)
     }
   }, [])
+
+  if (!isSuperAdmin) return null
 
   return (
     <Select value={current} onValueChange={handleChange}>

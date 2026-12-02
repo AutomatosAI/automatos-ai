@@ -22,7 +22,7 @@ from modules.agents import (
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
-from api.agent_model_config import checked_model_config
+from api.agent_model_config import checked_model_config, switch_target
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agent-endpoints"])
@@ -681,7 +681,8 @@ def _switch_agent_model_apply(db, agent, request, new_model, new_model_id):
         
     # Update with new model
     new_config = {
-        "provider": new_model.provider,
+        # PRD-236 W1: a route row's provider is the route that serves it (a registry model: as before)
+        "provider": getattr(new_model, "serving_provider", None) or new_model.provider,
         "model_id": new_model_id,
         "temperature": request.get("temperature", new_model.default_temperature),
         # F196: the agent's own Max Output Tokens carries over; unset stays unset
@@ -703,6 +704,23 @@ def _switch_agent_model_apply(db, agent, request, new_model, new_model_id):
     return old_model_id, new_config
 
 
+def _enforce_switch_model_policy(db, workspace_id, agent, new_model, new_model_id: str) -> None:
+    """Enforce PRD-223 / PRD-284 model policy before switching an agent's model (HTTP 422)."""
+    from core.llm.model_policy import check_model_for_agent
+
+    is_auto = bool(getattr(agent, "is_system_agent", False) and (getattr(agent, "slug", "") or "").startswith("auto-"))
+    route_provider = getattr(new_model, "serving_provider", None) or getattr(new_model, "provider", None)
+    allowed, reason = check_model_for_agent(
+        db,
+        workspace_id,
+        new_model_id,
+        orchestrator_seat=is_auto,
+        provider=route_provider,
+    )
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=reason)
+
+
 @router.post("/{agent_id}/switch-model", dependencies=[Depends(require_workspace_permission("agents:update"))])
 def switch_agent_model(
     agent_id: int,
@@ -716,6 +734,7 @@ def switch_agent_model(
     Request body:
     {
         "model_id": "google/gemini-2.5-flash",
+        "provider": "openrouter",  // Optional: the route; own_server is this workspace's server's row
         "temperature": 0.7,  // Optional
         "max_tokens": 8000   // Optional
     }
@@ -726,8 +745,6 @@ def switch_agent_model(
     3. Provides recommended settings
     """
     try:
-        from core.llm.model_registry import ModelRegistry
-        
         agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id).first()
         if not agent:
             raise HTTPException(
@@ -743,13 +760,8 @@ def switch_agent_model(
                 detail="model_id is required"
             )
         
-        registry = ModelRegistry(db)
-        new_model = registry.get_model(new_model_id)
-        if not new_model:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid model_id: {new_model_id}"
-            )
+        new_model, model_details = switch_target(db, ctx.workspace_id, new_model_id, request.get("provider"))
+        _enforce_switch_model_policy(db, ctx.workspace_id, agent, new_model, new_model_id)
         
         old_model_id, new_config = _switch_agent_model_apply(db, agent, request, new_model, new_model_id)
         
@@ -762,7 +774,7 @@ def switch_agent_model(
             "old_model": old_model_id,
             "new_model": new_model_id,
             "model_config": new_config,
-            "model_details": new_model.to_dict(),
+            "model_details": model_details,
             "note": "Agent must be restarted for changes to take effect"
         }
         

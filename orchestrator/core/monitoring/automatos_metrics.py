@@ -17,7 +17,7 @@ import time
 from typing import Optional
 
 from config import config
-from core.monitoring.path_digests import redact_digest_segments
+from core.monitoring.path_digests import redact_path
 
 try:
     from prometheus_client import (
@@ -112,6 +112,15 @@ if PROMETHEUS_AVAILABLE:
         ["error_type"],
     )
 
+    # ─────────────────────────────────────────────
+    # Dependency Metrics (PRD-282 US-203)
+    # ─────────────────────────────────────────────
+    DEPENDENCY_UP = Gauge(
+        "automatos_dependency_up",
+        "Whether a dependency answered its last background health check (1 up, 0 down)",
+        ["dependency"],
+    )
+
     # LLM calls: the OpenTelemetry GenAI metrics over OTLP (PRD-256 O5,
     # core/observability/metrics.py), which replaced three Prometheus series here
     # that nothing ever recorded.
@@ -123,6 +132,21 @@ if PROMETHEUS_AVAILABLE:
         "automatos_service",
         "Service build information",
     )
+
+
+def set_dependency_up(dependency: str, up: Optional[bool]) -> None:
+    """PRD-282 US-203: one series per dependency, 1 up and 0 down, from its last background
+    check (core/health_dependencies.py). ``None`` (not configured, or not known yet) removes
+    the series, so an alarm sees no value rather than a false 0."""
+    if not PROMETHEUS_AVAILABLE:
+        return
+    if up is not None:
+        DEPENDENCY_UP.labels(dependency=dependency).set(1 if up else 0)
+        return
+    try:
+        DEPENDENCY_UP.remove(dependency)
+    except KeyError:
+        pass  # it had no series: nothing to remove
 
 
 def setup_metrics(app, service_name: Optional[str] = None):
@@ -203,9 +227,10 @@ def _normalize_path(path: str) -> str:
 
     A SHA-256 segment goes first (PRD-264 FR-17): each file hash checked at the public
     provenance route would otherwise be its own label on the unauthenticated /metrics.
+    So does a workspace webhook's key (#1642), the credential in its path.
     """
     import re
-    path = redact_digest_segments(path)
+    path = redact_path(path)
     # Replace UUIDs
     path = re.sub(
         r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",

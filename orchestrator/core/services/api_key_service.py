@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from typing import Any, Optional
@@ -33,6 +34,13 @@ from core.models.sdk_api_keys import SdkApiKey
 # validated request.
 _FINGERPRINT_SALT = b"automatos/sdk-api-key/v1"
 _FINGERPRINT_ITERATIONS = 100_000
+PUBLIC_KEY_TYPE = "public"
+PUBLIC_KEY_PREFIX = "ak_pub_"
+SERVER_KEY_PREFIX = "ak_srv_"
+PREFIX_SECRET_CHARS = 4  # the display prefix shows this many characters of the secret
+# PRD-288 D17: a module's key is revoked by switching its module off, never on its own.
+MODULE_KEY_REVOKE_REFUSED = ("This key belongs to the module {module}. Switch the module off in Settings › Modules "
+                             "to revoke it.")
 
 
 def _hash_key(raw_key: str) -> str:
@@ -61,6 +69,33 @@ def key_identity_digest(identity_text: str) -> str:
     against it. Same digest as ``_legacy_hash_key``; named for what it is
     used for."""
     return _legacy_hash_key(identity_text)
+
+
+@dataclass(frozen=True)
+class KeyMaterial:
+    """A new key: its plaintext (shown once, never stored), its display prefix and its stored hash."""
+
+    raw_key: str
+    key_prefix: str
+    key_hash: str
+
+
+def new_key_material(key_type: str) -> KeyMaterial:
+    """A new key of ``key_type``: ``ak_pub_`` for a public key, ``ak_srv_`` for any other. ``create_api_key`` and a
+    module's key (``services/module_host/module_keys.py``) both make their secret, prefix and hash here."""
+    prefix = PUBLIC_KEY_PREFIX if key_type == PUBLIC_KEY_TYPE else SERVER_KEY_PREFIX
+    raw_key = f"{prefix}{secrets.token_hex(32)}"
+    return KeyMaterial(raw_key=raw_key, key_prefix=raw_key[: len(prefix) + PREFIX_SECRET_CHARS],
+                       key_hash=_hash_key(raw_key))
+
+
+class ModuleKeyRevokeRefused(Exception):
+    """A module's key asked to be revoked on its own: it is revoked by switching its module off (PRD-288 D17)."""
+
+    def __init__(self, module_id: str) -> None:
+        self.module_id = module_id
+        self.message = MODULE_KEY_REVOKE_REFUSED.format(module=module_id)
+        super().__init__(self.message)
 
 
 def _workspace_open(db: Session, workspace_id: Any) -> bool:
@@ -116,18 +151,15 @@ class ApiKeyService:
         No IP allow-list is written: nothing enforces one yet, and a key that
         claimed to work only from listed addresses would work from anywhere.
         """
-        secret = secrets.token_hex(32)
-        prefix = "ak_pub_" if key_type == "public" else "ak_srv_"
-        raw_key = f"{prefix}{secret}"
-        key_prefix = raw_key[: len(prefix) + 4]  # e.g. "ak_pub_a1b2"
-        key_hash = _hash_key(raw_key)
+        material = new_key_material(key_type)
+        raw_key, key_prefix = material.raw_key, material.key_prefix  # e.g. "ak_pub_a1b2"
 
         record = SdkApiKey(
             id=uuid4(),
             workspace_id=workspace_id,
             name=name,
             key_prefix=key_prefix,
-            key_hash=key_hash,
+            key_hash=material.key_hash,
             key_type=key_type,
             permissions=permissions,
             allowed_domains=allowed_domains,
@@ -211,7 +243,9 @@ class ApiKeyService:
 
         The key must belong to the given *workspace_id* (workspace-scoped
         security).  Returns ``True`` on success, ``False`` if the key was
-        not found or does not belong to the workspace.
+        not found or does not belong to the workspace. A module's key is
+        refused (``ModuleKeyRevokeRefused``): switching its module off revokes
+        it, so a module is never left on without its key (PRD-288 D17).
         """
         record: Optional[SdkApiKey] = (
             db.query(SdkApiKey)
@@ -224,6 +258,8 @@ class ApiKeyService:
 
         if record is None:
             return False
+        if record.module_id:
+            raise ModuleKeyRevokeRefused(record.module_id)
 
         record.is_active = False
         db.commit()
@@ -242,6 +278,7 @@ class ApiKeyService:
 
         Keys are returned with only the ``key_prefix`` (first 8 chars)
         for display — the full key is never stored or returned here.
+        ``module_id`` names the module a key belongs to (PRD-288), or is None.
         """
         records = (
             db.query(SdkApiKey)
@@ -260,6 +297,7 @@ class ApiKeyService:
                 "default_agent_id": r.default_agent_id,
                 "team": getattr(r, "team", None),
                 "is_active": r.is_active,
+                "module_id": r.module_id,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "expires_at": r.expires_at.isoformat() if r.expires_at else None,
                 "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,

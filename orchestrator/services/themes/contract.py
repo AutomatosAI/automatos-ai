@@ -35,8 +35,10 @@ from typing import Any, Dict, NamedTuple, Optional, Tuple
 # contract stays 1.1.0 (no package-contract change).
 # Themes talk to agents (SDK 1.5.0): the chat controller's agent choice and Plan, RosterAgent.configuration; the host
 # contract stays 1.1.0.
+# Every card in every theme (SDK 1.6.0): cards.ReplyExtras, the host's cards under one of Auto's replies; the host
+# contract stays 1.1.0.
 THEME_HOST_VERSION = "1.1.0"
-SDK_VERSION = "1.5.0"
+SDK_VERSION = "1.6.0"
 
 # PRD-261 M-01 (host 1.1.0, plan §2.2.11): theme.json's optional "mobile" block, the data a phone draws a
 # theme from (services/themes/mobile_manifest.py checks it; frontend/lib/theme-host/mobile-manifest.ts is
@@ -117,8 +119,8 @@ PAGE_SOURCES: Dict[str, Tuple[str, ...]] = {
 }
 # PRD §4.4: pages that are always the host's (sign-in, security and roles, admin, the
 # Marketplace, the theme menu and look pages, safe mode, the theme-only route root, the API,
-# and PRD-264 EUAI-10's public AI-content check, /verify).
-HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify")
+# PRD-264 EUAI-10's public AI-content check, /verify, and PRD-289 D9's rooms, /rooms).
+HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify", "/rooms")
 
 # PA-18: the sha256 of every PAGE_SOURCES file in this host release, {"files": {path: sha256}}.
 # The running image has no frontend/ folder, so the drift check (A-07b) reads this file;

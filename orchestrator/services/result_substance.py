@@ -56,6 +56,9 @@ STOPPED_NOTE = (NOTHING_DONE_NOTE_PREFIX + " the agent stopped at a step it anno
 WHAT_IT_WROTE = "What it wrote before it stopped:"
 _DUMP_LINE = re.compile(r"^\*\*(?P<tool>[\w.\-]+)\*\*\s*:\s*(?P<body>.*)$")
 _NOT_CONNECTED = re.compile(r"'(?P<app>[A-Za-z0-9_]+)' is assigned to agent \d+ but is not connected")
+# PRD-286 Wave 5: the executor's words for an app whose sign-in expired (core/composio/expired_calls.py).
+_SIGN_IN_EXPIRED = re.compile(r"'(?P<app>[A-Za-z0-9_]+)' cannot be used by agent \d+: its sign-in for this "
+                              r"workspace has expired")
 _NAMED_FILE = re.compile(r'"(?:path|file_path|filename)"\s*:\s*"(?P<name>[^"]{1,200})"')
 _FAILED = re.compile(r'"success"\s*:\s*false|^Error executing|^\{"error"\s*:', re.IGNORECASE)
 
@@ -96,6 +99,11 @@ def _nothing_produced_note(result: str) -> Optional[str]:
 
 def _plain_outcome(tool: str, body: str) -> str:
     """One raw tool line of a run that wrote no answer, in plain words."""
+    expired = _SIGN_IN_EXPIRED.search(body)
+    if expired:
+        name = expired["app"].replace("_", " ").title()
+        return (f"{name}'s sign-in has expired, so the agent could not use it: reconnect it on Tools & "
+                "Integrations, or ask for the work without it.")
     app = _NOT_CONNECTED.search(body)
     if app:
         name = app["app"].replace("_", " ").title()

@@ -30,6 +30,7 @@ import {
   useDismissNotification,
 } from '@/hooks/use-notifications-api'
 import { BOARD_HREF, QUESTIONS_HREF, SUGGESTED_HREF, questionIdHref, suggestionHref, ticketHref } from '@/lib/ticket-links'
+import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 
 // ---------------------------------------------------------------------------
 // Route mapping
@@ -96,6 +97,9 @@ export function linkFor(row: NotificationRow): string | null {
     // PRD-268 US-W01a: a suggestion_ready row → its card in the Command Center's Suggested list.
     case 'suggestion':
       return link_id ? suggestionHref(link_id) : SUGGESTED_HREF
+    // PRD-286 US-505: an app's sign-in expired → its popup on Tools & Integrations, with Reconnect.
+    case 'app_connection':
+      return link_id ? toolsAppPath(link_id) : TOOLS_PATH
     default:
       return null
   }

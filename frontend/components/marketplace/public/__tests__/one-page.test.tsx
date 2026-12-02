@@ -4,8 +4,8 @@
  *
  * - the header's counts, the Featured hero and rail, and Popular in place of "Recommended for You";
  * - every tab renders its real member cards from the public reads, read-only;
- * - every add (an agent's, a Playbook's, an application's, an LLM route's, a plugin's, a skill's,
- *   a featured item's, a package's and a theme's) goes to sign-in carrying the item's link, and
+ * - every add (an agent's, a Playbook's, an LLM route's, a plugin's, a skill's, a featured item's,
+ *   a package's and a theme's) goes to sign-in carrying the item's link, and
  *   nothing is installed;
  * - nothing workspace-scoped shows, and every request is a public read: the apiClient double answers
  *   only the public routes, refuses anything else, and its `post` must stay uncalled.
@@ -53,7 +53,7 @@ vi.mock('@clerk/nextjs', () => ({
   useReverification: (fetcher: unknown) => fetcher,
 }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: providerWorkspace }))
-vi.mock('@/contexts/role-context', () => ({ useSystemRole: () => ({ systemRole: 'user', isAdmin: false, isLoading: false }) }))
+vi.mock('@/contexts/role-context', () => ({ useSystemRole: () => ({ systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }) }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ setStyle: vi.fn() }) }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: vi.fn() }))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: () => <div data-testid="main-layout" /> }))
@@ -157,6 +157,13 @@ describe('the page signed out (one page for everyone)', () => {
     expect(screen.getByText('61')).toBeInTheDocument()
   })
 
+  it('draws no Applications tab for a visitor (PRD-286 W2: apps live on Tools & Integrations)', () => {
+    renderPage()
+
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('tab', { name: /applications/i })).not.toBeInTheDocument()
+  })
+
   it('opens on the Themes storefront from the catalogue; its Add goes to sign-in carrying the theme', async () => {
     renderPage()
 
@@ -184,7 +191,6 @@ describe('every tab renders its real cards from the public reads, and every add 
   it.each([
     [['Agents'], ['Research Assistant', 'by Automatos'], ['installs'], 'agents', '7'],
     [['Playbooks'], ['Weekly report', 'Reporting'], ['Steps', 'installs'], 'recipes', '12'],
-    [['Applications'], ['Notion', '12 Tools', '2 Triggers', '1 Available'], ['Connected', 'Added'], 'tools', 'notion'],
     [['LLMs'], ['Claude Opus', 'claude-opus', '200K', '1 models'], ['Max Output', 'Cost / 1M tokens', 'Added'], 'llms', LLM_KEY],
     [['Capabilities', 'Plugins'], ['Code review', 'v1.2.0', '1 Available'], ['Enabled', 'On'], 'plugins', PLUGIN_ID],
     [['Capabilities', 'Skills'], ['PDF', 'v1.0.0', '1 Available'], ['Enabled', 'Added'], 'skills', 'pdf'],

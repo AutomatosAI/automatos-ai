@@ -36,9 +36,11 @@ export function AnalyticsPage() {
   const [timeRange, setTimeRange] = useState('30')
   const [activeTab, setActiveTab] = useState('overview')
   const [wsLabel, setWsLabel] = useState<string | null>(null)
-  const { isAdmin } = useSystemRole()
+  // Platform-wide analytics (/api/admin/analytics/* and /api/analytics/composio/*) require literal super_admin.
+  const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
   const days = parseInt(timeRange)
+  const effectiveTab = !isSuperAdmin && (activeTab === 'tools' || activeTab === 'admin') ? 'overview' : activeTab
 
   const handleRefresh = () => {
     queryClient.invalidateQueries({ queryKey: ['unified-analytics'] })
@@ -55,8 +57,12 @@ export function AnalyticsPage() {
     { value: 'workflows', label: 'Missions', icon: GitBranch },
     { value: 'documents', label: 'Documents', icon: FileText },
     { value: 'costs', label: 'LLM & Costs', icon: DollarSign },
-    { value: 'tools', label: 'Tools & Integrations', icon: Wrench },
-    ...(isAdmin ? [{ value: 'admin', label: 'Admin', icon: Shield }] : []),
+    ...(isSuperAdmin
+      ? [
+          { value: 'tools', label: 'Tools & Integrations', icon: Wrench },
+          { value: 'admin', label: 'Admin', icon: Shield },
+        ]
+      : []),
   ]
 
   return (
@@ -69,7 +75,7 @@ export function AnalyticsPage() {
         lede="Cost per agent, cost per decision, and where the cache is paying for itself. Numbers the books read straight from execution."
         actions={
           <>
-            {isAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
+            {isSuperAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
 
             <Select value={timeRange} onValueChange={setTimeRange}>
               <SelectTrigger className="w-28 bg-secondary/50">
@@ -92,7 +98,7 @@ export function AnalyticsPage() {
       </div>
 
       <div>
-      <FilterTabs tabs={tabDefs} value={activeTab} onValueChange={setActiveTab}>
+      <FilterTabs tabs={tabDefs} value={effectiveTab} onValueChange={setActiveTab}>
         <TabsContent value="overview">
           <AnalyticsOverview days={days} />
         </TabsContent>
@@ -113,11 +119,13 @@ export function AnalyticsPage() {
           <AnalyticsCosts days={days} />
         </TabsContent>
 
-        <TabsContent value="tools">
-          <AnalyticsComposio days={days} />
-        </TabsContent>
+        {isSuperAdmin && (
+          <TabsContent value="tools">
+            <AnalyticsComposio days={days} />
+          </TabsContent>
+        )}
 
-        {isAdmin && (
+        {isSuperAdmin && (
           <TabsContent value="admin">
             <AnalyticsAdmin days={days} />
           </TabsContent>

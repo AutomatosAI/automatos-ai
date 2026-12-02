@@ -5,7 +5,7 @@ created at organization level is not scoped to one, and every request with it mu
 name the workspace in the ``anthropic-workspace-id`` header, or the API answers 400:
 "This API key is not scoped to a workspace, so this request must include the
 anthropic-workspace-id header" (Gerard, 9 Oct 2026: such a key failed validation in
-Settings → API Keys and could never be used).
+Settings → Model keys and could never be used).
 
 The workspace ID (``wrkspc_…``) is now saved with the key (``user_api_keys.
 provider_workspace_id``), beside the key's fingerprint (``key_fingerprint``, PBKDF2).
@@ -124,8 +124,12 @@ def _stored_workspace(fingerprint: str) -> Optional[str]:
 
 
 def clear_cache() -> None:
-    """Forget cached lookups (a key was saved or deleted)."""
+    """Forget cached lookups, and the SDK clients built from them (a key was saved or deleted)."""
     _cache.clear()
+    # Imported here: core.llm.clients imports this module at the top.
+    from core.llm.clients.shared_clients import forget_clients
+
+    forget_clients()
 
 
 __all__ = [
