@@ -423,6 +423,7 @@ def price_unpriced_row(db: Session, model_id: str, twin: Optional[OpenRouterMode
         return 0
     return (db.query(LLMModel)
             .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id == model_id,
+                    LLMModel.workspace_id.is_(None),  # the install's row: never a row a workspace owns
                     LLMModel.input_cost_per_1k_tokens.is_(None), LLMModel.output_cost_per_1k_tokens.is_(None))
             .update(_price_values(listed), synchronize_session=False))
 
