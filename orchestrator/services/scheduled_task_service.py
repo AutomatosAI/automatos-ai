@@ -607,9 +607,9 @@ class ScheduledTaskService:
                     text=str(llm_text),
                     source={"origin": "scheduled_task"},
                     chat_id=str(origin_chat_id),
-                    link_type="scheduled_task",
+                    # PRD-289: the agent that ran it; a room's post is its agent's.
+                    link_type="scheduled_task", author_agent_id=agent_id,
                     link_id=str(task_id) if task_id is not None else None,
-                    author_agent_id=agent_id,  # PRD-289: the agent that ran it; a room's post is its agent's
                 )
         except Exception as e:
             logger.error("[ScheduledTask] Failed to trigger agent chat: %s", e, exc_info=True)
