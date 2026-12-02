@@ -148,26 +148,13 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
               </Select>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="api-key">{keyOptional ? 'API Key (optional)' : 'API Key'}</Label>
-              <Input
-                id="api-key"
-                type="password"
-                placeholder={provider ? keyPlaceholder(registry, provider) : 'sk-...'}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                autoComplete="off"
-              />
-              {selectedNotes.length > 0 && (
-                <div className="space-y-1" data-testid="provider-notes">
-                  {selectedNotes.map((note) => (
-                    <p key={note} className="text-xs text-muted-foreground">
-                      {note}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </div>
+            <ApiKeyField
+              optional={keyOptional}
+              placeholder={provider ? keyPlaceholder(registry, provider) : 'sk-...'}
+              value={apiKey}
+              onChange={setApiKey}
+              notes={selectedNotes}
+            />
 
             <ProviderKeyFields
               endpointHint={endpointHint}
@@ -206,6 +193,42 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+interface ApiKeyFieldProps {
+  /** The provider's key may be left empty (PRD-285: your own model server). */
+  optional: boolean
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+  /** The provider's trial, rate-limit and setup notes, shown under the key. */
+  notes: string[]
+}
+
+/** The key input, labelled optional where the provider's key may be empty, with the provider's notes. */
+function ApiKeyField(props: ApiKeyFieldProps) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="api-key">{props.optional ? 'API Key (optional)' : 'API Key'}</Label>
+      <Input
+        id="api-key"
+        type="password"
+        placeholder={props.placeholder}
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        autoComplete="off"
+      />
+      {props.notes.length > 0 && (
+        <div className="space-y-1" data-testid="provider-notes">
+          {props.notes.map((note) => (
+            <p key={note} className="text-xs text-muted-foreground">
+              {note}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

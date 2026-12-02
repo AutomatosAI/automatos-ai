@@ -26,7 +26,10 @@ export interface ProviderSpec {
   kind: ProviderKind
   chat: boolean
   embeddings: boolean
-  /** May a workspace add its own key for this provider. */
+  /**
+   * May a workspace add its own key for this provider. The backend registry sends true for every provider
+   * (PRD-285 §5.12: your own model server too, on every edition); the static fallback says the same.
+   */
   byok: boolean
   /** May an operator hold a platform-level key (false for byok_only providers in saas). */
   platform_key: boolean
