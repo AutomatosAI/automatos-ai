@@ -207,7 +207,7 @@ One screen lists every module the install knows, with its state and one action:
 - **Module pages are its first use.** We write them ourselves, so nothing depends on a model composing a good page. Their data is already in core, read when the page opens, so they need no feeds and no schedule. Core's permission keys decide what a viewer sees. Dashboards that people describe come second, on a catalogue and renderers that are already proved.
 - **A module page needs more than tiles:** a list with filters, one record, a form, a timeline, buttons that run the module's named actions, and moving from a list to one record.
 - **The limit.** A described page has components, data and named actions, and nothing scripted. It must not grow into a page builder with logic. Anything more is a built-in page.
-- **The document format** is settled before Wave 3 starts **[?]**. If it is an outside format, its gaps count against it: no React Native renderer, and no chart component in Automatos Go today.
+- **The document format** is settled before Wave 3 starts **[?]**. If it is an outside format, its gaps count against it: no React Native renderer, and no chart component in Automatos Go today. *Recommended:* settle it once, for module pages and described dashboards together, before Wave 3. If an outside format is chosen, its React Native renderer and a chart component in Automatos Go are stories in Wave 3, so module pages do not wait on someone else's renderer.
 
 **A customer may change a module's page, never its data rules:**
 
@@ -215,7 +215,7 @@ One screen lists every module the install knows, with its state and one action:
 - **People change a page by hand or by asking Auto.** Auto can place only what is in the catalogue, so an edit cannot break the page.
 - **The view only.** Record types, permission keys and actions stay the module's. A changed page shows a viewer only what that viewer's keys allow.
 - **An upgrade never overwrites a workspace's version.** It says a newer default exists, and offers a comparison. There is always a way back to the default.
-- **A module can lock a page,** for example an evidence view an auditor relies on. A locked page cannot be changed by a workspace.
+- **A module can lock a page,** for example an evidence view an auditor relies on. A locked page cannot be changed by a workspace. *Recommended* **[?]**: a page that shows records named in the module's evidence map is locked by default, and a module unlocks it only by saying so, so that no module forgets.
 - **On an enterprise install, a changed page that others will see** is compared with its last version and approved before it is shown.
 
 **Module records** (Wave 3):
@@ -269,7 +269,7 @@ The room itself is a change to core's own chat, so it is open core, not a module
 
 ## 5. User stories and waves
 
-Every story ships with the test that fails without it. CI is the gate. Wave 1 is the smallest working host, proved with a throwaway module switched on and off. Wave 4 can be built alongside Waves 2 and 3.
+Every story ships with the test that fails without it. CI is the gate. Wave 1 is the smallest working host, proved with a throwaway module switched on and off. Wave 4 can be built alongside Waves 2 and 3. *Recommended* **[?]**: start it with Wave 1. It does not depend on the host, and it is the first module's longest single piece.
 
 ### Wave 1 — The smallest working host
 
