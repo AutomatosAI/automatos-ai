@@ -676,7 +676,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs = self._request_kwargs(messages, tools)
             kwargs["stream"] = True
             kwargs["stream_options"] = {"include_usage": True}
-            self._refuse_a_refused_address(bool(kwargs.get("tools")))
             iterator = self._open_stream(kwargs)
             try:
                 for chunk in iterator:
@@ -726,7 +725,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def _open_stream(self, kwargs: Dict[str, Any]) -> Any:
         """Open a streamed call. A server that refuses ``stream_options`` is asked once more without it.
         The first call's refusals are typed as before; the second call's failure is your own server's
-        plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
+        plain sentence too (PRD-285 US-105), and any other provider's is left as it was. A workspace's own
+        server's address the guard refuses is never sent (``_refuse_a_refused_address``)."""
+        self._refuse_a_refused_address(bool(kwargs.get("tools")))
         try:
             return self.client.chat.completions.create(**kwargs)
         except Exception as exc:
