@@ -34,6 +34,7 @@ from core.models.openrouter_cache import OpenRouterModelCache
 from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
+from core.services.model_facts import facts_out
 from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,10 @@ class LLMModelOut(BaseModel):
     key_available: bool = True         # callable for this workspace now (services.provider_access, PRD-287 R1)
     terms_note: Optional[str] = None
     rate_limit_note: Optional[str] = None
+    # PRD-287 US-104: what the model takes in, and whether it answers in JSON or reasons; None: not known
+    input_modalities: Optional[List[str]] = None
+    supports_json_mode: Optional[bool] = None
+    supports_reasoning: Optional[bool] = None
 
     class Config:
         from_attributes = True
@@ -205,6 +210,7 @@ def _model_to_out(
         key_available=(available_providers is None) or (m.serving_provider in available_providers),
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
+        **facts_out(m),
     )
 
 

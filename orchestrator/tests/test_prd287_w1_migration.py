@@ -7,6 +7,8 @@
   Existing keys get the state their columns tell: an active key with ``last_used_at`` works (checked
   then), an inactive key is refused (checked when it was saved), any other key stays ``not_checked``. The
   backfill only touches a row nobody has given a state, so a second run changes nothing.
+* US-104: ``llm_models`` gains ``input_modalities`` (JSONB), ``supports_json_mode`` and
+  ``supports_reasoning`` (BOOLEAN), nullable, with ``ADD COLUMN IF NOT EXISTS``; no row is written.
 * The upgrade bounds its wait for a lock and sets it back to the default as its last statement. The
   downgrade drops only the columns the revision added, with ``IF EXISTS``.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s
@@ -28,7 +30,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
 import core.models  # noqa: F401  (registers every table on Base)
-from core.models.core import UserApiKey
+from core.models.core import LLMModel, UserApiKey
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
@@ -37,6 +39,7 @@ MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
 KEY_COLUMNS = ("check_status", "checked_at", "check_message")
+FACT_COLUMNS = ("input_modalities", "supports_json_mode", "supports_reasoning")
 DESTRUCTIVE = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP TABLE|RENAME|INSERT INTO)\b", re.IGNORECASE)
 
 
@@ -101,9 +104,20 @@ def test_the_upgrade_bounds_its_wait_adds_the_key_columns_if_missing_and_backfil
     assert not [s for s in statements if DESTRUCTIVE.search(s)]
 
 
-def test_the_downgrade_drops_only_the_key_columns_it_added():
+def test_the_upgrade_adds_the_model_facts_if_missing_and_writes_no_model_row():
+    statements = _statements("upgrade")
+    assert [s for s in statements if s.startswith("ALTER TABLE llm_models")] == [
+        "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS input_modalities JSONB;",
+        "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS supports_json_mode BOOLEAN;",
+        "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS supports_reasoning BOOLEAN;",
+    ]
+    assert not [s for s in statements if "llm_models" in s and not s.startswith("ALTER TABLE llm_models ADD")]
+
+
+def test_the_downgrade_drops_only_the_columns_it_added():
     assert _statements("downgrade") == [
-        f"ALTER TABLE user_api_keys DROP COLUMN IF EXISTS {column};" for column in reversed(KEY_COLUMNS)
+        *(f"ALTER TABLE llm_models DROP COLUMN IF EXISTS {column};" for column in reversed(FACT_COLUMNS)),
+        *(f"ALTER TABLE user_api_keys DROP COLUMN IF EXISTS {column};" for column in reversed(KEY_COLUMNS)),
     ]
 
 
@@ -112,6 +126,9 @@ def test_the_model_declares_what_the_upgrade_adds():
     assert "check_status VARCHAR(20) DEFAULT 'not_checked' NOT NULL" in ddl
     assert "checked_at TIMESTAMP WITHOUT TIME ZONE" in ddl
     assert "check_message VARCHAR(300)" in ddl
+    facts = str(CreateTable(LLMModel.__table__).compile(dialect=postgresql.dialect()))
+    assert "input_modalities JSONB" in facts
+    assert "supports_json_mode BOOLEAN" in facts and "supports_reasoning BOOLEAN" in facts
 
 
 def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
@@ -152,9 +169,9 @@ def _state(db, key_id: int) -> tuple:
                             {"id": key_id}).one())
 
 
-def _columns(db) -> set:
+def _columns(db, table: str = "user_api_keys") -> set:
     return set(db.execute(text("SELECT column_name FROM information_schema.columns "
-                               "WHERE table_name = 'user_api_keys'")).scalars())
+                               "WHERE table_schema = 'public' AND table_name = :table"), {"table": table}).scalars())
 
 
 def test_over_create_all_the_upgrade_gives_existing_keys_the_state_their_columns_tell(pg):
@@ -190,13 +207,31 @@ def test_after_the_upgrade_lock_timeout_is_back_to_its_default(pg):
     assert setting == default
 
 
-def test_the_downgrade_drops_the_key_columns_and_the_upgrade_puts_them_back(pg):
+def test_the_downgrade_drops_the_columns_and_the_upgrade_puts_them_back(pg):
     key_id = _key(pg.db, pg.workspace, active=True, used=datetime(2026, 11, 1))
+    models = pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one()
 
     _run(pg.db, "downgrade")
     assert not set(KEY_COLUMNS) & _columns(pg.db)
+    assert not set(FACT_COLUMNS) & _columns(pg.db, "llm_models")
     assert pg.db.execute(text("SELECT is_active FROM user_api_keys WHERE id = :id"), {"id": key_id}).scalar_one()
 
     _run(pg.db, "upgrade")
-    assert set(KEY_COLUMNS) <= _columns(pg.db)
+    assert set(KEY_COLUMNS) <= _columns(pg.db) and set(FACT_COLUMNS) <= _columns(pg.db, "llm_models")
     assert _state(pg.db, key_id)[0] == "works"
+    assert pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one() == models
+
+
+def test_over_create_all_the_upgrade_keeps_a_models_facts(pg):
+    pg.db.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens, status, input_modalities, supports_json_mode, supports_reasoning) VALUES "
+        "('openai', 'openrouter', 'prd287-facts', 'Facts', 1000, 100, 'active', CAST(:m AS jsonb), TRUE, FALSE)"),
+        {"m": '["text", "image"]'})
+
+    _run(pg.db, "upgrade")
+    _run(pg.db, "upgrade")
+
+    assert tuple(pg.db.execute(text(
+        "SELECT input_modalities, supports_json_mode, supports_reasoning FROM llm_models "
+        "WHERE model_id = 'prd287-facts'")).one()) == (["text", "image"], True, False)

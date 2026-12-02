@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 from core.llm import providers as registry
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services.model_facts import facts_from_cache
 from core.services.openrouter_sync_service import OpenRouterSyncService
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ class ProviderCatalogSync:
             recommended_for=[],
             external_id=cached.model_id,
             pricing_updated_at=datetime.utcnow(),
+            **facts_from_cache(cached),  # PRD-287 US-104: what it takes in, JSON, reasoning
         )
 
     # ------------------------------------------------------------------ #

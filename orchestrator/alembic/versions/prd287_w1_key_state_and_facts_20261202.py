@@ -1,10 +1,14 @@
-"""A workspace's key has a state (2 Dec 2026).
+"""A workspace's key has a state, and a model keeps its facts (2 Dec 2026).
 
 PRD-287, models in one place, Wave 1. The ONE migration of the wave's lists lane:
 
 * **US-102 (R4).** ``user_api_keys`` gains ``check_status`` (``works``, ``refused`` or ``not_checked``; not
   null, ``not_checked`` by default), ``checked_at`` (naive UTC, as ``last_used_at``) and ``check_message``
   (the provider's own words for a refused key, at most 300 characters, never the key).
+* **US-104.** ``llm_models`` gains ``input_modalities`` (``JSONB``, a list such as ``["text", "image"]``),
+  ``supports_json_mode`` and ``supports_reasoning`` (``BOOLEAN``), all nullable: NULL is "not known".
+  Nothing is backfilled: the next refresh of each list (the daily job, a Save, or Sync) fills them
+  from the OpenRouter cache.
 
 Existing keys are given the state their columns already tell, and nothing more:
 
@@ -18,8 +22,9 @@ The backfill touches only a row still in the default state with no ``checked_at`
 a state the code wrote, and a second run changes nothing. A database ``create_all`` built already holds
 the columns: ``ADD COLUMN IF NOT EXISTS`` keeps them, and the backfill gives its keys the same states.
 
-Locks: adding a column with a constant default is a catalogue change on Postgres 11 and later, with
-``ACCESS EXCLUSIVE`` held only for it; the backfill updates rows of a table of a few rows per workspace.
+Locks: adding a nullable column, or one with a constant default, is a catalogue change on Postgres 11
+and later, with ``ACCESS EXCLUSIVE`` held only for it; the backfill updates rows of a table of a few rows
+per workspace.
 The upgrade first sets ``lock_timeout`` (``LOCK_TIMEOUT``, for this transaction only) and, as its last
 statement, sets it back to the default, so a later revision in the same start-up is not bound by it.
 
@@ -58,9 +63,18 @@ _DROP_KEY_COLUMNS = tuple(
     f"ALTER TABLE user_api_keys DROP COLUMN IF EXISTS {column};"
     for column in ("check_message", "checked_at", "check_status")
 )
+_FACT_COLUMNS = (
+    "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS input_modalities JSONB;",
+    "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS supports_json_mode BOOLEAN;",
+    "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS supports_reasoning BOOLEAN;",
+)
+_DROP_FACT_COLUMNS = tuple(
+    f"ALTER TABLE llm_models DROP COLUMN IF EXISTS {column};"
+    for column in ("supports_reasoning", "supports_json_mode", "input_modalities")
+)
 
-_UPGRADE = (_SET_LOCK_TIMEOUT, *_KEY_COLUMNS, *_KEY_BACKFILL, _DEFAULT_LOCK_TIMEOUT)
-_DOWNGRADE = _DROP_KEY_COLUMNS
+_UPGRADE = (_SET_LOCK_TIMEOUT, *_KEY_COLUMNS, *_FACT_COLUMNS, *_KEY_BACKFILL, _DEFAULT_LOCK_TIMEOUT)
+_DOWNGRADE = (*_DROP_FACT_COLUMNS, *_DROP_KEY_COLUMNS)
 
 
 def upgrade() -> None:

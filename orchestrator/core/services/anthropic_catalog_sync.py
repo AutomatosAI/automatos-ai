@@ -52,6 +52,7 @@ from core.llm.anthropic_ids import DATE_SUFFIX, openrouter_twin_ids
 from core.llm.anthropic_workspace import workspace_for_key, workspace_headers
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services.model_facts import facts_from_cache
 
 logger = logging.getLogger(__name__)
 
@@ -143,9 +144,10 @@ def _sync_listed(catalog: Any, api_key: str, retire: bool = True) -> Dict[str, A
     kept: List[str] = []
     for model in models:
         model_id = model["id"]
-        catalog._upsert_route(
-            PROVIDER, model_id, synced_values(model),
-            insert_only=new_row_defaults(model, openrouter_twin(catalog.db, model_id)),
+        twin = openrouter_twin(catalog.db, model_id)
+        catalog._upsert_route(  # PRD-287 US-104: the twin's facts refresh every row, new or not
+            PROVIDER, model_id, {**synced_values(model), **facts_from_cache(twin)},
+            insert_only=new_row_defaults(model, twin),
         )
         price_unpriced_row(catalog.db, model_id)
         kept.append(model_id)

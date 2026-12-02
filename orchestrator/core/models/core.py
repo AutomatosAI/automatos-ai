@@ -26,7 +26,7 @@ from core.playbook_steps import steps_in_order
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
-from core.models.model_catalog_columns import UserApiKeyCheckColumns
+from core.models.model_catalog_columns import LLMModelFactsColumns, UserApiKeyCheckColumns
 
 # Define PriorityLevel locally to avoid circular imports
 class PriorityLevel(str, Enum):
@@ -54,7 +54,7 @@ workflow_agents = Table('workflow_agents', Base.metadata,
 # LLM MODEL REGISTRY (PRD-15: Multi-Model Configuration)
 # ===================================================================
 
-class LLMModel(Base):
+class LLMModel(LLMModelFactsColumns, Base):  # PRD-287 US-104: the model's facts
     """
     Registry of available LLM models from different providers.
     Stores model metadata, capabilities, costs, and recommended use cases.
