@@ -92,12 +92,18 @@ def _as_uuid(value: Any) -> Optional[UUID]:
 
 
 def _rate_from_static_map(model_id: str) -> Optional[Tuple[float, float]]:
-    """The Claude list price (``list_prices``), else the manager's estimate map, only
-    when a key actually matches the model (its flat default would price an embedding
-    like a chat model). The base price: ``price_call`` applies a prompt-length tier."""
+    """The Claude list price (``list_prices``), else the Bedrock catalog, else
+    the manager's estimate map, only when a key actually matches the model (its
+    flat default would price an embedding like a chat model). The base price:
+    ``price_call`` applies a prompt-length tier."""
     listed = list_rates(model_id)
     if listed is not None:
         return listed
+    from core.llm.bedrock_catalog import bedrock_model_rates
+
+    bedrock = bedrock_model_rates(model_id)
+    if bedrock is not None:
+        return float(bedrock[0]), float(bedrock[1])
     try:
         from core.llm.manager import MODEL_COST_MAP
     except Exception:
