@@ -133,15 +133,16 @@ def _built_with(monkeypatch, llm_config) -> dict:
 # ── (a) at save, on a guarded edition ───────────────────────────────────────
 
 
-def test_at_save_an_address_that_resolves_privately_is_refused_with_the_sentence(guarded, dns):
+def test_at_save_an_address_that_resolves_privately_is_refused_with_the_sentence(guarded, dns, caplog):
     dns(PRIVATE_IP)
-    with pytest.raises(be.EndpointRefused) as refused:
+    with caplog.at_level("INFO", logger=be.logger.name), pytest.raises(be.EndpointRefused) as refused:
         be.clean_endpoint(OWN, ADDRESS)
-    assert str(refused.value).startswith("The address can't be used: ")
-    assert "blocked range" in str(refused.value)
+    # One general sentence for this provider; how the name resolved is in the server log only.
+    assert str(refused.value) == be.OWN_ADDRESS_REFUSED
+    assert "blocked range" not in str(refused.value) and "blocked range" in caplog.text
     with pytest.raises(HTTPException) as answered:
         uak._key_endpoint(OWN, ADDRESS)
-    assert (answered.value.status_code, answered.value.detail) == (400, str(refused.value))
+    assert (answered.value.status_code, answered.value.detail) == (400, be.OWN_ADDRESS_REFUSED)
 
 
 @pytest.mark.parametrize("address", ["http://models.example.com/v1", PRIVATE_ADDRESS])
@@ -154,8 +155,9 @@ def test_at_save_a_plain_http_address_is_refused_with_the_sentence(guarded, dns,
 @pytest.mark.parametrize("address", ["https://169.254.169.254/v1", "https://127.0.0.1:8000/v1",
                                      "https://10.0.0.5:8000/v1"])
 def test_at_save_the_metadata_loopback_and_private_ranges_are_refused(guarded, dns, address):
-    with pytest.raises(be.EndpointRefused, match="The address can't be used"):
+    with pytest.raises(be.EndpointRefused) as refused:
         be.clean_endpoint(OWN, address)
+    assert str(refused.value) == be.OWN_ADDRESS_REFUSED
 
 
 def test_at_save_a_public_https_address_is_kept_as_typed_and_one_is_required(guarded, dns):
@@ -165,7 +167,7 @@ def test_at_save_a_public_https_address_is_kept_as_typed_and_one_is_required(gua
 
 def test_azures_sentences_still_say_endpoint(guarded, dns):
     dns(PRIVATE_IP)
-    with pytest.raises(be.EndpointRefused, match="^The endpoint can't be used"):
+    with pytest.raises(be.EndpointRefused, match="^The endpoint can't be used: .*blocked range"):
         be.clean_endpoint("azure", f"https://{NAME}")
     with pytest.raises(be.EndpointRefused, match="^The endpoint must start with https://"):
         be.clean_endpoint("azure", f"http://{NAME}")

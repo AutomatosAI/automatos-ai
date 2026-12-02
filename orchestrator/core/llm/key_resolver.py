@@ -62,6 +62,16 @@ class OwnKeyLookupFailed:
     provider: str
 
 
+class OwnKeyUnreadable(RuntimeError):
+    """The workspace's own key, read for the address saved with it, could not be read, for a provider
+    whose calls are never sent elsewhere (your own model server, PRD-285 §5.6): there is no address to
+    call, and the install's is not the workspace's choice."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(f"The workspace's own key for {provider} could not be read")
+        self.provider = provider
+
+
 def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = None,
                          agent_name: str = "", own_keys_only: bool = False) -> Optional[ResolvedKey]:
     """The key that pays for ``provider_name``'s calls in ``workspace_id``, or None."""
@@ -236,6 +246,9 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
 
     The same row ``resolve_provider_key`` picks, read in a session of its own: an
     ``LLMManager`` built from a key alone asks for it (``byok_endpoint.with_key_endpoint``).
+
+    Raises ``OwnKeyUnreadable`` when the key could not be read for a provider whose calls are never sent
+    elsewhere (your own model server, PRD-285 §5.6); for any other provider that is None, as before.
     """
     from core.database.database import SessionLocal
 
@@ -244,6 +257,8 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
         resolved = _byok_key(db, provider_name, workspace_id)
     finally:
         db.close()
+    if isinstance(resolved, OwnKeyLookupFailed) and _stays_with_the_workspaces_choice(provider_name, "its address"):
+        raise OwnKeyUnreadable(provider_name)
     return resolved.base_url if isinstance(resolved, ResolvedKey) else None
 
 
@@ -333,6 +348,6 @@ def _credential(resolver: Any, name: str) -> Optional[str]:
 
 
 __all__ = [
-    "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
+    "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
     "own_key_row", "resolve_provider_key", "with_workload_identity",
 ]

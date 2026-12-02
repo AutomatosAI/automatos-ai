@@ -36,7 +36,8 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.llm import endpoint_check, key_resolver, own_server_lock
 from core.llm import own_server_models as own
-from core.llm.byok_endpoint import endpoint_http_client
+from core.llm.byok_endpoint import endpoint_client
+from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
 
 logger = logging.getLogger(__name__)
@@ -141,16 +142,17 @@ def available_models(
     """What the workspace's own server lists, each with the window it reports (else null) and whether
     this workspace has added it. A blocking call to the server: a plain ``def``. It makes the server
     call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too, and
-    goes through the pinned client where the edition guards a workspace's endpoint (PRD-285 §5.12)."""
+    goes through the pinned client where the edition guards a workspace's endpoint (PRD-285 §5.12), held
+    to the check's own limits and closed when the call ends. At most ``MAX_LISTED_MODELS`` are listed."""
     workspace_id = _workspace(ctx)
     address, key = _workspace_server(db, workspace_id)
     try:
-        listed = endpoint_check.list_models_at(address, key, LIST_TIMEOUT_SECONDS,
-                                               endpoint_http_client(LIST_TIMEOUT_SECONDS))
+        with endpoint_client(LIST_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
+            listed = endpoint_check.list_models_at(address, key, LIST_TIMEOUT_SECONDS, http_client)
     except endpoint_check.KeyCheckFailed as refused:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(refused)) from refused
     return {"host": endpoint_check.address_label(address),
-            "models": _listed(listed, own.added_names(db, workspace_id))}
+            "models": _listed(listed[:MAX_LISTED_MODELS], own.added_names(db, workspace_id))}
 
 
 @router.post("/models", response_model=LLMModelOut, status_code=status.HTTP_201_CREATED,

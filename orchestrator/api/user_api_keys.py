@@ -225,16 +225,21 @@ def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
     """A models-list call at the address saved with the key, else the install's own, with a
     timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
     client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
-    alike. A failure raises ``KeyCheckFailed`` with a plain sentence naming the host and the reason;
+    alike, held to the check's own limits (``own_server_limits.check_limits``) and closed when the check
+    ends. A failure raises ``KeyCheckFailed`` with a plain sentence naming the host and the reason;
     with no address there is nothing to ask."""
-    from core.llm.byok_endpoint import endpoint_http_client
+    from core.llm.byok_endpoint import endpoint_client
     from core.llm.endpoint_check import list_models_at
+    from core.llm.own_server_limits import check_limits
 
     address = base_url or provider_registry.install_endpoint(spec.slug)
     if not address:
         return "Key saved (no address to check it against)"
-    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
-    list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
+    if not base_url:  # the install's own address: the operator's, never pinned
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS)
+        return KEY_VALID
+    with endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
     return KEY_VALID
 
 
