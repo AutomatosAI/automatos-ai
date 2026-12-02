@@ -98,6 +98,10 @@ class _Q:
                 setattr(r, k, v)
         return len(self._rows)
 
+    def with_for_update(self):
+        """PRD-287 US-406: the routes about to be retired are locked first (a no-op in memory)."""
+        return self
+
     def join(self, *_a, **_k):
         return self
 
