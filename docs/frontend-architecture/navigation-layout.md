@@ -31,9 +31,10 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/workflows/view-playbook-modal.tsx](frontend/components/workflows/view-playbook-modal.tsx)
 - [frontend/hooks/use-assignments-api.ts](frontend/hooks/use-assignments-api.ts)
 - [frontend/hooks/use-studio-theme.ts](frontend/hooks/use-studio-theme.ts)
-- [frontend/lib/__tests__/studio-menu-consistency.test.ts](frontend/lib/__tests__/studio-menu-consistency.test.ts)
 - [frontend/lib/deliverables/tabs.ts](frontend/lib/deliverables/tabs.ts)
-- [frontend/lib/studio-menu.ts](frontend/lib/studio-menu.ts)
+- [frontend/lib/menu/active.ts](frontend/lib/menu/active.ts)
+- [frontend/lib/menu/store.ts](frontend/lib/menu/store.ts)
+- [orchestrator/services/core_menu/entries.py](orchestrator/services/core_menu/entries.py)
 - [orchestrator/api/assignments.py](orchestrator/api/assignments.py)
 
 </details>
@@ -42,7 +43,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page documents the frontend layout shell and navigation: Classic and Studio sidebars, responsive navigation, headers and profile controls, Studio menu configuration, and the filters that determine which navigation items are displayed. It also describes how route state maps to navigation state and how pages opt into Studio and full-bleed layouts. [frontend/components/layout/main-layout.tsx:18-27](), [frontend/components/layout/sidebar.tsx:33-35](), [frontend/app/tools/page.tsx:8-27]()
+This page documents the frontend layout shell and navigation: Classic and Studio sidebars, responsive navigation, headers and profile controls, the menu core serves, and how each shell draws it. It also describes how route state maps to navigation state and how pages opt into Studio and full-bleed layouts. [frontend/components/layout/main-layout.tsx:18-27](), [frontend/components/layout/sidebar.tsx:33-35](), [frontend/app/tools/page.tsx:8-27]()
 
 Sources: [frontend/components/layout/main-layout.tsx:18-27](), [frontend/components/layout/sidebar.tsx:33-35](), [frontend/app/tools/page.tsx:8-27]()
 
@@ -82,116 +83,50 @@ Sources: [frontend/components/layout/main-layout.tsx:4-16](), [frontend/componen
 
 ## Sidebar & Navigation Logic
 
-The navigation surfaces are implemented separately for Classic desktop, mobile, and Studio. Classic desktop defines its item list in `sidebar.tsx`; the mobile implementation has its own list in `mobile-sidebar.tsx`. Studio primary and footer menu entries are configured in `frontend/lib/studio-menu.ts`. [frontend/components/layout/sidebar.tsx:38-130](), [frontend/components/layout/mobile-sidebar.tsx:34-117](), [frontend/lib/studio-menu.ts:28-90]()
+Core serves one menu at `GET /api/menu` (`orchestrator/services/core_menu/`). The server applies the edition, role and plan rules before it answers, so each caller is sent only the entries they may see, plus one section for each module they may use. The browser keeps that menu in a small store (`frontend/lib/menu/`): `MenuLoader` draws the last menu kept on the device at once, then refreshes it from the server, and when none can be loaded and none is kept each shell draws one sentence and a Try again button. [frontend/lib/menu/store.ts:1-14](), [frontend/components/layout/menu-loader.tsx:46](), [orchestrator/services/core_menu/entries.py:1-21]()
 
-The Classic desktop sidebar uses `usePathname` to determine whether the current path is a chat page, reads system role and workspace state, and resolves edition and exposure information before filtering its items. The mobile sidebar applies the corresponding edition, role, and exposure checks to its own item list. [frontend/components/layout/sidebar.tsx:132-151](), [frontend/components/layout/mobile-sidebar.tsx:119-135]()
+Studio's sidebar, the classic rail, the classic phone menu and the theme SDK's `useCoreNav()` all read that store. None of them keeps a list or a filter of its own. The classic rail and the classic phone menu keep only their own look for core's entries (icon and colour by entry id, `classic-nav-items.ts`), and the phone menu shows each entry's served `short_label`. [frontend/components/layout/sidebar.tsx](), [frontend/components/layout/mobile-sidebar.tsx](), [frontend/components/layout/classic-nav-items.ts:50-58]()
 
-Studio menu entries carry stable IDs, labels, descriptions, routes, icons, and group metadata. `StudioMenuItem` also supports `requiredExposure` and `requiredRole` gates; footer entries have an optional `requiredRole` and an `external` flag. [frontend/lib/studio-menu.ts:28-66]()
+### What the Server Serves
 
-### Navigation Items Configuration & Edition Filtering
+Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, with Docs and Settings in the footer. Each entry has an id, label, short label, description, href, icon, `icon_key` (the key an admin's own icon choice is read by), an `external` flag and the `match` prefixes it is active on. The server decides who sees what: Team needs an edition that several people share and a plan that shows it, Analytics a plan that shows it, Workspace Admin the edition's admin console and a system admin, and Settings a system admin. [orchestrator/services/core_menu/entries.py:62-111]()
 
-The Classic desktop and mobile lists include items such as Chat, Assignments, Deliverables, Command Center, Agents, Tools, Marketplace, Knowledge Base, Team, and Analytics. The desktop list also defines Workspace Admin with an `admin` role requirement. [frontend/components/layout/sidebar.tsx:38-130](), [frontend/components/layout/mobile-sidebar.tsx:34-117]()
-
-The filtering flow distinguishes edition, role, and plan exposure. The Classic desktop sidebar first passes items through `filterNavForEdition`, then applies an admin check to items with `requiredRole` and `isNavItemVisible` to other items. The mobile sidebar uses the same sequence. [frontend/components/layout/sidebar.tsx:140-150](), [frontend/components/layout/mobile-sidebar.tsx:126-135]()
-
-The sidebar comments explicitly describe a hidden navigation item as distinct from a deleted route: plan-tier-gated surfaces may be omitted from the rail while their routes still resolve. [frontend/components/layout/sidebar.tsx:140-145](), [frontend/components/layout/mobile-sidebar.tsx:126-130]()
-
-| Navigation Item | Target Route | Role or Exposure Metadata |
-|---|---|---|
-| Chat | `/chat` | None configured |
-| Command Center | `/command-center` | None configured |
-| Assignments | `/assignments` | None configured |
-| Deliverables | `/deliverables` | None configured |
-| Agent Management | `/agents` | None configured |
-| Tools & Integrations | `/tools` | None configured |
-| Knowledge Base | `/documents` | None configured |
-| Marketplace | `/marketplace` | None configured |
-| Team Management | `/team` | `requiredExposure: 'team'` |
-| Analytics | `/analytics` | `requiredExposure: 'analytics'` |
-| Workspace Admin | `/admin/workspaces` | `requiredRole: 'admin'` |
-
-Sources: [frontend/components/layout/sidebar.tsx:38-130](), [frontend/components/layout/sidebar.tsx:140-150](), [frontend/components/layout/mobile-sidebar.tsx:34-117](), [frontend/components/layout/mobile-sidebar.tsx:126-135]()
-
-**Diagram: Navigation filtering from user and workspace context to visible rail items**
-
-```mermaid
-flowchart LR
-    ClassicItems["navigationItems<br/>sidebar.tsx"] --> EditionFilter["filterNavForEdition"]
-    MobileItems["navigationItems<br/>mobile-sidebar.tsx"] --> EditionFilter
-    EditionFilter --> RoleCheck["useSystemRole<br/>isAdmin"]
-    RoleCheck --> Exposure["navExposureForEdition<br/>workspace.exposure"]
-    Exposure --> Visibility["isNavItemVisible"]
-    Visibility --> ClassicRail["SidebarFilteredNavItems"]
-    Visibility --> MobileRail["MobileSidebarFilteredNavItems"]
-```
-
-Sources: [frontend/components/layout/sidebar.tsx:27-31](), [frontend/components/layout/sidebar.tsx:132-150](), [frontend/components/layout/mobile-sidebar.tsx:24-28](), [frontend/components/layout/mobile-sidebar.tsx:119-135]()
-
-**Diagram: Natural-language destinations mapped to route and configuration code entities**
-
-```mermaid
-graph TB
-    Destination["Knowledge Base"] --> ClassicHref["/documents"]
-    ClassicHref --> ClassicItem["sidebar.tsx navigationItems"]
-    ClassicItem --> ClassicRail["Sidebar"]
-    TeamDestination["Team Management"] --> TeamExposure["requiredExposure team"]
-    TeamExposure --> ExposureCheck["isNavItemVisible"]
-    ExposureCheck --> TeamItem["sidebar.tsx Team item"]
-    StudioChat["Studio Chat"] --> StudioRoute["/chat"]
-    StudioRoute --> StudioConfig["STUDIO_MENU_PRIMARY chat"]
-    StudioConfig --> ActiveRoute["resolveActiveMenuId"]
-```
-
-Sources: [frontend/components/layout/sidebar.tsx:38-130](), [frontend/components/layout/sidebar.tsx:145-150](), [frontend/lib/studio-menu.ts:68-85](), [frontend/lib/studio-menu.ts:92-116]()
-
-### Studio Menu Configuration & Active Route Resolution
-
-`STUDIO_MENU_PRIMARY` is the Studio sidebar’s single source of truth. Its 11 entries are divided into `OPERATIONS`, `WORKFORCE`, and `WORKSPACE`; `STUDIO_MENU_FOOTER` contains Docs and Settings. The primary items cover Chat, Command Centre, Assignments, Deliverables, Agent Management, Tools & Integrations, Knowledge Base, Marketplace, Team Management, Analytics, and Workspace Admin. [frontend/lib/studio-menu.ts:1-8](), [frontend/lib/studio-menu.ts:28-53](), [frontend/lib/studio-menu.ts:68-90]()
-
-`resolveActiveMenuId(pathname)` handles selected nested routes explicitly: `/chat` paths map to `chat`, mission details map to `assign`, activity details map to `cmd`, and marketplace, admin, playbooks, settings, and deliverables prefixes map to their corresponding IDs. Other paths fall through to exact-href matching and then prefix matching against `STUDIO_MENU_PRIMARY`. [frontend/lib/studio-menu.ts:92-116]()
-
-The Studio menu does not define a shared header sub-navigation configuration. Studio pages compose their own tabs, as asserted by the menu consistency test. [frontend/lib/__tests__/studio-menu-consistency.test.ts:12-21]()
-
-The consistency test also checks that the primary menu has 11 unique IDs, that Workspace Admin and Settings have admin role gates, and that execution detail routes resolve to the Command Centre menu item. [frontend/lib/__tests__/studio-menu-consistency.test.ts:12-33]()
-
-| Studio group or footer | ID | Label | Route | Gate |
+| Group or footer | ID | Label | Route | Who is served it |
 |---|---|---|---|---|
-| `OPERATIONS` | `chat` | Chat | `/chat` | — |
-| `OPERATIONS` | `cmd` | Command Centre | `/command-center` | — |
-| `OPERATIONS` | `assign` | Assignments | `/assignments` | — |
-| `OPERATIONS` | `deliv` | Deliverables | `/deliverables` | — |
-| `WORKFORCE` | `agents` | Agent Management | `/agents` | — |
-| `WORKFORCE` | `tools` | Tools & Integrations | `/tools` | — |
-| `WORKFORCE` | `kb` | Knowledge Base | `/documents` | — |
-| `WORKFORCE` | `market` | Marketplace | `/marketplace` | — |
-| `WORKSPACE` | `team` | Team Management | `/team` | `requiredExposure: 'team'` |
-| `WORKSPACE` | `analytics` | Analytics | `/analytics` | `requiredExposure: 'analytics'` |
-| `WORKSPACE` | `admin` | Workspace Admin | `/admin/workspaces` | `requiredRole: 'admin'` |
-| Footer | `docs` | Docs | External | `external: true` |
-| Footer | `settings` | Settings | `/settings` | `requiredRole: 'admin'` |
+| `OPERATIONS` | `chat` | Chat | `/chat` | Everyone |
+| `OPERATIONS` | `cmd` | Command Centre | `/command-center` | Everyone |
+| `OPERATIONS` | `assign` | Assignments | `/assignments` | Everyone |
+| `OPERATIONS` | `deliv` | Deliverables | `/deliverables` | Everyone |
+| `WORKFORCE` | `agents` | Agent Management | `/agents` | Everyone |
+| `WORKFORCE` | `tools` | Tools & Integrations | `/tools` | Everyone |
+| `WORKFORCE` | `kb` | Knowledge Base | `/documents` | Everyone |
+| `WORKFORCE` | `market` | Marketplace | `/marketplace` | Everyone |
+| `WORKSPACE` | `team` | Team Management | `/team` | An edition several people share, where the plan shows it |
+| `WORKSPACE` | `analytics` | Analytics | `/analytics` | Where the plan shows it |
+| `WORKSPACE` | `admin` | Workspace Admin | `/admin/workspaces` | A system admin, where the edition has the console |
+| Footer | `docs` | Docs | External | Everyone |
+| Footer | `settings` | Settings | `/settings` | A system admin |
 
-Sources: [frontend/lib/studio-menu.ts:28-90](), [frontend/lib/__tests__/studio-menu-consistency.test.ts:12-33]()
+Sources: [orchestrator/services/core_menu/entries.py:62-111]()
 
-**Diagram: Studio menu labels, IDs, route matching, and role/exposure metadata**
+**Diagram: From the server's menu to each shell**
 
 ```mermaid
 flowchart LR
-    StudioMenu["STUDIO_MENU_PRIMARY"] --> Operations["OPERATIONS"]
-    StudioMenu --> Workforce["WORKFORCE"]
-    StudioMenu --> Workspace["WORKSPACE"]
-    Operations --> Chat["chat /chat"]
-    Operations --> Assign["assign /assignments"]
-    Workforce --> Tools["tools /tools"]
-    Workforce --> Knowledge["kb /documents"]
-    Workspace --> Team["team requiredExposure team"]
-    Workspace --> Analytics["analytics requiredExposure analytics"]
-    Workspace --> Admin["admin requiredRole admin"]
-    Pathname["pathname"] --> Resolver["resolveActiveMenuId"]
-    Resolver --> ActiveId["active menu id"]
-    FooterMenu["STUDIO_MENU_FOOTER"] --> Settings["settings /settings requiredRole admin"]
+    Server["GET /api/menu<br/>core_menu"] --> Loader["MenuLoader"]
+    Kept["menu kept on the device"] --> Loader
+    Loader --> Store["lib/menu store"]
+    Store --> StudioRail["StudioSidebar"]
+    Store --> ClassicRail["Sidebar"]
+    Store --> MobileRail["MobileSidebar"]
+    Store --> CoreNav["useCoreNav in the theme SDK"]
 ```
 
-Sources: [frontend/lib/studio-menu.ts:28-90](), [frontend/lib/studio-menu.ts:92-116]()
+Sources: [frontend/lib/menu/store.ts:1-14](), [frontend/components/layout/menu-loader.tsx:46]()
+
+### Active Route Resolution
+
+`resolveActiveEntryId(menu, pathname)` is the one resolver all four readers use. An entry is active on a path equal to one of its served `match` prefixes or under it at a path-segment boundary; a prefix that ends in `/` matches by plain prefix. When several entries match, the longest prefix wins, and the footer's entries count too. [frontend/lib/menu/active.ts:11-39]()
 
 ---
 
@@ -233,7 +168,7 @@ Sources: [frontend/components/layout/header.tsx:3-16](), [frontend/components/la
 
 The Classic shell tracks `mobileMenuOpen` and uses it in a `Sheet` when the layout is mobile. [frontend/components/layout/main-layout.tsx:145-155](), [frontend/components/layout/main-layout.tsx:183-185]()
 
-`MobileSidebar` receives an `onNavigate` callback. It renders its filtered navigation list, links to configured item hrefs, and calls `onNavigate` when selected. Its navigation links use a minimum 48-pixel height and show the item label and description alongside an icon. The mobile sidebar also renders a branded header above the navigation list. [frontend/components/layout/mobile-sidebar.tsx:30-32](), [frontend/components/layout/mobile-sidebar.tsx:137-175](), [frontend/components/layout/mobile-sidebar.tsx:187-200]()
+`MobileSidebar` receives an `onNavigate` callback. It renders the served menu's entries, links to their served hrefs, and calls `onNavigate` when selected. Its navigation links use a minimum 48-pixel height and show the item label and description alongside an icon. The mobile sidebar also renders a branded header above the navigation list. [frontend/components/layout/mobile-sidebar.tsx:30-32](), [frontend/components/layout/mobile-sidebar.tsx:137-175](), [frontend/components/layout/mobile-sidebar.tsx:187-200]()
 
 **Diagram: Classic mobile menu interaction**
 
