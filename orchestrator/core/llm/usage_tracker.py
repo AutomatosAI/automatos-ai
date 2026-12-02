@@ -159,11 +159,14 @@ def _cache_row(db, cache_model: Any, model_id: str) -> Any:
     return None
 
 
-def resolve_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None) -> Dict[str, Any]:
+def resolve_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None,
+                  own_key: Optional[bool] = None) -> Dict[str, Any]:
     """``_route_price`` plus the ``model_id`` it priced, which ``price_call`` reads
     for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2).
-    ``workspace_id`` is the calling workspace: on Azure its own deployment's row prices the call."""
-    price = _own_server_price(provider) or _route_price(db, model_id, provider, workspace_id)
+    ``workspace_id`` is the calling workspace and ``own_key`` whether the call ran on its own key (the
+    call's ``is_byok``; None: as the resolver would pick): on Azure the workspace's own deployment prices
+    a call on its own key only (``own_server_models.deployment_row``)."""
+    price = _own_server_price(provider) or _route_price(db, model_id, provider, workspace_id, own_key)
     return {**price, "model_id": model_id}
 
 
@@ -180,22 +183,23 @@ def _own_server_price(provider: Optional[str]) -> Optional[Dict[str, Any]]:
             "source": "route", "multiplier": 1.0}
 
 
-def _route_row(db, model_id: str, route: Optional[str], workspace_id: Any) -> Any:
+def _route_row(db, model_id: str, route: Optional[str], workspace_id: Any, own_key: Optional[bool] = None) -> Any:
     """The catalogue row of the route that served ``model_id``, or None. On a provider whose model names
-    are the customer's own (Azure) only the calling workspace's deployment, never another workspace's
-    row of the same name (PRD-287 US-204)."""
-    from core.llm.own_server_models import named_row
+    are the customer's own (Azure) only the calling workspace's deployment, for a call on its own key,
+    never another workspace's row of the same name (PRD-287 US-204)."""
+    from core.llm.own_server_models import deployment_row
     from core.llm.providers import model_is_deployment_name
     from core.models.core import LLMModel
 
     if not route:
         return None
     if model_is_deployment_name(route):
-        return named_row(db, model_id, workspace_id, route)
+        return deployment_row(db, model_id, workspace_id, route, own_key)
     return db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.serving_provider == route).first()
 
 
-def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None) -> Dict[str, Any]:
+def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None,
+                 own_key: Optional[bool] = None) -> Dict[str, Any]:
     """``{input_per_1k, output_per_1k, tier, source, multiplier}`` for the route
     that served ``model_id``. ``source`` names where the price came from so a
     test (or a curious operator) can tell an estimate from a catalogue price.
@@ -211,7 +215,7 @@ def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any =
     kind = spec.kind if spec else TIER_UNKNOWN
     multiplier = price_multiplier_for(provider)
 
-    row = _route_row(db, model_id, route, workspace_id)
+    row = _route_row(db, model_id, route, workspace_id, own_key)
     if row is not None and _has_price(row):
         return {
             "input_per_1k": float(row.input_cost_per_1k_tokens or 0),
@@ -371,7 +375,7 @@ class UsageTracker:
                     input_cost, output_cost = float(cost_override[0]), float(cost_override[1])
                     row_tier = tier or TIER_UNKNOWN
                 else:
-                    price = resolve_price(db, model_id, provider, ws)
+                    price = resolve_price(db, model_id, provider, ws, bool(is_byok))
                     row_tier = tier or price["tier"] or TIER_UNKNOWN
                     input_cost, output_cost = price_call(
                         price,

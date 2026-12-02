@@ -242,7 +242,7 @@ _OWN_KEY_SEPARATOR = "\x00"  # never in a model name, so a server's key never me
 
 
 def get_context_window(model_name: str, db_session=None, *, provider: Any = None, workspace_id: Any = None,
-                       serving: Any = FROM_THE_KEY) -> int:
+                       serving: Any = FROM_THE_KEY, own_key: Optional[bool] = None) -> int:
     """
     Look up the context window for a model from the model registry DB.
 
@@ -251,8 +251,10 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
     PRD-285 §5.4: on ``own_server`` (``provider``) the window is the ``context_window`` of the row
     for the server that receives the call: ``serving`` (a workspace, or None for the install's), or
     when not given the server ``workspace_id``'s key sends to. On Azure the window of the deployment
-    ``workspace_id`` named, when it states one (PRD-287 US-204). Any other provider, or none, reads by
-    name as before, and that read never answers with an ``own_server`` row or a workspace's deployment.
+    ``workspace_id`` named, for a call on its own key (``own_key``: the call's ``is_byok``, else as the
+    resolver would pick), when it states one (``core.llm.deployment_window``, PRD-287 US-204). Any
+    other provider, or none, reads by name as before, and that read never answers with an
+    ``own_server`` row or a workspace's deployment.
 
     F105: the registry's answer (the window, or the default for a model it does not
     hold) is kept per model for ``CONTEXT_WINDOW_CACHE_TTL_SECONDS`` in a bounded LRU
@@ -266,7 +268,9 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
     if db_session and provider is not None and _names_own_server(provider):
         return _own_server_context_window(db_session, model_name, workspace_id, serving)
 
-    named = _named_deployment_window(db_session, model_name, provider, workspace_id) if db_session else None
+    from core.llm.deployment_window import deployment_window
+
+    named = deployment_window(db_session, model_name, provider, workspace_id, own_key)
     if named:
         return named
 
@@ -284,22 +288,6 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
         return window
 
     return _DEFAULT_CONTEXT_WINDOW
-
-
-def _named_deployment_window(db_session: Any, model_name: str, provider: Any, workspace_id: Any) -> Optional[int]:
-    """The window of the Azure deployment ``workspace_id`` named ``model_name`` (PRD-287 US-204), or None
-    (another provider, no such deployment, or one of no stated size): the read by name then answers.
-    Not kept: the deployment's row is the workspace's own and may change at any time."""
-    from core.llm import own_server_models as own
-    from core.llm.model_size import provider_slug
-
-    try:
-        row = own.named_row(db_session, model_name, workspace_id, provider_slug(provider))
-    except Exception:  # noqa: BLE001 — logged; the read by name, else the default, answers
-        logger.exception("[ContextGuard] the deployment row of %s is unreadable; reading by name", model_name)
-        return None
-    window = getattr(row, "context_window", None)
-    return window if isinstance(window, int) and not isinstance(window, bool) and window > 0 else None
 
 
 def _names_own_server(provider: Any) -> bool:

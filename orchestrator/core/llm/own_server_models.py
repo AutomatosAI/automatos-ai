@@ -184,6 +184,36 @@ def named_row(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]
     return row_for_call(db, model_id, workspace, slug)
 
 
+def on_own_key(db: Any, workspace_id: Any, provider: str, own_key: Optional[bool] = None) -> bool:
+    """Is a call from ``workspace_id`` on ``provider`` made on the workspace's own key? ``own_key`` when
+    the caller knows it (a built call's ``is_byok``); else the resolver's first tier as the presence read
+    has it (``services.provider_access.own_key_slugs``: the switch on, an active key, keys read here)."""
+    if own_key is not None:
+        return bool(own_key)
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
+        return False
+    from services.provider_access import own_key_slugs
+
+    return normalize_slug(provider) in own_key_slugs(db, workspace)
+
+
+def deployment_row(db: Any, model_id: str, workspace_id: Any, provider: Optional[str],
+                   own_key: Optional[bool] = None) -> Any:
+    """The row a call for ``model_id`` on a provider whose names are the customer's own, other than
+    ``own_server`` (Azure), is sized and priced by, or None (any other provider, or no such row).
+
+    The deployment ``workspace_id`` named, and only for a call on the workspace's own key
+    (:func:`on_own_key`): the row describes the workspace's own resource, so a call on the install's key
+    is never sized or priced by it."""
+    slug = normalize_slug(provider)
+    if slug == OWN_SERVER or not model_is_deployment_name(slug):
+        return None
+    if as_uuid(workspace_id) is None or not on_own_key(db, workspace_id, slug, own_key):
+        return None
+    return named_row(db, model_id, workspace_id, slug)
+
+
 def not_named_sentence(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]) -> Optional[str]:
     """Why ``model_id`` cannot be saved on ``provider`` when it has no row there: on ``own_server``
     :func:`missing_row_sentence`, on another provider whose names are the customer's own that this
@@ -574,9 +604,9 @@ __all__ = [
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
     "NAMED_CHECK_FAILED", "NOT_NAMED", "NOT_ON_OWN_KEY", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
-    "default_max_output_tokens", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
+    "default_max_output_tokens", "deployment_row", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
     "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "not_added_sentence",
-    "not_named_sentence", "own_server_row",
+    "not_named_sentence", "on_own_key", "own_server_row",
     "refuse_a_model_not_added", "reported_context_window", "row_fields", "row_for_call", "rows_for_server",
     "serving_for_call",
     "serving_workspace", "size_refusal", "workspace_row", "workspace_rows_clause",
