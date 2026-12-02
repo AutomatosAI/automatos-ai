@@ -2,7 +2,7 @@
 
 A provider's suggested model is an ``llm_models`` row of the install (no workspace) marked ``is_suggested``.
 Automatos names one for each provider in each release (``core/seeds/seed_suggested_models.py``), a system
-admin can change or clear it (``api/suggested_models.py``), and under an install lock it is the lock's
+admin can change it, or clear it back to the release's suggestion (``api/suggested_models.py``), and under an install lock it is the lock's
 default model (``core/llm/bedrock_catalog.py``, ``core/llm/own_server_lock.py``). A catalogue refresh never
 moves or removes a mark on an active row. After a refresh that brought models it applies the release's name
 for that provider (``suggest_after_refresh``), so a name lands when its row arrives, not only at the release's
@@ -32,7 +32,7 @@ named row only where the provider has no active suggested model, so an admin's a
 from __future__ import annotations
 
 import logging
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional, Tuple, TypeVar
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query, Session
@@ -42,6 +42,7 @@ from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, VERIFIER_
 from core.models.core import LLMModel
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 ACTIVE = "active"
 
@@ -226,11 +227,12 @@ def _refuse_under_a_lock() -> None:
         raise SuggestedModelRefused(LOCKED_SENTENCE, LOCKED)
 
 
-def _in_one_transaction(db: Session, provider: str, change: Callable[[], object]) -> None:
-    """Run ``change`` and commit it, or roll all of it back. A second change to the same provider made at
-    the same moment meets the one-per-provider index and is refused, never half applied."""
+def _in_one_transaction(db: Session, provider: str, change: Callable[[], T]) -> T:
+    """Run ``change`` and commit it, or roll all of it back; returns what ``change`` returned. A second
+    change to the same provider made at the same moment meets the one-per-provider index and is refused,
+    never half applied."""
     try:
-        change()
+        done = change()
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -240,6 +242,7 @@ def _in_one_transaction(db: Session, provider: str, change: Callable[[], object]
         db.rollback()
         logger.exception("The suggested model for %s could not be saved", provider)
         raise
+    return done
 
 
 def set_suggested(db: Session, provider: str, model_id: str) -> LLMModel:
@@ -257,16 +260,31 @@ def set_suggested(db: Session, provider: str, model_id: str) -> LLMModel:
     return row
 
 
-def clear_provider_suggested(db: Session, provider: str) -> Optional[str]:
-    """Leave the provider with no suggested model, in one transaction. Returns the model id that was
-    suggested, or None when there was none. Refused under an install lock."""
+def _back_to_release(db: Session, slug: str) -> Optional[LLMModel]:
+    """Unmark the provider's suggested row, then mark this release's name for it when its row is an active
+    row of the install. Returns the row now suggested, or None. Flushes, commits nothing."""
+    clear_suggested(db, slug)
+    model_id = release_model_id(slug)
+    row = active_install_row(db, slug, model_id) if model_id is not None else None
+    if row is not None:
+        mark_suggested(db, row)
+    return row
+
+
+def clear_provider_suggested(db: Session, provider: str) -> Optional[LLMModel]:
+    """Put the provider back on this release's suggestion, in one transaction: the admin's choice is
+    unmarked, and the model the release names for the provider is marked when its row is active. Returns the
+    row now suggested, or None when the release names none or its row is not in the catalogue. A refresh
+    would apply the same name by the same rule, so it never undoes a clear later. Refused under an install
+    lock."""
     slug = provider_slug(provider)
     _refuse_under_a_lock()
     current = suggested_row(db, slug)
     was = current.model_id if current is not None else None
-    _in_one_transaction(db, slug, lambda: clear_suggested(db, slug))
-    logger.info("The suggested model for %s was cleared (was %s)", slug, was)
-    return was
+    now = _in_one_transaction(db, slug, lambda: _back_to_release(db, slug))
+    logger.info("The suggested model for %s was cleared (was %s, now the release's %s)", slug, was,
+                now.model_id if now is not None else None)
+    return now
 
 
 __all__ = [

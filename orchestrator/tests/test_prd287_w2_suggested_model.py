@@ -1,13 +1,14 @@
 """PRD-287 Wave 2 (US-205, R12): one suggested model for each provider.
 
 * Setting a provider's suggested model unmarks the one before and marks the new one in one transaction;
-  clearing leaves the provider with none. The model must be an active row of the install on that provider:
+  clearing puts the provider back on the release's suggestion (none when the release names none, or its row
+  is not active), and a refresh after it applies the same name, so it never undoes a clear. The model must be an active row of the install on that provider:
   a retired row, a row of another provider, a workspace's own row and an unknown provider are refused, and
   under an install lock nothing is changed here.
 * At most one for each serving provider, in the code and in the database: the same model served by two
   providers can be suggested by each, and a second marked row of one provider is refused by the index.
-* A catalogue refresh never changes it: the OpenRouter projection, the NVIDIA list and the Anthropic list
-  each rewrite a suggested row and leave it suggested.
+* A catalogue refresh never moves or removes a mark on an active row: the OpenRouter projection, the NVIDIA
+  list and the Anthropic list each rewrite a suggested row and leave it suggested.
 * Under an install lock the lock's default model is its provider's suggested model, for a Bedrock lock and
   a lock on the install's own model server, and it moves when the lock's default moves.
 
@@ -93,14 +94,49 @@ def test_setting_the_same_model_again_keeps_it(db):
     assert _marked(db, "openai") == [row.model_id]
 
 
-def test_clearing_leaves_the_provider_with_none_and_says_what_it_was(db):
+def test_clearing_lands_on_the_release_name_and_says_so(db, monkeypatch):
     _unmark(db, "google")
-    row = _row(db, "google", _name())
-    suggested.set_suggested(db, "google", row.model_id)
+    admins, release = _row(db, "google", _name()), _row(db, "google", _name())
+    monkeypatch.setattr(suggested, "RELEASE_SUGGESTED_MODELS", (("google", release.model_id),))
+    suggested.set_suggested(db, "google", admins.model_id)
 
-    assert suggested.clear_provider_suggested(db, "google") == row.model_id
+    now = suggested.clear_provider_suggested(db, "google")
+
+    assert now.id == release.id
+    assert _marked(db, "google") == [release.model_id]
+    assert suggested.clear_provider_suggested(db, "google").id == release.id  # again: allowed, the same
+
+
+def test_clearing_where_the_release_name_is_not_active_leaves_none(db, monkeypatch):
+    _unmark(db, "google")
+    admins, retired = _row(db, "google", _name()), _row(db, "google", _name(), status="deprecated")
+    monkeypatch.setattr(suggested, "RELEASE_SUGGESTED_MODELS", (("google", retired.model_id),))
+    suggested.set_suggested(db, "google", admins.model_id)
+
+    assert suggested.clear_provider_suggested(db, "google") is None
     assert _marked(db, "google") == []
-    assert suggested.clear_provider_suggested(db, "google") is None  # nothing to clear: allowed
+
+
+def test_clearing_a_provider_the_release_names_nothing_for_leaves_none(db, monkeypatch):
+    _unmark(db, "deepseek")
+    admins = _row(db, "deepseek", _name())
+    monkeypatch.setattr(suggested, "RELEASE_SUGGESTED_MODELS", ())
+    suggested.set_suggested(db, "deepseek", admins.model_id)
+
+    assert suggested.clear_provider_suggested(db, "deepseek") is None
+    assert _marked(db, "deepseek") == []
+
+
+def test_a_refresh_after_a_clear_does_not_undo_it(db, monkeypatch):
+    """What a refresh would apply is what the clear already applied."""
+    _unmark(db, "google")
+    admins, release = _row(db, "google", _name()), _row(db, "google", _name())
+    monkeypatch.setattr(suggested, "RELEASE_SUGGESTED_MODELS", (("google", release.model_id),))
+    suggested.set_suggested(db, "google", admins.model_id)
+    suggested.clear_provider_suggested(db, "google")
+
+    assert suggested.suggest_after_refresh(db, "google", {"status": "completed", "models_synced": 2}) == suggested.KEPT
+    assert _marked(db, "google") == [release.model_id]
 
 
 @pytest.mark.parametrize("case", ["retired", "other_provider", "workspace_row", "missing"])

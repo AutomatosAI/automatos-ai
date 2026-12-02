@@ -5,7 +5,7 @@
   still active, and replaces one that is no longer active. It marks only a row the catalogue holds. Each name it carries is one the repository already named
   as that provider's starter or default model. The boot leader runs it after the lock's catalogue section.
 * ``PUT`` and ``DELETE /api/models/suggested/{provider}`` are for a system admin only: a workspace owner who
-  is not one is refused. A refusal answers with its status and a plain sentence; the body is validated.
+  is not one is refused. ``DELETE`` answers the model suggested after it (the release's, or none). A refusal answers with its status and a plain sentence; the body is validated.
 * A model row the catalogue sends carries ``is_suggested`` beside ``is_default``.
 
 Real Postgres (CI) for the seed's rows; the routes run on a test client with the rule stubbed.
@@ -206,7 +206,7 @@ def changes(monkeypatch):
 
     def clear_provider_suggested(db, provider):
         asked.append(("clear", provider))
-        return "was-here"
+        return NS(serving_provider="openai", model_id="release-made-up", display_name="Release")
 
     monkeypatch.setattr(suggested, "set_suggested", set_suggested)
     monkeypatch.setattr(suggested, "clear_provider_suggested", clear_provider_suggested)
@@ -230,8 +230,15 @@ def test_a_system_admin_sets_and_clears(changes, system_role):
 
     cleared = client.delete(PATH.format(provider="openai"))
     assert cleared.status_code == 200, cleared.text
-    assert cleared.json() == {"provider": "openai", "model_id": None, "display_name": None}
+    assert cleared.json() == {"provider": "openai", "model_id": "release-made-up", "display_name": "Release"}
     assert changes == [("set", "OpenAI", "gpt-made-up"), ("clear", "openai")]
+
+
+def test_a_clear_where_the_release_has_no_active_name_answers_none(monkeypatch):
+    monkeypatch.setattr(suggested, "clear_provider_suggested", lambda db, provider: None)
+    cleared = _client("admin").delete(PATH.format(provider="DeepSeek"))
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"provider": "deepseek", "model_id": None, "display_name": None}
 
 
 @pytest.mark.parametrize("reason,status_code", [

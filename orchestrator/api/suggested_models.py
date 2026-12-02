@@ -1,7 +1,10 @@
 """A provider's suggested model, set or cleared by a system admin (PRD-287 R12, US-205).
 
 ``PUT /api/models/suggested/{provider}`` makes a model of the install's catalogue that provider's suggested
-model; ``DELETE`` leaves the provider with none. The suggested model is install-wide, so both are for a
+model; ``DELETE`` puts the provider back on this release's suggestion: the admin's choice is unmarked and the
+model the release names is marked when its row is active, else the provider has none. The answer says which
+model is suggested now. A later catalogue refresh applies that same name by the same rule, so it never undoes
+a clear. The suggested model is install-wide, so both are for a
 system admin only (``require_system_admin``, as the catalogue refresh routes), and touch nothing of any
 one workspace. The rule itself (one for each provider, an active row of the install, refused under an
 install lock) is ``core.llm.suggested_models``'s.
@@ -87,11 +90,13 @@ def clear_suggested_model(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> SuggestedModelOut:
-    """Leave the provider with no suggested model."""
+    """Put the provider back on this release's suggestion; the answer is the model suggested now, or none."""
     try:
-        was = suggested.clear_provider_suggested(db, provider)
+        now = suggested.clear_provider_suggested(db, provider)
     except suggested.SuggestedModelRefused as exc:
         raise _refused(exc) from exc
     slug = suggested.provider_slug(provider)
-    logger.info("Suggested model for %s cleared (was %s) by user %s", slug, was, _who(ctx))
-    return SuggestedModelOut(provider=slug)
+    logger.info("Suggested model for %s cleared to %s by user %s", slug, now.model_id if now else None, _who(ctx))
+    if now is None:
+        return SuggestedModelOut(provider=slug)
+    return SuggestedModelOut(provider=slug, model_id=now.model_id, display_name=now.display_name)
