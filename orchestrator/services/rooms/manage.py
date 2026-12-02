@@ -10,8 +10,9 @@ pass a limit.
   (``services.rooms.eligibility``) and counted against the limits together with the maker.
 * ``add_room_member`` / ``remove_room_member``: one person or one agent. Removing is ``mark_left``.
 * ``leave_room``: the caller leaves. Whenever a change leaves people in the room and no room owner among
-  them, the longest-standing of them becomes its owner in the same transaction (``_hand_over``). A room
-  with no people left stays, with its agents; only ``rooms:manage`` can manage it then.
+  them, the longest-standing of its members (room role ``member``, never a ``viewer``) becomes its owner
+  in the same transaction (``_hand_over``). A room with no people left, or only viewers, stays, with
+  its agents; only ``rooms:manage`` can manage it then.
 * ``rename_room`` / ``delete_room``: deleting removes the room's messages and memberships with it (the
   foreign keys cascade).
 
@@ -134,12 +135,17 @@ def add_room_member(db: Any, room: Any, *, actor_id: int, member: NewMember) -> 
 
 
 def _hand_over(db: Any, room: Any) -> Optional[int]:
-    """With people left in the room and no room owner among them, the longest-standing of them becomes
-    its owner (flushed); their ``users.id``, or None when nothing changed."""
+    """With no room owner among the people left in the room (active in its workspace too), the
+    longest-standing of its ``member``s becomes its owner (flushed); their ``users.id``, or None when
+    nothing changed. A viewer is never promoted: with only viewers left nobody is, and the workspace's
+    owners and admins (``rooms:manage``) can still manage the room."""
     people = [row for row in shown_rows(db, room.workspace_id, _active_rows(db, room)) if row.user_id is not None]
-    if not people or any(row.role == MEMBER_ROLE_OWNER for row in people):
+    if any(row.role == MEMBER_ROLE_OWNER for row in people):
         return None
-    heir = people[0]
+    heirs = [row for row in people if row.role == MEMBER_ROLE_MEMBER]  # oldest first, ties by id
+    if not heirs:
+        return None
+    heir = heirs[0]
     heir.role = MEMBER_ROLE_OWNER
     db.flush()
     return heir.user_id

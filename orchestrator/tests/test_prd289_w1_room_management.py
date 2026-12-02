@@ -9,8 +9,9 @@
 * **Limits**: ``ROOM_MAX_MEMBERS`` and ``ROOM_MAX_AGENT_MEMBERS`` count the members shown; past either the
   add is refused and nothing is written.
 * **Leaving and removing**: a member leaves; the last owner leaving hands the room to the longest-standing
-  person left; a room with only agents stays and only ``rooms:manage`` manages it. Removing someone who
-  is not a member is 404.
+  ``member`` left (a room viewer never, so with only viewers left nobody is promoted); a room with only
+  agents, or only viewers, stays and ``rooms:manage`` manages it. Removing someone who is not a member
+  is 404.
 * **The override**: ``rooms:manage`` manages any room of the workspace without being in it, and reading
   still needs membership.
 * **Rename and delete**: a title is trimmed and bounded; deleting removes the messages and memberships.
@@ -24,7 +25,7 @@ import pytest
 from config import config
 from core.models.rooms import MEMBER_ROLE_OWNER
 from modules.policy.roles import WorkspaceRole, workspace_has_permission
-from services.rooms import eligibility
+from services.rooms import eligibility, members
 from services.rooms.access import OWNER_ONLY
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_rooms import (  # noqa: F401 - fixtures used by name
@@ -164,6 +165,29 @@ def test_the_last_owner_leaving_hands_the_room_to_the_longest_standing_person(wo
     assert _shown(world, "vic") == {("user", world.vic.pk): "owner", ("user", world.watcher.pk): "viewer",
                                     ("agent", world.scout): "member"}
     assert as_(world, "ed").get(f"/api/rooms/{world.room.id}").status_code == 404
+
+
+def test_a_room_viewer_is_never_promoted_even_before_a_newer_member(world):
+    members.mark_left(world.db, world.room.id, user_id=world.vic.pk)
+    newcomer = person(world.db, world.home, "editor", name="Newer")
+    members.add_member(world.db, world.room, user_id=newcomer.pk, added_by_user_id=world.ed.pk)  # after watcher
+    settle(world.db)
+
+    answer = as_(world, "ed").post(f"/api/rooms/{world.room.id}/leave")
+
+    assert answer.json() == {"left": True, "newOwnerUserId": newcomer.pk}
+    assert _shown(world, "watcher")[("user", world.watcher.pk)] == "viewer"
+
+
+def test_with_only_viewers_left_nobody_is_promoted_and_rooms_manage_still_manages(world):
+    members.mark_left(world.db, world.room.id, user_id=world.vic.pk)
+    settle(world.db)
+
+    answer = as_(world, "ed").post(f"/api/rooms/{world.room.id}/leave")
+
+    assert answer.json() == {"left": True, "newOwnerUserId": None}
+    assert _shown(world, "watcher") == {("user", world.watcher.pk): "viewer", ("agent", world.scout): "member"}
+    assert as_(world, "boss").patch(f"/api/rooms/{world.room.id}", json={"title": "Kept"}).status_code == 200
 
 
 def test_a_member_who_is_not_the_last_owner_leaves_and_nothing_else_changes(world):

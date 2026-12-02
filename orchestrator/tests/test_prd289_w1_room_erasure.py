@@ -7,17 +7,22 @@ transaction. Proven here:
 
 * their message in a room keeps its row and place: ``parts`` is exactly ``[{"type": "removed"}]``,
   ``attachments`` empty, ``mentions``, ``author_user_id``, ``retrieval_context`` and ``context_trace``
-  cleared; everyone else's messages keep their words;
+  cleared; everyone else's messages keep their words; the agent's reply to their message loses its
+  retrieval and context traces (the retrieval trace holds the question), a reply to anyone else keeps
+  them;
 * a mention of them in someone else's message is gone, the other mentions kept in order; a list left
   empty is NULL;
 * their memberships are gone;
-* a room they created with another active person passes to that person: a room owner first, else the
-  longest-standing member; a room where they were the only person (or every other person left) is
-  deleted;
+* a room they created passes to another active person (an owner or member, active in the workspace):
+  a room owner first, else the longest-standing member; never a room viewer. A room where nothing is
+  anyone else's (no other person ever a member, no other person's message) is deleted. A room that
+  holds something of someone else's but has no such person (everyone else left, or only viewers are
+  left) stays, its creator's row passed to the workspace's owner; when the workspace's owner is the
+  person erased, it is deleted with them;
 * the routes' rule for leaving holds: in a room they were in, with people left and no room owner among
-  those still active in the workspace, the longest-standing of them becomes its owner, in the same
-  transaction; with an owner left, nobody is promoted; a person no longer active in the workspace is
-  never promoted;
+  those still active in the workspace, the longest-standing ``member`` becomes its owner, in the same
+  transaction; with an owner left, nobody is promoted; a room viewer, and a person no longer active in
+  the workspace, are never promoted;
 * their personal chats are untouched by the step (the ``users`` row's cascade takes them, as today);
 * end to end, a purge that deletes its owner's row leaves their room in another workspace standing,
   handed over, its one other person now its room owner, with the removed line; without the step the row's cascade would delete that room.
@@ -35,11 +40,12 @@ from sqlalchemy import text
 
 from core.models.core import Chat
 from core.models.rooms import (
-    CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP,
+    CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MEMBER_ROLE_VIEWER, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP,
 )
 from services.rooms import members
 from services.rooms.erasure import MESSAGE_PART_REMOVED, erase_person_from_rooms
 from services.rooms.messages import save_room_message
+from tests.helpers_prd289_rooms import stagger
 
 REMOVED = [{"type": MESSAGE_PART_REMOVED}]
 
@@ -88,10 +94,12 @@ def _no_longer_active_in(db, workspace, user_id):
 @pytest.fixture
 def world(db_session, seed_workspace):
     """Ana (to be erased) made a room with Ben and Cy and an agent, a solo room, a room everyone else
-    left, and has a personal chat; she is also in Ben's room. Each said something; Ben mentioned her."""
+    left, and has a personal chat; she is also in Ben's room. Each said something; Ben mentioned her.
+    Wanda owns the workspace and is in none of its rooms."""
     db = db_session
     workspace = uuid.UUID(seed_workspace())
-    ana, ben, cy = _person(db), _person(db), _person(db)
+    ana, ben, cy, wanda = _person(db), _person(db), _person(db), _person(db)
+    db.execute(text("UPDATE workspaces SET owner_id = :o WHERE id = CAST(:w AS uuid)"), {"o": wanda, "w": str(workspace)})
     for person in (ana, ben, cy):
         _active_in(db, workspace, person)
     agent = db.execute(text("INSERT INTO agents (name, agent_type, workspace_id, status, configuration) "
@@ -127,7 +135,7 @@ def world(db_session, seed_workspace):
     only_her = save_room_message(db, bens, _say("Ana?"), author_user_id=ben, mentions=[{"type": "user", "id": ana}])
     reply = save_room_message(db, shared, _say("noted"), author_agent_id=agent, reply_to_message_id=hers.id)
     db.flush()
-    return NS(db=db, workspace=workspace, ana=ana, ben=ben, cy=cy, agent=agent, shared=shared, solo=solo,
+    return NS(db=db, workspace=workspace, ana=ana, ben=ben, cy=cy, wanda=wanda, agent=agent, shared=shared, solo=solo,
               deserted=deserted, bens=bens, personal=personal, hers=hers, in_bens=in_bens,
               bens_words=bens_words, only_her=only_her, reply=reply)
 
@@ -145,6 +153,26 @@ def test_her_words_in_rooms_become_the_removed_line(world):
     assert (reply.reply_to_message_id, reply.parts) == (world.hers.id, _say("noted"))
 
 
+def _traced(db, message_id):
+    db.execute(text("UPDATE messages SET retrieval_context = CAST(:r AS jsonb), context_trace = CAST(:t AS jsonb) "
+                    "WHERE id = :id"), {"r": json.dumps({"query": "what is my salary"}),
+                                        "t": json.dumps({"mode": "room"}), "id": message_id})
+
+
+def test_the_traces_on_the_agents_reply_to_her_go_and_a_reply_to_someone_else_keeps_its(world):
+    to_ben = save_room_message(world.db, world.shared, _say("sure"), author_agent_id=world.agent,
+                               reply_to_message_id=world.bens_words.id)
+    for message_id in (world.reply.id, to_ben.id):
+        _traced(world.db, message_id)
+
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    reply, kept = _message(world.db, world.reply.id), _message(world.db, to_ben.id)
+    assert (reply.retrieval_context, reply.context_trace, reply.parts) == (None, None, _say("noted"))
+    assert (kept.retrieval_context, kept.context_trace) == ({"query": "what is my salary"}, {"mode": "room"})
+    assert erased.reply_traces_cleared == 1
+
+
 def test_mentions_of_her_go_and_the_rest_stay_in_order(world):
     erase_person_from_rooms(world.db, world.ana)
 
@@ -160,9 +188,60 @@ def test_her_rooms_pass_to_an_owner_or_go_when_she_was_their_only_person(world):
     assert _owner_of(world.db, world.shared.id) == world.ben          # a room owner before the longest-standing
     assert _owner_of(world.db, world.bens.id) == world.ben
     assert _owner_of(world.db, world.solo.id) is None                 # deleted, its messages and members with it
-    assert _owner_of(world.db, world.deserted.id) is None             # everyone else had left
-    assert (erased.rooms_handed_over, erased.rooms_deleted) == (1, 2)
+    assert _owner_of(world.db, world.deserted.id) == world.wanda      # Cy was in it: it stays, the workspace owner's
+    assert (erased.rooms_handed_over, erased.rooms_deleted) == (2, 1)
     assert members.is_active_agent(world.db, world.shared.id, world.agent)
+
+
+def test_a_room_she_had_left_that_holds_others_words_stays_with_the_workspace_owner(world):
+    room = _room(world.db, world.workspace, world.ana)
+    members.add_member(world.db, room, user_id=world.ana, role=MEMBER_ROLE_OWNER)
+    members.add_member(world.db, room, user_id=world.cy)
+    theirs = save_room_message(world.db, room, _say("the plan is in the doc"), author_user_id=world.cy)
+    members.mark_left(world.db, room.id, user_id=world.cy)
+    members.mark_left(world.db, room.id, user_id=world.ana)
+
+    erase_person_from_rooms(world.db, world.ana)
+
+    assert _owner_of(world.db, room.id) == world.wanda
+    assert _message(world.db, theirs.id).parts == _say("the plan is in the doc")
+    assert members.person_membership(world.db, room.id, world.wanda) is None  # the creator's row only
+
+
+def test_with_no_heir_in_a_workspace_she_owns_the_room_goes_with_her(world):
+    world.db.execute(text("UPDATE workspaces SET owner_id = :o WHERE id = CAST(:w AS uuid)"),
+                     {"o": world.ana, "w": str(world.workspace)})
+
+    erase_person_from_rooms(world.db, world.ana)
+
+    assert _owner_of(world.db, world.deserted.id) is None
+    assert _owner_of(world.db, world.shared.id) == world.ben
+
+
+def test_a_room_viewer_is_never_promoted_nor_inherits(world):
+    room = _room(world.db, world.workspace, world.ana)
+    rows = [members.add_member(world.db, room, user_id=world.ana, role=MEMBER_ROLE_OWNER),
+            members.add_member(world.db, room, user_id=world.ben, role=MEMBER_ROLE_VIEWER),  # before Cy
+            members.add_member(world.db, room, user_id=world.cy)]
+    stagger(world.db, rows)
+
+    erase_person_from_rooms(world.db, world.ana)
+
+    assert (_role_of(world.db, room.id, world.ben), _role_of(world.db, room.id, world.cy)) == (
+        MEMBER_ROLE_VIEWER, MEMBER_ROLE_OWNER)
+    assert _owner_of(world.db, room.id) == world.cy
+
+
+def test_with_only_viewers_left_nobody_is_promoted_and_the_workspace_owner_inherits(world):
+    room = _room(world.db, world.workspace, world.ana)
+    members.add_member(world.db, room, user_id=world.ana, role=MEMBER_ROLE_OWNER)
+    members.add_member(world.db, room, user_id=world.ben, role=MEMBER_ROLE_VIEWER)
+
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    assert _role_of(world.db, room.id, world.ben) == MEMBER_ROLE_VIEWER
+    assert _owner_of(world.db, room.id) == world.wanda
+    assert erased.owners_promoted == 0
 
 
 def test_with_a_room_owner_left_nobody_is_promoted(world):
@@ -202,7 +281,7 @@ def test_a_person_no_longer_active_in_the_workspace_is_never_promoted(world):
 
     assert _role_of(world.db, world.shared.id, world.cy) == MEMBER_ROLE_MEMBER
     assert erased.owners_promoted == 0
-    assert _owner_of(world.db, world.shared.id) == world.cy   # still the room's one person: it stays, theirs
+    assert _owner_of(world.db, world.shared.id) == world.wanda  # Cy is no heir either: the workspace owner is
 
 
 def test_her_memberships_go_and_her_personal_chat_is_left_to_the_cascade(world):
