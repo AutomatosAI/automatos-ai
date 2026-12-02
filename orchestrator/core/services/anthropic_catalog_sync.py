@@ -37,6 +37,9 @@ id, served by Anthropic:
   ``claude-sonnet-4-5-20250929``, not ``claude-sonnet-4-5`` or
   ``claude-3-5-sonnet-latest`` (``is_alias_of_listed``), and a deprecated route
   stops routing every agent on it (``model_refusals._route_is_retired``).
+- PRD-287 R8: where the edition bills, a model with no price to store (no OpenRouter twin and no list
+  price) is not added until its price is known (``core.services.priced_routes``). An existing row of it
+  keeps its state and gets its facts; its id still keeps a route (and an alias of it) from retirement.
 
 The key is sent in the ``x-api-key`` header only; it is never logged or put in a
 message. Failures raise ``AnthropicCatalogError`` with a message for the owner,
@@ -55,6 +58,7 @@ from core.llm.anthropic_ids import DATE_SUFFIX, openrouter_twin_ids
 from core.llm.anthropic_workspace import workspace_for_key, workspace_headers
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services import priced_routes
 from core.services.model_facts import facts_from_cache
 
 logger = logging.getLogger(__name__)
@@ -124,8 +128,8 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
         raise
     record_success(db, job, started, result)
     logger.info(
-        "[CatalogSync] Anthropic: %d routes from %d listed (%d deprecated)",
-        result["models_synced"], result["listed"], result["deprecated"],
+        "[CatalogSync] Anthropic: %d routes from %d listed (%d left out for want of a price, %d deprecated)",
+        result["models_synced"], result["listed"], result["left_out_unpriced"], result["deprecated"],
     )
     return result
 
@@ -143,19 +147,27 @@ def workspace_key(db: Session, workspace_id: Any) -> Any:
 
 def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[str, Any]:
     """Upsert every listed model; with ``install_key`` (the install's key, not a workspace's) set a listed
-    route active and retire the unlisted ones, else leave every existing route's state as it is (R9)."""
+    route active and retire the unlisted ones, else leave every existing route's state as it is (R9).
+
+    The price a row would hold is decided before it is stored: ``new_row_defaults`` already carries the
+    OpenRouter twin's price, else the list price (the one ``price_unpriced_row`` gives an unpriced row after
+    the upsert). Where the edition bills, a model with neither is not added (``priced_routes``); it is not
+    counted as stored, so a list with nothing stored retires nothing, and its id still protects a route
+    (and an alias of it) from retirement."""
     models = fetch_anthropic_models(api_key)
+    bills = priced_routes.edition_bills()
     kept: List[str] = []
     for model in models:
         model_id = model["id"]
         values, insert_only = route_values(model, openrouter_twin(catalog.db, model_id), install_key)
-        catalog._upsert_route(PROVIDER, model_id, values, insert_only=insert_only)
-        price_unpriced_row(catalog.db, model_id)
-        kept.append(model_id)
-    deprecated = _deprecate_unlisted(catalog.db, kept) if install_key else 0
+        if priced_routes.store_listed_route(catalog, PROVIDER, model_id, values, insert_only, bills):
+            price_unpriced_row(catalog.db, model_id)
+            kept.append(model_id)
+    listed_ids = [model["id"] for model in models]
+    deprecated = _deprecate_unlisted(catalog.db, listed_ids) if install_key and kept else 0
     return {
-        "provider": PROVIDER, "status": "completed", "models_synced": len(kept),
-        "listed": len(models), "deprecated": deprecated,
+        "provider": PROVIDER, "status": "completed", "models_synced": len(kept), "listed": len(models),
+        "left_out_unpriced": len(models) - len(kept), "deprecated": deprecated,
     }
 
 
