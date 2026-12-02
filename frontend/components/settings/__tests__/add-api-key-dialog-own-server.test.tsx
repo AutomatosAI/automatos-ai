@@ -118,6 +118,7 @@ describe('AddApiKeyDialog: your own model server (PRD-285)', () => {
     const address = screen.getByLabelText('Address')
     expect(address).toHaveAttribute('placeholder', 'http://model-server:8000/v1')
     expect(screen.queryByLabelText('Endpoint')).toBeNull()
+    expect(screen.queryByTestId('endpoint-note')).toBeNull() // local: any address, no public-only note
     expect(screen.getByTestId('provider-notes')).toHaveTextContent('Include /v1 in the address if your server needs it.')
 
     fireEvent.change(address, { target: { value: ' http://10.0.0.5:8000/v1 ' } })

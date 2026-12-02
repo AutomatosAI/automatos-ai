@@ -42,6 +42,11 @@ export interface ProviderSpec {
   setup_note?: string | null
   /** Set when a key carries its own endpoint (Azure's resource URL, #873); the input's placeholder. */
   endpoint_placeholder?: string | null
+  /**
+   * Set where the edition guards a workspace's endpoint (saas, enterprise; PRD-285 §5.12): the endpoint
+   * must be a public https:// address. Shown under the endpoint input. Absent or null elsewhere.
+   */
+  endpoint_note?: string | null
   /** Set when a key may carry the workspace it bills (an organization-level Anthropic key); the placeholder. */
   workspace_id_placeholder?: string | null
   /** A key may be left empty (PRD-285: your own model server). Absent means false. */
@@ -189,6 +194,11 @@ export function keyPlaceholder(registry: ProviderRegistry, slug: string | null |
 /** The endpoint input's placeholder when this provider's key takes an endpoint, else null. */
 export function endpointPlaceholder(registry: ProviderRegistry, slug: string | null | undefined): string | null {
   return findProvider(registry, slug)?.endpoint_placeholder ?? null
+}
+
+/** What the endpoint input must hold on this install (a public https:// address where it is guarded), else null. */
+export function endpointNote(registry: ProviderRegistry, slug: string | null | undefined): string | null {
+  return findProvider(registry, slug)?.endpoint_note ?? null
 }
 
 /** True when a key for this provider may be saved empty (PRD-285). */

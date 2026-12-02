@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import {
   endpointLabel,
+  endpointNote,
   endpointPlaceholder,
   keyIsOptional,
   keyPlaceholder,
@@ -171,6 +172,7 @@ export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialog
             <ProviderKeyFields
               endpointHint={endpointHint}
               endpointLabel={endpointLabel(registry, provider)}
+              endpointNote={endpointNote(registry, provider)}
               endpoint={endpoint}
               onEndpointChange={setEndpoint}
               workspaceHint={workspaceHint}
@@ -211,6 +213,8 @@ interface ProviderKeyFieldsProps {
   endpointHint: string | null
   /** "Endpoint", or "Address" for your own model server (PRD-285). */
   endpointLabel: string
+  /** Where the edition guards it, what the address must be (a public https:// one, PRD-285 §5.12); else null. */
+  endpointNote: string | null
   endpoint: string
   onEndpointChange: (value: string) => void
   workspaceHint: string | null
@@ -233,6 +237,11 @@ function ProviderKeyFields(props: ProviderKeyFieldsProps) {
             onChange={(e) => props.onEndpointChange(e.target.value)}
             autoComplete="off"
           />
+          {props.endpointNote && (
+            <p className="text-xs text-muted-foreground" data-testid="endpoint-note">
+              {props.endpointNote}
+            </p>
+          )}
         </div>
       )}
       {props.workspaceHint && (

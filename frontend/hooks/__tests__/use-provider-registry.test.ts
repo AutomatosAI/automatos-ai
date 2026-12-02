@@ -17,6 +17,8 @@ import {
   STATIC_PROVIDER_FALLBACK,
   chatProviders,
   endpointLabel,
+  endpointNote,
+  endpointPlaceholder,
   hostsVendorModels,
   keyIsOptional,
   keyPlaceholder,
@@ -146,5 +148,43 @@ describe('your own model server (PRD-285)', () => {
   it('calls its address field "Address", and Azure\'s still "Endpoint"', () => {
     expect(endpointLabel(ownServerRegistry, 'own_server')).toBe('Address')
     expect(endpointLabel(ownServerRegistry, 'azure')).toBe('Endpoint')
+  })
+
+  it('has no address note where the edition does not guard it', () => {
+    expect(endpointNote(ownServerRegistry, 'own_server')).toBeNull()
+    expect(endpointNote(STATIC_PROVIDER_FALLBACK, 'azure')).toBeNull()
+  })
+})
+
+describe('your own model server on a shared install (PRD-285 Wave 4)', () => {
+  const note = 'This install calls only a public https:// address.'
+  const guardedRegistry: ProviderRegistry = {
+    edition: 'saas',
+    providers: [
+      STATIC_PROVIDER_FALLBACK.providers[0],
+      { ...STATIC_PROVIDER_FALLBACK.providers[5], endpoint_note: note },
+      {
+        ...STATIC_PROVIDER_FALLBACK.providers[0],
+        slug: 'own_server',
+        label: 'Your own model server',
+        kind: 'own',
+        byok: true,
+        platform_key: false,
+        endpoint_placeholder: 'https://models.example.com/v1',
+        endpoint_note: note,
+        key_optional: true,
+      },
+    ],
+  }
+
+  it('offers it for a workspace key, as the registry says', () => {
+    expect(providersForByok(guardedRegistry).map((p) => p.slug)).toContain('own_server')
+  })
+
+  it('carries the public https:// example and the note for its address, and Azure\'s note too', () => {
+    expect(endpointPlaceholder(guardedRegistry, 'own_server')).toBe('https://models.example.com/v1')
+    expect(endpointNote(guardedRegistry, 'own_server')).toBe(note)
+    expect(endpointNote(guardedRegistry, 'azure')).toBe(note)
+    expect(endpointNote(guardedRegistry, 'openai')).toBeNull()
   })
 })
