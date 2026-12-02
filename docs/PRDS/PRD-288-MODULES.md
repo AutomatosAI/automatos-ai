@@ -375,6 +375,19 @@ These follow the module design of 2 Dec 2026. Gerard accepted its recommendation
 | D23 | A module's menu entries in Wave 1 | One, the module's own page. More arrive with built-in pages (Wave 2) and described pages (Wave 3) |
 | D24 | How the operator adds a module | One route takes a module's package: its manifest and the files it lists. A manifest alone makes the module known and not present, so a workspace can ask for it |
 
+**Made while planning the Wave 2 build (2 Dec 2026), from a read of `main @ 83d9db9e6`.** Each is a recommendation that stands until Gerard changes it. §10 has the detail.
+
+| # | Decision | Decided |
+|---|---|---|
+| D25 | Where built-in code lives, and how core finds it | In an `ee/` folder, as decided on 19 Nov 2026. Core loads the packages one setting names, `BUILT_IN_MODULES`, which is empty by default. Wave 2 writes nothing in `ee/`: it builds the loader and proves it with a throwaway module that lives in the tests |
+| D26 | When registration closes | As soon as the loader has run, while the app is being imported, so before the first request. A route can only be added then |
+| D27 | Which functions the loader has in Wave 2 | A route, a permission gate for a route, a page, a job handler and the module's own tables. The rest of §4.7's list (an agent tool, a scheduled job, a setting, a retention class, an erase hook, an action that needs approval, a record type) each arrive with the first built-in module that needs it, as D7 says of the shared services |
+| D28 | How a manifest names a built-in page | A built-in `screens` part lists its `pages`: each an id, a path under the module's own, a label, and whether it is in the menu |
+| D29 | What a built-in route answers when the module is not on | 404, as for a page that is not there. While the module is read-only its reads answer and its writes are refused with the reason. Each route names the permission key it needs |
+| D30 | A built-in module's tables | Its own migration chain, its own version table, and its own metadata, apart from core's. Every table is named from the module's id, in a form that marks where the id ends. The chain runs after core's, in the same step of a deploy |
+| D31 | What proves core runs without built-in code | Built-in code is loaded only when the setting names it, so every lane of CI already builds, starts and tests core without it. Two guards hold that: nothing in core may import the built-in folder, and the jobs that test core delete the folder first |
+| D32 | When a module with a built-in part is present | When its package is loaded on this install and every page its manifest names is one the build registered |
+
 ---
 
 ## 8. How we will know it worked
@@ -398,7 +411,7 @@ The manifest is checked in two steps: its shape, by the Marketplace's own bundle
 | Field | Rule |
 |---|---|
 | `schema` | `automatos-module/v1` |
-| `id` | `<namespace>.<slug>`. The namespace is a lower-case letter, then up to 19 letters or digits, with no hyphen. The slug is a lower-case letter, then up to 29 letters, digits or hyphens, and does not end in one. So the cluster namespace `automatos-m-<namespace>-<slug>` fits in 63 characters, and no two ids share one |
+| `id` | `<namespace>.<slug>`. The namespace is a lower-case letter, then up to 19 letters or digits, with no hyphen. The slug is a lower-case letter, then up to 29 letters, digits or hyphens; it does not end in a hyphen and never has two in a row. So the cluster namespace `automatos-m-<namespace>-<slug>` fits in 63 characters, and no two ids share one |
 | `needs.core` | `>=X.Y.Z` |
 | `needs.modules`, `needs.optional` | Module ids, at most 20 in each. No id is in both, and none is the module's own |
 | `parts` | 1 to 50 |
@@ -581,3 +594,101 @@ Each of these is Gerard's to decide. None is settled by this section.
 4. **The browser's edition.** The menu no longer depends on what was fixed when the frontend was built. Everything else that does (the sign-in pages, for one) is unchanged.
 5. **The operator has no screen.** A package is added through its route.
 6. **Who reads an install request on the hosted service.** The ticket is filed on the asking workspace's own board. On an enterprise install the operator is the customer's own team, who can be members of that workspace. On the hosted service the operator is Automatos, who does not read a customer's board. The design assumes every module is already present there, so the request should not arise; if it does, nobody is told.
+
+---
+
+## 10. The Wave 2 contract
+
+Written on 2 Dec 2026 while planning the Wave 2 build, from a read of `main @ 83d9db9e6`. It says exactly what Wave 2 builds. Where it differs from §4.7, this section holds, and §7 records the difference as a decision (D25 to D32).
+
+**No paid code is written in this wave.** The loader, the page seam and the guards are open core. The built-in module they are proved with lives in the tests and ships in no image.
+
+### 10.1 A built-in package
+
+A built-in module's code is a Python package. Core imports the packages `BUILT_IN_MODULES` names, a comma-separated setting that is empty by default (D25).
+
+```python
+MODULE_ID = "automatos.example"
+
+def register(host):
+    host.add_routes(router)                       # served under /api/m/automatos/example/
+    host.add_page("overview")                     # a screen this build ships
+    host.add_job("sweep", sweep, max_attempts=3)  # the job kind automatos.example:sweep
+    host.add_tables(metadata, MIGRATIONS)         # its own tables and their chain
+```
+
+- **The loader runs once, while the app is being imported,** right after core's routers are mounted **[T]** (`main.py`, `mount_manifest_routers`). A route can only be added then. It imports each package, hands `register` a host for that package's `MODULE_ID`, and closes the registry when the last one returns (D26).
+- **A package that cannot be imported, or whose `register` fails, stops the app from starting,** with the package named. The app is never half loaded.
+- **Every function puts the module's id on what it registers.** A name outside the id, the same thing registered twice, and a registration after the registry closed are each an error that names what was refused.
+- **Two packages with the same `MODULE_ID`** are an error.
+- **Built-in code is trusted code.** It runs inside the app with the app's own rights: its process, its settings and its database. The checks in this section catch mistakes; they are not a sandbox. An operator loads only a package they would let change core.
+- **A built-in module is not allowed by core's default answer,** which allows only a module made of data parts (§9.5). The code that answers the one question on an enterprise install is itself built-in: it registers its answer in §9.5's registry from its own `register`.
+
+### 10.2 The functions the loader hands a module (D27)
+
+| Function | What it registers | The rule |
+|---|---|---|
+| `add_routes(router)` | The module's routes | Once for a module. Core mounts the router under `/api/m/<namespace>/<slug>/` and puts the module's gate on every route in it (§10.3). The module cannot choose another prefix |
+| `permission(name)` | A gate for one route | Returns the dependency a route declares: the caller's role must hold `<id>:<name>` (D16). A route in a built-in router with no such gate stops the app from starting |
+| `add_page(page_id)` | A screen this build ships | The id a manifest's page names (§10.4). The screen itself is in the browser's bundle, under the same id |
+| `add_job(name, handler, …)` | A handler on the durable queue | The job kind is `<id>:<name>`. It takes the queue's own options **[T]** (`core/jobs/registry.py`) |
+| `add_tables(metadata, migrations)` | The module's own tables and their chain | Once for a module (§10.5) |
+
+Not in this wave, each to arrive with the first built-in module that needs it: an agent tool, a scheduled job, a setting, a retention class, a hook that runs when a workspace or a person is erased, an action that needs approval, and a record type (which arrives with the store in Wave 3).
+
+### 10.3 The gate on a built-in route (D29)
+
+Every route under `/api/m/<namespace>/<slug>/` answers only while the module is present, allowed and on in the caller's workspace.
+
+- **Not on:** 404, with a sentence saying the module is not on in this workspace.
+- **Read-only:** GET and HEAD answer. Every other method is refused with the reason.
+- **The caller is a signed-in member,** in one workspace. A server key reaches no built-in route in this wave, and a caller acting across all workspaces is refused.
+- **The permission key** a route names is checked after that, by the role rule of D16.
+- **What stops the app from starting:** a route with no permission key; a route that changes something (any method but GET or HEAD) and names only the `read` key, which a viewer holds; a route that declares OPTIONS; and a route that is not an HTTP route of the module's own router.
+
+### 10.4 Built-in pages
+
+A built-in `screens` part lists its pages (D28):
+
+```json
+{"socket": "screens", "form": "built-in", "pages": [
+  {"id": "overview", "path": "", "label": "Overview", "menu": true},
+  {"id": "incident", "path": "incidents", "label": "Incidents", "menu": true}
+]}
+```
+
+| Field | Rule |
+|---|---|
+| `pages` | 1 to 50, and only on a built-in `screens` part |
+| `id` | A lower-case letter, then up to 31 letters, digits or hyphens. Once in a manifest |
+| `path` | The page's path under `/m/<namespace>/<slug>/`: empty for the module's own page, or up to four segments of lower-case letters, digits and hyphens. Once in a manifest |
+| `label` | 1 to 60 characters, at least one of them visible, and no control character |
+| `menu` | Whether the page has an entry in the module's section of the menu |
+
+- **The row** of a module (§9.3) gives each part its `pages`, each with its `href`.
+- **The menu** (§9.4) gives a module's section one entry for each page whose `menu` is true, in the manifest's order. A module with no such page keeps the one entry it has today. The pages of a part that is left out (§9.1) get no entry, and the browser does not draw them. An entry is active on its own page and the pages under it; the longer match wins **[T]** (`frontend/lib/menu/active.ts`).
+- **In the browser,** `/m/<namespace>/<slug>/<path>` draws the screen the build ships for that page's id, inside `MainLayout`, so inside whichever theme is active **[T]**. When the caller may not use the module, the page says why, as the host's own page does today. A path no page names draws the host's own page.
+- **The screens are compiled in through one file,** `frontend/lib/modules/built-in-pages.ts`: a map from `<module id>/<page id>` to the screen's lazy import. It is committed empty. A build that has an `ee/` folder writes it again from that folder before it builds. So an app with the folder deleted still builds.
+- **Present** (D32): a module with a built-in part is present when its package is loaded and every page its manifest names is one `add_page` registered. Otherwise its reason says what this build lacks.
+
+### 10.5 A built-in module's own tables (D30)
+
+- **Its own metadata.** Core creates every table on its own model base at each start **[T]** (`core/database/database.py`, `create_tables`). A module's tables are on metadata of their own, so only the module's chain creates them.
+- **Named from the id.** Every table is `m_<namespace>__<slug>__<name>`: two underscores after the namespace and two after the slug, and a hyphen in the slug written as one underscore. A name holds no two underscores in a row. So the pair always marks where the id ends, and no module's tables can fall inside another's names. Another name is refused when the tables are registered, and a migration that makes or drops a table outside the module's own, or in another schema, is refused and undone. That check compares table names before and after: it catches a mistake, and it does not stop a migration from changing a table that already exists (§10.1).
+- **Its own chain.** The module's migrations are in its own folder, and its version table is `m_<namespace>__<slug>__version`. Core's `alembic/versions`, its one head and the tests that pin it are untouched.
+- **Run with core's.** The step of a deploy that runs core's migrations **[T]** (`docker-entrypoint.sh`) then runs each loaded module's chain, one chain at a time across the install, so two replicas that start together cannot run one twice. With no built-in module it does nothing.
+- **Erased with the workspace.** A table with a `workspace_id` column is found and emptied when a workspace is erased, as core's are **[T]** (`services/workspace_purge.py`).
+
+### 10.6 Core runs without it (D31)
+
+- **Nothing loads built-in code unless the setting names it,** and no test or image of core sets it. So every lane already builds, starts and tests core without built-in code.
+- **Guard one:** a test fails when any file of core imports the built-in folder. The backend has one; the browser side has one, which allows only the generated file of §10.4.
+- **Guard two:** the jobs that test core (the backend's shards and the frontend's) delete `orchestrator/ee` and `frontend/ee` as their first step. So every test of core runs with the folders gone, at no extra cost. While neither folder exists the step does nothing.
+
+### 10.7 What Wave 2 leaves open
+
+Each of these is Gerard's to decide.
+
+1. **The rest of the loader's functions** (D27). Seven of §4.7's list are not built. Each opens a seam in a part of core that has no built-in caller yet: the tool plane, the scheduler, erasure. Recommended: each arrives with the first module that needs it.
+2. **A built-in page in the browser lane.** No built-in page exists to load there. The page seam is proved by unit tests with a screen that lives in the tests.
+3. **A person's erasure.** The hook that runs when a person is erased is one of the seven functions above. Until it exists, a built-in module's tables are handled as core's own are.
