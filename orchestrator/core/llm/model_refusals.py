@@ -121,11 +121,14 @@ def unavailable_reason(db: Any, agent: Any) -> Optional[str]:
 
 
 def _route_is_retired(db: Any, provider: Optional[str], model: str) -> bool:
+    """Is the catalogue row for ``model`` on ``provider`` deprecated? Never on a provider whose refusals
+    are not remembered (your own model server, PRD-285 B11): nothing deprecates its rows, and since
+    Wave 4 (§5.12) a name there is held once per server, so a read by provider and name is not one row."""
     from core.llm.providers import normalize_slug
     from core.models.core import LLMModel
 
     route = normalize_slug(provider)
-    if not route:
+    if not route or not remembers_refusals(route):
         return False
     status = (
         db.query(LLMModel.status)
