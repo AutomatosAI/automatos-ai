@@ -564,8 +564,11 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] An agent running by fallback says which provider serves it (R6).
   - [ ] The Models tab and the closed field show it. Seen in a browser, by deleting a key an agent depends on.
 - **US-409: A model with no known price is not run on the install's key** (D28).
-  - [ ] Where the edition bills, a call on the install's key for a model with no known price is refused before it is made, with the reason and the way out (a key of your own).
-  - [ ] A call on the workspace's own key, and any call where the edition does not bill, is not checked.
+  - [x] Where the edition bills, a call on the install's key for a model with no known price is refused before it is made, with the reason and the way out (a key of your own).
+  - [x] A call on the workspace's own key, and any call where the edition does not bill, is not checked.
+  - As built: `core/llm/unpriced_call.py`, one call in `LLMManager._credit_gate` before the credit check, on the gate's thread. "No known price" is the meter's own answer (`usage_tracker.resolve_price`, `source` `none`), read for the install's key and no workspace, which on the install's key is the same answer for every workspace: the route's row, another row of the id, OpenRouter's cache and the static maps all count; a row whose price is NULL does not. A provider that reports each call's cost (OpenRouter) or charges nothing (NVIDIA, your own model server) is never refused and nothing is read for it. The credit check's own exemptions are reused (`gate.exempt_from_credits`): the workspace's own key, no workspace, an edition that does not bill, overhead.
+  - The refusal is a credit stop of its own code, `model_unpriced`: "<model> has no published price, so it cannot be paid with credits. Use a key of your own for <Provider>." (where the install keeps keys to itself: "This install's administrator sets the keys.").
+  - The answer, priced or not, is kept for 30 seconds in each process (`PRICE_ANSWER_TTL_SECONDS`), so a refresh that brings a price lets the model run within 30 seconds. A failed read refuses the call ("could not be checked just now") and is not kept.
 - **US-410: The daily key check reaches every key** (D30).
   - [ ] A key the check could not reach records when it was tried, and the next run takes the longest untried first.
 - **US-406: The owner is told once** (D11).
