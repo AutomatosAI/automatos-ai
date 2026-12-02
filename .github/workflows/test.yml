@@ -230,6 +230,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # PRD-288 Wave 2 (US-202, PRD §10.6): core is tested without built-in code. Built-in code is
+      # loaded only when BUILT_IN_MODULES names it, and nothing in this workflow sets it. Deleting the
+      # folders as well proves that no file of core needs them in order to import, build or pass.
+      # Neither folder exists yet: this is a no-op until one does.
+      - name: Remove built-in code (core is tested without it)
+        working-directory: ${{ github.workspace }}
+        run: rm -rf orchestrator/ee frontend/ee
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -1698,6 +1706,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # PRD-288 Wave 2 (US-202, PRD §10.6): core is tested without built-in code. Built-in code is
+      # loaded only when BUILT_IN_MODULES names it, and nothing in this workflow sets it. Deleting the
+      # folders as well proves that no file of core needs them in order to import, build or pass.
+      # Neither folder exists yet: this is a no-op until one does.
+      - name: Remove built-in code (core is tested without it)
+        working-directory: ${{ github.workspace }}
+        run: rm -rf orchestrator/ee frontend/ee
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
