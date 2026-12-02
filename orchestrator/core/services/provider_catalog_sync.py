@@ -22,8 +22,10 @@ Fills ``llm_models`` with one row per ROUTE — ``(serving_provider, model_id)``
   provider's own models list with the key the workspace's calls use, borrowing
   size, price and abilities from OpenRouter's row for the same model
   (``core.services.keyed_catalog_sync``).
-- ``bedrock`` (PRD-287 US-203): the built-in list in ``core.llm.bedrock_catalog``,
-  for the install's region, on an install with no lock; no network call
+- ``bedrock`` (PRD-287 US-203): Bedrock's own list (its system-defined inference
+  profiles and on-demand text models) for the install's region, read with the
+  install's own AWS credentials on an install with no lock, with facts from the
+  table in ``core.llm.bedrock_catalog`` where it matches
   (``core.services.bedrock_list_sync``). A locked install keeps its own seeding.
 
 Azure and HuggingFace have no list here: Azure's deployments are named by the
@@ -203,7 +205,8 @@ class ProviderCatalogSync:
         return run_keyed_sync(self, provider, workspace_id=workspace_id)
 
     def sync_bedrock(self) -> Dict[str, Any]:
-        """Bedrock's built-in list, for the install's region, on an install with no lock (PRD-287 US-203)."""
+        """Bedrock's own model list, read with the install's own credentials (never a workspace's key), on
+        an install with no lock (PRD-287 US-203)."""
         from core.services.bedrock_list_sync import run_bedrock_sync
 
         return run_bedrock_sync(self)
@@ -273,18 +276,23 @@ class ProviderCatalogSync:
             logger.error("[CatalogSync] NVIDIA sync failed: %s", exc)
             raise
 
-    def _deprecate_unlisted(self, serving_provider: str, kept: List[str]) -> int:
+    def _deprecate_unlisted(self, serving_provider: str, kept: List[str], install_rows_only: bool = False) -> int:
         """Active routes of ``serving_provider`` missing from ``kept`` are marked deprecated. An empty
-        ``kept`` (an empty answer, or one with no chat model) deprecates nothing (PRD-287 R9)."""
+        ``kept`` (an empty answer, or one with no chat model) deprecates nothing (PRD-287 R9).
+        ``install_rows_only``: a route that belongs to a workspace is never touched (Bedrock's list,
+        PRD-287 US-203)."""
         if not kept:
             return 0
+        unlisted = [
+            LLMModel.serving_provider == serving_provider,
+            LLMModel.status == "active",
+            ~LLMModel.model_id.in_(kept),
+        ]
+        if install_rows_only:
+            unlisted = [*unlisted, LLMModel.workspace_id.is_(None)]
         deprecated = (
             self.db.query(LLMModel)
-            .filter(
-                LLMModel.serving_provider == serving_provider,
-                LLMModel.status == "active",
-                ~LLMModel.model_id.in_(kept),
-            )
+            .filter(*unlisted)
             .update({"status": "deprecated"}, synchronize_session=False)
         )
         return int(deprecated or 0)

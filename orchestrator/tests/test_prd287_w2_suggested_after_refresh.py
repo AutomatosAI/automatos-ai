@@ -6,13 +6,13 @@
   its one is no longer active; an active one is kept; nothing when the named row is not in the catalogue.
 * A refresh that fails, is skipped or brings nothing applies nothing. A failure while applying the name is
   logged and the refresh stands, with its answer as it was. Under an install lock nothing is applied.
-* The lists lane's refreshes (the four keyed lists, and Bedrock's built-in list) never move or remove a mark
+* The lists lane's refreshes (the four keyed lists, and Bedrock's own list) never move or remove a mark
   on an active row, with a workspace's own key or the install's, and never mark a row they add unless it is
   the release's name.
 
 The release's names are replaced for a test where the test needs a name its fake list carries; the real
 names are left as they are. Real Postgres (CI) where a row is written; the lists are answered by the lists
-lane's own fakes (``test_prd287_w2_lists_read_with_a_key``).
+lane's own fakes (``test_prd287_w2_lists_read_with_a_key``, ``test_prd287_w2_bedrock_own_list``).
 """
 from __future__ import annotations
 
@@ -23,16 +23,16 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from core.llm import bedrock_catalog, model_policy_install
+from core.llm import model_policy_install
 from core.llm import suggested_models as suggested
-from core.llm.bedrock_catalog import EMBEDDINGS_CATEGORY
 from core.llm.model_policy_install import InstallModelPolicy
 from core.services.provider_catalog_sync import ProviderCatalogSync
+from tests.test_prd287_w2_bedrock_own_list import LISTED as BEDROCK_LISTED
+from tests.test_prd287_w2_bedrock_own_list import FakeBedrock
+from tests.test_prd287_w2_bedrock_own_list import answering as bedrock_answering
 from tests.test_prd287_w2_lists_read_with_a_key import CASES, DEEPSEEK_BASE, _answering, _key, _Recorded
 
 KEYED = list(CASES)
-BEDROCK_LISTED = [f"eu.{base}" for base, meta in bedrock_catalog._CATALOG_ENTRIES.items()
-                  if meta.category != EMBEDDINGS_CATEGORY]
 A_LOCK = InstallModelPolicy(provider="bedrock", allowed_models=("m",), default_model="m", system_model="m",
                             embedding_model="e")
 
@@ -290,6 +290,7 @@ def test_each_keyed_list_marks_a_row_it_adds_only_when_it_is_the_release_name(ca
 def test_bedrocks_list_leaves_an_existing_mark_alone_and_marks_no_row_it_adds(catalog, monkeypatch):
     _unmark(catalog, "bedrock")
     _route(catalog, "bedrock", BEDROCK_LISTED[0], marked=True)
+    bedrock_answering(monkeypatch, FakeBedrock())
 
     result = ProviderCatalogSync(catalog).sync("bedrock")
 
@@ -300,6 +301,7 @@ def test_bedrocks_list_leaves_an_existing_mark_alone_and_marks_no_row_it_adds(ca
 def test_bedrocks_list_marks_a_row_it_adds_only_when_it_is_the_release_name(catalog, monkeypatch):
     _unmark(catalog, "bedrock")
     assert suggested.release_model_id("bedrock") is None  # the real release names none for Bedrock
+    bedrock_answering(monkeypatch, FakeBedrock())
 
     ProviderCatalogSync(catalog).sync("bedrock")
     assert _marked(catalog, "bedrock") == []

@@ -1,64 +1,271 @@
-"""PRD-287 Wave 2 (US-203, D13): Bedrock's built-in list on an install with no lock, for its region.
+"""PRD-287 Wave 2 (US-203, D27): Bedrock refreshes from its own list, read with the install's own credentials.
 
-* The built-in list in ``core.llm.bedrock_catalog`` is one more list of the catalogue refresh, read with no
-  network call: every chat model of it (embeddings left out), as the install region's geographic inference
-  profile (``eu.…`` in an ``eu-*`` region), as written in a region no geography names.
-* It adds rows and retires nothing: a row the catalogue holds keeps its state, and a Bedrock row the list
-  does not name is not touched.
-* Under any install lock it does nothing, so a locked install's catalogue is exactly the lock's seeding.
-* The daily refresh takes Bedrock where the install can call it, the pod's own role included.
+* The list is what the install's account can call for chat in its region: its system-defined inference
+  profiles of text models, then its on-demand text models. Embeddings, image, legacy and reranker models,
+  application profiles and models served only through a profile are left out.
+* The read is bounded (pages, entries, a deadline) and validated; a refusal, missing credentials, a timeout,
+  a cap reached or an answer not in the form expected fails with a plain reason, carrying nothing AWS said.
+* The client takes no key: the pod's role, or the environment's credentials only while they count for chat;
+  otherwise refused. A workspace's Bedrock key is never read for the list.
+* Facts: the built-in table's where it matches the id; else Bedrock's name and nothing else, never the
+  table's defaults.
+* R9 and R10: listed install routes are set active, the install's unlisted Bedrock routes retired, a
+  workspace's never touched; a failure or an empty list changes nothing. Under any lock: nothing.
 
-Real Postgres where a row is written (``llm_models``; the sync-job table as a temp table, as test_829
-makes it).
+Bedrock is answered by a fake client (``FakeBedrock``), page by page: no network, no AWS. Real Postgres
+where a row is written (``llm_models``; the sync-job table as a temp table, as test_829 makes it).
 """
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace as NS
+from typing import Any, Dict, Optional, Sequence
+from uuid import uuid4
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError, ReadTimeoutError
 from sqlalchemy import text
 
-from core.llm import bedrock_catalog
-from core.llm.bedrock_catalog import EMBEDDINGS_CATEGORY, builtin_chat_model_ids, builtin_route_values
-from core.llm.model_policy_install import InstallModelPolicy, profile_prefix_for_region
+from core.llm import bedrock_catalog, model_policy_install
+from core.llm.clients import bedrock_client
+from core.llm.model_policy_install import InstallModelPolicy
+from core.services import bedrock_list_sync
+from core.services import bedrock_model_list as model_list
+from core.services.bedrock_model_list import BedrockListError
 from core.services.provider_catalog_sync import ProviderCatalogSync
 
-CHAT_ENTRIES = [base for base, meta in bedrock_catalog._CATALOG_ENTRIES.items()
-                if meta.category != EMBEDDINGS_CATEGORY]
+REGION = "eu-west-1"
+NOVA = "amazon.nova-pro-v1:0"  # on demand, in the table
+SONNET = "anthropic.claude-sonnet-4-5-20250929-v1:0"  # only through a profile; the table matches its prefix
+UNKNOWN = "mistral.m287-test-v1:0"  # on demand, not in the table
+EMBED = "amazon.titan-embed-text-v2:0"
 
 
-# ── the list, for the install's region ──────────────────────────────────────
+def _model(model_id: str, name: str, outputs: Sequence[str] = ("TEXT",), types: Sequence[str] = ("ON_DEMAND",),
+           status: str = "ACTIVE") -> Dict[str, Any]:
+    """One ``FoundationModelSummary`` as the SDK returns it."""
+    return {"modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/{model_id}", "modelId": model_id,
+            "modelName": name, "providerName": "Test", "inputModalities": ["TEXT"],
+            "outputModalities": list(outputs), "responseStreamingSupported": True,
+            "inferenceTypesSupported": list(types), "modelLifecycle": {"status": status}}
 
 
-@pytest.mark.parametrize("region, prefix", [
-    ("eu-west-1", "eu."), ("eu-central-1", "eu."), ("us-east-1", "us."), ("us-west-2", "us."),
-    ("ap-southeast-2", "apac."), ("ap-northeast-1", "apac."), ("ca-central-1", None), ("", None), (None, None),
+def _profile(profile_id: str, name: str, model_id: str, kind: str = "SYSTEM_DEFINED") -> Dict[str, Any]:
+    """One ``InferenceProfileSummary``: the same model in two regions of its geography."""
+    return {"inferenceProfileId": profile_id, "inferenceProfileName": name, "status": "ACTIVE", "type": kind,
+            "inferenceProfileArn": f"arn:aws:bedrock:{REGION}::inference-profile/{profile_id}",
+            "models": [{"modelArn": f"arn:aws:bedrock:{region}::foundation-model/{model_id}"}
+                       for region in (REGION, "eu-central-1")]}
+
+
+MODELS = (
+    _model(NOVA, "Nova Pro"),
+    _model(SONNET, "Claude Sonnet 4.5", types=("INFERENCE_PROFILE",)),
+    _model(EMBED, "Titan Text Embeddings V2", outputs=("EMBEDDING",)),
+    _model("stability.sd287-test-v1:0", "Image 287", outputs=("IMAGE",)),
+    _model("meta.l287-old-v1:0", "Old 287", status="LEGACY"),
+    _model("cohere.rerank-v3-5:0", "Rerank 3.5"),
+    _model(f"{NOVA}:300k", "Nova Pro 300k", types=("PROVISIONED",)),
+    _model(UNKNOWN, "M287 Test"),
+)
+PROFILES = (
+    _profile(f"eu.{NOVA}", "EU Nova Pro", NOVA),
+    _profile("eu.amazon.titan-embed-287", "EU Titan Embeddings", EMBED),
+    _profile(f"eu.{SONNET}", "EU Claude Sonnet 4.5", SONNET),
+    _profile("eu.meta.l287-old-v1:0", "EU Old 287", "meta.l287-old-v1:0"),
+    _profile("eu.anthropic.not-listed-287", "EU Not listed", "anthropic.not-listed-287"),
+    _profile("app-287", "An application profile", NOVA, kind="APPLICATION"),
+)
+LISTED = [f"eu.{NOVA}", f"eu.{SONNET}", NOVA, UNKNOWN]
+
+
+class FakeBedrock:
+    """Bedrock's control plane, answering from lists; the profiles in pages of ``page_size``."""
+
+    def __init__(self, models: Sequence[Dict[str, Any]] = MODELS, profiles: Sequence[Dict[str, Any]] = PROFILES,
+                 page_size: int = 1000, failure: Optional[Exception] = None, models_answer: Any = None,
+                 profiles_answer: Any = None) -> None:
+        self.models, self.profiles, self.page_size = list(models), list(profiles), page_size
+        self.failure, self.models_answer, self.profiles_answer = failure, models_answer, profiles_answer
+        self.calls: list = []
+
+    def list_foundation_models(self, **params: Any) -> Any:
+        self.calls.append(("ListFoundationModels", params))
+        if self.failure is not None:
+            raise self.failure
+        return self.models_answer if self.models_answer is not None else {"modelSummaries": self.models}
+
+    def list_inference_profiles(self, **params: Any) -> Any:
+        self.calls.append(("ListInferenceProfiles", params))
+        if self.profiles_answer is not None:
+            return self.profiles_answer
+        start = int(params.get("nextToken") or 0)
+        end = start + self.page_size
+        answer: Dict[str, Any] = {"inferenceProfileSummaries": self.profiles[start:end]}
+        return {**answer, "nextToken": str(end)} if end < len(self.profiles) else answer
+
+
+def answering(monkeypatch, client: FakeBedrock) -> list:
+    """Bedrock's list is read from ``client``, and the install may read it; the regions asked are recorded."""
+    regions: list = []
+
+    def _client(region: str) -> FakeBedrock:
+        regions.append(region)
+        return client
+
+    monkeypatch.setattr(model_list, "_client", _client)
+    monkeypatch.setattr(bedrock_client, "install_reads_list", lambda: True)
+    return regions
+
+
+def _ids(listed) -> list:
+    return [model.model_id for model in listed]
+
+
+# ── the list ────────────────────────────────────────────────────────────────
+
+
+def test_the_list_is_the_chat_profiles_then_the_on_demand_text_models(monkeypatch):
+    regions = answering(monkeypatch, FakeBedrock())
+
+    listed = model_list.read_bedrock_list(REGION)
+
+    assert _ids(listed) == LISTED
+    assert [model.display_name for model in listed] == ["EU Nova Pro", "EU Claude Sonnet 4.5", "Nova Pro", "M287 Test"]
+    assert regions == [REGION]
+
+
+def test_each_operation_asks_for_what_the_install_can_call_for_chat(monkeypatch):
+    client = FakeBedrock()
+    answering(monkeypatch, client)
+
+    model_list.read_bedrock_list(REGION)
+
+    assert client.calls == [("ListFoundationModels", {"byOutputModality": "TEXT"}),
+                            ("ListInferenceProfiles", {"typeEquals": "SYSTEM_DEFINED", "maxResults": 1000})]
+
+
+def test_the_profiles_are_read_page_by_page(monkeypatch):
+    client = FakeBedrock(page_size=2)
+    answering(monkeypatch, client)
+
+    assert _ids(model_list.read_bedrock_list(REGION)) == LISTED
+    tokens = [params.get("nextToken") for name, params in client.calls if name == "ListInferenceProfiles"]
+    assert tokens == [None, "2", "4"]
+
+
+def test_an_entry_without_a_usable_id_is_skipped(monkeypatch):
+    junk = ["not an entry", {"modelId": 287}, {**_model(NOVA, "x"), "modelId": "no-dot"}, {}]
+    answering(monkeypatch, FakeBedrock(models=[*junk, *MODELS]))
+
+    assert _ids(model_list.read_bedrock_list(REGION)) == LISTED
+
+
+@pytest.mark.parametrize("client", [
+    FakeBedrock(models_answer=["not", "an", "object"]),
+    FakeBedrock(models_answer={"modelSummaries": {"not": "a list"}}),
+    FakeBedrock(profiles_answer={"inferenceProfileSummaries": "not a list"}),
+    FakeBedrock(profiles_answer={"inferenceProfileSummaries": [], "nextToken": 287}),
+    FakeBedrock(profiles_answer={"inferenceProfileSummaries": [], "nextToken": "t" * 2049}),
 ])
-def test_the_regions_geography(region, prefix):
-    assert profile_prefix_for_region(region) == prefix
+def test_an_answer_not_in_the_form_expected_fails(monkeypatch, client):
+    answering(monkeypatch, client)
+
+    with pytest.raises(BedrockListError, match="not in the form expected"):
+        model_list.read_bedrock_list(REGION)
 
 
-def test_the_list_is_every_chat_model_as_the_regions_profile():
-    ids = builtin_chat_model_ids("eu-west-1")
-    assert ids == [f"eu.{base}" for base in CHAT_ENTRIES]
-    assert not any("embed" in model_id for model_id in ids)
-    assert len(CHAT_ENTRIES) == len(bedrock_catalog._CATALOG_ENTRIES) - 1  # the one embeddings model
+def test_more_profile_pages_than_the_cap_fail(monkeypatch):
+    monkeypatch.setattr(model_list, "LIST_MAX_PAGES", 2)
+    answering(monkeypatch, FakeBedrock(page_size=1))
+
+    with pytest.raises(BedrockListError, match="pages"):
+        model_list.read_bedrock_list(REGION)
 
 
-def test_a_region_no_geography_names_lists_the_ids_as_written():
-    assert builtin_chat_model_ids("ca-central-1") == CHAT_ENTRIES
+def test_more_entries_than_the_cap_fail(monkeypatch):
+    monkeypatch.setattr(model_list, "LIST_MAX_ENTRIES", len(MODELS) + 1)
+    answering(monkeypatch, FakeBedrock())
+
+    with pytest.raises(BedrockListError, match="more than"):
+        model_list.read_bedrock_list(REGION)
 
 
-def test_a_rows_state_is_only_a_new_rows_and_its_facts_are_the_lists():
-    from datetime import datetime
+def test_a_read_past_its_deadline_fails(monkeypatch):
+    ticks = iter([0.0, model_list.LIST_DEADLINE_SECONDS + 1])
+    monkeypatch.setattr(model_list, "_clock", lambda: next(ticks))
+    answering(monkeypatch, FakeBedrock())
 
-    values, insert_only = builtin_route_values("eu.amazon.nova-pro-v1:0", datetime(2026, 12, 2))
-    meta = bedrock_catalog.resolve_bedrock_model_metadata("eu.amazon.nova-pro-v1:0")
-    assert "status" not in values and insert_only["status"] == "active"
-    assert values["display_name"] == meta.display_name and "(Bedrock EU)" in values["display_name"]
-    assert (values["context_window"], values["input_cost_per_1k_tokens"]) == (
-        meta.context_window, meta.input_cost_per_1k_tokens)
-    assert "supports_reasoning" not in values  # the list does not say: left empty, never False
+    with pytest.raises(BedrockListError, match="too long"):
+        model_list.read_bedrock_list(REGION)
+
+
+ARN_TEXT = "User: arn:aws:sts::123456789012:assumed-role/r287/s287 is not authorized"
+
+
+def _refused(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": ARN_TEXT}}, "ListFoundationModels")
+
+
+@pytest.mark.parametrize("failure, plain", [
+    (_refused("AccessDeniedException"), model_list.ACCESS_DENIED),
+    (_refused("ThrottlingException"), model_list.THROTTLED),
+    (_refused("ValidationException"), model_list.REFUSED.format(code="ValidationException")),
+    (NoCredentialsError(), model_list.NO_CREDENTIALS),
+    (ReadTimeoutError(endpoint_url="https://bedrock.test"), model_list.TOO_SLOW),
+    (EndpointConnectionError(endpoint_url="https://bedrock.test"), model_list.UNREACHABLE),
+])
+def test_a_failure_is_worded_plainly_with_nothing_aws_said(monkeypatch, failure, plain):
+    answering(monkeypatch, FakeBedrock(failure=failure))
+
+    with pytest.raises(BedrockListError) as raised:
+        model_list.read_bedrock_list(REGION)
+
+    assert str(raised.value) == plain
+    assert "arn:" not in str(raised.value) and "123456789012" not in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+def test_access_denied_names_the_two_permissions_the_role_needs():
+    assert "bedrock:ListFoundationModels" in model_list.ACCESS_DENIED
+    assert "bedrock:ListInferenceProfiles" in model_list.ACCESS_DENIED
+
+
+# ── the client: the install's own credentials only ──────────────────────────
+
+
+def _install(monkeypatch, role: bool, environment: bool) -> list:
+    """The install's two switches; boto3's client constructor recorded, never run."""
+    from config import config
+
+    monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", role)
+    monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", environment)
+    built: list = []
+    monkeypatch.setattr(bedrock_client, "boto3", NS(client=lambda *args, **kwargs: built.append((args, kwargs))))
+    return built
+
+
+def test_the_list_client_is_refused_when_the_install_may_use_no_credentials(monkeypatch):
+    built = _install(monkeypatch, role=False, environment=False)
+
+    assert bedrock_client.install_reads_list() is False
+    with pytest.raises(ValueError, match="install's own AWS credentials"):
+        bedrock_client.list_client(REGION)
+    assert built == []
+
+
+@pytest.mark.parametrize("role, environment", [(True, False), (False, True)])
+def test_the_list_client_is_bounded_and_carries_no_key(monkeypatch, role, environment):
+    built = _install(monkeypatch, role=role, environment=environment)
+
+    bedrock_client.list_client(REGION)
+
+    (args, kwargs), = built
+    assert args == ("bedrock",) and set(kwargs) == {"config"}  # the default chain: no key is passed
+    config = kwargs["config"]
+    assert (config.region_name, config.connect_timeout, config.read_timeout) == (
+        REGION, bedrock_client.LIST_CONNECT_TIMEOUT_SECONDS, bedrock_client.LIST_READ_TIMEOUT_SECONDS)
+    assert config.retries == {"total_max_attempts": bedrock_client.LIST_TOTAL_ATTEMPTS, "mode": "standard"}
 
 
 # ── on Postgres (CI) ────────────────────────────────────────────────────────
@@ -66,107 +273,192 @@ def test_a_rows_state_is_only_a_new_rows_and_its_facts_are_the_lists():
 
 @pytest.fixture
 def catalog(db_session, monkeypatch):
-    """The real llm_models, the sync-job table as a temp table; no lock; the install in ``eu-west-1``."""
+    """The real llm_models, the sync-job table as a temp table; no lock; the install in ``eu-west-1``;
+    Bedrock answered by the fake."""
     from sqlalchemy.schema import CreateTable
 
     from config import config
-    from core.llm import model_policy_install
     from core.models.openrouter_cache import OpenRouterSyncJob
 
     ddl = str(CreateTable(OpenRouterSyncJob.__table__).compile(dialect=db_session.bind.dialect))
     db_session.execute(text(ddl.replace("CREATE TABLE", "CREATE TEMP TABLE", 1)))
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: None)
-    monkeypatch.setattr(config, "AWS_REGION", "eu-west-1")
+    monkeypatch.setattr(config, "AWS_REGION", REGION)
     return db_session
 
 
-def _route(db, model_id: str, status: str) -> None:
+def _route(db, model_id: str, status: str, workspace_id: Optional[str] = None) -> None:
     db.execute(text(
         "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
-        "max_output_tokens, status) VALUES ('aws_bedrock', 'bedrock', :m, 'Old name', 1000, 100, :s)"),
-        {"m": model_id, "s": status})
+        "max_output_tokens, status, workspace_id) VALUES ('aws_bedrock', 'bedrock', :m, 'Old name', 1000, 100, "
+        ":s, CAST(:w AS uuid))"), {"m": model_id, "s": status, "w": workspace_id})
 
 
-def _status(db, model_id: str):
-    return db.execute(text("SELECT status FROM llm_models WHERE serving_provider = 'bedrock' AND model_id = :m "
-                           "AND workspace_id IS NULL"), {"m": model_id}).scalar()
+def _row(db, model_id: str, workspace_id: Optional[str] = None) -> Dict[str, Any]:
+    return dict(db.execute(text(
+        "SELECT status, display_name, context_window, max_output_tokens, input_cost_per_1k_tokens, "
+        "output_cost_per_1k_tokens, supports_functions, supports_vision, sourcing FROM llm_models "
+        "WHERE serving_provider = 'bedrock' AND model_id = :m AND workspace_id IS NOT DISTINCT FROM "
+        "CAST(:w AS uuid)"), {"m": model_id, "w": workspace_id}).mappings().one())
 
 
-def test_bedrock_is_syncable_and_says_when_it_ran(catalog):
+def test_bedrock_is_syncable_and_says_when_it_ran(catalog, monkeypatch):
     from api.llm_marketplace import sync_status
 
+    answering(monkeypatch, FakeBedrock())
     assert "bedrock" in sync_status(db=catalog)["syncable"]
     assert sync_status(db=catalog)["last_synced"]["bedrock"] is None
     ProviderCatalogSync(catalog).sync("bedrock")
     assert sync_status(db=catalog)["last_synced"]["bedrock"] is not None
 
 
-def test_an_install_with_no_lock_gets_the_built_in_list_for_its_region(catalog):
+def test_an_install_with_no_lock_gets_bedrocks_own_list_for_its_region(catalog, monkeypatch):
+    regions = answering(monkeypatch, FakeBedrock())
+
     result = ProviderCatalogSync(catalog).sync("bedrock")
 
-    expected = [f"eu.{base}" for base in CHAT_ENTRIES]
-    assert (result["status"], result["models_synced"], result["deprecated"]) == ("completed", len(expected), 0)
-    assert result["region"] == "eu-west-1"
-    assert all(_status(catalog, model_id) == "active" for model_id in expected)
-    nova = catalog.execute(text(
-        "SELECT display_name, input_cost_per_1k_tokens, sourcing FROM llm_models "
-        "WHERE serving_provider = 'bedrock' AND model_id = 'eu.amazon.nova-pro-v1:0'")).mappings().first()
-    meta = bedrock_catalog.resolve_bedrock_model_metadata("eu.amazon.nova-pro-v1:0")
-    assert (nova["display_name"], nova["input_cost_per_1k_tokens"], nova["sourcing"]) == (
-        meta.display_name, meta.input_cost_per_1k_tokens, "direct")
+    assert (result["status"], result["models_synced"], result["region"]) == ("completed", len(LISTED), REGION)
+    assert regions == [REGION]
+    assert all(_row(catalog, model_id)["status"] == "active" for model_id in LISTED)
     assert catalog.execute(text("SELECT status FROM openrouter_sync_jobs WHERE job_type = 'bedrock_sync' "
                                 "ORDER BY id DESC LIMIT 1")).scalar() == "completed"
 
 
-def test_the_list_adds_rows_and_changes_no_rows_state(catalog):
-    listed = f"eu.{CHAT_ENTRIES[0]}"
-    _route(catalog, listed, "inactive")                    # a row a former lock deactivated
-    _route(catalog, "bedrock-287-not-in-the-list", "active")
+@pytest.mark.parametrize("model_id", [f"eu.{NOVA}", f"eu.{SONNET}", NOVA])
+def test_an_id_the_table_matches_gets_the_tables_facts(catalog, monkeypatch, model_id):
+    answering(monkeypatch, FakeBedrock())
 
     ProviderCatalogSync(catalog).sync("bedrock")
 
-    assert _status(catalog, listed) == "inactive"          # never brought back
-    assert _status(catalog, "bedrock-287-not-in-the-list") == "active"  # never retired
-    refreshed = catalog.execute(text("SELECT display_name FROM llm_models WHERE serving_provider = 'bedrock' "
-                                     "AND model_id = :m"), {"m": listed}).scalar()
-    assert refreshed == bedrock_catalog.resolve_bedrock_model_metadata(listed).display_name  # facts refresh
+    row, meta = _row(catalog, model_id), bedrock_catalog.table_metadata(model_id)
+    assert (row["display_name"], row["context_window"], row["input_cost_per_1k_tokens"], row["sourcing"]) == (
+        meta.display_name, meta.context_window, meta.input_cost_per_1k_tokens, "direct")
+
+
+def test_an_id_the_table_does_not_match_gets_bedrocks_name_and_nothing_guessed(catalog, monkeypatch):
+    answering(monkeypatch, FakeBedrock())
+    assert bedrock_catalog.table_metadata(UNKNOWN) is None
+
+    ProviderCatalogSync(catalog).sync("bedrock")
+
+    row = _row(catalog, UNKNOWN)
+    assert row["display_name"] == "M287 Test"
+    assert (row["context_window"], row["max_output_tokens"]) == (0, 0)
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (None, None)
+    assert (row["supports_functions"], row["supports_vision"]) == (None, None)
+    assert row["context_window"] != bedrock_catalog.DEFAULT_BEDROCK_CONTEXT_WINDOW  # never the table's defaults
+
+
+def test_the_install_list_retires_its_unlisted_routes_and_never_a_workspaces(catalog, monkeypatch, seed_workspace):
+    workspace = seed_workspace()
+    _route(catalog, "bedrock.r287-gone-v1:0", "active")
+    _route(catalog, "bedrock.r287-gone-v1:0", "active", workspace_id=workspace)
+    _route(catalog, UNKNOWN, "inactive")  # listed: the install's list sets it active
+    answering(monkeypatch, FakeBedrock())
+
+    result = ProviderCatalogSync(catalog).sync("bedrock")
+
+    assert result["deprecated"] >= 1
+    assert _row(catalog, "bedrock.r287-gone-v1:0")["status"] == "deprecated"
+    assert _row(catalog, "bedrock.r287-gone-v1:0", workspace)["status"] == "active"
+    assert _row(catalog, UNKNOWN)["status"] == "active"
+
+
+def test_an_empty_list_changes_no_rows_state(catalog, monkeypatch):
+    _route(catalog, "bedrock.r287-kept-v1:0", "active")
+    answering(monkeypatch, FakeBedrock(models=(), profiles=()))
+
+    result = ProviderCatalogSync(catalog).sync("bedrock")
+
+    assert (result["status"], result["models_synced"], result["deprecated"]) == ("completed", 0, 0)
+    assert _row(catalog, "bedrock.r287-kept-v1:0")["status"] == "active"
+
+
+def test_a_workspaces_save_reads_with_the_install_credentials_never_its_key(catalog, monkeypatch):
+    from core.llm import key_resolver
+
+    def _never(*_args, **_kwargs):
+        raise AssertionError("a key was resolved for Bedrock's list")
+
+    monkeypatch.setattr(key_resolver, "resolve_provider_key", _never)
+    regions = answering(monkeypatch, FakeBedrock())
+
+    result = ProviderCatalogSync(catalog).sync("bedrock", workspace_id=uuid4())
+
+    assert result["status"] == "completed" and regions == [REGION]
+
+
+# ── nothing changes: a lock, no install credentials, a failure ──────────────
 
 
 class _Untouched:
     """A session that refuses every read and write."""
 
     def __getattr__(self, name):
-        raise AssertionError(f"a locked install's catalogue was touched ({name})")
+        raise AssertionError(f"the catalogue was touched ({name})")
 
 
 @pytest.mark.parametrize("locked_to", ["bedrock", "own_server"])
-def test_under_any_install_lock_the_list_does_nothing(monkeypatch, locked_to):
-    from core.llm import model_policy_install
-
+def test_under_any_install_lock_the_list_is_not_read(monkeypatch, locked_to):
     lock = InstallModelPolicy(provider=locked_to, allowed_models=("m",), default_model="m", system_model="m",
                               embedding_model="e")
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: lock)
+    client = FakeBedrock()
+    answering(monkeypatch, client)
 
     result = ProviderCatalogSync(_Untouched()).sync("bedrock")
 
     assert (result["status"], result["models_synced"]) == ("skipped", 0)
+    assert client.calls == []
 
 
-def test_a_failure_writes_nothing_and_records_a_failed_job(monkeypatch):
-    from core.llm import model_policy_install
-    from core.services import bedrock_list_sync
-
-    def _broken(_region):
-        raise RuntimeError("the list could not be read")
-
+def test_an_install_that_may_use_no_credentials_skips_the_list(monkeypatch):
+    """The rule as written (``install_reads_list`` not replaced): both switches off, a workspace's Save."""
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: None)
-    monkeypatch.setattr(bedrock_list_sync, "builtin_chat_model_ids", _broken)
-    jobs = []
-    db = NS(add=jobs.append, commit=lambda: None, rollback=lambda: None)
+    _install(monkeypatch, role=False, environment=False)
+    client = FakeBedrock()
+    monkeypatch.setattr(model_list, "_client", lambda region: client)
 
-    with pytest.raises(RuntimeError):
+    result = ProviderCatalogSync(_Untouched()).sync("bedrock", workspace_id=uuid4())
+
+    assert (result["status"], result["reason"]) == ("skipped", bedrock_list_sync.SKIPPED_NO_INSTALL_CREDENTIALS)
+    assert client.calls == []
+
+
+class _Recorded:
+    """A session that records the job rows and refuses any catalogue read or write."""
+
+    def __init__(self):
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+@pytest.mark.parametrize("client", [
+    FakeBedrock(failure=_refused("AccessDeniedException")),
+    FakeBedrock(models_answer="not an object"),
+    FakeBedrock(page_size=1),  # past the page cap, set below
+])
+def test_a_failure_changes_no_row_and_records_a_plain_failed_job(monkeypatch, caplog, client):
+    monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: None)
+    monkeypatch.setattr(model_list, "LIST_MAX_PAGES", 2)
+    answering(monkeypatch, client)
+    db = _Recorded()
+
+    with caplog.at_level(logging.ERROR, logger=bedrock_list_sync.__name__), pytest.raises(BedrockListError):
         ProviderCatalogSync(db).sync("bedrock")
-    assert (jobs[-1].job_type, jobs[-1].status) == ("bedrock_sync", "failed")
+
+    job = db.added[-1]
+    assert (job.job_type, job.status) == ("bedrock_sync", "failed")
+    assert "arn:" not in job.error_details["error"] and "Bedrock" in job.error_details["error"]
+    assert any(record.exc_info for record in caplog.records)
 
 
 # ── the daily refresh takes Bedrock where the install can call it ───────────

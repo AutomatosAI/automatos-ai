@@ -678,7 +678,7 @@ def test_sync_nvidia_upserts_routes_and_records_a_job(monkeypatch):
 def test_sync_dispatch_refuses_unsyncable_providers():
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    # #829 added Anthropic; PRD-287 Wave 2 the four lists read with a key and Bedrock's built-in list.
+    # #829 added Anthropic; PRD-287 Wave 2 the four lists read with a key and Bedrock's own list.
     assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic", "openai", "google", "deepseek", "grok",
                                   "bedrock")
     with pytest.raises(ValueError):

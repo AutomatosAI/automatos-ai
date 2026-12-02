@@ -8,7 +8,8 @@ Sync:
   thread of its own, in its own session, so the Save never waits for it and never fails because of it.
   The refresh reads the list the way that provider's Sync does: Anthropic's, OpenAI's, Google's,
   DeepSeek's and xAI's with the key the workspace's calls use (its own, just saved), so it retires nothing
-  (R9); OpenRouter's and NVIDIA's public lists; Bedrock's built-in list (it only adds rows).
+  (R9); OpenRouter's and NVIDIA's public lists; Bedrock's own list with the install's own AWS
+  credentials, never the workspace's key (skipped where the install has none it may use).
   One refresh per provider runs at a time, and a Save starts one only when that provider's last completed
   sync is older than ``SAVE_REFRESH_INTERVAL``: the time is read from the sync's own record in the
   database (``ProviderCatalogSync.last_synced``, as ``GET /api/marketplace/llm/sync/status`` reads it), so

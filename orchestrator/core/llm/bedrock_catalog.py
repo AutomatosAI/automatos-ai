@@ -12,9 +12,9 @@ upserts every allowed model into ``llm_models`` (``serving_provider="bedrock"``,
 workspace when present, and deactivates all non-allowed rows so Settings pickers,
 agent saves, and ``turn_cost_ceiling_usd`` work out of the box.
 
-On an install with no lock, the same list is one of the catalogue refresh's lists (PRD-287 US-203,
-``core.services.bedrock_list_sync``): :func:`builtin_chat_model_ids` names its chat models for the
-install's region and :func:`builtin_route_values` their rows. That refresh only adds rows.
+On an install with no lock, the catalogue refresh reads Bedrock's own model list (PRD-287 US-203,
+``core.services.bedrock_list_sync``) and takes from this table only the facts of an id it matches
+(:func:`table_metadata`): never the defaults for an unlisted id.
 
 Stays free of heavy LLM-stack imports at module load time so seeders and
 ``fingerprint.py`` stay fast.
@@ -30,7 +30,6 @@ from uuid import UUID
 from core.llm.model_policy_install import (
     BEDROCK_PROFILE_PREFIXES,
     InstallModelPolicy,
-    profile_prefix_for_region,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,8 +38,6 @@ SERVING_PROVIDER = "bedrock"
 VENDOR_PROVIDER_LABEL = "aws_bedrock"
 ACTIVE_STATUS = "active"
 INACTIVE_STATUS = "inactive"
-# The built-in list's category for an embeddings model: no chat model, so never in the chat list.
-EMBEDDINGS_CATEGORY = "embeddings"
 
 # Safe documented defaults for future unlisted Bedrock chat model IDs.
 DEFAULT_BEDROCK_CONTEXT_WINDOW = 128_000
@@ -431,23 +428,39 @@ def _fallback_metadata(base_id: str) -> BedrockModelMetadata:
     )
 
 
+def _table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a base id (no profile prefix): exact, else the longest key it starts with."""
+    base_lower = base_id.lower()
+    matched = BEDROCK_CATALOG.get(base_lower)
+    if matched is not None:
+        return matched
+    for prefix, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(prefix):
+            return meta
+    return None
+
+
+def _named_for_geography(meta: BedrockModelMetadata, geo: Optional[str]) -> BedrockModelMetadata:
+    """``meta`` with its name carrying a profile's geography (``(Bedrock EU)``); unchanged with none."""
+    if not geo:
+        return meta
+    region_tag = _REGION_LABELS.get(geo, geo.upper())
+    return replace(meta, display_name=meta.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})"))
+
+
+def table_metadata(model_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's facts for ``model_id`` (exact or prefix match after ``strip_profile_prefix``), named for
+    its profile's geography; None when the table does not match it. Never the defaults of an unlisted id
+    (PRD-287 US-203: the refresh of Bedrock's own list stores no guessed fact)."""
+    geo, base_id = strip_profile_prefix(model_id)
+    matched = _table_entry(base_id)
+    return None if matched is None else _named_for_geography(matched, geo)
+
+
 def resolve_bedrock_model_metadata(model_id: str) -> BedrockModelMetadata:
     """Resolve metadata and pricing for a direct Bedrock ID or inference profile."""
     geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
-    if matched is None:
-        matched = _fallback_metadata(base_id)
-    if geo:
-        region_tag = _REGION_LABELS.get(geo, geo.upper())
-        name = matched.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})")
-        return replace(matched, display_name=name)
-    return matched
+    return _named_for_geography(_table_entry(base_id) or _fallback_metadata(base_id), geo)
 
 
 def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -455,61 +468,10 @@ def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]
     if not model_id:
         return None
     _geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
+    matched = _table_entry(base_id)
     if matched is None:
         return None
     return matched.input_cost_per_1k_tokens, matched.output_cost_per_1k_tokens
-
-
-def builtin_chat_model_ids(aws_region: Optional[str]) -> List[str]:
-    """PRD-287 US-203: the built-in list for an install with no lock, for its region. Every chat entry of
-    the list (embeddings are left out), in the list's order, as the region's geographic inference profile
-    (``eu.`` in an ``eu-*`` region, ``profile_prefix_for_region``); as written in a region no geography
-    names."""
-    prefix = profile_prefix_for_region(aws_region) or ""
-    return [f"{prefix}{base_id}" for base_id, meta in _CATALOG_ENTRIES.items()
-            if meta.category != EMBEDDINGS_CATEGORY]
-
-
-def builtin_route_values(model_id: str, now: datetime) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """(what every refresh writes, what only a new row gets) for one built-in model (PRD-287 US-203).
-
-    The list's facts (name, size, price, tools, vision, streaming) refresh a row; its state is only a new
-    row's, so the list adds rows and never retires, deactivates or brings back one the catalogue holds.
-    The list states reasoning only where it is true, so only that is written; the other facts the list
-    does not hold stay empty. No ratings and no "recommended for" (PRD-287 D7)."""
-    meta = resolve_bedrock_model_metadata(model_id)
-    values: Dict[str, Any] = {
-        "provider": VENDOR_PROVIDER_LABEL,
-        "display_name": meta.display_name,
-        "context_window": meta.context_window,
-        "max_output_tokens": meta.max_output_tokens,
-        "input_cost_per_1k_tokens": meta.input_cost_per_1k_tokens,
-        "output_cost_per_1k_tokens": meta.output_cost_per_1k_tokens,
-        "supports_functions": meta.supports_functions,
-        "supports_vision": meta.supports_vision,
-        "supports_streaming": meta.supports_streaming,
-        "sourcing": "direct",
-        "external_id": model_id,
-        "pricing_updated_at": now,
-        **({"supports_reasoning": True} if meta.supports_reasoning else {}),
-    }
-    insert_only = {
-        "status": ACTIVE_STATUS,
-        "model_family": meta.model_family,
-        "category": meta.category,
-        "description": meta.description,
-        "tags": [SERVING_PROVIDER],
-        "capabilities": {},
-        "recommended_for": [],
-    }
-    return values, insert_only
 
 
 def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -> Any:
@@ -668,14 +630,12 @@ __all__ = [
     "DEFAULT_BEDROCK_INPUT_COST_PER_1K",
     "DEFAULT_BEDROCK_MAX_OUTPUT_TOKENS",
     "DEFAULT_BEDROCK_OUTPUT_COST_PER_1K",
-    "EMBEDDINGS_CATEGORY",
     "INACTIVE_STATUS",
     "SERVING_PROVIDER",
     "VENDOR_PROVIDER_LABEL",
     "bedrock_model_rates",
-    "builtin_chat_model_ids",
-    "builtin_route_values",
     "resolve_bedrock_model_metadata",
     "strip_profile_prefix",
+    "table_metadata",
     "sync_locked_bedrock_catalog",
 ]
