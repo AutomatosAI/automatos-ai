@@ -4,6 +4,8 @@ Every server key is resolved in ``core.auth.hybrid._resolve_sdk_key_context`` (t
 ``core/auth/server_key_gate.py``'s two lanes). There, for a key whose ``module_id`` is set:
 
 * refused (403, with the reason) unless the module is known, allowed, present and on in its workspace;
+* refused (403) when the key holds a scope a replaced package's manifest no longer lists; a key holding
+  fewer than the manifest now lists keeps working;
 * while the module is read-only, GET passes and a write is refused (403, with the reason);
 * a write that passes leaves one ``audit_logs`` row: ``actor_type`` ``module``, the module, the key,
   the method and the route's template, never the raw path; when that row cannot be written the write
@@ -174,6 +176,27 @@ def test_a_key_whose_module_the_install_no_longer_holds_is_refused(db, ws, modul
     db.commit()
     refused = _refused(db, module.secret, "GET")
     assert (refused.status_code, refused.detail) == (403, module_key_gate.UNKNOWN.format(module=module.id))
+
+
+def _replaced(db, ws, module, scopes):
+    """The module's package replaced by one whose manifest lists ``scopes``, every file given."""
+    raw = h.manifest(module.id, scopes=scopes)
+    add_package(db, PackageRequest(module_id=module.id, manifest=raw, files=h.files_of(raw, h.ALL_TEXTS)),
+                Actor(workspace_id=ws, user_id=None))
+
+
+def test_a_key_holding_a_scope_its_manifest_no_longer_lists_is_refused(db, ws, module):
+    _replaced(db, ws, module, ("tasks:read",))
+    for method in ("GET", "POST"):
+        refused = _refused(db, module.secret, method)
+        assert (refused.status_code, refused.detail) == (403, module_key_gate.SCOPES_CHANGED.format(module=module.id))
+    assert _writes(db, ws, module.id) == []
+
+
+def test_a_key_holding_fewer_scopes_than_its_manifest_now_lists_keeps_working(db, ws, module):
+    _replaced(db, ws, module, ("tasks:write", "tasks:read"))
+    assert _resolve(db, module.secret).module_id == module.id
+    assert len(_writes(db, ws, module.id)) == 1
 
 
 def test_a_write_that_cannot_be_recorded_is_refused_without_leaking_and_logged(db, ws, module, monkeypatch, caplog):

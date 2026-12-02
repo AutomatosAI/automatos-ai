@@ -9,6 +9,10 @@ only through ``core.auth.hybrid._resolve_sdk_key_context``: the board's ``requir
 * a key with no ``module_id`` returns at once, with no query: every other key behaves as before;
 * refused (403, with the reason) unless the module is known, allowed, present and on in the key's
   workspace;
+* refused (403) when the key holds a scope its module's manifest no longer lists: a package replaced
+  since the key was minted narrowed the scopes, and a key never holds more than its manifest lists. A
+  key that holds fewer than the manifest now lists keeps working with what it has: a minted key is never
+  widened. Switching the module off and on again mints a key with the manifest's scopes;
 * while the module is read-only, GET, HEAD and OPTIONS pass and every other method is refused (403,
   with the reason);
 * a write that passes leaves one ``audit_logs`` row in the key's workspace before the route runs:
@@ -46,6 +50,8 @@ NOT_PRESENT = "This key belongs to the module {module}, which is not fully insta
 NOT_ON = "This key belongs to the module {module}, which is switched off in this workspace."
 READ_ONLY = "The module {module} is read-only in this workspace: its key may read, and not write. {reason}"
 NOT_RECORDED = "This module's request could not be recorded, so it was not carried out. Try again shortly."
+SCOPES_CHANGED = ("This key belongs to the module {module}, whose scopes have changed since the key was made. "
+                  "Switch the module off and on again in this workspace to get a key with its current scopes.")
 WIDGET_PLANE = "This key belongs to the module {module}; a module's key can't call the widget routes."
 
 
@@ -56,7 +62,7 @@ def module_key_gate(db: Session, request: Request, record: Any) -> Optional[str]
     if not module_id:
         return None
     method = request.method.upper()
-    refusal = _refusal(db, record.workspace_id, module_id, method)
+    refusal = _refusal(db, record, method)
     if refusal is not None:
         logger.info("[module-host] key %s of %s refused: %s", record.key_prefix, module_id, refusal)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal)
@@ -72,13 +78,14 @@ def refuse_module_key_on_widget_plane(record: Any) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=WIDGET_PLANE.format(module=module_id))
 
 
-def _refusal(db: Session, workspace_id: Any, module_id: str, method: str) -> Optional[str]:
-    """Why the module does not let this request through, or None."""
+def _refusal(db: Session, record: Any, method: str) -> Optional[str]:
+    """Why the key's module does not let this request through, or None."""
     from services.module_host.packages import package_of
     from services.module_host.states import state_of
 
+    module_id = record.module_id
     package = package_of(db, module_id)
-    state = state_of(db, workspace_id, package) if package is not None else None
+    state = state_of(db, record.workspace_id, package) if package is not None else None
     if state is None:
         return UNKNOWN.format(module=module_id)
     if not state.allowed.value:
@@ -87,6 +94,8 @@ def _refusal(db: Session, workspace_id: Any, module_id: str, method: str) -> Opt
         return NOT_PRESENT.format(module=module_id, reason=state.present.reason)
     if not state.on.value:
         return NOT_ON.format(module=module_id)
+    if not set(record.permissions or ()) <= set(state.manifest.scopes):
+        return SCOPES_CHANGED.format(module=module_id)
     if state.read_only and method not in READ_METHODS:
         return READ_ONLY.format(module=module_id, reason=state.read_only_reason)
     return None
@@ -110,4 +119,7 @@ def _record_write(db: Session, request: Request, record: Any, method: str) -> No
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NOT_RECORDED) from None
 
 
-__all__ = ["KEY_WRITE", "MODULE_ACTOR", "READ_METHODS", "module_key_gate", "refuse_module_key_on_widget_plane"]
+__all__ = [
+    "KEY_WRITE", "MODULE_ACTOR", "READ_METHODS", "SCOPES_CHANGED", "module_key_gate",
+    "refuse_module_key_on_widget_plane",
+]
