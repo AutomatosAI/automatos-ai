@@ -7,7 +7,8 @@ the workspace is allowed to use and the install does not have (anything else is 
 * it is tagged ``module-install`` and ``module:<id>``, and its title names the module and its version;
 * its description says what the install is missing (presence's own sentence) and the change that adds
   each piece: files are added with the package's route; a service part names its chart and images,
-  which the operator installs and then confirms; a built-in part arrives with a release of core;
+  which the operator installs and then confirms; a built-in part this build does not have arrives with a
+  release of core;
 * ``source_type`` is ``module_install`` and ``source_id`` the module's id, as the in-process filers
   name theirs (``api/agent_execute.py``: ``api`` and the request's key; ``services/proactive/
   start_ticket.py``: ``suggestion`` and its id). Nothing reads source types as a closed list:
@@ -29,7 +30,7 @@ from sqlalchemy.orm import Session
 from core.models.core import BoardTask
 from services.module_host.module_keys import INSTALL_TAG, module_tag
 from services.module_host.packages import Actor, audit_row
-from services.module_host.presence import FORM_SERVICE, has_built_in_part
+from services.module_host.presence import FORM_SERVICE, built_in_gap
 from services.module_host.rows import ENDED_TICKET_STATUSES
 from services.module_host.states import ModuleState
 from services.module_host.switching import locked_choice
@@ -116,13 +117,14 @@ def describe(state: ModuleState) -> str:
 
 
 def install_steps(state: ModuleState) -> List[str]:
-    """One step for each missing piece: the files, each unconfirmed service part, a built-in part."""
+    """One step for each missing piece: the files, each unconfirmed service part, a built-in part this build
+    does not have (``presence.built_in_gap``)."""
     manifest, package = state.manifest, state.package
     steps = [] if package.all_files_stored else [FILES_STEP.format(module=manifest.id)]
     if not package.services_confirmed:
         steps += [SERVICE_STEP.format(socket=part.socket, chart=part.chart, images=", ".join(part.images))
                   for part in manifest.parts if part.form == FORM_SERVICE]
-    if has_built_in_part(manifest):
+    if built_in_gap(manifest) is not None:
         steps.append(BUILT_IN_STEP.format(module=manifest.id, version=package.version))
     return steps
 

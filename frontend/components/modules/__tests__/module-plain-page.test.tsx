@@ -44,11 +44,13 @@ import ModulePage from '@/app/m/[namespace]/[slug]/[[...rest]]/page'
 import {
   MODULES_SETTINGS_HREF,
   OPEN_MODULES_SETTINGS,
+  PAGE_NOT_HERE,
+  PAGE_NOT_YET,
   ROLE_HAS_NO_ACCESS,
   STATE_LABELS,
   UNKNOWN_MODULE,
 } from '@/lib/modules/labels'
-import { MODULE_ID, ROWS_BY_STATE, moduleRow } from '@/lib/modules/__tests__/module-row-fixture'
+import { EXAMPLE_PAGES, MODULE_ID, ROWS_BY_STATE, moduleRow, rowWithPages } from '@/lib/modules/__tests__/module-row-fixture'
 import { refusal, renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
 
 const PARTS = [
@@ -79,6 +81,30 @@ describe('a module the caller may use', () => {
     expect(within(facts).getByText('screens.json, list.json')).toBeInTheDocument()
     expect(within(facts).getByTestId('module-part-left-out')).toHaveTextContent('acme.maps')
     expect(screen.queryByTestId('module-cannot-use')).toBeNull()
+  })
+})
+
+describe('what the page says about pages', () => {
+  it('lists the module’s pages by label and link when it has some and the address names none', async () => {
+    api.getModule.mockResolvedValue(rowWithPages())
+    renderPage()
+
+    const facts = await screen.findByTestId('module-facts')
+    const links = within(screen.getByTestId('module-page-links')).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual(
+      EXAMPLE_PAGES.map((page) => [page.label, page.href]),
+    )
+    expect(within(facts).getByText(PAGE_NOT_HERE)).toBeInTheDocument()
+    expect(within(facts).queryByText(PAGE_NOT_YET)).toBeNull()
+  })
+
+  it('keeps the sentence about no pages of its own for a module that names none', async () => {
+    api.getModule.mockResolvedValue(ROWS_BY_STATE.on)
+    renderPage()
+
+    const facts = await screen.findByTestId('module-facts')
+    expect(within(facts).getByText(PAGE_NOT_YET)).toBeInTheDocument()
+    expect(screen.queryByTestId('module-page-links')).toBeNull()
   })
 })
 

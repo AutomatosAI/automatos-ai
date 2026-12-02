@@ -10,8 +10,9 @@
   refusal, ``ManifestRefused``, with a code it lists; and a body that large reaches the route.
 * Removing deletes the package and its audit row is written; every workspace's row for the module stays,
   switched off.
-* Presence and its reason: no files, some files, a built-in part, a service part not confirmed; a
-  module of data parts with every file is present, and so is one whose service the operator confirmed.
+* Presence and its reason: no files, some files, a built-in part this build has no code for (PRD-288 D32), a
+  service part not confirmed; a module of data parts with every file is present, and so is one whose service
+  the operator confirmed.
   Presence reads ``all_files_stored``, set when the package is stored, never the file texts.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
@@ -26,7 +27,7 @@ from core.models.module_host import ModulePackage, WorkspaceModule
 from services.module_host import packages
 from services.module_host.errors import MANIFEST_REFUSAL_CODES, ManifestRefused
 from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
-from services.module_host.presence import FILES_MISSING, presence_of
+from services.module_host.presence import BUILT_IN_NOT_HERE, FILES_MISSING, presence_of
 from tests import helpers_prd288_w1_modules as h
 
 
@@ -277,10 +278,10 @@ def test_replacing_with_fewer_files_clears_the_stored_flag(db, actor):
     assert _stored(db, raw["module"]["id"]).all_files_stored is False
 
 
-def test_a_built_in_part_is_never_present_in_wave_1(db, actor):
+def test_a_built_in_part_whose_code_this_build_lacks_is_not_present(db, actor):
     raw = h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.built_in_part()])
     presence = _presence(db, actor, raw, h.files_of(raw, h.ALL_TEXTS))
-    assert presence.value is False and "built-in code" in presence.reason
+    assert presence.value is False and BUILT_IN_NOT_HERE in presence.reason
 
 
 def test_a_service_part_is_present_only_once_the_operator_confirms_it(db, actor):
@@ -299,5 +300,5 @@ def test_every_gap_is_named_in_one_sentence(db, actor):
     raw = h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.service_part(), h.built_in_part()])
     reason = _presence(db, actor, raw).reason
     assert reason.startswith("This install does not have all of this module yet: ") and reason.endswith(".")
-    for gap in ("built-in code", FILES_MISSING, "services are running"):
+    for gap in (BUILT_IN_NOT_HERE, FILES_MISSING, "services are running"):
         assert gap in reason

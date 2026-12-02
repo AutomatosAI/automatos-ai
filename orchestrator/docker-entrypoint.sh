@@ -11,6 +11,9 @@
 #      when seed_fingerprint.loader changed (PRD-262 US-031); `migrate`, the full one
 #   5. Ensures the local-edition workspace and operator exist (local only)
 # Steps 1-3 are the migration step; 4-5 run only where a flag below asks.
+# When BUILT_IN_MODULES is set, each built-in module's own migration chain runs
+# inside the migration step, after core's migrations
+# (scripts/upgrade_built_in_chains.py); a failed chain stops the boot.
 #
 # The image carries this script as its ENTRYPOINT. How it runs:
 #
@@ -411,6 +414,15 @@ run_migrations() {
     fi
 }
 
+# PRD-288 §10.5 (D30): each built-in module's own migration chain, after core's, only when
+# BUILT_IN_MODULES names one. Fails CLOSED, as a core migration does.
+run_built_in_chains() {
+    if ! python -m scripts.upgrade_built_in_chains; then
+        echo "❌ A built-in module's migration chain failed — aborting startup"
+        exit 1
+    fi
+}
+
 # =============================================================================
 # Function: Have the boot seeds' inputs changed? (PRD-262 US-031)
 # =============================================================================
@@ -531,6 +543,7 @@ run_migration_step() {
     check_database
     init_fresh_if_empty
     run_migrations
+    [ -z "${BUILT_IN_MODULES:-}" ] || run_built_in_chains
 }
 
 # The full lifecycle: the migration step, then the seeds and the local edition's
