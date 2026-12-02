@@ -150,6 +150,23 @@ def test_a_refresh_that_cannot_start_logs_the_registrys_name_never_what_was_sent
     assert sent == logged or sent not in caplog.text
 
 
+def test_a_refresh_the_pool_refuses_is_taken_back_out_of_flight(monkeypatch, caplog):
+    class _Refusing:
+        def submit(self, *_args):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr("core.services.provider_catalog_sync.SYNCABLE_PROVIDERS", ("nvidia",))
+    monkeypatch.setattr(catalog_refresh, "_executor", _Refusing())
+    monkeypatch.setattr(catalog_refresh, "_in_flight", set())
+
+    assert catalog_refresh.refresh_after_save("nvidia", "ws-1") is None
+    assert "the nvidia list could not be handed to its refresh" in caplog.text
+    assert catalog_refresh._in_flight == set()  # a later Save can start one
+    with pytest.raises(RuntimeError):
+        catalog_refresh._submit("nvidia", "ws-1")  # the error reaches the caller, not swallowed here
+    assert catalog_refresh._in_flight == set()
+
+
 def test_a_failed_refresh_is_logged_and_answered_never_raised(monkeypatch, caplog):
     class _Failing:
         def __init__(self, _db):

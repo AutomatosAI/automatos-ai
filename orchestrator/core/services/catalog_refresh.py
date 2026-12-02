@@ -72,14 +72,23 @@ def _registry_name(provider: str) -> str:
 
 
 def _submit(provider: str, workspace_id: Any) -> Optional[Future]:
+    """Hand ``provider``'s refresh to the pool, marked in flight until it ends. When it cannot be handed
+    over, the mark is taken back and the error reaches the caller (``refresh_after_save`` logs it), so a
+    later Save can still start one."""
     global _executor
     with _lock:
         if provider in _in_flight:
             return None
         _in_flight.add(provider)
-        if _executor is None:
-            _executor = ThreadPoolExecutor(max_workers=REFRESH_THREADS, thread_name_prefix="catalog-refresh")
-        return _executor.submit(_guarded_refresh, provider, workspace_id)
+        handed = None
+        try:
+            if _executor is None:
+                _executor = ThreadPoolExecutor(max_workers=REFRESH_THREADS, thread_name_prefix="catalog-refresh")
+            handed = _executor.submit(_guarded_refresh, provider, workspace_id)
+            return handed
+        finally:
+            if handed is None:
+                _in_flight.discard(provider)
 
 
 def _guarded_refresh(provider: str, workspace_id: Any) -> str:
