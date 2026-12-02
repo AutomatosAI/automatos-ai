@@ -1,6 +1,6 @@
 # PRD-286: Tools in one place — the app catalogue moves to Tools & Integrations
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. All five waves were merged on 2 Dec 2026, with Auto's skill at v2.3.9. Still open: Automatos Go's half of the expiry alert (US-505), the four "seen in a browser on a local install" checks, and the connect card in themes that draw their own chat page. The boxes in §5 are not ticked one by one.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. All five waves were merged on 2 Dec 2026, with Auto's skill at v2.3.9. Still open: Automatos Go's half of the expiry alert (US-505), the four "seen in a browser on a local install" checks, and the connect card in themes that draw their own chat page. Core now exports `cards.ReplyExtras` (theme SDK 1.6.0) for this, and a theme shows the cards once it places it. The boxes in §5 are not ticked one by one.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 286 is the next free number (`PRD-285` is in review).
 **Labels:** **[T]** read in code at `0d1eab968`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Line numbers in §2 are those of `0d1eab968`, before Wave 1 moved code.
