@@ -44,6 +44,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.llm import providers as registry
+from core.llm.suggested_models import suggest_after_refresh
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
 from core.services.bedrock_list_sync import BEDROCK, BEDROCK_JOB_TYPE
@@ -82,7 +83,18 @@ class ProviderCatalogSync:
     # ------------------------------------------------------------------ #
 
     def sync(self, provider: str, api_key: Optional[str] = None, workspace_id: Any = None) -> Dict[str, Any]:
+        """Refresh ``provider``'s list, then apply this release's suggested model for it (PRD-287 R12).
+
+        Every refresh (the sync route, a key's Save and the daily job) comes through here, so the release's
+        name lands when its row first arrives. Only a refresh that brought models applies it; a failure while
+        applying it is logged and the refresh's answer is returned as it was."""
         slug = registry.normalize_slug(provider)
+        result = self._refresh(slug, provider, api_key=api_key, workspace_id=workspace_id)
+        suggest_after_refresh(self.db, slug, result)
+        return result
+
+    def _refresh(self, slug: str, provider: str, api_key: Optional[str] = None,
+                 workspace_id: Any = None) -> Dict[str, Any]:
         if slug == "openrouter":
             return self.sync_openrouter()
         if slug == "nvidia":

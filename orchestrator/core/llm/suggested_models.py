@@ -4,7 +4,9 @@ A provider's suggested model is an ``llm_models`` row of the install (no workspa
 Automatos names one for each provider in each release (``core/seeds/seed_suggested_models.py``), a system
 admin can change or clear it (``api/suggested_models.py``), and under an install lock it is the lock's
 default model (``core/llm/bedrock_catalog.py``, ``core/llm/own_server_lock.py``). A catalogue refresh never
-writes the column. Later waves read it: the popup marks it, and Auto moves to it when a first key is saved.
+moves or removes a mark on an active row. After a refresh that brought models it applies the release's name
+for that provider (``suggest_after_refresh``), so a name lands when its row arrives, not only at the release's
+seed. Later waves read it: the popup marks it, and Auto moves to it when a first key is saved.
 
 **At most one for each serving provider.** The database holds it with a partial unique index
 (``model_catalog_columns.one_suggested_per_provider``), and every writer here unmarks the provider's other
@@ -55,6 +57,11 @@ RELEASE_SUGGESTED_MODELS: Tuple[Tuple[str, str], ...] = (
 SET = "set"                  # the provider had none, or an inactive one: the named model is marked
 KEPT = "kept"                # the provider's suggested model is active: left as it is
 NOT_IN_CATALOGUE = "not_in_catalogue"  # the named model has no active row of the install yet: nothing marked
+NOT_NAMED = "not_named"      # the release names no model for this provider
+NOTHING_REFRESHED = "nothing_refreshed"  # the refresh failed, was skipped or brought no model: nothing applied
+FAILED = "failed"            # applying the name failed: logged, the refresh stands
+
+REFRESH_COMPLETED = "completed"  # a catalogue refresh's ``status`` when it ran to the end
 
 # Why a change is refused: stable words the route maps to a status.
 UNKNOWN_PROVIDER = "unknown_provider"
@@ -142,6 +149,69 @@ def seed_one(db: Session, provider: str, model_id: str) -> str:
     return SET
 
 
+def release_model_id(provider: str) -> Optional[str]:
+    """The model this release names for ``provider`` (a serving provider's slug), or None."""
+    return dict(RELEASE_SUGGESTED_MODELS).get(provider)
+
+
+def apply_release_suggestion(db: Session, provider: str) -> str:
+    """``seed_one`` with this release's name for ``provider``; ``NOT_NAMED`` when the release names none.
+    Flushes, commits nothing."""
+    model_id = release_model_id(provider)
+    if model_id is None:
+        return NOT_NAMED
+    return seed_one(db, provider, model_id)
+
+
+def _install_locked() -> bool:
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy() is not None
+
+
+def _brought_models(result: object) -> bool:
+    """A refresh that ran to the end and wrote at least one model. A failed refresh raises before this is
+    asked; a skipped one (no key, a lock) or an empty list answers no."""
+    return (isinstance(result, dict) and result.get("status") == REFRESH_COMPLETED
+            and bool(result.get("models_synced")))
+
+
+def suggest_after_refresh(db: Session, provider: str, result: object) -> str:
+    """After ``provider``'s catalogue refresh, apply this release's name for it, by ``seed_one``'s rule.
+
+    Applied only after a refresh that brought models, and never under an install lock (the lock's default
+    is the suggested model there). It holds for a refresh made with a workspace's own key too: marking a row
+    is not a change of its state (R9 is about ``status``). It never moves or removes a mark on an active row.
+    The refresh has committed its own work before this runs; the mark is written in a savepoint and
+    committed on its own, so a failure here is logged and never fails or undoes the refresh."""
+    if not _brought_models(result):
+        return NOTHING_REFRESHED
+    if release_model_id(provider) is None:
+        return NOT_NAMED
+    try:
+        if _install_locked():
+            return LOCKED
+        with db.begin_nested():
+            outcome = apply_release_suggestion(db, provider)
+    except Exception:  # noqa: BLE001 — logged; the refresh stands without the mark
+        logger.exception("The release's suggested model for %s could not be applied after its refresh", provider)
+        return FAILED
+    return _commit_the_mark(db, provider, outcome)
+
+
+def _commit_the_mark(db: Session, provider: str, outcome: str) -> str:
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — logged; only the mark is lost, the refresh committed before it
+        logger.exception("The release's suggested model for %s could not be saved after its refresh", provider)
+        db.rollback()
+        return FAILED
+    if outcome == SET:
+        logger.info("The suggested model for %s is now this release's %s, after its refresh",
+                    provider, release_model_id(provider))
+    return outcome
+
+
 def provider_slug(provider: str) -> str:
     """The registry slug of a chat provider, by its slug or any name it has been stored under; refused for
     any other name."""
@@ -152,9 +222,7 @@ def provider_slug(provider: str) -> str:
 
 
 def _refuse_under_a_lock() -> None:
-    from core.llm.model_policy_install import current_install_policy
-
-    if current_install_policy() is not None:
+    if _install_locked():
         raise SuggestedModelRefused(LOCKED_SENTENCE, LOCKED)
 
 
@@ -202,8 +270,9 @@ def clear_provider_suggested(db: Session, provider: str) -> Optional[str]:
 
 
 __all__ = [
-    "ACTIVE", "CHANGED_MEANWHILE", "KEPT", "LOCKED", "NOT_ACTIVE", "NOT_IN_CATALOGUE", "RELEASE_SUGGESTED_MODELS",
-    "SET", "SuggestedModelRefused", "UNKNOWN_PROVIDER", "active_install_row", "clear_provider_suggested",
-    "clear_suggested", "keep_in_step_with_lock", "mark_suggested", "provider_slug", "seed_one", "set_suggested",
-    "suggested_row",
+    "ACTIVE", "CHANGED_MEANWHILE", "FAILED", "KEPT", "LOCKED", "NOTHING_REFRESHED", "NOT_ACTIVE",
+    "NOT_IN_CATALOGUE", "NOT_NAMED", "RELEASE_SUGGESTED_MODELS", "SET", "SuggestedModelRefused",
+    "UNKNOWN_PROVIDER", "active_install_row", "apply_release_suggestion", "clear_provider_suggested",
+    "clear_suggested", "keep_in_step_with_lock", "mark_suggested", "provider_slug", "release_model_id",
+    "seed_one", "set_suggested", "suggest_after_refresh", "suggested_row",
 ]
