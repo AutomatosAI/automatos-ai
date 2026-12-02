@@ -35,7 +35,7 @@ import api.user_api_keys as uak
 import core.llm.byok_endpoint as be
 import core.llm.key_resolver as kr
 from config import config
-from core.llm import endpoint_check, own_server_errors
+from core.llm import endpoint_check, key_check, own_server_errors
 from core.llm import providers as registry
 from core.llm.clients import openai_compatible_client as oc
 from core.llm.clients.base import LLMConfig, LLMProvider
@@ -298,17 +298,17 @@ def test_the_key_check_and_the_test_button_go_through_the_pinned_client(monkeypa
                         lambda address, key, timeout, http_client=None: handed.append((address, http_client))
                         or SimpleNamespace(data=[]))
 
-    result = asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
+    result = asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
 
     assert result.valid is True
     ((address, client),) = handed
     assert address == ADDRESS and isinstance(client._transport, PinnedTransport)
-    assert client.timeout == httpx.Timeout(uak.AZURE_CHECK_TIMEOUT_SECONDS)
+    assert client.timeout == httpx.Timeout(key_check.AZURE_CHECK_TIMEOUT_SECONDS)
 
 
 def test_the_key_check_of_a_private_address_says_what_the_pin_did(guarded, dns, server):
     dns(PRIVATE_IP)
-    result = asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
+    result = asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
     assert result.valid is False and server.sent == []
     assert result.message == endpoint_check.ADDRESS_REFUSED_SENTENCE.format(host=HOST)
 

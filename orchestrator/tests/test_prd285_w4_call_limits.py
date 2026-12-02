@@ -225,7 +225,7 @@ def test_the_key_check_over_its_size_limit_says_so(monkeypatch, guarded, server)
     monkeypatch.setattr(own_server_limits, "check_limits", lambda: _limits(max_bytes=10))
     server.reply["answer"] = lambda: httpx.Response(200, stream=Chunks([b'{"object": "list", "data": []}']))
 
-    result = asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
+    result = asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
 
     assert result.valid is False and len(server.sent) == 1
     assert result.message == own_server_errors.ANSWER_TOO_LARGE_SENTENCE.format(host=HOST)
@@ -284,7 +284,7 @@ def test_azures_key_check_has_none_of_the_limits(monkeypatch, guarded):
     monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: handed.append(kwargs) or SimpleNamespace(
         models=SimpleNamespace(list=lambda: SimpleNamespace(data=[]))))
 
-    asyncio.run(uak._validate_provider_key("azure", "azure-key-0001", "https://contoso.openai.azure.com/openai/v1/"))
+    asyncio.run(uak.validate_provider_key("azure", "azure-key-0001", "https://contoso.openai.azure.com/openai/v1/"))
 
     assert handed[0]["http_client"]._transport.limits is None
 

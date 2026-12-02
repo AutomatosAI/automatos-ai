@@ -46,6 +46,7 @@ import api.user_api_keys as user_api_keys_api  # noqa: E402
 import api.workspaces as workspaces_api  # noqa: E402
 import core.auth.workspace_permission as permission_mod  # noqa: E402
 import core.llm.manager as llm_manager_mod  # noqa: E402
+from core.llm import key_check  # noqa: E402
 import core.llm.rerank_manager as rerank_manager_mod  # noqa: E402
 import modules.socials.settings as socials_settings  # noqa: E402
 from config import config  # noqa: E402
@@ -83,7 +84,7 @@ def _refuse(*_args, **_kwargs):
 
 async def _proven(*_args, **_kwargs):
     """The live key check, passed: what a working key's save sees."""
-    return user_api_keys_api.ApiKeyValidation(valid=True, message=user_api_keys_api.KEY_VALID,
+    return user_api_keys_api.ApiKeyValidation(valid=True, message=key_check.KEY_VALID,
                                               tested_at=datetime.utcnow())
 
 
@@ -126,7 +127,7 @@ def floor(db_session, seed_workspace, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     settings = _quiet_sources(db_session, monkeypatch)
     monkeypatch.setattr(permission_mod, "resolve_workspace_role", lambda _db, _ctx: "owner")
-    monkeypatch.setattr(user_api_keys_api, "_validate_provider_key", _proven)
+    monkeypatch.setattr(user_api_keys_api, "validate_provider_key", _proven)
     monkeypatch.setattr(user_api_keys_api, "get_encryption_service",
                         lambda: SimpleNamespace(encrypt=lambda _raw: ROW_SENTINEL, decrypt=_refuse))
     ws = seed_workspace()

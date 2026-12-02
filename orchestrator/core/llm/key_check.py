@@ -1,0 +1,189 @@
+"""The live check of a provider key: one small call that proves the key works (PRD-222 US-006).
+
+Save (``POST /api/keys``) and Test (``POST /api/keys/{id}/test``) run the same check, so the two can
+never disagree. A provider with no live check is never claimed as checked. The check never raises: a
+failed call becomes ``valid=False`` carrying the provider's own words.
+
+Each check is a models-list call, with the key's own endpoint where the provider takes one (Azure's,
+#873; your own model server's address, PRD-285 §5.3) and, for an organization-level Anthropic key,
+the Anthropic workspace it bills. The routes that run it hold the install model lock first
+(``api.user_api_keys._enforce_install_provider``).
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Any, Callable, Optional
+
+from pydantic import BaseModel
+
+from config import config
+from core.llm import providers as provider_registry
+from core.llm.anthropic_workspace import workspace_headers
+from core.llm.endpoint_check import KeyCheckFailed
+
+# A customer's endpoint (Azure's, your own model server's) must answer the key check quickly or the save fails.
+AZURE_CHECK_TIMEOUT_SECONDS = 15.0
+KEY_VALID = "API key is valid"
+NO_LIVE_CHECK = "Key saved (live validation not available for this provider)"
+INVALID_KEY_CHARS = 200
+
+KeyCheck = Callable[[str, str, Optional[str], Optional[str]], str]
+
+
+class ApiKeyValidation(BaseModel):
+    """Live provider-test result carried on a key save (PRD-222 US-006).
+
+    The badge must never lie: a key is only trusted (``is_active`` / BYOK-enabled)
+    when ``valid`` is True. The save response embeds this so the power-up card
+    (US-013) renders the outcome in-flow, provider error text and all.
+    """
+    valid: bool
+    message: str
+    tested_at: Optional[datetime] = None
+
+
+def _openai_compatible_models_list(provider: str) -> bool:
+    """True for registry providers validated by a models-list call on the OpenAI SDK."""
+    spec = provider_registry.get_spec(provider)
+    return bool(
+        spec
+        and spec.adapter == provider_registry.ADAPTER_OPENAI_COMPATIBLE
+        and spec.validation == provider_registry.VALIDATION_MODELS_LIST
+    )
+
+
+def _check_openai(_provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
+    from openai import OpenAI
+    OpenAI(api_key=raw_key).models.list()
+    return KEY_VALID
+
+
+def _check_anthropic(_provider: str, raw_key: str, _base_url: Optional[str], workspace_id: Optional[str] = None) -> str:
+    """A models-list call, naming the workspace for an organization-level key (9 Oct 2026)."""
+    import anthropic
+    anthropic.Anthropic(api_key=raw_key, default_headers=workspace_headers(workspace_id)).models.list()
+    return KEY_VALID
+
+
+def _check_google(_provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
+    """A models-list call with this key's own client, never a process-wide one (#1169)."""
+    from core.llm.clients.google_client import gemini_client
+
+    with gemini_client(raw_key) as client:
+        client.models.list()
+    return KEY_VALID
+
+
+def _check_openai_compatible(
+    provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None,
+) -> str:
+    """OpenRouter, NVIDIA, DeepSeek: a models-list call against the provider's own base URL (PRD-236 S0.3).
+    A provider whose key carries its own address (your own model server) is asked there instead
+    (``_check_key_address``, PRD-285 §5.3)."""
+    spec = provider_registry.get_spec(provider)
+    if spec.endpoint_placeholder:
+        return _check_key_address(spec, raw_key, base_url)
+    from openai import OpenAI
+    kwargs = {"api_key": raw_key, "base_url": provider_registry.base_url_for(spec.slug)}
+    headers = provider_registry.headers_for(spec.slug)
+    if headers:
+        kwargs["default_headers"] = headers
+    OpenAI(**kwargs).models.list()
+    return KEY_VALID
+
+
+def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
+    """A models-list call at the address saved with the key, else the install's own, with a
+    timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
+    client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
+    alike, held to the check's own limits (``own_server_limits.check_limits``, counted for the workspace
+    the route named with ``checks_for``) and closed when the check ends. A failure raises
+    ``KeyCheckFailed`` with a plain sentence naming the host and the reason; with no address there is
+    nothing to ask."""
+    from core.llm.byok_endpoint import endpoint_client
+    from core.llm.endpoint_check import list_models_at
+    from core.llm.own_server_limits import check_limits
+
+    address = base_url or provider_registry.install_endpoint(spec.slug)
+    if not address:
+        return "Key saved (no address to check it against)"
+    if not base_url:  # the install's own address: the operator's, never pinned
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS)
+        return KEY_VALID
+    with endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
+    return KEY_VALID
+
+
+def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
+    """A models-list call on the key's own v1 endpoint, pinned on saas (#873).
+
+    An endpoint that answers 404 to the list has accepted the key and simply has no
+    list to give, so the key is saved and the message says it wasn't checked.
+    """
+    endpoint = base_url or config.AZURE_OPENAI_ENDPOINT
+    if not endpoint:
+        return "Key saved (no endpoint to check it against)"
+    from openai import OpenAI
+    from core.llm.byok_endpoint import endpoint_http_client
+    from core.llm.clients.azure_v1 import v1_base_url
+
+    kwargs = {"api_key": raw_key, "base_url": v1_base_url(endpoint), "timeout": AZURE_CHECK_TIMEOUT_SECONDS,
+              "max_retries": 0}
+    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
+    if http_client:
+        kwargs["http_client"] = http_client
+    try:
+        OpenAI(**kwargs).models.list()
+    except Exception as exc:  # noqa: BLE001 — re-raised unless the endpoint answered 404
+        if getattr(exc, "status_code", None) != 404:
+            raise
+        return "Key saved (this endpoint has no models list, so the key was not checked)"
+    return KEY_VALID
+
+
+_LIVE_CHECKS = {"openai": _check_openai, "anthropic": _check_anthropic, "google": _check_google, "azure": _check_azure}
+
+
+def live_check_for(provider: str) -> Optional[KeyCheck]:
+    """The provider's live key check, or None when there is none to run."""
+    if provider in _LIVE_CHECKS:
+        return _LIVE_CHECKS[provider]
+    return _check_openai_compatible if _openai_compatible_models_list(provider) else None
+
+
+async def validate_provider_key(
+    provider: str, raw_key: str, base_url: Optional[str] = None, workspace_id: Optional[str] = None,
+) -> ApiKeyValidation:
+    """Make a real, minimal provider call to prove a BYOK key works (PRD-222 US-006).
+
+    Shared by ``add_api_key`` (validate-on-save — the fix for the 2026-07-29
+    dead-key incident where a provider-deleted key showed a healthy badge) and the
+    manual ``test_api_key`` endpoint, so both speak one truth. A provider we have
+    no live check for returns ``valid=True`` with an honest "not available"
+    message — we never CLAIM a validation we did not run. Never raises: a failed
+    call becomes ``valid=False`` carrying the provider's own error text.
+    ``base_url`` is the key's own endpoint, for a provider that takes one (#873);
+    ``workspace_id`` the Anthropic workspace an organization-level key bills.
+    """
+    provider = (provider or "").lower()
+    tested_at = datetime.utcnow()
+    check = live_check_for(provider)
+    if check is None:
+        return ApiKeyValidation(valid=True, message=NO_LIVE_CHECK, tested_at=tested_at)
+    try:
+        # The check is a blocking network call (up to AZURE_CHECK_TIMEOUT_SECONDS at a dead address):
+        # it runs in a worker thread so the event loop keeps serving every other request.
+        message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
+    except KeyCheckFailed as refused:  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
+        return ApiKeyValidation(valid=False, message=str(refused), tested_at=tested_at)
+    except Exception as e:  # noqa: BLE001 — a failed check is the answer: valid=False, in the provider's words
+        return ApiKeyValidation(valid=False, message=f"Invalid key: {str(e)[:INVALID_KEY_CHARS]}", tested_at=tested_at)
+    return ApiKeyValidation(valid=True, message=message, tested_at=tested_at)
+
+
+__all__ = [
+    "AZURE_CHECK_TIMEOUT_SECONDS", "ApiKeyValidation", "KEY_VALID", "NO_LIVE_CHECK", "live_check_for",
+    "validate_provider_key",
+]
