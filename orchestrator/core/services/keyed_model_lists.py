@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -53,6 +54,7 @@ LIST_MAX_MODELS = 2000
 GOOGLE_PAGE_SIZE = 1000  # Google's largest page
 MAX_ID_CHARS = 255  # ``llm_models.model_id``
 MAX_NAME_CHARS = 255  # ``llm_models.display_name``
+CONTROL_CATEGORIES = frozenset({"Cc", "Cf"})  # never in an id; taken out of a name
 MAX_PAGE_TOKEN_CHARS = 2048
 
 GOOGLE_MODEL_PREFIX = "models/"
@@ -141,17 +143,26 @@ def _first_int(entry: Dict[str, Any], fields: Iterable[str]) -> Optional[int]:
     return next((n for n in (_positive_int(entry.get(f)) for f in fields) if n is not None), None)
 
 
+def _is_control(char: str) -> bool:
+    """A control or format character (Unicode ``Cc``/``Cf``: line breaks, escapes, direction overrides)."""
+    return unicodedata.category(char) in CONTROL_CATEGORIES
+
+
 def _valid_id(value: Any) -> Optional[str]:
-    if not isinstance(value, str):
+    """The id as the provider sent it, or None when it is empty, too long, or holds any whitespace or a control
+    character (an id is used as it is, so it is never cleaned into a different one)."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_ID_CHARS:
         return None
-    cleaned = value.strip()
-    return cleaned if 0 < len(cleaned) <= MAX_ID_CHARS and cleaned == value else None
+    return None if any(char.isspace() or _is_control(char) for char in value) else value
 
 
 def _name(value: Any) -> Optional[str]:
-    if not isinstance(value, str) or not value.strip():
+    """A display name with its control characters taken out and its whitespace runs made one space; None when
+    nothing is left."""
+    if not isinstance(value, str):
         return None
-    return value.strip()[:MAX_NAME_CHARS]
+    shown = "".join(" " if char.isspace() else char for char in value if char.isspace() or not _is_control(char))
+    return " ".join(shown.split())[:MAX_NAME_CHARS].rstrip() or None
 
 
 def _stated(model_id: str, entry: Dict[str, Any], name: Any = None, aliases: Tuple[str, ...] = ()) -> ListedModel:
