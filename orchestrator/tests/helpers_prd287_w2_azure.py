@@ -2,8 +2,10 @@
 
 An in-memory SQLite database over the real ORM tables (``helpers_prd285_w1_own_server``'s engine, which
 compiles JSONB and UUID for SQLite), with OpenRouter's cache table added so a deployment can borrow its
-model's facts. No install lock, no network: which providers a workspace can call is stubbed, and the
-request context is the platform super-admin, whom the ``workspace:manage`` gate lets through.
+model's facts. No install lock, no network. A workspace names deployments only on its own Azure key: a
+real key row, switched on (``add_azure_workspace``), read through the real own-key rule; which providers
+a workspace can call, shown on each row, is stubbed. The request context is the platform super-admin,
+whom the ``workspace:manage`` gate lets through.
 """
 from __future__ import annotations
 
@@ -21,12 +23,14 @@ from core.database.database import get_db
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
 from core.models.openrouter_cache import OpenRouterModelCache
 from core.models.workspaces import Workspace
-from services.provider_access import ProviderAccess
-from tests.helpers_prd285_w1_own_server import keys_read_as_stored, permitted_context, sqlite_engine
+from tests.helpers_prd285_w1_own_server import add_workspace, keys_read_as_stored, permitted_context, sqlite_engine
 
 AZURE = "azure"
 DEPLOYMENTS = "/api/marketplace/llm/azure/deployments"
 MARKETPLACE = "/api/marketplace/llm"
+AZURE_KEY_VALUE = "az-" + "k1"  # made up
+AZURE_ENDPOINT = "https://example.openai.azure.com/openai/v1/"
+BYOK_OVERRIDES = "byok_overrides"
 GPT_4O = {"model_id": "openai/gpt-4o", "prompt_cost": 0.0000025, "completion_cost": 0.00001,
           "context_length": 120_000, "max_completion_tokens": 16_384, "supports_tools": True,
           "supports_vision": True, "input_modalities": ["text", "image"], "supports_json_mode": True,
@@ -47,17 +51,41 @@ def sqlite_sessions() -> sessionmaker:
 
 
 def azure_callable(monkeypatch, is_callable: bool = True) -> None:
-    """No install lock, and whether every workspace can call Azure now (``workspace_provider_access``)."""
+    """No install lock, a workspace's own keys read (``WORKSPACE_KEYS_ALLOWED`` on), and whether every
+    workspace can call Azure now as each row shows it (``callable_providers``)."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
     keys_read_as_stored(monkeypatch)
-    access = (ProviderAccess(provider=AZURE, is_callable=True, lane="own_key", pays="own_key") if is_callable
-              else ProviderAccess(provider=AZURE, is_callable=False, reason="no_key"))
-    monkeypatch.setattr(azure_api, "workspace_provider_access", lambda _db, _ws: {AZURE: access})
     callable_now = {AZURE} if is_callable else set()
     for module in (azure_api, mp):
         monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: callable_now)
+
+
+def give_own_azure_key(db: Any, workspace_id: Any, *, switched_on: bool = True, provider: str = AZURE) -> None:
+    """The workspace's own key for ``provider`` with its endpoint, as Settings → Model keys saves it, and
+    its "use my key" switch set to ``switched_on``."""
+    db.add(UserApiKey(workspace_id=workspace_id, provider=provider, encrypted_key=AZURE_KEY_VALUE,
+                      base_url=AZURE_ENDPOINT, display_name="Our Azure", is_active=True))
+    db.commit()
+    set_switch(db, workspace_id, provider, switched_on)
+
+
+def set_switch(db: Any, workspace_id: Any, provider: str, switched_on: bool) -> None:
+    """Set the workspace's "use my key" switch for ``provider`` (a new settings dict, never edited in place)."""
+    workspace = db.get(Workspace, workspace_id)
+    settings = dict(workspace.settings or {})
+    workspace.settings = {**settings, BYOK_OVERRIDES: {**settings.get(BYOK_OVERRIDES, {}), provider: switched_on}}
+    db.commit()
+
+
+def add_azure_workspace(db: Any, *, name: str = "Studio", own_key: bool = True) -> Any:
+    """A workspace; with ``own_key`` it calls Azure on its own key, switched on."""
+    workspace_id = add_workspace(db, name=name)
+    if own_key:
+        give_own_azure_key(db, workspace_id)
+    return workspace_id
 
 
 def client_for(sessions: sessionmaker, workspace_id: Any) -> TestClient:

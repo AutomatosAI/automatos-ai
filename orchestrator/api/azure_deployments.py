@@ -12,8 +12,10 @@ own model server's (``api/own_server_models.py``), acting on the calling workspa
   its name;
 - ``DELETE /deployments/{model_row_id}`` removes it, unless an agent of this workspace uses it.
 
-All four need ``workspace:manage``. A deployment is named only for an Azure the workspace can call
-(``services.provider_access``), and under an install lock the lock decides, as for your own model
+All four need ``workspace:manage``. A deployment is named, changed or removed only while the workspace
+calls Azure on its own key, with its "use my key" switch on (``services.provider_access.own_key_slugs``,
+the own-key lane of PRD-287 R1): the deployment's name and the model it runs are the resource owner's, and
+the install's Azure is never named here. Under an install lock the lock decides, as for your own model
 server's routes. The rules of the rows (one name per workspace, another workspace's row never reached,
 the agents that use one) are your own model server's, in ``core/llm/own_server_models.py``. Every
 refusal carries one plain sentence in ``detail``. Azure's own list of deployments is never read.
@@ -42,7 +44,7 @@ from core.database.database import get_db
 from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.models.core import LLMModel
-from services.provider_access import callable_providers, workspace_provider_access
+from services.provider_access import callable_providers, own_key_slugs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm/azure", tags=["LLM Marketplace"])
@@ -50,8 +52,7 @@ router = APIRouter(prefix="/api/marketplace/llm/azure", tags=["LLM Marketplace"]
 MANAGE = "workspace:manage"
 MAX_NAME_LENGTH = 255  # ``llm_models.model_id`` and ``display_name``
 WORKSPACE_REQUIRED = "Workspace context required"
-NOT_CALLABLE = "Add your Azure OpenAI key and its endpoint in Settings → Model keys first."
-ACCESS_UNKNOWN = "Whether this workspace can call Azure OpenAI could not be checked just now. Try again."
+ACCESS_UNKNOWN = "Whether this workspace has its own Azure OpenAI key could not be checked just now. Try again."
 
 
 class AzureDeploymentCreate(BaseModel):
@@ -95,15 +96,16 @@ def _cleaned(value: Optional[str], required: str) -> str:
     return cleaned
 
 
-def _require_callable(db: Session, workspace: UUID) -> None:
-    """409 unless this workspace can call Azure now (PRD-287 R1), with the reason's sentence."""
+def _require_own_key(db: Session, workspace: UUID) -> None:
+    """409 unless this workspace calls Azure on its own key, switched on and readable on this install
+    (``own_key_slugs``: never the install's key, never under a lock or with workspace keys off)."""
     try:
-        access = workspace_provider_access(db, workspace).get(azure.AZURE)
+        own_keys = own_key_slugs(db, workspace)
     except Exception as exc:
-        logger.exception("Could not tell whether workspace %s can call Azure OpenAI", workspace)
+        logger.exception("Could not tell whether workspace %s has its own Azure OpenAI key", workspace)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, ACCESS_UNKNOWN) from exc
-    if access is None or not access.is_callable:
-        raise HTTPException(status.HTTP_409_CONFLICT, (access.message if access else None) or NOT_CALLABLE)
+    if azure.AZURE not in own_keys:
+        raise HTTPException(status.HTTP_409_CONFLICT, azure.no_own_key_sentence())
 
 
 def _row_out(db: Session, row: Any, workspace: UUID) -> LLMModelOut:
@@ -153,7 +155,7 @@ def add_deployment(
     model_id = _cleaned(body.model_id, azure.NAME_REQUIRED)
     base_model = _cleaned(body.base_model, azure.BASE_MODEL_REQUIRED)
     _enforce_marketplace_model_policy(azure.AZURE, model_id)  # PRD-284's install lock
-    _require_callable(db, workspace)
+    _require_own_key(db, workspace)
     taken = own.name_taken_sentence(db, model_id, workspace, azure.AZURE)
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, taken)
@@ -182,6 +184,7 @@ def change_deployment(
     """Change a deployment this workspace named: which model it runs (its facts borrowed again), its size
     where the catalogue states none, its shown name. Never its name."""
     workspace = _workspace(ctx)
+    _require_own_key(db, workspace)
     row = _named_row_or_404(db, model_row_id, workspace)
     if body.model_id is not None and body.model_id.strip() != row.model_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, own.NAME_FIXED)
@@ -209,6 +212,7 @@ def remove_deployment(
 ) -> Response:
     """Remove a deployment this workspace named, unless one of its agents uses it (the answer names them)."""
     workspace = _workspace(ctx)
+    _require_own_key(db, workspace)
     row = _named_row_or_404(db, model_row_id, workspace)
     users = own.agents_using(db, workspace, row.model_id, azure.AZURE)
     if users:

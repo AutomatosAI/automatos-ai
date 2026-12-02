@@ -21,7 +21,9 @@ Readers that need the row for a call ask :func:`row_for_call` (the server alread
 your own model server and Azure OpenAI, PRD-287 US-204, D13) keeps its named rows by these rules:
 a row a workspace named carries its id, and no other workspace ever lists, changes, removes or is
 sized or priced by it (:func:`workspace_rows_clause`, :func:`named_row`). The add, change and remove
-rules below take the provider; Azure's own fields live in ``core/llm/azure_deployments.py``.
+rules below take the provider; Azure's own fields live in ``core/llm/azure_deployments.py``. A call to
+a deployment a workspace named on Azure runs only on that workspace's own key
+(:func:`refuse_a_model_not_added`): its row describes the workspace's own resource, not the install's.
 """
 from __future__ import annotations
 
@@ -61,6 +63,10 @@ NO_WORKSPACE = "A model on a workspace's own model server needs that workspace's
 NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
 NOT_NAMED = ("{model_id} has not been named for {label} in this workspace. Name it, and say which model it "
              "runs, in Settings → Model keys.")
+NOT_ON_OWN_KEY = ("{model_id} is a deployment this workspace named on its own {label} key, and that key is "
+                  "not in use. Add it, with Use my key on, in Settings → Model keys.")
+NAMED_CHECK_FAILED = ("Whether {model_id} is a deployment this workspace named could not be checked just now. "
+                      "Try again.")
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
 _found: Dict[Tuple[str, str], float] = {}
@@ -282,14 +288,47 @@ def _found_recently(key: Tuple[str, str]) -> bool:
     return expires is not None and expires > time.monotonic()
 
 
-def refuse_a_model_not_added(llm_config: Any, workspace_id: Any) -> None:
-    """Raise ``ModelNotAdded`` for an ``own_server`` call whose model has no active row for the server
-    that receives it. Any other provider passes untouched.
+def _workspace_named(workspace: UUID, model_id: str, provider: str) -> bool:
+    """Has ``workspace`` an active row for ``model_id`` on ``provider``, read in a session of its own?"""
+    db = _open_session()
+    try:
+        return row_for_call(db, model_id, workspace, provider) is not None
+    finally:
+        db.close()
 
-    Reads the database: run it off the event loop (``LLMManager`` runs it on its credit gate's thread).
+
+def _refuse_a_deployment_off_its_key(llm_config: Any, workspace_id: Any, provider: Optional[str],
+                                     is_byok: bool) -> None:
+    """Raise ``ModelNotAdded`` for a call to a deployment ``workspace_id`` named (a ``names_as_given``
+    provider other than ``own_server``: Azure) that is not on the workspace's own key. The row describes
+    the workspace's own resource, so the install's key never serves it, nor is the call priced by it."""
+    workspace = as_uuid(workspace_id)
+    if is_byok or workspace is None or not model_is_deployment_name(provider):
+        return
+    model_id = getattr(llm_config, "model", None) or ""
+    try:
+        named = _workspace_named(workspace, model_id, provider)
+    except Exception as exc:
+        logger.exception("Could not look up %s on %s for workspace %s", model_id, provider, workspace)
+        raise ModelNotAdded(NAMED_CHECK_FAILED.format(model_id=model_id)) from exc
+    if named:
+        spec = get_spec(provider)
+        raise ModelNotAdded(NOT_ON_OWN_KEY.format(model_id=model_id, label=spec.label if spec else provider))
+
+
+def refuse_a_model_not_added(llm_config: Any, workspace_id: Any, is_byok: bool = False) -> None:
+    """Raise ``ModelNotAdded`` for a call with no row it may run on:
+
+    - an ``own_server`` call whose model has no active row for the server that receives it;
+    - a call to a deployment the workspace named on Azure that is not on the workspace's own key
+      (``is_byok``, as ``key_resolver`` resolved it): never served on the install's Azure.
+
+    Any other call passes untouched. Reads the database: run it off the event loop (``LLMManager`` runs
+    it on its credit gate's thread).
     """
-    provider = getattr(getattr(llm_config, "provider", None), "value", None)
-    if normalize_slug(provider) != OWN_SERVER:
+    provider = normalize_slug(getattr(getattr(llm_config, "provider", None), "value", None))
+    if provider != OWN_SERVER:
+        _refuse_a_deployment_off_its_key(llm_config, workspace_id, provider, is_byok)
         return
     model_id = getattr(llm_config, "model", None) or ""
     on_workspace_server = bool(getattr(llm_config, "endpoint_from_key", False))
@@ -527,7 +566,7 @@ def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
 __all__ = [
     "ACTIVE", "ALREADY_ADDED", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
-    "NOT_NAMED", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
+    "NAMED_CHECK_FAILED", "NOT_NAMED", "NOT_ON_OWN_KEY", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
     "default_max_output_tokens", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
     "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "not_added_sentence",

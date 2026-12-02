@@ -9,8 +9,8 @@
   what the person typed, judged by the one size rule;
 - a change of the model it runs borrows again and keeps nothing of the last model; the name cannot change;
 - a deployment an agent uses cannot be removed, and the answer names the agents; one no agent uses is;
-- a name the workspace already named is a 409; a workspace that cannot call Azure names nothing (409 with
-  the reason); under an install lock the lock refuses (422); a control character in a name is refused;
+- a name the workspace already named is a 409; under an install lock the lock refuses (422); a control
+  character in a name is refused (a workspace with no Azure key of its own: ``..._azure_own_key_only``);
 - an agent saved on a named deployment keeps Azure and the deployment's name, and the Azure client sends
   that name as the model; a deployment the workspace did not name is refused with where to name it.
 """
@@ -27,13 +27,14 @@ from config import config
 from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.models.core import WorkspaceModel
-from services import provider_access
-from tests.helpers_prd285_w1_own_server import add_agent, add_workspace
+from tests.helpers_prd285_w1_own_server import add_agent
 from tests.helpers_prd287_w2_azure import (
     AZURE,
+    AZURE_KEY_VALUE,
     DEPLOYMENTS,
     GPT_4O,
     GPT_4O_MINI,
+    add_azure_workspace,
     add_catalogue_entry,
     azure_callable,
     client_for,
@@ -42,7 +43,6 @@ from tests.helpers_prd287_w2_azure import (
 )
 
 NAME = "claude-team"  # a deployment's name that reads like another vendor's model: Azure keeps it as given
-AZURE_KEY_VALUE = "az-" + "k1"  # made up
 
 
 @pytest.fixture
@@ -67,9 +67,10 @@ def _name(client, model_id=NAME, base_model="gpt-4o", **extra):
 
 def test_a_named_deployment_is_this_workspaces_installed_and_borrows_its_models_facts(sessions, db):
     add_catalogue_entry(db, GPT_4O)
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
 
-    answer = _name(client_for(sessions, workspace), f"  {NAME} ", context_window=1_000)  # a typed size: the entry's wins
+    # a typed size: the entry's wins
+    answer = _name(client_for(sessions, workspace), f"  {NAME} ", context_window=1_000)
 
     assert answer.status_code == 201, answer.text
     body = answer.json()
@@ -88,7 +89,7 @@ def test_a_named_deployment_is_this_workspaces_installed_and_borrows_its_models_
 
 
 def test_with_no_catalogue_entry_the_facts_stay_empty_and_the_size_is_what_was_typed(sessions, db):
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     client = client_for(sessions, workspace)
 
     assert _name(client, "plain", "our-own-tune").status_code == 201
@@ -103,7 +104,7 @@ def test_with_no_catalogue_entry_the_facts_stay_empty_and_the_size_is_what_was_t
 
 
 def test_a_typed_size_that_leaves_no_room_to_read_is_refused(sessions, db):
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     answer = _name(client_for(sessions, workspace), base_model="our-own-tune",
                    context_window=8_000, max_output_tokens=7_999)
     assert answer.status_code == 422 and "context window" in answer.json()["detail"]
@@ -119,18 +120,11 @@ def test_a_name_looks_up_its_model_as_openais_then_as_written():
 
 
 def test_a_name_this_workspace_already_named_is_a_409(sessions, db):
-    client = client_for(sessions, add_workspace(db))
+    client = client_for(sessions, add_azure_workspace(db))
     assert _name(client).status_code == 201
     again = _name(client, base_model="gpt-4o-mini")
     assert (again.status_code, again.json()["detail"]) == (409, own.ALREADY_ADDED.format(model_id=NAME))
     assert len(deployments_named(db, NAME)) == 1
-
-
-def test_a_workspace_that_cannot_call_azure_names_nothing(monkeypatch, sessions, db):
-    azure_callable(monkeypatch, is_callable=False)
-    answer = _name(client_for(sessions, add_workspace(db)))
-    assert (answer.status_code, answer.json()["detail"]) == (409, provider_access.reason_message("no_key"))
-    assert deployments_named(db, NAME) == []
 
 
 def test_under_an_install_lock_the_lock_refuses_a_deployment(monkeypatch, sessions, db):
@@ -139,7 +133,7 @@ def test_under_an_install_lock_the_lock_refuses_a_deployment(monkeypatch, sessio
     lock = SimpleNamespace(provider="bedrock", allowed_models=("eu.amazon.nova-lite-v1:0",),
                            allows_provider=lambda provider: provider == "bedrock")
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: lock)
-    answer = _name(client_for(sessions, add_workspace(db)))
+    answer = _name(client_for(sessions, add_azure_workspace(db)))
     assert answer.status_code == 422 and "install model policy" in answer.json()["detail"]
     assert deployments_named(db, NAME) == []
 
@@ -148,7 +142,7 @@ def test_under_an_install_lock_the_lock_refuses_a_deployment(monkeypatch, sessio
                                   {"model_id": "prod", "base_model": "gpt-4o\x07"},
                                   {"model_id": "   ", "base_model": "gpt-4o"}])
 def test_a_name_with_a_control_character_or_none_at_all_is_refused(sessions, db, body):
-    answer = client_for(sessions, add_workspace(db)).post(DEPLOYMENTS, json=body)
+    answer = client_for(sessions, add_azure_workspace(db)).post(DEPLOYMENTS, json=body)
     assert answer.status_code == 422
     assert deployments_named(db, body["model_id"]) == []
 
@@ -159,7 +153,7 @@ def test_a_name_with_a_control_character_or_none_at_all_is_refused(sessions, db,
 def test_changing_the_model_it_runs_borrows_again_and_keeps_nothing_of_the_last(sessions, db):
     add_catalogue_entry(db, GPT_4O)
     add_catalogue_entry(db, GPT_4O_MINI)
-    client = client_for(sessions, add_workspace(db))
+    client = client_for(sessions, add_azure_workspace(db))
     row_id = _name(client).json()["id"]
 
     smaller = client.patch(f"{DEPLOYMENTS}/{row_id}", json={"base_model": "gpt-4o-mini", "display_name": "Team"})
@@ -176,7 +170,7 @@ def test_changing_the_model_it_runs_borrows_again_and_keeps_nothing_of_the_last(
 
 
 def test_a_deployments_name_cannot_change(sessions, db):
-    client = client_for(sessions, add_workspace(db))
+    client = client_for(sessions, add_azure_workspace(db))
     row_id = _name(client).json()["id"]
     answer = client.patch(f"{DEPLOYMENTS}/{row_id}", json={"model_id": "renamed"})
     assert (answer.status_code, answer.json()["detail"]) == (422, own.NAME_FIXED)
@@ -187,7 +181,7 @@ def test_a_deployments_name_cannot_change(sessions, db):
 
 
 def test_a_deployment_in_use_cannot_be_removed_and_the_answer_names_the_agents(sessions, db):
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     client = client_for(sessions, workspace)
     row_id = _name(client).json()["id"]
     add_agent(db, workspace, "Analyst", NAME, provider=AZURE)
@@ -201,7 +195,7 @@ def test_a_deployment_in_use_cannot_be_removed_and_the_answer_names_the_agents(s
 
 
 def test_a_deployment_no_agent_uses_is_removed_with_its_install(sessions, db):
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     client = client_for(sessions, workspace)
     row_id = _name(client).json()["id"]
     add_agent(db, workspace, "On another provider", NAME, provider="openai")
@@ -217,7 +211,7 @@ def test_a_deployment_no_agent_uses_is_removed_with_its_install(sessions, db):
 def test_an_agent_saved_on_a_named_deployment_calls_azure_with_that_name(monkeypatch, sessions, db):
     from api.agent_model_config import checked_model_config
 
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     assert _name(client_for(sessions, workspace)).status_code == 201
     agent = add_agent(db, workspace, "Analyst", "openai/gpt-4o-mini", provider="openrouter")
 
@@ -232,7 +226,7 @@ def test_an_agent_saved_on_a_named_deployment_calls_azure_with_that_name(monkeyp
 def test_a_deployment_this_workspace_did_not_name_is_refused_with_where_to_name_it(db):
     from api.agent_model_config import checked_model_config
 
-    workspace = add_workspace(db)
+    workspace = add_azure_workspace(db)
     agent = add_agent(db, workspace, "Analyst", "openai/gpt-4o-mini", provider="openrouter")
 
     with pytest.raises(HTTPException) as refused:

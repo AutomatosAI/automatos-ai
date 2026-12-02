@@ -16,6 +16,9 @@ workspace's row never seen, changed, removed or called). This module holds only 
 - **With no such entry** the price, the abilities and the facts stay empty (not known, never guessed),
   and the size is what the person typed, judged by the one size rule (``own_server_models.size_refusal``),
   else empty (0, "not published"). Where the entry states a size, that size is used.
+- **Only on the workspace's own key.** A deployment is named, changed or removed only while the workspace
+  calls Azure on its own key (``no_own_key_sentence``), and a call to it runs only on that key
+  (``own_server_models.refuse_a_model_not_added``): never on the install's Azure.
 """
 from __future__ import annotations
 
@@ -50,6 +53,16 @@ NOT_KNOWN: Dict[str, Any] = {
 NOT_NAMED_HERE = "That deployment is not one this workspace named."
 NAME_REQUIRED = "Give the deployment's name as Azure shows it."
 BASE_MODEL_REQUIRED = "Say which model this deployment runs, for example gpt-4o."
+# A deployment is named only on the workspace's own Azure key: its name and its model are the resource owner's.
+NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Model keys, with Use my key on, first."
+NO_OWN_KEY_KEYS_KEPT_TO_INSTALL = ("A deployment is named on a workspace's own Azure OpenAI key, and this "
+                                   "install's administrator sets the keys.")
+
+
+def no_own_key_sentence() -> str:
+    """Why a workspace with no Azure key of its own names, changes or removes no deployment, worded for
+    whether it may add one (``providers.workspace_keys_allowed``)."""
+    return NO_OWN_KEY if registry.workspace_keys_allowed() else NO_OWN_KEY_KEYS_KEPT_TO_INSTALL
 
 
 def twin_ids(base_model: str) -> list:
@@ -144,6 +157,7 @@ def shown_name(display_name: Optional[str], model_id: str) -> str:
 
 __all__ = [
     "AZURE", "BASE_MODEL_REQUIRED", "EMPTY_SIZE", "MAX_BASE_MODEL_LENGTH", "NAME_REQUIRED", "NOT_KNOWN",
-    "NOT_NAMED_HERE", "borrowed", "catalogue_entry", "deployment_size", "deployment_values",
-    "new_deployment_fields", "shown_name", "size_inputs_for_change", "twin_ids", "typed_size",
+    "NOT_NAMED_HERE", "NO_OWN_KEY", "NO_OWN_KEY_KEYS_KEPT_TO_INSTALL", "borrowed", "catalogue_entry",
+    "deployment_size", "deployment_values", "new_deployment_fields", "no_own_key_sentence", "shown_name",
+    "size_inputs_for_change", "twin_ids", "typed_size",
 ]

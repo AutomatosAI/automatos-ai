@@ -27,13 +27,14 @@ from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.llm.model_registry import ModelRegistry
 from core.models.core import LLMModel, WorkspaceModel
-from tests.helpers_prd285_w1_own_server import add_agent, add_workspace
+from tests.helpers_prd285_w1_own_server import add_agent
 from tests.helpers_prd287_w2_azure import (
     AZURE,
     DEPLOYMENTS,
     GPT_4O,
     GPT_4O_MINI,
     MARKETPLACE,
+    add_azure_workspace,
     add_catalogue_entry,
     azure_callable,
     client_for,
@@ -47,13 +48,14 @@ WINDOWS = {"first": GPT_4O["context_length"], "second": GPT_4O_MINI["context_len
 
 @pytest.fixture
 def world(monkeypatch):
-    """Two workspaces that named ``claude-team`` for different models, and one that named nothing."""
+    """Two workspaces that named ``claude-team`` for different models, and one that named nothing; each
+    calls Azure on its own key."""
     azure_callable(monkeypatch)
     sessions = sqlite_sessions()
     db = sessions()
     add_catalogue_entry(db, GPT_4O)
     add_catalogue_entry(db, GPT_4O_MINI)
-    first, second, third = (add_workspace(db, name=name) for name in ("First", "Second", "Third"))
+    first, second, third = (add_azure_workspace(db, name=name) for name in ("First", "Second", "Third"))
     rows = {}
     for key, workspace, base_model in (("first", first, "gpt-4o"), ("second", second, "gpt-4o-mini")):
         answer = client_for(sessions, workspace).post(DEPLOYMENTS, json={"model_id": NAME, "base_model": base_model})
