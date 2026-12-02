@@ -5,7 +5,8 @@
 * Each refusal stores nothing: a manifest the host cannot read, a path id that is not the manifest's,
   a core version known and too old (an unknown one is accepted), a hard need the install does not
   know (the refusal names both modules), a file that does not match its sha256, a package over
-  ``MODULE_PACKAGE_MAX_BYTES``, and the ``automatos`` namespace without a signature. Each is the host's one
+  ``MODULE_PACKAGE_MAX_BYTES``, the ``automatos`` namespace without a signature, and an empty signature
+  object in any namespace (only an absent one is unsigned). Each is the host's one
   refusal, ``ManifestRefused``, with a code it lists; and a body that large reaches the route.
 * Removing deletes the package and its audit row is written; every workspace's row for the module stays,
   switched off.
@@ -201,6 +202,13 @@ def test_a_package_over_the_size_limit_is_refused(db, actor, monkeypatch):
 def test_the_automatos_namespace_without_a_signature_is_refused(db, actor):
     raw = h.manifest(h.module_id(namespace="automatos"))
     assert _refused(db, actor, raw, ManifestRefused).message
+
+
+@pytest.mark.parametrize("namespace", ["acme", "automatos"])
+def test_an_empty_signature_is_refused_not_taken_as_unsigned(db, actor, namespace):
+    raw = h.manifest(h.module_id(namespace=namespace))
+    refused = _refused(db, actor, raw, ManifestRefused, files=h.files_of(raw, h.ALL_TEXTS), signature={})
+    assert refused.code == "signature"
 
 
 def test_the_size_limit_defaults_to_two_mebibytes():

@@ -131,7 +131,8 @@ def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePac
     if files:
         check_files(manifest, files)
     _fits_size(request.manifest, files)
-    verdict = check_signature(db, manifest, dict(request.signature) if request.signature else None)
+    # Only an absent signature is unsigned: an empty object is a signature off its shape, refused.
+    verdict = check_signature(db, manifest, None if request.signature is None else dict(request.signature))
     return _store(db, manifest, request, files, verdict.key_id, actor)
 
 
