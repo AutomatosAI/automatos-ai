@@ -79,6 +79,7 @@ vi.mock('../SessionModeTab', () => ({ SessionModeTab: () => null }))
 vi.mock('../WorkspaceSocialsCard', () => ({ WorkspaceSocialsCard: () => null }))
 vi.mock('../WorkspaceVoiceLiveCard', () => ({ WorkspaceVoiceLiveCard: () => null }))
 vi.mock('../themes/appearance-tab', () => ({ AppearanceTab: () => null }))
+vi.mock('../modules/modules-tab', () => ({ ModulesTab: () => null }))  // PRD-288 US-106
 vi.mock('../phones-devices/phones-devices-tab', () => ({ PhonesDevicesTab: () => null }))
 vi.mock('../billing/billing-tab', () => ({ BillingTab: () => null }))
 vi.mock('../proactive-auto/proactive-auto-section', () => ({ ProactiveAutoSection: () => null }))  // PRD-268 §6.9
@@ -251,7 +252,8 @@ describe('the Automatos Cloud tab in Settings', () => {
     renderWithClient(<SettingsPanel />)
 
     expect(await screen.findByRole('button', { name: 'Automatos Cloud' })).toBeInTheDocument()
-    expect(tabLabels().indexOf('Automatos Cloud')).toBe(tabLabels().indexOf('Appearance') + 1)
+    // PRD-288 US-106 put Modules right after Appearance; Automatos Cloud follows it.
+    expect(tabLabels().indexOf('Automatos Cloud')).toBe(tabLabels().indexOf('Modules') + 1)
     expect(screen.getByTestId('active-tab')).toHaveTextContent('automatos-cloud')
     expect(await screen.findByTestId('automatos-cloud-url')).toHaveTextContent(CLOUD_URL)
     expect(LOCAL_EDITION_SETTINGS_TABS.has('automatos-cloud')).toBe(true)

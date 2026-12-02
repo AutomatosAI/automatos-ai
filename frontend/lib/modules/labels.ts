@@ -71,9 +71,9 @@ export const PAGE_EYEBROW = 'Module'
 export const PAGE_PARTS = 'What it has'
 export const PAGE_NOT_YET = 'This module has no pages of its own yet. This page shows what it is and what it has.'
 export const CANNOT_USE_LEAD = 'You can’t use this module here yet.'
-/** Present, allowed and on, but the caller's role holds none of its permission keys (D16). */
 /** A state is false but the server sent no sentence for it. */
 export const NOT_READY_HERE = 'This module is not ready to use in this workspace.'
+/** Present, allowed and on, but the caller's role holds none of its permission keys (D16). */
 export const ROLE_HAS_NO_ACCESS = 'Your role in this workspace doesn’t give you access to this module.'
 
 /** What switching off stops: the menu entry always, the key when the module has one. */

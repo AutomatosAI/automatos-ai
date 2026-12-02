@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Settings, Key, KeySquare, Webhook, KeyRound, Radio, Brain, Puzzle, Bell, UserCircle, ArrowRight, TerminalSquare, Share2, Palette, Smartphone, CreditCard, Mic, Cloud } from 'lucide-react'
+import { Settings, Key, KeySquare, Webhook, KeyRound, Radio, Brain, Puzzle, Bell, UserCircle, ArrowRight, TerminalSquare, Share2, Palette, Smartphone, CreditCard, Mic, Cloud, Package } from 'lucide-react'
 import { CredentialsTab } from './CredentialsTab'
 import SystemSettingsTab from './SystemSettingsTab'
 import SystemLLMSettingsTab from './SystemLLMSettingsTab'
@@ -15,6 +15,7 @@ import { SessionModeTab } from './SessionModeTab'
 import { WorkspaceSocialsCard } from './WorkspaceSocialsCard'
 import { WorkspaceVoiceLiveCard } from './WorkspaceVoiceLiveCard'
 import { AppearanceTab } from './themes/appearance-tab'
+import { ModulesTab } from './modules/modules-tab'
 import { PhonesDevicesTab } from './phones-devices/phones-devices-tab'
 import { BillingTab } from './billing/billing-tab'
 import { AutomatosCloudPanel, useHasAutomatosCloudTab } from './automatos-cloud-panel'
@@ -58,6 +59,9 @@ import { PageHeader, FilterTabs, TabsContent } from '@/components/shared'
  * Billing (PRD-265 US-011) is hosted-only — the local edition never meters — so it is not in
  * this list. The open tab is read from and written to `?tab=` (./use-settings-tab.ts).
  *
+ * Modules (PRD-288 US-106, D21) lists every module the install knows, in every edition: a workspace manager
+ * switches one on or off for this workspace.
+ *
  * Automatos Cloud (PRD-270 US-270-05b) shows only where this install syncs with Automatos Cloud (the local
  * edition, or an enterprise install whose operator switched it on, PRD-277 US-704), and only for owners and
  * admins while the Sync is on (./automatos-cloud-panel.tsx `useHasAutomatosCloudTab`).
@@ -74,6 +78,7 @@ export const LOCAL_EDITION_SETTINGS_TABS: ReadonlySet<string> = new Set([
   'socials',  // PRD-251B US-B106 — the workspace's own Socials switch
   'session-mode',  // PRD-234 S4 — local only: the CLI host lane
   'appearance',  // PRD-261 A-07d — Themes: install, opt in, choose
+  'modules',  // PRD-288 US-106 — the install's modules, switched on per workspace
   'phones-devices',  // PRD-266 US-005c — the device list; pairing in paired mode
   'automatos-cloud',  // PRD-270 US-270-05b — Sync with Automatos Cloud (owners and admins)
 ])
@@ -98,6 +103,7 @@ export function SettingsPanel() {
     { value: 'voice', label: 'Voice', icon: Mic },
     { value: 'socials', label: 'Socials', icon: Share2 },
     { value: 'appearance', label: 'Appearance', icon: Palette },
+    { value: 'modules', label: 'Modules', icon: Package },
     { value: 'automatos-cloud', label: 'Automatos Cloud', icon: Cloud },  // useHasAutomatosCloudTab decides
     { value: 'widget-sdk', label: 'Widget SDK', icon: Puzzle },
   ]
@@ -221,6 +227,10 @@ export function SettingsPanel() {
         {/* PRD-261 A-07d: Appearance › Themes — install, opt in, choose; the workspace's theme settings */}
         <TabsContent value="appearance">
           <AppearanceTab />
+        </TabsContent>
+
+        <TabsContent value="modules">
+          <ModulesTab />
         </TabsContent>
 
         {/* PRD-270 US-270-05b: Automatos Cloud — the URL in use, the last Sync, Sync now (local, owners and admins) */}
