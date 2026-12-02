@@ -49,11 +49,14 @@ def is_the_agents_model(configured: Optional[str], called: Optional[str]) -> boo
 def remembers_refusals(provider: Optional[str]) -> bool:
     """Is a refusal from ``provider`` remembered? Not from your own model server (PRD-285 B11): its
     "no such model" means a mistyped name or another model loaded, never a model gone from a
-    catalogue, so the row keeps its status and the agent is not marked."""
+    catalogue, so the row keeps its status and the agent is not marked. Not from any provider whose
+    model names are the customer's own either (``names_as_given``: an Azure deployment, PRD-287
+    US-204): its "no such deployment" is about one workspace's resource, and the rows of that name are
+    each workspace's own, so one workspace's refusal never retires another's deployment."""
     from core.llm.providers import KIND_OWN, get_spec
 
     spec = get_spec(provider)
-    return not (spec is not None and spec.kind == KIND_OWN)
+    return not (spec is not None and (spec.kind == KIND_OWN or spec.names_as_given))
 
 
 @off_loop

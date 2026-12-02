@@ -6,8 +6,9 @@ your own model server names one server's model: the same name can be another wor
 the install's, with another window. Here:
 
 - :func:`sizing_row` is the row a reader sizes by: for ``own_server`` the row for the server that
-  receives the call (``own_server_models.own_server_row``), for any other provider, or none, the
-  row by name as before, never an ``own_server`` row.
+  receives the call (``own_server_models.own_server_row``), for Azure the deployment the workspace
+  named (``own_server_models.named_row``, PRD-287 US-204), for any other provider, or none, the row
+  by name as before, never an ``own_server`` row and never a row a workspace named.
 - :func:`route_of` reads what a built ``LLMManager`` already knows (model, provider, workspace, the
   server its key sends to, the output budget of its next call) without a lookup.
 - :func:`fitted_threshold` is §5.5 rule 2: the context guard compacts before the request plus the
@@ -20,8 +21,10 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 from core.llm.fit_settings import fit_margin
-from core.llm.own_server_models import OWN_SERVER, as_uuid, listed_clause, own_server_row, serving_for_call
-from core.llm.providers import normalize_slug
+from core.llm.own_server_models import (
+    OWN_SERVER, as_uuid, listed_clause, named_row, own_server_row, serving_for_call, workspace_rows_clause,
+)
+from core.llm.providers import model_is_deployment_name, normalize_slug
 
 
 def _positive(value: Any) -> bool:
@@ -40,22 +43,29 @@ def is_own_server(provider: Any) -> bool:
 
 
 def not_own_server_clause():
-    """Rows not on your own model server: what a read by name alone may return."""
+    """What a read by name alone may return: rows not on your own model server, and no row a workspace
+    named (an Azure deployment is one workspace's, PRD-287 US-204)."""
+    from sqlalchemy import and_
+
     from core.models.core import LLMModel
 
-    return LLMModel.serving_provider != OWN_SERVER
+    return and_(LLMModel.serving_provider != OWN_SERVER, LLMModel.workspace_id.is_(None))
 
 
 def sizing_row(db: Any, model_id: str, provider: Any = None, workspace_id: Any = None) -> Any:
     """The ``llm_models`` row a reader sizes a call by, or None.
 
     On ``own_server`` the row for the server that receives a call from ``workspace_id`` (None when
-    the model has no row there, or the workspace's key cannot be read). Otherwise the first row with
-    this name that is not on ``own_server``: today's read by name, which never answers with one
-    server's model.
+    the model has no row there, or the workspace's key cannot be read). On Azure the deployment
+    ``workspace_id`` named, else a read by name as before (PRD-287 US-204). Otherwise the first row
+    with this name that is not on ``own_server`` and that no workspace named: today's read by name,
+    which never answers with one server's model or another workspace's deployment.
     """
     if is_own_server(provider):
         return own_server_row(db, model_id, workspace_id)
+    named = named_row(db, model_id, workspace_id, provider_slug(provider))
+    if named is not None:
+        return named
     from core.models.core import LLMModel
 
     return db.query(LLMModel).filter(LLMModel.model_id == model_id, not_own_server_clause()).first()
@@ -63,22 +73,25 @@ def sizing_row(db: Any, model_id: str, provider: Any = None, workspace_id: Any =
 
 def route_row(db: Any, model_id: str, provider: Any = None, workspace_id: Any = None) -> Any:
     """The row for ``model_id`` on ``provider``'s route, else a row by name that is not on
-    ``own_server``. On ``own_server`` only the row for the server that serves ``workspace_id``."""
+    ``own_server``. On ``own_server`` only the row for the server that serves ``workspace_id``; on Azure
+    only the deployment ``workspace_id`` named."""
     slug = provider_slug(provider)
     if slug == OWN_SERVER:
         return own_server_row(db, model_id, workspace_id)
     from core.models.core import LLMModel
 
-    if slug:
+    row = None
+    if model_is_deployment_name(slug):
+        row = named_row(db, model_id, workspace_id, slug)
+    elif slug:
         row = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.serving_provider == slug).first()
-        if row is not None:
-            return row
-    return sizing_row(db, model_id)
+    return row if row is not None else sizing_row(db, model_id)
 
 
 def route_clause(db: Any, provider: Any, workspace_id: Any):
     """The rows a read for ``provider`` may match: that route's rows (on ``own_server`` only the
-    rows of the server that serves ``workspace_id``), or with no provider every row but ``own_server``."""
+    rows of the server that serves ``workspace_id``, on Azure only the install's and ``workspace_id``'s
+    own), or with no provider every row but ``own_server`` that no workspace named."""
     from sqlalchemy import and_
 
     from core.models.core import LLMModel
@@ -87,7 +100,9 @@ def route_clause(db: Any, provider: Any, workspace_id: Any):
     if not slug:
         return not_own_server_clause()
     on_route = LLMModel.serving_provider == slug
-    return and_(on_route, listed_clause(db, workspace_id)) if slug == OWN_SERVER else on_route
+    if slug == OWN_SERVER:
+        return and_(on_route, listed_clause(db, workspace_id))
+    return and_(on_route, workspace_rows_clause(workspace_id)) if model_is_deployment_name(slug) else on_route
 
 
 # ── what a built manager already knows ──────────────────────────────────────

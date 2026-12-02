@@ -16,6 +16,12 @@ never selects a row here.
 Readers that need the row for a call ask :func:`row_for_call` (the server already known, as in
 ``LLMManager``) or :func:`own_server_row` (a provider, a model and a workspace). The size rules of
 §5.5 live in :func:`size_refusal`, the one place a model's numbers are judged.
+
+**Every provider whose model names are the customer's own** (the registry's ``names_as_given``:
+your own model server and Azure OpenAI, PRD-287 US-204, D13) keeps its named rows by these rules:
+a row a workspace named carries its id, and no other workspace ever lists, changes, removes or is
+sized or priced by it (:func:`workspace_rows_clause`, :func:`named_row`). The add, change and remove
+rules below take the provider; Azure's own fields live in ``core/llm/azure_deployments.py``.
 """
 from __future__ import annotations
 
@@ -25,7 +31,7 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
-from core.llm.providers import KIND_OWN, normalize_slug
+from core.llm.providers import KIND_OWN, get_spec, model_is_deployment_name, normalize_slug
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +59,8 @@ NAME_FIXED = "A model's name can't be changed. Remove it and add it again under 
 ALREADY_ADDED = "{model_id} is already added."
 NO_WORKSPACE = "A model on a workspace's own model server needs that workspace's id."
 NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
+NOT_NAMED = ("{model_id} has not been named for {label} in this workspace. Name it, and say which model it "
+             "runs, in Settings → Model keys.")
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
 _found: Dict[Tuple[str, str], float] = {}
@@ -121,22 +129,22 @@ def serving_for_call(llm_config: Any, workspace_id: Any) -> Optional[UUID]:
 # ── the row for a call ──────────────────────────────────────────────────────
 
 
-def rows_for_server(db: Any, serving: Optional[UUID]):
-    """Active ``own_server`` rows describing ``serving`` (a workspace's server, or None: the install's)."""
+def rows_for_server(db: Any, serving: Optional[UUID], provider: str = OWN_SERVER):
+    """Active ``provider`` rows describing ``serving`` (a workspace's, or None: the install's)."""
     from core.models.core import LLMModel
 
-    query = db.query(LLMModel).filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.status == ACTIVE)
+    query = db.query(LLMModel).filter(LLMModel.serving_provider == provider, LLMModel.status == ACTIVE)
     if serving is None:
         return query.filter(LLMModel.workspace_id.is_(None))
     return query.filter(LLMModel.workspace_id == serving)
 
 
-def row_for_call(db: Any, model_id: str, serving: Optional[UUID]) -> Any:
+def row_for_call(db: Any, model_id: str, serving: Optional[UUID], provider: str = OWN_SERVER) -> Any:
     """The active row for ``model_id`` on the server ``serving`` names, or None. A row for the other
     server is no row."""
     from core.models.core import LLMModel
 
-    return rows_for_server(db, serving).filter(LLMModel.model_id == model_id).first()
+    return rows_for_server(db, serving, provider).filter(LLMModel.model_id == model_id).first()
 
 
 def own_server_row(db: Any, model_id: str, workspace_id: Any, provider: Optional[str] = OWN_SERVER) -> Any:
@@ -151,6 +159,36 @@ def own_server_row(db: Any, model_id: str, workspace_id: Any, provider: Optional
     except ServingServerUnknown:
         return None
     return row_for_call(db, model_id, serving)
+
+
+def named_row(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]) -> Any:
+    """The row a call from ``workspace_id`` for ``model_id`` uses on a provider whose model names are the
+    customer's own (``names_as_given``), or None; always None on any other provider.
+
+    On ``own_server`` the row for the server that serves the workspace (:func:`own_server_row`). On any
+    other such provider (Azure, PRD-287 US-204) the name is a deployment the workspace named itself: its
+    own active row, never another workspace's and never one with no workspace.
+    """
+    slug = normalize_slug(provider)
+    if slug == OWN_SERVER:
+        return own_server_row(db, model_id, workspace_id)
+    workspace = as_uuid(workspace_id)
+    if workspace is None or not model_is_deployment_name(slug):
+        return None
+    return row_for_call(db, model_id, workspace, slug)
+
+
+def not_named_sentence(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]) -> Optional[str]:
+    """Why ``model_id`` cannot be saved on ``provider`` when it has no row there: on ``own_server``
+    :func:`missing_row_sentence`, on another provider whose names are the customer's own that this
+    workspace has not named it. None on any other provider."""
+    slug = normalize_slug(provider)
+    if slug == OWN_SERVER:
+        return missing_row_sentence(db, model_id, workspace_id)
+    if not model_is_deployment_name(slug):
+        return None
+    spec = get_spec(slug)
+    return NOT_NAMED.format(model_id=model_id, label=spec.label if spec else slug)
 
 
 def not_added_sentence(model_id: str, on_workspace_server: bool) -> str:
@@ -170,29 +208,42 @@ def missing_row_sentence(db: Any, model_id: str, workspace_id: Any) -> str:
     return not_added_sentence(model_id, on_workspace_server)
 
 
-def listed_clause(db: Any, workspace_id: Any):
-    """The rows a workspace may list: every row not on ``own_server``, and the ``own_server`` rows of
-    the server that serves it. With its key unreadable, no ``own_server`` row."""
+def workspace_rows_clause(workspace_id: Any):
+    """The rows a workspace may read by owner: the install's (no workspace) and its own, never another
+    workspace's (PRD-287 US-204: an Azure deployment a workspace named is that workspace's)."""
     from sqlalchemy import or_
 
     from core.models.core import LLMModel
 
-    others = LLMModel.serving_provider != OWN_SERVER
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
+        return LLMModel.workspace_id.is_(None)
+    return or_(LLMModel.workspace_id.is_(None), LLMModel.workspace_id == workspace)
+
+
+def listed_clause(db: Any, workspace_id: Any):
+    """The rows a workspace may list: every row not on ``own_server`` that is the install's or its own
+    (:func:`workspace_rows_clause`), and the ``own_server`` rows of the server that serves it. With its
+    key unreadable, no ``own_server`` row."""
+    from sqlalchemy import and_, or_
+
+    from core.models.core import LLMModel
+
+    others = and_(LLMModel.serving_provider != OWN_SERVER, workspace_rows_clause(workspace_id))
     try:
         serving = serving_workspace(db, workspace_id)
     except ServingServerUnknown:
         return others
     owner = LLMModel.workspace_id.is_(None) if serving is None else LLMModel.workspace_id == serving
-    return or_(others, owner)
+    return or_(others, and_(LLMModel.serving_provider == OWN_SERVER, owner))
 
 
 def install_rows_clause():
-    """Every row but a workspace's own ``own_server`` row: what a reader with no workspace may list."""
-    from sqlalchemy import or_
-
+    """Every row no workspace named: what a reader with no workspace may list. A workspace's own
+    ``own_server`` model and a workspace's named Azure deployment are left out."""
     from core.models.core import LLMModel
 
-    return or_(LLMModel.serving_provider != OWN_SERVER, LLMModel.workspace_id.is_(None))
+    return LLMModel.workspace_id.is_(None)
 
 
 # ── no row, no run (§5.5 rule 1) ────────────────────────────────────────────
@@ -334,26 +385,26 @@ def added_names(db: Any, workspace_id: Any) -> set:
     return {row[0] for row in rows}
 
 
-def _named_row(db: Any, model_id: str, workspace: UUID) -> Any:
-    """This workspace's own ``own_server`` row of ``model_id``, active or not, or None (one at most:
+def _named_row(db: Any, model_id: str, workspace: UUID, provider: str = OWN_SERVER) -> Any:
+    """This workspace's own ``provider`` row of ``model_id``, active or not, or None (one at most:
     the unique rule holds a name once per workspace)."""
     from core.models.core import LLMModel
 
     return (db.query(LLMModel)
-            .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.model_id == model_id,
+            .filter(LLMModel.serving_provider == provider, LLMModel.model_id == model_id,
                     LLMModel.workspace_id == workspace)
             .first())
 
 
-def name_taken_sentence(db: Any, model_id: str, workspace_id: Any) -> Optional[str]:
-    """Why ``model_id`` cannot be added to this workspace's own server, or None: the workspace has
-    already added a model of that name and it is active. A model of the same name in another workspace,
-    or in the install's list, describes another server and is no clash (PRD-285 §5.12); this workspace's
+def name_taken_sentence(db: Any, model_id: str, workspace_id: Any, provider: str = OWN_SERVER) -> Optional[str]:
+    """Why ``model_id`` cannot be added to this workspace on ``provider``, or None: the workspace has
+    already added a model of that name there and it is active. A model of the same name in another
+    workspace, or in the install's list, is no clash (PRD-285 §5.12, PRD-287 US-204); this workspace's
     row a lock set inactive is no clash either, adding the name brings it back."""
     workspace = as_uuid(workspace_id)
     if workspace is None:
         return None
-    held = _named_row(db, model_id, workspace)
+    held = _named_row(db, model_id, workspace, provider)
     return ALREADY_ADDED.format(model_id=model_id) if held is not None and held.status == ACTIVE else None
 
 
@@ -385,8 +436,8 @@ def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, su
 
 
 def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
-    """The workspace's ``own_server`` row of ``fields``' name, installed for it so the pickers list it.
-    Flushed, not committed.
+    """The workspace's row of ``fields``' name on ``fields``' serving provider (``own_server``, or Azure
+    for a named deployment), installed for it so the pickers list it. Flushed, not committed.
 
     Always the workspace's row: ``fields``' ``workspace_id`` is replaced by the workspace's, and an id that
     is not a workspace's raises ``ValueError`` (``NO_WORKSPACE``), so no add makes an install's row.
@@ -397,7 +448,7 @@ def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
     if workspace is None:
         raise ValueError(NO_WORKSPACE)
     owned = {**fields, "workspace_id": workspace}
-    retired = _named_row(db, owned["model_id"], workspace)
+    retired = _named_row(db, owned["model_id"], workspace, owned.get("serving_provider") or OWN_SERVER)
     if retired is not None and retired.status != ACTIVE:
         return _revive(db, retired, owned)
     return _insert(db, owned)
@@ -436,34 +487,35 @@ def _revive(db: Any, row: Any, fields: Dict[str, Any]) -> Any:
     return row
 
 
-def workspace_row(db: Any, row_id: int, workspace_id: Any) -> Any:
-    """The workspace's own ``own_server`` row with this id, or None (another workspace's or the
-    install's row is never returned)."""
+def workspace_row(db: Any, row_id: int, workspace_id: Any, provider: str = OWN_SERVER) -> Any:
+    """The workspace's own ``provider`` row with this id, or None (another workspace's or the
+    install's row, or a row on another provider, is never returned)."""
     from core.models.core import LLMModel
 
     workspace = as_uuid(workspace_id)
     if workspace is None:
         return None
     return (db.query(LLMModel)
-            .filter(LLMModel.id == row_id, LLMModel.serving_provider == OWN_SERVER, LLMModel.workspace_id == workspace)
+            .filter(LLMModel.id == row_id, LLMModel.serving_provider == provider, LLMModel.workspace_id == workspace)
             .first())
 
 
-def agents_using(db: Any, workspace_id: Any, model_id: str) -> List[str]:
-    """The names of this workspace's agents whose stored model is ``model_id`` on ``own_server``. Auto is
-    one of them: Settings → Orchestrator stores its model on Auto's own row (``sync_auto_llm``). Only
-    each agent's name and model config are read."""
+def agents_using(db: Any, workspace_id: Any, model_id: str, provider: str = OWN_SERVER) -> List[str]:
+    """The names of this workspace's agents whose stored model is ``model_id`` on ``provider`` (an
+    alias of it counts). Auto is one of them: Settings → Orchestrator stores its model on Auto's own row
+    (``sync_auto_llm``). Only each agent's name and model config are read."""
     from core.models.core import Agent
 
     agents = (db.query(Agent.name, Agent.model_config).filter(Agent.workspace_id == as_uuid(workspace_id))
               .order_by(Agent.name).all())
-    return [name for name, model_config in agents if _names_this_model(model_config, model_id)]
+    return [name for name, model_config in agents if _names_this_model(model_config, model_id, provider)]
 
 
-def _names_this_model(model_config: Any, model_id: str) -> bool:
+def _names_this_model(model_config: Any, model_id: str, provider: str) -> bool:
     if not isinstance(model_config, dict):
         return False
-    return model_config.get("model_id") == model_id and normalize_slug(model_config.get("provider")) == OWN_SERVER
+    return (model_config.get("model_id") == model_id
+            and normalize_slug(model_config.get("provider")) == normalize_slug(provider))
 
 
 def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
@@ -475,11 +527,12 @@ def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
 __all__ = [
     "ACTIVE", "ALREADY_ADDED", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
-    "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
+    "NOT_NAMED", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
     "default_max_output_tokens", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
-    "missing_row_sentence", "name_refusal", "name_taken_sentence", "not_added_sentence", "own_server_row",
+    "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "not_added_sentence",
+    "not_named_sentence", "own_server_row",
     "refuse_a_model_not_added", "reported_context_window", "row_fields", "row_for_call", "rows_for_server",
     "serving_for_call",
-    "serving_workspace", "size_refusal", "workspace_row",
+    "serving_workspace", "size_refusal", "workspace_row", "workspace_rows_clause",
 ]

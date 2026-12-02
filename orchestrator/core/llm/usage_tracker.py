@@ -148,10 +148,11 @@ def _cache_row(db, cache_model: Any, model_id: str) -> Any:
     return None
 
 
-def resolve_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
+def resolve_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None) -> Dict[str, Any]:
     """``_route_price`` plus the ``model_id`` it priced, which ``price_call`` reads
-    for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2)."""
-    price = _own_server_price(provider) or _route_price(db, model_id, provider)
+    for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2).
+    ``workspace_id`` is the calling workspace: on Azure its own deployment's row prices the call."""
+    price = _own_server_price(provider) or _route_price(db, model_id, provider, workspace_id)
     return {**price, "model_id": model_id}
 
 
@@ -168,14 +169,29 @@ def _own_server_price(provider: Optional[str]) -> Optional[Dict[str, Any]]:
             "source": "route", "multiplier": 1.0}
 
 
-def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
+def _route_row(db, model_id: str, route: Optional[str], workspace_id: Any) -> Any:
+    """The catalogue row of the route that served ``model_id``, or None. On a provider whose model names
+    are the customer's own (Azure) only the calling workspace's deployment, never another workspace's
+    row of the same name (PRD-287 US-204)."""
+    from core.llm.own_server_models import named_row
+    from core.llm.providers import model_is_deployment_name
+    from core.models.core import LLMModel
+
+    if not route:
+        return None
+    if model_is_deployment_name(route):
+        return named_row(db, model_id, workspace_id, route)
+    return db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.serving_provider == route).first()
+
+
+def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None) -> Dict[str, Any]:
     """``{input_per_1k, output_per_1k, tier, source, multiplier}`` for the route
     that served ``model_id``. ``source`` names where the price came from so a
     test (or a curious operator) can tell an estimate from a catalogue price.
     An unpriced row (``_has_price``) is passed over, as a missing row is (#829)."""
     from sqlalchemy import and_, or_
 
-    from core.llm.own_server_models import OWN_SERVER
+    from core.llm.model_size import not_own_server_clause
     from core.llm.providers import get_spec, normalize_slug, price_multiplier_for
     from core.models.core import LLMModel
 
@@ -184,13 +200,7 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
     kind = spec.kind if spec else TIER_UNKNOWN
     multiplier = price_multiplier_for(provider)
 
-    row = None
-    if route:
-        row = (
-            db.query(LLMModel)
-            .filter(LLMModel.model_id == model_id, LLMModel.serving_provider == route)
-            .first()
-        )
+    row = _route_row(db, model_id, route, workspace_id)
     if row is not None and _has_price(row):
         return {
             "input_per_1k": float(row.input_cost_per_1k_tokens or 0),
@@ -203,9 +213,9 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
         db.query(LLMModel)
         .filter(
             LLMModel.model_id == model_id,
-            and_(  # PRD-285 §5.4: a read by name never answers with one server's own_server row
+            and_(  # PRD-285 §5.4, PRD-287 US-204: a read by name never answers with a row a workspace named
                 or_(LLMModel.input_cost_per_1k_tokens.isnot(None), LLMModel.output_cost_per_1k_tokens.isnot(None)),
-                LLMModel.serving_provider != OWN_SERVER,
+                not_own_server_clause(),
             ),
         )
         .first()
@@ -350,7 +360,7 @@ class UsageTracker:
                     input_cost, output_cost = float(cost_override[0]), float(cost_override[1])
                     row_tier = tier or TIER_UNKNOWN
                 else:
-                    price = resolve_price(db, model_id, provider)
+                    price = resolve_price(db, model_id, provider, ws)
                     row_tier = tier or price["tier"] or TIER_UNKNOWN
                     input_cost, output_cost = price_call(
                         price,

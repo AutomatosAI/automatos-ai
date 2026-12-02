@@ -1,5 +1,5 @@
 {
-  "route_count": 1079,
+  "route_count": 1083,
   "routes": [
     {
       "method": "GET",
@@ -1808,6 +1808,22 @@
     {
       "method": "POST",
       "path": "/api/marketplace/items/{item_id}/toggle-featured"
+    },
+    {
+      "method": "GET",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/marketplace/llm/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/marketplace/llm/azure/deployments/{model_row_id}"
     },
     {
       "method": "GET",
