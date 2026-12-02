@@ -3,16 +3,22 @@
 * The revision chains onto ``prd285_w4_models_per_workspace_20261202`` and sits under the one head: it is
   the head, or an ancestor of it (another revision may chain onto it later; then only this file's
   ``PARENT`` and the head pins move). Both head pins name it in their history.
-* Its upgrade bounds its wait for locks (``lock_timeout``, for its transaction only, set back to the
-  default as its last statement); widens ``check_chat_kind`` to allow ``room`` and adds
-  ``ck_chats_room_kind``, each dropped if it exists, added ``NOT VALID`` and validated; adds
-  ``chats.room_kind`` and the four ``messages`` columns ``IF NOT EXISTS``, each foreign key only when
-  missing; creates ``chat_members`` and its four indexes ``IF NOT EXISTS``. It writes no row.
+* Its upgrade has two parts. In the transaction, only steps that read no table, between a bounded wait
+  for locks (``lock_timeout``, for its transaction only) and its reset: ``chats.room_kind`` and the four
+  ``messages`` columns ``IF NOT EXISTS``; ``check_chat_kind`` swapped in one statement, and only while
+  the database's rule does not allow ``room``; ``ck_chats_room_kind`` and each foreign key added
+  ``NOT VALID`` only when missing; ``chat_members`` (``created_at`` by ``clock_timestamp()``) and its six
+  indexes ``IF NOT EXISTS``. Then, in an ``autocommit_block``: the two checks validated, each in its own
+  statement, and the four ``messages`` indexes built ``CONCURRENTLY``, an INVALID leftover of the same
+  name dropped first. It writes no row.
 * Its downgrade refuses in a server-side block, changing nothing, while a room exists; otherwise it
   puts the schema back.
 * The models declare what the upgrade adds, so a database ``create_all`` built is already there.
-* On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s
-  schema changes nothing and leaves ``lock_timeout`` at its default; from the schema before the wave
+* On Postgres, inside a transaction rolled back at the end (so the ``autocommit_block`` is the test's
+  transaction, and ``CONCURRENTLY``, which Postgres refuses inside one, is left out of the statements
+  run there; the file tests above pin it in the real statements): the upgrade twice over
+  ``create_all``'s schema changes nothing (the same validated checks, neither added again) and leaves
+  ``lock_timeout`` at its default; from the schema before the wave
   (made by the downgrade) the upgrade builds it all, and a personal chat and its message are kept as
   they were; a room stops the downgrade.
 """
@@ -22,6 +28,7 @@ import ast
 import importlib.util
 import re
 import uuid
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,7 +36,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.schema import CreateTable
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 import core.models  # noqa: F401  (registers every table on Base)
 from core.models.core import Chat, Message
@@ -47,7 +54,16 @@ NARROWER = "CHECK (kind IN ('user', 'auto'))"
 ROOM_KIND_RULE = "CHECK ((kind = 'room') = (room_kind IS NOT NULL))"
 NEW_MESSAGE_COLUMNS = ("author_user_id", "author_agent_id", "mentions", "reply_to_message_id")
 MEMBER_INDEXES = ("uq_chat_members_active_person", "uq_chat_members_active_agent", "ix_chat_members_chat",
-                  "ix_chat_members_person_rooms")
+                  "ix_chat_members_person_rooms", "ix_chat_members_user", "ix_chat_members_agent")
+MESSAGE_INDEXES = {
+    "ix_messages_reply_to": "ON messages (reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
+    "ix_messages_author_user": "ON messages (author_user_id) WHERE author_user_id IS NOT NULL",
+    "ix_messages_author_agent": "ON messages (author_agent_id) WHERE author_agent_id IS NOT NULL",
+    "ix_messages_mentions": "ON messages USING gin (mentions jsonb_path_ops) WHERE mentions IS NOT NULL",
+}
+BEGIN_AUTOCOMMIT, END_AUTOCOMMIT = "<autocommit>", "</autocommit>"
+VALIDATES = ("ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;",
+             "ALTER TABLE chats VALIDATE CONSTRAINT ck_chats_room_kind;")
 FOREIGN_KEYS = ("fk_messages_author_user", "fk_messages_author_agent", "fk_messages_reply_to")
 
 
@@ -69,13 +85,33 @@ def _module():
     return module
 
 
-def _statements(step: str) -> list:
-    """What ``step`` sends, through an ``op`` with no connection, as in offline mode."""
+def _statements(step: str, invalid: bool = False) -> list:
+    """What ``step`` sends, with markers around its ``autocommit_block``; ``invalid``: every index the
+    upgrade asks about is an INVALID leftover of a failed concurrent build."""
     module = _module()
     statements: list = []
-    module.op = SimpleNamespace(execute=statements.append)
+
+    @contextmanager
+    def _autocommit():
+        statements.append(BEGIN_AUTOCOMMIT)
+        yield
+        statements.append(END_AUTOCOMMIT)
+
+    module.op = SimpleNamespace(
+        execute=statements.append,
+        get_context=lambda: SimpleNamespace(autocommit_block=_autocommit),
+        get_bind=lambda: SimpleNamespace(
+            execute=lambda *a, **k: SimpleNamespace(first=lambda: (1,) if invalid else None)))
     getattr(module, step)()
     return statements
+
+
+def _in_transaction(statements: list) -> list:
+    return statements[:statements.index(BEGIN_AUTOCOMMIT)]
+
+
+def _in_autocommit(statements: list) -> list:
+    return statements[statements.index(BEGIN_AUTOCOMMIT) + 1:statements.index(END_AUTOCOMMIT)]
 
 
 def _parents(down) -> list:
@@ -131,20 +167,39 @@ def test_the_docstring_says_why_there_is_a_fourth_message_column():
 
 def test_the_upgrade_bounds_its_wait_swaps_the_checks_and_writes_no_row():
     statements = _statements("upgrade")
-    assert statements[0] == SET_TIMEOUT and statements[-1] == DEFAULT_TIMEOUT
-    swap = [
-        "ALTER TABLE chats DROP CONSTRAINT IF EXISTS check_chat_kind;",
-        f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {WIDER} NOT VALID;",
-        "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;",
-        "ALTER TABLE chats DROP CONSTRAINT IF EXISTS ck_chats_room_kind;",
-        f"ALTER TABLE chats ADD CONSTRAINT ck_chats_room_kind {ROOM_KIND_RULE} NOT VALID;",
-        "ALTER TABLE chats VALIDATE CONSTRAINT ck_chats_room_kind;",
-    ]
-    start = statements.index(swap[0])
-    assert statements[start:start + len(swap)] == swap
-    assert statements.index("ALTER TABLE chats ADD COLUMN IF NOT EXISTS room_kind VARCHAR(64);") < start
+    transaction = _in_transaction(statements)
+    assert transaction[0] == SET_TIMEOUT and transaction[-1] == DEFAULT_TIMEOUT
+    assert statements[-1] == END_AUTOCOMMIT
+    (swap,) = [s for s in transaction if "ADD CONSTRAINT check_chat_kind" in s]
+    assert swap.startswith("DO $$") and "strpos(pg_get_constraintdef(oid), '''room''') > 0" in swap
+    assert ("ALTER TABLE chats DROP CONSTRAINT IF EXISTS check_chat_kind, ADD CONSTRAINT check_chat_kind "
+            f"{WIDER} NOT VALID;") in swap
+    (room_kind,) = [s for s in transaction if "ADD CONSTRAINT ck_chats_room_kind" in s]
+    assert "IF NOT EXISTS (SELECT 1 FROM pg_constraint" in room_kind and "'ck_chats_room_kind')" in room_kind
+    assert f"ADD CONSTRAINT ck_chats_room_kind {ROOM_KIND_RULE} NOT VALID;" in room_kind
+    room_kind_column = transaction.index("ALTER TABLE chats ADD COLUMN IF NOT EXISTS room_kind VARCHAR(64);")
+    assert room_kind_column < transaction.index(swap) < transaction.index(room_kind)
     assert not [s for s in statements if ROW_WRITES.search(s)]
     assert _module().LOCK_TIMEOUT == "10s"
+
+
+def test_the_transaction_reads_no_table_and_the_scans_run_outside_it():
+    """Validating a check reads ``chats`` and building an index reads ``messages``: neither may run while
+    the transaction holds ACCESS EXCLUSIVE on both."""
+    statements = _statements("upgrade")
+    transaction, autocommit = _in_transaction(statements), _in_autocommit(statements)
+    assert not [s for s in transaction if "VALIDATE CONSTRAINT" in s]
+    assert not [s for s in transaction if re.search(r"INDEX .* ON messages", s)]
+    assert autocommit == [*VALIDATES, *(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} {definition};"
+                                        for name, definition in MESSAGE_INDEXES.items())]
+
+
+def test_an_invalid_leftover_of_a_failed_concurrent_build_is_dropped_before_it_is_rebuilt():
+    autocommit = _in_autocommit(_statements("upgrade", invalid=True))
+    for name, definition in MESSAGE_INDEXES.items():
+        drop = autocommit.index(f"DROP INDEX CONCURRENTLY IF EXISTS {name};")
+        assert autocommit[drop + 1] == f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} {definition};"
+    assert not [s for s in _in_autocommit(_statements("upgrade")) if s.startswith("DROP INDEX")]
 
 
 def test_the_upgrade_adds_every_piece_only_when_missing():
@@ -155,9 +210,11 @@ def test_the_upgrade_adds_every_piece_only_when_missing():
         (added,) = [s for s in statements if f"ADD CONSTRAINT {name} " in s]
         assert f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}')" in added
         assert "ON DELETE SET NULL NOT VALID" in added
-    assert [s for s in statements if s.startswith("CREATE TABLE IF NOT EXISTS chat_members (")]
-    for index in MEMBER_INDEXES + ("ix_messages_reply_to",):
-        assert [s for s in statements if f"INDEX IF NOT EXISTS {index} ON " in s], index
+    (members,) = [s for s in statements if s.startswith("CREATE TABLE IF NOT EXISTS chat_members (")]
+    assert "created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()" in members
+    assert "ALTER TABLE chat_members ALTER COLUMN created_at SET DEFAULT clock_timestamp();" in statements
+    for index in MEMBER_INDEXES + tuple(MESSAGE_INDEXES):
+        assert [s for s in statements if re.search(rf"INDEX (CONCURRENTLY )?IF NOT EXISTS {index} ON ", s)], index
 
 
 def test_the_downgrade_refuses_in_the_database_while_a_room_exists():
@@ -168,11 +225,14 @@ def test_the_downgrade_refuses_in_the_database_while_a_room_exists():
     assert "' || rooms || ' room(s) exist" in check and "Nothing was changed" in check
     assert statements[-3:-1] == [f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {NARROWER} NOT VALID;",
                                  "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;"]
+    assert BEGIN_AUTOCOMMIT not in statements
+    for name in MESSAGE_INDEXES:
+        assert f"DROP INDEX IF EXISTS {name};" in statements
 
 
 def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
     """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter."""
-    for statement in _statements("upgrade") + _statements("downgrade"):
+    for statement in _statements("upgrade", invalid=True) + _statements("downgrade"):
         assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
 
 
@@ -189,8 +249,13 @@ def test_the_models_declare_what_the_upgrade_adds():
     members = str(CreateTable(ChatMember.__table__).compile(dialect=postgresql.dialect()))
     assert "CONSTRAINT ck_chat_members_one_member CHECK ((user_id IS NULL) <> (agent_id IS NULL))" in members
     assert "CONSTRAINT ck_chat_members_role CHECK (role IN ('owner', 'member', 'viewer'))" in members
+    assert "created_at TIMESTAMP WITH TIME ZONE DEFAULT clock_timestamp() NOT NULL" in members
     assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES)
-    assert "ix_messages_reply_to" in {index.name for index in Message.__table__.indexes}
+    declared = {index.name: index for index in Message.__table__.indexes}
+    for name, definition in MESSAGE_INDEXES.items():  # the same name and definition on both sides
+        assert str(CreateIndex(declared[name]).compile(dialect=postgresql.dialect())) == (
+            f"CREATE INDEX {name} {definition}")
+    assert set(_module().MESSAGE_INDEXES) == set(MESSAGE_INDEXES.items())
 
 
 # --------------------------------------------------------------------------- Postgres (CI)
@@ -209,8 +274,13 @@ def pg(db_session, seed_workspace):
 
 
 def _run(db, step: str) -> None:
+    """``step`` on the test's transaction: its ``autocommit_block`` stays inside it, so CONCURRENTLY,
+    which Postgres refuses in a transaction, is taken out of the statements run here."""
     module = _module()
-    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
+    module.op = SimpleNamespace(
+        execute=lambda sql: db.execute(text(sql.replace(" CONCURRENTLY", ""))),
+        get_context=lambda: SimpleNamespace(autocommit_block=nullcontext),
+        get_bind=lambda: db)
     getattr(module, step)()
 
 
@@ -241,23 +311,37 @@ def _allows_rooms(db) -> bool:
     return all(f"'{kind}'" in rule for kind in ("user", "auto", "room"))
 
 
+def _checks(db) -> dict:
+    """The two checks on ``chats``: each one's oid (a new one when added again) and whether it is validated."""
+    rows = db.execute(text(
+        "SELECT conname, oid, convalidated FROM pg_constraint WHERE conrelid = to_regclass('chats') "
+        "AND conname IN ('check_chat_kind', 'ck_chats_room_kind')")).all()
+    return {row.conname: (row.oid, row.convalidated) for row in rows}
+
+
 def _assert_the_wave_is_there(db) -> None:
     assert _allows_rooms(db)
     assert "room_kind IS NOT NULL" in _check(db, "ck_chats_room_kind")
+    assert sorted(validated for _oid, validated in _checks(db).values()) == [True, True]
     assert "room_kind" in _columns(db, "chats")
     assert set(NEW_MESSAGE_COLUMNS) <= _columns(db, "messages")
     assert {name for name in FOREIGN_KEYS if _check(db, name)} == set(FOREIGN_KEYS)
-    assert "ix_messages_reply_to" in _indexes(db, "messages")
+    assert set(MESSAGE_INDEXES) <= _indexes(db, "messages")
     assert set(MEMBER_INDEXES) <= _indexes(db, "chat_members")
+    assert "clock_timestamp()" in db.execute(text(
+        "SELECT column_default FROM information_schema.columns WHERE table_name = 'chat_members' "
+        "AND column_name = 'created_at'")).scalar()
 
 
 def test_over_create_all_the_upgrade_twice_changes_nothing_and_resets_lock_timeout(pg):
     _assert_the_wave_is_there(pg.db)
+    before = _checks(pg.db)
 
     _run(pg.db, "upgrade")
     _run(pg.db, "upgrade")
 
     _assert_the_wave_is_there(pg.db)
+    assert _checks(pg.db) == before  # neither check dropped and added again: chats was not read
     setting, default = pg.db.execute(text("SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
     assert setting == default
 

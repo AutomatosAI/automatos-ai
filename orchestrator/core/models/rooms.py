@@ -64,6 +64,9 @@ ACTIVE_PERSON_INDEX = "uq_chat_members_active_person"
 ACTIVE_AGENT_INDEX = "uq_chat_members_active_agent"
 ROOM_MEMBERS_INDEX = "ix_chat_members_chat"
 PERSONS_ROOMS_INDEX = "ix_chat_members_person_rooms"
+# A person's, and an agent's, every row (left ones too): their delete cascades by these.
+MEMBER_USER_INDEX = "ix_chat_members_user"
+MEMBER_AGENT_INDEX = "ix_chat_members_agent"
 
 # messages: a mention's two kinds, the foreign keys' names (the migration adds them by name) and the
 # index ON DELETE SET NULL of a replied-to message reads (deleting a chat deletes every message in it).
@@ -74,6 +77,10 @@ AUTHOR_USER_FK = "fk_messages_author_user"
 AUTHOR_AGENT_FK = "fk_messages_author_agent"
 REPLY_TO_FK = "fk_messages_reply_to"
 REPLY_TO_INDEX = "ix_messages_reply_to"
+# The ON DELETE SET NULL of a deleted person or agent reads these; erasure's ``mentions @> ...`` the GIN.
+AUTHOR_USER_INDEX = "ix_messages_author_user"
+AUTHOR_AGENT_INDEX = "ix_messages_author_agent"
+MENTIONS_INDEX = "ix_messages_mentions"
 
 
 class RoomChatColumns:
@@ -113,9 +120,13 @@ class RoomMessageColumns:
 
 
 def room_message_table_args() -> tuple:
-    """``messages``' index for rooms, made fresh for the table."""
+    """``messages``' indexes for rooms, made fresh for the table; each partial, where its column is set."""
     return (
         Index(REPLY_TO_INDEX, "reply_to_message_id", postgresql_where=text("reply_to_message_id IS NOT NULL")),
+        Index(AUTHOR_USER_INDEX, "author_user_id", postgresql_where=text("author_user_id IS NOT NULL")),
+        Index(AUTHOR_AGENT_INDEX, "author_agent_id", postgresql_where=text("author_agent_id IS NOT NULL")),
+        Index(MENTIONS_INDEX, "mentions", postgresql_using="gin", postgresql_ops={"mentions": "jsonb_path_ops"},
+              postgresql_where=text("mentions IS NOT NULL")),
     )
 
 
@@ -132,7 +143,8 @@ class ChatMember(Base):
     role = Column(String(MEMBER_ROLE_MAX), nullable=False, default=MEMBER_ROLE_MEMBER,
                   server_default=text(f"'{MEMBER_ROLE_MEMBER}'"))
     added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # clock_timestamp(), not now(): members added in one transaction keep the order they were added in.
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp())
     left_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
@@ -146,6 +158,8 @@ class ChatMember(Base):
         # The rooms this person is an active member of in this workspace.
         Index(PERSONS_ROOMS_INDEX, "workspace_id", "user_id",
               postgresql_where=text(f"{ACTIVE} AND user_id IS NOT NULL")),
+        Index(MEMBER_USER_INDEX, "user_id", postgresql_where=text("user_id IS NOT NULL")),
+        Index(MEMBER_AGENT_INDEX, "agent_id", postgresql_where=text("agent_id IS NOT NULL")),
         {"extend_existing": True},
     )
 
@@ -154,7 +168,9 @@ __all__ = [
     "ACTIVE_AGENT_INDEX",
     "ACTIVE_PERSON_INDEX",
     "AUTHOR_AGENT_FK",
+    "AUTHOR_AGENT_INDEX",
     "AUTHOR_USER_FK",
+    "AUTHOR_USER_INDEX",
     "CHAT_KINDS",
     "CHAT_KIND_AUTO",
     "CHAT_KIND_CHECK",
@@ -163,10 +179,13 @@ __all__ = [
     "CHAT_KIND_USER",
     "CORE_ROOM_KINDS",
     "ChatMember",
+    "MEMBER_AGENT_INDEX",
     "MEMBER_ROLES",
     "MEMBER_ROLE_MEMBER",
     "MEMBER_ROLE_OWNER",
     "MEMBER_ROLE_VIEWER",
+    "MEMBER_USER_INDEX",
+    "MENTIONS_INDEX",
     "MENTION_AGENT",
     "MENTION_TYPES",
     "MENTION_USER",
