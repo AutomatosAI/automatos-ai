@@ -1,6 +1,6 @@
 # PRD-287: Models in one place — a key is all it takes, and one popup wherever a model is chosen
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7); nothing is open. Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). One point is open, D26, found while building Wave 1 and needed by Wave 4. Wave 1 is the first code.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 7258b2e1a`, read on 1 Dec 2026, and checked again on 2 Dec 2026 at `22d01d5c7`, after `PRD-285` and `PRD-286` merged. What those two changed for this PRD is in §2.1.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build. Line numbers in §2 are those of `7258b2e1a`; the two merges moved code in most of those files.
@@ -120,16 +120,20 @@ Read at `22d01d5c7` on 2 Dec 2026. Each row is a fact the build starts from.
 
 ### 4.1 One rule: callable (Wave 1)
 
-One function **[I: `core/llm/callable.py`]** answers, for a workspace and a provider: is it callable, who pays, and what state its key is in.
+One function answers, for a workspace and a provider: is it callable, who pays, and when it is not callable, why. As built in Wave 1 it is `workspace_provider_access` in `services/provider_access.py`. It sits in `services/`, not `core/llm/`, because it asks the credits rules, which live there.
 
-- **R1. One answer.** The popup's read, the model saves, Auto's actions, the readiness check and the list of providers a workspace's data goes to all read this function. `_get_available_providers` is deleted. It reads key presence only, as `services/ai_providers.py` does today, and never decrypts a key. A test holds it to the resolver: for every lane, it says "callable" exactly when `resolve_provider_key` returns a key.
+- **R1. One answer.** The popup's read, the model saves, Auto's actions, the readiness check and the list of providers a workspace's data goes to all read this function. `_get_available_providers` is deleted. It reads key presence only and never decrypts a key. A test holds it to the resolver: for every lane, it says "callable" exactly when `resolve_provider_key` returns a key.
+  - The presence reads that `services/ai_providers.py` held moved into it, so there is one copy of each. The resolver and the presence read share `key_resolver.own_keys_readable`, `switched_on_providers` and `usable_own_key_clauses`.
+  - Its answers are stable words. Who pays: `own_key`, `credits`, `install_key`, `free`, `own_server`. Why not: `no_key`, `no_credits`, `own_key_only`, `locked`.
 - **R2. The switch counts.** A workspace's own key counts only while that provider's "use my key" switch is on, as in the resolver. The switch stays (D5).
 - **R3. Credits count.** On the hosted edition the install's keys count only while the workspace can pay for them, by the factory's own check (`_platform_unfunded`). When it cannot, those providers are shown closed, with "Top up, or add your own key".
 - **R4. A key has a state.** `works`, `refused` or `not_checked`, with when it was checked and, for `refused`, the provider's own words.
-  - It is written when a key is saved, when Test is pressed, by the daily refresh (§4.2), and when a call is refused for the key itself. In the last case the key is checked once more before anything is written, so one odd error never marks a working key.
-  - A `refused` key is not callable.
-  - A key that passes Test is switched back on. Today it stays inactive.
-  - **[I]** `user_api_keys` gains the state columns. An install key's state is its provider's last refresh, which the sync job table already records.
+  - It is written when a key is saved, when Test is pressed, by the daily check (§4.2), and when a call is refused for the key itself. In the last case the key is checked once more before anything is written, so one odd error never marks a working key.
+  - A key that passes Test is switched back on. Before Wave 1 it stayed inactive.
+  - As built: `user_api_keys` gains `check_status`, `checked_at` and `check_message`. The message is the provider's own words with the key cut out, and only a person who manages keys reads it.
+  - A call counts as "refused for the key" only on a typed 401 or 403 from the provider. Google, Bedrock and HuggingFace give no such signal on a call, so for them the state changes only at Save, at Test and in the daily check.
+  - **What a `refused` key does to calls is decided in Wave 4 (D26).** In Wave 1 the state is recorded and nothing else changes: a key refused at Save is stored inactive and not used, as before, and a key refused later stays in use and its calls fail in the provider's words, as before.
+  - **[I]** An install key's state is its provider's last refresh, which the sync job table already records.
 - **R5. Who pays** follows from the lane the resolver would use:
 
 | Lane | Label |
@@ -141,9 +145,10 @@ One function **[I: `core/llm/callable.py`]** answers, for a workspace and a prov
 | Your own model server (`PRD-285`) | "Your server" |
 
 - **R6. A fallback is named.** The fallback is unchanged: a model whose provider has no key runs through OpenRouter when OpenRouter is callable and serves it. The popup lists a model under the provider that will serve it, so a new choice never relies on the fallback. An agent that is running by fallback shows it: "running through OpenRouter (no Anthropic key)".
-- **R7. Bedrock is not callable from the file store's credentials (D22).** The environment's AWS credentials count for Bedrock only when the install says so, with one setting **[I: `BEDROCK_USES_ENVIRONMENT_CREDENTIALS`]**, off by default.
+- **R7. Bedrock is not callable from the file store's credentials (D22).** The environment's AWS credentials count for Bedrock chat only when the install says so, with one setting, `BEDROCK_USES_ENVIRONMENT_CREDENTIALS`, off by default.
   - The pod's cloud role, a lock that names Bedrock, and a Bedrock key a workspace saved all count as today.
-  - The call follows the same setting (`providers.env_api_key`), so the popup and the call agree.
+  - The call follows the same setting, so the popup and the call agree: the resolver's environment lane, a settings tier set to Bedrock, and the fit that moves a model to a provider with a key (`providers.env_chat_key`).
+  - Bedrock embeddings and file storage read the environment's credentials exactly as before.
   - An install that runs Bedrock on environment credentials today switches the setting on. The release note says so, and the setting's name goes in `orchestrator/reports/config-surface.json`.
 
 **Who may do what.**
@@ -156,10 +161,11 @@ One function **[I: `core/llm/callable.py`]** answers, for a workspace and a prov
 | Start a catalogue refresh | System admin (`require_system_admin`), as the tools refresh since #1705 |
 | Set the install's defaults and the suggested models | System admin, as today |
 
-**Keys kept to the install (D14).** One install setting **[I: `WORKSPACE_KEYS_ALLOWED`]**, on by default, decides whether a workspace may use a key of its own.
+**Keys kept to the install (D14).** One install setting, `WORKSPACE_KEYS_ALLOWED`, on by default, decides whether a workspace may use a key of its own.
 
 - On, nothing changes.
-- Off, the routes that save a key or turn its switch on refuse with the reason, no screen offers "Add a key", and the resolver skips the workspace's own lane. A key saved earlier is kept and is not used.
+- Off, the routes that save or test a key refuse with the reason (422), and so does turning a switch on, whether a person or Auto asks. The resolver skips the workspace's own lane. A key saved earlier is kept and is not used. Turning a switch off is still allowed.
+- The provider registry the screens read says so (`workspace_keys`), so a later wave's screens offer no "Add a key".
 - The setting's name goes in `orchestrator/reports/config-surface.json`.
 
 ### 4.2 Every provider has a list (Wave 1 and Wave 2)
@@ -179,9 +185,10 @@ One function **[I: `core/llm/callable.py`]** answers, for a workspace and a prov
 - **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`.
 - **R10. When a list refreshes.**
   - When a workspace's key is saved and passes its check: that provider.
-  - Once a day: every provider that has a callable key, in a daily job beside the Composio one **[I]**.
+  - Once a day: every provider the install itself can call, in a daily job beside the Composio one (job `models.catalog_refresh`; settings `MODEL_CATALOG_REFRESH_ENABLED` and `MODEL_CATALOG_REFRESH_HOUR_UTC`). The same job checks each workspace's active keys that are due (`MODEL_KEY_RECHECK_AFTER_HOURS`) and records their state.
   - When a system admin presses **Update list** on the Models tab.
-- **R11. The facts the popup filters on are kept.** `llm_models` gains what a model accepts (images, audio, files) and whether it does JSON output and reasoning. The projection copies them from OpenRouter's cache, and a borrowed entry brings them along. One migration, chained onto the current head.
+  - A refresh that fails, or comes back empty, changes no model's state.
+- **R11. The facts the popup filters on are kept.** `llm_models` gains what a model accepts (`input_modalities`) and whether it does JSON output and reasoning (`supports_json_mode`, `supports_reasoning`). The projection copies them from OpenRouter's cache, and a borrowed entry brings them along. A row with no source keeps them empty, never guessed. One migration for the wave, `prd287_w1_key_state_and_facts_20261202`; the next refresh fills the facts, and nothing is backfilled.
 - **R12. One suggested model for each provider (D18).** Automatos names it in each release, and a system admin can change it. It is the one editorial mark the popup carries, and the model Auto moves to in §4.6. **[I]** It reuses `llm_models.is_default`, renamed `is_suggested`, with at most one per provider. A refresh never overwrites it, as today (`provider_catalog_sync.py:317-347`).
 - **Named models for Azure** use the routes `PRD-285` added for a model server, widened to every provider whose model names are the customer's own (`names_as_given`). `PRD-285` Wave 4 merged on 2 Dec 2026, so the wait D24 asked for is over: a named deployment belongs to the workspace that named it, and two workspaces may use the same name. This PRD adds no migration for it.
 
@@ -329,7 +336,8 @@ Every story ships with the test that fails without it. CI is the gate.
 - **US-102: A key has a state.**
   - [ ] Save, Test, the daily refresh and a refused call write the state; a refused call checks once more before writing (R4).
   - [ ] A key that passes Test is switched back on.
-  - [ ] A `refused` key is not callable.
+  - [ ] The provider's words about a key never carry the key, and only a person who manages keys reads them.
+  - What a `refused` key does to calls moved to US-405 in Wave 4, with D26.
 - **US-103: The list refreshes itself.**
   - [ ] A saved key that passes refreshes its provider's list; a daily job refreshes every provider with a callable key (R10).
   - [ ] A refresh made with a workspace's own key marks nothing `deprecated` (R9). It is built here, because the refresh on a key save is the first one made with a workspace's key.
@@ -408,6 +416,7 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] A template marked as a session agent, installed where session mode is off, becomes an ordinary agent on the default, and the install says so.
   - [ ] The cascade and the package installer add no row to `workspace_models`; new-workspace seeding and the lock's workspace seeding are deleted.
 - **US-405: Agents that cannot run** (§4.7).
+  - [ ] A key marked `refused` is treated as D26 decides, by the resolver and by the callable rule alike.
   - [ ] The read gives each agent, its model, the reason and the fix, for all four reasons.
   - [ ] Where a provider is callable, the fix moves the agent to that provider's suggested model in one press.
   - [ ] An agent running by fallback says which provider serves it (R6).
@@ -497,6 +506,12 @@ Kept without a decision, because the rule already exists:
 | K1 | The OpenRouter fallback stays. The screens name the provider that will serve the call (R6). |
 | K2 | The catalogue refreshes when a key is saved and once a day (R10). |
 | K3 | The refresh button moves to the Models tab, for system admins, as the tools one moved in `PRD-286`. |
+
+Open, found while building Wave 1:
+
+| # | Question | Recommendation |
+|---|---|---|
+| D26 | A provider refuses a workspace's own key on a call, and again on a second check. On the hosted edition, what happens to that workspace's calls to that provider? | **They stop,** with a message that names the refused key and says to replace it, or to switch it off to run on credits. Carrying on with Automatos's key would spend credits the owner chose not to spend, without their say. On an edition that does not bill, the install's own key takes over, as it does today for a key that failed when saved. Needed by Wave 4; Wave 1 only records the state. |
 
 ---
 
