@@ -54,12 +54,16 @@ _WRITE_STATE = text(
 
 
 def _call_key(manager: Any, exc: BaseException) -> Optional[Tuple[str, str]]:
-    """(workspace, provider) when ``exc`` refused the key of the workspace whose own key the call ran on."""
+    """(workspace, provider) when ``exc`` refused the key of the workspace whose own key the call ran on.
+    The provider is named as a key is saved under it: the registry's slug (``bedrock``), not the call's
+    ``LLMProvider`` value (``aws_bedrock``)."""
+    from core.llm.providers import normalize_slug
+
     ctx = getattr(manager, "_tracking_ctx", None) or {}
     if not ctx.get("is_byok") or not ctx.get("workspace_id") or key_check.refusal_status(exc) is None:
         return None
     provider = getattr(getattr(getattr(manager, "config", None), "provider", None), "value", None)
-    return (str(ctx["workspace_id"]), str(provider)) if provider else None
+    return (str(ctx["workspace_id"]), normalize_slug(provider) or str(provider)) if provider else None
 
 
 def note_failed_call(manager: Any, exc: BaseException) -> None:

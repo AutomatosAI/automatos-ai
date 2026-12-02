@@ -257,9 +257,9 @@ def test_a_row_saved_before_the_state_existed_shows_not_checked():
 # ── a refused call hands the key to a second check ──────────────────────────
 
 
-def _manager(is_byok=True, workspace_id="ws-1"):
+def _manager(is_byok=True, workspace_id="ws-1", provider=PROVIDER):
     return SimpleNamespace(_tracking_ctx={"workspace_id": workspace_id, "is_byok": is_byok},
-                           config=SimpleNamespace(provider=SimpleNamespace(value=PROVIDER)))
+                           config=SimpleNamespace(provider=SimpleNamespace(value=provider)))
 
 
 @pytest.fixture
@@ -274,6 +274,16 @@ def test_the_manager_hands_a_call_refused_for_the_workspaces_own_key_to_a_second
 
     LLMManager._remember_refusal(_manager(), _SdkError(401))
     assert handed == [("ws-1", PROVIDER)]
+
+
+def test_the_key_is_looked_up_under_the_name_it_is_saved_under(handed):
+    """A call names its provider by ``LLMProvider`` value; a key is saved under the registry's slug. The
+    one that differs, Bedrock (``aws_bedrock`` against ``bedrock``), is looked up as it is saved."""
+    from core.llm.clients.base import LLMProvider
+
+    key_refusals.note_failed_call(_manager(provider=LLMProvider.AWS_BEDROCK.value), _SdkError(403))
+    key_refusals.note_failed_call(_manager(workspace_id="ws-2"), _SdkError(401))
+    assert handed == [("ws-1", "bedrock"), ("ws-2", PROVIDER)]
 
 
 @pytest.mark.parametrize("manager, exc", [
