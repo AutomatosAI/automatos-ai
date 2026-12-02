@@ -173,6 +173,22 @@ def test_the_traces_on_the_agents_reply_to_her_go_and_a_reply_to_someone_else_ke
     assert erased.reply_traces_cleared == 1
 
 
+def test_a_reply_in_another_room_keeps_its_traces(world):
+    """A reply's traces go only when it answers her message in the same room."""
+    elsewhere = save_room_message(world.db, world.bens, _say("seen"), author_agent_id=world.agent)
+    world.db.execute(text("UPDATE messages SET reply_to_message_id = :hers WHERE id = :id"),
+                     {"hers": world.hers.id, "id": elsewhere.id})
+    for message_id in (world.reply.id, elsewhere.id):
+        _traced(world.db, message_id)
+
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    kept = _message(world.db, elsewhere.id)
+    assert (kept.retrieval_context, kept.context_trace) == ({"query": "what is my salary"}, {"mode": "room"})
+    assert _message(world.db, world.reply.id).retrieval_context is None
+    assert erased.reply_traces_cleared == 1
+
+
 def test_mentions_of_her_go_and_the_rest_stay_in_order(world):
     erase_person_from_rooms(world.db, world.ana)
 

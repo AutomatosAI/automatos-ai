@@ -1,7 +1,9 @@
 """Erasing a person, in rooms (PRD-289 Wave 1, §5.11, US-109).
 
-Erasure removes the TEXT of a person's messages in rooms and leaves a "removed" line; it never deletes a
-room that holds anything of anyone else's. The schema would do otherwise on its own when the ``users``
+Erasure removes the TEXT of a person's messages in rooms and leaves a "removed" line; it deletes a room that
+holds anything of anyone else's in one case only: a room they created that stays (step 2) but has no heir among
+its people, in a workspace with no owner or that they own, is deleted with them (step 4), so its creator's row
+never points at the person erased. The schema would do otherwise on its own when the ``users``
 row goes: ``chats.user_id`` (a room's creator) is ON DELETE CASCADE, so the whole room would go with its
 creator; ``chat_members.user_id`` is CASCADE; ``messages.author_user_id`` is SET NULL, which keeps the
 words.
@@ -28,7 +30,8 @@ never commits. In this order:
    workspace has no owner, or they are its owner, the room is deleted with them: the creator's row never
    points at the person erased.
 5. **The traces on the replies to their messages**: ``retrieval_context`` and ``context_trace`` cleared
-   on every room message that answers one of theirs (the retrieval trace holds the question's words).
+   on every room message that answers one of theirs in the same room (the retrieval trace holds the
+   question's words).
 6. **Their messages in rooms.** ``parts`` becomes exactly ``[{"type": "removed"}]``
    (``MESSAGE_PART_REMOVED``), ``attachments`` empty; ``mentions``, ``author_user_id`` and the retrieval
    and context traces are cleared. The row, its place and its replies stay.
@@ -65,7 +68,8 @@ _LOCK_THEIR_ROOMS = text("""
 """)
 _THEIR_ROOMS = text("SELECT id FROM chats WHERE user_id = :user AND kind = :room ORDER BY created_at, id")
 # Nothing in the room is anyone else's: no other person's membership, active or left, and no message
-# another person wrote (read by ix_messages_author_user).
+# another person wrote. No index serves the message read: ix_messages_author_user is keyed on the author, and
+# ``author_user_id <> :user`` within one room needs an index on ``messages(chat_id)``, which does not exist yet.
 _ONLY_THEIRS = text("""
     SELECT NOT EXISTS (SELECT 1 FROM chat_members
                        WHERE chat_id = :chat AND user_id IS NOT NULL AND user_id <> :user)
@@ -110,6 +114,7 @@ _CLEAR_TRACES_ON_REPLIES = text("""
     SET retrieval_context = NULL, context_trace = NULL
     FROM messages AS theirs JOIN chats AS c ON c.id = theirs.chat_id
     WHERE theirs.author_user_id = :user AND c.kind = :room AND reply.reply_to_message_id = theirs.id
+      AND reply.chat_id = theirs.chat_id
       AND (reply.retrieval_context IS NOT NULL OR reply.context_trace IS NOT NULL)
 """)
 _REMOVE_THEIR_WORDS = text("""

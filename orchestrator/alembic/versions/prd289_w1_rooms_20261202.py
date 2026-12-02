@@ -89,11 +89,11 @@ MESSAGE_INDEXES = (
 
 
 def _foreign_key_when_missing(name: str, column: str, target: str) -> str:
-    """Adds the foreign key ``name`` on ``messages`` ``NOT VALID``, unless a constraint of that name exists
-    (a database ``create_all`` built has it, validated)."""
+    """Adds the foreign key ``name`` on ``messages`` ``NOT VALID``, unless ``messages`` has a constraint of that
+    name (a database ``create_all`` built has it, validated)."""
     return (
         "DO $$ BEGIN "
-        f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}') THEN "
+        f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('messages') AND conname = '{name}') THEN "
         f"ALTER TABLE messages ADD CONSTRAINT {name} FOREIGN KEY ({column}) REFERENCES {target} "
         "ON DELETE SET NULL NOT VALID; "
         "END IF; END $$;"

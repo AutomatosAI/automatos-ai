@@ -208,7 +208,8 @@ def test_the_upgrade_adds_every_piece_only_when_missing():
         assert [s for s in statements if s.startswith(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {column} ")]
     for name in FOREIGN_KEYS:
         (added,) = [s for s in statements if f"ADD CONSTRAINT {name} " in s]
-        assert f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}')" in added
+        assert (f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('messages') "
+                f"AND conname = '{name}')") in added
         assert "ON DELETE SET NULL NOT VALID" in added
     (members,) = [s for s in statements if s.startswith("CREATE TABLE IF NOT EXISTS chat_members (")]
     assert "created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()" in members
