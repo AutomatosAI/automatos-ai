@@ -256,7 +256,7 @@ def set_suggested(db: Session, provider: str, model_id: str) -> LLMModel:
     if row is None:
         raise SuggestedModelRefused(NOT_ACTIVE_SENTENCE.format(model_id=model_id, provider=slug), NOT_ACTIVE)
     _in_one_transaction(db, slug, lambda: mark_suggested(db, row))
-    logger.info("The suggested model for %s is now %s", slug, model_id)
+    logger.info("The suggested model for %s is now %s", slug, row.model_id)
     return row
 
 

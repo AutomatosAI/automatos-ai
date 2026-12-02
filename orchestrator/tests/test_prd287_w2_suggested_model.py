@@ -18,6 +18,7 @@ it uses.
 """
 from __future__ import annotations
 
+import logging
 from uuid import UUID, uuid4
 
 import httpx
@@ -84,6 +85,21 @@ def test_setting_marks_the_model_and_unmarks_the_one_before(db):
     out = suggested.set_suggested(db, "OpenAI", second.model_id)  # any name the provider is stored under
     assert out.id == second.id
     assert _marked(db, "openai") == [second.model_id]
+
+
+def test_the_log_line_names_the_stored_model_never_what_the_request_sent(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    stored = SimpleNamespace(model_id="gpt-287-a", serving_provider="openai")
+    monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: None)
+    monkeypatch.setattr(suggested, "active_install_row", lambda db, provider, model_id: stored)
+    monkeypatch.setattr(suggested, "_in_one_transaction", lambda db, provider, change: None)
+
+    with caplog.at_level(logging.INFO, logger=suggested.__name__):
+        assert suggested.set_suggested(None, "openai", "gpt-287-a\nforged line") is stored
+
+    assert "The suggested model for openai is now gpt-287-a" in caplog.text
+    assert "forged line" not in caplog.text
 
 
 def test_setting_the_same_model_again_keeps_it(db):
