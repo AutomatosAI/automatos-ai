@@ -6,6 +6,7 @@
 - **One helper** (``byok_endpoint.pinned_kwargs``) hands the pinned client to Azure's client and to this
   provider's; Azure's gets no call limits.
 - **The short calls close their client**: the key check, the Test button and the models list.
+- **The address check at save runs off the event loop**, in the request's context.
 - **One general sentence at save** for this provider when the guard refuses the name; the reason is in
   the server log. Azure's sentences are word for word as before.
 - **A workspace key that cannot be read for its address** refuses the call with the key-unreadable
@@ -17,6 +18,8 @@ No network: DNS is faked through ``web_access._getaddrinfo`` and the transport b
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import threading
 from types import SimpleNamespace
 
 import httpx
@@ -193,6 +196,31 @@ def test_the_models_list_closes_its_pinned_client(monkeypatch, guarded):
     (client,) = handed
     assert isinstance(client._transport, PinnedTransport) and client.is_closed
     assert client._transport.limits == own_server_limits.check_limits()
+
+
+# ── the address check at save runs off the event loop ───────────────────────
+
+
+def test_saving_a_key_checks_its_address_off_the_event_loop_in_the_requests_context(monkeypatch, guarded):
+    request_marker = contextvars.ContextVar("prd285_w4_request_marker", default=None)
+    seen = []
+
+    def _checked(provider, raw):
+        seen.append((threading.get_ident(), request_marker.get(), provider, raw))
+        raise HTTPException(400, "stopped after the address check")
+
+    monkeypatch.setattr(uak, "_key_endpoint", _checked)
+    body = uak.ApiKeyCreate(provider=OWN, api_key="", base_url=ADDRESS)
+
+    async def _save():
+        request_marker.set("this request")
+        return await uak.add_api_key(body, ctx=SimpleNamespace(workspace_id="ws-1"), db=None)
+
+    with pytest.raises(HTTPException):
+        asyncio.run(_save())
+
+    ((thread, marker, provider, raw),) = seen
+    assert thread != threading.get_ident() and marker == "this request" and (provider, raw) == (OWN, ADDRESS)
 
 
 # ── one general sentence at save for this provider ──────────────────────────

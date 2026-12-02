@@ -410,7 +410,8 @@ async def add_api_key(
         raise HTTPException(400, "Workspace context required")
 
     provider = _workspace_key_provider(body)
-    endpoint = _key_endpoint(provider, body.base_url)
+    # The address check looks the name up (a blocking call): off the event loop, the request's context carried.
+    endpoint = await asyncio.to_thread(_key_endpoint, provider, body.base_url)
     workspace_id = _key_workspace(provider, body.workspace_id)
     raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
