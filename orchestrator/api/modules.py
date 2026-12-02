@@ -12,6 +12,11 @@ Any member may read them (``members:read``); a server key holds no workspace rol
 as ``api/api_keys.py`` builds it) because it mints a key; it answers ``{"module": row, "key":
 {id, prefix, secret} | null}``, the secret shown this once. ``off`` answers ``{"module": row}``. A switch
 the host refuses is a 409 carrying the reason; nothing changes then.
+
+``POST /api/modules/{module_id}/install-request`` (``workspace:manage``) files one board ticket asking
+for a module the workspace may use and the install does not have (``services/module_host/
+install_request.py``), and answers ``{task_id, number, already_filed}``; asking again while it is open
+answers the same ticket. Any other module is a 409 with the reason.
 Every read is scoped to the caller's workspace. Plain ``def`` routes: FastAPI runs them in its
 threadpool, off the event loop.
 """
@@ -31,6 +36,7 @@ from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.module_host.ids import is_module_id
+from services.module_host.install_request import InstallRequestRefused, request_install
 from services.module_host.packages import Actor, package_of
 from services.module_host.rows import module_row
 from services.module_host.states import ModuleState, state_of, states_for_workspace
@@ -105,3 +111,15 @@ def switch_module_off(module_id: str, ctx: RequestContext = Depends(get_request_
     except SwitchRefused as refused:
         raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
     return {"module": module_row(db, ctx, after)}
+
+
+@router.post("/{module_id}/install-request", dependencies=[Depends(require_workspace_permission(MANAGE))])
+def request_module_install(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                           db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """File one ticket asking for the module, or answer the open one; 409 for a module that can't be asked for."""
+    state = module_state_or_404(db, ctx, module_id)
+    try:
+        filed = request_install(db, ctx, _actor(db, ctx), state)
+    except InstallRequestRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    return filed.as_answer()
