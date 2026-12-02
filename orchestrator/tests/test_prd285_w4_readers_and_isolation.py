@@ -189,7 +189,9 @@ def test_the_policy_judges_the_callers_own_servers_install_of_the_name(world):
 
     for workspace in (world.on_install, world.first):  # each quarantines its install of the install's row
         _install_of(world, workspace, "install").approval_status = "quarantined"
-    world.db.commit()
+        world.db.commit()  # before the next _install_of: its expire_all() would drop a change not yet saved
+    assert all(_install_of(world, workspace, "install").approval_status == "quarantined"
+               for workspace in (world.on_install, world.first))
 
     refused, reason = check_model_for_agent(world.db, world.on_install, NAME, orchestrator_seat=False, provider=OWN)
     assert refused is False and "quarantined" in reason
