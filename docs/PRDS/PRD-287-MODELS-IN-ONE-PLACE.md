@@ -469,9 +469,18 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] Replace deletes the old key only after the new one passes.
   - [ ] Seen in a browser on a local install.
 - **US-305: The Marketplace loses LLMs** (D4).
-  - [ ] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
+  - [x] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
   - [ ] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.
   - [ ] The Marketplace's remaining tabs, deep links and share cards pass their existing tests.
+  - As built: the tab, its four files, the LLM deep-link opener and loader, `llmOf`, `llms` in the public types
+    and the backend read `services/marketplace_public/llms.py` (with `LLM_FIELDS` and `LLM_CAPABILITY_FIELDS`)
+    are deleted; `GET /api/public/marketplace/llms` is now a 404 like any type with no reader, and the route
+    manifest is unchanged (`/{type}` stays). `/marketplace?tab=llms` goes to `/settings?tab=models`, `&item=<key>`
+    carried as `&model=<key>`, through the retired-tab redirect the Applications links use (`retiredTabTarget`,
+    `lib/settings/models-links.ts`); a signed-out visitor signs in first, as for any page but `/marketplace`
+    (`retired-llms-link.test.ts`). `?tab=model-keys` belongs to the Models tab (US-304). A package's model member
+    is still listed, with "Needs a key for its provider. This package does not install it."; the installer still
+    adds the model until US-404. The tests that named the LLMs tab were changed with it; CI has not run them yet.
 - **US-307: Deployments on the install's own Azure** (D29).
   - [x] A system admin names, changes and removes a deployment on the install's Azure key. It belongs to no workspace, every workspace of the install can choose it, and it is priced and sized from the model the admin says it is.
   - [x] A workspace's own deployment of the same name stays that workspace's, on its own key; the install's serves the others.

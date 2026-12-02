@@ -47,7 +47,7 @@ This page says what you can do and where. For how it works (the routes, the chec
 
 Open `/marketplace` on the hosted app. Signed out, you get the same Marketplace page members see, under a slim
 header: the Automatos logo and **Studio** (both take you back to the Studio site), **Sign in** and **Join the
-waitlist**. It reads: "Themes, agents, Playbooks, packages, plugins, skills and LLMs for Automatos. Browse all of it here. To
+waitlist**. It reads: "Themes, agents, Playbooks, packages, plugins and skills for Automatos. Browse all of it here. To
 add any of it to a workspace, sign in. Hosted beta opens November 2026 · Join the waitlist."
 
 Until the hosted beta opens, new accounts are by waitlist: **Join the waitlist** goes to the waitlist on the Studio
@@ -59,8 +59,11 @@ site, and nothing on the page offers sign-up.
   a **Popular** strip (the most installed agents and Playbooks) where members see "Recommended for You".
 - **Themes**: the same storefront members see, with each theme's web and phone screenshots, its looks and screens,
   and its **Details**. See [Marketplace › Themes](themes-tab.md).
-- **Every other tab**, read-only: Packages, Agents, Playbooks, LLMs, and Capabilities (plugins and
+- **Every other tab**, read-only: Packages, Agents, Playbooks, and Capabilities (plugins and
   skills). Each item opens its details.
+- **No LLMs tab.** Models are not on the Marketplace: a workspace chooses them in **Settings → Models**. An old
+  Marketplace link to a model (`/marketplace?tab=llms`) opens Settings → Models instead, which asks you to sign in
+  first, the same way any page of the app does.
 - **Search** across what is listed.
 
 **What you don't see:** anything that belongs to a workspace. There is no **In this workspace** mark or update badge,

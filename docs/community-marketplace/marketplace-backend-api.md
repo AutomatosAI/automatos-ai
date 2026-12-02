@@ -1,5 +1,12 @@
 # Marketplace Backend & API
 
+> **PRD-287 (D4):** the Marketplace has no LLMs tab any more, for members or signed-out visitors. Its frontend
+> files (`marketplace-llms-tab.tsx`, `llm-model-card.tsx`, `llm-model-detail-modal.tsx`, `public/public-llms-tab.tsx`)
+> and the public read `GET /api/public/marketplace/llms` are gone; a workspace chooses models in **Settings → Models**,
+> and an old `/marketplace?tab=llms` link opens that tab. What this page says about those files is history. Of the
+> member routes under `/api/marketplace/llm` it describes, the catalogue read and the sync stay for Settings → Models
+> and the rest are deleted in the same wave (US-306; PRD-287 §4.5 "Routes").
+
 <details>
 <summary>Relevant source files</summary>
 
