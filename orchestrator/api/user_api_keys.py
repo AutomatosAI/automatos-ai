@@ -8,6 +8,7 @@ Keys are encrypted at rest using the platform's EncryptionService.
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
@@ -27,7 +28,7 @@ from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_req
 from core.llm import key_state
 from core.services import catalog_refresh
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
-from core.llm.model_policy_install import check_install_provider, current_install_policy
+from core.llm.model_policy_install import byok_override_refusal, check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.own_server_limits import checks_for
 from api.workspace_keys_gate import refuse_when_keys_kept_to_install
@@ -249,6 +250,83 @@ def _enforce_install_provider(provider: str) -> None:
         raise HTTPException(status_code=422, detail=refusal)
 
 
+def _store_checked_key(
+    db: Session, fields: Dict[str, Any], raw_key: str, encryption: Any, validation: ApiKeyValidation,
+) -> UserApiKey:
+    """Save's database work, after its check: the key stored encrypted with its state (PRD-287 R4), "use my
+    key" switched on when it passed, committed. A plain ``def``: the route runs it off the event loop."""
+    row = UserApiKey(
+        **fields,
+        encrypted_key=encryption.encrypt(raw_key),
+        is_active=validation.valid,
+        usage_count=0,
+        last_used_at=validation.tested_at if validation.valid else None,
+        **key_state.on_save(validation, raw_key),
+    )
+    db.add(row)
+    if validation.valid:
+        _enable_proven_key(db, fields["workspace_id"], fields["provider"])
+    db.commit()
+    db.refresh(row)
+    clear_cache()
+    return row
+
+
+@dataclass(frozen=True)
+class _KeyUnderTest:
+    """A saved key Test checks, read before the check: its row, its key and what the check needs."""
+
+    row: Any
+    raw_key: str
+    provider: str
+    base_url: Optional[str]
+    provider_workspace_id: Optional[str]
+    was_active: bool
+
+
+def _read_key_to_test(db: Session, key_id: int, workspace_id: Any) -> _KeyUnderTest:
+    """Test's read before its check: this workspace's row (404 otherwise), refused under an install lock
+    that refuses its provider (422), and its key decrypted. A plain ``def``: run off the event loop."""
+    row = (
+        db.query(UserApiKey)
+        .filter(UserApiKey.id == key_id, UserApiKey.workspace_id == workspace_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "API key not found")
+    _enforce_install_provider(row.provider)
+    raw_key = get_encryption_service().decrypt(row.encrypted_key)
+    return _KeyUnderTest(row=row, raw_key=raw_key, provider=row.provider, base_url=getattr(row, "base_url", None),
+                         provider_workspace_id=getattr(row, "provider_workspace_id", None),
+                         was_active=bool(getattr(row, "is_active", False)))
+
+
+def _record_test(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, workspace_id: Any) -> None:
+    """Test's writes after its check (PRD-287 R4). A key that passes is marked active. Only a key that was
+    NOT active switches "use my key" on, as a passing Save does, and only where switching it on is allowed
+    (``byok_override_refusal``); a key that was already active keeps the switch as the person set it.
+    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop."""
+    if result.valid:
+        key.row.last_used_at = result.tested_at or datetime.utcnow()
+        key.row.is_active = True
+        if not key.was_active:
+            _switch_on_unless_refused(db, workspace_id, key.provider)
+    if key_state.record_test(key.row, result, key.raw_key):  # False only when the key may not be at fault
+        db.commit()
+        clear_cache()
+
+
+def _switch_on_unless_refused(db: Session, workspace_id: Any, provider: str) -> None:
+    """Switch "use my key" on for ``provider`` (``_enable_proven_key``) unless the one rule for switching it
+    on refuses (``model_policy_install.byok_override_refusal``: an install lock, or keys kept to the install)."""
+    refused = byok_override_refusal(provider, True, current_install_policy())
+    if refused:
+        logger.info("A key that passed Test stays switched off for provider=%s: switching it on is refused here",
+                    provider)
+        return
+    _enable_proven_key(db, workspace_id, provider)
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────
 
 @router.post("", response_model=ApiKeyOut, status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -268,7 +346,6 @@ async def add_api_key(
     workspace_id = _key_workspace(provider, body.workspace_id)
     raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
-    encrypted = encryption.encrypt(raw_key)
 
     # PRD-222 US-006 — validate BEFORE the key is trusted (the badge must never
     # lie). The resolver-visible truth is persisted where _resolve_api_key filters
@@ -278,27 +355,16 @@ async def add_api_key(
     with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
         validation = await validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
 
-    row = UserApiKey(
-        workspace_id=ctx.workspace_id,
-        provider=provider,
-        encrypted_key=encrypted,
-        base_url=endpoint,
-        provider_workspace_id=workspace_id,
-        key_fingerprint=key_fingerprint(raw_key) if workspace_id else None,
-        display_name=body.display_name or _default_key_name(provider, body.provider),
-        is_active=validation.valid,
-        usage_count=0,
-        last_used_at=validation.tested_at if validation.valid else None,
-        **key_state.on_save(validation, raw_key),
-    )
-    db.add(row)
-
-    if validation.valid:
-        _enable_proven_key(db, ctx.workspace_id, provider)
-
-    db.commit()
-    db.refresh(row)
-    clear_cache()
+    fields = {
+        "workspace_id": ctx.workspace_id,
+        "provider": provider,
+        "base_url": endpoint,
+        "provider_workspace_id": workspace_id,
+        "key_fingerprint": key_fingerprint(raw_key) if workspace_id else None,
+        "display_name": body.display_name or _default_key_name(provider, body.provider),
+    }
+    # The database work is synchronous: off the event loop (AGENTS.md), the request's context carried.
+    row = await asyncio.to_thread(_store_checked_key, db, fields, raw_key, encryption, validation)
 
     # Nothing from the request body is logged (CodeQL py/clear-text-logging-sensitive-data: the body
     # carries the key): the provider is the registry's own slug, the outcome the branch taken.
@@ -363,33 +429,17 @@ async def test_api_key(
 ):
     """Test if a BYOK API key is valid by making a minimal API call."""
     refuse_when_keys_kept_to_install()  # PRD-287 D14
-    row = (
-        db.query(UserApiKey)
-        .filter(UserApiKey.id == key_id, UserApiKey.workspace_id == ctx.workspace_id)
-        .first()
-    )
-    if not row:
-        raise HTTPException(404, "API key not found")
-    _enforce_install_provider(row.provider)
-
-    encryption = get_encryption_service()
-    raw_key = encryption.decrypt(row.encrypted_key)
+    # The database work is synchronous: off the event loop (AGENTS.md), before and after the check.
+    key = await asyncio.to_thread(_read_key_to_test, db, key_id, ctx.workspace_id)
 
     # Reuse the single validate-on-save path (PRD-222 US-006) so the manual test
     # and the save-time check can never diverge.
     with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
         result = await validate_provider_key(
-            row.provider, raw_key, getattr(row, "base_url", None),
-            workspace_id=getattr(row, "provider_workspace_id", None),
+            key.provider, key.raw_key, key.base_url, workspace_id=key.provider_workspace_id,
         )
-    if result.valid:
-        row.last_used_at = result.tested_at or datetime.utcnow()
-        row.is_active = True  # PRD-287 R4: a key that passes Test is switched back on, as a passing Save
-        _enable_proven_key(db, ctx.workspace_id, row.provider)
-    if key_state.record_test(row, result, raw_key):  # False only when the key may not be at fault
-        db.commit()
-        clear_cache()
-    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=row.provider)
+    await asyncio.to_thread(_record_test, db, key, result, ctx.workspace_id)
+    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
 
 
 @router.get("/platform-status")
