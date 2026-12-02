@@ -79,6 +79,7 @@ vi.mock('../SessionModeTab', () => ({ SessionModeTab: () => null }))
 vi.mock('../WorkspaceSocialsCard', () => ({ WorkspaceSocialsCard: () => null }))
 vi.mock('../WorkspaceVoiceLiveCard', () => ({ WorkspaceVoiceLiveCard: () => null }))
 vi.mock('../themes/appearance-tab', () => ({ AppearanceTab: () => null }))
+vi.mock('../modules/modules-tab', () => ({ ModulesTab: () => null }))  // PRD-288 US-106
 vi.mock('../phones-devices/phones-devices-tab', () => ({ PhonesDevicesTab: () => null }))
 vi.mock('../billing/billing-tab', () => ({ BillingTab: () => null }))
 vi.mock('../proactive-auto/proactive-auto-section', () => ({ ProactiveAutoSection: () => null }))  // PRD-268 §6.9

@@ -132,6 +132,8 @@ _NOT_MOVED = (
     not_moved("cloud_documents", "Sync state of a cloud-drive connection; the documents themselves move."),
     not_moved("cloud_sync_jobs", _TELEMETRY),
     not_moved("approval_grants", "Approvals are decisions made on this install (§5.3)."),
+    not_moved("workspace_modules", "Which modules the workspace switched on here (PRD-288). A module is this install's: "
+              "the new install may not have it, and switching it on there mints that install's own key."),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
     not_moved("jobs", "Work queued on this install finishes here; the new install rebuilds its schedules "

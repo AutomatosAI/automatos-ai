@@ -56,6 +56,8 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": False,
         "device_tokens_age_out": False,
         "exposure_profile": "local",
+        "module_entitlement": "default",
+        "all_workspaces_admin": False,
     },
     "saas": {
         "sign_in": "clerk",
@@ -87,6 +89,8 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": False,
         "device_tokens_age_out": False,
         "exposure_profile": "plan",
+        "module_entitlement": "plan",
+        "all_workspaces_admin": True,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -118,6 +122,8 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": True,         # PRD-278 D-6: DATABASE_SSLMODE=verify-full
         "device_tokens_age_out": True,                  # US-601: ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS, 90 by default
         "exposure_profile": "enterprise",               # PRD-284 US-301: honest enterprise exposure
+        "module_entitlement": "default",                # PRD-288 §9.5: core's default, or a registered provider
+        "all_workspaces_admin": False,                  # PRD-288 US-105: Workspace Admin stays the hosted console
     },
 }
 
@@ -131,7 +137,7 @@ LOCAL_TRUE = (
 )
 SAAS_TRUE = (
     "multi_person", "billing", "hosts_automatos_cloud", "guards_user_endpoints",
-    "last_workspace_purge_deletes_person", "agent_http_verifies_tls",
+    "last_workspace_purge_deletes_person", "agent_http_verifies_tls", "all_workspaces_admin",
 )
 # Capabilities no comparison ever made: new with enterprise, so off in local and saas (PRD-277
 # Wave 3 sessions, US-704's settings, D-12's agent host list, US-601's pairing setting, US-602's one

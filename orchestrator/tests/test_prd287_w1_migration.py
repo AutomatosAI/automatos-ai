@@ -36,6 +36,7 @@ from core.models.core import LLMModel, UserApiKey
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
+HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
@@ -80,15 +81,18 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd285_w4_and_is_the_one_head_both_pins_name():
+def test_the_revision_chains_onto_prd285_w4_and_prd288_w1_chains_onto_it():
     module = _module()
     assert (module.revision, module.down_revision) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {REVISION}
+    # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, so the one head is
+    # PRD-288 Wave 1's (tests/test_prd288_w1_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")

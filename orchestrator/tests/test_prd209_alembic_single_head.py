@@ -211,7 +211,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-287 Wave 1, US-102 and US-104): prd287_w1_key_state_and_facts_20261202 chains onto
 # prd285_w4_models_per_workspace_20261202 — new nullable or defaulted columns only: a key's state on
 # user_api_keys, and what a model accepts, JSON output and reasoning on llm_models.
-EXPECTED_HEAD = "prd287_w1_key_state_and_facts_20261202"
+# 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto
+# prd287_w1_key_state_and_facts_20261202 — module_packages and workspace_modules (new tables) and
+# sdk_api_keys.module_id (a new nullable column): the modules an install knows, each workspace's choice.
+EXPECTED_HEAD = "prd288_w1_module_host_20261202"
 
 
 def _literal(node: ast.AST):

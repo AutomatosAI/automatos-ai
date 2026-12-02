@@ -19,7 +19,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 import pytest
 
-from api.workspaces import _exposure_for_workspace, get_current_workspace, save_byok_preferences
+from api.workspaces import get_current_workspace, save_byok_preferences
 from config import config
 from core import editions
 from core.seeds.seed_default_workspace import (
@@ -33,6 +33,7 @@ from services.plan_tiers import (
     _tiers,
     exposure_for_enterprise_edition,
     exposure_for_plan,
+    exposure_for_workspace,
 )
 
 
@@ -80,7 +81,7 @@ def test_exposure_for_workspace_branches_by_edition_capability(monkeypatch):
     ws = SimpleNamespace(plan=None)
 
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
-    ent = _exposure_for_workspace(ws)
+    ent = exposure_for_workspace(ws)
     assert ent["plan"] == "enterprise"
     assert ent["display_name"] == "Enterprise edition"
     assert ent["display_price_usd"] is None
@@ -88,14 +89,14 @@ def test_exposure_for_workspace_branches_by_edition_capability(monkeypatch):
     assert ent["nav"] == {"analytics": True, "team": True}
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
-    loc = _exposure_for_workspace(ws)
+    loc = exposure_for_workspace(ws)
     assert loc["plan"] == LOCAL_EDITION_PLAN
     assert loc["display_name"] == "Local edition"
 
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
-    saas_default = _exposure_for_workspace(ws)
+    saas_default = exposure_for_workspace(ws)
     assert saas_default["plan"] == "basic"
-    saas_biz = _exposure_for_workspace(SimpleNamespace(plan="business"))
+    saas_biz = exposure_for_workspace(SimpleNamespace(plan="business"))
     assert saas_biz["plan"] == "business"
     assert saas_biz["display_name"] == "Business"
 

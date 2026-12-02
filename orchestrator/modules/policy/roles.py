@@ -168,3 +168,42 @@ def workspace_has_permission(role: Optional[str], permission: str) -> bool:
         return True
     resource = permission.split(":", 1)[0]
     return f"{resource}:*" in permissions
+
+
+# ---------------------------------------------------------------------------
+# A module's permission keys (PRD-288 D16)
+# ---------------------------------------------------------------------------
+
+# A module names its permission keys ``<namespace>.<slug>:<name>``. Which workspace roles hold
+# one is decided by its name alone: ``read`` from viewer up, ``write`` from editor up, and
+# ``manage`` and every other name by admins and owners. ``ROLE_PERMISSIONS`` is unchanged:
+# a module's keys are not core's resources, and a workspace cannot change this rule yet.
+MODULE_KEY_READ = "read"
+MODULE_KEY_WRITE = "write"
+MODULE_KEY_MANAGE = "manage"
+MODULE_KEY_SEPARATOR = ":"
+_MODULE_KEY_HOLDERS: Dict[str, FrozenSet[WorkspaceRole]] = {
+    MODULE_KEY_READ: frozenset(WorkspaceRole),
+    MODULE_KEY_WRITE: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR}),
+}
+_MODULE_KEY_DEFAULT_HOLDERS: FrozenSet[WorkspaceRole] = frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN})
+
+
+def module_key_held(role: Optional[str], key: str) -> bool:
+    """True when workspace ``role`` holds a module's permission key ``key`` (PRD-288 D16).
+
+    ``key`` is ``<namespace>.<slug>:<name>``; its name decides: ``read`` is held from viewer up,
+    ``write`` from editor up, ``manage`` and any other name by admin and owner. ``None`` or an
+    unknown role, and a key with no name, hold nothing (fail-closed, as :func:`workspace_has_permission`).
+    The caller resolves the role: the local operator and a super admin are ``owner``.
+    """
+    if not role or not isinstance(key, str) or MODULE_KEY_SEPARATOR not in key:
+        return False
+    try:
+        role_enum = WorkspaceRole(role)
+    except ValueError:
+        return False
+    name = key.rsplit(MODULE_KEY_SEPARATOR, 1)[1]
+    if not name:
+        return False
+    return role_enum in _MODULE_KEY_HOLDERS.get(name, _MODULE_KEY_DEFAULT_HOLDERS)

@@ -2,9 +2,11 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { useUser, useClerk } from '@/lib/auth-hooks'
 import { User, Settings, LogOut, ChevronDown } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { forgetMenus } from '@/lib/menu/forget'
 
 /**
  * Profile Menu Component
@@ -20,11 +22,13 @@ export function ProfileMenu() {
     const router = useRouter()
     const { user, isLoaded } = useUser()
     const { signOut } = useClerk()
+    const queryClient = useQueryClient()
     const [open, setOpen] = useState(false)
 
     const handleSignOut = async () => {
         localStorage.removeItem('last_active_workspace')
         localStorage.removeItem('last_active_org')
+        forgetMenus(queryClient)
         await signOut()
         router.push('/')
     }

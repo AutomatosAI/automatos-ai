@@ -21,6 +21,7 @@ from core.auth.bearer_registry import (
 )
 from core.auth.clerk import get_clerk_auth
 from core.auth.dependencies import RequestContext, UserContext, clerk_user
+from core.auth.module_key_gate import module_key_gate
 from core.auth.personal_workspace import insert_personal_workspace, seed_new_workspace
 from core.auth.user_link import ensure_user_row
 from core.database.database import SessionLocal
@@ -667,9 +668,7 @@ def _resolve_sdk_key_context(
         )
 
     if not _workspace_exists(db, workspace_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id"
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id")
     _assert_workspace_usable(db, workspace_id, is_admin=False)
 
     result = RequestContext(
@@ -677,6 +676,7 @@ def _resolve_sdk_key_context(
         user=UserContext(id=f"sdk:{record.id}", role="service", system_role="service"),
         auth_type="sdk_key",
         api_key_id=str(record.id),
+        module_id=module_key_gate(db, request, record),  # PRD-288 D17: None for a key of no module
     )
     _enrich_log_context(result)
     return result

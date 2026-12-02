@@ -1,56 +1,55 @@
 /**
- * PRD-222 W2·S1b (US-024) — the desktop Sidebar renders nav from plan-tier
- * exposure: basic hides Analytics + Team Management from the rail (their routes
- * still resolve — D5), business shows them, and an unknown exposure fails open.
- * Role/icon/workspace/navigation hooks are stubbed to isolate the nav filter.
+ * PRD-222 W2·S1b (US-024), PRD-288 §9.4 — the classic rail shows what the workspace's plan shows.
+ *
+ * The plan's exposure used to be applied in the browser, over the rail's own list. Core applies
+ * it now, before it serves the menu: a basic plan's menu has no Analytics and no Team Management,
+ * a business plan's has both. The rail draws the served menu, so it shows exactly that, keeps the
+ * ungated entries, and draws no entry at all before a menu is known (it never guesses one).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, act } from '@testing-library/react'
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/chat' }))
-vi.mock('@/contexts/role-context', () => ({
-  useSystemRole: () => ({ systemRole: 'user', isAdmin: false }),
-}))
+// One stable object: a fresh one per render would be a new dependency on every render.
+const icons = vi.hoisted(() => ({ data: {} }))
 vi.mock('@/hooks/use-system-config-api', () => ({
-  useSystemIcons: () => ({ data: {} }),
-}))
-
-const workspaceRef = vi.hoisted(() => ({ current: null as any }))
-vi.mock('@/components/workspace-provider', () => ({
-  useWorkspace: () => ({ workspace: workspaceRef.current }),
+  useSystemIcons: () => icons,
 }))
 
 import { Sidebar } from '../sidebar'
+import { resetMenu, showMenu } from '@/lib/menu/store'
+import { CORE_MENU, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
-describe('Sidebar — plan-tier exposure gating (US-024)', () => {
-  beforeEach(() => {
-    workspaceRef.current = null
+describe('Sidebar — what the plan shows, as served (US-024)', () => {
+  afterEach(() => {
+    act(() => resetMenu())
   })
 
-  it('basic hides Analytics + Team Management, keeps ungated items', () => {
-    workspaceRef.current = { exposure: { nav: { analytics: false, team: false } } }
+  it("a basic plan's menu: no Analytics, no Team Management, the ungated entries kept", () => {
+    showMenu(menuWithout(CORE_MENU, ['analytics', 'team']))
     render(<Sidebar collapsed={false} onToggle={() => {}} />)
 
     expect(screen.queryByText('Analytics')).toBeNull()
     expect(screen.queryByText('Team Management')).toBeNull()
     // Ungated surfaces remain on the rail.
     expect(screen.getByText('Chat')).toBeInTheDocument()
-    expect(screen.getByText('Command Center')).toBeInTheDocument()
+    expect(screen.getByText('Command Centre')).toBeInTheDocument()
     expect(screen.getByText('Marketplace')).toBeInTheDocument()
   })
 
-  it('business shows Analytics + Team Management', () => {
-    workspaceRef.current = { exposure: { nav: { analytics: true, team: true } } }
+  it("a business plan's menu shows Analytics + Team Management", () => {
+    showMenu(CORE_MENU)
     render(<Sidebar collapsed={false} onToggle={() => {}} />)
 
     expect(screen.getByText('Analytics')).toBeInTheDocument()
     expect(screen.getByText('Team Management')).toBeInTheDocument()
   })
 
-  it('fails open when exposure is unknown (loading / solo)', () => {
-    workspaceRef.current = null
-    render(<Sidebar collapsed={false} onToggle={() => {}} />)
+  it('draws no entry before a menu is known, then the menu when it arrives', () => {
+    const { container } = render(<Sidebar collapsed={false} onToggle={() => {}} />)
+    expect(container.querySelectorAll('nav a')).toHaveLength(0)
 
+    act(() => showMenu(CORE_MENU))
     expect(screen.getByText('Analytics')).toBeInTheDocument()
     expect(screen.getByText('Team Management')).toBeInTheDocument()
   })

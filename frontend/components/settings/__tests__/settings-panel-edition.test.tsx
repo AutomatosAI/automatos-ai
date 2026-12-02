@@ -5,11 +5,12 @@
  *         System Settings, Orchestrator, Model keys, Credentials, Channels (Telegram polls — no
  *         public URL needed), Notifications, Socials (PRD-251B US-B106: the workspace switch),
  *         Voice (the workspace's Auto Live switch), Appearance (PRD-261 A-07d: Themes, both
- *         editions), Phones & devices (PRD-266 US-005c, both editions). Webhooks / API keys / Widget SDK
+ *         editions), Phones & devices (PRD-266 US-005c, both editions), Modules (PRD-288 US-106, both
+ *         editions). Webhooks / API keys / Widget SDK
  *         (hosted-edition surfaces) are hidden by the explicit allowlist, not by
  *         role — the local operator is super_admin.
  * saas  → the eight tabs as before plus API keys (the workspace's widget and server keys, out of
- *         Widget SDK), Phones & devices, Voice, Socials, Appearance and Billing
+ *         Widget SDK), Phones & devices, Voice, Socials, Appearance, Modules and Billing
  *         (PRD-265 US-011, hosted only); no Profile tab (Clerk owns it).
  *
  * Tab bodies are stubbed — this is about WHICH tabs exist, not their content.
@@ -62,6 +63,7 @@ vi.mock('../SessionModeTab', () => ({ SessionModeTab: () => null }))  // PRD-234
 vi.mock('../WorkspaceSocialsCard', () => ({ WorkspaceSocialsCard: () => null }))  // PRD-251B US-B106
 vi.mock('../WorkspaceVoiceLiveCard', () => ({ WorkspaceVoiceLiveCard: () => null }))  // the workspace's Auto Live switch
 vi.mock('../themes/appearance-tab', () => ({ AppearanceTab: () => null }))  // PRD-261 A-07d
+vi.mock('../modules/modules-tab', () => ({ ModulesTab: () => null }))  // PRD-288 US-106 (both editions)
 vi.mock('../phones-devices/phones-devices-tab', () => ({ PhonesDevicesTab: () => null }))  // PRD-266 US-005c
 vi.mock('../billing/billing-tab', () => ({ BillingTab: () => null }))  // PRD-265 US-011 (hosted only)
 // PRD-270 US-270-05b: the Automatos Cloud tab's own gate is automatos-cloud-panel.test.tsx's
@@ -106,6 +108,7 @@ describe('SettingsPanel edition gating (PRD-233 S6/S7)', () => {
       'Voice',
       'Socials',
       'Appearance',
+      'Modules',
     ])
     expect(screen.getByRole('link', { name: /your profile/i })).toHaveAttribute('href', '/settings/profile')
     // The workspace's API keys (widget and server) are hosted-only, like the Widget SDK they left
@@ -124,9 +127,11 @@ describe('SettingsPanel edition gating (PRD-233 S6/S7)', () => {
     expect(LOCAL_EDITION_SETTINGS_TABS.has('appearance')).toBe(true)
     // PRD-266 US-005c: Phones & devices exists in both editions
     expect(LOCAL_EDITION_SETTINGS_TABS.has('phones-devices')).toBe(true)
+    // PRD-288 US-106: Modules exists in every edition
+    expect(LOCAL_EDITION_SETTINGS_TABS.has('modules')).toBe(true)
   })
 
-  it('saas: the eight tabs render as before, plus API keys, Phones & devices, Voice, Socials, Appearance and Billing, and there is no Profile tab', async () => {
+  it('saas: the eight tabs render as before, plus API keys, Phones & devices, Voice, Socials, Appearance, Modules and Billing, and there is no Profile tab', async () => {
     const { SettingsPanel } = await loadPanel('saas')
     render(<SettingsPanel />)
 
@@ -144,6 +149,7 @@ describe('SettingsPanel edition gating (PRD-233 S6/S7)', () => {
       'Voice',
       'Socials',
       'Appearance',
+      'Modules',
       'Widget SDK',
     ])
     expect(screen.queryByRole('link', { name: /your profile/i })).not.toBeInTheDocument()

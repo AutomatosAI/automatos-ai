@@ -262,6 +262,11 @@ ADMIN_GATED_IN_HANDLER = {
     ("PATCH", "/api/admin/products/{product_id}"),
     ("POST", "/api/admin/products/{product_id}/key"),
     ("DELETE", "/api/admin/products/{product_id}"),
+    # PRD-288 W1: a module's package (api/module_packages.py) reaches the whole install, so add,
+    # replace and remove are a system admin's: `require_system_admin` then a fresh step-up as
+    # dependencies, and `_require_admin(ctx)` (`caller_is_admin`, 403) first in the handler.
+    ("PUT", "/api/modules/{module_id}/package"),
+    ("DELETE", "/api/modules/{module_id}/package"),
 }
 
 # (g) Own explicit in-handler gate.

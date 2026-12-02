@@ -138,6 +138,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Changing the Theme Host](theme-host/changing-the-host.md)
   - [The Theme Publish Endpoint](theme-host/publish-endpoint.md)
   - [Updates and Rollback](theme-host/updates-and-rollback.md)
+- [Module Host](module-host/_index.md)
 - [Prompt Optimization](prompt-optimization/_index.md)
   - [System Prompt Management](prompt-optimization/system-prompt-management.md)
   - [Prompt Evaluation](prompt-optimization/prompt-evaluation.md)

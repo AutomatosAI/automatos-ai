@@ -474,7 +474,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # PRD-285 Wave 4's revision — a key's state and a model's facts, new columns only; the guard follows it.
     key_state = (versions / "prd287_w1_key_state_and_facts_20261202.py").read_text()
     assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in key_state
-    assert 'EXPECTED_HEAD = "prd287_w1_key_state_and_facts_20261202"' in guard
+    # 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto PRD-287 Wave 1's
+    # revision — module_packages, workspace_modules and sdk_api_keys.module_id; the guard follows it.
+    module_host = (versions / "prd288_w1_module_host_20261202.py").read_text()
+    assert 'down_revision = "prd287_w1_key_state_and_facts_20261202"' in module_host
+    assert 'EXPECTED_HEAD = "prd288_w1_module_host_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
