@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.sql.elements import TextClause
@@ -58,6 +58,15 @@ _MAY_OPEN_SQL = (
     "WHERE u.id = {person} AND (w.id IS NOT NULL OR wm.id IS NOT NULL) "
     "LIMIT 1"
 )
+# Of the people ``:uids``, those who own ``:ws_id`` or are an active member of it in any role:
+# ``_MAY_OPEN_SQL``'s rule, for many people in one read (PRD-289: a room's members).
+_WHO_MAY_OPEN_SQL = (
+    "SELECT DISTINCT u.id FROM users u "
+    "LEFT JOIN workspaces w ON w.owner_id = u.id AND w.id = :ws_id "
+    "LEFT JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = :ws_id AND wm.is_active = true "
+    "WHERE u.id IN :uids AND (w.id IS NOT NULL OR wm.id IS NOT NULL)"
+)
+UIDS_PARAM = "uids"
 # A workspace the person can open (owned, or an active membership), owner-biased: owned or
 # owner-role first, then the most recent join, then the newest workspace.
 _DEFAULT_WORKSPACE_SQL = (
@@ -178,6 +187,17 @@ def may_open_workspace(db: Any, person: Person, workspace_id: Any) -> bool:
     return bool(db.execute(*person_statement(_MAY_OPEN_SQL, person, ws_id=str(workspace_id))).fetchone())
 
 
+def who_may_open_workspace(db: Any, user_pks: Sequence[int], workspace_id: Any) -> FrozenSet[int]:
+    """Of ``user_pks``, the people who own this workspace or are an active member of it: what
+    ``may_open_workspace`` answers for each, in one read."""
+    wanted = sorted({int(pk) for pk in user_pks})
+    if not wanted:
+        return frozenset()
+    statement = text(_WHO_MAY_OPEN_SQL).bindparams(bindparam(UIDS_PARAM, expanding=True))
+    rows = db.execute(statement, {"ws_id": str(workspace_id), UIDS_PARAM: wanted}).fetchall()
+    return frozenset(int(row[0]) for row in rows)
+
+
 def default_workspace(db: Any, person: Person) -> Optional[Any]:
     """The workspace a person lands in when the request names none (see ``_DEFAULT_WORKSPACE_SQL``)."""
     row = db.execute(*person_statement(_DEFAULT_WORKSPACE_SQL, person)).fetchone()
@@ -203,5 +223,6 @@ __all__ = [
     "owns_or_holds_role",
     "owns_workspace",
     "person_statement",
+    "who_may_open_workspace",
     "workspaces_of",
 ]

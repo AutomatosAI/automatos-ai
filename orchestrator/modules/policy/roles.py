@@ -106,7 +106,8 @@ class WorkspaceRole(str, Enum):
 # Canonical strings (G1): ``resource:action``; ``resource:*`` is the full grant
 # on a resource. Deliberate shape (dossier auth-identity C.2, S3–S6 specs):
 #
-# - ``viewer`` is read-only: no create/update/delete/execute anywhere.
+# - ``viewer`` is read-only: no create/update/delete/execute anywhere. The one
+#   exception is ``rooms:post`` below: a viewer talks in the rooms they are in.
 # - ``editor`` authors and runs but does not destroy or administer:
 #   create/read/update on the five content/execution resources, plus
 #   ``execute`` on agents/missions/playbooks (S3/S4: "editor can" create,
@@ -117,6 +118,13 @@ class WorkspaceRole(str, Enum):
 #   ``owner`` changes member roles, manages/deletes/bills the workspace.
 # - ``socials:approve`` (PRD-251 D6) approves a social post for publishing:
 #   owner, admin and editor hold it; a viewer never does.
+# - ``rooms:*`` (PRD-289 team chat, D8): ``rooms:read`` reads the rooms the
+#   person is a member of (every role); ``rooms:post`` posts in them (every
+#   role; mentioning an agent also needs ``agents:execute``); ``rooms:create``
+#   makes a room, whose maker is its room owner (owner, admin, editor);
+#   ``rooms:manage`` renames, deletes and changes the members of ANY room in the
+#   workspace, member or not (owner, admin). A room's own owner manages that
+#   room without it. Reading a room always needs its membership.
 ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
     WorkspaceRole.OWNER: frozenset({
         "workspace:manage", "workspace:delete", "workspace:billing",
@@ -125,6 +133,7 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "agents:*", "missions:*", "playbooks:*", "documents:*", "knowledge:*",
         "audit:view",
         "socials:approve",
+        "rooms:*",
     }),
     WorkspaceRole.ADMIN: frozenset({
         "workspace:manage",
@@ -132,6 +141,7 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "agents:*", "missions:*", "playbooks:*", "documents:*", "knowledge:*",
         "audit:view",
         "socials:approve",
+        "rooms:*",
     }),
     WorkspaceRole.EDITOR: frozenset({
         "members:read",
@@ -141,11 +151,13 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
         "documents:create", "documents:read", "documents:update",
         "knowledge:create", "knowledge:read", "knowledge:update",
         "socials:approve",
+        "rooms:create", "rooms:read", "rooms:post",
     }),
     WorkspaceRole.VIEWER: frozenset({
         "members:read",
         "agents:read", "missions:read", "playbooks:read",
         "documents:read", "knowledge:read",
+        "rooms:read", "rooms:post",
     }),
 }
 

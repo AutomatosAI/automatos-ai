@@ -4,6 +4,10 @@
   and for the room routes (``/api/rooms``).
 - ``members``: a room's members, read and written.
 - ``messages``: the one write path for a message in a room, with its author.
+- ``roster``: a room's members as shown and counted (people still active in the workspace, and agents).
+- ``eligibility``: who may join a room, and the member limits.
+- ``manage``: making a room, adding and removing members, leaving, renaming, deleting (``/api/rooms``).
+- ``reads``, ``views``: what the room routes read, and the shapes they answer.
 
 A room's event on the workspace's stream is ``services.board_events.notify_room_event``.
 

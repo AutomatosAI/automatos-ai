@@ -13,7 +13,9 @@ Two route families, two rules, and no route compares ``chats.user_id`` itself:
   in it who is still an active member of the room's workspace. Anyone else is told it does not exist
   (404 "Room not found", never 403), so a room's existence never leaks: a chat that is not in the
   caller's workspace or is not a room, a member who left, a person no longer active in the workspace,
-  a server key and a widget key.
+  a server key and a widget key. **Managing a room** (rename, delete, its members:
+  ``room_for_manager``) is for its room owner, or for a holder of ``rooms:manage``, who may manage any
+  room of the workspace without being a member; a member who is neither gets 403.
 
 "Active in the workspace" is the permission gate's own read (``core.auth.workspace_permission``): the
 gate granting ``members:read``, which every workspace role holds. So every lane answers as the gate
@@ -33,7 +35,7 @@ from core.auth.principal import resolve_user_pk
 from core.auth.server_key_gate import is_server_key
 from core.auth.workspace_permission import workspace_permission_granted
 from core.models.core import Chat
-from core.models.rooms import CHAT_KIND_ROOM, ChatMember
+from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ChatMember
 from core.security.surface import widget_turn
 from services.rooms.members import person_membership
 
@@ -43,6 +45,9 @@ ROOM_NOT_FOUND = "Room not found"
 # Every workspace role holds it (modules.policy.roles.ROLE_PERMISSIONS), so the gate granting it means
 # the caller is an active member of the workspace, through whichever lane signed them in.
 ACTIVE_IN_WORKSPACE = "members:read"
+# The override: rename, delete and change the members of any room in the workspace (modules.policy.roles).
+MANAGE_ROOMS = "rooms:manage"
+OWNER_ONLY = "Only this room's owner, or someone who manages rooms, can do that."
 
 
 def is_room(chat: Any) -> bool:
@@ -95,6 +100,42 @@ def room_for_member(db: Any, ctx: Any, chat_id: Any) -> RoomAccess:
     return RoomAccess(room=room, member=member)
 
 
+@dataclass(frozen=True)
+class ManagerAccess:
+    """A room the caller may manage, and the caller's active membership of it (None for a holder of
+    ``rooms:manage`` who is not a member)."""
+
+    room: Chat
+    member: Optional[ChatMember]
+
+
+def caller_person_id(db: Any, ctx: Any) -> Optional[int]:
+    """The caller's ``users.id`` when the caller is a person; None for a server key, a widget key or a
+    widget turn, or a caller with no principal. The routes that open no room by id (make a room, list
+    the caller's rooms, search them) refuse a caller this answers None for."""
+    return _persons_id(db, ctx)
+
+
+def room_for_manager(db: Any, ctx: Any, chat_id: Any) -> ManagerAccess:
+    """The room ``chat_id`` names, for a caller who may rename it, delete it or change its members: its
+    room owner, or a holder of ``MANAGE_ROOMS`` (any room in the workspace, member or not).
+
+    404 "Room not found" for anyone who may not open it (as ``room_for_member``, except that a holder of
+    ``MANAGE_ROOMS`` need not be a member); 403 ``OWNER_ONLY`` for a member who is neither."""
+    user_id = _persons_id(db, ctx)
+    room = _room_in_workspace(db, getattr(ctx, "workspace_id", None), chat_id) if user_id is not None else None
+    if room is None or not workspace_permission_granted(db, ctx, ACTIVE_IN_WORKSPACE):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROOM_NOT_FOUND)
+    member = person_membership(db, room.id, user_id)
+    if member is not None and member.role == MEMBER_ROLE_OWNER:
+        return ManagerAccess(room=room, member=member)
+    if workspace_permission_granted(db, ctx, MANAGE_ROOMS):
+        return ManagerAccess(room=room, member=member)
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROOM_NOT_FOUND)
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_ONLY)
+
+
 def _persons_id(db: Any, ctx: Any) -> Optional[int]:
     """The caller's ``users.id`` (as ``api.chat.get_user_id`` resolves it), or None for a caller that is
     no person: a server key, a widget key or a widget turn, a caller with no principal. Never the chat
@@ -121,10 +162,15 @@ __all__ = [
     "ACCESS_DENIED",
     "ACTIVE_IN_WORKSPACE",
     "CHAT_NOT_FOUND",
+    "MANAGE_ROOMS",
+    "OWNER_ONLY",
     "ROOM_NOT_FOUND",
+    "ManagerAccess",
     "RoomAccess",
+    "caller_person_id",
     "is_room",
     "personal_chat",
     "personal_chat_or_none",
+    "room_for_manager",
     "room_for_member",
 ]

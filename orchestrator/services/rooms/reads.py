@@ -1,0 +1,146 @@
+"""The room routes' reads (PRD-289 Wave 1, US-103, §5.11). Nothing here writes.
+
+* ``rooms_of``: the caller's rooms in a workspace (active membership), most recent activity first, each
+  with its counts and latest message.
+* ``room_detail``: a room with its shown members (``services.rooms.roster``).
+* ``messages_page``: a room's messages, oldest first within a page, paged back by a ``before`` cursor.
+* ``search_messages``: messages that contain the words, over the rooms the caller is an active member of
+  in this workspace, and no others (§5.11: search over rooms is by membership).
+
+Each answers the shapes in ``services.rooms.views``.
+"""
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import and_, or_, text
+from sqlalchemy.orm import load_only
+
+from core.models.core import Chat, Message
+from core.models.rooms import CHAT_KIND_ROOM, ChatMember
+from core.utils.timestamps import utc_iso
+from services.rooms.roster import names_of, room_roster, shown_rows_by_room
+from services.rooms.views import (
+    author_ids, author_view, last_message_view, message_view, preview, room_summary, room_view,
+)
+
+NOT_IN_THIS_ROOM = "That message is not in this room."
+LIKE_ESCAPE = "\\"
+
+_MESSAGE_COLUMNS = (Message.id, Message.chat_id, Message.role, Message.parts, Message.attachments, Message.source,
+                    Message.created_at, Message.author_user_id, Message.author_agent_id, Message.mentions,
+                    Message.reply_to_message_id)
+
+# Messages in this workspace's rooms that the person is an active member of, whose text holds :pattern.
+_SEARCH_SQL = text(
+    "SELECT m.id, m.chat_id, m.parts, m.author_user_id, m.author_agent_id, m.created_at, c.title AS room_title "
+    "FROM messages m "
+    "JOIN chats c ON c.id = m.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
+    "JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
+    "WHERE jsonb_typeof(m.parts) = 'array' AND EXISTS ("
+    "  SELECT 1 FROM jsonb_array_elements(m.parts) AS p WHERE p->>'text' ILIKE :pattern ESCAPE '\\') "
+    "ORDER BY m.created_at DESC, m.id DESC LIMIT :lim"
+)
+
+
+class CursorRefused(ValueError):
+    """A ``before`` cursor that names no message of this room."""
+
+
+def _uuid(value: Any) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
+def _latest_messages(db: Any, room_ids: List[Any]) -> Dict[Any, Any]:
+    """Each room's latest message (one read)."""
+    if not room_ids:
+        return {}
+    rows = db.query(Message.chat_id, Message.id, Message.parts, Message.author_user_id, Message.author_agent_id,
+                    Message.created_at).filter(Message.chat_id.in_(room_ids)).order_by(
+        Message.chat_id, Message.created_at.desc(), Message.id.desc()).distinct(Message.chat_id).all()
+    return {row.chat_id: row for row in rows}
+
+
+def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int) -> List[Dict[str, Any]]:
+    """The person's rooms in this workspace, most recent activity first, at most ``limit``."""
+    workspace = _uuid(workspace_id)
+    rows = db.query(Chat, ChatMember.role).join(ChatMember, ChatMember.chat_id == Chat.id).filter(
+        ChatMember.user_id == user_id, ChatMember.left_at.is_(None), ChatMember.workspace_id == workspace,
+        Chat.workspace_id == workspace, Chat.kind == CHAT_KIND_ROOM,
+    ).order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit).all()
+    room_ids = [room.id for room, _ in rows]
+    members = shown_rows_by_room(db, workspace, room_ids)
+    latest = _latest_messages(db, room_ids)
+    user_names, agent_names = names_of(db, *author_ids(list(latest.values())))
+    return [
+        room_summary(room, role, members.get(room.id, []),
+                     last_message_view(latest[room.id], user_names, agent_names) if room.id in latest else None)
+        for room, role in rows
+    ]
+
+
+def room_detail(db: Any, room: Any, my_role: Optional[str]) -> Dict[str, Any]:
+    """``room`` with its shown members, as the caller sees it."""
+    return room_view(room, room_roster(db, room), my_role)
+
+
+def _anchor(db: Any, room: Any, before: Any) -> Any:
+    try:
+        wanted = _uuid(before)
+    except (TypeError, ValueError, AttributeError):
+        raise CursorRefused(NOT_IN_THIS_ROOM) from None
+    anchor = db.query(Message.created_at, Message.id).filter(Message.id == wanted, Message.chat_id == room.id).first()
+    if anchor is None:
+        raise CursorRefused(NOT_IN_THIS_ROOM)
+    return anchor
+
+
+def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict[str, Any]:
+    """Up to ``limit`` of ``room``'s messages older than the message ``before`` names (the latest ones
+    without it), oldest first; ``hasMore`` says whether older ones remain and ``nextBefore`` is the cursor
+    for them. ``CursorRefused`` for a cursor that is no message of this room."""
+    query = db.query(Message).options(load_only(*_MESSAGE_COLUMNS)).filter(Message.chat_id == room.id)
+    if before is not None:
+        anchor = _anchor(db, room, before)
+        query = query.filter(or_(Message.created_at < anchor.created_at,
+                                 and_(Message.created_at == anchor.created_at, Message.id < anchor.id)))
+    rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1).all()
+    page = list(reversed(rows[:limit]))
+    user_names, agent_names = names_of(db, *author_ids(page))
+    has_more = len(rows) > limit
+    return {
+        "messages": [message_view(row, user_names, agent_names) for row in page],
+        "hasMore": has_more,
+        "nextBefore": str(page[0].id) if has_more and page else None,
+    }
+
+
+def _like(words: str) -> str:
+    escaped = words.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
+    return f"%{escaped}%"
+
+
+def search_messages(db: Any, workspace_id: Any, user_id: int, words: str, limit: int) -> Dict[str, Any]:
+    """Up to ``limit`` messages, newest first, whose text holds ``words``, from the rooms of this workspace
+    the person is an active member of."""
+    rows = db.execute(_SEARCH_SQL, {"kind": CHAT_KIND_ROOM, "ws": str(workspace_id), "me": user_id,
+                                    "pattern": _like(words), "lim": limit}).fetchall()
+    user_names, agent_names = names_of(db, *author_ids(rows))
+    results = [
+        {"messageId": str(row.id), "roomId": str(row.chat_id), "roomTitle": row.room_title,
+         "author": author_view(row, user_names, agent_names), "text": preview(row.parts),
+         "createdAt": utc_iso(row.created_at)}
+        for row in rows
+    ]
+    return {"query": words, "total": len(results), "results": results}
+
+
+__all__ = [
+    "CursorRefused",
+    "NOT_IN_THIS_ROOM",
+    "messages_page",
+    "room_detail",
+    "rooms_of",
+    "search_messages",
+]
