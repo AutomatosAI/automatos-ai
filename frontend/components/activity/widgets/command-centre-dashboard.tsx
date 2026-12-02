@@ -259,12 +259,34 @@ interface CommandCentreDashboardProps {
   onViewCalendar?: () => void
 }
 
-export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalendar }: CommandCentreDashboardProps) {
+function useCanViewWorkspaceKpi(): boolean {
   const roleContext = useSystemRoleOptional()
   const workspaceContext = useWorkspaceOptional()
-  const isSuperAdmin = roleContext?.isSuperAdmin === true
   const workspaceRole = workspaceContext?.workspace?.role ?? null
-  const canViewKpi = isSuperAdmin || workspaceRole === 'owner' || workspaceRole === 'admin'
+  return roleContext?.isSuperAdmin === true || workspaceRole === 'owner' || workspaceRole === 'admin'
+}
+
+function mergeSavedDashboardState(saved: DashboardState): {
+  order: string[]
+  hidden: string[]
+  sizes: Record<string, WidgetSize> | null
+} {
+  const knownIds = new Set(saved.order)
+  const newIds = ALL_IDS.filter((id) => !knownIds.has(id))
+  const order = [...saved.order.filter((id) => ALL_IDS.includes(id)), ...newIds]
+  const hidden = saved.hidden.filter((id) => ALL_IDS.includes(id))
+  if (!saved.sizes) return { order, hidden, sizes: null }
+  const sizes: Record<string, WidgetSize> = {}
+  for (const [id, size] of Object.entries(saved.sizes)) {
+    if (ALL_IDS.includes(id) && (size === 'third' || size === 'half' || size === 'two-thirds' || size === 'full')) {
+      sizes[id] = size
+    }
+  }
+  return { order, hidden, sizes }
+}
+
+export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalendar }: CommandCentreDashboardProps) {
+  const canViewKpi = useCanViewWorkspaceKpi()
 
   const [widgetOrder, setWidgetOrder] = useState<string[]>(DEFAULT_ORDER)
   const [hiddenWidgets, setHiddenWidgets] = useState<string[]>(DEFAULT_HIDDEN)
@@ -275,24 +297,11 @@ export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalend
   // Load saved state, merging in any new widgets that didn't exist before
   useEffect(() => {
     const saved = loadState()
-    if (saved) {
-      // Merge: keep saved order, append any new registry widgets at the end
-      const knownIds = new Set(saved.order)
-      const newIds = ALL_IDS.filter((id) => !knownIds.has(id))
-      const mergedOrder = [...saved.order.filter((id) => ALL_IDS.includes(id)), ...newIds]
-      setWidgetOrder(mergedOrder)
-      setHiddenWidgets(saved.hidden.filter((id) => ALL_IDS.includes(id)))
-      if (saved.sizes) {
-        // Drop any sizes for widgets no longer in the registry
-        const cleaned: Record<string, WidgetSize> = {}
-        for (const [id, size] of Object.entries(saved.sizes)) {
-          if (ALL_IDS.includes(id) && (size === 'third' || size === 'half' || size === 'two-thirds' || size === 'full')) {
-            cleaned[id] = size
-          }
-        }
-        setSizeOverrides(cleaned)
-      }
-    }
+    if (!saved) return
+    const merged = mergeSavedDashboardState(saved)
+    setWidgetOrder(merged.order)
+    setHiddenWidgets(merged.hidden)
+    if (merged.sizes) setSizeOverrides(merged.sizes)
   }, [])
 
   const persist = useCallback(
