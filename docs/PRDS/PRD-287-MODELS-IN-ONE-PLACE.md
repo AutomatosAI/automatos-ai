@@ -1,6 +1,6 @@
 # PRD-287: Models in one place — a key is all it takes, and one popup wherever a model is chosen
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). One point is open, D26, found while building Wave 1 and needed by Wave 4. Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). Two points are open: D26, found while building Wave 1 and needed by Wave 4, and D27, found while building Wave 2 and built as recommended. Wave 1 is the first code.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 7258b2e1a`, read on 1 Dec 2026, and checked again on 2 Dec 2026 at `22d01d5c7`, after `PRD-285` and `PRD-286` merged. What those two changed for this PRD is in §2.1.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build. Line numbers in §2 are those of `7258b2e1a`; the two merges moved code in most of those files.
@@ -186,7 +186,7 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 | OpenAI, Google, DeepSeek, Grok / xAI | The provider's models list, read with a key **[I]** | New. Size, price and abilities are borrowed from OpenRouter's entry for the same model, as the NVIDIA and Anthropic refreshes already do. A model with no such entry is listed with "size not published" and "price not published". Ids that are not chat models are left out. |
 | Azure OpenAI | Named by the workspace: each deployment's name, and which model it is (D13) | New. Facts are borrowed from that model's entry. |
 | Your own model server | Named by the workspace or the install (`PRD-285` §5.4) | From `PRD-285` |
-| AWS Bedrock | The built-in list in `core/llm/bedrock_catalog.py`, for the install's region (D13) | It is seeded on an install with no lock too. Today only a locked install seeds it. |
+| AWS Bedrock | Bedrock's own list, read with the install's own AWS credentials, for the install's region (D13, D27) | New, on an install with no lock. Facts come from the built-in table in `core/llm/bedrock_catalog.py` where it matches the id. A locked install keeps its own seeding. |
 | HuggingFace | The hand-written list | None |
 
   As built in Wave 2:
@@ -196,8 +196,14 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
   - **With no twin:** size is the provider's stated one (Google's limits), else 0 ("not published"); price stays NULL ("not published"); tools and vision stay NULL (not known).
   - **What is left out:** ids carrying a non-chat marker (`NON_CHAT_ID_MARKERS`, and for OpenAI `OPENAI_COMPLETION_ONLY_MARKERS`) and fine-tunes (`ft:`, D25).
   - **R9** is Wave 1's, shared with Anthropic (`keep_existing_state`). With the install's key, an id the list names as an alias of a listed model is not retired.
-  - **Bedrock** (`core/services/bedrock_list_sync.py`) is one more list of the refresh, with no network call. It takes every chat entry of the built-in list (embeddings left out), as the install region's geographic inference profile: `eu.…` in an `eu-*` region (`model_policy_install.profile_prefix_for_region`); as written in a region no geography names. It only adds rows: a row the catalogue holds keeps its state, and nothing is retired. Under any install lock it does nothing, so the lock's own seeding is unchanged. The daily refresh takes it where the install can call Bedrock, the pod's own role included (`install_can_refresh` reads `key_resolver.carries_calls`).
-  - **The built-in list was written as metadata for ids an operator names.** Several of its keys are prefixes of real Bedrock ids (a Claude entry without its date and version), and whether each entry has a profile in every geography was not checked (§9). A listed row whose id Bedrock does not serve fails at the call, in Bedrock's words.
+  - **Bedrock** (`core/services/bedrock_model_list.py` reads, `bedrock_list_sync.py` writes; D27) reads Bedrock's own list on an install with no lock, for the install's region (`AWS_REGION`). Two operations of Bedrock's control plane (service `bedrock`, API version 2023-04-20):
+    - `ListFoundationModels` with `byOutputModality=TEXT`: one answer, no paging;
+    - `ListInferenceProfiles` with `typeEquals=SYSTEM_DEFINED` and `maxResults=1000`, page by page on `nextToken`.
+  - **What is listed:** what the install's account can call for chat. First each system-defined inference profile (`eu.…`, `global.…`) that is active and whose every model (`models[].modelArn`) is a text model listed here; then each foundation model that supports on-demand inference (`inferenceTypesSupported` has `ON_DEMAND`). A text model is active (`modelLifecycle.status` `ACTIVE`), outputs text and nothing else (`outputModalities`), and is not a reranker or an embeddings model by its id. Image, embeddings and legacy models, application profiles, and models served only through a profile or provisioned throughput are left out. The name is Bedrock's (`inferenceProfileName`, `modelName`).
+  - **Credentials: the install's own, never a key.** The client (`bedrock_client.list_client`) applies the rule a chat call on the install's credentials follows: the pod's role with `AWS_USE_WORKLOAD_IDENTITY` on, else the default chain only while `BEDROCK_USES_ENVIRONMENT_CREDENTIALS` is on; otherwise refused. A workspace's Bedrock key is never used: a Save of one still starts the refresh, which reads with the install's credentials where the install may use them and is skipped otherwise. The install's role or AWS user needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles` beside the `bedrock:InvokeModel*` it already has.
+  - **Each read is bounded:** 10 seconds to connect, 30 seconds a read, 3 attempts in all, 60 seconds for the whole read, 10 pages of profiles, 2,000 models and profiles together. A read past any of them, missing credentials, a refusal or an answer not in the form expected writes nothing and records a failed job, worded plainly with nothing AWS said; a refusal of access names the two permissions. The SDK reads each answer whole, so there is no cap on a page's bytes beyond what AWS sends for 1,000 profiles.
+  - **Facts.** For an id the built-in table matches (exact or by prefix, after the profile prefix: `bedrock_catalog.table_metadata`): the table's name, size, price, tools, vision and streaming. For any other id: Bedrock's name, size 0 ("not published"), price NULL, tools and vision NULL. The table's defaults for an unlisted id (`_fallback_metadata`) are never stored by the refresh; the locked path still uses them, unchanged.
+  - **R9 and R10.** The list is the install's, so a listed route is set active, and the install's Bedrock routes it no longer names are retired. A route that belongs to a workspace is never touched. An empty list retires nothing. Under any install lock nothing is read.
 
 - **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`. The same holds the other way: a refresh made with a workspace's own key adds missing models and updates facts, and never changes the state of a model the catalogue already holds, so it cannot bring back one the install retired.
 - **R10. When a list refreshes.**
@@ -391,8 +397,8 @@ Every story ships with the test that fails without it. CI is the gate.
   - [x] Ids that are not chat models are left out, and so are fine-tunes (D25).
 - **US-202: A workspace's key adds, never takes away.** Built in Wave 1 with US-103.
   - [x] The four new refreshes in US-201 keep the same rule (R9).
-- **US-203: Bedrock's built-in list** is seeded on an install with no lock, for its region.
-  - [x] As built: one more list of the refresh, adding rows only; under a lock it does nothing (R8's as-built note).
+- **US-203: Bedrock's list** is seeded on an install with no lock, for its region.
+  - [x] As built (D27): Bedrock's own list, read with the install's own credentials, with facts from the built-in table where it matches; under a lock it does nothing (R8's as-built note).
 - **US-204: Named models for Azure** (D13).
   - [ ] An owner or admin adds, edits and removes a deployment; a deployment in use by an agent cannot be removed, and the answer names the agents.
   - [ ] An agent saved on a named deployment calls Azure with that name.
@@ -537,11 +543,12 @@ Kept without a decision, because the rule already exists:
 | K2 | The catalogue refreshes when a key is saved and once a day (R10). |
 | K3 | The refresh button moves to the Models tab, for system admins, as the tools one moved in `PRD-286`. |
 
-Open, found while building Wave 1:
+Open, found while building:
 
 | # | Question | Recommendation |
 |---|---|---|
 | D26 | A provider refuses a workspace's own key on a call, and again on a second check. On the hosted edition, what happens to that workspace's calls to that provider? | **They stop,** with a message that names the refused key and says to replace it, or to switch it off to run on credits. Carrying on with Automatos's key would spend credits the owner chose not to spend, without their say. On an edition that does not bill, the install's own key takes over, as it does today for a key that failed when saved. Needed by Wave 4; Wave 1 only records the state. |
+| D27 | D13 says Bedrock's list is the built-in one. The built-in table is not a list of ids Bedrock serves: it was written as facts for ids an operator names, and 13 of its 23 keys are prefixes (a Claude entry without its date and version) that Bedrock does not serve as written. Listing them offers models that fail at the call. Where should Bedrock's list come from? | **Bedrock's own list, read with the install's own AWS credentials, and the table for facts only** (R8's as-built note). Found while building Wave 2; **built as recommended, awaiting the owner's confirmation.** The change sits in commits of its own, so the owner can still choose otherwise. |
 
 ---
 
@@ -565,7 +572,11 @@ Open, found while building Wave 1:
   - whether the non-chat markers, taken from those docs, miss an id or catch a chat one; models that answer only OpenAI's Responses API are not told apart;
   - whether a provider still answers a model it no longer lists and does not name as an alias: with the install's key such a model is retired, as Anthropic's and NVIDIA's syncs already do;
   - how many listed ids have an OpenRouter entry of the same name: a model with none has no price.
-- Which entries of Bedrock's built-in list are whole Bedrock model ids, and which have an inference profile in each geography (R8's as-built note).
+- What Bedrock's own list returns. Wave 2 read the operations, their parameters, paging and fields from the AWS SDK's service description for `bedrock` (API version 2023-04-20); nothing was called against AWS. Not known:
+  - whether every model a system-defined profile routes to is listed by `ListFoundationModels` in the install's region (a profile whose model is not listed there is left out);
+  - whether a model served only through a profile reports that in `inferenceTypesSupported` (the service description names only `ON_DEMAND` and `PROVISIONED`); either way such a model is listed only through its profile;
+  - whether every text model listed answers Bedrock's Converse API, which chat uses; one that does not fails at the call, in Bedrock's words;
+  - whether a reranker or another non-chat model outputs text under an id the markers (`rerank`, `embed`) miss.
 - Whether Azure's own list of deployments could spare the person naming them. D13 does not depend on it.
 - Whether Anthropic's list differs from one key to another. R9 does not depend on it.
 - The size of the native key card in Automatos Go.
