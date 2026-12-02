@@ -135,7 +135,9 @@ def _is_expired_row(db: Any, workspace_id: Any, app_name: str) -> bool:
         entity = manager.get_entity_by_workspace(workspace_id)
         return bool(entity) and _row_status(manager, entity, (app_name or "").upper()) == EXPIRED
     except Exception:
-        logger.exception("[EXPIRED] Could not read %s's row in workspace %s", app_name, workspace_id)
+        # The app's name is left out: it comes from the call's own action name, which the code
+        # scanner treats as private data. The traceback says what failed.
+        logger.exception("[EXPIRED] Could not read an app's connection row in workspace %s", workspace_id)
         return False
 
 
