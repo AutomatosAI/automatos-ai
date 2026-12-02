@@ -12,11 +12,11 @@ import { retryMenu } from '@/lib/menu/store'
 export const MENU_UNAVAILABLE = 'The menu could not be loaded.'
 export const TRY_AGAIN = 'Try again'
 
-/** Studio's sidebar: the sentence as a group line, the button as a menu item. */
+/** Studio's sidebar: the sentence as small quiet text (not the capitals group line), the button as a menu item. */
 export function StudioMenuUnavailable({ collapsed }: { readonly collapsed: boolean }) {
   return (
     <div>
-      {!collapsed && <div className="sh-group" role="status">{MENU_UNAVAILABLE}</div>}
+      {!collapsed && <div className="px-2 py-1 text-xs text-muted-foreground" role="status">{MENU_UNAVAILABLE}</div>}
       <button
         type="button"
         className="sh-item"
