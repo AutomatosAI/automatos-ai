@@ -12,16 +12,12 @@ reader that sizes a call now asks by provider and workspace:
   (``core.llm.model_size.sizing_row``).
 
 A read by name alone never returns an ``own_server`` row: the window, the ceiling, the registry, the
-price by name. The table allows one ``own_server`` row per name until Wave 4 (§5.12) changes that
-rule, so the database here is built without it: the readers must choose by server, never rely on it.
+price by name. Since Wave 4 (§5.12) the table itself holds a name once per server, so the database
+here is built with its own unique rule; the readers still choose by server.
 """
 from __future__ import annotations
 
-import re
-
 import pytest
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.schema import CreateTable
 
 from config import config
 from core import context_guard as cg
@@ -31,15 +27,13 @@ from core.llm.manager import LLMManager
 from core.llm.model_registry import ModelRegistry
 from core.llm.model_size import route_row, sizing_row
 from core.llm.providers import NO_KEY_PLACEHOLDER
-from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
-from core.models.workspaces import Workspace
-# The helpers also register the SQLite types for JSONB and UUID, which the table's DDL needs here.
+from core.models.core import LLMModel
 from tests.helpers_prd285_w1_own_server import (
     SAVED,
     add_priced_model,
     add_workspace,
     keys_read_as_stored,
-    sqlite_engine,
+    sqlite_sessions,
 )
 
 OWN = "own_server"
@@ -47,21 +41,6 @@ NAME = "acme-local-7b"
 INSTALL = {"window": 131_072, "max_output": 8_192}
 WORKSPACE = {"window": 49_152, "max_output": 2_048}
 DEFAULT = 128_000
-UNIQUE_RULE = re.compile(r",\s*CONSTRAINT uq_llm_models_provider_model UNIQUE \([^)]*\)")
-
-
-def _sessions_without_the_one_name_rule() -> sessionmaker:
-    """The tables these tests use, ``llm_models`` without its (serving_provider, model_id) rule, on the
-    helpers' engine (which strips ``workspaces``' Postgres-only ``::jsonb`` default)."""
-    engine = sqlite_engine()
-    ddl = str(CreateTable(LLMModel.__table__).compile(dialect=engine.dialect))
-    without = UNIQUE_RULE.sub("", ddl)
-    assert "uq_llm_models_provider_model" in ddl and "uq_llm_models_provider_model" not in without
-    with engine.begin() as connection:
-        connection.exec_driver_sql(without)
-    for table in (Workspace.__table__, WorkspaceModel.__table__, UserApiKey.__table__, Agent.__table__):
-        table.create(bind=engine, checkfirst=True)
-    return sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def _own_row(db, workspace_id, sizes) -> LLMModel:
@@ -79,7 +58,7 @@ def world(monkeypatch):
     monkeypatch.setattr(config, "CONTEXT_FIT_MARGIN", 0.05)
     keys_read_as_stored(monkeypatch)
     monkeypatch.setattr(cg, "_context_windows", type(cg._context_windows)())
-    db = _sessions_without_the_one_name_rule()()
+    db = sqlite_sessions()()
     own_server, installs = add_workspace(db, own_server=True, name="Own"), add_workspace(db, name="Install")
     _own_row(db, None, INSTALL)
     _own_row(db, own_server, WORKSPACE)

@@ -205,7 +205,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-01 (PRD-286 Wave 2, R2 and R5): prd286_w2_added_to_disconnected_20261201 chains onto
 # prd277_w6b_phone_sign_in_20261121 — a data step only: composio_connections rows 'added' become
 # 'disconnected' (no schema change, nothing deleted).
-EXPECTED_HEAD = "prd286_w2_added_to_disconnected_20261201"
+# 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto
+# prd286_w2_added_to_disconnected_20261201 — uq_llm_models_provider_model becomes unique on
+# (serving_provider, model_id, workspace_id) NULLS NOT DISTINCT: a model name once per workspace.
+EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"
 
 
 def _literal(node: ast.AST):

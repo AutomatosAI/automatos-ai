@@ -20,7 +20,7 @@ silent fallbacks (PRD-236 Q2: free must never silently become paid).
 import logging
 from typing import Dict, Any, List, Optional, Tuple
 
-from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_params, run_blocking
+from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_params, start_blocking
 from .openai_chat_request import chat_kwargs
 from core.llm import providers as registry
 from core.llm.reasoning import coalesce_reasoning, reasoning_from_fields, split_think_tags
@@ -92,6 +92,8 @@ def usage_dict(usage: Any) -> Dict[str, Any]:
     return out
 
 DEFAULT_TIMEOUT_SECONDS = 180.0
+# A call to a workspace's own model server on a guarded edition is tried once (PRD-285 §5.12).
+WORKSPACE_SERVER_RETRIES = 0
 
 
 class ProviderRateLimitError(ValueError):
@@ -288,6 +290,10 @@ class _StreamAssembler:
 class OpenAICompatibleProvider(BaseLLMProvider):
     """Chat completions against any OpenAI-compatible base URL, spec-driven."""
 
+    # True when the client calls a workspace's own model server through the pinned client (PRD-285 §5.12),
+    # set by ``_initialize_client``.
+    _workspace_server_call = False
+
     def __init__(self, config: LLMConfig):
         self.spec = registry.get_spec(config.provider.value if config.provider else None)
         if self.spec is None or self.spec.adapter != registry.ADAPTER_OPENAI_COMPATIBLE:
@@ -306,7 +312,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 
         api_key = self._api_key()
-        base_url = self.config.base_url or registry.base_url_for(self.spec.slug)
+        base_url = self._base_url()
 
         if not api_key:
             logger.warning(
@@ -323,16 +329,51 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             self.client = None
             return
 
-        client_kwargs: Dict[str, Any] = {
-            "api_key": api_key,
-            "base_url": base_url,
-            "timeout": float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS,
-        }
+        from core.llm.byok_endpoint import pinned_kwargs
+
+        timeout = float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS
+        pinned = pinned_kwargs(self.config.endpoint_from_key, timeout, limits=self._own_limits())
+        self._workspace_server_call = bool(pinned) and self.spec.kind == registry.KIND_OWN
+        client_kwargs: Dict[str, Any] = {"api_key": api_key, "base_url": base_url, "timeout": timeout, **pinned}
+        if self._workspace_server_call:
+            client_kwargs["max_retries"] = WORKSPACE_SERVER_RETRIES  # tried once: see _own_limits
         headers = registry.headers_for(self.spec.slug)
         if headers:
             client_kwargs["default_headers"] = headers
         self.client = SearchRecoveringClient(OpenAI(**client_kwargs))  # F264: a failed web search fails no call
         logger.info("Initialized %s client with model: %s", self.spec.label, self.config.model)
+
+    def _base_url(self) -> Optional[str]:
+        """The address the client calls: a workspace's own when its key carried one (``endpoint_from_key``,
+        never then the install's: PRD-285 §5.6), else the config's, else the provider's."""
+        if self.config.endpoint_from_key:
+            return self.config.base_url or None
+        return self.config.base_url or registry.base_url_for(self.spec.slug)
+
+    def _own_limits(self) -> Any:
+        """The limits a call to a workspace's own model server is held to on a guarded edition (PRD-285
+        §5.12, ``own_server_limits``); None for any other provider. Every request to an address a
+        workspace saved goes through the pinned client (``byok_endpoint.pinned_kwargs``), streamed or not,
+        with the call's own timeout; the install's address and any provider's fixed one keep the SDK's.
+
+        A call to a workspace's own server on a guarded edition is tried once: its client is built with no
+        retries (``WORKSPACE_SERVER_RETRIES``), so a refused address, a reached limit or a server that does
+        not answer is one attempt. Its calls in flight are counted for the workspace the address belongs
+        to (``LLMConfig.endpoint_owner``)."""
+        if self.spec.kind != registry.KIND_OWN:
+            return None
+        from core.llm.own_server_limits import workspace_call_limits
+
+        return workspace_call_limits(getattr(self.config, "endpoint_owner", None))
+
+    def _call_pool(self) -> Any:
+        """The executor this provider's blocking calls run on: the bounded pool of calls to a workspace's
+        own model server (``own_server_limits.call_pool``) for such a call, else None (the default one)."""
+        if not self._workspace_server_call:
+            return None
+        from core.llm.own_server_limits import call_pool
+
+        return call_pool()
 
     def _api_key(self) -> Optional[str]:
         """The key the client sends: the config's own; else the install's env key, but never to an
@@ -346,8 +387,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return key or None
 
     def _require_client(self):
-        if self.client is None:
-            raise ValueError(no_key_sentence(self.spec.slug, self.config.model))
+        if self.client is not None:
+            return
+        if getattr(self.config, "endpoint_from_key", False) and not self.config.base_url:
+            # PRD-285 §5.6: the workspace's key could not be read for its address; never the install's.
+            raise own_server_errors.key_unreadable(self.config.model or "")
+        raise ValueError(no_key_sentence(self.spec.slug, self.config.model))
 
     def _rate_limit_error(self, exc: Exception) -> ProviderRateLimitError:
         note = self.spec.rate_limit_note or "The provider's rate limit was reached."
@@ -498,7 +543,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         return self.client.chat.completions.create(**kwargs)
                     raise
 
-            response = await run_blocking(_call)
+            response = await start_blocking(_call, executor=self._call_pool())
 
             if not response.choices:
                 raise ValueError(
@@ -632,7 +677,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         async def _produce():
             try:
-                await run_blocking(_run_stream)
+                await start_blocking(_run_stream, executor=self._call_pool())
             except Exception as exc:  # surfaced to the consumer below
                 loop.call_soon_threadsafe(handoff.put_nowait, exc)
             finally:

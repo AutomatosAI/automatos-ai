@@ -206,17 +206,18 @@ def _model_to_out(
     )
 
 
-def _find_route(db: Session, model_id: str, provider: Optional[str] = None) -> Optional[LLMModel]:
+def _find_route(db: Session, model_id: str, provider: Optional[str] = None,
+                workspace_id: Any = None) -> Optional[LLMModel]:
     """The catalogue row for a model id — the caller's route, else OpenRouter's, else any.
 
-    PRD-285 §5.4: with no workspace given, an ``own_server`` name is the install's server's row,
-    and a name alone never selects an ``own_server`` row (``route_for_workspace`` finds a
-    workspace's own)."""
+    PRD-285 §5.4, §5.12: on ``own_server`` only the row for the server that serves ``workspace_id``
+    (the install's with no workspace), never another workspace's; a name alone never selects an
+    ``own_server`` row."""
     from core.llm.model_policy_install import current_install_policy
 
     route = registry.normalize_slug(provider) if provider else None
     if route == own_server.OWN_SERVER:
-        return own_server.row_for_call(db, model_id, None)
+        return own_server.own_server_row(db, model_id, workspace_id)
     q = db.query(LLMModel).filter(LLMModel.model_id == model_id)
     if current_install_policy() is not None:
         q = q.filter(LLMModel.status == "active")
@@ -231,7 +232,7 @@ def route_for_workspace(db: Session, model_id: str, provider: Optional[str], wor
     server that serves this workspace (PRD-285 §5.4), else None; any other provider as
     ``_get_or_create_from_cache`` finds it."""
     if registry.normalize_slug(provider) == own_server.OWN_SERVER:
-        return own_server.own_server_row(db, model_id, workspace_id)
+        return _find_route(db, model_id, provider, workspace_id)
     return _get_or_create_from_cache(db, model_id, provider)
 
 
@@ -576,8 +577,8 @@ def get_model_detail(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Full detail for one route."""
-    m = _get_or_create_from_cache(db, model_id, provider)
+    """Full detail for one route. On ``own_server``, the row for the server that serves this workspace."""
+    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}")
     installed = _get_installed_ids(db, ctx.workspace_id)
@@ -596,7 +597,7 @@ def install_model(
         raise HTTPException(400, "Workspace context required")
 
     _enforce_marketplace_model_policy(provider, model_id)
-    m = _get_or_create_from_cache(db, model_id, provider)
+    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)  # PRD-285: never another workspace's row
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}" + (f" on {provider}" if provider else ""))
     _enforce_marketplace_model_policy(m.serving_provider, m.model_id)
@@ -637,7 +638,7 @@ def uninstall_model(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    m = _find_route(db, model_id, provider)
+    m = _find_route(db, model_id, provider, ctx.workspace_id)
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}")
 
@@ -669,7 +670,7 @@ def compare_models(
     for key in keys:
         if ":" in key and "/" not in key.split(":", 1)[0]:
             prov, mid = key.split(":", 1)
-            m = _find_route(db, mid, prov)
+            m = _find_route(db, mid, prov, ctx.workspace_id)
             if m:
                 models.append(m)
         else:

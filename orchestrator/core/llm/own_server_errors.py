@@ -19,6 +19,26 @@ Two more come from the same answers:
   off), so the sentence sends the person to where the address is set, never to the model picker;
 - **connection dropped**: the connection was lost after a streamed reply had started.
 
+And one from the pin (PRD-285 §5.12):
+
+- **address refused**: where the edition guards a workspace's endpoint, the call to a workspace's own
+  address is pinned (``core.security.pinned_http``), and the pin refused it before connecting: not
+  https, inside a private, loopback, link-local or metadata range, on ``WEB_ACCESS_DENY``, or not found
+  in DNS. Nothing was sent, so it is never "could not connect"; the sentence says where to change it.
+
+Three from the limits on a call to a workspace's own server on a guarded edition (PRD-285 §5.12,
+``own_server_limits``; ``call_limits.CallLimitReached``):
+
+- **took too long**: the exchange (connecting, sending, the answer) was still going when its total
+  time limit ran out;
+- **answer too large**: the answer was larger than its size limit, or came compressed and so was not
+  read;
+- **too many calls**: as many calls from that workspace as allowed were already in progress; this one
+  was not sent.
+
+And one before any call: **key unreadable**, the workspace's key could not be read for the address
+saved with it, so there is no address to call (``own_server_models.KEY_UNREADABLE``).
+
 None of them is retried against another provider, remembered as a refusal, or reworded by the
 manager. A refusal that matches nothing here keeps the client's existing handling.
 
@@ -56,6 +76,11 @@ TOOLS_REFUSED = "tools_refused"
 TOO_LARGE = "too_large"
 ADDRESS_NOT_FOUND = "address_not_found"
 CONNECTION_DROPPED = "connection_dropped"
+ADDRESS_REFUSED = "address_refused"
+TOOK_TOO_LONG = "took_too_long"
+ANSWER_TOO_LARGE = "answer_too_large"
+TOO_MANY_CALLS = "too_many_calls"
+KEY_UNREADABLE = "key_unreadable"
 
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
@@ -110,6 +135,10 @@ ADDRESS_NOT_FOUND_SENTENCE = "The model server at {host} answered \"not found\" 
 WORKSPACE_ADDRESS_HINT = " Check the address in Settings → Model keys, including /v1 where the server needs it."
 INSTALL_ADDRESS_HINT = " Check {setting} on the API service, including /v1 where the server needs it."
 CONNECTION_DROPPED_SENTENCE = "The model server at {host} closed the connection before the reply was finished."
+TOOK_TOO_LONG_SENTENCE = "The answer from the model server at {host} took longer than this install allows."
+ANSWER_TOO_LARGE_SENTENCE = "The answer from the model server at {host} was larger than this install allows."
+TOO_MANY_CALLS_SENTENCE = ("Too many requests from this workspace to the model server at {host} are already "
+                           "in progress. Try again in a moment.")
 # The sentences that need only the host and the model's name.
 _PLAIN_SENTENCES = {
     NO_SUCH_MODEL: NO_SUCH_MODEL_SENTENCE,
@@ -117,6 +146,10 @@ _PLAIN_SENTENCES = {
     TOOLS_REFUSED: TOOLS_REFUSED_SENTENCE,
     CANNOT_CONNECT: endpoint_check.CANNOT_CONNECT_SENTENCE,
     CONNECTION_DROPPED: CONNECTION_DROPPED_SENTENCE,
+    ADDRESS_REFUSED: endpoint_check.ADDRESS_REFUSED_SENTENCE,
+    TOOK_TOO_LONG: TOOK_TOO_LONG_SENTENCE,
+    ANSWER_TOO_LARGE: ANSWER_TOO_LARGE_SENTENCE,
+    TOO_MANY_CALLS: TOO_MANY_CALLS_SENTENCE,
 }
 
 
@@ -215,9 +248,46 @@ def _lost_connection(exc: BaseException, status: Any) -> bool:
     return status is None and isinstance(exc, _sdk_errors("APIConnectionError") + _transport_errors("TransportError"))
 
 
+def limit_reason(exc: Optional[BaseException]) -> Optional[str]:
+    """The reason for a limit on calls to a workspace's own server that ``exc`` reached (or was raised
+    from), else None."""
+    from core.security import pinned_http
+
+    reached = pinned_http.limit_reached(exc)
+    if isinstance(reached, pinned_http.AnswerTookTooLong):
+        return TOOK_TOO_LONG
+    if isinstance(reached, pinned_http.AnswerTooLarge):
+        return ANSWER_TOO_LARGE
+    if isinstance(reached, pinned_http.TooManyCalls):
+        return TOO_MANY_CALLS
+    return None
+
+
+def limit_sentence(exc: Optional[BaseException], address: str) -> Optional[str]:
+    """The person's sentence for a limit ``exc`` reached on a call to ``address``, else None: the key check,
+    the Test button and the models list say it too (``endpoint_check.failure_sentence``)."""
+    reason = limit_reason(exc)
+    return None if reason is None else _PLAIN_SENTENCES[reason].format(host=endpoint_check.address_label(address))
+
+
+def key_unreadable(model: str = "") -> OwnServerCallFailed:
+    """The refusal of a call whose workspace key could not be read for its address: there is none to call,
+    and the install's server is not the workspace's choice (PRD-285 §5.6)."""
+    from core.llm.own_server_models import KEY_UNREADABLE as KEY_UNREADABLE_SENTENCE
+
+    return OwnServerCallFailed(KEY_UNREADABLE_SENTENCE, reason=KEY_UNREADABLE, model=model)
+
+
 def reason_for(exc: BaseException, model: str, *, tools_sent: bool, after_start: bool = False) -> Optional[str]:
     """Which reason ``exc`` is, or None. ``after_start``: it was raised while a streamed reply was read,
     so a lost connection was dropped, not refused. Pure: no lookups."""
+    from core.security.pinned_http import refused_by_the_pin
+
+    limit = limit_reason(exc)
+    if limit is not None:
+        return limit
+    if refused_by_the_pin(exc):
+        return ADDRESS_REFUSED
     status = getattr(exc, "status_code", None)
     if _timed_out(exc, status):
         return TIMEOUT
@@ -337,8 +407,9 @@ def names_the_server(exc: BaseException) -> bool:
 
 
 __all__ = [
-    "ADDRESS_NOT_FOUND", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED", "NO_SUCH_MODEL",
-    "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
-    "TIMEOUT", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES", "calls_by", "held_window",
+    "ADDRESS_NOT_FOUND", "ADDRESS_REFUSED", "ANSWER_TOO_LARGE", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED",
+    "KEY_UNREADABLE", "NO_SUCH_MODEL", "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
+    "TIMEOUT", "TOOK_TOO_LONG", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES",
+    "TOO_MANY_CALLS", "calls_by", "held_window", "key_unreadable", "limit_reason", "limit_sentence",
     "names_the_server", "plain_failure", "reason_for", "sentence",
 ]

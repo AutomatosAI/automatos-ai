@@ -22,10 +22,11 @@ from core.database.database import get_db
 from core.models.core import UserApiKey
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
-from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required, workspace_key_refusal
+from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
 from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
+from core.llm.own_server_limits import checks_for
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -159,14 +160,17 @@ def _openai_compatible_models_list(provider: str) -> bool:
 
 
 def _key_endpoint(provider: str, raw: Optional[str]) -> Optional[str]:
-    """The endpoint to save with a key (#873), or a 400 the dialog can show."""
+    """The endpoint to save with a key (#873), or a 400 the dialog can show. A missing one is asked for
+    by the provider's own word ("address" for your own model server) and the example this edition
+    takes (a public https:// one where the edition guards a workspace's endpoint, PRD-285 §5.12)."""
     try:
         endpoint = clean_endpoint(provider, raw)
     except EndpointRefused as exc:
         raise HTTPException(400, str(exc)) from exc
     if endpoint is None and endpoint_required(provider):
         spec = provider_registry.get_spec(provider)
-        raise HTTPException(400, f"Enter the endpoint for this key, e.g. {spec.endpoint_placeholder}")
+        noun = provider_registry.endpoint_noun(provider)
+        raise HTTPException(400, f"Enter the {noun} for this key, e.g. {provider_registry.endpoint_placeholder_for(spec)}")
     return endpoint
 
 
@@ -220,16 +224,24 @@ def _check_openai_compatible(
 
 def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
     """A models-list call at the address saved with the key, else the install's own, with a
-    timeout and no retries, as Azure's check (PRD-285 §5.3). A failure raises ``KeyCheckFailed``
-    with a plain sentence naming the host and the reason; with no address there is nothing to ask."""
-    from core.llm.byok_endpoint import endpoint_http_client
+    timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
+    client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
+    alike, held to the check's own limits (``own_server_limits.check_limits``, counted for the workspace
+    the route named with ``checks_for``) and closed when the check ends. A failure raises
+    ``KeyCheckFailed`` with a plain sentence naming the host and the reason; with no address there is
+    nothing to ask."""
+    from core.llm.byok_endpoint import endpoint_client
     from core.llm.endpoint_check import list_models_at
+    from core.llm.own_server_limits import check_limits
 
     address = base_url or provider_registry.install_endpoint(spec.slug)
     if not address:
         return "Key saved (no address to check it against)"
-    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
-    list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
+    if not base_url:  # the install's own address: the operator's, never pinned
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS)
+        return KEY_VALID
+    with endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
+        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
     return KEY_VALID
 
 
@@ -326,22 +338,12 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
 
 def _workspace_key_provider(body: ApiKeyCreate) -> str:
     """The lower-cased provider a workspace saves its own key for: 400 when unsupported, 422 when
-    an install lock refuses it (PRD-284), 400 when this edition keeps the provider from a
-    workspace's own key (PRD-285 §5.2), before its endpoint is looked at."""
+    an install lock refuses it (PRD-284, PRD-285 §5.9), before its endpoint is looked at."""
     provider = body.provider.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
-    _refuse_workspace_key(provider)
     return provider
-
-
-def _refuse_workspace_key(provider: str) -> None:
-    """400 with ``workspace_key_refusal``'s sentence when this edition keeps the provider from a
-    workspace's own key (PRD-285 §5.2): checked when a key is saved and again when it is tested."""
-    refusal = workspace_key_refusal(provider) if provider_registry.get_spec(provider) else None
-    if refusal:
-        raise HTTPException(400, refusal)
 
 
 # PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in
@@ -410,7 +412,8 @@ async def add_api_key(
         raise HTTPException(400, "Workspace context required")
 
     provider = _workspace_key_provider(body)
-    endpoint = _key_endpoint(provider, body.base_url)
+    # The address check looks the name up (a blocking call): off the event loop, the request's context carried.
+    endpoint = await asyncio.to_thread(_key_endpoint, provider, body.base_url)
     workspace_id = _key_workspace(provider, body.workspace_id)
     raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
@@ -422,7 +425,8 @@ async def add_api_key(
     # persisted where _resolve_api_key filters (is_active) and where the frontend
     # BYOK badge reads (is_active); tested_at rides on last_used_at. A dead key is
     # stored is_active=False → it never resolves and never wears a "BYOK" badge.
-    validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
+    with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
+        validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
 
     row = UserApiKey(
         workspace_id=ctx.workspace_id,
@@ -512,17 +516,17 @@ async def test_api_key(
     if not row:
         raise HTTPException(404, "API key not found")
     _enforce_install_provider(row.provider)
-    _refuse_workspace_key(row.provider)
 
     encryption = get_encryption_service()
     raw_key = encryption.decrypt(row.encrypted_key)
 
     # Reuse the single validate-on-save path (PRD-222 US-006) so the manual test
     # and the save-time check can never diverge.
-    result = await _validate_provider_key(
-        row.provider, raw_key, getattr(row, "base_url", None),
-        workspace_id=getattr(row, "provider_workspace_id", None),
-    )
+    with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
+        result = await _validate_provider_key(
+            row.provider, raw_key, getattr(row, "base_url", None),
+            workspace_id=getattr(row, "provider_workspace_id", None),
+        )
     if result.valid:
         row.last_used_at = result.tested_at or datetime.utcnow()
         db.commit()

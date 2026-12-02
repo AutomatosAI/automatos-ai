@@ -5,8 +5,9 @@ On the ``local`` edition a workspace saves its own server in Settings → Model 
 kept exactly as typed and a key that may be left empty. What is pinned here:
 
 - the address is stored as typed (``http://10.0.0.5:8000/v1`` stays so), never rewritten for Azure;
-- on ``saas`` and ``enterprise`` a workspace's own server is refused whatever its address, and the
-  provider registry does not offer it for a workspace key there (until Wave 4 pins the call);
+- on ``saas`` and ``enterprise`` (Wave 4, §5.12) a workspace's own server is offered and saved too, but
+  only at a public https:// address: the guard at save refuses ``http://`` and a private address, and
+  the registry's example and note say so (the pin at call: ``test_prd285_w4_own_address_pinned.py``);
 - an empty key is saved for ``own_server`` (as the no-key placeholder, never shown as a key) and
   still fails with 422 for every provider whose key is not optional;
 - the key check asks the address saved with the key, and a failure is a plain sentence naming the
@@ -54,7 +55,7 @@ INSTALL_ADDRESS = "http://install-server:8000/v1"
 INSTALL_KEY = "install-" + "only-example"
 WORKSPACE_KEY = "workspace-" + "own-example"
 MODEL = "gpt-oss-20b"
-REFUSED_ON_THIS_EDITION = "A workspace can't add its own model server on this edition."
+PUBLIC = "https://models.example.com/v1"
 COMPLETION = {
     "id": "c-1", "object": "chat.completion", "created": 0, "model": MODEL,
     "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
@@ -169,29 +170,51 @@ def test_a_local_save_stores_the_address_as_typed_and_checks_the_key_there(editi
 
 
 @pytest.mark.parametrize("name", ["saas", "enterprise"])
-@pytest.mark.parametrize("address", ["https://models.example.com/v1", SAVED, ""])
-def test_a_guarded_edition_refuses_a_workspaces_own_server_whatever_its_address(monkeypatch, edition, save,
-                                                                                name, address):
+def test_a_guarded_edition_saves_a_public_https_address_and_checks_the_key_there(monkeypatch, edition, save, name):
+    # Wave 4 (§5.12): the refusal of Waves 1 to 3 is gone; the guard at save is the rule.
+    from tests.helpers_outbound_dns import public_dns
+
     edition(name)
-    monkeypatch.setattr(uak, "_key_endpoint", lambda *a: pytest.fail("the address was looked at"))
+    public_dns(monkeypatch, "models.example.com")
+    monkeypatch.setattr(config, "WEB_ACCESS_DENY", (), raising=False)
+    db = _KeysDB()
+
+    asyncio.run(uak.add_api_key(ApiKeyCreate(provider=OWN, api_key=WORKSPACE_KEY, base_url=PUBLIC),
+                                ctx=SimpleNamespace(workspace_id="ws-1"), db=db))
+
+    assert db.added[0].base_url == PUBLIC
+    assert save == [{"provider": OWN, "key": WORKSPACE_KEY, "base_url": PUBLIC}]
+
+
+@pytest.mark.parametrize("name", ["saas", "enterprise"])
+@pytest.mark.parametrize("address, detail", [
+    (SAVED, "The address must start with https://."),
+    ("", f"Enter the address for this key, e.g. {PUBLIC}"),
+])
+def test_a_guarded_edition_refuses_a_plain_http_or_a_missing_address(monkeypatch, edition, save, name, address,
+                                                                      detail):
+    edition(name)
     db = _KeysDB()
     body = ApiKeyCreate(provider=OWN, api_key=WORKSPACE_KEY, base_url=address)
 
     with pytest.raises(HTTPException) as refused:
         asyncio.run(uak.add_api_key(body, ctx=SimpleNamespace(workspace_id="ws-1"), db=db))
 
-    assert (refused.value.status_code, refused.value.detail) == (400, REFUSED_ON_THIS_EDITION)
+    assert (refused.value.status_code, refused.value.detail) == (400, detail)
     assert db.added == [] and save == []
 
 
-@pytest.mark.parametrize("name, offered", [("local", True), ("saas", False), ("enterprise", False)])
-def test_the_registry_offers_a_workspace_key_for_own_server_only_where_unguarded(edition, name, offered):
+@pytest.mark.parametrize("name, guarded", [("local", False), ("saas", True), ("enterprise", True)])
+def test_the_registry_offers_a_workspace_key_for_own_server_on_every_edition(edition, name, guarded):
     edition(name)
     providers = {p["slug"]: p for p in registry.public_registry()["providers"]}
-    assert providers[OWN]["byok"] is offered and providers[OWN]["key_optional"] is True
-    assert all(p["byok"] is True for slug, p in providers.items() if slug != OWN)
-    assert (be.workspace_key_refusal(OWN) is None) is offered
-    assert be.workspace_key_refusal("azure") is None
+    assert all(p["byok"] is True for p in providers.values())
+    assert providers[OWN]["key_optional"] is True
+    assert providers[OWN]["endpoint_placeholder"] == (PUBLIC if guarded else "http://model-server:8000/v1")
+    assert (providers[OWN]["endpoint_note"] == registry.PUBLIC_ENDPOINT_NOTE) is guarded
+    assert (providers["azure"]["endpoint_note"] == registry.PUBLIC_ENDPOINT_NOTE) is guarded
+    assert providers["azure"]["endpoint_placeholder"] == "https://<resource>.openai.azure.com"
+    assert providers["openai"]["endpoint_note"] is None and providers["openai"]["endpoint_placeholder"] is None
 
 
 # ── the key may be empty for own_server, and only for it ───────────────────

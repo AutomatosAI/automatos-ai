@@ -280,9 +280,13 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
 
 
 async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List LLM models installed for this workspace + default models."""
+    """List LLM models installed for this workspace + default models. On your own model server only the
+    rows of the server that serves this workspace (PRD-285 §5.4, §5.12), as ``/installed`` lists them:
+    a name there can be held by the install's list and by this workspace's own server, with two sizes."""
+    from core.llm.own_server_models import listed_clause
     from core.models.core import LLMModel, WorkspaceModel
 
+    listed = listed_clause(db, workspace_id)
     # Workspace-installed models
     installed = (
         db.query(WorkspaceModel, LLMModel)
@@ -290,6 +294,7 @@ async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[st
         .filter(
             WorkspaceModel.workspace_id == workspace_id,
             WorkspaceModel.is_active == True,
+            listed,
         )
         .all()
     )
@@ -302,6 +307,7 @@ async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[st
         .filter(
             LLMModel.is_default == True,
             LLMModel.status == "active",
+            listed,
             ~LLMModel.id.in_(installed_llm_ids) if installed_llm_ids else True,
         )
         .all()

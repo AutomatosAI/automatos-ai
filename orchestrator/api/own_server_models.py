@@ -36,7 +36,8 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.llm import endpoint_check, key_resolver, own_server_lock
 from core.llm import own_server_models as own
-from core.llm.byok_endpoint import endpoint_http_client, workspace_key_refusal
+from core.llm.byok_endpoint import endpoint_client
+from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
 
 logger = logging.getLogger(__name__)
@@ -84,11 +85,8 @@ def _workspace(ctx: RequestContext) -> Any:
 
 
 def _require_own_server(db: Session, workspace_id: Any) -> None:
-    """409 unless this workspace's calls go to its own server. Where this edition does not allow a
-    workspace's own server (PRD-285 §5.2), the 409 says so, whatever row was saved before."""
-    refusal = workspace_key_refusal(own.OWN_SERVER)
-    if refusal:
-        raise HTTPException(status.HTTP_409_CONFLICT, refusal)
+    """409 unless this workspace's calls go to its own server, on any edition (PRD-285 §5.12). Under an
+    install lock ``serving_workspace`` answers None, so the 409 holds there too."""
     try:
         serving = own.serving_workspace(db, workspace_id)
     except own.ServingServerUnknown as unknown:
@@ -143,16 +141,19 @@ def available_models(
 ) -> Dict[str, Any]:
     """What the workspace's own server lists, each with the window it reports (else null) and whether
     this workspace has added it. A blocking call to the server: a plain ``def``. It makes the server
-    call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too."""
+    call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too, and
+    goes through the pinned client where the edition guards a workspace's endpoint (PRD-285 §5.12), held
+    to the check's own limits (counted against this workspace's calls in flight) and closed when the call
+    ends. At most ``MAX_LISTED_MODELS`` are listed."""
     workspace_id = _workspace(ctx)
     address, key = _workspace_server(db, workspace_id)
     try:
-        listed = endpoint_check.list_models_at(address, key, LIST_TIMEOUT_SECONDS,
-                                               endpoint_http_client(LIST_TIMEOUT_SECONDS))
+        with endpoint_client(LIST_TIMEOUT_SECONDS, limits=check_limits(str(workspace_id))) as http_client:
+            listed = endpoint_check.list_models_at(address, key, LIST_TIMEOUT_SECONDS, http_client)
     except endpoint_check.KeyCheckFailed as refused:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(refused)) from refused
     return {"host": endpoint_check.address_label(address),
-            "models": _listed(listed, own.added_names(db, workspace_id))}
+            "models": _listed(listed[:MAX_LISTED_MODELS], own.added_names(db, workspace_id))}
 
 
 @router.post("/models", response_model=LLMModelOut, status_code=status.HTTP_201_CREATED,
@@ -162,7 +163,8 @@ def add_model(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> LLMModelOut:
-    """Add a model on the workspace's own server: free, active, this workspace's, installed for it."""
+    """Add a model on the workspace's own server: free, active, this workspace's, installed for it. A
+    row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
     workspace_id = _workspace(ctx)
     model_id = body.model_id.strip()
     if not model_id:
@@ -185,10 +187,11 @@ def add_model(
     try:
         row = own.add_row(db, workspace_id, fields)
         db.commit()
-    except IntegrityError as clash:  # another add of the same name landed first
+    except IntegrityError as clash:  # another add of this name to this workspace landed first
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            own.name_taken_sentence(db, model_id, workspace_id) or own.NO_SERVER) from clash
+        taken = own.name_taken_sentence(db, model_id, workspace_id) or own.ALREADY_ADDED.format(model_id=model_id)
+        raise HTTPException(status.HTTP_409_CONFLICT, taken) from clash
+    own.forget(workspace_id, model_id)  # a row brought back: nothing remembered from before it
     logger.info("Model added to the own model server of workspace %s (row %s)", workspace_id, row.id)
     return _row_out(db, row, workspace_id)
 

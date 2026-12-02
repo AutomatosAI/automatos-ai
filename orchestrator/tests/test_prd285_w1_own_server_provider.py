@@ -54,8 +54,11 @@ def test_the_spec_is_a_free_byok_only_openai_compatible_entry_with_an_enum_membe
         "OWN_MODEL_API_KEY", "OWN_MODEL_BASE_URL", "OWN_MODEL_BASE_URL")
     assert spec.byok_only and spec.free and spec.price_multiplier == 0.0
     assert spec.validation == registry.VALIDATION_MODELS_LIST
-    assert spec.names_as_given and spec.key_optional and spec.no_fallback and spec.workspace_key_unguarded_only
+    assert spec.names_as_given and spec.key_optional and spec.no_fallback
     assert spec.endpoint_placeholder == "http://model-server:8000/v1" and spec.setup_note and spec.key_placeholder
+    # Wave 4 (§5.12): a workspace may save its own server on every edition; where the edition guards it, the
+    # example is a public https:// address.
+    assert spec.public_endpoint_placeholder == "https://models.example.com/v1"
     assert spec.endpoint_form == registry.ENDPOINT_AS_GIVEN
     # Each of these sends something a plain server may refuse, or means something it does not.
     assert not (spec.hosts_vendor_models or spec.reports_cost or spec.prompt_cache_control

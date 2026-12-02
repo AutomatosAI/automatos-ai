@@ -466,7 +466,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # part 2's revision — composio_connections 'added' rows become 'disconnected'; the guard follows it.
     moved = (versions / "prd286_w2_added_to_disconnected_20261201.py").read_text()
     assert 'down_revision = "prd277_w6b_phone_sign_in_20261121"' in moved
-    assert 'EXPECTED_HEAD = "prd286_w2_added_to_disconnected_20261201"' in guard
+    # 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto PRD-286
+    # Wave 2's revision — a model name once per workspace on llm_models; the guard follows it.
+    per_workspace = (versions / "prd285_w4_models_per_workspace_20261202.py").read_text()
+    assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in per_workspace
+    assert 'EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
@@ -476,7 +480,11 @@ def test_orm_row_is_keyed_by_route():
     assert {"serving_provider", "sourcing", "external_id"} <= cols
     assert "tier" not in cols
     uniques = [tuple(c.name for c in u.columns) for u in LLMModel.__table__.constraints if u.__class__.__name__ == "UniqueConstraint"]
-    assert ("serving_provider", "model_id") in uniques
+    # PRD-285 W4 (§5.12): one row per route and workspace; NULLS NOT DISTINCT keeps the install's rows
+    # (no workspace) one per route, as the rule before it did.
+    assert ("serving_provider", "model_id", "workspace_id") in uniques
+    (rule,) = [u for u in LLMModel.__table__.constraints if u.name == "uq_llm_models_provider_model"]
+    assert rule.dialect_options["postgresql"]["nulls_not_distinct"] is True
     assert not LLMModel.__table__.c.model_id.unique
 
 

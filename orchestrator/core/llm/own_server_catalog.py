@@ -4,19 +4,19 @@ The twin of ``core/llm/bedrock_catalog.py``'s ``sync_locked_bedrock_catalog``, r
 stage (``core/seeds/leader_stage.py``) and by ``core/seeds/seed_models.py``. It differs where a lock
 and a list differ:
 
-- it touches ``own_server`` rows with no workspace only: every other row, and a workspace's own
-  ``own_server`` row, is left as it is (Bedrock's lock retires every other row), but for a name the
-  list gives under a lock on the install's own server (below);
+- it reads and writes ``own_server`` rows with no workspace only: every other row, and a workspace's
+  own ``own_server`` row, is left as it is (Bedrock's lock retires every other row). A name a
+  workspace has added to its own server gets the install's row beside it (§5.12): the two describe
+  two servers, and each call uses the row for the server that receives it;
 - a row the setting no longer names is set inactive, never deleted;
 - each seeded row is installed for every active workspace (and the configured default workspace),
   reusing Bedrock's ``_active_workspace_ids``; an install a workspace removed is not put back,
   where Bedrock's lock re-activates installs and removes every other.
 
 A malformed setting, or an entry that fails the size check (``own_server_models.size_refusal``), is
-logged with the reason and skipped: it never stops start-up. An entry whose name a workspace's own
-row already holds is logged and skipped (one row per name until Wave 4), except under a lock on the
-install's own model server (PRD-285 §5.9), where the install takes that row, logged: a model the lock
-allows must be able to run.
+logged with the reason and skipped: it never stops start-up. Under a lock on the install's own model
+server (PRD-285 §5.9) the lock's catalogue sync (``own_server_lock``) then keeps only the install's
+allowed rows active, so a workspace's row of an allowed name is set inactive and never used there.
 """
 from __future__ import annotations
 
@@ -78,32 +78,15 @@ def _entry_fields(entry: Any) -> Dict[str, Any]:
                           supports_vision=vision, display_name=None, workspace_id=None)
 
 
-def _install_takes_the_name() -> bool:
-    """Is the install locked to its own model server (PRD-285 §5.9)? Then the install's list is the only
-    list, and a workspace's row holding a name the list gives becomes the install's."""
-    from core.llm.model_policy_install import current_install_policy
-    from core.llm.own_server_lock import locks_to_own_server
-
-    return locks_to_own_server(current_install_policy())
-
-
 def _upsert(db: Any, fields: Dict[str, Any]) -> Any:
-    """The install's row for ``fields`` created or brought up to date. When a workspace's own row already
-    holds the name: under a lock on the install's own model server the install takes the row (no
-    workspace, the list's fields, active; logged), else None (logged)."""
+    """The install's row for ``fields`` (no workspace), created or brought up to date, active again if it
+    was not. Only the install's rows are read: a workspace's own row of the same name is left as it is."""
     from core.models.core import LLMModel
 
-    model_id = fields["model_id"]
     row = (db.query(LLMModel)
-           .filter(LLMModel.serving_provider == own.OWN_SERVER, LLMModel.model_id == model_id).first())
-    if row is not None and row.workspace_id is not None:
-        if not _install_takes_the_name():
-            logger.warning("OWN_MODEL_MODELS names %s, which a workspace already added to its own model server; "
-                           "skipped (one row per name for now)", model_id)
-            return None
-        logger.warning("OWN_MODEL_MODELS names %s, which a workspace had added to its own model server: the "
-                       "install is locked to its own model server, so the install takes the name and the row "
-                       "is now the install's", model_id)
+           .filter(LLMModel.serving_provider == own.OWN_SERVER, LLMModel.model_id == fields["model_id"],
+                   LLMModel.workspace_id.is_(None))
+           .first())
     if row is None:
         row = LLMModel(**fields)
         db.add(row)
@@ -115,7 +98,7 @@ def _upsert(db: Any, fields: Dict[str, Any]) -> Any:
 
 
 def _seeded_rows(db: Any, entries: List[Any]) -> List[Any]:
-    """The rows the setting names, each entry checked; a refused or held entry is logged and skipped."""
+    """The rows the setting names, each entry checked; a refused entry is logged and skipped."""
     rows, seen = [], set()
     for entry in entries:
         fields = _entry_fields(entry)
@@ -126,9 +109,7 @@ def _seeded_rows(db: Any, entries: List[Any]) -> List[Any]:
             logger.warning("OWN_MODEL_MODELS names %s twice; the first entry is used", fields["model_id"])
             continue
         seen.add(fields["model_id"])
-        row = _upsert(db, fields)
-        if row is not None:
-            rows.append(row)
+        rows.append(_upsert(db, fields))
     return rows
 
 

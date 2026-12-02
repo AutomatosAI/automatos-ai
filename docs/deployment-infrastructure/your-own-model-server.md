@@ -2,19 +2,19 @@
 
 Automatos can send an agent's model calls to a model server you run, such as vLLM or Ollama, when the server answers the OpenAI chat protocol. You give Automatos the server's address and, if the server needs one, a key. You then add the models the server runs, and an agent can use them. A model on your server costs 0 in Automatos. Its token counts are still recorded.
 
-**Which editions take it today**
+**Which editions take it**
 
 | Edition | In Settings → Model keys | In settings on the API service |
 |---|---|---|
 | `local` | Yes. Any address, `http` or `https`. | Yes. |
-| `enterprise` (self-hosted) | No. The save is refused with "A workspace can't add its own model server on this edition." | Yes. |
-| Hosted edition | No. Same refusal. | No. |
+| `enterprise` (self-hosted) | Yes, a public `https` address only. No, when the install is locked to one provider. | Yes. Any address. |
+| Hosted edition | Yes, a public `https` address only. | No. |
 
 Chat runs on your server as below. Embeddings can run on your server too, set for the whole install: see [Embeddings on your own server](#embeddings-on-your-own-server).
 
 ## Add the server in Settings → Model keys
 
-This is for the `local` edition.
+This works on every edition. On the `enterprise` and hosted editions the address must be public: see [On a shared install](#on-a-shared-install) below.
 
 1. Open Settings → Model keys and choose Add API Key.
 2. Choose the provider "Your own model server".
@@ -40,9 +40,39 @@ An inactive key is not used. The **Test** button checks a key, but it does not s
 
 If you leave the key empty, Automatos sends a placeholder value, because the protocol expects a key field. A server that needs no key ignores it.
 
+### On a shared install
+
+On the `enterprise` and hosted editions, the address a workspace saves is one the Automatos API will call for it, so two rules apply:
+
+- **When you save.** The address must start with `https://`, and its name must point to a public address. Plain `http://` is refused, and so is a name that points inside a private network, to the machine itself or to a cloud metadata address. Example: `https://models.example.com/v1`.
+- **On every call.** Automatos looks the name up again, checks it again and connects to exactly the address it checked. It never follows a redirect. If the name now points somewhere that is not allowed, the call is not made and the message says so.
+
+An address saved earlier that breaks these rules is never called on these editions. The key stays saved; change its address.
+
+A model server inside your own network cannot be reached this way. On an `enterprise` install, the operator names it for the whole install instead, as below. That setting takes any address.
+
+**Limits on these calls.** On the `enterprise` and hosted editions, a call to a server a workspace saved is held to four limits, so one workspace's server cannot slow the others down. The operator sets them on the API service:
+
+| Setting | Default | What it limits |
+|---|---|---|
+| `OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS` | 1800 | The whole of one call, from connecting to the last byte of the answer. |
+| `OWN_MODEL_WORKSPACE_CALL_MAX_BYTES` | 33554432 (32 MiB) | The size of one answer. |
+| `OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT` | 4 | The calls one workspace may have in progress at once, on each API process. It is never more than a quarter of the threads below. |
+| `OWN_MODEL_WORKSPACE_CALL_THREADS` | 16 | The threads, on each API process, that these calls share. They are separate from the threads other model calls use. |
+
+A value that is not a whole number above zero is ignored: the default is used and the log says so.
+
+Three more things follow from the limits:
+
+- **A call is tried once.** Automatos does not send it a second time by itself when the server fails to answer.
+- **The answer must not be compressed.** Automatos asks for an uncompressed answer and does not read one that arrives compressed anyway. If your server, or a proxy in front of it, compresses answers whatever the request asks for, turn that off for this address.
+- **Test, saving a key and the Models window** use shorter limits of their own: 30 seconds and 4 MiB. The Models window lists at most 500 models.
+
+None of these limits applies on the `local` edition, or to the install's own server (`OWN_MODEL_BASE_URL`).
+
 ## Or set it for the whole install
 
-Set these on the API service. They apply to every workspace on the install. This is the only way to use your own server on an `enterprise` install.
+Set these on the API service. They apply to every workspace on the install. On an `enterprise` install this is how you use a server inside your own network, because an address saved in Settings must be public there.
 
 | Setting | What it holds |
 |---|---|
@@ -96,7 +126,7 @@ Each model in the list is made available to every active workspace.
 
 Automatos does not add models by itself. You choose which models to use, and you say how big each one is.
 
-On the `local` edition, find the row of "Your own model server" in Settings → Model keys and choose **Models**. The "Models on your server" window shows:
+Find the row of "Your own model server" in Settings → Model keys and choose **Models**. The "Models on your server" window shows:
 
 - **On your server**: the models the server lists, each marked as added or with **Add**. If the server reports the size a model reads, Automatos fills it in. vLLM reports it. If the server does not report it, the list says "Size not reported" and you type it.
 - **Add a model by name**: for a model the server does not list.
@@ -115,7 +145,9 @@ The fields:
 Rules:
 
 - A model that an agent uses cannot be removed. The answer names the agents. Give them another model first.
-- For now, one name can be added once per install. If the install's list (`OWN_MODEL_MODELS`) or another workspace already has that name, the add is refused.
+- A workspace can add a name once. Another workspace can use the same name for a model on its own server, and so can the install's list (`OWN_MODEL_MODELS`): each has its own entry with its own sizes.
+- A model that was switched off for the workspace, as a lock on the install does, can be added again under the same name once the workspace's server is in use again. It takes the sizes you give then.
+- A call uses the entry for the server that receives it. A workspace that saved its own server uses only the models it added there, never the install's entry of the same name.
 - The **Models** window works on a server whose address you saved in Settings. When the address comes only from `OWN_MODEL_BASE_URL`, the window says "Add your model server in Settings → Model keys first." Use `OWN_MODEL_MODELS` for those models.
 - A call for a model that was not added is refused before it is sent.
 
@@ -221,7 +253,7 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | Add your model server in Settings → Model keys first. | The workspace has no saved address. | Save the server first. |
 | Your model server's key could not be read. Save it again in Settings → Model keys. | The stored key could not be decrypted. | Save the key again. |
 | {model} is used by {agents}. Give that agent another model first. | You tried to remove a model an agent uses. | Change the agent's model. |
-| {model} is already added. / {model} is already in this install's list of models on its own server (OWN_MODEL_MODELS). For now a model name can be used only once on an install. | The name is taken. | Use the model that is already there. |
+| {model} is already added. | This workspace already has a model of that name. | Use the model that is already there, or change its sizes. |
 | A model's name can't be changed. Remove it and add it again under the new name. | You tried to rename a model. | Remove it and add it again. |
 | The address must start with http:// or https:// and name a host. | The address is not in the right form. | Add the scheme. |
 | Put the key in the key field, not in the endpoint URL. | The address held a user name or key. | Move it to the key field. |
@@ -230,7 +262,13 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | This install's key for its own model server is set with OWN_MODEL_API_KEY, not here. | You tried to save a platform key for this provider. | Set `OWN_MODEL_API_KEY` on the API service. |
 | The context window and the most the model may write can each be at most 10,000,000 tokens. | A size is too large. | Check the number. |
 | A model's name can't contain control characters such as line breaks or tabs. | The name has a line break or a tab in it. | Type the name again. |
-| A workspace can't add its own model server on this edition. | Settings does not take a server on the `enterprise` or hosted edition. | Use `OWN_MODEL_BASE_URL` on the API service (`enterprise` only). |
+| The address must start with https://. | On the `enterprise` and hosted editions an address saved in Settings must be `https`. | Use the server's `https` address. For a server inside your network on `enterprise`, use `OWN_MODEL_BASE_URL` on the API service. |
+| The address can't be used: this install calls only a public https:// address it can look up. | On the `enterprise` and hosted editions the name could not be looked up, or it points somewhere the API may not call, such as inside a private network. The API's log holds the reason. | Use a public address. For a server inside your network on `enterprise`, use `OWN_MODEL_BASE_URL` on the API service. |
+| This install did not call the model server at {host}: it calls only public https:// addresses it can look up. Change the address in Settings → Model keys. | On the `enterprise` and hosted editions a call, a **Test** or the **Models** window was stopped before connecting: the saved address is not `https`, its name could not be looked up, or it now points somewhere the API may not call. | The address in Settings, and where its name points. |
+| Enter the address for this key, e.g. https://models.example.com/v1 | You saved with no address on the `enterprise` or hosted edition. | Type the server's address. |
+| The answer from the model server at {host} took longer than this install allows. | On the `enterprise` and hosted editions, one call to a workspace's server ran past `OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS`. | The server's speed and load. A smaller "Most it may write" for the model. The operator can raise the limit. |
+| The answer from the model server at {host} was larger than this install allows. | The answer passed `OWN_MODEL_WORKSPACE_CALL_MAX_BYTES`, or it arrived compressed and was not read. | A proxy in front of the server that compresses answers. The operator can raise the limit. |
+| Too many requests from this workspace to the model server at {host} are already in progress. Try again in a moment. | The workspace already has `OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT` calls to its server in progress on this API process. | Wait for one to finish. The operator can raise the limit. |
 | The context window must be a positive number of tokens. / The most the model may write must be a positive number of tokens. | A size is empty, zero or not a whole number. | Enter whole numbers. |
 | The most the model may write (N tokens) must be less than its context window (M tokens), so it has room to read. | The answer limit is not under the window. | Lower it. |
 | This model leaves N tokens to read after its answer and the margin, and a turn needs at least 24,000 (OWN_MODEL_MIN_INPUT_TOKENS). Give it a larger context window or a smaller most it may write. | The model is too small. See [The smallest size supported](#the-smallest-size-supported). | The two sizes. |
@@ -363,6 +401,6 @@ If your install must not send text to any other provider, set each of these to a
 
 ## Not yet
 
-This page does not cover these, because they are not built:
+This page does not cover this, because it is not built:
 
-- A workspace's own server on the hosted edition, and on `enterprise` in Settings.
+- An address inside a private network, saved by a workspace on the `enterprise` edition. Until an operator can name the private addresses a workspace may use, such a server is set for the whole install with `OWN_MODEL_BASE_URL`.

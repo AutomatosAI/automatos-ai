@@ -5,7 +5,8 @@
 (``helpers_prd285_w1_own_server``). What is pinned here:
 
 - a model is added only with its context window; the size check refuses a model that would have
-  no room to read; a name the install's list holds is refused with the reason;
+  no room to read; a name is once per server (Wave 4, §5.12): a name the install's list or another
+  workspace holds is added beside it, and a name this workspace already added is refused with the reason;
 - an added model is free, this workspace's, listed by ``/installed`` and can be saved on an agent;
 - ``max_output_tokens: null`` resets to the default; the name cannot change;
 - another workspace's model, or the install's, is a 404 and nothing changes;
@@ -134,26 +135,35 @@ def test_a_model_with_no_room_to_read_is_refused_with_the_sentence(sessions, db)
     assert _rows(db) == []
 
 
-def test_a_name_the_installs_list_holds_is_refused_with_the_reason(sessions, db):
+def test_a_name_the_installs_list_holds_is_added_beside_it(sessions, db):
     workspace = add_workspace(db, own_server=True)
     add_install_model(db, MODEL)
 
-    answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": WINDOW})
+    answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": 2 * WINDOW})
 
-    assert answer.status_code == 409
-    assert "OWN_MODEL_MODELS" in answer.json()["detail"] and "only once" in answer.json()["detail"]
-    assert [row.workspace_id for row in _rows(db)] == [None]
+    assert answer.status_code == 201, answer.text  # PRD-285 W4 (§5.12): a name is once per server
+    assert {(row.workspace_id, row.context_window) for row in _rows(db)} == {(None, WINDOW), (workspace, 2 * WINDOW)}
 
 
-def test_a_name_another_workspace_added_is_refused_without_naming_it(sessions, db):
+def test_a_name_another_workspace_added_is_added_beside_it_and_theirs_is_unchanged(sessions, db):
     rival = add_workspace(db, own_server=True, name="Rival Labs")
     add_workspace_model(db, rival, MODEL)
     workspace = add_workspace(db, own_server=True)
 
-    answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": WINDOW})
+    answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": 2 * WINDOW})
 
-    assert answer.status_code == 409
-    assert "Another workspace" in answer.json()["detail"] and "Rival" not in answer.json()["detail"]
+    assert answer.status_code == 201, answer.text
+    assert {(row.workspace_id, row.context_window) for row in _rows(db)} == {(rival, WINDOW), (workspace, 2 * WINDOW)}
+
+
+def test_a_name_this_workspace_already_added_is_refused_with_the_reason(sessions, db):
+    workspace = add_workspace(db, own_server=True)
+    add_workspace_model(db, workspace, MODEL)
+
+    answer = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": 2 * WINDOW})
+
+    assert (answer.status_code, answer.json()["detail"]) == (409, f"{MODEL} is already added.")
+    assert [(row.workspace_id, row.context_window) for row in _rows(db)] == [(workspace, WINDOW)]
 
 
 def test_without_its_own_server_a_workspace_cannot_add_a_model(sessions, db):

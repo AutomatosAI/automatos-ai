@@ -1,12 +1,12 @@
 """PRD-285 §5.9, US-202: what the seeds do under an install lock, for two cases the seeds missed.
 
-**An allowed model whose name a workspace's row holds.** The table holds one row per provider and model
-name. A workspace on an unguarded edition may have added a model before the lock under a name that
-``ENTERPRISE_ALLOWED_MODELS`` now allows: the seed skipped the entry, the lock's catalogue sync retired
-the workspace's row, and the model was allowed and could never run. Under a lock on the install's own
-model server the install takes the name: the row becomes the install's (no workspace), with the fields
-of the install's list, active, and a warning names the model. Without the lock the seed skips and logs
-as before.
+**An allowed model whose name a workspace's row holds.** A workspace (on any edition since Wave 4) may
+have added a model before the lock under a name that ``ENTERPRISE_ALLOWED_MODELS`` now allows. Wave 3
+made the install take that row, because the table held one row per provider and model name. Since Wave 4
+(§5.12) the table holds a name once per server, so the seed adds the install's row beside the
+workspace's, locked or not, and leaves the workspace's row as it was. Under the lock the catalogue
+sync then keeps the install's row active, installed and approved, and sets the workspace's row and its
+install inactive; every call, the workspace's included, uses the install's row.
 
 **The stored settings of the callers Wave 2 gave a provider setting.** ``memory.distill_*`` and
 ``content_creation.blog_cover_*`` are refused when written under a lock, but they are not seeded, so the
@@ -20,12 +20,12 @@ In-memory SQLite over the real ORM tables.
 from __future__ import annotations
 
 import json
-import logging
 
 import pytest
 from sqlalchemy.orm import sessionmaker
 
 from config import config
+from core.llm import own_server_models as own
 from core.llm.model_policy_install import InstallModelPolicy, current_install_policy
 from core.llm.own_server_catalog import sync_own_server_catalog
 from core.llm.own_server_lock import sync_locked_own_server_catalog
@@ -90,35 +90,44 @@ def _rows_named(db, model_id):
     return db.query(LLMModel).filter(LLMModel.serving_provider == OWN, LLMModel.model_id == model_id).all()
 
 
-def test_under_the_own_server_lock_the_install_takes_the_name(db, monkeypatch, caplog):
+def _by_owner(db, model_id):
+    db.expire_all()
+    return {row.workspace_id: row for row in _rows_named(db, model_id)}
+
+
+def test_under_the_own_server_lock_the_installs_row_runs_and_the_workspaces_is_retired(db, monkeypatch):
     _lock(monkeypatch, OWN)
-    workspace_id = add_workspace(db)
+    workspace_id = add_workspace(db, own_server=True)
     held = add_workspace_model(db, workspace_id, CHAT, window=WORKSPACE_WINDOW)
-    caplog.set_level(logging.WARNING, logger="core.llm.own_server_catalog")
 
     counts = sync_own_server_catalog(db, config.OWN_MODEL_MODELS)
     sync_locked_own_server_catalog(db, current_install_policy())
 
-    (row,) = _rows_named(db, CHAT)
-    assert row.id == held.id   # the same row, now the install's: never a second row for the name
-    assert (row.workspace_id, row.status, row.context_window, row.is_default) == (None, "active", WINDOW, True)
+    rows = _by_owner(db, CHAT)
+    assert set(rows) == {workspace_id, None}  # never a takeover: the workspace's row keeps its id and size
+    assert (rows[None].status, rows[None].context_window, rows[None].is_default) == ("active", WINDOW, True)
+    assert (rows[workspace_id].id, rows[workspace_id].status, rows[workspace_id].context_window) == (
+        held.id, "inactive", WORKSPACE_WINDOW)
     assert counts["upserted"] == 2 and counts["skipped"] == 0
-    assert any(CHAT in r.getMessage() and "install takes the name" in r.getMessage() for r in caplog.records)
+    installs = {i.model_id: (i.is_active, i.approval_status)
+                for i in db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace_id)}
+    assert installs[rows[None].id] == (True, "approved") and installs[held.id][0] is False
+    # Under the lock a workspace's own key picks none of its rows: its calls use the install's row.
+    assert own.own_server_row(db, CHAT, workspace_id).id == rows[None].id
 
 
-def test_without_the_lock_the_seed_skips_the_name_as_before(db, monkeypatch, caplog):
+def test_without_the_lock_the_installs_row_is_seeded_beside_the_workspaces(db, monkeypatch):
     _lock(monkeypatch, "")
-    workspace_id = add_workspace(db)
+    workspace_id = add_workspace(db, own_server=True)
     held = add_workspace_model(db, workspace_id, CHAT, window=WORKSPACE_WINDOW)
-    caplog.set_level(logging.WARNING, logger="core.llm.own_server_catalog")
 
     counts = sync_own_server_catalog(db, config.OWN_MODEL_MODELS)
 
-    (row,) = _rows_named(db, CHAT)
-    assert row.id == held.id
-    assert (row.workspace_id, row.context_window) == (workspace_id, WORKSPACE_WINDOW)
-    assert counts["upserted"] == 1 and counts["skipped"] == 1
-    assert any(CHAT in r.getMessage() and "skipped" in r.getMessage() for r in caplog.records)
+    rows = _by_owner(db, CHAT)
+    assert (rows[workspace_id].id, rows[workspace_id].status, rows[workspace_id].context_window) == (
+        held.id, "active", WORKSPACE_WINDOW)
+    assert (rows[None].status, rows[None].context_window) == ("active", WINDOW)
+    assert counts["upserted"] == 2 and counts["skipped"] == 0
 
 
 # ── the stored settings of the callers Wave 2 gave a provider setting ───────

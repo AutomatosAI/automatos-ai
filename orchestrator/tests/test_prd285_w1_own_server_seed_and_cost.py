@@ -2,8 +2,8 @@
 
 - The setting seeds rows with no workspace and zero prices, installed for the active workspaces; a row
   it no longer names is set inactive, never deleted; a malformed setting or a bad entry is logged and
-  skipped without stopping start-up; a name a workspace already holds is skipped; the seed
-  fingerprint changes with the setting.
+  skipped without stopping start-up; a name a workspace already holds gets the install's row beside
+  the workspace's (Wave 4, §5.12); the seed fingerprint changes with the setting.
 - A call on your own server books 0: the usage record (tokens still recorded), the credit meter, the
   audit estimate, the board's estimate and the policy gate's budget estimate, even when another
   provider has a priced row of the same name.
@@ -116,15 +116,15 @@ def test_a_bad_entry_is_logged_and_skipped_and_the_rest_seed(db, caplog):
     assert "must be less than its context window" in caplog.text and "context window must be" in caplog.text
 
 
-def test_a_name_a_workspace_already_added_is_skipped(db, caplog):
+def test_a_name_a_workspace_already_added_gets_the_installs_row_beside_it(db):
     workspace = add_workspace(db, own_server=True)
-    add_workspace_model(db, workspace, MODEL)
-    with caplog.at_level(logging.WARNING, logger="core.llm.own_server_catalog"):
-        counts = sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 65_536}]))
+    theirs = add_workspace_model(db, workspace, MODEL)
+    counts = sync_own_server_catalog(db, json.dumps([{"model_id": MODEL, "context_window": 65_536}]))
     db.expire_all()
-    (row,) = db.query(LLMModel).filter(LLMModel.model_id == MODEL).all()
-    assert row.workspace_id == workspace and row.context_window != 65_536
-    assert counts["upserted"] == 0 and "already added" in caplog.text
+    rows = {row.workspace_id: row for row in db.query(LLMModel).filter(LLMModel.model_id == MODEL).all()}
+    assert set(rows) == {workspace, None}  # PRD-285 W4 (§5.12): one row per server, never a takeover
+    assert (rows[workspace].id, rows[workspace].context_window) == (theirs.id, theirs.context_window)
+    assert rows[None].context_window == 65_536 and counts["upserted"] == 1 and counts["skipped"] == 0
 
 
 def test_the_seed_fingerprint_changes_with_the_setting():

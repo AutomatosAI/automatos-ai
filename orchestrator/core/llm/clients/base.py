@@ -90,6 +90,7 @@ class LLMConfig:
     timeout: Optional[int] = None  # Request timeout in seconds
     output_ceiling: Optional[int] = None  # The model's own output maximum, when known (F196)
     endpoint_from_key: bool = False  # base_url is a workspace key's own endpoint: user input (#873)
+    endpoint_owner: Optional[str] = None  # the workspace whose key's endpoint it is (PRD-285 §5.12)
     # PRD-278 US-103: sign with the install's own role (the SDK's default chain), set only when the
     # key resolver answered with the install's workload identity (key_resolver.is_workload_identity).
     workload_identity: bool = False

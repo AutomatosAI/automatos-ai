@@ -3,9 +3,9 @@ an install lock.
 
 - ``own_server_models.serving_workspace`` read a workspace's saved ``own_server`` key and its override.
   Under any install lock it now answers None (the install's server) with no lookup, so a key or an
-  override saved before the lock picks none of that workspace's rows. Today an ``enterprise`` install
-  also guards a workspace's endpoint, which hides the key too; the lock's rule holds without that guard,
-  so these tests run on an unguarded edition to show it.
+  override saved before the lock picks none of that workspace's rows. Since Wave 4 (§5.12) no edition
+  hides a workspace's own server any more, so the lock alone keeps it out: these tests run on the
+  unguarded ``local`` edition and on ``enterprise``, where the lock lives, to show it.
 - Auto's ``platform_update_workspace_settings`` (the ``byok_overrides`` branch) switched an override on
   with no check, beside the route's ``_enforce_byok_install_lock``. Both now ask one rule,
   ``model_policy_install.byok_override_refusal``: under any lock, switching on is refused with the
@@ -44,9 +44,9 @@ def _lock(monkeypatch, provider: str) -> None:
 # ── which server serves a workspace ─────────────────────────────────────────
 
 
-@pytest.fixture
-def db(monkeypatch):
-    monkeypatch.setattr(config, "AUTH_EDITION", "local")   # an edition that does not guard the endpoint
+@pytest.fixture(params=["local", "enterprise"])
+def db(monkeypatch, request):
+    monkeypatch.setattr(config, "AUTH_EDITION", request.param)   # unguarded, and guarded: neither hides the key
     session = sqlite_sessions()()
     try:
         yield session
