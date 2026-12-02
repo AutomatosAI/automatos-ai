@@ -7,7 +7,8 @@ cluster namespace of a module's service, ``automatos-m-<namespace>-<slug>``, is 
 namespace's limit, and two ids never share one: with no hyphen in a namespace, the first hyphen after
 ``automatos-m-`` always ends the namespace (``a-b.c`` and ``a.b-c`` would both have given ``automatos-m-a-b-c``).
 
-Everything a module adds is named from its id (§4.2): its page ``/m/<namespace>/<slug>``, its permission keys
+Everything a module adds is named from its id (§4.2): its page ``/m/<namespace>/<slug>``, its built-in routes
+under ``/api/m/<namespace>/<slug>`` (PRD-288 §10.2), its permission keys
 ``<id>:<name>``, its cluster namespace. The ``automatos`` namespace is reserved (``RESERVED_NAMESPACES``): a
 manifest in it is taken only with Automatos's signature (``signature.py``, D13).
 """
@@ -22,6 +23,7 @@ RESERVED_NAMESPACES: Tuple[str, ...] = ("automatos",)
 ID_SEPARATOR = "."
 KEY_SEPARATOR = ":"
 PAGE_PREFIX = "/m"
+API_PREFIX = "/api/m"
 CLUSTER_NAMESPACE_PREFIX = "automatos-m-"
 CLUSTER_NAMESPACE_MAX = 63
 # A namespace: a letter, then up to 19 letters or digits, no hyphen. A slug: a letter, then up to 29 letters, digits
@@ -69,6 +71,13 @@ def page_path(module_id: str) -> str:
     return f"{PAGE_PREFIX}/{parsed.namespace}/{parsed.slug}"
 
 
+def api_prefix(module_id: str) -> str:
+    """The prefix of the module's built-in routes, ``/api/m/<namespace>/<slug>`` (§10.2); ``ManifestRefused`` for a
+    text that is no module id."""
+    parsed = parse_module_id(module_id)
+    return f"{API_PREFIX}/{parsed.namespace}/{parsed.slug}"
+
+
 def cluster_namespace(module_id: str) -> str:
     """The cluster namespace of the module's service, ``automatos-m-<namespace>-<slug>`` (at most 63 characters)."""
     parsed = parse_module_id(module_id)
@@ -86,6 +95,6 @@ def permission_key_name(module_id: str, key: str) -> Optional[str]:
 
 
 __all__ = [
-    "CLUSTER_NAMESPACE_MAX", "ModuleId", "RESERVED_NAMESPACES", "cluster_namespace", "is_module_id", "page_path",
+    "API_PREFIX", "CLUSTER_NAMESPACE_MAX", "ModuleId", "RESERVED_NAMESPACES", "api_prefix", "cluster_namespace", "is_module_id", "page_path",
     "parse_module_id", "permission_key_name",
 ]
