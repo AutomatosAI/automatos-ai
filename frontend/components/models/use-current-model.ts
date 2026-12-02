@@ -22,10 +22,15 @@ export type CurrentModel =
   | { status: 'found'; model: CatalogModel; group: ProviderGroupInfo | null; locked: boolean }
   | { status: 'missing'; locked: boolean }
 
-/** The stored model in one catalogue answer: the exact id, the provider filter having run on the server. */
+/**
+ * The stored model in one catalogue answer: the exact id, the provider filter having run on the
+ * server. The search also matches names and descriptions, so an answer that did not hold every
+ * match proves nothing: the model is `missing` only when the answer was complete.
+ */
 export function currentFrom(answer: CatalogAnswer, modelId: string): CurrentModel {
   const locked = !answer.provider_groups
   const model = answer.models.find((candidate) => candidate.model_id === modelId)
+  if (!model && answer.total > answer.models.length) return { status: 'failed' }
   if (!model) return { status: 'missing', locked }
   const group = answer.provider_groups?.find((candidate) => candidate.provider === model.serving_provider) ?? null
   return { status: 'found', model, group, locked }

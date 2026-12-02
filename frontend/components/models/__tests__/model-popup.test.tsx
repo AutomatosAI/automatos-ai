@@ -235,7 +235,7 @@ describe('search and paging run on the server', () => {
     expect(screen.getByTestId('model-count')).toHaveTextContent(`Showing 60 of ${BULK_TOTAL} models`)
     expect(catalogRequests(api.get.mock.calls)[0].get('limit')).toBe('60')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show 60 more' }))
+    fireEvent.click(screen.getByText('Show 60 more'))
     await row('bulk-60')
     expect(catalogRequests(api.get.mock.calls).some((params) => params.get('offset') === '60' && params.get('limit') === '60')).toBe(true)
   })

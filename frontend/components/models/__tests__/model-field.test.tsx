@@ -19,7 +19,7 @@ vi.mock('@/components/workspace-provider', () => ({
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import {
-  CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED, SET_BY_INSTALL,
+  CHECKING_MODEL, CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED, SET_BY_INSTALL,
 } from '../model-copy'
 import { ModelField } from '../model-field'
 import type { ModelFieldProps } from '../model-field'
@@ -54,8 +54,13 @@ function fieldButton(): HTMLElement {
   return within(screen.getByTestId('model-field')).getAllByRole('button')[0]
 }
 
+/** The state line once the lookup has answered (not "Checking this model…"). */
 async function status(): Promise<HTMLElement> {
-  return screen.findByTestId('model-field-status', {}, WAIT)
+  return waitFor(() => {
+    const line = screen.getByTestId('model-field-status')
+    if (line.textContent === CHECKING_MODEL) throw new Error('still checking')
+    return line
+  }, WAIT)
 }
 
 beforeEach(() => {

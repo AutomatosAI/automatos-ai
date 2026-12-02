@@ -8,9 +8,10 @@
 import { useId } from 'react'
 import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import { ClosedGroupInfo } from './closed-group'
 import type { ModelGroup } from './group-models'
-import { NO_WORKING_KEY, groupModelCount, whoPaysLabel } from './model-copy'
+import { NO_WORKING_KEY, groupModelCount, notLoadedYet, whoPaysLabel } from './model-copy'
 import { ModelRow } from './model-row'
 import type { CatalogModel } from './model-types'
 import type { PickMode } from './pick-mode'
@@ -24,6 +25,8 @@ export interface ProviderGroupProps {
   onAddKey: (group: ModelGroup) => void
   mode: PickMode
   onDetails: (model: CatalogModel) => void
+  /** Loads the next page, while the server has more. */
+  onLoadMore: (() => void) | null
 }
 
 function GroupState({ group }: { group: ModelGroup }) {
@@ -39,9 +42,8 @@ function GroupState({ group }: { group: ModelGroup }) {
   return pays ? <span className="text-xs text-muted-foreground">{pays}</span> : null
 }
 
-export function ProviderGroupSection({ group, open, onToggle, permission, onAddKey, mode, onDetails }: ProviderGroupProps) {
+export function ProviderGroupSection({ group, open, onToggle, permission, onAddKey, mode, onDetails, onLoadMore }: ProviderGroupProps) {
   const ids = useId()
-  const count = group.info?.model_count ?? group.models.length
   const Chevron = open ? ChevronDown : ChevronRight
   return (
     <section
@@ -61,7 +63,7 @@ export function ProviderGroupSection({ group, open, onToggle, permission, onAddK
         >
           <Chevron className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <span>{group.label}</span>
-          <span className="text-xs font-normal text-muted-foreground">{groupModelCount(count)}</span>
+          <span className="text-xs font-normal text-muted-foreground">{groupModelCount(group.count)}</span>
           <span className="ml-auto font-normal"><GroupState group={group} /></span>
         </button>
       </h3>
@@ -73,6 +75,11 @@ export function ProviderGroupSection({ group, open, onToggle, permission, onAddK
               <ModelRow key={model.id} model={model} mode={mode} onDetails={onDetails} />
             ))}
           </ul>
+        )}
+        {open && group.callable && group.unloaded > 0 && onLoadMore && (
+          <Button type="button" variant="ghost" size="sm" className="rounded-full text-xs" onClick={onLoadMore} data-testid="group-load-more">
+            {notLoadedYet(group.unloaded, group.label)}
+          </Button>
         )}
       </div>
     </section>

@@ -85,6 +85,10 @@ export function groupModelCount(count: number): string {
   return `${count} ${count === 1 ? 'model' : 'models'}`
 }
 
+export function notLoadedYet(count: number, label: string): string {
+  return `Load more: ${count} more ${label} ${count === 1 ? 'model' : 'models'} not shown yet`
+}
+
 export function addKeyFor(label: string): string {
   return `Add a key for ${label}`
 }

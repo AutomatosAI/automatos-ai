@@ -11,7 +11,7 @@ import type { CatalogAnswer, CatalogFilters, ModelPurpose } from './model-types'
 export const CATALOG_PATH = '/api/marketplace/llm/catalog'
 /** PRD-287 §4.4: sixty models load at a time. */
 export const CATALOG_PAGE_SIZE = 60
-/** The field reads its own model by name; one page this size holds every route whose id contains it. */
+/** The field reads its own model by name, on its provider; a page this size holds nearly every match. */
 export const CURRENT_LOOKUP_LIMIT = 200
 export const MODEL_CATALOG_KEY = ['model-catalog'] as const
 

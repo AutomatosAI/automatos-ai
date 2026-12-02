@@ -85,6 +85,12 @@ describe('groupModels', () => {
       .toEqual(['anthropic'])
   })
 
+  it('counts what was found while narrowed, and says how many of a provider are not loaded yet', () => {
+    const [anthropic] = groupModels([haiku], [{ ...ANTHROPIC, model_count: 30 }], false)
+    expect(anthropic).toMatchObject({ count: 30, unloaded: 29 })
+    expect(groupModels([haiku], [{ ...ANTHROPIC, model_count: 30 }], true)[0]).toMatchObject({ count: 1, unloaded: 0 })
+  })
+
   it('groups by the models alone under the install lock, with nothing closed', () => {
     const groups = groupModels([haiku, sonnet], null, false)
     expect(groups).toHaveLength(1)
@@ -102,6 +108,11 @@ describe('currentFrom: the stored model in the answer', () => {
   it('is missing when the catalogue no longer lists it, and says whether the install lock is on', () => {
     expect(currentFrom(answer([], [ANTHROPIC]), 'old-model')).toEqual({ status: 'missing', locked: false })
     expect(currentFrom(answer([], null), 'old-model')).toEqual({ status: 'missing', locked: true })
+  })
+
+  it('is not called missing when the answer did not hold every match', () => {
+    const others = [model({ model_id: 'claude-sonnet-x' })]
+    expect(currentFrom(answer(others, [ANTHROPIC], 250), 'claude-sonnet')).toEqual({ status: 'failed' })
   })
 })
 

@@ -64,6 +64,7 @@ function Groups({ browser, mode, permission }: ModelListProps) {
           onAddKey={browser.showKeyForm}
           mode={mode}
           onDetails={browser.showDetails}
+          onLoadMore={catalog.hasMore && !catalog.loadingMore ? catalog.loadMore : null}
         />
       ))}
     </div>

@@ -62,6 +62,9 @@ export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, on
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    // The model popup draws this form in a portal inside a page's own form (an agent's); a submit
+    // must not reach that form through React's tree.
+    e.stopPropagation()
     if (!provider || (!apiKey && !keyOptional)) {
       toast.error('Provider and API key are required')
       return

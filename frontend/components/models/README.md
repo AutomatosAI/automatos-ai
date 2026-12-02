@@ -82,6 +82,14 @@ The key form is `components/settings/api-key-form.tsx` (with `api-key-fields.tsx
 Tests are in `__tests__/`, over an apiClient double that answers the routes in their wire shapes
 (`catalog-world.ts`).
 
+## Known limits
+
+- The server orders the list by popularity, not callable providers first, so a page of sixty can
+  hold few of a provider's models. An open group then says how many are not loaded yet, with a
+  button that loads the next page.
+- The field finds its model by searching for its id (200 at most). When the exact id is not in an
+  answer that did not hold every match, it says it could not check the model, never "retired".
+
 ## Not here yet
 
 - "The workspace is limited" in the footer: the read does not say so until the limit (Wave 4).

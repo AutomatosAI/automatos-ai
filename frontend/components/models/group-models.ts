@@ -15,6 +15,10 @@ export interface ModelGroup {
   /** The server's providers block entry; null under the install lock. */
   info: ProviderGroupInfo | null
   models: readonly CatalogModel[]
+  /** How many models the header names: the provider's count, or with a search or filter set, those found. */
+  count: number
+  /** The provider's models the server has but the loaded pages do not hold yet (0 while narrowed). */
+  unloaded: number
 }
 
 function suggestedFirst(models: readonly CatalogModel[]): CatalogModel[] {
@@ -36,8 +40,19 @@ function groupsOfModels(entries: ReadonlyArray<[string, CatalogModel[]]>): Model
     callable: models.some((model) => model.callable),
     info: null,
     models: suggestedFirst(models),
+    count: models.length,
+    unloaded: 0,
   }))
   return [...groups.filter((group) => group.callable), ...groups.filter((group) => !group.callable)]
+}
+
+/** One provider of the providers block, with the models of it the loaded pages hold. */
+function blockGroup(info: ProviderGroupInfo, models: CatalogModel[], narrowed: boolean): ModelGroup {
+  const count = narrowed ? models.length : Math.max(info.model_count, models.length)
+  return {
+    provider: info.provider, label: info.label, callable: info.callable, info,
+    models: suggestedFirst(models), count, unloaded: count - models.length,
+  }
 }
 
 /**
@@ -53,11 +68,8 @@ export function groupModels(
   if (!blocks) return groupsOfModels([...found.entries()])
   const named = new Set(blocks.map((block) => block.provider))
   const fromBlocks = blocks
-    .map((info) => ({
-      provider: info.provider, label: info.label, callable: info.callable, info,
-      models: suggestedFirst(found.get(info.provider) ?? []),
-    }))
-    .filter((group) => group.models.length > 0 || (!narrowed && group.info.model_count > 0))
+    .map((info) => blockGroup(info, found.get(info.provider) ?? [], narrowed))
+    .filter((group) => group.models.length > 0 || group.count > 0)
   const unnamed = groupsOfModels([...found.entries()].filter(([provider]) => !named.has(provider)))
   return [...fromBlocks.filter((group) => group.callable), ...unnamed, ...fromBlocks.filter((group) => !group.callable)]
 }
