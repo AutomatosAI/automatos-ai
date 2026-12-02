@@ -10,7 +10,10 @@ for a Bedrock chat call. What is pinned here:
   tier, a settings tier's chat call, the vendor fit);
 - on: both count, as before;
 - whatever the setting: the pod's own role, an install lock that names Bedrock, and a Bedrock key a
-  workspace saved; Bedrock embeddings still read the environment's key; other providers' env keys count.
+  workspace saved; Bedrock embeddings still read the environment's key; other providers' env keys count;
+- the chat client itself: off, a Bedrock chat client with no key never falls through to boto3's default
+  credential chain (which reads the same environment); on, or on the pod's role, it does; the
+  embedding client keeps the chain whatever the setting.
 
 Pure tests: the credential store and the operator workspace are stubbed (as in
 ``test_prd278_w1_bedrock_without_a_key.py``); a workspace's saved key lives in an in-memory SQLite
@@ -28,8 +31,9 @@ from config import config
 from core.llm import manager as llm_manager
 from core.llm import providers as registry
 from core.llm import vendor_fit
-from core.llm.clients import bedrock_embedding
-from core.llm.clients.base import LLMProvider
+from core.llm.clients import bedrock_client, bedrock_embedding
+from core.llm.clients.base import LLMConfig, LLMProvider
+from core.llm.clients.bedrock_client import BedrockProvider
 from core.llm.key_resolver import SOURCE_WORKLOAD_IDENTITY, resolve_provider_key
 from core.models.core import UserApiKey
 from core.models.workspaces import Workspace
@@ -191,3 +195,64 @@ def test_another_providers_environment_key_counts_whatever_the_setting(monkeypat
 
     assert registry.env_chat_key("openai") == "openai-env-key"
     assert provider_access.workspace_provider_access(None, None)["openai"].is_callable is True
+
+
+# ── the chat client: no fall-through to the environment's chain while off ──
+
+
+def _chain_clients(monkeypatch) -> list:
+    """Every client built on boto3's default chain (``boto3.client`` with no key arguments)."""
+    built = []
+    monkeypatch.setattr(bedrock_client.boto3, "client",
+                        lambda service, **kwargs: built.append((service, kwargs)) or SimpleNamespace())
+    return built
+
+
+def _keyless_chat_config(**fields) -> LLMConfig:
+    return LLMConfig(provider=LLMProvider.AWS_BEDROCK, model=NOVA, base_url="eu-west-1", **fields)
+
+
+def test_off_a_keyless_chat_client_is_refused_naming_both_settings(monkeypatch):
+    _switch(monkeypatch, False)
+    built = _chain_clients(monkeypatch)
+
+    with pytest.raises(ValueError) as refused:
+        BedrockProvider(_keyless_chat_config())
+
+    words = str(refused.value)
+    assert "BEDROCK_USES_ENVIRONMENT_CREDENTIALS" in words and "AWS_USE_WORKLOAD_IDENTITY" in words
+    assert FILE_STORE_USER not in words and FILE_STORE_SECRET not in words
+    assert built == [], "no client: the call never reaches the environment's credentials"
+
+
+def test_on_a_keyless_chat_client_uses_the_default_chain(monkeypatch):
+    _switch(monkeypatch, True)
+    built = _chain_clients(monkeypatch)
+
+    BedrockProvider(_keyless_chat_config())
+
+    [(service, kwargs)] = built
+    assert service == "bedrock-runtime" and set(kwargs) == {"config"}
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_pods_role_builds_a_chat_client_whatever_the_setting(monkeypatch, on):
+    _switch(monkeypatch, on)
+    monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", True)
+    built = _chain_clients(monkeypatch)
+
+    BedrockProvider(_keyless_chat_config(workload_identity=True))
+
+    [(service, kwargs)] = built
+    assert service == "bedrock-runtime" and set(kwargs) == {"config"}
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_embedding_client_keeps_the_default_chain_whatever_the_setting(monkeypatch, on):
+    _switch(monkeypatch, on)
+    built = _chain_clients(monkeypatch)
+
+    bedrock_client.runtime_client(None, None, "eu-west-1")
+
+    [(service, kwargs)] = built
+    assert service == "bedrock-runtime" and set(kwargs) == {"config"}
