@@ -38,6 +38,9 @@ _BIDIRECTIONAL_RELATIONS: Set[str] = {
 _IMPACT_RELATIONS: Set[str] = _DIRECTIONAL_RELATIONS | _BIDIRECTIONAL_RELATIONS | set(IMPACT_RELATIONS)
 
 
+# PRD-289 §5.6: the scope a room's turn reads the graph in; no node is limited to it.
+ROOM_SCOPE = "\u0000a-room"
+
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
@@ -55,9 +58,14 @@ def _resolve_agent_team(db: Session, agent_id: Optional[int]) -> Optional[str]:
     turn, else the agent's team (core.team_access.retrieval_team).
 
     PRD-124: with neither (an agent with team=NULL) every node is visible.
+    PRD-289 §5.6: in a room's turn, ``ROOM_SCOPE``, so every read takes the
+    scoped path, where the graph is the room's view (graph_service.team_filtered_view).
     """
+    from core.security.room_turn import in_a_room_turn
     from core.team_access import retrieval_team
 
+    if in_a_room_turn():
+        return ROOM_SCOPE
     if not agent_id:
         return retrieval_team(None)
     try:

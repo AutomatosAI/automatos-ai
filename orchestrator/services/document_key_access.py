@@ -10,6 +10,10 @@ limits, the rule its memory reads follow (``api/widget_memory.py``):
 * **No person keeps it:** ``is_shared`` is not false. A document whose ``is_shared`` is false is
   its uploader's alone (``services/calibration/sources.py`` reads it so); unset counts as shared.
 
+A turn an agent runs in a room (PRD-289 §5.6, ``core.security.room_turn``) reads by the same rule, in front of
+everyone in the room: every document read path of the turn is narrowed to what no team limits and no person
+keeps (``modules.rag.retrieval_filters`` applies ``REACHABLE_WHERE``; ``reachable_by`` narrows a query).
+
 A document a key can't reach answers as a missing one (404), so the key learns nothing of it.
 A key's search maps a hit only by the hit's own document id, and only to a document it reaches:
 a hit with no id is dropped, never resolved by its file name, which may also be the name of a
@@ -36,6 +40,7 @@ from sqlalchemy import and_, func, not_, or_
 
 from core.auth.server_key_gate import is_server_key
 from core.models import Document
+from core.security.room_turn import in_a_room_turn
 
 # Who an upload names when the member path knows no person (unchanged from before).
 NO_UPLOADER = "system"
@@ -45,15 +50,29 @@ KEY_TEAM_ACCESS_REFUSED = ("A server key writes only documents it can read back,
                            "to teams. Leave team_access out.")
 
 
+# The rule in SQL, over the ``documents`` table (unaliased), for the raw-SQL read paths: the same as ``_reachable``.
+REACHABLE_WHERE = "COALESCE(cardinality(team_access), 0) = 0 AND is_shared IS NOT FALSE"
+
+
 def _reachable() -> Any:
     """The rule as one clause: no team limits the document, and no person keeps it."""
     return and_(func.coalesce(func.cardinality(Document.team_access), 0) == 0, Document.is_shared.isnot(False))
 
 
+def reachable_clause() -> Any:
+    """The rule as one SQLAlchemy clause, for a read path that builds its own query."""
+    return _reachable()
+
+
+def narrowed(ctx: Any = None) -> bool:
+    """Whether reads are narrowed to the rule: a server key's, or any read in a room's turn (PRD-289)."""
+    return in_a_room_turn() or (ctx is not None and is_server_key(ctx))
+
+
 def reachable_by(query: Any, ctx: Any) -> Any:
-    """``query`` over documents, narrowed for a server key to the documents it may reach; a
-    member's query as it is."""
-    if not is_server_key(ctx):
+    """``query`` over documents, narrowed for a server key, and in a room's turn, to the documents the
+    rule reaches; a member's query as it is."""
+    if not narrowed(ctx):
         return query
     return query.filter(_reachable())
 
