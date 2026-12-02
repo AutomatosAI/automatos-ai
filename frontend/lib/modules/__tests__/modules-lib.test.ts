@@ -1,0 +1,82 @@
+/**
+ * PRD-288 Wave 1 — reading the module host's answers (rows.ts) and the rules behind the words the
+ * Modules screen and the plain page show (labels.ts, parts.ts).
+ */
+import { describe, expect, it } from 'vitest'
+
+import {
+  ROLE_HAS_NO_ACCESS,
+  falseReasons,
+  installRequestedSentence,
+  moduleIdOf,
+  notVisibleReasons,
+  scopesChanged,
+  switchOffSentence,
+} from '../labels'
+import { leftOutSentence, partTitle } from '../parts'
+import { UNREADABLE_MODULE, UNREADABLE_MODULES, moduleOf, modulesOf } from '../rows'
+import { NOT_ALLOWED_REASON, ROWS_BY_STATE, moduleRow } from './module-row-fixture'
+
+describe('reading the answers (rows.ts)', () => {
+  it('reads the list as { modules } or as a bare array', () => {
+    const row = moduleRow()
+    expect(modulesOf({ modules: [row] })).toEqual([row])
+    expect(modulesOf([row])).toEqual([row])
+    expect(modulesOf({ modules: [] })).toEqual([])
+  })
+
+  it('refuses a list it cannot read', () => {
+    expect(() => modulesOf(null)).toThrow(UNREADABLE_MODULES)
+    expect(() => modulesOf({ installs: [] })).toThrow(UNREADABLE_MODULES)
+    expect(() => modulesOf({ modules: [{ id: 'x' }] })).toThrow(UNREADABLE_MODULES)
+  })
+
+  it('reads one module as the row or as { module }', () => {
+    const row = moduleRow()
+    expect(moduleOf(row)).toEqual(row)
+    expect(moduleOf({ module: row, key: null })).toEqual(row)
+    expect(() => moduleOf({ detail: 'nope' })).toThrow(UNREADABLE_MODULE)
+  })
+})
+
+describe('the rules behind the words (labels.ts, parts.ts)', () => {
+  it('gives the reason of each state that is false, and no other', () => {
+    expect(falseReasons(ROWS_BY_STATE.not_allowed)).toEqual([NOT_ALLOWED_REASON])
+    expect(falseReasons(ROWS_BY_STATE.on)).toEqual([])
+    expect(falseReasons(moduleRow({ on: { value: false, reason: '  ' } }))).toEqual([])
+  })
+
+  it('says why the caller cannot use a module, or that their role is why', () => {
+    expect(notVisibleReasons(ROWS_BY_STATE.not_allowed)).toEqual([NOT_ALLOWED_REASON])
+    expect(notVisibleReasons(moduleRow({ on: { value: true, reason: null }, visible: false }))).toEqual([
+      ROLE_HAS_NO_ACCESS,
+    ])
+  })
+
+  it('flags a key whose scopes no longer match the manifest only', () => {
+    expect(scopesChanged(ROWS_BY_STATE.on)).toBe(false)
+    expect(scopesChanged(moduleRow({ key: { id: 'k', prefix: 'p', scopes_match: false } }))).toBe(true)
+    expect(scopesChanged(moduleRow({ key: null }))).toBe(false)
+  })
+
+  it('names the Task an install request filed by its number, else its id', () => {
+    expect(installRequestedSentence({ task_id: 7, number: '#0042' })).toBe('Install requested: Task #0042.')
+    expect(installRequestedSentence({ task_id: 7, number: null })).toBe('Install requested: Task 7.')
+  })
+
+  it('says the key stops only for a module that has one', () => {
+    expect(switchOffSentence(ROWS_BY_STATE.on)).toContain('its key stops working')
+    expect(switchOffSentence(moduleRow({ key: null, scopes: [] }))).not.toContain('key')
+  })
+
+  it('names a part by its socket and form, and a part left out by the module it waits for', () => {
+    expect(partTitle({ socket: 'records', form: 'data' })).toBe('Records · data')
+    expect(partTitle({ socket: 'something-new', form: 'data' })).toBe('something-new · data')
+    expect(leftOutSentence({ left_out_for: 'acme.maps' })).toContain('acme.maps')
+    expect(leftOutSentence({ left_out_for: null })).toBeNull()
+  })
+
+  it('makes the id from the page address', () => {
+    expect(moduleIdOf('automatos', 'example')).toBe('automatos.example')
+  })
+})
