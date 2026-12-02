@@ -44,6 +44,7 @@ from services.board_events import notify_chat_event
 from services.chat_agent_switch import record_agent_switch
 from services.chat_turns import get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
+from services.rooms.access import personal_chat, personal_chat_or_none
 from modules.voice.spoken_stream import spoken_text_frames
 
 logger = logging.getLogger(__name__)
@@ -258,13 +259,10 @@ def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
 @keeps_each_end_users_chats_apart  # PRD-274 W3: a key's conversation is one end user's, or none's
 def _open_chat(db: Session, chat_service: ChatService, request: ChatRequest, ctx: RequestContext,
                user_id: int, parts: List[MessagePart]) -> str:
-    """The turn's chat id: the request's own chat, or a new one. A stale or unknown id
-    gets a new chat, never an error; another user's chat is refused."""
+    """The turn's chat id: the request's own chat, or a new one. A stale or unknown id, or a room's
+    (PRD-289: a room is no chat here), gets a new chat, never an error; another user's chat is refused."""
     if request.id:
-        chat = chat_service.get_chat(request.id, workspace_id=ctx.workspace_id)
-        if chat:
-            if chat.user_id != user_id:
-                raise HTTPException(status_code=403, detail="Access denied")
+        if personal_chat_or_none(chat_service.get_chat(request.id, workspace_id=ctx.workspace_id), user_id):
             return request.id
     chat = chat_service.create_chat(
         user_id=user_id,
@@ -639,13 +637,8 @@ def vote_message(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(request.chatId, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-    
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
+    personal_chat(chat_service.get_chat(request.chatId, workspace_id=ctx.workspace_id), user_id)
+
     success = chat_service.vote_message(
         request.chatId,
         request.messageId,
@@ -727,12 +720,7 @@ async def get_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    chat = personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     return {
         "id": str(chat.id),
@@ -762,13 +750,8 @@ def get_chat_messages(
     user_id = get_user_id(db, ctx)
 
     # Verify chat access within workspace
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
     messages = chat_service.get_messages_by_chat_id(chat_id)
     
     return [
@@ -797,12 +780,7 @@ def delete_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     success = chat_service.delete_chat(chat_id)
     return {"success": success}
@@ -819,13 +797,8 @@ def update_chat(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
     success = chat_service.update_chat_title(chat_id, request.title)
     return {"success": success}
 
@@ -843,12 +816,7 @@ def switch_agent(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
     
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    chat = personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     # PRD-67: Allow switching to system agents (CTO) if user has the required role
     new_agent = db.query(Agent).filter(
@@ -897,11 +865,7 @@ async def cancel_chat_turn(
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    chat = chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id)
-    if not chat:
-        raise HTTPException(status_code=404, detail="Chat not found")
-    if chat.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
 
     cancelled = await get_turn_registry().request_cancel(chat_id)
     return {"cancelled": cancelled}
