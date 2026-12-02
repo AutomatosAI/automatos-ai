@@ -7,12 +7,16 @@ and the platform executor reads the mark, never a parameter the model can write:
   classified here (``ROOM_CLASSES``): allowed, allowed with its reads narrowed to the room, or refused, each
   refused class with its own sentence. In a room's turn an action runs only when it is classified as allowed;
   any other, an action added later and not yet classified included, is refused before any gate or card
-  (``NOT_CLEARED``). The params are decoded once, before the check, and the value checked is the value run;
-  params that are not an object are refused. Refused: the calls that write memory (what is said in a room
-  stays in the room) and one person's own things; reads that can cross the room's rule (the workspace's
-  chats, memory with no viewer); work that would run later, or as another agent's run, outside this turn
-  (``NOT_STARTED_HERE``: until room-born work runs under the room's rule, it is started in a person's own
-  chat); words kept where later work reads them on its own; the workspace's files and commands.
+  (``NOT_CLEARED``). The decision reads the action's name alone, never its params: an action that can, with
+  any params, store instructions or a timer for a later run, change a setting later runs read, or start work
+  outside this turn, is refused whole. Allowed: reads that are the room's or the workspace's own and keyed on
+  no person or team, and one-off writes done now that the asker asked for. Refused: the calls that write
+  memory (what is said in a room stays in the room) and one person's own things; reads that can cross the
+  room's rule (the workspace's chats, memory with no viewer); work that would run later, or as another
+  agent's run, outside this turn (``NOT_STARTED_HERE``: until room-born work runs under the room's rule, it
+  is started in a person's own chat); what changes what later work does; the workspace's files and commands.
+  The params are decoded once, before the check, and the decoded value is run; params that are not an
+  object are refused.
 * **The workspace's files and commands** (``kept_off_the_workspace``, ``runs_off_the_room``): no workspace
   tool, file tool, command, request or SSH command runs in a room (the workspace's volume holds a copy of
   every uploaded spreadsheet, whatever its team or person limit). Below the tools, the volume's client
@@ -50,15 +54,12 @@ from core.security.room_turn import current_room_turn, in_a_room_turn
 # file on the workspace's volume (a report's or a deliverable's content) comes back without it in a room
 # (``core.workspace_client.kept_from_a_room``).
 ALLOWED_IN_A_ROOM = frozenset({
-    # agents, playbooks, templates, brand kit and Socials reads; drafts and edits the asker asked for
+    # reads: agents, playbooks, templates, the brand kit, Socials
     "platform_list_agents", "platform_recommend_agent", "platform_get_agent", "platform_get_agent_heartbeat",
-    "platform_list_playbooks", "platform_get_playbook", "platform_get_playbook_execution",
-    "platform_create_playbook", "platform_update_playbook", "platform_delete_playbook_step", "platform_delete_playbook",
-    "platform_list_templates", "platform_get_template_schema", "platform_create_template", "platform_update_template",
-    "platform_get_brand_kit", "platform_create_social_post", "platform_update_social_post",
-    "platform_submit_social_post", "platform_get_social_post", "platform_list_social_posts",
-    "platform_get_social_plan", "platform_get_social_plan_slots", "platform_get_social_history",
-    "platform_delete_agent", "platform_delete_document", "platform_upload_document",
+    "platform_list_playbooks", "platform_get_playbook", "platform_get_playbook_execution", "platform_list_templates",
+    "platform_get_template_schema", "platform_get_brand_kit", "platform_get_social_post",
+    "platform_list_social_posts", "platform_get_social_plan", "platform_get_social_plan_slots",
+    "platform_get_social_history",
     # usage, cost, analytics and the floor: workspace aggregates
     "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_get_workspace_info",
     "platform_workspace_stats", "platform_fleet_status", "platform_get_success_rate", "platform_get_completion_time",
@@ -69,46 +70,36 @@ ALLOWED_IN_A_ROOM = frozenset({
     # the platform's own operations (super-admin only, judged on the asker)
     "platform_get_logs", "platform_list_services", "platform_query_loki_logs", "platform_query_prometheus",
     "platform_get_alerts", "platform_get_system_health",
-    # the catalog of tools, models, data sources, apps, skills and plugins, and their installs
+    # the catalog of tools, models, data sources, apps, skills and plugins; a skill loaded into this turn
     "platform_find_tools", "platform_list_tools", "platform_list_llms", "platform_list_datasources",
-    "platform_list_connected_apps", "platform_connect_app", "platform_disconnect_app",
-    "platform_browse_marketplace_agents", "platform_browse_marketplace_plugins", "platform_browse_marketplace_skills",
-    "platform_list_workspace_plugins", "platform_list_workspace_skills", "platform_list_workspace_models",
-    "platform_install_plugin", "platform_install_skill", "platform_install_model", "platform_uninstall_plugin",
-    "platform_search_packages", "platform_get_skill_content", "platform_delete_workspace_skill",
-    "platform_load_skill", "platform_set_skill_script_execution",
-    "platform_assign_tool_to_agent", "platform_assign_skill_to_agent", "platform_assign_plugin_to_agent",
-    "platform_unassign_skill_from_agent", "platform_unassign_tool_from_agent",
-    # settings the gates judge on the asker
-    "platform_get_autonomy_level", "platform_set_autonomy_level", "platform_get_power_mode", "platform_set_power_mode",
-    "platform_list_channels", "platform_stop_channel", "platform_get_widget_config",
+    "platform_list_connected_apps", "platform_browse_marketplace_agents", "platform_browse_marketplace_plugins",
+    "platform_browse_marketplace_skills", "platform_list_workspace_plugins", "platform_list_workspace_skills",
+    "platform_list_workspace_models", "platform_search_packages", "platform_get_skill_content", "platform_load_skill",
+    # settings: reads; members: one-off changes the gates judge on the asker
+    "platform_get_autonomy_level", "platform_get_power_mode", "platform_list_channels", "platform_get_widget_config",
     "platform_list_members", "platform_invite_member", "platform_set_member_role", "platform_remove_member",
-    "platform_update_workspace_settings", "platform_list_system_settings", "platform_update_system_setting",
-    "platform_list_api_keys", "platform_revoke_api_key",
-    "platform_get_auto_reporting_prefs", "platform_update_auto_reporting_prefs",
-    # notifications, a card for the asker, reply chips
-    "platform_send_notification", "platform_ask_human", "platform_offer_replies",
+    "platform_list_system_settings", "platform_list_api_keys",
+    "platform_get_auto_reporting_prefs",
+    # one-off writes done now: a document, a notification, reply chips, a blog post (published now), its cover
+    "platform_upload_document", "platform_delete_document", "platform_send_notification",
+    "platform_offer_replies", "platform_publish_blog_post", "platform_update_blog_post",
+    "platform_generate_cover_image", "platform_list_blog_posts", "platform_get_blog_post",
+    "platform_link_report_to_task",
     # the web, connected data, intake status
     "platform_web_fetch", "platform_web_search", "platform_query_data", "platform_get_intake_status",
-    # reports and deliverables
-    "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables",
-    "platform_get_deliverable", "platform_link_report_to_task",
-    # the board, schedules, Missions and Watches: reads, and stopping work
+    # reports and deliverables (a file's content comes back without it: the volume is not read in a room)
+    "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables", "platform_get_deliverable",
+    # the board, schedules, Missions, Watches and the Mission field: reads
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
-    "platform_list_scheduled_tasks", "platform_cancel_scheduled_task", "platform_get_schedule",
-    "platform_list_missions", "platform_pause_mission", "platform_cancel_mission",
-    "platform_list_watches", "platform_get_watch", "platform_cancel_watch",
-    "platform_field_query", "platform_field_stability",
-    # the blog
-    "platform_publish_blog_post", "platform_list_blog_posts", "platform_get_blog_post", "platform_update_blog_post",
-    "platform_generate_cover_image",
+    "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
+    "platform_get_watch", "platform_field_query", "platform_field_stability",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",
-    # Shopify and CodeGraph: syncs run inside the call
+    # Shopify and CodeGraph: reads, and syncs and indexes run inside the call
     "platform_shopify_sync_catalog", "platform_shopify_sync_status", "platform_codegraph_list_projects",
     "platform_codegraph_search", "platform_codegraph_get_symbol", "platform_codegraph_call_graph",
     "platform_codegraph_dependencies", "platform_codegraph_architecture", "platform_codegraph_index",
-    "platform_codegraph_reindex", "platform_codegraph_set_auto_reindex",
+    "platform_codegraph_reindex",
 })
 # Allowed with their reads narrowed to the room: the documents (``modules.rag.retrieval_filters``), the
 # Knowledge Graph (``modules.knowledge.room_graph``), the memory search (``seen_in_a_room``) and the reads
@@ -151,16 +142,35 @@ STARTS_WORK_ELSEWHERE = frozenset({
     # a channel's adapter, a site scan, a package or marketplace agent (which may carry a timer or heartbeat)
     "platform_connect_channel", "platform_start_channel", "platform_scan_business_site", "platform_install_package",
     "platform_install_marketplace_agent",
+    # a Playbook's edit (it can set its timer), a Socials post's render or approval, a question whose answer
+    # re-opens a ticket, a project's push-driven reindex
+    "platform_update_playbook", "platform_create_social_post", "platform_update_social_post",
+    "platform_submit_social_post", "platform_ask_human", "platform_codegraph_set_auto_reindex",
 })
-# Refused: words kept where later work reads them on its own (an agent's instructions, a skill, a Playbook's
-# steps, the brand kit, the Socials topics, onboarding, a Mission's field, blueprints, routing rules, a
-# channel's set-up, the public widget).
+# Refused: what changes what later work does on its own: instructions kept where a later run follows them (an
+# agent's, a skill, a Playbook and its steps, a template, the brand kit, the Socials topics, onboarding, a
+# Mission's field, blueprints, routing rules, a channel's set-up, the public widget), and the settings,
+# assignments and installs later runs read.
 KEPT_FOR_LATER_RUNS = frozenset({
     "platform_create_agent", "platform_update_agent", "platform_add_playbook_step", "platform_update_playbook_step",
     "platform_create_workspace_skill", "platform_update_skill", "platform_update_brand_kit",
     "platform_save_approved_brand_kit", "platform_add_social_topics", "platform_update_onboarding",
     "platform_field_inject", "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
+    # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
+    # autonomy dial, power mode, channels, workspace, system and reporting settings; a schedule, Mission or
+    # Watch stopped
+    "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",
+    "platform_create_template", "platform_update_template", "platform_connect_app", "platform_disconnect_app",
+    "platform_install_plugin", "platform_install_skill", "platform_install_model", "platform_uninstall_plugin",
+    "platform_delete_workspace_skill", "platform_set_skill_script_execution", "platform_assign_tool_to_agent",
+    "platform_assign_skill_to_agent", "platform_assign_plugin_to_agent", "platform_unassign_skill_from_agent",
+    "platform_unassign_tool_from_agent", "platform_set_autonomy_level", "platform_set_power_mode",
+    "platform_stop_channel", "platform_update_workspace_settings", "platform_update_system_setting",
+    "platform_update_auto_reporting_prefs", "platform_cancel_scheduled_task", "platform_pause_mission",
+    "platform_cancel_mission", "platform_cancel_watch",
+    # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives)
+    "platform_delete_agent", "platform_revoke_api_key",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
 # read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there.
@@ -168,9 +178,6 @@ KEPT_FOR_LATER_RUNS = frozenset({
 # the volume's client refuses every call in a room (``core.workspace_client.kept_from_a_room``).
 RUNS_ON_THE_WORKSPACE = frozenset({"platform_run_skill_script", "platform_render_preview", "platform_submit_report",
                                    "platform_acknowledge_report"})
-# An edit that sets a Playbook's timer starts its runs later, as platform_schedule_playbook does.
-SCHEDULED_BY_AN_EDIT = frozenset({"platform_update_playbook"})
-SCHEDULE_PARAMS = ("schedule_config", "schedule")
 PERSON_PARAMS = ("_driving_user_id", "_driving_super_admin", "_user_id")
 NOT_IN_A_ROOM = ("That can't be done in a room: a room keeps no memory, and one person's own memories, rules, "
                  "brief, follow-ups and recent work are not read in front of everyone. Nothing ran. Ask in a "
@@ -181,7 +188,7 @@ NOT_READ_HERE = ("The Knowledge Graph's communities are not read in a room: thei
 NOT_STARTED_HERE = "That cannot be started from a room yet. Ask me in your own chat."
 NOT_READ_ACROSS = ("That is not read in a room: it can show what the room may not read (a person's or a team's "
                    "things, or the workspace's other chats). Nothing ran. Ask me in your own chat.")
-NOT_KEPT_FOR_LATER = ("That cannot be changed from a room yet: later work would read the room's words on its own. "
+NOT_KEPT_FOR_LATER = ("That cannot be changed from a room yet: it would change what later work does on its own. "
                       "Nothing ran. Ask me in your own chat.")
 NOT_ON_THE_WORKSPACE = ("The workspace's files and commands are not used in a room: the workspace holds copies of "
                         "files the room may not read. Nothing ran. Ask me in your own chat.")
@@ -196,21 +203,15 @@ ROOM_CLASSES = {
     "refused: reads what is not the room's (graph communities)": NOT_READ_IN_A_ROOM,
     "refused: reads what is not the room's": READS_ACROSS_THE_ROOM,
     "refused: starts work elsewhere": STARTS_WORK_ELSEWHERE,
-    "refused: keeps the room's words for later work": KEPT_FOR_LATER_RUNS,
+    "refused: changes what later work does (stored instructions, settings)": KEPT_FOR_LATER_RUNS,
     "refused: files and commands": RUNS_ON_THE_WORKSPACE,
 }
 # Each refused class's sentence (an action no class names: NOT_CLEARED).
 _SAID = ((KEPT_OUT_OF_A_ROOM, NOT_IN_A_ROOM), (NOT_READ_IN_A_ROOM, NOT_READ_HERE),
-         (READS_ACROSS_THE_ROOM, NOT_READ_ACROSS), (STARTS_WORK_ELSEWHERE | SCHEDULED_BY_AN_EDIT, NOT_STARTED_HERE),
+         (READS_ACROSS_THE_ROOM, NOT_READ_ACROSS), (STARTS_WORK_ELSEWHERE, NOT_STARTED_HERE),
          (KEPT_FOR_LATER_RUNS, NOT_KEPT_FOR_LATER), (RUNS_ON_THE_WORKSPACE, NOT_ON_THE_WORKSPACE))
 
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
-
-
-def _sets_a_timer(action_name: str, params: Any) -> bool:
-    """Whether the call is an edit that sets a Playbook's timer."""
-    return action_name in SCHEDULED_BY_AN_EDIT and isinstance(params, dict) and any(
-        params.get(name) is not None for name in SCHEDULE_PARAMS)
 
 
 def allowed_in_a_room(action_name: str) -> bool:
@@ -218,12 +219,13 @@ def allowed_in_a_room(action_name: str) -> bool:
     return action_name in ALLOWED_IN_A_ROOM or action_name in NARROWED_IN_A_ROOM
 
 
-def refused_in_a_room(action_name: str, params: Any = None) -> bool:
-    """Whether ``action_name`` (with ``params``, as the handler will be given them) is refused on the turn
-    running now (a room's): any action not classified as allowed, and a Playbook edit that sets its timer."""
+def refused_in_a_room(action_name: str) -> bool:
+    """Whether ``action_name`` is refused on the turn running now (a room's): any action not classified as
+    allowed. Decided by the action's name alone, never by its params: an action that can, with any params, store
+    instructions or a timer for a later run, or start work outside this turn, is refused whole."""
     if not in_a_room_turn():
         return False
-    return not allowed_in_a_room(action_name) or _sets_a_timer(action_name, params)
+    return not allowed_in_a_room(action_name)
 
 
 def _said_for(action_name: str) -> str:
@@ -292,7 +294,7 @@ def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
 
     if not isinstance(params, dict):
         return refused(NOT_READABLE, NOT_IN_A_ROOM_REASON)
-    if refused_in_a_room(action_name, params):
+    if refused_in_a_room(action_name):
         return refused(_said_for(action_name), NOT_IN_A_ROOM_REASON)
     return None
 
@@ -342,5 +344,5 @@ __all__ = ["ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NA
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",
-           "SCHEDULED_BY_AN_EDIT", "STARTS_WORK_ELSEWHERE", "kept_off_the_workspace", "kept_to_the_room",
+           "STARTS_WORK_ELSEWHERE", "kept_off_the_workspace", "kept_to_the_room",
            "read_as_the_room", "refused_in_a_room", "runs_off_the_room", "seen_in_a_room", "the_askers_words"]

@@ -4,9 +4,10 @@
   allowed, allowed with its reads narrowed, or refused (with the sentence of its class).
 * In a room an action no class names is refused (``NOT_CLEARED``); each refused class answers its own sentence
   and its call never reaches the executor; each allowed action is passed on. Outside a room nothing is refused.
-* The params a room's turn judges are the params it runs: a JSON string is decoded once, before the check, and
-  the decoded value is passed on; the same call as a string is refused exactly as with an object; params that
-  are not an object are refused. ``exec_platform`` decodes in a room before it strips the actor keys a call may
+* A refusal reads the action's name alone, never its params: an action that can store instructions or a timer
+  for a later run is refused whole. Params that are not an object are refused; a JSON string is decoded once,
+  before the check, and the decoded value is passed on, so the same call as a string is refused exactly as
+  with an object. ``exec_platform`` decodes in a room before it strips the actor keys a call may
   not set.
 
 No database, model or network.
@@ -109,9 +110,9 @@ def test_the_same_call_as_a_json_string_is_refused_exactly_as_with_an_object(act
 
 
 def test_an_allowed_call_sent_as_a_json_string_runs_on_the_decoded_object_in_a_room():
-    params = {"playbook_id": 3, "name": "Weekly digest"}
+    params = {"title": "Launch notes", "content": "We open on Monday."}
 
-    assert _passed_on("platform_update_playbook", json.dumps(params), ROOM) == ({"success": True}, [params])
+    assert _passed_on("platform_publish_blog_post", json.dumps(params), ROOM) == ({"success": True}, [params])
 
 
 @pytest.mark.parametrize("params", ["schedule every Monday", json.dumps(["platform_schedule_task"]), None, 7],
@@ -158,3 +159,32 @@ def test_the_classes_read_at_run_time_so_a_class_can_be_extended(monkeypatch):
     monkeypatch.setattr(room_reads, "ALLOWED_IN_A_ROOM", ALLOWED_IN_A_ROOM | {UNCLASSIFIED})
 
     assert _passed_on(UNCLASSIFIED, {}, ROOM) == ({"success": True}, [{}])
+
+
+# ── no refusal reads params ───────────────────────────────────────────────────
+
+REFUSAL_FUNCTIONS = ("allowed_in_a_room", "refused_in_a_room", "_said_for", "room_refusal")
+
+
+def _uses_of_params(function):
+    """Each use of ``params`` in ``function`` other than ``isinstance(params, ...)``."""
+    import ast
+
+    allowed = {id(call.args[0]) for call in ast.walk(function) if isinstance(call, ast.Call)
+               and getattr(call.func, "id", None) == "isinstance" and call.args}
+    return [ast.dump(node) for node in ast.walk(function)
+            if isinstance(node, ast.Name) and node.id == "params" and id(node) not in allowed]
+
+
+def test_no_refusal_in_a_room_reads_the_calls_params():
+    """A decision that depends on parsing params is one a call can be shaped around, so none is made: the
+    refusal reads the action's name, and of the params only whether they are an object."""
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(room_reads))
+    functions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+    assert list(inspect.signature(room_reads.refused_in_a_room).parameters) == ["action_name"]
+    assert {name: _uses_of_params(functions[name]) for name in REFUSAL_FUNCTIONS} == {
+        name: [] for name in REFUSAL_FUNCTIONS}

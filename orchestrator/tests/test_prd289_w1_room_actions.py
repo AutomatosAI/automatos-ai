@@ -179,10 +179,13 @@ def test_a_playbook_timer_set_by_an_edit_is_not_started_from_a_room(world, param
     assert outside == ({"success": True}, ["platform_update_playbook"])
 
 
-def test_a_playbook_edit_that_sets_no_timer_still_runs_in_a_room(world):
-    answer = _passed_on("platform_update_playbook", {"playbook_id": 3, "name": "Weekly digest"}, _mark(world, world.ed))
+def test_a_playbook_edit_is_refused_whole_in_a_room_whatever_it_sets(world):
+    """An edit that can set a Playbook's timer is refused in a room whatever its params carry: the decision reads
+    the action, never its params."""
+    answer, reached = _passed_on("platform_update_playbook", {"playbook_id": 3, "name": "Weekly digest"},
+                                 _mark(world, world.ed))
 
-    assert answer == ({"success": True}, ["platform_update_playbook"])
+    assert (answer["success"], answer["error"], reached) == (False, NOT_STARTED_HERE, [])
 
 
 def test_the_owners_words_in_a_room_are_the_askers_alone(world):
