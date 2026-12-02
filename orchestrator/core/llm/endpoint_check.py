@@ -56,9 +56,14 @@ def not_a_model_list(url: str, status: Any = None) -> str:
 
 def failure_sentence(url: str, exc: BaseException, openai_module: Any) -> str:
     """The plain sentence for a models-list call to ``url`` that raised ``exc``. A call the pin refused
-    (``ADDRESS_REFUSED_SENTENCE``) was never sent, so it is not "could not connect"."""
+    (``ADDRESS_REFUSED_SENTENCE``) was never sent, so it is not "could not connect"; a call that reached a
+    limit on calls to a workspace's own server says which (``own_server_errors.limit_sentence``)."""
+    from core.llm.own_server_errors import limit_sentence
     from core.security.pinned_http import refused_by_the_pin
 
+    limited = limit_sentence(exc, url)
+    if limited is not None:
+        return limited
     if refused_by_the_pin(exc):
         return ADDRESS_REFUSED_SENTENCE.format(host=address_label(url))
     status = getattr(exc, "status_code", None)

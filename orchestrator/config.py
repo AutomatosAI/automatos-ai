@@ -52,6 +52,14 @@ QDRANT_URL_DEFAULT = "http://localhost:6333"
 # 15,193; task: 1,660 + 15,201). 24,000 is that plus about a fifth, for a first message and for growth.
 OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT = 24_000
 
+# PRD-285 §5.12: the limits on a call to a workspace's own model server where the edition guards a
+# workspace's endpoint (saas, enterprise): the most time and bytes one answer may take, the calls in
+# flight to one address, and the threads those calls run on.
+OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT = 1800
+OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT = 32 * 1024 * 1024
+OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS_DEFAULT = 8
+OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT = 8
+
 # PRD-279 US-303: what an API built without a version reports (a checkout's own build, the
 # test suite). images.yml builds every API image with AUTOMATOS_VERSION set.
 UNVERSIONED_BUILD = "dev"
@@ -76,6 +84,22 @@ def _whole_number_setting(name: str, default: int):
         return int(raw.strip())
     except ValueError:
         return raw
+
+
+def _positive_whole_number(name: str, default: int) -> int:
+    """``name`` as a whole number above zero; ``default`` when unset, and, logged, when it is anything
+    else. Never raises, so a mistyped limit cannot stop the API from starting (PRD-285 §5.12)."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if value > 0:
+        return value
+    logger.warning("%s must be a whole number above zero; using %s", name, default)
+    return default
 
 
 def _size_or_zero(raw) -> int:
@@ -766,6 +790,17 @@ class Config:
     # The default's measurement is by OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT.
     OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS",
                                                     str(OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)))
+    # PRD-285 §5.12: a call to a workspace's own model server on saas and enterprise (never the install's,
+    # never local): the most seconds and bytes one answer may take, the calls in flight to one address,
+    # and the threads those calls run on. Not a whole number above zero: the default, logged.
+    OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS", OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALL_MAX_BYTES: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_MAX_BYTES", OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS", OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALL_THREADS: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_THREADS", OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT)
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).
