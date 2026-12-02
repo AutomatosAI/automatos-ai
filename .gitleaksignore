@@ -64,3 +64,9 @@ e529b36f576f03225b9a3bb7b4d45cc47033d04b:orchestrator/tests/test_prd251w2_media_
 # entropy. No secret: the name is a fixture's file name. The variable is renamed in the
 # next commit; the original line lives only in this blob. Flagged by the #1535 history scan.
 7160f7b55f1b69356e52a93c5c0b8d614185cee0:orchestrator/tests/test_afp_w1_document_keys.py:generic-api-key:589
+
+# PRD-287 W1 (US-106): the keys-kept-to-the-install tests save a made-up workspace key,
+# fake by construction (words and a counter, matches no provider's key), to prove no
+# reader counts it once keys are kept to the install; generic-api-key matched its entropy.
+# Flagged by the #1725 history scan.
+9fe9bf6fe50742dc7e65d4599ca3e4293e6cb4b6:orchestrator/tests/test_prd287_w1_keys_kept_to_install.py:generic-api-key:43
