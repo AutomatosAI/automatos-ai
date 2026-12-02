@@ -26,7 +26,9 @@ a deployment a workspace named on Azure runs only on that workspace's own key
 (:func:`refuse_a_model_not_added`): its row describes the workspace's own resource, not the install's.
 A deployment a system admin names on the install's own Azure (PRD-287 US-307, D29) is a row with no
 workspace, every workspace's to choose (:func:`named_row`); its own insert is :func:`insert_row`, and
-its rules are in ``core/llm/install_azure_deployments.py``.
+its rules are in ``core/llm/install_azure_deployments.py``. A call to it on a workspace's own key, from a
+workspace that has not named that deployment itself, is refused the same way (PRD-287 Wave 4): it is a
+deployment on the install's resource, which the workspace's own key does not reach.
 """
 from __future__ import annotations
 
@@ -76,6 +78,9 @@ _found: Dict[Tuple[str, str], float] = {}
 # A deployment a workspace has NOT named, for a call off its own key (Azure), remembered for
 # FOUND_TTL_SECONDS by workspace, provider and name; a named one (a refusal) is never remembered.
 _not_named: Dict[Tuple[str, str, str], float] = {}
+# A call on a workspace's own key that may go to a deployment of the name (the workspace named it itself,
+# or the install has none of it), remembered the same way; a refusal is never remembered.
+_own_lane_clear: Dict[Tuple[str, str, str], float] = {}
 
 
 class ServingServerUnknown(RuntimeError):
@@ -371,10 +376,11 @@ def _not_named_key(workspace: Any, provider: Optional[str], model_id: str) -> Tu
 
 def forget_deployment(workspace_id: Any, provider: str, model_id: str) -> None:
     """Drop what this process remembers about a deployment ``workspace_id`` named, changed or removed:
-    that it was not named (the call check) and its window (``core.llm.deployment_window``)."""
+    what the call checks remember of it and its window (``core.llm.deployment_window``)."""
     from core.llm.deployment_window import forget_deployment_window
 
     _not_named.pop(_not_named_key(workspace_id, provider, model_id), None)
+    _own_lane_clear.pop(_not_named_key(workspace_id, provider, model_id), None)
     forget_deployment_window(as_uuid(workspace_id), provider, model_id)
 
 
@@ -402,9 +408,14 @@ def _refuse_a_deployment_off_its_key(llm_config: Any, workspace_id: Any, provide
     when the workspace names or removes that deployment (:func:`forget_deployment`). A stale "not named"
     can let one call through on the install's key, but never changes what it costs: the price reads a
     workspace's deployment only for a call on that workspace's own key (``deployment_row``). A failed
-    read is never remembered and refuses the call."""
+    read is never remembered and refuses the call.
+
+    A call on the workspace's own key goes to :func:`_refuse_an_install_deployment_on_its_key` instead."""
     workspace = as_uuid(workspace_id)
-    if is_byok or workspace is None or not model_is_deployment_name(provider):
+    if workspace is None or not model_is_deployment_name(provider):
+        return
+    if is_byok:
+        _refuse_an_install_deployment_on_its_key(llm_config, workspace, provider)
         return
     model_id = getattr(llm_config, "model", None) or ""
     key = _not_named_key(workspace, provider, model_id)
@@ -422,12 +433,67 @@ def _refuse_a_deployment_off_its_key(llm_config: Any, workspace_id: Any, provide
     raise ModelNotAdded(NOT_ON_OWN_KEY.format(model_id=model_id, label=spec.label if spec else provider))
 
 
+def _clear_on_own_key(workspace: UUID, model_id: str, provider: str) -> bool:
+    """May a call on ``workspace``'s own key go to ``model_id`` on ``provider``: the workspace named that
+    deployment itself, or the install has no deployment of the name? Read in a session of its own, from
+    the workspace's own rows and the install's only."""
+    db = _open_session()
+    try:
+        if row_for_call(db, model_id, workspace, provider) is not None:
+            return True
+        return row_for_call(db, model_id, None, provider) is None
+    finally:
+        db.close()
+
+
+def install_deployment_sentence(provider: str) -> str:
+    """The sentence the model choice gives for the install's deployment while a workspace is on its own key
+    (``model_choice.DEPLOYMENT_LANE_MESSAGES``), so a save and a call refuse in the same words."""
+    from core.llm.no_key import provider_label
+    from services.model_choice import (
+        DEPLOYMENT_LANE_MESSAGES,
+        DEPLOYMENT_PROVIDER_NAMES,
+        REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY,
+    )
+
+    name = DEPLOYMENT_PROVIDER_NAMES.get(provider) or provider_label(provider)
+    return DEPLOYMENT_LANE_MESSAGES[REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY].format(name=name)
+
+
+def _refuse_an_install_deployment_on_its_key(llm_config: Any, workspace: UUID, provider: str) -> None:
+    """Raise ``ModelNotAdded`` for a call on the workspace's own key (``is_byok``) to a deployment named on
+    the install's own Azure (a row with no workspace, PRD-287 US-307) that the workspace has not named
+    itself: the deployment is on the install's resource, so the workspace's own key and endpoint never
+    reach it. Such a call comes from an agent saved on the install's deployment before the workspace
+    switched "use my key" on. The sentence is the model choice's (:func:`install_deployment_sentence`).
+
+    A name the workspace named itself goes ahead, as does one the install has not named (the workspace's
+    own resource answers for it). That answer is remembered for ``FOUND_TTL_SECONDS`` per workspace,
+    provider and name, and dropped when the workspace names or removes the deployment
+    (:func:`forget_deployment`); a deployment the install names afterwards is refused once that time
+    has passed. A refusal is never remembered; a failed read refuses the call and is not remembered."""
+    model_id = getattr(llm_config, "model", None) or ""
+    key = _not_named_key(workspace, provider, model_id)
+    if _fresh(_own_lane_clear, key):
+        return
+    try:
+        clear = _clear_on_own_key(workspace, model_id, provider)
+    except Exception as exc:
+        logger.exception("Could not look up %s on %s for workspace %s", model_id, provider, workspace)
+        raise ModelNotAdded(NAMED_CHECK_FAILED.format(model_id=model_id)) from exc
+    if not clear:
+        raise ModelNotAdded(install_deployment_sentence(provider))
+    _own_lane_clear[key] = time.monotonic() + FOUND_TTL_SECONDS
+
+
 def refuse_a_model_not_added(llm_config: Any, workspace_id: Any, is_byok: bool = False) -> None:
     """Raise ``ModelNotAdded`` for a call with no row it may run on:
 
     - an ``own_server`` call whose model has no active row for the server that receives it;
     - a call to a deployment the workspace named on Azure that is not on the workspace's own key
-      (``is_byok``, as ``key_resolver`` resolved it): never served on the install's Azure.
+      (``is_byok``, as ``key_resolver`` resolved it): never served on the install's Azure;
+    - a call on the workspace's own Azure key to a deployment named on the install's Azure that the
+      workspace has not named itself: never sent to the workspace's own resource.
 
     Any other call passes untouched. ``LLMManager`` passes the workspace the call is priced for
     (``usage_tracker.calling_workspace``). Reads the database: run it off the event loop (``LLMManager``
