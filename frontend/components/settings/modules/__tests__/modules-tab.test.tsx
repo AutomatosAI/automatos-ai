@@ -237,6 +237,22 @@ describe('Switch off', () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['menu'] }))
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['modules', 'ws-1'] })
   })
+
+  it('an answer with no module (its package was removed) is still a switch off: shown, closed, refreshed', async () => {
+    serve(ROWS_BY_STATE.on)
+    api.switchModuleOff.mockResolvedValue({ module: null })
+    const { row, client } = await renderTab()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    fireEvent.click(within(row).getByRole('button', { name: SWITCH_OFF }))
+
+    const dialog = await screen.findByTestId('module-switch-off-dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: SWITCH_OFF_CONFIRM }))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Module switched off.'))
+    await waitFor(() => expect(screen.queryByTestId('module-switch-off-dialog')).toBeNull())
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['menu'] })
+  })
 })
 
 describe('the list', () => {

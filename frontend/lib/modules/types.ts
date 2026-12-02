@@ -98,9 +98,9 @@ export interface ModuleSwitchOnResult {
   readonly key: ModuleMintedKey | null
 }
 
-/** `POST /api/modules/{id}/off`: the row after the switch. */
+/** `POST /api/modules/{id}/off`: the row after the switch; null when the module's package was removed. */
 export interface ModuleSwitchOffResult {
-  readonly module: ModuleRow
+  readonly module: ModuleRow | null
 }
 
 /** `POST /api/modules/{id}/install-request`: the Task filed, or the one already open. */
