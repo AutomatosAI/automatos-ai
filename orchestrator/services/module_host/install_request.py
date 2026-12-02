@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core.models.core import BoardTask
-from services.module_host.module_keys import module_tag
+from services.module_host.module_keys import INSTALL_TAG, module_tag
 from services.module_host.packages import Actor, audit_row
 from services.module_host.presence import FORM_SERVICE, has_built_in_part
 from services.module_host.rows import ENDED_TICKET_STATUSES
@@ -36,7 +36,6 @@ from services.module_host.switching import locked_choice
 from services.ticket_numbers import ticket_number
 
 INSTALL_REQUESTED = "module:install_requested"
-INSTALL_TAG = "module-install"
 SOURCE_TYPE = "module_install"
 REVIEW_BY_A_PERSON = "human"
 

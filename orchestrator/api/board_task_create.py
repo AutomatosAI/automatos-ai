@@ -40,7 +40,7 @@ from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
-from services.module_host.module_keys import module_tag
+from services.module_host.module_keys import is_host_tag, module_tag
 from services.ticket_numbers import ticket_number
 
 logger = logging.getLogger(__name__)
@@ -87,15 +87,16 @@ def created_ticket_answer(db: Session, task: BoardTask) -> Dict[str, Any]:
 
 
 def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
-    """``columns`` with the tag ``module:<id>`` added when a module's key files the ticket (PRD-288
-    D17), so the board shows which module made it; the same ``columns`` for anyone else."""
+    """``columns`` with the tag ``module:<id>`` when a module's key files the ticket (PRD-288 D17), so the
+    board shows which module made it; the same ``columns`` for anyone else. Any tag only the module host
+    gives (``module:...``, ``module-install``) that the key sent is dropped first: a module names itself
+    and no other."""
     module_id = getattr(ctx, "module_id", None)
     if not module_id:
         return columns
     tags = columns.get("tags")
     listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
-    tag = module_tag(module_id)
-    return {**columns, "tags": listed if tag in listed else [*listed, tag]}
+    return {**columns, "tags": [*(tag for tag in listed if not is_host_tag(tag)), module_tag(module_id)]}
 
 
 def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],

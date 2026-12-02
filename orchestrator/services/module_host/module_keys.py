@@ -16,7 +16,9 @@ module in that workspace (``revoke_module_keys``), in the same transaction as th
 module's package revokes every active key of that module in every workspace (``revoke_keys_everywhere``),
 in the same transaction as the removal.
 
-``module_tag`` is the tag a board ticket filed by a module's key carries (``module:<id>``).
+``module_tag`` is the tag a board ticket filed by a module's key carries (``module:<id>``). Only the
+host gives tags of that form, and ``module-install`` (``INSTALL_TAG``, an install request's ticket):
+``is_host_tag`` names them, so a module's key can't send one of its own.
 """
 from __future__ import annotations
 
@@ -32,7 +34,9 @@ from services.module_host.manifest import Manifest
 
 MODULE_KEY_TYPE = "server"
 MODULE_KEY_NAME = "Module {module_id}"
-MODULE_TAG = "module:{module_id}"
+MODULE_TAG_PREFIX = "module:"
+MODULE_TAG = MODULE_TAG_PREFIX + "{module_id}"
+INSTALL_TAG = "module-install"
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,11 @@ class MintedKey:
 def module_tag(module_id: str) -> str:
     """The tag ``module:<id>`` that marks what a module did."""
     return MODULE_TAG.format(module_id=module_id)
+
+
+def is_host_tag(tag: Any) -> bool:
+    """A tag only the module host gives: ``module:<id>`` or ``module-install``."""
+    return isinstance(tag, str) and (tag.startswith(MODULE_TAG_PREFIX) or tag == INSTALL_TAG)
 
 
 def add_module_key(db: Session, workspace_id: Any, manifest: Manifest) -> Optional[MintedKey]:
@@ -84,6 +93,6 @@ def revoke_keys_everywhere(db: Session, module_id: str) -> int:
 
 
 __all__ = [
-    "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MintedKey", "add_module_key", "module_tag", "revoke_keys_everywhere",
-    "revoke_module_keys",
+    "INSTALL_TAG", "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MODULE_TAG_PREFIX", "MintedKey", "add_module_key",
+    "is_host_tag", "module_tag", "revoke_keys_everywhere", "revoke_module_keys",
 ]

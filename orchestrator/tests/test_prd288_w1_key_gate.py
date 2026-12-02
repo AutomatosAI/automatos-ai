@@ -10,7 +10,8 @@ Every server key is resolved in ``core.auth.hybrid._resolve_sdk_key_context`` (t
 * a write that passes leaves one ``audit_logs`` row: ``actor_type`` ``module``, the module, the key,
   the method and the route's template, never the raw path; when that row cannot be written the write
   is refused (503) with a sentence that leaks nothing, and the failure is logged;
-* the context carries ``module_id``, and a ticket it files is tagged ``module:<id>``.
+* the context carries ``module_id``, and a ticket it files is tagged ``module:<id>``; any ``module:...``
+  or ``module-install`` tag the key sent is dropped, so it never carries another module's tag.
 
 A key with no ``module_id`` behaves exactly as before: the same answer, and not one more query.
 The widget plane refuses a module's key outright.
@@ -269,6 +270,20 @@ def test_the_module_tag_is_added_once_to_whatever_tags_were_given(tags, expected
     assert board_task_create.with_module_tag(ctx, once) == once
     columns = {"tags": tags}
     assert board_task_create.with_module_tag(SimpleNamespace(module_id=None), columns) is columns
+
+
+def test_a_module_s_key_cannot_send_another_module_s_tag_or_the_install_tag():
+    ctx = SimpleNamespace(module_id="acme.stock")
+    sent = {"tags": ["stock", "module:acme.other", "module-install", "module:acme.stock", "modules", 7]}
+    assert board_task_create.with_module_tag(ctx, sent)["tags"] == ["stock", "modules", 7, "module:acme.stock"]
+    assert board_task_create.with_module_tag(ctx, {"tags": "module:acme.other"})["tags"] == ["module:acme.stock"]
+
+
+def test_a_ticket_a_module_s_key_files_carries_only_its_own_module_tag(db, ws, module):
+    ctx = _resolve(db, module.secret)
+    columns = board_task_create.new_ticket_columns(db, ws, {"title": "Count", "tags": ["module:acme.other"]})
+    task = board_task_create.file_ticket(db, ctx, columns)
+    assert task.tags == [module_tag(module.id)]
 
 
 # --------------------------------------------------------------------------- the widget plane
