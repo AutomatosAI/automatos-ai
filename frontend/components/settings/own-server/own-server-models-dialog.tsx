@@ -24,7 +24,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import type { ModelInfo } from '@/hooks/use-model-api'
+import type { CatalogModel } from '@/components/models/model-types'
 import type { ApiHttpError } from '@/lib/api-client'
 import { AddedModelList } from './added-model-list'
 import type { OwnServerModelCreate, ServerModel, ServerModelFormTarget } from './own-server-types'
@@ -89,7 +89,7 @@ function OwnServerModelsPanel() {
     add.mutate(body, { onSuccess: done(`${body.model_id} added`), onError: showRefusal })
   }
 
-  function handleRemove(model: ModelInfo) {
+  function handleRemove(model: CatalogModel) {
     setRefusal(null)
     remove.mutate(model.id, {
       onSuccess: () => toast.success(`${model.model_id} removed`),

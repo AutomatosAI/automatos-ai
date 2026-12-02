@@ -4,14 +4,17 @@
  * PRD-285 §5.4: the data behind "Models on your server".
  *
  * - What the server lists: `GET …/own-server/models/available` (asks the workspace's own server).
- * - What is added: the workspace's installed models (`useWorkspaceModels`, the agent model
- *   picker's own query) whose route is `own_server`. Every change refreshes that query, so the
- *   picker shows an added model and drops a removed one without a reload.
+ * - What is added: the catalogue's models on `own_server` (`GET /api/marketplace/llm/catalog?provider=own_server`,
+ *   PRD-287 §4.3), which lists this workspace's own server's rows and no other workspace's. Every change
+ *   refreshes the catalogue's queries (MODEL_CATALOG_KEY), so the model popup shows an added model and drops
+ *   a removed one without a reload.
  */
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MODEL_CATALOG_KEY, fetchCatalogPage } from '@/components/models/catalog-query'
+import { NO_FILTERS } from '@/components/models/model-types'
+import type { CatalogAnswer, CatalogModel } from '@/components/models/model-types'
 import { apiClient, type ApiHttpError } from '@/lib/api-client'
-import { useWorkspaceModels, type ModelInfo } from '@/hooks/use-model-api'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { WHERE_CALLS_GO_KEY } from '../use-where-calls-go'
 import {
@@ -27,8 +30,14 @@ import {
 export const ownServerAvailableKey = (workspaceId: string | null) =>
   ['own-server-models-available', workspaceId] as const
 
-/** The installed-model queries an add, a change or a remove makes stale. */
-const INSTALLED_MODEL_KEYS = [['workspace-models']] as const
+/**
+ * The catalogue's largest page (`limit` ≤ 1000 on the route): more than a server's list may hold
+ * (`MAX_LISTED_MODELS`, 500), so every added model is in one answer.
+ */
+const ADDED_MODELS_LIMIT = 1000
+
+export const ownServerAddedKey = (workspaceId: string | null) =>
+  [...MODEL_CATALOG_KEY, workspaceId, 'own-server-added'] as const
 
 /**
  * What the workspace's own server lists; a refusal is not retried. Only the open dialog's panel
@@ -44,11 +53,19 @@ export function useAvailableServerModels() {
   })
 }
 
-/** The models already added from the workspace's own server. */
+/** The models already added from the workspace's own server: the catalogue's rows on `own_server`. */
 export function useAddedServerModels() {
-  const { data, isLoading } = useWorkspaceModels()
-  const models = useMemo<ModelInfo[]>(
-    () => (data ?? []).filter((m) => m.serving_provider === OWN_SERVER_PROVIDER),
+  const { workspaceId } = useWorkspace()
+  const { data, isLoading } = useQuery<CatalogAnswer>({
+    queryKey: ownServerAddedKey(workspaceId),
+    queryFn: () => fetchCatalogPage({
+      purpose: 'list', search: '', filters: NO_FILTERS, includeNoTools: true, provider: OWN_SERVER_PROVIDER,
+      offset: 0, limit: ADDED_MODELS_LIMIT,
+    }),
+    enabled: !!workspaceId,
+  })
+  const models = useMemo<CatalogModel[]>(
+    () => (data?.models ?? []).filter((m) => m.serving_provider === OWN_SERVER_PROVIDER),
     [data],
   )
   return { models, isLoading }
@@ -59,18 +76,18 @@ export function useOwnServerModelMutations() {
   const queryClient = useQueryClient()
   const { workspaceId } = useWorkspace()
   const refresh = () => {
-    INSTALLED_MODEL_KEYS.forEach((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] }))
+    queryClient.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })
     queryClient.invalidateQueries({ queryKey: [...ownServerAvailableKey(workspaceId)] })
     queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
   }
 
-  const add = useMutation<ModelInfo, ApiHttpError, OwnServerModelCreate>({
-    mutationFn: (body) => apiClient.post<ModelInfo>(OWN_SERVER_MODELS_PATH, body),
+  const add = useMutation<CatalogModel, ApiHttpError, OwnServerModelCreate>({
+    mutationFn: (body) => apiClient.post<CatalogModel>(OWN_SERVER_MODELS_PATH, body),
     onSuccess: refresh,
   })
 
-  const update = useMutation<ModelInfo, ApiHttpError, { id: number; changes: OwnServerModelChanges }>({
-    mutationFn: ({ id, changes }) => apiClient.patch<ModelInfo>(`${OWN_SERVER_MODELS_PATH}/${id}`, changes),
+  const update = useMutation<CatalogModel, ApiHttpError, { id: number; changes: OwnServerModelChanges }>({
+    mutationFn: ({ id, changes }) => apiClient.patch<CatalogModel>(`${OWN_SERVER_MODELS_PATH}/${id}`, changes),
     onSuccess: refresh,
   })
 

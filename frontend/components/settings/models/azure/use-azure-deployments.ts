@@ -3,8 +3,7 @@
 /**
  * PRD-287 US-204 and US-307 — the deployments of one scope (a workspace's or the install's): the list, and
  * name, change and remove. Each refusal reaches the caller with the server's `detail` as its message. A
- * change refreshes the list, the model popup's reads (MODEL_CATALOG_KEY) and the installed-model list the
- * remaining pickers read.
+ * change refreshes the list and the model popup's reads (MODEL_CATALOG_KEY).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -27,7 +26,6 @@ export function useAzureDeployments(scope: DeploymentScope) {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: [...key] })
     void queryClient.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })
-    void queryClient.invalidateQueries({ queryKey: ['workspace-models'] })
   }
   const list = useQuery<AzureDeployment[], Error>({
     queryKey: key,
