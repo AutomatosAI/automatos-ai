@@ -42,6 +42,8 @@ import copy
 import logging
 from typing import Any, Optional, Tuple
 
+from core import editions
+
 logger = logging.getLogger(__name__)
 
 
@@ -390,6 +392,21 @@ def exposure_for_enterprise_edition(tiers: Optional[dict] = None) -> dict:
         "marketplace_depth": max(int(base.get("marketplace_depth") or 1), _max_marketplace_depth(resolved)),
         "nav": _nav_exposure({}, declares_families=False),
     }
+
+
+def exposure_for_workspace(workspace: Any) -> dict:
+    """PRD-284 US-301: the exposure ``workspace`` gets, by the edition's ``exposure_profile``.
+
+    ``plan`` (saas) derives it from the workspace's plan, no plan being the entry tier; ``enterprise``
+    and ``local`` give their unrestricted profiles. ``GET /api/workspaces/current`` serves it, and
+    the menu (PRD-288, ``services/core_menu``) hides an entry its ``nav`` says false.
+    """
+    profile = editions.current().exposure_profile
+    if profile == editions.EXPOSURE_PLAN:
+        return exposure_for_plan(workspace.plan or "basic")
+    if profile == editions.EXPOSURE_ENTERPRISE:
+        return exposure_for_enterprise_edition()
+    return exposure_for_local_edition()
 
 
 # --------------------------------------------------------------------------- #

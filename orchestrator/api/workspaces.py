@@ -15,11 +15,11 @@ from pydantic import BaseModel
 from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
-from core import editions
 from core.database.database import get_db
 from core.models import Agent
 from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
+from services.plan_tiers import exposure_for_workspace
 from services.workspace_view import ai_providers_or_none, masked_settings
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
 from services.orchestrator_auto_agent import (
@@ -66,22 +66,6 @@ _ALLOWED_INTEGRATION_KEYS = {
 
 # Integration keys whose value is a trust trigger_mode, validated on save.
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
-
-
-def _exposure_for_workspace(workspace: Workspace) -> Dict[str, Any]:
-    """PRD-284 US-301: resolve workspace exposure from the edition's capability."""
-    from services.plan_tiers import (
-        exposure_for_enterprise_edition,
-        exposure_for_local_edition,
-        exposure_for_plan,
-    )
-
-    profile = editions.current().exposure_profile
-    if profile == editions.EXPOSURE_PLAN:
-        return exposure_for_plan(workspace.plan or "basic")
-    if profile == editions.EXPOSURE_ENTERPRISE:
-        return exposure_for_enterprise_edition()
-    return exposure_for_local_edition()
 
 
 @router.get("/current")
@@ -141,7 +125,7 @@ def get_current_workspace(
         # PRD-222 W2·S1b (US-024) & PRD-284 US-301: exposure profile resolved from
         # editions.current().exposure_profile — plan-derived in SaaS, unrestricted
         # local or enterprise edition otherwise (hidden ≠ deleted, D5).
-        "exposure": _exposure_for_workspace(workspace),
+        "exposure": exposure_for_workspace(workspace),
         # PRD-222 W1S2: server-side onboarding stage + trial snapshot ({stage,
         # trial}). Field addition only — no new route (route-manifest unchanged).
         # PRD-222 W2·S6 (US-022) retired the legacy new-workspace boolean — its
