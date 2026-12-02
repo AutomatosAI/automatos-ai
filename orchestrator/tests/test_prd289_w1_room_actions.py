@@ -26,6 +26,7 @@ import pytest
 from consumers.chatbot.service import build_tool_caller_context
 from core.models.core import Chat
 from core.security.room_turn import RoomTurn, room_turn
+from modules.tools.discovery import room_reads
 from modules.tools.discovery.room_reads import (KEPT_OUT_OF_A_ROOM, NOT_IN_A_ROOM, NOT_READ_HERE, NOT_READ_IN_A_ROOM,
                                                 NOT_STARTED_HERE, PERSON_PARAMS, STARTS_WORK_ELSEWHERE,
                                                 kept_to_the_room)
@@ -101,6 +102,8 @@ def probe(monkeypatch):
     monkeypatch.setitem(live._actions, PROBE, ActionDefinition(
         name=PROBE, description="PRD-289 probe", category="t", permission_level="read",
         parameters={"type": "object", "properties": {}, "required": []}, admin_only=True))
+    # the probe stands for an admin-only action classified as allowed in a room
+    monkeypatch.setattr(room_reads, "ALLOWED_IN_A_ROOM", room_reads.ALLOWED_IN_A_ROOM | {PROBE})
 
 
 def _admins_room(world):
