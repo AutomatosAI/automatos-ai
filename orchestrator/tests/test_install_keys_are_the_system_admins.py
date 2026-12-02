@@ -314,6 +314,64 @@ def test_removing_refuses_a_name_that_is_not_a_provider_and_touches_nothing(inst
     assert _rows(install) == [("github_api", install.install_ws, True), ("github", install.install_ws, True)]
 
 
+# ---------------------------------------------------------------------------
+# The save: bounded, usable again, and on the audit record
+# ---------------------------------------------------------------------------
+
+
+def _audits(world) -> list:
+    db = world.sessions()
+    try:
+        return [(row.credential_id, row.action, row.user_id, row.ip_address, row.success, row.audit_metadata)
+                for row in db.query(CredentialAuditLog).order_by(CredentialAuditLog.id).all()]
+    finally:
+        db.close()
+
+
+def _credential_ids(world) -> list:
+    db = world.sessions()
+    try:
+        return [row.id for row in db.query(Credential).order_by(Credential.id).all()]
+    finally:
+        db.close()
+
+
+def test_the_install_s_key_has_a_bounded_length():
+    field = user_api_keys.PlatformKeyCreate.model_json_schema()["properties"]["api_key"]
+    assert field["maxLength"] == user_api_keys.KEY_MAX_LENGTH
+
+
+def test_saving_again_makes_an_expired_key_usable(install):
+    _credential(install, install.install_ws, INSTALL_KEY, expires_at=YESTERDAY)
+    assert _lane_key() is None and not _status_says_configured(install)
+
+    saved = _client(install, _context(install.other_ws, "admin")).put(
+        "/api/keys/platform", json={"provider": PROVIDER, "api_key": NEW_KEY})
+
+    assert saved.json() == {"status": "updated", "provider": PROVIDER}
+    assert _lane_key() == NEW_KEY and _status_says_configured(install)
+
+
+def test_each_save_update_and_removal_is_on_the_audit_record_without_the_key(install):
+    _credential(install, None, NO_WORKSPACE_KEY, name="openai")
+    client = _client(install, _context(install.other_ws, "admin"))
+
+    client.put("/api/keys/platform", json={"provider": PROVIDER, "api_key": INSTALL_KEY})
+    client.put("/api/keys/platform", json={"provider": PROVIDER, "api_key": NEW_KEY})
+    client.delete(f"/api/keys/platform/{PROVIDER}")
+
+    no_workspace_id, saved_id = _credential_ids(install)
+    said = {"provider": PROVIDER, "source": user_api_keys.AUDIT_SOURCE}
+    assert _audits(install) == [
+        (saved_id, user_api_keys.AUDIT_CREATED, "1", "testclient", True, said),
+        (saved_id, user_api_keys.AUDIT_UPDATED, "1", "testclient", True, said),
+        (no_workspace_id, user_api_keys.AUDIT_REMOVED, "1", "testclient", True, said),
+        (saved_id, user_api_keys.AUDIT_REMOVED, "1", "testclient", True, said),
+    ]
+    for key in (INSTALL_KEY, NEW_KEY, NO_WORKSPACE_KEY):
+        assert key not in str(_audits(install))
+
+
 def test_with_no_install_workspace_saving_and_removing_are_refused_with_the_setting_named(install, monkeypatch):
     monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "")
     monkeypatch.setattr(config, "DEFAULT_WORKSPACE_ID", "")
