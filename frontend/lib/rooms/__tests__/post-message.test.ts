@@ -24,14 +24,14 @@ function turnFrame(agentId: number, agentName: string, replyTo: string): string 
   return `d:${JSON.stringify({ type: 'room-turn', data: { agentId, agentName, replyTo } })}\n`
 }
 
-function streamResponse(chunks: readonly string[], messageId = 'm-1'): Response {
+function streamResponse(chunks: readonly string[], messageId: string | null = 'm-1'): Response {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
       controller.close()
     },
   })
-  const headers = new Headers({ 'content-type': 'text/plain; charset=utf-8', [MESSAGE_ID_HEADER]: messageId })
+  const headers = new Headers({ 'content-type': 'text/plain; charset=utf-8', ...(messageId ? { [MESSAGE_ID_HEADER]: messageId } : {}) })
   return { ok: true, status: 200, headers, body } as unknown as Response
 }
 
@@ -122,6 +122,31 @@ describe('postRoomMessage', () => {
       { agentId: 7, agentName: 'Auto', replyTo: 'm-1', text: 'Hello from Auto' },
       { agentId: 9, agentName: 'Researcher', replyTo: 'm-1', text: 'Found it' },
     ])
+  })
+
+  it('takes the saved id from the first room-turn when the header is not shown (across origins)', async () => {
+    const lines = `${turnFrame(7, 'Auto', 'm-9')}0:"Hi"\n${turnFrame(9, 'Researcher', 'm-9')}0:"Yes"\n`
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([lines], null)))
+    const seen = handlers()
+    const outcome = await postRoomMessage('room-1', INPUT, seen, new AbortController().signal)
+    expect(outcome).toEqual({ kind: 'streamed', messageId: 'm-9', error: null })
+    expect(seen.onPosted).toHaveBeenCalledTimes(1)
+    expect(seen.onPosted).toHaveBeenCalledWith('m-9')
+  })
+
+  it('prefers the header to the room-turn, and tells it once', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([`${turnFrame(7, 'Auto', 'other')}0:"Hi"\n`], 'm-1')))
+    const seen = handlers()
+    expect(await postRoomMessage('room-1', INPUT, seen, new AbortController().signal)).toMatchObject({ messageId: 'm-1' })
+    expect(seen.onPosted).toHaveBeenCalledTimes(1)
+    expect(seen.onPosted).toHaveBeenCalledWith('m-1')
+  })
+
+  it('is still a sent message with neither the header nor a room-turn', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(['d:{"type":"finish"}\n'], null)))
+    const seen = handlers()
+    expect(await postRoomMessage('room-1', INPUT, seen, new AbortController().signal)).toEqual({ kind: 'streamed', messageId: null, error: null })
+    expect(seen.onPosted).not.toHaveBeenCalled()
   })
 
   it('ends a stream that carried an error frame with its sentence', async () => {

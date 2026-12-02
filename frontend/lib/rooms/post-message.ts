@@ -33,7 +33,11 @@ export interface RoomTurn {
 }
 
 export interface RoomPostHandlers {
-  /** The person's message is saved, with this id (the stream's header). */
+  /**
+   * The person's message is saved, with this id: the `X-Room-Message-Id` header when the browser shows it (across
+   * origins only if the server's CORS list exposes it), else the `replyTo` of the first room-turn frame. A stream with
+   * neither never calls it; the refetch at its end still puts the saved rows in place.
+   */
   readonly onPosted: (messageId: string) => void
   /** The replies so far, every time one changes. */
   readonly onTurns: (turns: readonly RoomTurn[]) => void
@@ -133,19 +137,39 @@ async function refusalOf(response: Response): Promise<RoomPostOutcome> {
   return { kind: 'refused', status: response.status, message: sentence ?? REFUSED_FALLBACK }
 }
 
+interface MessageIdTracker {
+  readonly onTurns: RoomPostHandlers['onTurns']
+  readonly messageId: () => string | null
+}
+
+/** The saved message's id: the header's, or else the first room-turn's `replyTo`, told to `onPosted` once. */
+function trackMessageId(fromHeader: string | null, handlers: RoomPostHandlers): MessageIdTracker {
+  let known = fromHeader
+  if (known) handlers.onPosted(known)
+  const onTurns = (turns: readonly RoomTurn[]) => {
+    const named = known === null ? turns.find((turn) => turn.replyTo)?.replyTo ?? null : null
+    if (named) {
+      known = named
+      handlers.onPosted(named)
+    }
+    handlers.onTurns(turns)
+  }
+  return { onTurns, messageId: () => known }
+}
+
 /** Read the replies of a message that is already saved: a broken stream is the reply's error, never a failed send. */
 async function streamedOutcome(
   body: ReadableStream<Uint8Array>,
-  messageId: string | null,
-  handlers: RoomPostHandlers,
+  tracker: MessageIdTracker,
   signal: AbortSignal,
 ): Promise<RoomPostOutcome> {
   try {
-    return { kind: 'streamed', messageId, error: await readRoomStream(body, handlers.onTurns) }
+    const error = await readRoomStream(body, tracker.onTurns)
+    return { kind: 'streamed', messageId: tracker.messageId(), error }
   } catch (error) {
     if (signal.aborted) throw error
     console.warn(LOG_PREFIX, 'the reply stream broke off after the message was saved', error)
-    return { kind: 'streamed', messageId, error: REPLY_INTERRUPTED }
+    return { kind: 'streamed', messageId: tracker.messageId(), error: REPLY_INTERRUPTED }
   }
 }
 
@@ -154,10 +178,9 @@ async function outcomeOf(response: Response, handlers: RoomPostHandlers, signal:
   if ((response.headers.get('content-type') ?? '').includes(JSON_TYPE)) {
     return { kind: 'saved', message: (await response.json()) as RoomMessage }
   }
-  const messageId = response.headers.get(MESSAGE_ID_HEADER)
-  if (messageId) handlers.onPosted(messageId)
-  if (!response.body) return { kind: 'streamed', messageId, error: null }
-  return streamedOutcome(response.body, messageId, handlers, signal)
+  const tracker = trackMessageId(response.headers.get(MESSAGE_ID_HEADER) || null, handlers)
+  if (!response.body) return { kind: 'streamed', messageId: tracker.messageId(), error: null }
+  return streamedOutcome(response.body, tracker, signal)
 }
 
 /** Post one message, and read the agents' replies when it mentioned any. Never throws. */
