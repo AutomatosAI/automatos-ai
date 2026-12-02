@@ -194,3 +194,26 @@ def test_the_same_call_by_another_members_mention_never_rides_the_askers_card(wo
     assert key() == f"{call[0]}:{old}"
     assert len({key(), key(world.outsider), key(world.admin)}) == 3
     assert seen == [key(world.outsider)]
+
+
+@pytest.mark.parametrize("in_a_room", [True, False], ids=["a rooms card", "a card raised in a persons chat"])
+def test_answering_a_rooms_card_remembers_nothing(world, room, monkeypatch, in_a_room):
+    """The owner's click on a call's card is remembered as a decision; on a room's card nothing is stored: what is
+    said in a room stays in the room."""
+    from unittest.mock import AsyncMock
+
+    from services import click_memory
+
+    stored = AsyncMock(return_value={"success": True})
+    monkeypatch.setattr(click_memory, "_store", stored)
+    chat = room if in_a_room else Chat(user_id=world.outsider.pk, workspace_id=world.home, title="Out's notes")
+    if not in_a_room:
+        world.db.add(chat)
+        settle(world.db)
+    card = _card(world, chat.id, world.outsider)
+
+    answer = asyncio.run(click_memory.remember_the_click(world.db, NS(workspace_id=world.home), card,
+                                                         click_memory.APPROVED))
+
+    assert (answer is None) is in_a_room
+    assert stored.await_count == (0 if in_a_room else 1)
