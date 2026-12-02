@@ -100,7 +100,9 @@ class ProviderCatalogSync:
 
     def sync_openrouter(self) -> Dict[str, Any]:
         result = OpenRouterSyncService(self.db).run_full_sync()
-        if result.get("status") == "skipped":
+        # PRD-287 R9: a skipped, failed or empty fetch changes no model's state (the projection would
+        # put back a route deprecated since, from a cache the fetch did not refresh).
+        if result.get("status") != "completed" or not result.get("models_synced"):
             return result
         result["projection"] = self.project_openrouter_cache()
         return result
@@ -121,17 +123,7 @@ class ProviderCatalogSync:
         for cached in rows:
             self._upsert_route("openrouter", cached.model_id, self._values_from_cache(cached))
             kept.append(cached.model_id)
-        deprecated = 0
-        if kept:
-            deprecated = (
-                self.db.query(LLMModel)
-                .filter(
-                    LLMModel.serving_provider == "openrouter",
-                    LLMModel.status == "active",
-                    ~LLMModel.model_id.in_(kept),
-                )
-                .update({"status": "deprecated"}, synchronize_session=False)
-            )
+        deprecated = self._deprecate_unlisted("openrouter", kept)
         self.db.commit()
         logger.info(
             "[CatalogSync] projected %d OpenRouter rows into llm_models (%d deprecated)",
@@ -205,15 +197,7 @@ class ProviderCatalogSync:
                 synced += 1
             # Routes NVIDIA no longer lists (or that the chat filter now excludes)
             # stop being offered; installs keep their row, marked deprecated.
-            deprecated = (
-                self.db.query(LLMModel)
-                .filter(
-                    LLMModel.serving_provider == "nvidia",
-                    LLMModel.status == "active",
-                    ~LLMModel.model_id.in_(kept),
-                )
-                .update({"status": "deprecated"}, synchronize_session=False)
-            )
+            deprecated = self._deprecate_unlisted("nvidia", kept)
 
             finished = datetime.utcnow()
             job.status = "completed"
@@ -245,6 +229,22 @@ class ProviderCatalogSync:
             self.db.commit()
             logger.error("[CatalogSync] NVIDIA sync failed: %s", exc)
             raise
+
+    def _deprecate_unlisted(self, serving_provider: str, kept: List[str]) -> int:
+        """Active routes of ``serving_provider`` missing from ``kept`` are marked deprecated. An empty
+        ``kept`` (an empty answer, or one with no chat model) deprecates nothing (PRD-287 R9)."""
+        if not kept:
+            return 0
+        deprecated = (
+            self.db.query(LLMModel)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.status == "active",
+                ~LLMModel.model_id.in_(kept),
+            )
+            .update({"status": "deprecated"}, synchronize_session=False)
+        )
+        return int(deprecated or 0)
 
     @staticmethod
     def _fetch_nvidia_ids(api_key: Optional[str]) -> List[str]:

@@ -1,0 +1,119 @@
+"""A provider's model list refreshes itself (PRD-287 R3 and R9, US-103).
+
+Two callers run the catalogue syncs (``core.services.provider_catalog_sync``) without a person pressing
+Sync:
+
+* **A Save that passes.** ``POST /api/keys`` hands a key that passed its check here
+  (``refresh_after_save``). A provider with a list to refresh (``SYNCABLE_PROVIDERS``) is refreshed on a
+  thread of its own, in its own session, so the Save never waits for it and never fails because of it.
+  The refresh reads the list the way that provider's Sync does: Anthropic's with the key the workspace's
+  calls use (its own, just saved), so it retires nothing (R9); OpenRouter's and NVIDIA's public lists.
+  One refresh per provider runs at a time.
+* **The daily job** (``services.model_catalog_scheduler``), which refreshes every syncable provider
+  the install can call (``refresh_install_catalogs``): one the install has a key for of its own, never
+  a workspace's.
+
+A sync that fails is recorded as a failed job by the sync itself, and logged here; it is never raised
+into a Save. An unreachable, failing or empty answer changes no model's state (the syncs' own guards).
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any, Dict, Optional, Set
+
+logger = logging.getLogger(__name__)
+
+REFRESH_THREADS = 1
+SKIPPED = "skipped"
+FAILED = "failed"
+
+_lock = threading.Lock()
+_in_flight: Set[str] = set()
+_executor: Optional[ThreadPoolExecutor] = None
+
+
+def refresh_after_save(provider: str, workspace_id: Any) -> Optional[Future]:
+    """A key for ``provider`` passed its check on Save: refresh that provider's list on a thread of its
+    own when it has one, unless a refresh of it is already running. Returns at once and never raises."""
+    try:
+        from core.services.provider_catalog_sync import SYNCABLE_PROVIDERS
+
+        if provider not in SYNCABLE_PROVIDERS:
+            return None
+        return _submit(provider, workspace_id)
+    except Exception:  # noqa: BLE001 — never raised into the Save that asked
+        logger.exception("[catalog-refresh] the %s list could not be handed to its refresh", provider)
+        return None
+
+
+def _submit(provider: str, workspace_id: Any) -> Optional[Future]:
+    global _executor
+    with _lock:
+        if provider in _in_flight:
+            return None
+        _in_flight.add(provider)
+        if _executor is None:
+            _executor = ThreadPoolExecutor(max_workers=REFRESH_THREADS, thread_name_prefix="catalog-refresh")
+        return _executor.submit(_guarded_refresh, provider, workspace_id)
+
+
+def _guarded_refresh(provider: str, workspace_id: Any) -> str:
+    try:
+        return refresh_catalog(provider, workspace_id)
+    finally:
+        with _lock:
+            _in_flight.discard(provider)
+
+
+def refresh_catalog(provider: str, workspace_id: Any = None) -> str:
+    """Run ``provider``'s catalogue sync in a session of its own, with the key the workspace's calls use
+    (the install's with no workspace). Answers the sync's status, or ``failed``; never raises."""
+    from core.database.database import SessionLocal
+    from core.services.provider_catalog_sync import ProviderCatalogSync
+
+    db = SessionLocal()
+    try:
+        result = ProviderCatalogSync(db).sync(provider, workspace_id=workspace_id)
+        return str(result.get("status") or "completed")
+    except Exception:  # noqa: BLE001 — the sync recorded its failed job; logged, never raised
+        logger.exception("[catalog-refresh] the %s list could not be refreshed", provider)
+        return FAILED
+    finally:
+        db.close()
+
+
+def install_can_refresh(provider: str) -> bool:
+    """The install has a key of its own for ``provider`` (never a workspace's): presence only."""
+    from core.database.database import SessionLocal
+    from core.llm.key_resolver import resolve_provider_key
+
+    db = SessionLocal()
+    try:
+        resolved = resolve_provider_key(db, provider, agent_name="model catalogue refresh")
+        return bool(resolved is not None and resolved.api_key)
+    finally:
+        db.close()
+
+
+def refresh_install_catalogs() -> Dict[str, str]:
+    """The daily refresh: every syncable provider the install can call, one after the other, each
+    answering its status (``skipped`` for one the install has no key for). Blocking: off the loop."""
+    from core.services.provider_catalog_sync import SYNCABLE_PROVIDERS
+
+    outcomes: Dict[str, str] = {}
+    for provider in SYNCABLE_PROVIDERS:
+        try:
+            can_call = install_can_refresh(provider)
+        except Exception:  # noqa: BLE001 — logged; the other providers are still refreshed
+            logger.exception("[catalog-refresh] could not tell whether the install can call %s", provider)
+            outcomes = {**outcomes, provider: FAILED}
+            continue
+        outcomes = {**outcomes, provider: refresh_catalog(provider) if can_call else SKIPPED}
+    logger.info("[catalog-refresh] the daily refresh of the model lists: %s", outcomes)
+    return outcomes
+
+
+__all__ = ["FAILED", "SKIPPED", "install_can_refresh", "refresh_after_save", "refresh_catalog",
+           "refresh_install_catalogs"]

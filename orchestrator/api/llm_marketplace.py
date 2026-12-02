@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -663,7 +664,8 @@ def sync_status(db: Session = Depends(get_db)):
     return {"last_synced": ProviderCatalogSync(db).last_synced(), "syncable": list(SYNCABLE_PROVIDERS)}
 
 
-@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage")),
+                                               Depends(require_system_admin)])  # PRD-287: install-wide
 def sync_provider(
     provider: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

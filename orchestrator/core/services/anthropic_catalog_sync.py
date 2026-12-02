@@ -27,7 +27,9 @@ id, served by Anthropic:
   (``core.llm.manager.MODEL_COST_MAP``), else it starts unpriced. An existing row with
   no price at all gets that list price on the next sync;
 - ids Anthropic no longer lists are marked ``deprecated`` (installs keep their
-  row), as the OpenRouter and NVIDIA syncs do. An empty answer retires nothing.
+  row), as the OpenRouter and NVIDIA syncs do. An empty answer retires nothing,
+  and neither does a sync read with a workspace's own key (PRD-287 R9: what one
+  workspace's key can see is not the install's list); only the install's key retires.
   An alias Anthropic still answers but does not list is kept: the API lists
   ``claude-sonnet-4-5-20250929``, not ``claude-sonnet-4-5`` or
   ``claude-3-5-sonnet-latest`` (``is_alias_of_listed``), and a deprecated route
@@ -109,7 +111,8 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
     db.add(job)
     db.commit()
     try:
-        result = _sync_listed(catalog, workspace_key(db, workspace_id))
+        resolved = workspace_key(db, workspace_id)
+        result = _sync_listed(catalog, resolved.api_key, retire=not resolved.is_byok)
     except Exception as exc:
         db.rollback()
         _record_failure(db, job, exc)
@@ -123,17 +126,19 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
     return result
 
 
-def workspace_key(db: Session, workspace_id: Any) -> str:
-    """The key that pays for this workspace's Anthropic calls, or ``AnthropicCatalogError``."""
+def workspace_key(db: Session, workspace_id: Any) -> Any:
+    """The key that pays for this workspace's Anthropic calls (``ResolvedKey``: ``is_byok`` says whether
+    it is the workspace's own), or ``AnthropicCatalogError``."""
     from core.llm.key_resolver import resolve_provider_key
 
     resolved = resolve_provider_key(db, PROVIDER, workspace_id=workspace_id, agent_name="anthropic catalogue sync")
     if resolved is None or not resolved.api_key:
         raise AnthropicCatalogError(NO_KEY_MESSAGE)
-    return resolved.api_key
+    return resolved
 
 
-def _sync_listed(catalog: Any, api_key: str) -> Dict[str, Any]:
+def _sync_listed(catalog: Any, api_key: str, retire: bool = True) -> Dict[str, Any]:
+    """Upsert every listed model; retire the unlisted ones only when ``retire`` (the install's key)."""
     models = fetch_anthropic_models(api_key)
     kept: List[str] = []
     for model in models:
@@ -144,7 +149,7 @@ def _sync_listed(catalog: Any, api_key: str) -> Dict[str, Any]:
         )
         price_unpriced_row(catalog.db, model_id)
         kept.append(model_id)
-    deprecated = _deprecate_unlisted(catalog.db, kept)
+    deprecated = _deprecate_unlisted(catalog.db, kept) if retire else 0
     return {
         "provider": PROVIDER, "status": "completed", "models_synced": len(kept),
         "listed": len(models), "deprecated": deprecated,

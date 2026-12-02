@@ -206,7 +206,7 @@ def test_every_enabled_service_starts_in_order_and_one_failing_stops_none(monkey
     asyncio.run(scheduler_boot.start_scheduled_services(object()))
     assert started == ["PlaybookSchedulerService", "TaskReconciler", "WatchTicker", "MemoryJobScheduler",
                        "FieldPromotionJobScheduler", "EdgeBuilderScheduler", "ComposioSyncScheduler",
-                       "scheduled tasks and reconcile", "CoordinatorService"]
+                       "ModelCatalogScheduler", "scheduled tasks and reconcile", "CoordinatorService"]
 
 
 def test_boot_takes_the_scheduler_lock_and_no_longer_uses_a_file_lock():

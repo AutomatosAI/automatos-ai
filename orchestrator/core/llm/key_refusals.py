@@ -90,11 +90,8 @@ def _guarded_recheck(workspace_id: str, provider: str) -> Optional[str]:
 def recheck_key(workspace_id: str, provider: str) -> Optional[str]:
     """Check the key the workspace's calls on ``provider`` use once more, and write what the check
     proves: ``refused`` only when the provider refused the key again. Returns the state written, or None."""
-    from core.credentials.encryption import get_encryption_service
     from core.database.database import SessionLocal
-    from core.llm import key_state  # at call time: it reads the model columns, which the manager must not import
     from core.llm.key_resolver import own_key_row
-    from core.llm.own_server_limits import checks_for
     from core.models.model_catalog_columns import KEY_REFUSED
 
     db = SessionLocal()
@@ -102,18 +99,10 @@ def recheck_key(workspace_id: str, provider: str) -> Optional[str]:
         row = own_key_row(db, provider, workspace_id)
         if row is None or row.check_status == KEY_REFUSED:
             return None
-        raw_key = get_encryption_service().decrypt(row.encrypted_key)
-        with checks_for(workspace_id):  # a check of a saved address counts against this workspace's calls
-            validation = asyncio.run(key_check.validate_provider_key(
-                provider, raw_key, row.base_url, workspace_id=row.provider_workspace_id))
-        state = key_state.state_after_a_background_check(validation)
-        if state is None:
-            return None
-        values = key_state.state_values(state, validation, raw_key)
-        db.execute(_WRITE_STATE, {**values, "id": row.id, "workspace_id": workspace_id})
-        db.commit()
-        logger.warning("[key-refusal] a workspace's %s key was checked again after a refused call: %s",
-                       provider, state)
+        state = check_and_record(db, row)
+        if state is not None:
+            logger.warning("[key-refusal] a workspace's %s key was checked again after a refused call: %s",
+                           provider, state)
         return state
     except Exception:
         db.rollback()
@@ -122,4 +111,26 @@ def recheck_key(workspace_id: str, provider: str) -> Optional[str]:
         db.close()
 
 
-__all__ = ["RECHECK_THREADS", "note_failed_call", "recheck_key"]
+def check_and_record(db: Any, row: Any) -> Optional[str]:
+    """Check the saved key ``row`` once, as Test does, and write what a check nobody watches may prove
+    (``key_state.state_after_a_background_check``), committed. Returns the state written, or None.
+    Shared with the daily check (``core.llm.key_daily_check``); the update names the row and its workspace."""
+    from core.credentials.encryption import get_encryption_service
+    from core.llm import key_state  # at call time: it reads the model columns, which the manager must not import
+    from core.llm.own_server_limits import checks_for
+
+    workspace_id = str(row.workspace_id)
+    raw_key = get_encryption_service().decrypt(row.encrypted_key)
+    with checks_for(workspace_id):  # a check of a saved address counts against this workspace's calls
+        validation = asyncio.run(key_check.validate_provider_key(
+            row.provider, raw_key, row.base_url, workspace_id=row.provider_workspace_id))
+    state = key_state.state_after_a_background_check(validation)
+    if state is None:
+        return None
+    values = key_state.state_values(state, validation, raw_key)
+    db.execute(_WRITE_STATE, {**values, "id": row.id, "workspace_id": workspace_id})
+    db.commit()
+    return state
+
+
+__all__ = ["RECHECK_THREADS", "check_and_record", "note_failed_call", "recheck_key"]

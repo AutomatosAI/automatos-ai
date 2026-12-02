@@ -25,6 +25,7 @@ from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
 from core.llm import key_state
+from core.services import catalog_refresh
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
@@ -304,6 +305,7 @@ async def add_api_key(
     slug = spec.slug if spec else "unknown"
     if validation.valid:
         logger.info("API key saved for provider=%s workspace=%s (valid, BYOK enabled)", slug, ctx.workspace_id)
+        catalog_refresh.refresh_after_save(provider, ctx.workspace_id)  # PRD-287 R3: its own thread, never waited for
     else:
         logger.info("API key saved for provider=%s workspace=%s (failed validation, BYOK NOT enabled)",
                     slug, ctx.workspace_id)
