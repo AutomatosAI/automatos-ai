@@ -12,6 +12,8 @@ chat it posts back to is a room, the post goes through here instead of the perso
   member too: someone who left a room no longer posts into it through their Watch;
 * the room's event is ``notify_room_event`` (ids only, for its members), never ``notify_chat_event`` to
   the creator alone, and no ``auto_message`` notice is sent: push for rooms is mentions only (Wave 4).
+  The save commits the message before the event is queued, so the event is committed here: a NOTIFY is
+  sent only on commit, and a producer may never commit again.
 
 Membership is read here and nowhere else for this path; the messenger has already checked the room is
 in the post's workspace.
@@ -51,8 +53,8 @@ def _notify(db: Any, room: Any, message: Any) -> None:
 
 def post_into_room(db: Any, room: Any, *, parts: List[Mapping[str, Any]], source: Dict[str, Any],
                    author_agent_id: Optional[int], person_id: Optional[int]) -> Optional[Any]:
-    """Save one background message in ``room`` as ``author_agent_id``; the saved row, or None when the
-    post is refused (logged, nothing written)."""
+    """Save one background message in ``room`` as ``author_agent_id`` and send the room's event (both
+    committed); the saved row, or None when the post is refused (logged, nothing written)."""
     why = refusal(db, room, author_agent_id, person_id)
     if why is not None:
         logger.warning("[rooms] background post into room %s refused: %s (origin=%s, agent=%s)",
@@ -60,6 +62,7 @@ def post_into_room(db: Any, room: Any, *, parts: List[Mapping[str, Any]], source
         return None
     message = save_room_message(db, room, parts, author_agent_id=int(author_agent_id), source=source)
     _notify(db, room, message)
+    db.commit()  # the NOTIFY is sent on commit; the save already committed the message
     return message
 
 

@@ -200,7 +200,8 @@ def test_a_member_who_is_not_the_last_owner_leaves_and_nothing_else_changes(worl
 def test_removing_the_last_owner_hands_the_room_over_too(world):
     answer = as_(world, "boss").delete(f"/api/rooms/{world.room.id}/members", params={"type": "user", "id": world.ed.pk})
 
-    assert answer.status_code == 200 and answer.json()["myRole"] is None
+    assert (answer.status_code, answer.json()) == (
+        200, {"id": str(world.room.id), "removed": {"type": "user", "id": world.ed.pk}})  # boss is no member
     assert _shown(world, "vic")[("user", world.vic.pk)] == "owner"
 
 
@@ -211,8 +212,11 @@ def test_a_room_left_to_its_agents_stays_and_only_rooms_manage_manages_it(world)
     assert count(world.db, "SELECT count(*) FROM chats WHERE id = :c", c=world.room.id) == 1
     assert as_(world, "ed").patch(f"/api/rooms/{world.room.id}", json={"title": "Mine?"}).status_code == 404
     renamed = as_(world, "boss").patch(f"/api/rooms/{world.room.id}", json={"title": "Agents only"})
-    assert (renamed.status_code, renamed.json()["myRole"]) == (200, None)
-    assert [(m["type"], m["id"]) for m in renamed.json()["members"]] == [("agent", world.scout)]
+    assert (renamed.status_code, renamed.json()) == (200, {"id": str(world.room.id), "title": "Agents only"})
+    assert count(world.db, "SELECT count(*) FROM chat_members WHERE chat_id = :c AND left_at IS NULL "
+                 "AND agent_id = :a", c=world.room.id, a=world.scout) == 1
+    assert count(world.db, "SELECT count(*) FROM chat_members WHERE chat_id = :c AND left_at IS NULL "
+                 "AND user_id IS NOT NULL", c=world.room.id) == 1  # departed's row: out of the workspace
 
 
 def test_removing_a_member_ends_their_membership_and_someone_who_is_none_is_404(world):
@@ -237,6 +241,42 @@ def test_rooms_manage_manages_any_room_without_being_in_it_and_reads_none(world)
     assert _add(world, "admin", {"type": "agent", "id": helper}).status_code == 201
     assert as_(world, "boss").get(f"/api/rooms/{world.room.id}").status_code == 404
     assert as_(world, "boss").get(f"/api/rooms/{world.room.id}/messages").status_code == 404
+
+
+def test_a_manager_who_is_no_member_is_answered_only_what_their_call_changed(world):
+    helper = agent(world.db, world.home, "Helper")
+    settle(world.db)
+    c, room_key = as_(world, "admin"), str(world.room.id)
+
+    added = c.post(f"/api/rooms/{room_key}/members", json={"type": "agent", "id": helper})
+    removed = c.delete(f"/api/rooms/{room_key}/members", params={"type": "agent", "id": helper})
+    renamed = c.patch(f"/api/rooms/{room_key}", json={"title": "  Ops  "})
+
+    assert (added.status_code, added.json()) == (
+        201, {"id": room_key, "member": {"type": "agent", "id": helper, "role": "member"}})
+    assert (removed.status_code, removed.json()) == (200, {"id": room_key, "removed": {"type": "agent", "id": helper}})
+    assert (renamed.status_code, renamed.json()) == (200, {"id": room_key, "title": "Ops"})
+
+
+def test_a_member_who_manages_is_answered_the_room_as_it_is_now(world):
+    helper = agent(world.db, world.home, "Helper")
+    settle(world.db)
+    c, room_key = as_(world, "ed"), str(world.room.id)
+
+    added = c.post(f"/api/rooms/{room_key}/members", json={"type": "agent", "id": helper}).json()
+    removed = c.delete(f"/api/rooms/{room_key}/members", params={"type": "agent", "id": helper}).json()
+    renamed = c.patch(f"/api/rooms/{room_key}", json={"title": "Ops"}).json()
+
+    assert ("agent", helper) in {(m["type"], m["id"]) for m in added["members"]} and added["myRole"] == "owner"
+    assert ("agent", helper) not in {(m["type"], m["id"]) for m in removed["members"]}
+    assert (renamed["id"], renamed["title"], renamed["myRole"]) == (room_key, "Ops", "owner")
+    assert ("user", world.vic.pk) in {(m["type"], m["id"]) for m in renamed["members"]}
+
+
+def test_a_member_id_past_the_integer_column_is_refused(world):
+    answer = as_(world, "ed").delete(f"/api/rooms/{world.room.id}/members", params={"type": "user", "id": 2**31})
+
+    assert answer.status_code == 422
 
 
 def test_a_member_who_is_not_the_owner_is_told_why(world):

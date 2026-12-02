@@ -182,6 +182,8 @@ def tell_the_chat(db: Session, task: Any, ticket: Any) -> None:
         text=f"Filed board {ticket_label(ticket)}: {ticket.title}",
         source={"origin": "scheduled_task"}, chat_id=str(origin_chat_id),
         link_type="board_task", link_id=str(ticket.id),
-        # PRD-289: the agent that scheduled it says so; in a room, only as an active member.
+        # PRD-289: the agent that scheduled it says so; in a room, only as an active member, and only while
+        # the person who scheduled it (``created_by_user_id``, a Clerk id or a local operator's email) is one.
         author_agent_id=getattr(task, "created_by_agent_id", None),
+        clerk_user_id=getattr(task, "created_by_user_id", None),
     )

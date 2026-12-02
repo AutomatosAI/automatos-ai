@@ -486,7 +486,7 @@ class ScheduledTaskService:
             message=f"[Scheduled task {task_id}] {task.description}",
             db=db,
             origin_chat_id=getattr(task, "origin_chat_id", None),
-            task_id=task_id,
+            task_id=task_id, person=getattr(task, "created_by_user_id", None),
         )
 
     @staticmethod
@@ -539,11 +539,14 @@ class ScheduledTaskService:
         message: str,
         db: Session,
         origin_chat_id: Optional[str] = None,
-        task_id: Optional[int] = None,
+        task_id: Optional[int] = None, person: Optional[str] = None,
     ) -> None:
         """
         Execute a task on the target agent via AgentFactory.
         Same pattern as HeartbeatService._agent_tick().
+
+        ``person`` (PRD-289): the task's ``created_by_user_id``, passed as the posts' ``clerk_user_id``, so a
+        post into a room is refused once the person who scheduled it is no longer an active member.
         """
         try:
             # PRD-234 S3: a Claude Code agent's scheduled task is a board ticket the
@@ -563,7 +566,7 @@ class ScheduledTaskService:
                     from services.chat_messenger import deliver_background_message
                     deliver_background_message(
                         db, workspace_id=workspace_id, text=queued_line(ticket),
-                        source={"origin": "scheduled_task"}, chat_id=str(origin_chat_id),
+                        source={"origin": "scheduled_task"}, chat_id=str(origin_chat_id), clerk_user_id=person,
                         link_type="board_task", link_id=str(ticket.id), author_agent_id=agent_id,
                     )
                 return
@@ -607,8 +610,8 @@ class ScheduledTaskService:
                     text=str(llm_text),
                     source={"origin": "scheduled_task"},
                     chat_id=str(origin_chat_id),
-                    # PRD-289: the agent that ran it; a room's post is its agent's.
-                    link_type="scheduled_task", author_agent_id=agent_id,
+                    # PRD-289: the agent that ran it; a room's post is its agent's, while its scheduler is in it.
+                    link_type="scheduled_task", author_agent_id=agent_id, clerk_user_id=person,
                     link_id=str(task_id) if task_id is not None else None,
                 )
         except Exception as e:

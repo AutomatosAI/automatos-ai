@@ -13,10 +13,14 @@ room (``services.rooms.access.room_for_manager``). A room's owner manages it wha
 role; a holder of ``rooms:manage`` manages any room of the workspace, member or not; a non-member without
 it gets 404 "Room not found", and a member who is neither 403. Like every room route: 404 while
 ``ROOMS_ENABLED`` is off, and refused to a server key and a widget key.
+
+Reading a room always needs membership. Adding, removing and renaming answer a member with the room as it
+is now (its title and roster); a holder of ``rooms:manage`` who is not a member gets the same status with
+only the room's id and what the call changed (``member``, ``removed`` or ``title``).
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -35,6 +39,14 @@ from services.rooms.members import MemberRefused
 router = APIRouter(prefix="/api/rooms", tags=["Rooms"], dependencies=[Depends(rooms_enabled)])
 
 NOT_A_MEMBER = "Not a member of this room."
+MEMBER_ID_MAX = 2**31 - 1  # users.id and agents.id are INTEGER
+
+
+def _answer(db: Session, room: Any, role: Optional[str], changed: Dict[str, Any]) -> Dict[str, Any]:
+    """The room as it is now to a member (``role``); to a manager who is none, its id and what changed."""
+    if role is None:
+        return {"id": str(room.id), **changed}
+    return reads.room_detail(db, room, role)
 
 
 @router.post("/{room_id}/members", status_code=status.HTTP_201_CREATED)
@@ -44,7 +56,7 @@ def add_room_member(
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Add a person or an agent; the room as it is now. 422 (nothing written) for one who may not join or
+    """Add a person or an agent; the room as it is now (``_answer``). 422 (nothing written) for one who may not join or
     a room past a limit, 409 for one who is already a member."""
     managed = room_for_manager(db, ctx, room_id)
     actor = caller_person_id(db, ctx)
@@ -53,18 +65,19 @@ def add_room_member(
                                member=manage.NewMember(kind=body.type, id=body.id, role=body.role))
     except (JoinRefused, MemberRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None
-    return reads.room_detail(db, managed.room, my_role(db, managed.room, actor))
+    added = {"type": body.type, "id": body.id, "role": body.role}
+    return _answer(db, managed.room, my_role(db, managed.room, actor), {"member": added})
 
 
 @router.delete("/{room_id}/members")
 def remove_room_member(
     room_id: str,
     member_type: MemberType = Query(..., alias="type"),
-    member_id: int = Query(..., alias="id", gt=0),
+    member_id: int = Query(..., alias="id", gt=0, le=MEMBER_ID_MAX),
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Remove a person or an agent; the room as it is now. 404 for one who is not a member."""
+    """Remove a person or an agent; the room as it is now (``_answer``). 404 for one who is not a member."""
     managed = room_for_manager(db, ctx, room_id)
     actor = caller_person_id(db, ctx)
     try:
@@ -73,7 +86,8 @@ def remove_room_member(
         raise refusal(failed) from None
     if departure is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_A_MEMBER)
-    return reads.room_detail(db, managed.room, my_role(db, managed.room, actor))
+    removed = {"type": member_type, "id": member_id}
+    return _answer(db, managed.room, my_role(db, managed.room, actor), {"removed": removed})
 
 
 @router.post("/{room_id}/leave")
@@ -99,13 +113,14 @@ def rename_room(
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Rename the room; the room as it is now."""
+    """Rename the room; the room as it is now (``_answer``)."""
     managed = room_for_manager(db, ctx, room_id)
     try:
         manage.rename_room(db, managed.room, actor_id=caller_person_id(db, ctx), title=body.title)
     except RoomNotSaved as failed:
         raise refusal(failed) from None
-    return reads.room_detail(db, managed.room, managed.member.role if managed.member else None)
+    role = managed.member.role if managed.member else None
+    return _answer(db, managed.room, role, {"title": managed.room.title})
 
 
 @router.delete("/{room_id}")
