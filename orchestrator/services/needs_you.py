@@ -208,15 +208,19 @@ def needs_you_counts(db: Session, workspace_id: Any, *, may_answer: bool = True)
     return _counted(db, workspace_id, may_answer=may_answer, limit=1)[0]
 
 
-def needs_you(db: Session, workspace_id: Any, *, may_answer: bool = True) -> Dict[str, Any]:
-    """The number and the rows behind it, newest first in each kind."""
+def needs_you(db: Session, workspace_id: Any, *, may_answer: bool = True,
+              person_id: Optional[int] = None) -> Dict[str, Any]:
+    """The number and the rows behind it, newest first in each kind. ``person_id`` is the caller
+    (``users.id``), when a person: a card raised in a room is listed in its own words to its asker alone
+    (PRD-289 §5.6, ``_grant_rows``)."""
     counts, listed = _counted(db, workspace_id, may_answer=may_answer, limit=ROWS_PER_KIND)
     params = {"ws": str(workspace_id), "limit": ROWS_PER_KIND, "ended": _ended_states()}
     rows: Dict[str, List[Dict[str, Any]]] = {
         "review": _with_missions(db, workspace_id, _numbered_rows(db, workspace_id,
                                                                   db.execute(_REVIEW_ROWS, params).all())),
-        "question": _grant_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["question"])),
-        "approval": _approval_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["approval"]), params),
+        "question": _grant_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["question"]), person_id),
+        "approval": _approval_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["approval"]), params,
+                                   person_id),
         "stuck": _stuck_rows(db, workspace_id, listed["stuck"]),
         "failed": [_ticket_row(r) for r in db.execute(_FAILED_ROWS, params)],
     }
@@ -301,14 +305,30 @@ def _grants_by_id(db: Session, workspace_id: Any, ids: List[int]) -> List[Any]:
     return [found[i] for i in ids if i in found]
 
 
-def _grant_rows(db: Session, workspace_id: Any, grants: List[Any]) -> List[Dict[str, Any]]:
+def _grant_rows(db: Session, workspace_id: Any, grants: List[Any],
+                person_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """Question and approval grants as rows: the ticket each opens in, named by its
-    number as every row is (PRD-252 R4), and who asked (F091-E1)."""
+    number as every row is (PRD-252 R4), and who asked (F091-E1). PRD-289 §5.6: a card
+    raised in a room is its asker's to read (``services.rooms.approvals.seen_in_full``);
+    for anyone else its row is counted as before and says only that a card waits
+    (``_room_card_row``)."""
     from services.grant_owners import grant_owners
+    from services.rooms.approvals import rooms_of, seen_in_full
 
     owners = grant_owners(db, workspace_id, grants)
     missions = _missions_of(db, workspace_id, [(o.get("ticket") or {}).get("id") for o in owners.values()])
-    return [_grant_row(g, owners.get(g.id) or {}, missions) for g in grants]
+    rooms = rooms_of(db, grants)
+    return [_grant_row(g, owners.get(g.id) or {}, missions) if seen_in_full(g, rooms.get(g.id), person_id)
+            else _room_card_row(g, owners.get(g.id) or {}) for g in grants]
+
+
+def _room_card_row(grant: Any, owner: Dict[str, Any]) -> Dict[str, Any]:
+    """A room's card for anyone but its asker: that it waits, the agent that raised it and when, with a fixed
+    title (``ROOM_CARD_TITLE``); none of its words, and no ticket or mission to open."""
+    from services.rooms.approvals import ROOM_CARD_TITLE
+
+    return {"source": "grant", "id": str(grant.id), "title": ROOM_CARD_TITLE, "ticket_id": None, "number": None,
+            "agent_name": (owner.get("agent") or {}).get("name"), "at": _iso(grant.requested_at)}
 
 
 def _grant_row(grant: Any, owner: Dict[str, Any], missions: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
@@ -340,7 +360,8 @@ def _grant_title(grant: Any, ticket: Dict[str, Any]) -> Optional[str]:
     return grant.reason or grant.tool_name or "Approval"
 
 
-def _approval_rows(db: Session, workspace_id: Any, grants: List[Any], params: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _approval_rows(db: Session, workspace_id: Any, grants: List[Any], params: Dict[str, Any],
+                   person_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """Approval grants and missions waiting for their plan's approval, newest
     first. A mission's row opens its plan and names its card by number (F246)."""
     from services.ticket_numbers import format_number
@@ -350,7 +371,7 @@ def _approval_rows(db: Session, workspace_id: Any, grants: List[Any], params: Di
          "number": format_number(r.workspace_seq), "agent_name": None, "at": _iso(r.updated_at)}
         for r in db.execute(_MISSION_ROWS, params)
     ]
-    merged = _grant_rows(db, workspace_id, grants) + missions
+    merged = _grant_rows(db, workspace_id, grants, person_id) + missions
     return sorted(merged, key=lambda row: row["at"] or "", reverse=True)[:ROWS_PER_KIND]
 
 

@@ -13,9 +13,8 @@ editor answers; a viewer is refused), and revoke keeps ``require_workspace_admin
 Every state change is audited (governance action) via the S1 nullable-user audit
 path — the actor here is the human approver.
 
-PRD-289 Wave 1 (§5.6, US-106): a card raised in a room's turn is answered (grant, deny, answer)
-by the person whose mention raised it, alone (``services.rooms.approvals``), and its call resumes
-under the room's mark.
+PRD-289 Wave 1 (§5.6, US-106): a card raised in a room's turn is answered (grant, deny, answer) by the person
+whose mention raised it, alone (``services.rooms.approvals``); its call and its click's line run under the room's mark.
 """
 from __future__ import annotations
 
@@ -42,7 +41,7 @@ from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import executed_summary, failed_summary, said_in_the_chat
-from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, runs_in_its_room
+from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, in_its_room, runs_in_its_room
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -207,7 +206,8 @@ async def grant_approval(
     # (consume-then-execute against the now-committed grant).
     await _requeue_subject(db, grant)
     db.commit()
-    said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+    with in_its_room(db, grant):  # PRD-289 §5.6: a room's line is posted under the card's room mark
+        said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
     _audit(db, ctx, "approval_grant:granted", grant)
     return {"grant": grant.to_dict()}
 

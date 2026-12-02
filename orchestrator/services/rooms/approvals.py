@@ -9,18 +9,24 @@ for, ``driving_user_id``, the asker). When that chat is a room, the card is the 
   ``answered_by_its_asker``) to everyone but the asker, while they are still an active member of the room:
   never another member, the room's creator, or a workspace admin who is not the asker. A room card that
   names no asker is answered by no one.
-* **Listing it** (``GET /api/v1/approval-grants``) shows it in full to its asker alone; anyone else reads only
-  that it exists (``as_the_caller_sees_them``). Revoking it (``/revoke``) is its asker's, as answering it is.
+* **Reading it** is its asker's alone, wherever it is read (``seen_in_full``, the one rule every reader
+  follows): the card list (``GET /api/v1/approval-grants``) shows anyone else only that it exists
+  (``as_the_caller_sees_them``, ``SHOWN_TO_OTHERS``); its view (``GET .../{id}/view``) is a 404 for anyone
+  else (``kept_from_the_caller``); a Needs-you row shows anyone else a fixed title (``ROOM_CARD_TITLE``)
+  and nothing it would open (``services.needs_you``). Revoking it (``/revoke``) is its asker's, as
+  answering it is.
 * **Telegram** cannot say which person replies, so a room's question is never answered there
   (``open_outside_rooms``, read by ``api/webhooks.py``).
 * **Its resume** runs as the turn it was raised in did (``runs_in_its_room``): under the room's mark, for
-  the asker, so its reads follow the room and it writes no memory.
+  the asker, so its reads follow the room and it writes no memory. The line that says what the asker's
+  click ran is posted under the same mark (``in_its_room``), so the room's door takes it, as the agent's.
 """
 from __future__ import annotations
 
 import functools
 import uuid
-from typing import Any, Awaitable, Callable, Iterable, List, Optional
+from contextlib import contextmanager
+from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional
 
 from fastapi import Depends, HTTPException, status
 
@@ -33,6 +39,8 @@ from services.rooms.access import caller_person_id
 from services.rooms.members import person_membership
 
 ONLY_THE_ASKER = "Only the person whose mention raised this card can answer it."
+# What a Needs-you row of a room's card says to anyone but its asker: that one waits, and none of its words.
+ROOM_CARD_TITLE = "An approval is waiting in a room"
 
 
 def _context(grant: Any) -> dict:
@@ -41,17 +49,46 @@ def _context(grant: Any) -> dict:
     return context if isinstance(context, dict) else {}
 
 
-def room_of(db: Any, grant: Any) -> Optional[Any]:
-    """The room the card was raised in, or None when it was raised anywhere else."""
+def _chat_id_of(grant: Any) -> Optional[uuid.UUID]:
+    """The chat the card's call was made in, as its id, or None."""
     raw = _context(grant).get("conversation_id")
     try:
-        chat_id = uuid.UUID(str(raw)) if raw else None
+        return uuid.UUID(str(raw)) if raw else None
     except ValueError:
         return None
+
+
+def _is_its_room(chat: Any, grant: Any) -> bool:
+    return chat is not None and chat.kind == CHAT_KIND_ROOM and str(chat.workspace_id) == str(grant.workspace_id)
+
+
+def room_of(db: Any, grant: Any) -> Optional[Any]:
+    """The room the card was raised in, or None when it was raised anywhere else."""
+    chat_id = _chat_id_of(grant)
     chat = db.get(Chat, chat_id) if chat_id is not None else None
-    if chat is None or chat.kind != CHAT_KIND_ROOM or str(chat.workspace_id) != str(grant.workspace_id):
-        return None
-    return chat
+    return chat if _is_its_room(chat, grant) else None
+
+
+def rooms_of(db: Any, grants: Iterable[Any]) -> Dict[Any, Any]:
+    """The room each of ``grants`` was raised in, by grant id, read in one query; a card raised anywhere
+    else is left out (``room_of``'s rule for many cards at once)."""
+    asked_in = {grant.id: (grant, chat_id) for grant in grants if (chat_id := _chat_id_of(grant)) is not None}
+    if not asked_in:
+        return {}
+    chat_ids = {chat_id for _grant, chat_id in asked_in.values()}
+    rooms = {chat.id: chat for chat in db.query(Chat).filter(Chat.id.in_(chat_ids), Chat.kind == CHAT_KIND_ROOM)}
+    return {grant_id: rooms[chat_id] for grant_id, (grant, chat_id) in asked_in.items()
+            if _is_its_room(rooms.get(chat_id), grant)}
+
+
+def seen_in_full(grant: Any, room: Optional[Any], person_id: Optional[int]) -> bool:
+    """Whether ``person_id`` may read ``grant``'s words (its call, question, reason, result), ``room`` being the
+    room it was raised in (``room_of``, ``rooms_of``) or None: a card raised outside a room, yes; a room's card,
+    its asker alone. Every reader of a card asks this."""
+    if room is None:
+        return True
+    asker = asker_of(grant)
+    return asker is not None and person_id == asker
 
 
 def asker_of(grant: Any) -> Optional[int]:
@@ -90,25 +127,53 @@ SHOWN_TO_OTHERS = ("id", "tool_name", "status", "agent_id", "requested_at", "exp
 
 
 def as_the_caller_sees_them(db: Any, ctx: Any, grants: List[Any], payloads: List[dict]) -> List[dict]:
-    """The card list's ``payloads`` (one per grant of ``grants``) as the caller may read them: a card raised
-    outside a room, or a room's card its own asker reads, in full; another room's card only its id, tool, status,
-    agent and timestamps (``SHOWN_TO_OTHERS``): its call, question and words stay the asker's."""
-    person = None
-    shown = []
-    for grant, payload in zip(grants, payloads):
-        if room_of(db, grant) is None:
-            shown.append(payload)
-            continue
-        person = caller_person_id(db, ctx) if person is None else person
-        asker = asker_of(grant)
-        full = asker is not None and asker == person
-        shown.append(payload if full else {key: payload.get(key) for key in SHOWN_TO_OTHERS})
-    return shown
+    """The card list's ``payloads`` (one per grant of ``grants``) as the caller may read them (``seen_in_full``):
+    a card raised outside a room, or a room's card its own asker reads, in full; another room's card only its id,
+    tool, status, agent and timestamps (``SHOWN_TO_OTHERS``): its call, question and words stay the asker's. The
+    cards' rooms are read in one query (``rooms_of``)."""
+    rooms = rooms_of(db, grants)
+    person = caller_person_id(db, ctx) if rooms else None
+    return [payload if seen_in_full(grant, rooms.get(grant.id), person)
+            else {key: payload.get(key) for key in SHOWN_TO_OTHERS}
+            for grant, payload in zip(grants, payloads)]
+
+
+def kept_from_the_caller(db: Any, ctx: Any, view_id: str) -> bool:
+    """Whether the card a view's id names (``services.approval_views.grant_number``) is a room's whose words the
+    caller may not read (``seen_in_full``): its view is then answered as a card that does not exist. False for
+    an id that names no card in the caller's workspace (the view's own answer stands)."""
+    from core.models.approval_grants import ApprovalGrant
+    from services.approval_views import grant_number
+
+    number = grant_number(view_id)
+    grant = None if number is None else db.query(ApprovalGrant).filter(
+        ApprovalGrant.id == number, ApprovalGrant.workspace_id == ctx.workspace_id).first()
+    room = room_of(db, grant) if grant is not None else None
+    return room is not None and not seen_in_full(grant, room, caller_person_id(db, ctx))
 
 
 def open_outside_rooms(db: Any, grants: Iterable[Any]) -> List[Any]:
     """``grants`` less those raised in a room (answered by their asker, in the app, only)."""
     return [grant for grant in grants if room_of(db, grant) is None]
+
+
+def _mark(room: Any, grant: Any) -> RoomTurn:
+    """The room's mark a card's own work runs under: the room, for its asker, as the agent that raised it."""
+    agent_id = int(grant.agent_id) if getattr(grant, "agent_id", None) else None
+    return RoomTurn(room_id=str(room.id), workspace_id=str(room.workspace_id), asker_id=asker_of(grant) or 0,
+                    agent_id=agent_id)
+
+
+@contextmanager
+def in_its_room(db: Any, grant: Any) -> Iterator[None]:
+    """Run the block under the mark of the room ``grant`` was raised in (``_mark``, as its resume runs); a card
+    raised anywhere else runs the block as it is."""
+    room = room_of(db, grant)
+    if room is None:
+        yield
+        return
+    with room_turn(_mark(room, grant)):
+        yield
 
 
 def runs_in_its_room(resume: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
@@ -119,13 +184,11 @@ def runs_in_its_room(resume: Callable[..., Awaitable[None]]) -> Callable[..., Aw
         room = room_of(db, grant)
         if room is None:
             return await resume(db, grant)
-        agent_id = int(grant.agent_id) if getattr(grant, "agent_id", None) else None
-        mark = RoomTurn(room_id=str(room.id), workspace_id=str(room.workspace_id), asker_id=asker_of(grant) or 0,
-                        agent_id=agent_id)
-        with room_turn(mark):
+        with room_turn(_mark(room, grant)):
             return await resume(db, grant)
     return wrapped
 
 
-__all__ = ["ONLY_THE_ASKER", "SHOWN_TO_OTHERS", "answered_by_its_asker", "as_the_caller_sees_them", "asker_of",
-           "may_answer", "open_outside_rooms", "room_of", "runs_in_its_room"]
+__all__ = ["ONLY_THE_ASKER", "ROOM_CARD_TITLE", "SHOWN_TO_OTHERS", "answered_by_its_asker", "as_the_caller_sees_them",
+           "asker_of", "in_its_room", "kept_from_the_caller", "may_answer", "open_outside_rooms", "room_of", "rooms_of",
+           "runs_in_its_room", "seen_in_full"]
