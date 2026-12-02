@@ -16,12 +16,14 @@
  */
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
+import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import { settleKeptDraft } from '@/lib/enterprise/kept-chat-draft'
 import {
   LOADING,
   SIGN_OUT,
+  STEP_UP_CONFIRMED_TOAST,
   TRY_AGAIN,
   UNREACHABLE_BODY,
   UNREACHABLE_TITLE,
@@ -34,6 +36,7 @@ import {
   type EnterpriseSession,
 } from '@/lib/enterprise/session-context'
 import { installSessionFetch } from '@/lib/enterprise/session-fetch'
+import { clearStepUpPending, takeStepUpReturned } from '@/lib/enterprise/step-up'
 import { useSessionState, type SessionState } from '@/lib/enterprise/use-session-state'
 
 import { EnterpriseNotice } from './enterprise-notice'
@@ -77,9 +80,27 @@ function useOneTimeSetup(): void {
   }, [])
 }
 
+/**
+ * After an OIDC step-up redirect returns silently (active IdP SSO cookie), inform the person once
+ * that their identity is confirmed so they know to retry the action. Landing on `/sign-in` (e.g.
+ * `step_up_refused`) clears any pending marker without toasting.
+ */
+function useStepUpReturnToast(state: SessionState): void {
+  useEffect(() => {
+    if (state.onSignInPage) {
+      clearStepUpPending()
+      return
+    }
+    if (state.load === 'signed-in' && state.workspaceId !== null && takeStepUpReturned()) {
+      toast.info(STEP_UP_CONFIRMED_TOAST)
+    }
+  }, [state.load, state.onSignInPage, state.workspaceId])
+}
+
 export function EnterpriseSessionProvider({ children }: { children: ReactNode }) {
   useOneTimeSetup()
   const state = useSessionState(usePathname())
+  useStepUpReturnToast(state)
   const session = useMemo<EnterpriseSession>(
     () => ({
       status: state.load === 'signed-in' ? 'signed-in' : state.load === 'loading' ? 'loading' : 'signed-out',

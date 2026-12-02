@@ -36,7 +36,9 @@ export function AnalyticsPage() {
   const [timeRange, setTimeRange] = useState('30')
   const [activeTab, setActiveTab] = useState('overview')
   const [wsLabel, setWsLabel] = useState<string | null>(null)
-  const { isAdmin } = useSystemRole()
+  const { systemRole } = useSystemRole()
+  // Cross-workspace platform analytics (/api/admin/analytics/*) require literal super_admin.
+  const isSuperAdmin = systemRole === 'super_admin'
   const queryClient = useQueryClient()
   const days = parseInt(timeRange)
 
@@ -56,7 +58,7 @@ export function AnalyticsPage() {
     { value: 'documents', label: 'Documents', icon: FileText },
     { value: 'costs', label: 'LLM & Costs', icon: DollarSign },
     { value: 'tools', label: 'Tools & Integrations', icon: Wrench },
-    ...(isAdmin ? [{ value: 'admin', label: 'Admin', icon: Shield }] : []),
+    ...(isSuperAdmin ? [{ value: 'admin', label: 'Admin', icon: Shield }] : []),
   ]
 
   return (
@@ -69,7 +71,7 @@ export function AnalyticsPage() {
         lede="Cost per agent, cost per decision, and where the cache is paying for itself. Numbers the books read straight from execution."
         actions={
           <>
-            {isAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
+            {isSuperAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
 
             <Select value={timeRange} onValueChange={setTimeRange}>
               <SelectTrigger className="w-28 bg-secondary/50">
@@ -117,7 +119,7 @@ export function AnalyticsPage() {
           <AnalyticsComposio days={days} />
         </TabsContent>
 
-        {isAdmin && (
+        {isSuperAdmin && (
           <TabsContent value="admin">
             <AnalyticsAdmin days={days} />
           </TabsContent>

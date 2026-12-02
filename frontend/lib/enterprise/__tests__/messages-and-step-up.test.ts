@@ -34,7 +34,16 @@ import {
   sessionEndedReason,
   signInRefusalMessage,
 } from '@/lib/enterprise/messages'
-import { signInAgainFor, signInAgainStartOf } from '@/lib/enterprise/step-up'
+import {
+  STEP_UP_RETURN_STORAGE_KEY,
+  STEP_UP_RETURN_TTL_MS,
+  clearStepUpPending,
+  markStepUpPending,
+  signInAgainFor,
+  signInAgainStartOf,
+  takeStepUpReturned,
+  type StepUpStorage,
+} from '@/lib/enterprise/step-up'
 
 function memoryStorage(): DraftStorage & { readonly items: Map<string, string> } {
   const items = new Map<string, string>()
@@ -186,15 +195,77 @@ describe('step-up by signing in again', () => {
     expect(signInAgainStartOf(new Error('plain'))).toBeNull()
   })
 
-  it('keeps the draft and sends the browser to sign in again, back to this page', () => {
+  it('keeps the draft, stores the step-up return marker, and sends the browser to sign in again', () => {
     window.history.replaceState(null, '', '/team?tab=people')
     const navigate = vi.fn()
-    const pending = signInAgainFor(`${SIGN_IN_START_PATH}?step_up=1`, navigate)
+    const storage = memoryStorage()
+    const pending = signInAgainFor(`${SIGN_IN_START_PATH}?step_up=1`, navigate, storage, 10_000)
 
     expect(pending).toBeInstanceOf(Promise)
+    expect(JSON.parse(storage.items.get(STEP_UP_RETURN_STORAGE_KEY) ?? '')).toEqual({
+      expiresAt: 10_000 + STEP_UP_RETURN_TTL_MS,
+    })
     const target = new URL(navigate.mock.calls[0][0], 'https://automatos.example.test')
     expect(target.pathname).toBe(SIGN_IN_START_PATH)
     expect(target.searchParams.get('step_up')).toBe('1')
     expect(target.searchParams.get(RETURN_TO_PARAM)).toBe('/team?tab=people')
+  })
+
+  it('consumes a fresh step-up return marker once and clears it immediately', () => {
+    const storage = memoryStorage()
+    markStepUpPending(storage, 1_000)
+    expect(takeStepUpReturned(storage, 2_000)).toBe(true)
+    expect(storage.items.size).toBe(0)
+    expect(takeStepUpReturned(storage, 2_000)).toBe(false)
+  })
+
+  it('ignores and clears expired, future-skewed, or malformed step-up return markers', () => {
+    const storage = memoryStorage()
+    markStepUpPending(storage, 1_000)
+    expect(takeStepUpReturned(storage, 1_000 + STEP_UP_RETURN_TTL_MS)).toBe(false)
+    expect(storage.items.size).toBe(0)
+
+    storage.setItem(STEP_UP_RETURN_STORAGE_KEY, JSON.stringify({ expiresAt: 1_000 + STEP_UP_RETURN_TTL_MS + 1 }))
+    expect(takeStepUpReturned(storage, 1_000)).toBe(false)
+    expect(storage.items.size).toBe(0)
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    storage.setItem(STEP_UP_RETURN_STORAGE_KEY, '{not-json')
+    expect(takeStepUpReturned(storage, 1_000)).toBe(false)
+    expect(storage.items.size).toBe(0)
+
+    storage.setItem(STEP_UP_RETURN_STORAGE_KEY, JSON.stringify({ expiresAt: 'soon' }))
+    expect(takeStepUpReturned(storage, 1_000)).toBe(false)
+    expect(storage.items.size).toBe(0)
+  })
+
+  it('clears a pending step-up marker explicitly', () => {
+    const storage = memoryStorage()
+    markStepUpPending(storage, 1_000)
+    clearStepUpPending(storage)
+    expect(storage.items.size).toBe(0)
+  })
+
+  it('never throws when sessionStorage is unavailable (SSR) or throws (private browsing)', () => {
+    const refusing: StepUpStorage = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
+      removeItem: () => {
+        throw new Error('blocked')
+      },
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(() => markStepUpPending(null, 0)).not.toThrow()
+    expect(takeStepUpReturned(null, 0)).toBe(false)
+    expect(() => clearStepUpPending(null)).not.toThrow()
+
+    expect(() => markStepUpPending(refusing, 0)).not.toThrow()
+    expect(takeStepUpReturned(refusing, 0)).toBe(false)
+    expect(() => clearStepUpPending(refusing)).not.toThrow()
+    expect(() => signInAgainFor(`${SIGN_IN_START_PATH}?step_up=1`, vi.fn(), refusing, 0)).not.toThrow()
   })
 })
