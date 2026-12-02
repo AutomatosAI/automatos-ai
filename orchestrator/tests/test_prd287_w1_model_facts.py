@@ -159,7 +159,8 @@ def test_the_model_detail_route_returns_the_facts(catalog, seed_workspace, monke
     from api import llm_marketplace
     from api.llm_marketplace import get_model_detail
 
-    monkeypatch.setattr(llm_marketplace, "_get_available_providers", lambda db, workspace_id: set())  # keys: not here
+    # Which providers the workspace can call is services.provider_access's to answer, not this test's.
+    monkeypatch.setattr(llm_marketplace, "callable_providers", lambda db, workspace_id: set())
     catalog.execute(text(
         "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
         "max_output_tokens, status, input_modalities, supports_json_mode, supports_reasoning) VALUES "
