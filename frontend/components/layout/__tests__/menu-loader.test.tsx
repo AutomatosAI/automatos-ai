@@ -41,7 +41,7 @@ import { MenuLoader } from '../menu-loader'
 import { StudioSidebar } from '../studio-sidebar'
 import { menuQueryKeys } from '@/hooks/use-menu'
 import { keptMenuKey } from '@/lib/menu/keep'
-import { getMenuState, resetMenu } from '@/lib/menu/store'
+import { getMenuState, resetMenu, subscribeMenu } from '@/lib/menu/store'
 import { CORE_MENU, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 const UNAVAILABLE = 'The menu could not be loaded.'
@@ -63,16 +63,26 @@ function keep(workspaceId: string, value: unknown): void {
   window.localStorage.setItem(keptMenuKey(workspaceId), typeof value === 'string' ? value : JSON.stringify(value))
 }
 
-/** A page load: a fresh query client, the loader and Studio's sidebar. */
-function load() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(
+function tree(client: QueryClient) {
+  return (
     <QueryClientProvider client={client}>
       <MenuLoader />
       <StudioSidebar />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+}
+
+/** A page load: a fresh query client, the loader and Studio's sidebar. */
+function load() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(tree(client))
   return { ...view, client }
+}
+
+/** The workspace becomes known: the same page, drawn again with the workspace context set. */
+function workspaceBecomes(view: ReturnType<typeof load>, id: string) {
+  ws.context = { workspace: { id }, isLoading: false, error: null, refreshWorkspace }
+  view.rerender(tree(view.client))
 }
 
 let warn: MockInstance<typeof console.warn>
@@ -126,6 +136,63 @@ describe('PRD-288 §9.4 — the kept menu, then the fresh one', () => {
     await act(async () => client.invalidateQueries({ queryKey: menuQueryKeys.all }))
     await waitFor(() => expect(screen.getByText('Example')).toBeInTheDocument())
     expect(getMenu).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('PRD-288 §9.4 — the workspace becomes known', () => {
+  /** A page that drew the menu kept for the last used workspace, with the workspace not yet known. */
+  async function loadBeforeWorkspace() {
+    ws.context = { workspace: null, isLoading: true, error: null, refreshWorkspace }
+    window.localStorage.setItem('last_active_workspace', 'ws-1')
+    keep('ws-1', KEPT)
+    getMenu.mockReturnValue(deferred<unknown>().promise)
+    const view = load()
+    await waitFor(() => expect(screen.getByText('Chat')).toBeInTheDocument())
+    return view
+  }
+
+  it('draws nothing again when the known workspace is the one whose kept menu is drawn', async () => {
+    const view = await loadBeforeWorkspace()
+    const drawn = getMenuState()
+    const changed = vi.fn()
+    const unsubscribe = subscribeMenu(changed)
+
+    workspaceBecomes(view, 'ws-1')
+    await waitFor(() => expect(getMenu).toHaveBeenCalled())
+    unsubscribe()
+
+    expect(changed).not.toHaveBeenCalled()
+    expect(getMenuState()).toBe(drawn)
+  })
+
+  it('keeps the menu drawn when nothing is kept for the workspace that became known and it is the same one', async () => {
+    const view = await loadBeforeWorkspace()
+    window.localStorage.removeItem(keptMenuKey('ws-1'))
+
+    workspaceBecomes(view, 'ws-1')
+    await waitFor(() => expect(getMenu).toHaveBeenCalled())
+
+    expect(screen.getByText('Chat')).toBeInTheDocument()
+    expect(getMenuState().status).toBe('ready')
+  })
+
+  it('never leaves one workspace menu drawn under another: a different workspace with nothing kept empties it', async () => {
+    const view = await loadBeforeWorkspace()
+
+    workspaceBecomes(view, 'ws-2')
+    await waitFor(() => expect(getMenu).toHaveBeenCalled())
+
+    expect(getMenuState()).toEqual({ status: 'loading', menu: null })
+    expect(screen.queryByText('Chat')).toBeNull()
+  })
+
+  it('draws the menu kept for a different workspace that became known', async () => {
+    const view = await loadBeforeWorkspace()
+    keep('ws-2', menuWithModule(KEPT))
+
+    workspaceBecomes(view, 'ws-2')
+
+    await waitFor(() => expect(screen.getByText('Example')).toBeInTheDocument())
   })
 })
 

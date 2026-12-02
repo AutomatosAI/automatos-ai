@@ -10,24 +10,44 @@
  * menu keeps the kept one; with nothing kept, the menus say so and offer "Try again", which asks
  * again (or, when the workspace itself did not load, reloads the workspace). It draws nothing.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type MutableRefObject } from 'react'
 
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useMenuQuery } from '@/hooks/use-menu'
 import { keepMenu, readActiveWorkspaceId, readKeptMenu } from '@/lib/menu/keep'
-import { markMenuFailed, resetMenu, setMenuRetry, showMenu } from '@/lib/menu/store'
+import { getMenuState, markMenuFailed, resetMenu, setMenuRetry, showMenu } from '@/lib/menu/store'
+import type { MenuDocument } from '@/lib/menu/types'
 
 const LOG_PREFIX = '[menu]'
 const NOT_LOADED = 'The menu was not loaded'
 
-/** Draws the kept menu for `workspaceId` (or the last used workspace), or nothing while none is kept. */
-function useKeptMenu(workspaceId: string | null): void {
+/** The workspace whose menu the store draws now: `undefined` before any, `null` when none is. */
+type DrawnFor = MutableRefObject<string | null | undefined>
+
+/** True when the store already draws a menu with this content (a re-read copy is a new object). */
+function drawsSameMenu(kept: MenuDocument): boolean {
+  const drawn = getMenuState().menu
+  return drawn !== null && JSON.stringify(drawn) === JSON.stringify(kept)
+}
+
+/**
+ * Draws the kept menu for `workspaceId` (or the last used workspace), or nothing while none is kept.
+ * When the workspace becomes known and it is the one already drawn, nothing is redrawn and nothing is
+ * emptied; a menu is never left drawn under another workspace.
+ */
+function useKeptMenu(workspaceId: string | null, drawnFor: DrawnFor): void {
   useEffect(() => {
     const keptFor = workspaceId ?? readActiveWorkspaceId()
     const kept = keptFor === null ? null : readKeptMenu(keptFor)
-    if (kept === null) resetMenu()
-    else showMenu(kept)
-  }, [workspaceId])
+    if (kept === null) {
+      if (drawnFor.current === keptFor && keptFor !== null) return
+      resetMenu()
+      drawnFor.current = null
+      return
+    }
+    if (!drawsSameMenu(kept)) showMenu(kept)
+    drawnFor.current = keptFor
+  }, [workspaceId, drawnFor])
 }
 
 /** Points the menus' "Try again" at the latest way to ask again, while mounted. */
@@ -49,12 +69,14 @@ export function MenuLoader(): null {
   const workspaceFailed = workspaceId === null && Boolean(context?.error) && context?.isLoading === false
   const { data, error, refetch } = useMenuQuery(workspaceId)
 
-  useKeptMenu(workspaceId)
+  const drawnFor: DrawnFor = useRef<string | null | undefined>(undefined)
+  useKeptMenu(workspaceId, drawnFor)
 
   useEffect(() => {
     if (workspaceId === null || data === undefined) return
     keepMenu(workspaceId, data)
     showMenu(data)
+    drawnFor.current = workspaceId
   }, [workspaceId, data])
 
   useEffect(() => {
