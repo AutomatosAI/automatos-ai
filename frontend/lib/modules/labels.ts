@@ -76,6 +76,11 @@ export const NOT_READY_HERE = 'This module is not ready to use in this workspace
 /** Present, allowed and on, but the caller's role holds none of its permission keys (D16). */
 export const ROLE_HAS_NO_ACCESS = 'Your role in this workspace doesn’t give you access to this module.'
 
+// ===== A built-in page (§10.4) =====
+/** The manifest names the page, but this build ships no screen for it. */
+export const PAGE_NOT_IN_BUILD = 'This page is not part of this build of Automatos.'
+export const LOADING_PAGE = 'Loading page…'
+
 /** What switching off stops: the menu entry always, the key when the module has one. */
 export function switchOffSentence(row: Pick<ModuleRow, 'key' | 'scopes'>): string {
   const hasKey = row.key !== null || row.scopes.length > 0

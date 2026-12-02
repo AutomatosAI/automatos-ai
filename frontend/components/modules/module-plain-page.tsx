@@ -45,8 +45,8 @@ function SettingsLink() {
   )
 }
 
-/** Why the caller can't use the module, and where it is switched on. */
-function CannotUse({ row }: { row: ModuleRow }) {
+/** Why the caller can't use the module, and where it is switched on. A built-in page says it too. */
+export function CannotUse({ row }: { row: ModuleRow }) {
   return (
     <Card data-testid="module-cannot-use">
       <CardHeader>
