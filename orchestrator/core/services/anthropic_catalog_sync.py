@@ -149,19 +149,19 @@ def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[s
     """Upsert every listed model; with ``install_key`` (the install's key, not a workspace's) set a listed
     route active and retire the unlisted ones, else leave every existing route's state as it is (R9).
 
-    The price a row would hold is decided before it is stored: ``new_row_defaults`` already carries the
-    OpenRouter twin's price, else the list price (the one ``price_unpriced_row`` gives an unpriced row after
-    the upsert). Where the edition bills, a model with neither is not added (``priced_routes``); it is not
-    counted as stored, so a list with nothing stored retires nothing, and its id still protects a route
-    (and an alias of it) from retirement."""
+    The rule decides on the price the row will hold (``decided_route``): a new row's is ``row_price``; an
+    existing row with no price is given ``row_price`` first (``price_unpriced_row``), and then holds what is
+    stored. Where the edition bills, a model whose row would hold no usable price is not added, and an
+    existing row of it gets its facts and keeps its state (``priced_routes``); it is not counted as stored,
+    so a list with nothing stored retires nothing, and its id still protects a route (and an alias of it)
+    from retirement."""
     models = fetch_anthropic_models(api_key)
     bills = priced_routes.edition_bills()
     kept: List[str] = []
     for model in models:
         model_id = model["id"]
-        values, insert_only = route_values(model, openrouter_twin(catalog.db, model_id), install_key)
+        values, insert_only = decided_route(catalog.db, model, install_key)
         if priced_routes.store_listed_route(catalog, PROVIDER, model_id, values, insert_only, bills):
-            price_unpriced_row(catalog.db, model_id)
             kept.append(model_id)
     listed_ids = [model["id"] for model in models]
     deprecated = _deprecate_unlisted(catalog.db, listed_ids) if install_key and kept else 0
@@ -313,6 +313,29 @@ def route_values(model: Dict[str, Any], twin: Optional[OpenRouterModelCache],
     return keep_existing_state(values, new_row_defaults(model, twin), install_key)
 
 
+def decided_route(db: Session, model: Dict[str, Any], install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """``route_values`` with the price the price rule decides on set to the price the row will hold. An
+    existing install row with no price is given ``row_price`` first; an existing row then holds its stored
+    price (what only a new row gets never reaches it), so a row left with none counts as unpriced."""
+    model_id = model["id"]
+    twin = openrouter_twin(db, model_id)
+    values, insert_only = route_values(model, twin, install_key)
+    price_unpriced_row(db, model_id, twin)
+    stored = install_row_price(db, model_id)
+    if stored is None:
+        return values, insert_only
+    return values, {**insert_only, priced_routes.INPUT_PRICE: stored[0], priced_routes.OUTPUT_PRICE: stored[1]}
+
+
+def install_row_price(db: Session, model_id: str) -> Optional[Tuple[Any, Any]]:
+    """(input, output) as stored on the install's row of this route (no workspace); None when it has none."""
+    row = (db.query(LLMModel.input_cost_per_1k_tokens, LLMModel.output_cost_per_1k_tokens)
+           .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id == model_id,
+                   LLMModel.workspace_id.is_(None))
+           .first())
+    return None if row is None else (row[0], row[1])
+
+
 def keep_existing_state(values: Dict[str, Any], insert_only: Dict[str, Any],
                         install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """PRD-287 R9 for any list: read with the install's key (``install_key``), ``status`` is written on every
@@ -343,21 +366,20 @@ def new_row_defaults(model: Dict[str, Any], twin: Optional[OpenRouterModelCache]
         capabilities={},
         recommended_for=[],
     )
+    price = row_price(model["id"], twin)
+    priced = {} if price is None else _price_values(price)
     if twin is None:
-        listed = list_price(model["id"])
-        return defaults if listed is None else dict(defaults, **_price_values(listed))
+        return dict(defaults, **priced)
     return dict(
         defaults,
         description=twin.description or defaults["description"],
         context_window=int(twin.context_length or 0),
         max_output_tokens=int(twin.max_completion_tokens or 0),
-        input_cost_per_1k_tokens=float(twin.prompt_cost or 0) * 1000,
-        output_cost_per_1k_tokens=float(twin.completion_cost or 0) * 1000,
         supports_functions=bool(twin.supports_tools),
         supports_vision=bool(twin.supports_vision),
         category=twin.category,
         tags=sorted(set(list(twin.tags or []) + [ANTHROPIC_TAG])),
-        pricing_updated_at=datetime.utcnow(),
+        **priced,
     )
 
 
@@ -369,15 +391,34 @@ def list_price(model_id: str) -> Optional[Tuple[float, float]]:
     return MODEL_COST_MAP.get(DATE_SUFFIX.sub("", model_id))
 
 
+def twin_price(twin: Optional[OpenRouterModelCache]) -> Optional[Tuple[float, float]]:
+    """(input, output) per 1k tokens from the OpenRouter twin's per-token price, when it is a usable price
+    (``priced_routes.usable_price``); None otherwise."""
+    if twin is None or not priced_routes.usable_price(twin.prompt_cost, twin.completion_cost):
+        return None
+    return float(twin.prompt_cost) * 1000, float(twin.completion_cost) * 1000
+
+
+def row_price(model_id: str, twin: Optional[OpenRouterModelCache]) -> Optional[Tuple[float, float]]:
+    """The price a row of this model is given: the twin's, else the list price, each only when it is a
+    usable price; None when neither is."""
+    borrowed = twin_price(twin)
+    if borrowed is not None:
+        return borrowed
+    listed = list_price(model_id)
+    return listed if listed is not None and priced_routes.usable_price(*listed) else None
+
+
 def _price_values(price: Tuple[float, float]) -> Dict[str, Any]:
     return dict(input_cost_per_1k_tokens=price[0], output_cost_per_1k_tokens=price[1],
                 pricing_updated_at=datetime.utcnow())
 
 
-def price_unpriced_row(db: Session, model_id: str) -> int:
-    """An existing route with NO price gets the model's list price (9 Oct: the 5.5 models were
-    added unpriced and showed as free). A row with any price, an explicit 0 included, keeps it."""
-    listed = list_price(model_id)
+def price_unpriced_row(db: Session, model_id: str, twin: Optional[OpenRouterModelCache] = None) -> int:
+    """An existing route with NO price gets ``row_price``: the twin's, else the model's list price (9 Oct:
+    the 5.5 models were added unpriced and showed as free). A row with any price, an explicit 0 included,
+    keeps it."""
+    listed = row_price(model_id, twin)
     if listed is None:
         return 0
     return (db.query(LLMModel)
@@ -417,7 +458,8 @@ def _supported(capabilities: Any, name: str) -> Optional[bool]:
 
 
 __all__ = [
-    "AnthropicCatalogError", "fetch_anthropic_models", "is_alias_of_listed", "keep_existing_state", "list_price",
-    "new_row_defaults", "openrouter_twin", "price_unpriced_row", "record_failure", "record_success",
-    "route_values", "run_anthropic_sync", "synced_values", "workspace_key",
+    "AnthropicCatalogError", "decided_route", "fetch_anthropic_models", "install_row_price", "is_alias_of_listed",
+    "keep_existing_state", "list_price", "new_row_defaults", "openrouter_twin", "price_unpriced_row",
+    "record_failure", "record_success", "route_values", "row_price", "run_anthropic_sync", "synced_values",
+    "twin_price", "workspace_key",
 ]

@@ -1,9 +1,11 @@
 """PRD-287 Wave 2 (R8): where the edition bills, Anthropic's refresh adds no model it has no price to store for.
 
-The price a row would hold is the OpenRouter twin's, else the list price for that exact model
-(``anthropic_catalog_sync.list_price``); it is decided before the row is stored. A model with neither gets no
-new row where the edition bills; an existing row of it keeps its state and gets its facts, and its id (and an
-alias of it) is not retired. Where the edition does not bill, nothing changes.
+The price a row is given is the OpenRouter twin's, else the list price for that exact model
+(``anthropic_catalog_sync.row_price``), each only when it is a usable price (``priced_routes.usable_price``).
+The rule decides on the price the row will hold: an existing row with no price is given that price first, and
+an existing row then holds what is stored. A model whose row would hold none gets no new row where the edition
+bills; an existing row of it keeps its state and gets its facts, and its id (and an alias of it) is not
+retired. Where the edition does not bill, nothing changes.
 
 Driven as test_829 drives the refresh: Anthropic's Models API answered by an ``httpx.MockTransport``, the key
 resolver stubbed, the cache and sync-job tables as temp tables on real Postgres (CI).
@@ -140,3 +142,84 @@ def test_where_the_edition_does_not_bill_an_unpriced_model_is_added_as_today(cat
 
     assert (result["models_synced"], result["left_out_unpriced"]) == (3, 0)
     assert _row(catalog, BARE)["status"] == "active" and _row(catalog, BARE)["input_cost_per_1k_tokens"] is None
+
+
+FREE_TWINNED = "claude-sonnet-287-4"  # OpenRouter lists it at 0/0: no usable price, and no list price
+
+
+def _free_twin(db) -> None:
+    from core.models.openrouter_cache import OpenRouterModelCache
+
+    db.add(OpenRouterModelCache(
+        model_id=f"anthropic/{FREE_TWINNED}", display_name="Anthropic: Claude Sonnet 287.4", provider="anthropic",
+        prompt_cost=0, completion_cost=0, context_length=200_000, max_completion_tokens=64_000, status="active",
+    ))
+    db.flush()
+
+
+def _priced_route(db, model_id: str, status: str, price_in: float, price_out: float) -> None:
+    db.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens, status, input_cost_per_1k_tokens, output_cost_per_1k_tokens) "
+        "VALUES ('anthropic', 'anthropic', :m, 'Old name', 0, 0, :s, :i, :o)"),
+        {"m": model_id, "s": status, "i": price_in, "o": price_out})
+
+
+def test_where_the_edition_bills_an_existing_unpriced_row_with_a_twin_is_given_the_twins_price(catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _unpriced_route(catalog, TWINNED, "deprecated")
+
+    result = _refresh(catalog, monkeypatch, listed=[TWINNED])
+
+    row = _row(catalog, TWINNED)
+    assert (result["models_synced"], result["left_out_unpriced"]) == (1, 0)
+    assert row["status"] == "active"  # counted as priced, and the row holds that price
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (
+        pytest.approx(0.005), pytest.approx(0.025))
+
+
+def test_where_the_edition_bills_a_twin_with_no_usable_price_and_no_list_price_leaves_the_row_unpriced(
+        catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _free_twin(catalog)
+    _unpriced_route(catalog, FREE_TWINNED, "deprecated")
+
+    result = _refresh(catalog, monkeypatch, listed=[FREE_TWINNED])
+
+    row = _row(catalog, FREE_TWINNED)
+    assert (result["models_synced"], result["left_out_unpriced"]) == (0, 1)
+    assert row["status"] == "deprecated" and row["display_name"] == f"Name of {FREE_TWINNED}"  # facts only
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (None, None)
+
+
+def test_where_the_edition_bills_a_row_holding_an_explicit_zero_is_unpriced_whatever_the_twin(catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _priced_route(catalog, TWINNED, "inactive", 0, 0)
+
+    result = _refresh(catalog, monkeypatch, listed=[TWINNED])
+
+    row = _row(catalog, TWINNED)
+    assert (result["models_synced"], result["left_out_unpriced"]) == (0, 1)
+    assert row["status"] == "inactive"  # the stored 0 stays, so the row is not counted as priced
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (0, 0)
+
+
+def test_where_the_edition_does_not_bill_a_new_row_from_a_twin_with_no_usable_price_starts_empty(
+        catalog, monkeypatch):
+    billing(monkeypatch, False)
+    _free_twin(catalog)
+
+    _refresh(catalog, monkeypatch, listed=[FREE_TWINNED])
+
+    row = _row(catalog, FREE_TWINNED)
+    assert row["status"] == "active"
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (None, None)  # never 0
+
+
+def test_a_twin_with_no_usable_price_gives_way_to_the_list_price():
+    from types import SimpleNamespace
+
+    free = SimpleNamespace(prompt_cost=0, completion_cost=0)
+    assert anthropic_catalog_sync.twin_price(free) is None
+    assert anthropic_catalog_sync.row_price(LIST_PRICED, free) == anthropic_catalog_sync.list_price(LIST_PRICED)
+    assert anthropic_catalog_sync.row_price(BARE, free) is None
