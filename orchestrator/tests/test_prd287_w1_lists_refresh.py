@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ from core.services import catalog_refresh
 from core.services.provider_catalog_sync import SYNCABLE_PROVIDERS, ProviderCatalogSync
 
 RAW_KEY = "sk-prd287-lists-example-0000"
+REFRESH_SEEN_OUT_SECONDS = 5.0  # how long a test waits for a refresh it released to finish
 
 
 # ── a Save that passes refreshes its provider's list ────────────────────────
@@ -121,6 +123,10 @@ def test_the_save_never_waits_for_the_refresh(save, monkeypatch):
         assert catalog_refresh._submit("nvidia", "ws-2") is None  # one refresh per provider at a time
     finally:
         release.set()
+        # The refresh is seen out before the test returns, so no later test finds "nvidia" still in flight.
+        seen_out = time.monotonic() + REFRESH_SEEN_OUT_SECONDS
+        while "nvidia" in catalog_refresh._in_flight and time.monotonic() < seen_out:
+            time.sleep(0.01)
 
 
 def test_a_refresh_that_cannot_start_never_fails_the_save(save, monkeypatch):
