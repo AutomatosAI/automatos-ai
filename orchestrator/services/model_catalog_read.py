@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from sqlalchemy import String, and_, cast
+from sqlalchemy import String, and_, cast, or_, true
 from sqlalchemy.orm import Session
 
 from core.llm import key_resolver
@@ -40,6 +40,8 @@ from services.model_choice import (
     Reason,
     auto_lists_for,
     judge,
+    lane_bound,
+    on_own_key,
 )
 from services.provider_access import PAYS_CREDITS, PAYS_FREE, PAYS_INSTALL_KEY, PAYS_OWN_KEY, PAYS_OWN_SERVER
 
@@ -120,11 +122,25 @@ def prepare(db: Session, workspace_id: Any, choice: CatalogChoice) -> CatalogRea
     return CatalogRead(choice=choice, access=access, lock=lock, listed=listed)
 
 
+def on_their_lane_clause(access: Mapping[str, Any]) -> Any:
+    """Leaves out a named deployment the workspace's calls to its provider do not go out on the key of
+    (``model_choice.deployment_lane_reason``, in SQL): on its own key, the install's rows (no workspace);
+    off it, the workspace's own. Built from the access answer already read; no query of its own."""
+    clauses = [
+        or_(LLMModel.serving_provider != slug,
+            LLMModel.workspace_id.isnot(None) if on_own_key(provider) else LLMModel.workspace_id.is_(None))
+        for slug, provider in sorted(access.items()) if lane_bound(slug)
+    ]
+    return and_(true(), *clauses)
+
+
 def narrowed(query: Any, read: CatalogRead) -> Any:
     """``query`` narrowed by the new parameters; with none of them, unchanged."""
     choice = read.choice
     if choice.purpose in TOOL_PURPOSES and not choice.include_no_tools:
         query = query.filter(LLMModel.supports_functions.is_(True))  # D6: NULL (not known) is left out too
+    if choice.callable_only or choice.who_pays:
+        query = query.filter(on_their_lane_clause(read.access))
     if choice.callable_only:
         query = query.filter(LLMModel.serving_provider.in_(sorted(read.callable_slugs)))
     if choice.who_pays:

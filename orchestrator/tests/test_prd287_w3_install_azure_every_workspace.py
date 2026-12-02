@@ -5,8 +5,9 @@ The install names ``team-gpt`` for gpt-4o-mini. One workspace (``named``) names 
 gpt-4o on its own key; one (``keyed``) has its own Azure key and named nothing; one (``plain``) has no Azure
 key. In-memory SQLite over the real tables (``helpers_prd287_w3_install_azure``). Pinned here:
 
-- every workspace lists the install's deployment (the one list rule, ``listed_clause``, and the registry)
-  and can save an agent on it; a reader with no workspace finds it too;
+- every workspace lists the install's deployment (the one list rule, ``listed_clause``, and the registry);
+  a reader with no workspace finds it too; a workspace whose Azure calls go out on the install's key can
+  save an agent on it, and one on its own Azure key cannot (``model_choice.deployment_lane_reason``);
 - the workspace that named its own lists, saves and is sized and priced by its own on its own key, and its
   call off that key is refused, never served by the install's row; the install's row is not listed beside
   its own;
@@ -22,6 +23,7 @@ from collections import OrderedDict
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from core import context_guard
 from core.context_guard import get_context_window
@@ -31,6 +33,7 @@ from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.model_registry import ModelRegistry
 from core.llm.model_size import route_row, sizing_row
 from core.models.core import LLMModel
+from services.model_choice import DEPLOYMENT_LANE_MESSAGES, REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY
 from tests.helpers_prd285_w1_own_server import add_agent
 from tests.helpers_prd287_w2_azure import (
     AZURE,
@@ -112,11 +115,19 @@ def test_every_other_workspace_lists_the_installs_deployment_and_only_it(world):
     assert own.named_row(world.db, NAME, None, AZURE).workspace_id is None
 
 
-def test_every_other_workspace_saves_an_agent_on_the_installs_deployment(world):
-    for workspace in (world.keyed, world.plain):
-        saved = _saved(world, workspace)
-        assert (saved["provider"], saved["model_id"]) == (AZURE, NAME)
-        assert own.named_row(world.db, NAME, workspace, AZURE).workspace_id is None
+def test_a_workspace_on_the_installs_key_saves_an_agent_on_the_installs_deployment(world):
+    saved = _saved(world, world.plain)
+    assert (saved["provider"], saved["model_id"]) == (AZURE, NAME)
+    assert own.named_row(world.db, NAME, world.plain, AZURE).workspace_id is None
+
+
+def test_a_workspace_on_its_own_azure_key_is_refused_the_installs_deployment_with_the_way_out(world):
+    assert own.named_row(world.db, NAME, world.keyed, AZURE).workspace_id is None
+    with pytest.raises(HTTPException) as refused:
+        _saved(world, world.keyed)
+
+    message = DEPLOYMENT_LANE_MESSAGES[REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY].format(name="Azure")
+    assert (refused.value.status_code, refused.value.detail) == (422, message)
 
 
 def test_a_call_on_the_installs_key_passes_and_is_sized_and_priced_by_the_installs_row(world):

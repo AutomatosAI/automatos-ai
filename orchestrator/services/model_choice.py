@@ -9,7 +9,10 @@ function, so its sentence is the save's:
 2. the workspace's own row of the model (``model_policy.workspace_row_refusal``, PRD-223): a quarantine,
    and for Auto's seat a role list that leaves the seat out;
 3. for Auto's seat, the platform's quarantine and strict allowlist (``model_policy.orchestrator_list_refusal``);
-4. the callable rule (``services.provider_access``, R1): no key, no credits, own key only, locked.
+4. on a provider whose model names are the customer's own and that is not a model server (Azure), the
+   key a named deployment belongs to (``deployment_lane_reason``): the install's deployment only while the
+   workspace's calls go out on an install lane, the workspace's own only while they go out on its own key;
+5. the callable rule (``services.provider_access``, R1): no key, no credits, own key only, locked.
 
 The first rule that bars a model is its ``not_choosable_reason``. ``BARS`` holds them in that order, so a
 later rule (the owner's limit, Wave 4) is one more function in the tuple.
@@ -33,6 +36,7 @@ from core.llm.model_policy_install import InstallModelPolicy, check_install_chat
 from core.llm.no_key import no_key_sentence, provider_label
 from services import provider_access
 from services.provider_access import (
+    LANE_OWN_KEY,
     REASON_LOCKED,
     REASON_NO_KEY,
     REASON_OWN_KEY_ONLY,
@@ -55,6 +59,22 @@ NOTE_MESSAGES: Dict[str, str] = {
     NOTE_NO_TOOL_CALLING: "This model does not do tool calling, so it cannot use an agent's tools.",
     NOTE_TOOL_CALLING_NOT_KNOWN: "Whether this model does tool calling is not known, so it may not use an agent's tools.",
 }
+
+# Why a deployment named on a provider whose model names are the customer's own (Azure) cannot be chosen:
+# the workspace's calls to that provider go out on a key the deployment does not belong to. Each sentence
+# gives the way out.
+REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY = "install_deployment_on_own_key"
+REASON_OWN_DEPLOYMENT_OFF_OWN_KEY = "own_deployment_off_own_key"
+DEPLOYMENT_LANE_MESSAGES: Dict[str, str] = {
+    REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY: (
+        "This deployment is on this install's {name}. This workspace calls {name} with its own key: name the "
+        "deployment under your own {name}, or switch off 'use my key' for {name}."
+    ),
+    REASON_OWN_DEPLOYMENT_OFF_OWN_KEY: "This deployment is on your own {name}. Switch 'use my key' on for {name}, "
+                                       "with a key that works.",
+}
+# The short name those sentences give a provider; any other is named by its label.
+DEPLOYMENT_PROVIDER_NAMES: Dict[str, str] = {"azure": "Azure"}
 
 # The model_config keys that name a model's route.
 CONFIG_PROVIDER = "provider"
@@ -125,6 +145,38 @@ def _auto_lists(model: Any, rules: ChoiceRules) -> Optional[Reason]:
     return _as_reason(orchestrator_list_refusal(model.model_id, quarantined, allowlist))
 
 
+def lane_bound(provider: Optional[str]) -> bool:
+    """Is a row of ``provider`` a deployment that belongs to one key: a provider whose model names are the
+    customer's own (``names_as_given``) and that is not a model server (your own model server keeps its
+    own rules, PRD-285)? Today Azure."""
+    spec = registry.get_spec(provider)
+    return bool(spec and spec.names_as_given and spec.kind != registry.KIND_OWN)
+
+
+def on_own_key(access: Optional[ProviderAccess]) -> bool:
+    """Do this workspace's calls to the provider go out on its own key (the access answer's lane)?"""
+    return access is not None and access.lane == LANE_OWN_KEY
+
+
+def deployment_lane_reason(model: Any, access: Optional[ProviderAccess]) -> Optional[Reason]:
+    """Why a named deployment cannot be chosen: it belongs to a key this workspace's calls to its provider
+    do not go out on (the lane in ``access``, read once per request). The install's row (no workspace) is
+    barred while the workspace is on its own key; the workspace's own row while it is not. None on any
+    other provider, and for a row on its lane."""
+    if not lane_bound(model.serving_provider):
+        return None
+    own_row = getattr(model, "workspace_id", None) is not None
+    if own_row == on_own_key(access):
+        return None
+    code = REASON_OWN_DEPLOYMENT_OFF_OWN_KEY if own_row else REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY
+    name = DEPLOYMENT_PROVIDER_NAMES.get(model.serving_provider) or provider_label(model.serving_provider)
+    return Reason(code=code, message=DEPLOYMENT_LANE_MESSAGES[code].format(name=name))
+
+
+def _deployment_lane(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    return deployment_lane_reason(model, rules.access.get(model.serving_provider))
+
+
 def _provider(model: Any, rules: ChoiceRules) -> Optional[Reason]:
     access = rules.access.get(model.serving_provider)
     if access is not None and access.is_callable:
@@ -140,7 +192,7 @@ def _closed_code(access: Optional[ProviderAccess]) -> str:
 
 # The rules that bar a model, in the order the saves apply them.
 BARS: Tuple[Callable[[Any, ChoiceRules], Optional[Reason]], ...] = (
-    _install_lock, _workspace_row, _auto_lists, _provider,
+    _install_lock, _workspace_row, _auto_lists, _deployment_lane, _provider,
 )
 
 
@@ -163,9 +215,11 @@ def tool_calling_note(model: Any, purpose: str) -> Optional[Reason]:
 
 
 def judge(model: Any, rules: ChoiceRules) -> ModelChoice:
-    """``model`` as this workspace may choose it: callable, who pays, the reason it cannot be chosen, its note."""
+    """``model`` as this workspace may choose it: callable, who pays, the reason it cannot be chosen, its note.
+    A deployment off its key's lane (``deployment_lane_reason``) is not callable and no one pays for it."""
     access = rules.access.get(model.serving_provider)
-    is_callable = access is not None and access.is_callable
+    is_callable = (access is not None and access.is_callable
+                   and deployment_lane_reason(model, access) is None)
     return ModelChoice(
         is_callable=is_callable,
         who_pays=access.pays if is_callable else None,
@@ -208,19 +262,25 @@ def refusal_sentence(model: Any, access: Optional[ProviderAccess]) -> str:
 def change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,
                    requested_provider: Optional[str]) -> Optional[str]:
     """The sentence a save refuses a CHANGE to ``model`` with when this workspace cannot call its provider,
-    or None. A save that keeps the current model is never refused for want of a key, so its other settings
-    can still be saved; it reads nothing."""
+    or when ``model`` is a deployment on a key its calls to that provider do not go out on
+    (``deployment_lane_reason``), or None. A save that keeps the current model is never refused for want
+    of a key, so its other settings can still be saved; it reads nothing."""
     if keeps_current(model, current, requested_provider):
         return None
     access = provider_access.workspace_provider_access(db, workspace_id).get(model.serving_provider)
+    off_its_lane = deployment_lane_reason(model, access)
+    if off_its_lane is not None:
+        return off_its_lane.message
     if access is not None and access.is_callable:
         return None
     return refusal_sentence(model, access)
 
 
 __all__ = [
-    "BARS", "CONFIG_MODEL_ID", "CONFIG_PROVIDER", "NOTE_MESSAGES", "NOTE_NO_TOOL_CALLING",
-    "NOTE_TOOL_CALLING_NOT_KNOWN", "PURPOSES", "PURPOSE_AGENT", "PURPOSE_AUTO", "PURPOSE_LIST", "TOOL_PURPOSES",
-    "ChoiceRules", "ModelChoice", "Reason", "auto_lists_for", "change_refusal", "current_route", "judge",
-    "keeps_current", "not_choosable_reason", "refusal_sentence", "tool_calling_note",
+    "BARS", "CONFIG_MODEL_ID", "CONFIG_PROVIDER", "DEPLOYMENT_LANE_MESSAGES", "DEPLOYMENT_PROVIDER_NAMES",
+    "NOTE_MESSAGES", "NOTE_NO_TOOL_CALLING", "NOTE_TOOL_CALLING_NOT_KNOWN", "PURPOSES", "PURPOSE_AGENT",
+    "PURPOSE_AUTO", "PURPOSE_LIST", "REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY", "REASON_OWN_DEPLOYMENT_OFF_OWN_KEY",
+    "TOOL_PURPOSES", "ChoiceRules", "ModelChoice", "Reason", "auto_lists_for", "change_refusal", "current_route",
+    "deployment_lane_reason", "judge", "keeps_current", "lane_bound", "not_choosable_reason", "on_own_key",
+    "refusal_sentence", "tool_calling_note",
 ]

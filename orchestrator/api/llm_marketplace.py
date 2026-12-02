@@ -267,8 +267,10 @@ def _find_route(db: Session, model_id: str, provider: Optional[str] = None,
 
     PRD-285 §5.4, §5.12: on ``own_server`` only the row for the server that serves ``workspace_id``
     (the install's with no workspace), never another workspace's; a name alone never selects an
-    ``own_server`` row. PRD-287 US-204: on Azure only the deployment ``workspace_id`` named, and a
-    name alone never selects a row a workspace named."""
+    ``own_server`` row. PRD-287 US-204, US-307: on Azure the deployment ``workspace_id`` named itself,
+    else the one named on the install's own Azure (``own_server_models.named_row``), never another
+    workspace's; a name alone never selects a row a workspace named. Whether the workspace may choose
+    that row is the saves' rule (``services.model_choice.deployment_lane_reason``)."""
     from core.llm.model_policy_install import current_install_policy
     from core.llm.model_size import not_own_server_clause
 
