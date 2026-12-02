@@ -99,12 +99,12 @@ export function resolveRoute(
   return models.find((m) => m.model_id === modelId) ?? null
 }
 
-function synthesizeAllowedModel(provider: string, modelId: string, index: number): ModelInfo {
+function synthesizeAllowedModel(provider: string, label: string, modelId: string, index: number): ModelInfo {
   return {
     id: -(index + 1),
     provider,
     serving_provider: provider,
-    serving_provider_label: provider,
+    serving_provider_label: label,
     model_id: modelId,
     display_name: modelId,
     model_family: provider,
@@ -129,9 +129,11 @@ function modelsUnderPolicy(rawModels: ModelInfo[] | undefined, policy: ModelPoli
   )
   if (!policy.provider || policy.allowed_models.length === 0) return filtered
   const present = new Set(filtered.map((m) => m.model_id))
+  // PRD-285 US-303: a lock on your own model server names it ("Your own model server"); Bedrock's sends no label.
+  const label = policy.provider_label || policy.provider || ''
   const missing = policy.allowed_models
     .filter((id) => !present.has(id))
-    .map((id, idx) => synthesizeAllowedModel(policy.provider!, id, idx))
+    .map((id, idx) => synthesizeAllowedModel(policy.provider!, label, id, idx))
   return [...filtered, ...missing]
 }
 
@@ -294,7 +296,7 @@ export function ModelSelector({
       {/* Model Selector */}
       <div className="space-y-2">
         <label className="text-sm font-medium text-foreground">Model</label>
-        <ModelPolicyNotice locked={policy.locked} />
+        <ModelPolicyNotice locked={policy.locked} policy={policy} />
         {savedUnavailable && (
           <div
             className="flex items-start gap-2 p-2 rounded-lg bg-[hsl(var(--warning))]/10 border border-[hsl(var(--warning))]/20 text-xs text-[hsl(var(--warning))]"
@@ -504,6 +506,12 @@ export function ModelSelector({
                   </Badge>
                 )}
               </div>
+              {/* PRD-285 §5.7: tools are not sent to a model that cannot use them */}
+              {!selectedModel.supports_functions && (
+                <p className="text-xs text-muted-foreground" data-testid="model-no-tools">
+                  This model cannot use tools.
+                </p>
+              )}
 
               {/* Recommended For */}
               {selectedModel.recommended_for && selectedModel.recommended_for.length > 0 && (

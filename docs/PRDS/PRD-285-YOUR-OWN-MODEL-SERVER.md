@@ -1,11 +1,11 @@
 # PRD-285: Your own model server — run agents on a model you host, in every edition, and let an enterprise install lock to it
 
-**Status:** Draft for review. Written 1 Dec 2026, and amended the same day after review (§5.2, §5.4, §5.5 and the stories that follow from them). No code has merged.
+**Status:** Approved 1 Dec 2026. Waves 1 to 3 are merged (pull requests #1706, #1708 and #1711) and Wave 4 is built; what each build found is written in below. Not run against a real model server.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 285 is the next free number (`PRD-284` is the highest on `main`).
 **Labels:** **[T]** read in code at that commit; **[I]** inferred, to be confirmed during the build; **[?]** not known, or open for decision.
 **Relates to:** PRD-236 (the provider registry), PRD-223 (model policy and the orchestrator seat), PRD-277 (editions), PRD-278 (managed cloud services), PRD-282 (private addresses an operator may name, and its `model` purpose), PRD-284 (the install-wide model lock).
-**Type:** Extension. One new entry on the existing provider registry, served by the existing client. No new client class and no new table. Wave 4 changes one unique rule on `llm_models`, which needs a maintainer's yes before it is built.
+**Type:** Extension. One new entry on the existing provider registry, served by the existing client. No new client class and no new table. Wave 4 changes one unique rule on `llm_models`; the maintainer said yes to that on 2 Dec 2026.
 
 Paths are under `orchestrator/` unless they start with `frontend/`, `charts/` or `docs/`.
 
@@ -115,15 +115,15 @@ Two new spec fields, each replacing a rule that is hard-wired today:
 | Edition | The install's server (`OWN_MODEL_BASE_URL`, set by the operator) | A workspace's own server (Settings → Model keys) |
 |---|---|---|
 | `local` | Yes. Any address, `http` or `https`. | Yes. Any address: the person using the app runs the server (`guards_user_endpoints` is false). |
-| `enterprise` | Yes. Any address: the operator named it. This is PRD-282's `model` purpose, with the address named in the install's settings. | Not before Wave 4: the save is refused and Settings does not offer the provider. From Wave 4, a public `https` address only, under the existing guard. A private one becomes possible when PRD-282's list exists. Refused under a lock (§5.9). |
-| `saas` | No. `byok_only` keeps a platform key out where Automatos bills. | Not before Wave 4, as above. From Wave 4, a public `https` address only, under the existing guard. |
+| `enterprise` | Yes. Any address: the operator named it. This is PRD-282's `model` purpose, with the address named in the install's settings. | Yes since Wave 4: a public `https` address only, under the existing guard and the pin (§5.12). A private one becomes possible when PRD-282's list exists. Refused under a lock (§5.9). |
+| `saas` | No. `byok_only` keeps a platform key out where Automatos bills. | Yes since Wave 4: a public `https` address only, under the existing guard and the pin (§5.12). |
 
-- **Why a guarded edition waits for Wave 4.** An address that is checked only when it is saved can resolve somewhere else by the time it is called (B9). And until rows belong to a workspace, one workspace's model name would block another's (§5.4). So until the call is pinned (US-401) and rows are per workspace (US-402), a guarded edition takes no `own_server` address from a workspace: `POST /api/keys` refuses it, and the provider registry does not offer the provider for a workspace key. Both refusals come out in Wave 4, in the change that adds the pin.
+- **Why a guarded edition waited for Wave 4.** An address that is checked only when it is saved can resolve somewhere else by the time it is called (B9). And until rows belonged to a workspace, one workspace's model name would have blocked another's (§5.4). So in Waves 1 to 3 a guarded edition took no `own_server` address from a workspace: `POST /api/keys` refused it, and the provider registry did not offer the provider for a workspace key. Wave 4 took both refusals out, in the change that added the pin.
 - A workspace that has saved its own server uses it in place of the install's. This is the existing order in `key_resolver.py`: the workspace's key first, then the install's.
 - The address is stored as typed, after trimming. `clean_endpoint` calls a normaliser the spec names; Azure keeps `v1_base_url`, and `own_server` keeps the address as given (B6). An address with a credential in it is still refused. The dialog's hint says to include `/v1` where the server needs it.
 - `endpoint_required` reads the spec in place of `config.AZURE_OPENAI_ENDPOINT`: for `own_server` an address is required from a workspace unless the install has one.
-- **The install's key stays with the install's server.** A call to an address a workspace saved carries that workspace's key, or the placeholder (§5.3) when it saved none. `OWN_MODEL_API_KEY` is sent to `OWN_MODEL_BASE_URL` and nowhere else. An embedding server at another address has a key of its own (§5.10).
-- From Wave 4, on a guarded edition the client is built with `endpoint_http_client`, so the address is pinned and redirects are off at call time as well as at save time (B9). This is the Azure client's rule, moved into `OpenAICompatibleProvider` for a key that carries an address.
+- **The install's key stays with the install's server.** A call to an address a workspace saved carries that workspace's key, or the placeholder (§5.3) when it saved none. `OWN_MODEL_API_KEY` is sent to `OWN_MODEL_BASE_URL` and nowhere else. An embedding server at another address has a key of its own (§5.10). The install's key is read from that setting only: a stored credential and the platform-key route are not read for this provider.
+- Since Wave 4, on a guarded edition the client is built with `endpoint_http_client`, so the address is pinned and redirects are off at call time as well as at save time (B9). This is the Azure client's rule, moved into `OpenAICompatibleProvider` for a key that carries an address.
 
 ### 5.3 The key is optional, and the check asks the right server
 
@@ -148,18 +148,33 @@ A model on your own server is a catalogue row with `serving_provider="own_server
 - **The install's models** are named in a setting, `OWN_MODEL_MODELS`, a JSON list of the same fields, and seeded at the leader seed stage the way PRD-284 seeds Bedrock rows. The setting's name goes in `core/seeds/fingerprint.py` `CONFIG_NAMES`, so a change re-runs the seed. A row no longer named is set inactive, not deleted.
 - **Whose row, and which server it describes.** A row added through the routes carries the workspace's id and describes that workspace's own server. A row seeded from the install's setting carries no workspace and describes the install's server. The routes act on a workspace's own server only: the install's models come from `OWN_MODEL_MODELS` and nowhere else.
 - **A call uses the row for the server that receives it.** When a workspace's own address serves the call, only that workspace's row counts. When the install's address serves it, only a row with no workspace counts. A row for the other server is treated as no row (§5.5, rule 1), so the size used for a call is never another server's. Everything that sizes a call (the context guard, the output budget, the context and search budgets) asks one lookup, by provider, model and workspace. None of them finds an `own_server` model by its name alone.
-- **One name, one row, until Wave 4.** The table allows one row per (`serving_provider`, `model_id`). So until Wave 4's migration (§5.12) a model name on `own_server` is unique for the install: adding a name that the install's list or another workspace already holds is refused with `409` and the reason. In Waves 1 to 3 only the `local` edition takes a workspace's own server (§5.2), so the limit falls on one person's own machine. A workspace there that runs its own server cannot reuse a name from the install's list until Wave 4.
+- **One name per server, since Wave 4.** Waves 1 to 3 allowed one row per (`serving_provider`, `model_id`), so a model name on `own_server` was unique for the install. Wave 4's migration (§5.12) ended that: the install's list may hold a name, and each workspace may hold the same name for a model on its own server, each row with its own sizes. The one clash left is a workspace adding a name it already has, refused with `409`.
 - The agent model picker needs no change: it lists installed catalogue rows (`frontend/components/agents/model-selector.tsx`), and these are rows.
 - `own_server` is not added to `SYNCABLE_PROVIDERS`. There is no outside catalogue to sync from.
 
 ### 5.5 Fitting a small model
 
-These rules apply to every model. For a large model they change nothing, because the numbers already fit.
+These rules apply to a model on your own server that reads fewer than 128,000 tokens. Every other model, at any size, is sized as it was before: see "Why only your own server" at the end of this section.
 
 1. **No row, no run.** A call to `own_server` for a model with no active row is refused before the client is built, with "this model has not been added". The 128,000-token default (B2) can then never apply to it.
-2. **What goes in and what comes out must fit together.** `ContextGuard`'s threshold becomes the smaller of today's tier threshold and `context_window − output budget − a margin`. The margin is a share of the window, 5% by default **[I]**, held in a setting (`CONTEXT_FIT_MARGIN`): the platform counts tokens with its own tokenizer, and an open model's own count differs. For 32,767 tokens with an output budget of 4,096 the threshold is about 26,200 today and stays 26,200; with today's default of 8,000 it would drop to about 23,100. The output budget is already capped by the row's `max_output_tokens`. The prompt builder follows the same rule (B16): on a window under 128,000 it first sets aside the tool definitions, the call's real output budget and the margin, then gives what is left to the sections, and drops lower-priority sections to fit, as it already does when it is over budget. A window of 128,000 or more is budgeted as today.
-3. **Tools that do not fit are said out loud.** When the guard drops tools (B10), the reply and the run's ticket carry a notice naming the two numbers. For a board run, see D-5.
-4. **A smallest size, measured as room to read.** US-104 measures what a turn needs before any conversation: the system prompt and the tool definitions of a standard agent, in chat mode (filtered tools) and in task mode (full tools). The result is recorded in this PRD, and `OWN_MODEL_MIN_INPUT_TOKENS` is set from it. A model is accepted only when `context_window − max_output_tokens − the margin` is at least that number. That refuses a model that is too small. It also refuses a `max_output_tokens` that leaves the model no room to read, such as one equal to the whole window. The refusal gives both numbers: the room this model leaves and the room a turn needs. The check runs when a model is added, when it is changed, and when the install's list is seeded; a seeded model that fails is left inactive, and start-up logs the reason. The measured size is **[?]** until then.
+2. **What goes in and what comes out must fit together.** `ContextGuard`'s threshold becomes the smaller of today's tier threshold and `context_window − output budget − a margin`. The margin is a share of the window, 5% by default **[I]**, held in a setting (`CONTEXT_FIT_MARGIN`): the platform counts tokens with its own tokenizer, and an open model's own count differs. For 32,767 tokens with an output budget of 4,096 the threshold is about 26,200 today and stays 26,200; with today's default of 8,000 it would drop to about 23,100. The output budget is already capped by the row's `max_output_tokens`. The prompt builder follows the same rule (B16): on a window under 128,000 it first sets aside the tool definitions, the call's real output budget and the margin, then gives what is left to the sections, and drops lower-priority sections to fit, as it already does when it is over budget. A window of 128,000 or more is budgeted as today. Of what is left after those, the conversation keeps at most half, so the optional sections keep the rest.
+3. **A request that cannot fit is never sent, and tools left out are said out loud.** Before the first call of a turn the request is measured against `context_window − output budget − the margin`. Older turns are summarised first. If the request then fits only without the tool definitions, they are left out: a chat reply is still written and ends with a line that says so with both numbers, and an agent run is stopped before it starts, with the same numbers on its ticket (D-5). If it does not fit even without them, it is not sent, and the person sees why. A chat turn is measured again after it has added passages and directives. Tool definitions that alone are more than the limit are left out without a summary call. A model whose "can use tools" is off is sent none and is not stopped for it. Two limits remain: later rounds of a tool loop are measured again only after the server refuses one, and a summary call can happen before a "does not fit" stop.
+4. **A smallest size, measured as room to read.** US-104 measures what a turn needs before any conversation: the system prompt and the tool definitions of a standard agent, in chat mode (filtered tools) and in task mode (full tools). The result is recorded in this PRD, and `OWN_MODEL_MIN_INPUT_TOKENS` is set from it. A model is accepted only when `context_window − max_output_tokens − the margin` is at least that number. That refuses a model that is too small. It also refuses a `max_output_tokens` that leaves the model no room to read, such as one equal to the whole window. The refusal gives both numbers: the room this model leaves and the room a turn needs. The check runs when a model is added, when it is changed, and when the install's list is seeded; a seeded model that fails gets no active row, and start-up logs the reason. A size over 10,000,000 tokens is refused too.
+
+**What was measured (1 Dec 2026, in CI, pull request #1706).** A plain agent, on a model that reads 32,767 tokens, with the full tool surface (40 tool definitions, 198 actions). In tokens:
+
+| Mode | Guaranteed sections, at their caps | Prompt as built | Tool definitions |
+|---|---|---|---|
+| Chat | 4,783 | 3,066 | 15,193 |
+| Task | 1,660 | 4,298 | 15,201 |
+
+- With an answer of 4,096 and a margin of 1,638, a turn takes about 24,000 tokens in chat mode and about 25,200 in task mode. So a 32,767-token model fits a turn, with about 7,500 to 8,800 tokens left for the conversation or the task.
+- The fixed part of a turn is at most 19,976 tokens. `OWN_MODEL_MIN_INPUT_TOKENS` is **24,000**: that number plus a fifth, for a first message and for growth. With the default output budget the smallest window accepted is about 29,600 tokens.
+- The tool definitions are most of it. This is the full surface; a chat turn narrows its tools by the question, so it usually sends fewer.
+- The test stays (`test_prd285_w1_what_a_turn_needs.py`) and fails if the fixed part of a turn grows past the setting.
+- This is a plain agent. An agent with skills, memory or a long identity has more to fit, and on a small model the lower-priority parts are left out first.
+
+**Why only your own server.** As first written, these rules applied to every model. Built that way, a hosted model with a small window would have been refused where today it is sent and its provider decides, and a large model with a large output budget would have started compacting earlier. Neither can be shown safe without a run against those models, so every other provider is sized exactly as before. One gate holds the rule (`request_fit.checks_the_fit`). For other providers the old rule still drops tools over 60% of the window without saying so (B10).
 
 ### 5.6 Calls stay where they were sent
 
@@ -168,14 +183,15 @@ These rules apply to every model. For a large model they change nothing, because
 - A server's "no such model" answer does not mark the row `deprecated` for `own_server` (B11). The person sees: "The model server at `<host>` has no model called `<name>`." The **Test** button on the key runs the same check.
 - An unreachable server, a refused key and a timeout each give their own plain sentence naming the host. None is retried against another provider.
 - A server's answer that a request is larger than the model reads gives its own sentence too, with the size the platform holds for the model. Nothing compacts and tries again after that answer (B16), so the rules of §5.5 are what keep a request inside the window.
+- The build added two more sentences: a `404` that names no model says the address was not found and where to check it, and a connection that drops after a reply has started says the server closed it. That makes eight. Wave 4 added five for a workspace's own server on a guarded edition (§5.12): the address was not called, the answer took too long, the answer was too large, too many requests are in progress, and the key could not be read.
 - `LLM_FAILOVER_MODEL` already stays on the same provider (`core/llm/failover.py`) **[T]**. No change.
 
 ### 5.7 Tools and other abilities
 
-- A row with `supports_functions` false: tools are not sent, and the agent editor says the model cannot use tools.
+- A row with `supports_functions` false: tools are not sent, and the agent editor says the model cannot use tools. Only `own_server` rows are read for this: many other rows carry the flag unset without meaning it.
 - A server that refuses a request because it carries tools gets no silent retry without them for `own_server`. The error says what to check: the server's tool-calling option, or the model's "can use tools" switch. The retry for OpenRouter's wording stays as it is for OpenRouter.
 - Streaming, the `stream_options` retry and reasoning text need no change **[T]**.
-- Vision follows `supports_vision`, which the attachment resolver already reads.
+- Vision follows `supports_vision`. The attachment resolver read it by model name alone, so it now reads the row for the call's server.
 
 ### 5.8 Cost
 
@@ -188,10 +204,23 @@ Nothing new is built. A row with explicit zero prices and a provider with a mult
 - **Start-up** (`core/edition_start_up.py`, `EditionNotReady` on failure): `OWN_MODEL_BASE_URL` is set; every id in `ENTERPRISE_ALLOWED_MODELS` is in `OWN_MODEL_MODELS`; the default and system model rules are PRD-284's; `ENTERPRISE_EMBEDDING_MODEL` is set and served by your own server (§5.10) with a declared size that agrees with the vector store settings. The AWS checks apply to Bedrock only.
 - **Refusals**: a workspace cannot save an `own_server` key of its own, because that would move its calls off the install's server. Every other provider's key is already refused under a lock.
 - **Callers outside `LLMManager`**: PRD-284 §4.2's table decides each one by the active policy. A test runs that table once per member of `LOCKED_PROVIDERS`, so each row is proved for `own_server` as well as for Bedrock.
-- **The orchestrator seat**: the lock's default model is seeded into the orchestrator tier. How that meets PRD-223's rule that the seat needs a recorded approval is **[?]**; the build reads how PRD-284 does it for Bedrock and uses the same path.
+- **The orchestrator seat**: the lock's default model is seeded into the orchestrator tier. The seat uses PRD-284's path unchanged: the lock's check runs first, then a workspace's approval row, then the platform's policy. An allowed model takes the seat with no approval row, unless a workspace row or the platform's list refuses it.
 - `GET /api/models/policy` already returns the provider and the list. Settings in locked mode shows "Your own model server" and its host.
 
 One provider for one lock stays the rule (D-8).
+
+**Built (Wave 3):**
+
+- **Start-up also refuses** an allowed model whose entry in `OWN_MODEL_MODELS` fails the size rule (§5.5), an embedding provider other than `own_server`, and an embedding size that is not declared. Each message names the setting.
+- **The install's list is the only list.** Under this lock the own-server model routes are closed, saving a model key is a 422 for every provider, and only the listed models are active in the catalogue. A model the lock does not list is refused when it is saved on an agent or a setting, and again when it is called.
+- **An allowed model whose name a workspace already holds.** Wave 3 made the row the install's, because one name could have one row. Since Wave 4 the install's row is created beside the workspace's, and under the lock the workspace's row is set inactive: it keeps its sizes, and the workspace can add the name again when the lock is lifted.
+- **No workspace key is read under any lock,** for any provider (`key_resolver.own_key_row`). Wave 4 states this where the key is read: in Waves 1 to 3 the refusal of a workspace's own server on a guarded edition had covered it.
+- **The callers.** Memory distilling, the decision engine and spoken turns run on the locked server. The blog cover image is refused, because a chat server makes no images. Rerank is off, as under any lock.
+- **Stored settings are reconciled at start-up, under either lock:** the memory distilling and blog cover provider and model settings, as the tier settings already were. Before, a value stored before the lock was only refused at each call.
+- **A workspace's own-key override** cannot be switched on under either lock, through the route or through Auto's settings tool. Switching one off is always allowed.
+- **A settings tier on `own_server`** takes its key and address from the install's settings only, locked or not.
+- `GET /api/models/policy` keeps PRD-284's shape and adds `provider_label` and `host`. The host goes to a system admin, and to everyone on the `local` edition.
+- **What the lock covers:** the calls the API makes to a chat model or an embedding model. A service that holds a provider key of its own is set up apart from it, and the page says so.
 
 ### 5.10 Embeddings on your own server
 
@@ -201,7 +230,9 @@ A lock that leaves embeddings on an outside service is not a lock, and a person 
 - **Each address has its own key.** When embeddings go to the chat address, they carry the chat key (`OWN_MODEL_API_KEY`). When they go to a different address, they carry `OWN_MODEL_EMBEDDING_API_KEY`, or the placeholder (§5.3) when that is empty. The chat key is never sent to a different address (§5.2).
 - The size is declared, never guessed. Start-up refuses a size that disagrees with a vector index in use, as PRD-278 and PRD-284 do for Bedrock, and the message names the settings and both numbers.
 - Changing embedder means embedding again. The existing runbook (`docs/deployment-infrastructure/bedrock-embeddings.md`) is the pattern; this PRD adds a short section for your own server.
-- How each vector store on the `local` edition takes a new size is **[?]**: not traced.
+- **Built (Wave 2):** the start-up check compares the declared size with S3 Vectors and with the memory store. Documents kept in Postgres on the `local` edition have no size setting, so a mismatch there shows when a search runs. The page says to embed everything again after a change of embedder.
+- **Built (Wave 2): a choice made in Settings never stops the install from starting.** Saving `embeddings.provider=own_server` is refused until an address and a size are set. A stored choice with no size logs an error at start-up and embeddings are refused when used. `EMBEDDING_PROVIDER=own_server` in the environment with no size still stops the start.
+- **Built (Wave 2):** `huggingface_local` is left out of the provider choices where its library cannot be imported (D-10).
 - Rerank is unchanged: it calls Cohere, does nothing without a key, and is off under a lock **[T]**.
 
 ### 5.11 Every other model call
@@ -211,11 +242,39 @@ A lock that leaves embeddings on an outside service is not a lock, and a person 
 - The decision engine, the spoken model and the blog cover image each read a provider setting. Each must accept `own_server`, or be left on its own provider on purpose. The caller at `modules/tools/discovery/handlers_blog.py:373` names OpenRouter in code and moves to a setting.
 - **Where model calls go.** One read-only list in Settings → Models: each of these callers, the provider it uses now, and whether that is this install's own server. Outside a lock it is the only way a person can see what still leaves (D-11).
 
+**Built (Wave 2):**
+
+- Memory distilling reads `memory.distill_provider` (`MEMORY_DISTILL_PROVIDER`). The blog cover image reads `content_creation.blog_cover_provider` (`BLOG_COVER_PROVIDER`).
+- The spoken model and the decision engine accept `own_server`. The decision engine sends a plain prompt and reads JSON out of the reply text, so any chat server can answer it.
+- The blog cover image refuses `own_server`, because a chat server makes no images.
+- With nothing set, every caller uses the provider and model it used before. A test pins each default.
+- The list is `GET /api/models/where-calls-go`, shown as a card at the bottom of Settings → Model keys. It has eight lines: the orchestrator, the system model, memory distilling, the decision engine, spoken turns, the blog cover image, embeddings and rerank. Each line gives the provider, the model, and one of on, off, not set, refused or unreadable.
+- **The list is for the operator.** It names the install's model server, so the route answers on the `local` edition and to a system admin, and the card appears for no one else.
+- The list shows where a call would go. A line can read "on" for a caller whose call would fail for want of a key.
+
 ### 5.12 A workspace's own public address on a shared install (Wave 4)
 
 - The guard at save (`endpoint_refusal`) and the pin at call (§5.2) are the whole network rule. Nothing new is designed. The refusal that Waves 1 to 3 put in front of a guarded edition (§5.2) comes out in the change that adds the pin, and not before it.
 - Two workspaces may each have a model called `llama3` with different sizes. The table's unique rule becomes: one row per (`serving_provider`, `model_id`) where `workspace_id` is null, and one per (`serving_provider`, `model_id`, `workspace_id`) where it is not. That is one migration, and it ends the one-name-one-row limit of §5.4.
 - Every reader of `llm_models` that looks a model up by name must return the row for the server that receives the call (§5.4): the calling workspace's own row when its own address serves the call, the install's row when the install's address does, and never another workspace's. A workspace on its own server never falls back to the install's row. The build lists those readers first. A test holds two workspaces with the same name and different sizes and proves each gets its own.
+
+**Built (Wave 4):**
+
+- **The unique rule is one constraint, not two indexes.** `uq_llm_models_provider_model` keeps its name and becomes `UNIQUE NULLS NOT DISTINCT (serving_provider, model_id, workspace_id)`. That is the rule above: one row with no workspace, and one per workspace. The catalogue seeds and the provider sync upsert against that constraint by name, so they needed no change. It needs Postgres 15 or later, as the `jobs` table already does.
+- **The migration changes no row.** It waits at most 10 seconds for its lock, so a deploy that cannot get it fails and is tried again at the next start. It refuses, changing nothing, when a row of another provider carries a workspace: under the new rule the catalogue would add a second row beside it. No code has ever written such a row. The downgrade refuses, deleting nothing, while two rows share a name.
+- **The readers.** Three could have returned the wrong row or failed once a name had several rows, and were changed: the marketplace's detail, compare, install and uninstall routes; Auto's list of a workspace's models; and the check for a retired route. Every other reader already asked for the row of the server that receives the call, or left `own_server` rows out.
+- **One workspace never sees another's row,** by name or by row id: another workspace's row and a row that does not exist both answer `404`, and the name clash no longer says who holds a name.
+- **A row a lock set inactive comes back when its name is added again,** with the sizes given then. Only an active row counts as added.
+- **The pin also refuses plain `http`** at call time, so an address saved before the guard applied is never called on a guarded edition. The person reads one sentence that says the address was not called and where to change it. At save, this provider's refusal is one general sentence; the reason goes to the server log.
+- **A key that cannot be read stops the call.** It is never sent to the install's server in place of the workspace's.
+- **Limits on a call to a workspace's server on a guarded edition.** The PRD said nothing new is designed. The build found that a server a workspace chose could hold the threads and memory every workspace shares, so these were added, for this provider's workspace addresses only:
+  - a total time for the whole exchange, from connecting to the last byte (`OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS`, 1,800);
+  - a size for one answer (`OWN_MODEL_WORKSPACE_CALL_MAX_BYTES`, 32 MiB), and an answer that arrives compressed is not read;
+  - the calls one workspace may have in progress on an API process (`OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT`, 4, never more than a quarter of the threads);
+  - threads of their own, apart from the threads other model calls use (`OWN_MODEL_WORKSPACE_CALL_THREADS`, 16);
+  - a call is tried once: the client's own retries are off there, because each retry would start the limits again.
+- The limits do not apply on `local`, to the install's own address, or to another provider's keys. The name lookup before a call is outside the time limit: it is held by the resolver's own timeouts.
+- **The screens.** Settings offers the provider on every edition. On a guarded edition the address field shows an `https` example and a note that only a public `https` address is called.
 
 ### 5.13 The chart
 
@@ -238,9 +297,17 @@ edition:
 
 - Rendered into `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_*`, and PRD-284's `ENTERPRISE_*` names. `chat`, `default` and `system` keep their PRD-284 meaning.
 - Render-time refusals in `_enterprise_api.tpl`: `own_server` with no address or no models; a `default` or `system` model not in `models`; an embedding model with no dimension; `ownServer` values set while the provider is `bedrock`.
-- An optional key is read from the Secret that `existingSecret` names, under `OWN_MODEL_API_KEY`, and an embedding server's own key under `OWN_MODEL_EMBEDDING_API_KEY`. Whether the chart passes an extra key from that Secret today is **[?]**.
-- Where the chart limits what the API pod may call, the model server's address must be allowed. Whether the chart does so today is **[?]**.
+- An optional key is read from the Secret that `existingSecret` names, under `OWN_MODEL_API_KEY`, and an embedding server's own key under `OWN_MODEL_EMBEDDING_API_KEY`. The chart passes a fixed list of keys from that Secret today (`_helpers.tpl`), so this wave adds both names to that list. Until then a model server that needs a key is not covered on a chart install.
+- Where the chart limits what the API pod may call, the model server's address must be allowed. The chart adds no NetworkPolicy today, so there is nothing to allow.
 - An unlocked install needs none of this: `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` go in the free-form `config` map.
+
+**Built (Wave 3):**
+
+- A model's entry also takes `vision`. `embedding` and the two Bedrock chat lists must be empty under this lock: the embedding model is `ownServer.embedding.model`.
+- **The chart requires an embedding model and its size under this lock,** as §5.9 does at start-up. It sets the three vector-store size settings to the declared size, as it does for Bedrock, because those names are refused in `config` under any lock.
+- **Rendering refuses what the API would refuse at start:** an address that is not `http` or `https` with a host, or that holds a user name, a `?` part or a `#` part; a model with no `contextWindow`; a `maxOutputTokens` that is not less than its `contextWindow`; a name listed twice or with whitespace; a key the block does not know.
+- **The two Secret keys are optional on every install,** locked or not, and both names are refused in `config`.
+- The chart cannot judge "room to read" (§5.5), because the two settings it depends on can be changed in `config`. The API refuses to start, and the message names the model.
 
 ### 5.14 Docs
 
@@ -255,60 +322,67 @@ Sizes: S is under a day, M is one to three days. CI is the gate for every story.
 ### Wave 1 — the provider, on your own machine and by install setting
 
 - **US-101 (M) The provider.** The spec, the enum member, `names_as_given`, `key_optional`, and no fallback to another provider (§5.1, §5.6).
-  - [ ] An agent on `own_server` with model `gpt-oss-20b`, and one with `meta-llama/Llama-3.3-70B`, each resolve to `own_server` with the name unchanged.
-  - [ ] With no usable credential, the agent's error names your own server; no OpenRouter client is built, with or without an OpenRouter key present.
+  - [x] An agent on `own_server` with model `gpt-oss-20b`, and one with `meta-llama/Llama-3.3-70B`, each resolve to `own_server` with the name unchanged.
+  - [x] With no usable credential, the agent's error names your own server; no OpenRouter client is built, with or without an OpenRouter key present.
 - **US-102 (M) The address and the key.** `OWN_MODEL_BASE_URL` and `OWN_MODEL_API_KEY`; saving a key with an address on an unguarded edition; the address kept as typed; the save-time check against the saved address; an empty key (§5.2, §5.3).
-  - [ ] `http://10.0.0.5:8000/v1` is stored exactly so on `local`.
-  - [ ] On `saas` and `enterprise` a workspace's `own_server` key is refused whatever its address, and the provider registry does not offer the provider for a workspace key (§5.2, until Wave 4).
-  - [ ] A call to an address a workspace saved never carries `OWN_MODEL_API_KEY`, proved by a stub at that address.
-  - [ ] A save with an empty key succeeds for `own_server` and still fails with 422 for `openrouter`.
-  - [ ] The check calls the saved address, proved by a stub at that address and none at the fixed one.
+  - [x] `http://10.0.0.5:8000/v1` is stored exactly so on `local`.
+  - [x] On `saas` and `enterprise` a workspace's `own_server` key is refused whatever its address, and the provider registry does not offer the provider for a workspace key (§5.2, until Wave 4).
+  - [x] A call to an address a workspace saved never carries `OWN_MODEL_API_KEY`, proved by a stub at that address.
+  - [x] A save with an empty key succeeds for `own_server` and still fails with 422 for `openrouter`.
+  - [x] The check calls the saved address, proved by a stub at that address and none at the fixed one.
 - **US-103 (M) Models.** The four routes, the seeded install list, zero prices, and a row's workspace (§5.4, §5.8).
-  - [ ] A model cannot be added without `context_window`.
-  - [ ] An added model appears in the agent model picker and can be saved on an agent.
-  - [ ] A turn on it books 0 in the usage record, the credit meter and the audit estimate, with its token counts recorded.
-  - [ ] Removing a model an agent uses is refused, and the answer names the agent.
-  - [ ] Adding a name the install's list already holds is refused with `409` and the reason.
-  - [ ] A workspace on its own server cannot run a model that only the install's list names: the call is refused as not added, and the install's size is never used for it.
+  - [x] A model cannot be added without `context_window`.
+  - [x] An added model appears in the agent model picker and can be saved on an agent.
+  - [x] A turn on it books 0 in the usage record, the credit meter and the audit estimate, with its token counts recorded.
+  - [x] Removing a model an agent uses is refused, and the answer names the agent.
+  - [x] Adding a name the install's list already holds is refused with `409` and the reason.
+  - [x] A workspace on its own server cannot run a model that only the install's list names: the call is refused as not added, and the install's size is never used for it.
 - **US-104 (M) Size.** The measurement, `OWN_MODEL_MIN_INPUT_TOKENS`, the threshold rule, and the tools notice (§5.5).
-  - [ ] The measured overhead for chat mode and task mode is written into §5.5 of this PRD.
-  - [ ] For a 32,767-token row, threshold plus output budget is never more than 32,767, for any agent setting.
-  - [ ] For a 32,767-token row, the prompt's sections, the tool definitions, the output budget and the margin are together never more than 32,767, in chat mode and in task mode.
-  - [ ] A call for a model with no active row is refused before a client is built.
-  - [ ] A model whose `max_output_tokens` equals its `context_window` is refused when it is added, with both numbers.
-  - [ ] When tools are dropped, the reply and the run's ticket say so with both numbers.
-- **US-105 (S) Plain errors.** No such model, cannot connect, key refused, tools refused, timeout, request too large (§5.6, §5.7).
-  - [ ] A "model not found" answer leaves the row's status unchanged.
-  - [ ] Each of the six gives its own sentence naming the host.
+  - [x] The measured overhead for chat mode and task mode is written into §5.5 of this PRD.
+  - [x] For a 32,767-token row, threshold plus output budget is never more than 32,767, for any agent setting.
+  - [x] For a 32,767-token row, the prompt's sections, the tool definitions, the output budget and the margin are together never more than 32,767, in chat mode and in task mode.
+  - [x] A call for a model with no active row is refused before a client is built.
+  - [x] A model whose `max_output_tokens` equals its `context_window` is refused when it is added, with both numbers.
+  - [x] When tools are dropped, the reply and the run's ticket say so with both numbers.
+- **US-105 (S) Plain errors.** No such model, cannot connect, key refused, tools refused, timeout, request too large, address not found, connection dropped (§5.6, §5.7).
+  - [x] A "model not found" answer leaves the row's status unchanged.
+  - [x] Each of the eight gives its own sentence naming the host.
 - **US-106 (S) The screens.** The dialog (address field, key marked optional), the add-model form, and the two frontend types (B15).
-  - [ ] Seen in a browser on the `local` edition: add a server, add a model, give it to an agent.
+  - [ ] Seen in a browser on the `local` edition: add a server, add a model, give it to an agent. (Built and tested in CI; not yet seen in a browser.)
 - **US-107 (S) The page** (§5.14).
 
 ### Wave 2 — every other model call
 
 - **US-201 (M) Embeddings on your own server** (§5.10).
-  - [ ] Start-up refuses a declared size that disagrees with an index in use, naming the settings and both numbers.
-  - [ ] Embeddings sent to an address other than the chat address never carry `OWN_MODEL_API_KEY`.
+  - [x] Start-up refuses a declared size that disagrees with an index in use, naming the settings and both numbers.
+  - [x] Embeddings sent to an address other than the chat address never carry `OWN_MODEL_API_KEY`.
 - **US-202 (S) The other callers** (§5.11).
-  - [ ] Memory distilling with its provider set to `own_server` calls `own_server`. With the provider empty and a name that two providers hold, it does not.
-  - [ ] No caller outside `core/llm/clients/` names a provider in code (PRD-284's AST test is extended).
+  - [x] Memory distilling with its provider set to `own_server` calls `own_server`. With the provider empty and a name that two providers hold, it does not.
+  - [x] No caller outside `core/llm/` names a provider in code. Built as a new test beside PRD-284's guard, which is unchanged.
 - **US-203 (S) Where model calls go** (§5.11).
+  - [ ] Seen in a browser. (Built and tested in CI; the card has not been seen in a browser.)
 
 ### Wave 3 — the enterprise lock and the chart
 
 - **US-301 (M) The lock** (§5.9).
-  - [ ] Each start-up rule in §5.9 has a test that fails without it.
-  - [ ] PRD-284 §4.2's caller table passes for `own_server`.
-  - [ ] Under the lock, a workspace saving any model key gets 422.
+  - [x] Each start-up rule in §5.9 has a test that fails without it.
+  - [x] PRD-284 §4.2's caller table passes for `own_server`.
+  - [x] Under the lock, a workspace saving any model key gets 422.
 - **US-302 (S) The chart** (§5.13), with `helm unittest` and `kubeconform`.
+  - [x] Both run in CI on the new values and on each refusal.
+  - [ ] Installed on a cluster. (Rendered and checked in CI; never installed.)
 - **US-303 (S) Locked-mode Settings** names your own server and its host.
+  - [ ] Seen in a browser. (Built and tested in CI; not yet seen in a browser.)
 
 ### Wave 4 — a workspace's own public address on a shared install
 
 - **US-401 (M) The guard and the pin** for an address on the OpenAI-compatible client (§5.2). The refusal of a workspace's own server on a guarded edition is removed in this change.
-  - [ ] An address that resolves to a private range is refused at save, and a public name that later resolves to a private range is refused at call.
+  - [x] An address that resolves to a private range is refused at save, and a public name that later resolves to a private range is refused at call.
+  - [x] Under a lock on Bedrock and under a lock on `own_server`, a workspace can neither save nor use a server of its own.
+  - [ ] Seen in a browser on a guarded edition. (Built and tested in CI; not yet seen in a browser.)
 - **US-402 (M) Rows that belong to a workspace** (§5.12). The one-name-one-row limit ends here.
-  - [ ] Two workspaces, one model name, two sizes: each workspace's turns use its own size.
+  - [x] Two workspaces, one model name, two sizes: each workspace's turns use its own size.
+  - [x] The migration's rule holds on Postgres: one row with no workspace per name, one per workspace, and the catalogue upserts still find their row.
 
 ### Proof outside CI
 
@@ -323,23 +397,23 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 | D-1 | Core, for every edition, or the `enterprise` edition only? | **Core, every edition.** The registry and the client are in core, and the lock in PRD-284 is the part that is `enterprise` only. |
 | D-2 | The name: slug `own_server`, label "Your own model server". | **Yes.** It says what it is without naming one server product. |
 | D-3 | May a server have no key? | **Yes.** Most servers inside a network have none, and a made-up key teaches the wrong habit. |
-| D-4 | The smallest model the platform accepts. | **Set it from US-104's measurement**, as the room to read that a model must leave after its output budget. Refuse a model that leaves less when it is added. |
-| D-5 | A board run whose tools do not fit the model: stop, or run without tools? | **Stop the run** with the notice. A run without its tools gives an answer that looks finished and is wrong. A chat turn continues and carries the notice. |
-| D-6 | A workspace's own public address on `saas` and unlocked `enterprise` (Wave 4): in this PRD? | **Yes, as the last wave.** It is the only wave that changes the catalogue table. |
+| D-4 | The smallest model the platform accepts. | **Set it from US-104's measurement**, as the room to read that a model must leave after its output budget. Refuse a model that leaves less when it is added. **Built: 24,000 tokens of room to read (§5.5).** |
+| D-5 | A board run whose tools do not fit the model: stop, or run without tools? | **Stop the run** with the notice. A run without its tools gives an answer that looks finished and is wrong. A chat turn continues and carries the notice. **Built for every agent run:** a mission step, a heartbeat and a channel reply are stopped too. |
+| D-6 | A workspace's own public address on `saas` and unlocked `enterprise` (Wave 4): in this PRD? | **Yes, as the last wave.** It is the only wave that changes the catalogue table. **Built in Wave 4.** |
 | D-7 | Embeddings on your own server: in this PRD? | **Yes.** The lock in Wave 3 cannot be honest without it. |
-| D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. |
+| D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. **Built in Wave 3.** |
 | D-9 | Several model servers for one install or workspace? | **No.** One address. A gateway in front of several servers is one address. |
-| D-10 | The `huggingface_local` embedder that cannot load in the shipped image (B13): fix it, hide it, or leave it? | **Hide it in Settings where the library is missing.** Your own server replaces what it was for. |
-| D-11 | The "where model calls go" list (US-203). | **Keep it.** It is small, and it is how a person on an unlocked install knows the answer. |
+| D-10 | The `huggingface_local` embedder that cannot load in the shipped image (B13): fix it, hide it, or leave it? | **Hide it in Settings where the library is missing.** Your own server replaces what it was for. **Built in Wave 2.** |
+| D-11 | The "where model calls go" list (US-203). | **Keep it.** It is small, and it is how a person on an unlocked install knows the answer. **Built in Wave 2, for the operator (§5.11).** |
 
 ---
 
 ## 8. Not checked
 
-- Nothing was run. Every **[T]** is a read of the code at the commit named above.
+- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 to 4 run in CI. Nothing has been run against a real model server.
 - How vLLM, Ollama and the other servers answer in practice: which fields their model list returns, what they say when they refuse tools, whether they accept `stream_options`. These are **[I]** from their published APIs and are confirmed in "Proof outside CI".
-- What a turn needs before any conversation, in tokens. US-104 measures it.
+- What a turn needs for an agent with skills, memory and a long identity. §5.5's measurement is a plain agent.
 - How far the platform's token count is from an open model's own count. The margin in §5.5 is **[I]** until "Proof outside CI" measures it against a real model server.
-- Other writers of an agent's model: `POST /api/agents`, bulk create and the agent import paths. The build confirms each refuses a model with no row.
-- The credential store's provider map (`core/llm/manager.py:222-233`) has no entry for nvidia or deepseek. Whether `own_server` needs one is **[?]**.
+- Other writers of an agent's model were read in the build. Saving a model on an agent, Auto's create and update tools, the orchestrator setting and switching a model with a provider all ask for the row. `POST /api/agents` and bulk create cannot set a model. Batch create does not check it: the refusal at the call is its guard.
+- The credential store's provider map (`core/llm/manager.py:222-233`) has no entry for `own_server`, as for nvidia and deepseek. None is needed: the install's key is the setting only (§5.2).
 - How well an open model of a given size uses tools over several steps. This PRD makes the platform call it correctly and say what it cannot do. It does not promise the answers are good.

@@ -87,6 +87,9 @@ class TestBedrockCatalogMetadata:
         ("amazon.nova-pro-v1:0", 300_000, True),
         ("amazon.nova-micro-v1:0", 128_000, True),
         ("amazon.nova-2-lite-v1:0", 1_000_000, True),
+        ("eu.amazon.nova-2-lite-v1:0", 1_000_000, True),
+        ("amazon.ergo-1.0", 1_000_000, True),
+        ("global.amazon.ergo-1.0", 1_000_000, True),
         ("eu.anthropic.claude-haiku-4-5-20251001-v1:0", 200_000, True),
         ("us.anthropic.claude-sonnet-4-6", 200_000, True),
         ("global.anthropic.claude-opus-4-6-v1", 200_000, True),
@@ -101,6 +104,15 @@ class TestBedrockCatalogMetadata:
     def test_profile_display_name_includes_region(self):
         meta = resolve_bedrock_model_metadata("eu.anthropic.claude-haiku-4-5-20251001-v1:0")
         assert "Bedrock EU" in meta.display_name
+        ergo = resolve_bedrock_model_metadata("global.amazon.ergo-1.0")
+        assert ergo.display_name == "Amazon Ergo 1.0 (Bedrock Global)"
+        assert ergo.model_family == "ergo"
+        assert ergo.max_output_tokens == 131_072
+        assert ergo.supports_vision is False
+        assert ergo.supports_reasoning is True
+        nova2_eu = resolve_bedrock_model_metadata("eu.amazon.nova-2-lite-v1:0")
+        assert nova2_eu.display_name == "Amazon Nova 2 Lite (Bedrock EU)"
+        assert nova2_eu.supports_reasoning is False
 
     def test_unlisted_future_bedrock_model_uses_safe_defaults(self):
         meta = resolve_bedrock_model_metadata("eu.amazon.nova-next-ultra-v3:0")
@@ -112,14 +124,30 @@ class TestBedrockCatalogMetadata:
         assert "Bedrock EU" in meta.display_name
 
     def test_estimate_cost_usd_uses_bedrock_catalog_rates(self):
-        # Nova Lite: $0.00006 in / $0.00024 out per 1k; Nova 2 Lite: $0.00030 / $0.00250 per 1k
+        # Nova Lite: $0.00006 in / $0.00024 out per 1k; Nova 2 Lite: $0.00030 / $0.00250 per 1k;
+        # Ergo 1.0: $0.001 in / $0.003 out per 1k.
         cost = estimate_cost_usd("amazon.nova-lite-v1:0", 10_000, 1_000)
         assert cost == pytest.approx(10 * 0.00006 + 1 * 0.00024)
+        ergo_cost = estimate_cost_usd("global.amazon.ergo-1.0", 2_000, 1_000)
+        assert ergo_cost == pytest.approx(2 * 0.001 + 1 * 0.003)
         nova2 = resolve_bedrock_model_metadata("amazon.nova-2-lite-v1:0")
         assert nova2.context_window == 1_000_000
         assert nova2.max_output_tokens == 65_535
         assert nova2.input_cost_per_1k_tokens == pytest.approx(0.00030)
         assert nova2.output_cost_per_1k_tokens == pytest.approx(0.00250)
+
+    def test_resolve_price_falls_back_to_bedrock_catalog_without_db_row(self, db_session):
+        from core.llm.usage_tracker import resolve_price
+
+        ergo_price = resolve_price(db_session, "global.amazon.ergo-1.0", "bedrock")
+        assert ergo_price["source"] == "estimate"
+        assert ergo_price["input_per_1k"] == pytest.approx(0.001)
+        assert ergo_price["output_per_1k"] == pytest.approx(0.003)
+
+        nova2_price = resolve_price(db_session, "eu.amazon.nova-2-lite-v1:0", "bedrock")
+        assert nova2_price["source"] == "estimate"
+        assert nova2_price["input_per_1k"] == pytest.approx(0.00030)
+        assert nova2_price["output_per_1k"] == pytest.approx(0.00250)
 
 
 class TestBedrockCatalogSync:
@@ -199,6 +227,45 @@ class TestBedrockCatalogSync:
     def test_unlocked_sync_is_noop(self, db_session):
         stats = sync_locked_bedrock_catalog(db_session, None)
         assert stats["upserted"] == 0
+
+    def test_sync_persists_ergo_and_nova_2_lite_columns(self, db_session):
+        ws = Workspace(id=uuid4(), name="EU Enterprise", slug="eu-enterprise", is_active=True)
+        db_session.add(ws)
+        db_session.commit()
+
+        policy = policy_from_values(
+            "bedrock",
+            "global.amazon.ergo-1.0,eu.amazon.nova-2-lite-v1:0",
+            "global.amazon.ergo-1.0",
+            "eu.amazon.nova-2-lite-v1:0",
+            "amazon.titan-embed-text-v2:0",
+        )
+        stats = sync_locked_bedrock_catalog(db_session, policy, default_workspace_id=str(ws.id))
+        assert stats["upserted"] == 2
+
+        rows = {
+            row.model_id: row
+            for row in db_session.query(LLMModel).filter(LLMModel.status == "active").all()
+        }
+        ergo = rows["global.amazon.ergo-1.0"]
+        assert ergo.display_name == "Amazon Ergo 1.0 (Bedrock Global)"
+        assert ergo.model_family == "ergo"
+        assert ergo.context_window == 1_000_000
+        assert ergo.max_output_tokens == 131_072
+        assert ergo.supports_vision is False
+        assert ergo.supports_functions is True
+        assert ergo.is_default is True
+        assert ergo.input_cost_per_1k_tokens == pytest.approx(0.001)
+        assert ergo.output_cost_per_1k_tokens == pytest.approx(0.003)
+
+        nova2 = rows["eu.amazon.nova-2-lite-v1:0"]
+        assert nova2.display_name == "Amazon Nova 2 Lite (Bedrock EU)"
+        assert nova2.model_family == "nova-2"
+        assert nova2.context_window == 1_000_000
+        assert nova2.max_output_tokens == 65_535
+        assert nova2.supports_vision is True
+        assert nova2.supports_functions is True
+        assert nova2.is_default is False
 
 
 class TestSeedSystemSettingsReconciliation:

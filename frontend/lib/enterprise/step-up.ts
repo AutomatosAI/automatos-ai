@@ -19,6 +19,26 @@ import { useCallback } from 'react'
 import { SIGN_IN_START_PATH, currentPath, signInStartUrl } from './auth-api'
 import { keepChatDraft } from './kept-chat-draft'
 import { STEP_UP_REQUIRED_CODE } from './messages'
+import { useEnterpriseSession } from './session-context'
+import {
+  clearStepUpPending,
+  markStepUpPending,
+  stepUpTabStorage,
+  type StepUpPendingContext,
+  type StepUpStorage,
+} from './step-up-marker'
+
+export {
+  STEP_UP_RETURN_STORAGE_KEY,
+  STEP_UP_RETURN_TTL_MS,
+  clearStepUpPending,
+  markStepUpPending,
+  parseAuthTimeMs,
+  takeStepUpReturned,
+  type StepUpPendingContext,
+  type StepUpReturnContext,
+  type StepUpStorage,
+} from './step-up-marker'
 
 const FORBIDDEN_STATUS = 403
 
@@ -42,9 +62,17 @@ export type Navigate = (url: string) => void
 
 const assignLocation: Navigate = (url) => window.location.assign(url)
 
-/** Keep the chat draft and send the browser to sign in again; the returned promise never settles. */
-export function signInAgainFor<Result>(start: string, navigate: Navigate = assignLocation): Promise<Result> {
+/** Keep the chat draft, record the pre-step-up marker when known, and send the browser to sign in again; the returned promise never settles. */
+export function signInAgainFor<Result>(
+  start: string,
+  navigate: Navigate = assignLocation,
+  storage: StepUpStorage | null = stepUpTabStorage(),
+  now: number = Date.now(),
+  context?: StepUpPendingContext,
+): Promise<Result> {
   keepChatDraft()
+  if (context) markStepUpPending(context, storage, now)
+  else clearStepUpPending(storage)
   navigate(signInStartUrl(currentPath(), start))
   return new Promise<Result>(() => {})
 }
@@ -57,6 +85,8 @@ export function useEnterpriseStepUp<Args extends unknown[], Result>(
   action: (...args: Args) => Promise<Result>,
   _options?: unknown,
 ): (...args: Args) => Promise<Result> {
+  const session = useEnterpriseSession()
+  const who = session?.who ?? null
   return useCallback(
     async (...args: Args) => {
       try {
@@ -64,9 +94,12 @@ export function useEnterpriseStepUp<Args extends unknown[], Result>(
       } catch (error) {
         const start = signInAgainStartOf(error)
         if (start === null) throw error
-        return signInAgainFor<Result>(start)
+        return signInAgainFor<Result>(start, assignLocation, stepUpTabStorage(), Date.now(), {
+          ownerId: who?.person.id,
+          beforeAuthTime: who?.session?.auth_time,
+        })
       }
     },
-    [action],
+    [action, who],
   )
 }

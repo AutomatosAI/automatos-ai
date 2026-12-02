@@ -60,16 +60,20 @@ def resolve_budget(
     model: Optional[str] = None,
     db: Any = None,
     fraction: float = DEFAULT_CONTEXT_FRACTION,
+    provider: Any = None,
+    workspace_id: Any = None,
 ) -> int:
     """Resolve a token budget.
 
     An explicit positive ``max_tokens`` wins. Otherwise size it from the model's
     context window (via ``core.context_guard.get_context_window``) times
-    ``fraction``, floored at :data:`MIN_CONTEXT_TOKENS`.
+    ``fraction``, floored at :data:`MIN_CONTEXT_TOKENS`. PRD-285 §5.4: with the
+    call's ``provider`` and ``workspace_id`` the window is the row for the server
+    that receives the call (on ``own_server``); with neither, the read by name.
     """
     if max_tokens and max_tokens > 0:
         return int(max_tokens)
-    window = get_context_window(model or "", db)
+    window = get_context_window(model or "", db, provider=provider, workspace_id=workspace_id)
     return max(MIN_CONTEXT_TOKENS, int(window * fraction))
 
 

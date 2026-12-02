@@ -87,13 +87,28 @@ def _tool_uses(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return uses
 
 
+def _reasoning_blocks(raw: Any) -> List[Dict[str, Any]]:
+    """Verbatim Converse ``reasoningContent`` blocks to replay before assistant text/tool calls."""
+    if not isinstance(raw, list):
+        return []
+    return [
+        {"reasoningContent": block["reasoningContent"]}
+        for block in raw
+        if isinstance(block, dict) and isinstance(block.get("reasoningContent"), dict)
+    ]
+
+
 def _turn(message: Dict[str, Any]) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
     """One platform message as a (role, blocks) Converse turn; None when it has nothing to send."""
     role, content = message.get("role"), message.get("content")
     if role == "tool":
         return "user", [_tool_result(message.get("tool_call_id"), content)]
     if role == "assistant":
-        blocks = _content_blocks(content) + _tool_uses(message.get("tool_calls") or [])
+        blocks = (
+            _reasoning_blocks(message.get("reasoning_blocks"))
+            + _content_blocks(content)
+            + _tool_uses(message.get("tool_calls") or [])
+        )
         return ("assistant", blocks) if blocks else None
     blocks = _content_blocks(content)
     return ("user", blocks) if blocks else None
@@ -155,15 +170,23 @@ def answer(response: Dict[str, Any]) -> Dict[str, Any]:
         "id": use.get("toolUseId"), "type": "function",
         "function": {"name": use.get("name"), "arguments": json.dumps(use.get("input") or {})},
     } for use in (block["toolUse"] for block in blocks if "toolUse" in block)]
-    reasoning = "\n\n".join(
-        (block["reasoningContent"].get("reasoningText") or {}).get("text", "")
-        for block in blocks if "reasoningContent" in block).strip()
+    reasoning_blocks = [
+        {"reasoningContent": block["reasoningContent"]}
+        for block in blocks
+        if isinstance(block.get("reasoningContent"), dict)
+    ]
+    reasoning_parts = [
+        part for block in reasoning_blocks
+        if (part := ((block["reasoningContent"].get("reasoningText") or {}).get("text") or "").strip())
+    ]
+    reasoning = "\n\n".join(reasoning_parts)
     usage = response.get("usage") or {}
     stop = response.get("stopReason")
     return {
         "content": text,
         "tool_calls": tool_calls or None,
         "reasoning": reasoning or None,
+        "reasoning_blocks": reasoning_blocks or None,
         "usage": {"prompt_tokens": usage.get("inputTokens", 0), "completion_tokens": usage.get("outputTokens", 0),
                   "total_tokens": usage.get("totalTokens", 0)},
         "finish_reason": _STOP_REASONS.get(stop, stop),

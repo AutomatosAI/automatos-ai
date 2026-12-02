@@ -67,11 +67,27 @@ def _no_agent_matches(db: Session, workspace_id: UUID, asked: str) -> Dict[str, 
     return {"success": False, "error": hint}
 
 
-def _connection(db: Session, workspace_id: UUID, app_name: str, said: str) -> Dict[str, Any]:
+# PRD-286 Wave 4 (§4.6): an app that is not connected may be assigned; the answer says so and names
+# the action that connects it (``next_step``), so Auto offers the connection in the same reply. The
+# message stays in plain words: a blank reply's account shows it (turn_account._line).
+NOT_CONNECTED_SAID = (
+    "{said}, but {app} is NOT connected for this workspace, so the agent cannot use it yet. Tell the owner it is "
+    "assigned but not connected — never that it is ready — and in this same reply offer to connect it for them. "
+    "They can also connect it on Tools & Integrations → {shown} → Connect.")
+NEXT_STEP = "Offer {connect} with app_name {app} in this same reply: it connects the app or gives a sign-in link."
+
+
+def _connection(db: Session, workspace_id: UUID, app_name: str, said: str,
+                shown: Optional[str] = None) -> Dict[str, Any]:
     """F188 (night 6): whether the assigned app is connected, and a message that
     says so. At 02:03:19 GMAIL was assigned with no app connected, the result
-    said nothing of it, and Auto told the owner Gmail was ready."""
+    said nothing of it, and Auto told the owner Gmail was ready. An app that is not
+    connected is still assigned (PRD-286 §4.6), and the answer names ``platform_connect_app``.
+    ``shown`` is the catalogue's display name for the app, None when the catalogue does not hold
+    it. Only then does the answer carry ``display_name``, which web chat draws the connect card
+    from: an app the catalogue does not hold cannot be connected, so it gets no card."""
     from core.composio.entity_manager import EntityManager
+    from modules.tools.execution.call_effects import CONNECT_APP  # read here, as the other handlers do
 
     try:
         connected = app_name in {a.upper().strip() for a in EntityManager(db).get_connected_apps(workspace_id)}
@@ -80,11 +96,10 @@ def _connection(db: Session, workspace_id: UUID, app_name: str, said: str) -> Di
         connected = False
     if connected:
         return {"connected": True, "message": f"{said}."}
-    shown = app_name.replace("_", " ").title()
-    return {"connected": False, "message": (
-        f"{said}, but {app_name} is NOT connected for this workspace, so the agent cannot use it yet. Tell the "
-        f"owner it is assigned but not connected — never that it is ready. They connect it on "
-        f"Tools & Integrations → {shown} → Connect.")}
+    words = shown or app_name.replace("_", " ").title()
+    answer = {"connected": False, "message": NOT_CONNECTED_SAID.format(said=said, app=app_name, shown=words),
+              "next_step": NEXT_STEP.format(connect=CONNECT_APP, app=app_name)}
+    return {**answer, "display_name": shown} if shown else answer
 
 
 async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -96,10 +111,14 @@ async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str
         return err
 
     app_name = params.get("app_name")
-    if not app_name:
+    if not app_name or not str(app_name).strip():
         return {"success": False, "error": "Missing required parameter: app_name"}
 
-    app_name = app_name.upper()
+    # The app as the catalogue names it ('google drive' is GOOGLEDRIVE), as platform_connect_app and
+    # the connection rows name it. Read before anything is written: if it fails, nothing was assigned.
+    from modules.tools.discovery.handlers_connections import named_in_catalogue
+
+    app_name, shown = named_in_catalogue(db, str(app_name).strip().upper())
 
     # Idempotency: check existing assignment
     existing = (
@@ -118,7 +137,7 @@ async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str
                 "already_assigned": True,
                 "agent": {"id": agent.id, "name": agent.name},
                 "app_name": app_name,
-                **_connection(db, workspace_id, app_name, f"Tool '{app_name}' is already assigned to agent '{agent.name}'"),
+                **_connection(db, workspace_id, app_name, f"Tool '{app_name}' is already assigned to agent '{agent.name}'", shown),
             }
         # Re-activate
         existing.is_active = True
@@ -129,7 +148,7 @@ async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str
             "reactivated": True,
             "agent": {"id": agent.id, "name": agent.name},
             "app_name": app_name,
-            **_connection(db, workspace_id, app_name, f"Tool '{app_name}' re-activated for agent '{agent.name}'"),
+            **_connection(db, workspace_id, app_name, f"Tool '{app_name}' re-activated for agent '{agent.name}'", shown),
         }
 
     # Create assignment
@@ -148,7 +167,7 @@ async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str
         "success": True,
         "agent": {"id": agent.id, "name": agent.name},
         "app_name": app_name,
-        **_connection(db, workspace_id, app_name, f"Tool '{app_name}' assigned to agent '{agent.name}'"),
+        **_connection(db, workspace_id, app_name, f"Tool '{app_name}' assigned to agent '{agent.name}'", shown),
     }
 
 

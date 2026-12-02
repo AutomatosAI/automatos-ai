@@ -119,6 +119,53 @@ def test_me_without_a_live_session_is_session_ended_and_clears_the_cookie(monkey
     assert config.SESSION_COOKIE_NAME in answer.headers.get("set-cookie", "")
 
 
+def test_me_returns_session_auth_time_iso_utc(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from fastapi.testclient import TestClient
+
+    from api import auth_web
+    from config import config
+    from core.auth import person as person_resolver
+    from core.auth import sessions
+    from core.database.database import get_db
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    monkeypatch.setattr(config, "DEFAULT_WORKSPACE_ID", "")
+    auth_at = datetime(2026, 12, 2, 11, 30, 0, tzinfo=timezone.utc)
+    now = auth_at + timedelta(minutes=2)
+    fake_row = SimpleNamespace(
+        user_id=7,
+        auth_time=auth_at,
+        revoked_at=None,
+        idle_expires_at=now + timedelta(hours=1),
+        absolute_expires_at=now + timedelta(hours=8),
+        last_seen_at=now,
+    )
+    fake_person = SimpleNamespace(id=7, email="ada@example.test", name="Ada", is_active=True)
+    fake_db = MagicMock()
+    fake_db.query.return_value.filter.return_value.first.return_value = fake_person
+
+    monkeypatch.setattr(sessions, "find_session", lambda db, tok: fake_row)
+    monkeypatch.setattr(sessions, "touch_session", lambda db, row, moment: None)
+    monkeypatch.setattr(auth_web, "_now", lambda: now)
+    monkeypatch.setattr(auth_web, "stored_system_role", lambda db, uid: "admin")
+    monkeypatch.setattr(person_resolver, "workspaces_of", lambda db, ref: [])
+
+    app = _app(auth_web)
+    app.dependency_overrides[get_db] = lambda: fake_db
+    token = "ams_" + "a" * 43
+    answer = TestClient(app).get("/api/v1/auth/me", headers={"authorization": "Bearer " + token})
+
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["person"]["id"] == 7
+    assert body["session"] == {"auth_time": "2026-12-02T11:30:00+00:00"}
+    assert answer.headers["cache-control"] == "no-store"
+
+
 def test_the_sign_in_page_answers_the_display_name_only_and_is_never_cached(monkeypatch):
     from fastapi.testclient import TestClient
 

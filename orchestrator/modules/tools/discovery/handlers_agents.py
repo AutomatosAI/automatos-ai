@@ -221,10 +221,11 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
     model_id = params.get("model_id") or params.get("model")  # back-compat
     model_note = None
     if model_id:
-        from api.llm_marketplace import _get_or_create_from_cache
+        from api.llm_marketplace import route_for_workspace
         from core.llm.model_policy import check_model_for_agent
 
-        resolved = _get_or_create_from_cache(db, model_id, params.get("provider"))
+        # PRD-285: a model on your own model server only through the row for the server serving this workspace
+        resolved = route_for_workspace(db, model_id, params.get("provider"), workspace_id)
         not_offered = _model_not_offered(resolved, model_id)
         if not_offered:
             default_id = model_config.get("model_id")
@@ -357,10 +358,10 @@ def _validate_update_model(db: Session, workspace_id: UUID, agent: Any, params: 
     model_id = params.get("model_id")
     if not model_id:
         return None, None
-    from api.llm_marketplace import _get_or_create_from_cache
+    from api.llm_marketplace import route_for_workspace
     from core.llm.model_policy import check_model_for_agent
 
-    route = _get_or_create_from_cache(db, model_id, params.get("provider"))
+    route = route_for_workspace(db, model_id, params.get("provider"), workspace_id)  # PRD-285: the serving server's row
     not_offered = _model_not_offered(route, model_id)
     if not_offered:
         current = (agent.model_config or {}).get("model_id") or "the default model"

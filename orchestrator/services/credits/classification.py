@@ -35,6 +35,7 @@ OVERHEAD_PURPOSES = frozenset({
     "graph_extraction",       # modules/knowledge — graph build
     "memory_distill",         # consumers/chatbot/smart_memory
     "rag",                    # modules/rag — query enhancement, chunk annotation
+    "route_read",             # core/llm/call_map — built only to read where a call would go; never calls a model
     "thread_checkpoint",      # modules/memory/thread_checkpoint
     "verifier",               # modules/coordination/verification — LLM judge
     "watch",                  # modules/coordination/run_verdict, services/watch_decider

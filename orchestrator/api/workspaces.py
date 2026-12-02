@@ -435,34 +435,29 @@ def get_byok_preferences(
 
 
 def _active_install_model_policy():
-    """Return the active install-wide model policy when Wave 1's module is present and locked."""
-    try:
-        from core.llm.model_policy_install import current_install_policy
-    except ImportError:
-        return None
-    policy = current_install_policy()
-    return policy if getattr(policy, "locked", False) else None
+    """The install-wide model lock (Bedrock, or the install's own model server), or None when the
+    install is not locked: ``current_install_policy`` returns a policy only under a lock."""
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy()
 
 
 def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
-    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422).
+    """Refuse enabling BYOK overrides while an install-wide model lock is active (HTTP 422), whichever
+    provider the lock holds (Bedrock, or the install's own model server).
 
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
-    upgrading into a locked enterprise install can clean up pre-existing BYOK flags.
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    page sends only the override it switches, so another stale override left on never blocks it.
+    The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
     """
+    from core.llm.model_policy_install import byok_override_refusal
+
     if not enabled:
         return
-    policy = _active_install_model_policy()
-    if policy is None:
-        return
-    locked_provider = getattr(policy, "provider", None) or "configured"
-    raise HTTPException(
-        status_code=422,
-        detail=(
-            f"BYOK override for provider '{provider}' cannot be enabled while this install's "
-            f"model policy is locked to '{locked_provider}'."
-        ),
-    )
+    refused = byok_override_refusal(provider, enabled, _active_install_model_policy())
+    if refused:
+        raise HTTPException(status_code=422, detail=refused)
 
 
 @router.put("/current/byok-preferences", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -910,11 +905,12 @@ def _validate_orchestrator_model(db: Session, workspace_id, llm_payload: Any) ->
     if not (llm_payload and isinstance(llm_payload, dict) and llm_payload.get("model_id")):
         return
     requested_model = str(llm_payload["model_id"]).strip()
-    from api.llm_marketplace import _get_or_create_from_cache
+    from api.llm_marketplace import route_for_workspace
     from core.llm.model_policy import check_model_for_agent
 
     requested_provider = llm_payload.get("provider")
-    if not requested_model or _get_or_create_from_cache(db, requested_model, requested_provider) is None:
+    # PRD-285: a model on your own model server only through the row for the server serving this workspace
+    if not requested_model or route_for_workspace(db, requested_model, requested_provider, workspace_id) is None:
         raise HTTPException(
             422,
             f"Unknown model '{requested_model}' — not found in the model catalog. "

@@ -135,6 +135,8 @@ def test_me_names_the_person_their_install_role_and_each_workspace_with_their_ro
     body = answer.json()
     assert body["edition"] == "enterprise" and body["in_no_workspace"] is False
     assert body["person"]["id"] == admin and body["person"]["system_role"] == "admin"
+    assert isinstance(body["session"]["auth_time"], str)
+    assert datetime.fromisoformat(body["session"]["auth_time"]).tzinfo is not None
     assert body["workspaces"] == [{"id": str(install.workspace_id), "name": "prd277-w5", "role": "admin"}]
     assert body["default_workspace_id"] == str(install.workspace_id)
     assert answer.headers["cache-control"] == "no-store"

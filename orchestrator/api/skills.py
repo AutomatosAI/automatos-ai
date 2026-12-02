@@ -22,6 +22,7 @@ import shutil
 from pathlib import Path
 import zipfile
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.git_sanitizer import validate_branch
@@ -159,7 +160,7 @@ router = APIRouter(prefix="/api/v1/skills", tags=["skills-prd22"])
 
 def _assert_admin(ctx: RequestContext) -> None:
     """Raise 403 if the current user is not an admin."""
-    if ctx.auth_type == "clerk":
+    if ctx.auth_type in ("clerk", SESSION_AUTH_TYPE):
         role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
         if role not in ("admin", "super_admin"):
             raise HTTPException(status_code=403, detail="Admin access required")

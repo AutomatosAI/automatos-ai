@@ -13,6 +13,7 @@ import { AddApiKeyDialog } from './AddApiKeyDialog'
 import { ApiKeyProviderRow } from './ApiKeyProviderRow'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
+import { WhereCallsGoCard } from './WhereCallsGoCard'
 import { useApiKeysMutations } from './use-api-keys-mutations'
 import type { ApiKeyOut, ByokPreferences, PlatformKeyStatus } from './api-keys-types'
 
@@ -78,7 +79,7 @@ export function ApiKeysSettingsTab() {
             </div>
             <AddApiKeyDialog providers={PROVIDERS} disabled={policy.locked} />
           </div>
-          <ModelPolicyNotice locked={policy.locked} className="mt-4" />
+          <ModelPolicyNotice locked={policy.locked} policy={policy} className="mt-4" />
         </CardHeader>
       </Card>
 
@@ -123,7 +124,9 @@ export function ApiKeysSettingsTab() {
                   testingKeyId={testingKeyId}
                   locked={policy.locked}
                   lockedProvider={policy.provider}
-                  onToggleByok={(enabled) => saveByokMutation.mutate({ ...byokOverrides, [p.value]: enabled })}
+                  // Only the switched override: the backend merges it, and under a lock a stale
+                  // override still on for another provider must not get this one refused (422).
+                  onToggleByok={(enabled) => saveByokMutation.mutate({ [p.value]: enabled })}
                   onTest={(id) => testKeyMutation.mutate(id)}
                   onDelete={setDeleteTarget}
                 />
@@ -132,6 +135,8 @@ export function ApiKeysSettingsTab() {
           )}
         </CardContent>
       </Card>
+
+      <WhereCallsGoCard />
 
       <DeleteApiKeyDialog
         target={deleteTarget}

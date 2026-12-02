@@ -11,6 +11,11 @@ hour later by default so the two heavy jobs don't overlap.
 Mirrors EdgeBuilderScheduler exactly (same shared APScheduler, same singleton
 factory idiom). Failure to sync is logged, never raised — a stale metadata
 table degrades gracefully to the fail-closed gate, it must not crash boot.
+
+PRD-286 Wave 5 (US-503): once the metadata sync has succeeded, the daily slot checks for
+sign-ins that ended at the provider (``core.composio.expiry_sweep.check_expired_connections``:
+one Composio listing per workspace with active connections), off the event loop. A retried
+sync never repeats it, and it never raises into the job.
 """
 
 import asyncio
@@ -76,7 +81,9 @@ class ComposioSyncScheduler:
             logger.exception("[ComposioSync] startup metadata check errored")
 
     async def _run_sync(self):
-        """Execute the Composio action metadata sync."""
+        """Execute the Composio action metadata sync, then, only once it has succeeded, check for
+        expired sign-ins (PRD-286 Wave 5): a retried sync never repeats the check, and the check
+        never delays the sync. The check never raises into the job."""
         try:
             from jobs.sync_composio_actions import sync_all_composio_actions
 
@@ -89,6 +96,9 @@ class ComposioSyncScheduler:
         except Exception:
             logger.exception("[ComposioSync] Daily sync failed")
             raise  # PRD-276: the queue retries a failed sync with the kind's backoff
+        from core.composio.expiry_sweep import check_expired_connections
+
+        await asyncio.to_thread(check_expired_connections)
 
 
 _instance: Optional[ComposioSyncScheduler] = None

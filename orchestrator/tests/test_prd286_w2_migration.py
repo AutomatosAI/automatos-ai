@@ -1,8 +1,9 @@
 """PRD-286 Wave 2 (R2, R5): prd286_w2_added_to_disconnected_20261201, the wave's one migration.
 
-* The revision chains onto ``prd277_w6b_phone_sign_in_20261121``. ``product_spend_cap_20261113`` (PRD-274)
-  chains onto it and is the one head both head pins name (``test_prd209_alembic_single_head.py``'s
-  ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
+* The revision chains onto ``prd277_w6b_phone_sign_in_20261121``; PRD-285 Wave 4's
+  ``prd285_w4_models_per_workspace_20261202`` chains onto it, and the spend cap's
+  ``product_spend_cap_20261113`` onto that is the one head both head pins name
+  (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade is one ``UPDATE``: ``composio_connections`` rows ``added`` become ``disconnected``. It
   deletes nothing and changes no schema; its downgrade is the reverse ``UPDATE``.
 * On Postgres, inside a transaction rolled back at the end: the upgrade run twice leaves every
@@ -22,7 +23,8 @@ from tests.test_prd286_w1_connected_means_connected import engine  # noqa: F401 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd286_w2_added_to_disconnected_20261201", "prd277_w6b_phone_sign_in_20261121"
-CHILD = "product_spend_cap_20261113"
+NEXT = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
+HEAD = "product_spend_cap_20261113"  # the spend cap's revision, on PRD-285 Wave 4's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SCHEMA_CHANGES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP|ALTER TABLE|CREATE|INSERT INTO)\b", re.IGNORECASE)
 
@@ -70,19 +72,19 @@ def _revisions() -> dict:
     return revisions
 
 
-def test_the_revision_chains_onto_wave_6_part_2_and_the_spend_cap_chains_onto_it():
+def test_the_revision_chains_onto_wave_6_part_2_and_prd285_w4_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # PRD-274's product_spend_cap_20261113 chains onto this revision, so the one head is the spend cap's.
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
+    # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, and the spend cap
+    # onto that, so the one head is the spend cap's (tests/test_prd285_w4_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [NEXT]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {CHILD}
+    assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{CHILD}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
-    assert f'(versions / "{CHILD}.py")' in chain and f'down_revision = "{REVISION}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
 
 

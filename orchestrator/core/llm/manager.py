@@ -27,13 +27,14 @@ from .clients.huggingface_client import HuggingFaceProvider
 from .clients.bedrock_client import BedrockProvider, DEFAULT_REGION as BEDROCK_DEFAULT_REGION
 from .clients.grok_client import GrokProvider
 from .clients.openai_compatible_client import OpenAICompatibleProvider
-from .providers import get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, ADAPTER_OPENAI_COMPATIBLE
+from .providers import (get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, base_url_for,
+                        ADAPTER_OPENAI_COMPATIBLE, KIND_OWN)
 from .byok_endpoint import with_key_endpoint
 from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
 from .list_prices import list_rates
 
-from core.llm import failover, last_call, output_budget, usage_status
+from core.llm import failover, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 
@@ -493,7 +494,14 @@ def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields) -> _Cr
 def settings_credential_fields(provider: LLMProvider, service_name: str) -> _CredentialFields:
     """The credentials a settings tier's calls to ``provider`` use: the stored credential's
     fields, then the operator workspace's key and the env key (``_with_platform_keys``). The
-    Bedrock embedding provider reads its credentials here too, as chat does (PRD-278 US-501)."""
+    Bedrock embedding provider reads its credentials here too, as chat does (PRD-278 US-501).
+
+    Your own model server (kind ``own``, PRD-285 §5.3), locked or not, reads no stored credential and
+    no ``credential_name_*`` mapping: a stored address would send ``OWN_MODEL_API_KEY`` to a server the
+    install did not name. Its key is ``OWN_MODEL_API_KEY`` (the client sends the no-key placeholder
+    without one) and its address ``OWN_MODEL_BASE_URL``, as the resolver's path has it."""
+    if getattr(get_spec(provider.value), "kind", None) == KIND_OWN:
+        return _CredentialFields(api_key=env_api_key(provider.value), base_url=base_url_for(provider.value))
     cred_data = get_credential_data(provider.value, service_name=service_name)
     return _with_platform_keys(provider, _credential_fields(provider, cred_data))
 
@@ -690,11 +698,12 @@ class LLMManager:
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
         await asyncio.to_thread(self._credit_gate)
+        tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()
-        try:
-            with output_budget.call_budget(budget), last_call.watching(self) as call:  # PRD-282: /health
+        try:  # PRD-282: /health watches the call; PRD-285: "too large" reads the guard's row (calls_by)
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
                 stream = live_stream(self.provider, on_delta)
                 if stream is not None:
                     response = await in_owner_words(stream, messages, tools, on_delta)
@@ -719,6 +728,8 @@ class LLMManager:
         self._note_refusal(exc, budget)
 
     def _raise_unavailable(self, exc: Exception) -> None:
+        if getattr(exc, "names_the_server", False) is True:  # PRD-285 US-105: your own server's sentence stays
+            return
         if self._is_retriable_model_error(exc):
             raise ValueError(f"Model '{self.config.model}' is unavailable or has been removed. "
                              "Please select a different model in Settings.") from exc
@@ -731,7 +742,7 @@ class LLMManager:
         start = time.monotonic()
         budget = self._call_budget()
         try:
-            with output_budget.call_budget(budget), last_call.watching(self) as call:  # PRD-282: /health
+            with output_budget.call_budget(budget), last_call.watching(self) as call, own_server_errors.calls_by(self):
                 response = call.answered(self.provider.generate_response_sync(messages))
             self._track_usage(response, start, status=usage_status.call_status(response))  # F295
             self._note_cut(response, budget)
@@ -769,10 +780,16 @@ class LLMManager:
         """PRD-265 US-004: platform-funded customer work needs credits — the one
         gate every construction site passes (services.credits.gate). Raises
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
-        running cost has reached the workspace's balance)."""
+        running cost has reached the workspace's balance).
+
+        PRD-285 §5.5 rule 1 runs first, on the same thread: a call to your own model
+        server for a model with no row for the server that receives it is refused
+        (``ModelNotAdded``) before the client is built."""
+        from core.llm.own_server_models import refuse_a_model_not_added
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
+        refuse_a_model_not_added(getattr(self, "config", None), ctx.get("workspace_id"))
         before_platform_call(
             workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
             purpose=self._credit_purpose(),

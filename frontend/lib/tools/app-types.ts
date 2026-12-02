@@ -43,10 +43,20 @@ export interface ConnectedApp {
   readonly agents?: readonly AgentRef[] | null
 }
 
-/** An app at least one agent has assigned and switched on, which the workspace has not connected.
- * Described from the catalogue cache with the same keys as a connected app. */
+/**
+ * Why an app is under Needs connecting (PRD-286 §4.7): `agents`, an agent has it assigned and the
+ * workspace has not connected it; `expired`, it was connected and the provider ended the sign-in
+ * (listed whether or not an agent has it; the server sends these first).
+ */
+export type NeedsConnectingReason = 'agents' | 'expired'
+
+/** An app the workspace has not connected that it should: one an agent has assigned and switched
+ * on, or one whose sign-in expired. Described from the catalogue cache with the same keys as a
+ * connected app. */
 export interface NeedsConnectingApp {
   readonly app_name: string
+  /** Read with needsConnectingReason: an older server sends none. */
+  readonly reason?: string | null
   readonly display_name?: string | null
   readonly description?: string | null
   readonly logo_url?: string | null
@@ -55,8 +65,19 @@ export interface NeedsConnectingApp {
   readonly trigger_count?: number | null
   readonly auth_schemes?: readonly string[] | null
   readonly triggers?: readonly AppTrigger[] | null
-  /** The agents that need it. */
+  /** The agents that need it (or, for an expired app, that use it; possibly none). */
   readonly agents?: readonly AgentRef[] | null
+}
+
+/** Why the app is listed: `expired` only when the server says so; anything else (none, from an
+ * older server, or a reason this build does not know) reads as `agents`, so the entry still draws. */
+export function needsConnectingReason(app: Pick<NeedsConnectingApp, 'reason'>): NeedsConnectingReason {
+  return app.reason === 'expired' ? 'expired' : 'agents'
+}
+
+/** The names of the apps whose sign-in expired, upper-cased, from a `needs_connecting` list. */
+export function expiredAppNames(needed: readonly NeedsConnectingApp[]): ReadonlySet<string> {
+  return new Set(needed.filter((app) => needsConnectingReason(app) === 'expired').map((app) => app.app_name.toUpperCase()))
 }
 
 /** `GET /api/tools/connected`. */

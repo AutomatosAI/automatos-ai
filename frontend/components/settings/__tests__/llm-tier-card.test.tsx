@@ -175,6 +175,48 @@ describe('LLMTierCard — Bedrock & S3 Vectors options (US-302)', () => {
   })
 })
 
+describe('LLMTierCard — the stored embedding provider stays visible (PRD-285 D-10)', () => {
+  const OFFERED = ['openrouter', 'openai', 'own_server', 'disabled']
+
+  function renderEmbeddings(stored: string) {
+    const provider = { ...setting('embeddings', 'provider', stored), validation_rules: { options: OFFERED } }
+    const settings = [provider, setting('embeddings', 'model', 'all-MiniLM-L6-v2')]   // one array per render
+    render(
+      <LLMTierCard
+        category="embeddings"
+        title="Embeddings"
+        description="Vector model"
+        icon={Database}
+        settings={settings}
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+        saving={false}
+      />,
+    )
+  }
+
+  function selectOf(id: string) {
+    return screen.getByTestId(`select-${id}`) as HTMLSelectElement
+  }
+
+  it('shows a stored provider the backend no longer offers as an option, so the control is not blank', async () => {
+    api.get.mockRejectedValue(new Error('404'))
+    renderEmbeddings('huggingface_local')
+
+    await waitFor(() => expect(selectOf('embeddings_provider').value).toBe('huggingface_local'))
+    const options = Array.from(selectOf('embeddings_provider').options).map((o) => o.value)
+    expect(options).toEqual([...OFFERED, 'huggingface_local'])
+  })
+
+  it('adds nothing when the stored provider is offered', async () => {
+    api.get.mockRejectedValue(new Error('404'))
+    renderEmbeddings('openrouter')
+
+    await waitFor(() => expect(selectOf('embeddings_provider').value).toBe('openrouter'))
+    expect(Array.from(selectOf('embeddings_provider').options).map((o) => o.value)).toEqual(OFFERED)
+  })
+})
+
 describe('LLMTierCard — locked-mode UX (US-302)', () => {
   it('filters chat/system provider & model pickers and shows the read-only notice from /api/models/policy', async () => {
     api.get.mockImplementation(async (path: string) => {

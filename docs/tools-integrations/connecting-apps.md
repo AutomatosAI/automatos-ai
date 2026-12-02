@@ -65,7 +65,7 @@ Sources: [orchestrator/api/tools.py:35-35]() [orchestrator/api/composio.py:43-43
 
 The page has three parts:
 
-- **Needs connecting** lists apps an agent has been given that are not connected yet. It is shown only when there are any.
+- **Needs connecting** lists apps an agent has been given that are not connected yet, and apps whose sign-in has expired. It is shown only when there are any. An app whose sign-in expired is marked "Sign-in expired", names the agents that use it, and has a **Reconnect** button.
 - **Your apps** lists the connected apps.
 - **All apps** is the catalogue, without the connected apps. A search box and category filters narrow it, and more apps load as you scroll.
 
@@ -73,7 +73,19 @@ Clicking an app opens its details: what it can do (its tools and triggers) and h
 
 To connect an app, an owner or admin presses **Connect** on its card or in its details. The sign-in window opens, and when the sign-in finishes the app moves to **Your apps**. An app that needs no sign-in is connected at once.
 
+To connect an app from chat, ask Auto. When a request needs an app that is not connected, Auto can start the connection with the `platform_connect_app` action. If the app needs a sign-in, Auto gives a sign-in link that works for 10 minutes, and web chat shows a connect card under Auto's reply. The same card appears when Auto gives an agent an app that is not connected, so you can connect it there and then. The app is connected once the sign-in is finished. If the app is already connected, or needs no sign-in, Auto says it is connected. Auto can also disconnect an app (`platform_disconnect_app`): the owner confirms on an approval card first, and Auto names the agents that keep the app assigned. Both actions are for a workspace owner or admin, the same as the buttons; anyone else is told to ask one.
+
 To disconnect, press **Disconnect** in the app's details. This signs the app out at the provider. Agents keep the app assigned but cannot use it until it is connected again, and the app then shows under **Needs connecting**.
+
+### When a sign-in expires
+
+A sign-in can end without anyone pressing Disconnect: the provider revokes it, or a token expires. The platform notices and shows the app as expired. It leaves **Your apps** and appears under **Needs connecting** as "Sign-in expired", with the agents that use it and a **Reconnect** button. In an agent's Tools tab, the agent's app is marked "Sign-in expired" with **Reconnect**. Its details popup says the tools cannot be used until it is reconnected, and offers **Disconnect** to an owner or admin. Disconnect ends the expired state: the app goes back to the catalogue, or stays under **Needs connecting** as an app its agents need while an agent still has it assigned.
+
+**Reconnect** is the ordinary sign-in. When it finishes, the app is under **Your apps** again and its agents can use it. An agent whose call reaches an expired app is told the sign-in has expired and to reconnect it. An app that needs no sign-in is never marked expired.
+
+The platform learns of an expiry in three ways: Composio sends an event, an agent's call fails because the account can no longer be used, or a daily check finds it. Each way confirms with Composio first.
+
+Each expiry sends one notification: a bell entry titled "<App>'s sign-in has expired", with the message "Reconnect <App> on Tools & Integrations so its agents can use it again." Every member of the workspace sees the bell entry, and it opens the app on Tools & Integrations. A push notification also goes to the phone app, for owners, admins and editors who have the "needs you" notifications on.
 
 Installing an agent, Playbook or package from the Marketplace assigns the apps the agent needs. They show under **Needs connecting** until someone connects them. An app that needs no sign-in is connected at install.
 
@@ -162,6 +174,8 @@ The API defines a connection response with `app_name`, `status`, optional `conne
 | `connected_at` | Optional connection timestamp. [orchestrator/api/composio.py:74-80]() |
 | `connection_id` | Optional identifier for the connection. [orchestrator/api/composio.py:74-80]() |
 | `active` | The catalogue endpoint treats connections with this status as connected. [orchestrator/api/tools.py:174-183]() |
+| `expired` | The app was connected and the provider ended the sign-in. It is listed under Needs connecting, not as connected. [orchestrator/core/composio/pending_connections.py]() |
+| `disconnected` | The app was connected or attempted before and is not connected now. [orchestrator/core/composio/pending_connections.py]() |
 
 ### Workspace-scoped connection lookup
 
@@ -177,6 +191,7 @@ The catalogue listing intentionally avoids making Composio API calls to synchron
 | Read the workspace's connected apps and Needs connecting | `GET /api/tools/connected` |
 | Connect an app | `POST /api/composio/connect/{app}` |
 | Disconnect an app | `DELETE /api/composio/connections/{app}` |
+| Composio's expiry event | `POST /api/composio/webhook` |
 
 Connect and disconnect need the `workspace:manage` permission, which owners and admins hold. [orchestrator/api/composio.py:289-290]() [orchestrator/api/composio.py:328-329]()
 

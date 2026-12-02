@@ -87,6 +87,13 @@ class RerankManager:
         else:
             logger.debug("RerankManager: no Cohere API key found, reranking disabled")
 
+    @property
+    def model(self) -> str:
+        """The rerank model calls go to: ``embeddings.rerank_model``, else ``RAG_RERANK_MODEL``
+        (PRD-285 US-203 reads it for "where model calls go")."""
+        self._load_config()
+        return self._model
+
     def is_available(self) -> bool:
         """Check if reranking is available (API key configured and allowed by install policy)."""
         from core.llm.model_policy_install import check_install_provider

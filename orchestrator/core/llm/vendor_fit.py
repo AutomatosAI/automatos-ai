@@ -39,6 +39,7 @@ from core.llm.providers import (
     env_api_key,
     get_spec,
     mismatched_vendor,
+    never_rerouted,
     normalize_slug,
     openrouter_model_id,
     openrouter_prefix_for,
@@ -76,8 +77,10 @@ def _routes_for_prefixed(spec: ProviderSpec, model: str) -> List[Route]:
 
 
 def _routes(spec: ProviderSpec, model: str) -> Optional[List[Route]]:
-    """The providers to try for ``model``, best first; None when ``spec`` serves it."""
-    if spec.adapter in _OWN_ID_ADAPTERS:
+    """The providers to try for ``model``, best first; None when ``spec`` serves it. A provider
+    whose model field is the server's own name (``names_as_given``: Azure, your own model server,
+    PRD-285 §5.1) serves whatever it is given."""
+    if spec.adapter in _OWN_ID_ADAPTERS or spec.names_as_given:
         return None
     if "/" in model:
         return None if spec.hosts_vendor_models else _routes_for_prefixed(spec, model)
@@ -150,14 +153,15 @@ def keyless_via_openrouter(load: ConfigLoader, service_name: str, provider: Opti
     """``load(service_name, provider, model)``, re-loaded on OpenRouter (the model in
     OpenRouter's id form: a Claude is dotted) when the provider it names has no key,
     OpenRouter lists that vendor and OpenRouter has a key. Unchanged otherwise, so a
-    keyless call with no OpenRouter key fails as it did."""
+    keyless call with no OpenRouter key fails as it did, and so does a call for a provider whose
+    calls are never rerouted (your own model server, PRD-285 §5.6)."""
     config = load(service_name, provider, model)
     from core.llm.model_policy_install import current_install_policy
 
     if current_install_policy() is not None:
         return config
     slug = normalize_slug(config.provider.value) or config.provider.value
-    if config.api_key or slug == OPENROUTER or not openrouter_prefix_for(slug):
+    if config.api_key or slug == OPENROUTER or never_rerouted(slug) or not openrouter_prefix_for(slug):
         return config
     if not _has_key(OPENROUTER, service_name):
         return config

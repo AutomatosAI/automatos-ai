@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.auth.clerk_person import clerk_person_row
-from core.composio.pending_connections import CONNECTED
+from core.composio.pending_connections import CONNECTED, EXPIRED
 from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
 from modules.tools.discovery.memory_off import NOT_SAVED, memory_is_off, memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.memory_owner import owned_by_the_driver
@@ -27,7 +27,10 @@ CONNECTED_APPS_NOTE = (
     "connected_apps are the apps connected for the whole workspace. needs_connecting are apps that "
     "agents have assigned and switched on but the workspace has not connected, each with the agents "
     "that need it: those agents cannot use it until the owner or an admin connects it on Tools & "
-    "Integrations. assigned_to_agents counts the agents that have the app assigned and switched on. "
+    "Integrations, or you connect it with platform_connect_app (app_name). One with reason 'expired' "
+    "was connected and its sign-in has expired: say so and offer platform_connect_app to reconnect it. "
+    "assigned_to_agents counts the "
+    "agents that have the app assigned and switched on. "
     "An agent with no apps assigned can use every connected app through composio_execute; an agent "
     "with apps assigned can use only the connected apps assigned and switched on for it."
 )
@@ -174,6 +177,11 @@ def _is_listed(connection: Dict[str, Any]) -> bool:
     return bool(_app_name(connection)) and (connection.get("status") or "").lower() in LISTED_STATUSES
 
 
+def _is_expired(connection: Dict[str, Any]) -> bool:
+    """A connection whose sign-in ended at the provider (PRD-286 Wave 5): it needs connecting again."""
+    return (connection.get("status") or "").lower() == EXPIRED
+
+
 def _listed_app(connection: Dict[str, Any], agents: AgentsByApp) -> Dict[str, Any]:
     """One connected app, with how many of the workspace's agents have it assigned and switched on."""
     app = _app_name(connection)
@@ -187,10 +195,11 @@ def _listed_app(connection: Dict[str, Any], agents: AgentsByApp) -> Dict[str, An
 
 
 def _needs_connecting_answer(waiting: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The apps agents need that are not connected, each named with the agents that need it."""
+    """The apps that need connecting, each named with the agents that need it and why
+    (``reason``: ``expired``, its sign-in expired; ``agents``, an agent needs it)."""
     return [
         {"app_name": app["app_name"], "display_name": app["display_name"],
-         "agents": [agent["name"] for agent in app["agents"]]}
+         "agents": [agent["name"] for agent in app["agents"]], "reason": app["reason"]}
         for app in waiting
     ]
 
@@ -222,7 +231,8 @@ async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str,
         connections = manager.get_entity_connections(entity["id"]) if entity else []
         listed_rows = [c for c in connections if _is_listed(c)]
         agents = agents_by_app(db, workspace_id)
-        waiting = needs_connecting(db, workspace_id, connected={_app_name(c) for c in listed_rows}, agents=agents)
+        waiting = needs_connecting(db, workspace_id, connected={_app_name(c) for c in listed_rows}, agents=agents,
+                                   expired={_app_name(c) for c in connections if _is_expired(c)})
     except Exception:
         # Never an empty list here: that would read as "nothing is connected".
         logger.exception("[PlatformExecutor] could not read the connected apps of workspace %s", workspace_id)
@@ -396,11 +406,16 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
 
         if key == "byok_overrides":
             # Same semantics as PUT /api/workspaces/current/byok-preferences:
-            # merge, provider-whitelisted, booleans only.
+            # merge, provider-whitelisted, booleans only; under an install lock none is switched on.
             from api.workspaces import _ALLOWED_PROVIDERS
+            from core.llm.model_policy_install import byok_overrides_refusal, current_install_policy
 
             if not isinstance(value, dict):
                 return {"success": False, "error": "byok_overrides value must be an object of provider -> bool"}
+            refused = byok_overrides_refusal({p: on for p, on in value.items() if p in _ALLOWED_PROVIDERS},
+                                             current_install_policy())
+            if refused:
+                return {"success": False, "error": refused}
             overrides = dict(settings.get("byok_overrides", {}))
             ignored = [p for p in value if p not in _ALLOWED_PROVIDERS]
             for provider, enabled in value.items():

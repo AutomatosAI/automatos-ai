@@ -19,6 +19,11 @@ is empty, when the agent runs on it already, when the policy blocks it, when no 
 provider is open to the workspace (a BYO-key-only provider in this edition, or no key at all), or
 when the agent runs on the workspace's own key and the spoken model would run on the platform's.
 
+``SPOKEN_MODE_PROVIDER=own_server`` (PRD-285 US-202) sends spoken turns to your own model server,
+on ``SPOKEN_MODE_MODEL`` as the server names it. The model must be a row on the server that
+serves the turn (the workspace's own server when it saved one, else the install's): without one
+the turn stays on the agent's own model, said once at info.
+
 A lean turn's request may name its model instead, from the agent's allow-list
 (``consumers.chatbot.lean_request``). It moves the same way, held to the agent's policy (not
 Auto's seat), and stays on the agent's own model for the same reasons, said once at info.
@@ -86,7 +91,8 @@ async def runtime_on(factory: Any, runtime: Any, workspace_id: Any, wanted: Any,
     if model == agent_model:
         return runtime
     workspace = factory._effective_workspace(workspace_id, runtime)
-    reason = _policy_refusal(factory, workspace, provider, model, orchestrator_seat)
+    reason = (_policy_refusal(factory, workspace, provider, model, orchestrator_seat)
+              or _row_refusal(factory, workspace, provider, model))
     resolved = None if reason else await _spoken_key(factory, runtime, provider, workspace)
     reason = reason or _key_refusal(runtime, provider, resolved)
     if reason:
@@ -108,6 +114,27 @@ def _policy_refusal(factory: Any, workspace: Any, provider: str, model: str, orc
         factory.db_session, workspace, model, orchestrator_seat=orchestrator_seat, provider=provider,
     )
     return None if allowed else reason
+
+
+def _row_refusal(factory: Any, workspace: Any, provider: str, model: str) -> Optional[str]:
+    """Why a model on your own model server can't answer here: it has no row on the server that
+    serves this workspace (its own server when it saved one, else the install's), PRD-285 US-202.
+    A call for it would be refused (``own_server_models.refuse_a_model_not_added``), so the turn
+    stays on the agent's model instead. A row that cannot be read (a database error) is logged and
+    counts as no row: the turn stays on the agent's model. None for any other provider."""
+    from core.llm import own_server_models as own
+    from core.llm.model_size import is_own_server
+
+    if not is_own_server(provider):
+        return None
+    try:
+        row = own.own_server_row(factory.db_session, model, workspace)
+    except Exception:  # logged; the turn keeps the agent's model
+        logger.exception("[spoken] the own model server row for %s could not be read", model)
+        row = None
+    if row is None:
+        return f"{model} is not on the model server that serves this workspace"
+    return None
 
 
 async def _spoken_key(factory: Any, runtime: Any, provider: str, workspace: Any) -> Any:
@@ -138,7 +165,7 @@ def _spoken_manager(factory: Any, runtime: Any, provider: str, model: str, resol
     from core.llm.providers import enum_for, workload_identity_region
 
     agent = runtime.llm_manager.config
-    ceiling = factory._model_ceiling(model)
+    ceiling = factory._model_ceiling(model, provider, workspace)  # PRD-285 §5.4: the row for its server
     llm_config = LLMConfig(
         provider=enum_for(provider), model=model, base_url=workload_identity_region(provider),  # PRD-278 US-105
         temperature=agent.temperature,

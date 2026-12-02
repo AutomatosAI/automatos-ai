@@ -145,10 +145,14 @@ def plugins_by_slug(db: Session, slugs: Iterable[str]) -> Dict[str, UUID]:
 
 
 def model_held(db: Session, model_id: Optional[str]) -> bool:
-    """Whether an ``llm_models`` row has ``model_id``."""
+    """Whether an ``llm_models`` row any workspace may use has ``model_id``. PRD-285 §5.4: a row on
+    your own model server is one server's model, never held by name."""
+    from core.llm.model_size import not_own_server_clause
+
     if not model_id:
         return False
-    return db.query(LLMModel.id).filter(LLMModel.model_id == model_id).first() is not None
+    found = db.query(LLMModel.id).filter(LLMModel.model_id == model_id, not_own_server_clause()).first()
+    return found is not None
 
 
 def agent_for_ref(db: Session, ref: Mapping[str, Any]) -> Optional[LocalAgent]:

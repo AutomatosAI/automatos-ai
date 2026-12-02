@@ -89,6 +89,9 @@ from consumers.chatbot.brand_turn import (  # F337 (night 10): Auto's chat keeps
     a_reply_says_its_banned_words, a_saved_reply_is_on_brand, autos_prompt_carries_the_brand_kit,
 )
 from consumers.chatbot.reply_locale import replies_in_the_persons_locale  # the variant Auto replies in (pt-BR)
+from consumers.chatbot.tools_left_out import (  # PRD-285 §5.5: tools left out are said out loud
+    guard_the_first_call, guard_the_retry, note_the_fit, says_the_tools_left_out, starts_the_turns_fit,
+    tools_left_out_this_turn)
 from consumers.chatbot.spoken_model import answers_on_the_turns_model  # spoken turns: SPOKEN_MODE_MODEL
 from consumers.chatbot.owner_words import internal_names, internal_vocabulary, owner_words_nudge
 from consumers.chatbot.same_failure import MAX_IDENTICAL_TOOL_FAILURES, same_failure_key as _same_failure_key  # F030
@@ -158,6 +161,7 @@ def build_tool_caller_context(
     est_input_tokens: int = 0,
     est_output_tokens: int = 0,
     assign_lane: bool = False,
+    model_provider: Optional[str] = None,
     driving_user_id: Optional[Any] = None,
     system_role: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -203,6 +207,8 @@ def build_tool_caller_context(
         ctx["model_id"] = model_id
         ctx["est_input_tokens"] = int(est_input_tokens or 0)
         ctx["est_output_tokens"] = int(est_output_tokens or 0)
+        if model_provider:
+            ctx["model_provider"] = model_provider  # PRD-285 §5.8: a free route is priced at 0
     # PRD-224 US-005: a routing flag (not telemetry) — True when Auto's turn
     # routed the ASSIGN lane, so the executor injects _assign_lane and the
     # create-task handler auto-attaches supervision. The LLM cannot set this.
@@ -951,6 +957,7 @@ class StreamingChatService:
             attachment_ids=attachment_ids, model_id=model_id,
         )
 
+    @starts_the_turns_fit  # PRD-285 §5.5: the turn's fit records; a request that cannot fit says why
     async def _guard_context(self, llm_messages, agent_runtime, use_tools):
         """Context Window Guard: the messages and tools, compacted when they overflow the model."""
         from core.context_guard import ContextGuard
@@ -962,6 +969,7 @@ class StreamingChatService:
             workspace_id=str(self.workspace_id) if self.workspace_id else None,
             agent_id=agent_runtime.agent_id, db_session=self.db, tools=use_tools,
         )
+        note_the_fit(_guard.last_fit)
         if _was_compacted:
             logger.info("[ContextGuard] Messages compacted before LLM call")
         return llm_messages, use_tools
@@ -1014,8 +1022,8 @@ class StreamingChatService:
             resolved_attachment_ids=attachment_ids,
         )
         if attachment_ids:
-            await resolve_atom_attachments(self.db, llm_messages, attachment_ids,
-                                           workspace_id=self.workspace_id, model_id=model_id)
+            await resolve_atom_attachments(self.db, llm_messages, attachment_ids, workspace_id=self.workspace_id,
+                                           model_id=model_id, llm_manager=agent_runtime.llm_manager)
         return llm_messages, tools, None
 
     async def _prepare_full_path(
@@ -1047,6 +1055,7 @@ class StreamingChatService:
             model_id=model_id,
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
+            llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
         use_tools = orchestrated.tools if orchestrated.requires_tools else None
@@ -1186,8 +1195,8 @@ class StreamingChatService:
         from consumers.chatbot.app_lookup import apply_app_lookup, asks_the_apps, tool_hints_of
         from consumers.chatbot.early_lookups import the_turns_app_lookup
 
-        if not asks_the_apps(latest_text, agent_id, self.workspace_id, skip_composio):
-            return use_tools, None
+        if tools_left_out_this_turn() or not asks_the_apps(latest_text, agent_id, self.workspace_id, skip_composio):
+            return use_tools, None  # PRD-285 §5.5: a turn whose tools did not fit gains none here
         lookup = await the_turns_app_lookup(self, agent_id, latest_text, tool_hints_of(complexity_assessment))
         return apply_app_lookup(llm_messages, use_tools, lookup, agent_id), lookup.found
 
@@ -1388,6 +1397,7 @@ class StreamingChatService:
     @the_answer_takes_the_receipts  # PRD-256 US-002: a refused write is said above the text, from receipts
     @a_reply_says_its_banned_words  # F337 (night 10): the banned words a reply uses, said after it
     @never_all_clear_unread  # F307 (night 9): never "all clear" while Needs you holds something
+    @says_the_tools_left_out  # PRD-285 §5.5: a reply written without its tools says so, with both numbers
     def _answer_additions(f187_verdict: Optional[Verdict], final_round: Any) -> List[str]:
         """What the answer gains after it streamed, in order: F187's correction
         (a claim its retry kept, an id that does not exist), then F196's note
@@ -1589,6 +1599,7 @@ class StreamingChatService:
                     model_id=_turn_budget.get("model_id"),
                     est_input_tokens=_turn_budget.get("est_input_tokens", 0),
                     est_output_tokens=_turn_budget.get("est_output_tokens", 0),
+                    model_provider=_turn_budget.get("model_provider"),
                     assign_lane=assign_lane,
                     system_role="super_admin" if is_super_admin else None,
                 ),
@@ -1801,12 +1812,8 @@ class StreamingChatService:
                     f"LLM call failed in tool loop, attempting recovery: {llm_err}"
                 )
                 try:
-                    from core.context_guard import ContextGuard
-                    guard = ContextGuard()
-                    messages_new, compacted, tools_new = await guard.check_and_compact(
-                        messages, tools, agent_runtime.llm_manager,
-                        workspace_id=self.workspace_id,
-                    )
+                    messages_new, compacted, tools_new = await guard_the_retry(  # PRD-285: its model, server, session
+                        messages, tools, agent_runtime, workspace_id=self.workspace_id, db=self.db)
                     if compacted:
                         logger.info("Recovery compaction succeeded, retrying LLM call")
                         self._before_model_call()
@@ -2105,7 +2112,7 @@ class StreamingChatService:
         # Deterministic errors — stop immediately (unless we have followup instructions)
         deterministic_error_types = {
             "composio_not_assigned",
-            "composio_not_connected",
+            "composio_not_connected", "composio_sign_in_expired",  # PRD-286 W5: reconnect, not retry
             "composio_action_not_allowed",
             "composio_missing_workspace",
             "invalid_parameters",
@@ -2722,6 +2729,8 @@ class StreamingChatService:
             if not force_text_only:
                 async for _frame in self._retrieval_first(latest_text, llm_messages, agent_runtime, chat_id, _prefetched):
                     yield _frame
+            llm_messages, use_tools = await guard_the_first_call(  # PRD-285 §5.5: what the first call sends
+                llm_messages, use_tools, agent_runtime, workspace_id=self.workspace_id, db=self.db)
 
             # Generate LLM response
             logger.info(f"Generating response with agent {agent_runtime.metadata.name}")

@@ -9,12 +9,21 @@ The agent factory and the card now both use this resolver, in the calls' own ord
 1. the workspace's BYOK key, when its override is on;
 2. the operator workspace's key;
 3. the credential store;
-4. the config's env key;
+4. the config's env key; for a provider whose key is optional (your own model server, PRD-285),
+   the install's own address with no key, which resolves to the no-key placeholder;
 5. the pod's own cloud role, for a provider whose client can sign with it (Bedrock),
    when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103). It resolves with no key
    (``api_key`` empty, ``source`` ``workload_identity``): ``carries_calls`` says it can
    still pay for a call. It never answers after the workspace's own key could not be read
    (``OwnKeyLookupFailed``): a workspace's choice is not replaced by the install's identity.
+
+A provider whose calls are never sent elsewhere (your own model server, PRD-285 §5.6) never
+resolves from 2-5 after the workspace's own key could not be read: the install's key would send
+the call to a server the workspace did not choose.
+
+Under an install model lock (PRD-284) only the lock's provider resolves, to the one key the lock
+allows (``_LOCKED_KEYS``): Bedrock's to the install's own role, your own model server's (PRD-285
+§5.9) to ``OWN_MODEL_API_KEY`` or the no-key placeholder. A workspace's own key is never read.
 
 A provider that is BYO-key only in this edition never resolves from 2-5 (PRD-236).
 ``own_keys_only`` (PRD-265) stops at 1: a workspace whose credits can't pay for the
@@ -53,16 +62,25 @@ class OwnKeyLookupFailed:
     provider: str
 
 
+class OwnKeyUnreadable(RuntimeError):
+    """The workspace's own key, read for the address saved with it, could not be read, for a provider
+    whose calls are never sent elsewhere (your own model server, PRD-285 §5.6): there is no address to
+    call, and the install's is not the workspace's choice."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(f"The workspace's own key for {provider} could not be read")
+        self.provider = provider
+
+
 def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = None,
                          agent_name: str = "", own_keys_only: bool = False) -> Optional[ResolvedKey]:
     """The key that pays for ``provider_name``'s calls in ``workspace_id``, or None."""
     from core.llm.model_policy_install import current_install_policy
 
     policy = current_install_policy()
-    if policy is not None and policy.provider == "bedrock":
-        if not policy.allows_provider(provider_name):
-            return None
-        return _role_key(provider_name, agent_name, own_key_lookup_failed=False)
+    locked_key = _LOCKED_KEYS.get(policy.provider) if policy is not None else None
+    if locked_key is not None:
+        return locked_key(provider_name, agent_name) if policy.allows_provider(provider_name) else None
     own_key_lookup_failed = False
     if workspace_id:
         byok = _own_key(db, provider_name, workspace_id)
@@ -70,6 +88,8 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
         if byok is not None and not own_key_lookup_failed:
             return byok
     if own_keys_only:
+        return None
+    if own_key_lookup_failed and _stays_with_the_workspaces_choice(provider_name, agent_name):
         return None
     from core.llm.providers import platform_key_allowed
 
@@ -80,6 +100,22 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
     if platform is not None:
         return platform
     return _role_key(provider_name, agent_name, own_key_lookup_failed=own_key_lookup_failed)
+
+
+def _stays_with_the_workspaces_choice(provider_name: str, agent_name: str) -> bool:
+    """After the workspace's own key could not be read: is no platform tier allowed to answer?
+
+    True for a provider whose calls are never sent elsewhere (``never_rerouted``: your own model
+    server, PRD-285 §5.6). The install's key would send the call to the install's server, not the
+    one the workspace chose, so the call fails with the no-key sentence instead. The twin of the
+    rule for the install's own role (``_role_key``)."""
+    from core.llm.providers import never_rerouted
+
+    if not never_rerouted(provider_name):
+        return False
+    logger.warning("Not using the install's key for %s (%s): the workspace's own key could not be read",
+                   provider_name, agent_name)
+    return True
 
 
 def _own_key_names(provider_name: str) -> tuple:
@@ -156,23 +192,46 @@ def with_workload_identity(llm_config: Any) -> Any:
                    base_url=workload_identity_region(provider, llm_config.base_url, on_role=on_role))
 
 
+def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
+    """The workspace's own active key row for ``provider_name`` when it has switched the override on,
+    else None. Never decrypted here; a database error is raised to the caller.
+
+    The row ``_byok_key`` resolves, so whoever asks which address serves a workspace (PRD-285
+    ``own_server_models.serving_workspace``) sees the row its calls use.
+
+    Under any install model lock (PRD-284, PRD-285 §5.9) always None, with no lookup: a workspace's own
+    key is never read there, whatever was saved before the lock. On every edition a row is otherwise
+    used as saved; where the edition guards a workspace's endpoint, a call to the address it carries is
+    pinned (``byok_endpoint.endpoint_http_client``), so an address saved earlier on ``local``, private or
+    ``http://``, is refused at the call rather than reached (PRD-285 §5.12).
+    """
+    from core.llm.model_policy_install import current_install_policy
+    from core.models.core import UserApiKey
+    from core.models.workspaces import Workspace
+
+    if current_install_policy() is not None:
+        logger.info("A workspace's own key for '%s' is not read under the install model lock", provider_name)
+        return None
+    workspace = db.query(Workspace).get(workspace_id)
+    if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
+        return None
+    row = (db.query(UserApiKey)
+           .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.provider == provider_name,
+                   UserApiKey.is_active.is_(True))
+           .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
+    if row is None:
+        logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
+    return row
+
+
 def _byok_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKey, OwnKeyLookupFailed, None]:
     """The workspace's own key, when it has switched the override on for this provider;
     ``OwnKeyLookupFailed`` when it could not be read."""
     try:
         from core.credentials.encryption import get_encryption_service
-        from core.models.core import UserApiKey
-        from core.models.workspaces import Workspace
 
-        workspace = db.query(Workspace).get(workspace_id)
-        if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
-            return None
-        row = (db.query(UserApiKey)
-               .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.provider == provider_name,
-                       UserApiKey.is_active.is_(True))
-               .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
+        row = own_key_row(db, provider_name, workspace_id)
         if row is None:
-            logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
             return None
         logger.info("Resolved BYOK API key for '%s' workspace=%s", provider_name, workspace_id)
         return ResolvedKey(api_key=get_encryption_service().decrypt(row.encrypted_key), source="byok", is_byok=True,
@@ -187,6 +246,9 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
 
     The same row ``resolve_provider_key`` picks, read in a session of its own: an
     ``LLMManager`` built from a key alone asks for it (``byok_endpoint.with_key_endpoint``).
+
+    Raises ``OwnKeyUnreadable`` when the key could not be read for a provider whose calls are never sent
+    elsewhere (your own model server, PRD-285 §5.6); for any other provider that is None, as before.
     """
     from core.database.database import SessionLocal
 
@@ -195,12 +257,14 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
         resolved = _byok_key(db, provider_name, workspace_id)
     finally:
         db.close()
+    if isinstance(resolved, OwnKeyLookupFailed) and _stays_with_the_workspaces_choice(provider_name, "its address"):
+        raise OwnKeyUnreadable(provider_name)
     return resolved.base_url if isinstance(resolved, ResolvedKey) else None
 
 
 def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
-    """The operator workspace's key, then the credential store's, then the env's."""
-    from core.credentials.resolver import get_credential_resolver
+    """The operator workspace's key (never for kind ``own``: ``get_platform_workspace_key``), then
+    the credential store's (``_stored_key``), then the env's."""
     from core.llm.providers import env_api_key
     from core.llm.workspace_keys import get_platform_workspace_key
 
@@ -208,6 +272,25 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     if ws_key:
         logger.info("Resolved platform key from operator workspace store for '%s' (%s)", provider_name, agent_name)
         return ResolvedKey(api_key=ws_key, source="platform_workspace", is_byok=False, provider=provider_name)
+    stored = _stored_key(provider_name, agent_name)
+    if stored is not None:
+        return stored
+    key = env_api_key(provider_name)
+    if key:
+        logger.info("Using config API key for %s for %s", provider_name, agent_name)
+        return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
+    return _keyless_install_server(provider_name, agent_name)
+
+
+def _stored_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """The credential store's key for ``provider_name``, or None. Never for your own model server
+    (kind ``own``, PRD-285 §5.3): the install's key for it is ``OWN_MODEL_API_KEY`` and nothing else."""
+    from core.credentials.resolver import get_credential_resolver
+    from core.llm.providers import KIND_OWN, get_spec
+
+    spec = get_spec(provider_name)
+    if spec is not None and spec.kind == KIND_OWN:
+        return None
     resolver = get_credential_resolver()
     for name in (f"development_{provider_name}_api", f"development_{provider_name}", f"{provider_name}_api",
                  provider_name):
@@ -215,11 +298,46 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
         if key:
             logger.info("Resolved platform API key from credential '%s' for %s", name, agent_name)
             return ResolvedKey(api_key=key, source="platform", is_byok=False, provider=provider_name)
+    return None
+
+
+def _keyless_install_server(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-285 §5.3: the install's own server for a provider whose key is optional, when the
+    install names its address and no key: it answers with the no-key placeholder. None otherwise."""
+    from core.llm.providers import NO_KEY_PLACEHOLDER, get_spec, install_endpoint
+
+    spec = get_spec(provider_name)
+    if spec is None or not spec.key_optional or not install_endpoint(provider_name):
+        return None
+    logger.info("Using the install's own %s with no key for %s", spec.label, agent_name)
+    return ResolvedKey(api_key=NO_KEY_PLACEHOLDER, source="env", is_byok=False, provider=provider_name)
+
+
+def _install_server_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-285 §5.9: under a lock on the install's own model server, the install's key for it
+    (``OWN_MODEL_API_KEY``), else the no-key placeholder when the install names the server's address and
+    no key (``_keyless_install_server``). Never a workspace's key, the operator workspace's or the
+    credential store's: each could send the call to a server the install did not name."""
+    from core.llm.providers import env_api_key
+
     key = env_api_key(provider_name)
     if key:
-        logger.info("Using config API key for %s for %s", provider_name, agent_name)
+        logger.info("Using the install's own model server key for %s (install model lock)", agent_name)
         return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
-    return None
+    return _keyless_install_server(provider_name, agent_name)
+
+
+def _bedrock_role_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-284: under a Bedrock lock, the install's own role, and nothing else."""
+    return _role_key(provider_name, agent_name, own_key_lookup_failed=False)
+
+
+# The one key each install lock answers with (``resolve_provider_key``), by the lock's provider, for
+# the provider it allows; any other provider resolves to no key.
+_LOCKED_KEYS = {
+    "bedrock": _bedrock_role_key,
+    "own_server": _install_server_key,
+}
 
 
 def _credential(resolver: Any, name: str) -> Optional[str]:
@@ -230,6 +348,6 @@ def _credential(resolver: Any, name: str) -> Optional[str]:
 
 
 __all__ = [
-    "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
-    "resolve_provider_key", "with_workload_identity",
+    "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
+    "own_key_row", "resolve_provider_key", "with_workload_identity",
 ]

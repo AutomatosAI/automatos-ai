@@ -126,6 +126,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # outside quiet hours, under the day's cap (services/proactive/delivery.py). In-app by
         # default (no preference row), linked to the suggestion.
         "suggestion_ready",
+        # PRD-286 Wave 5 (US-505, D5): an app's sign-in ended at the provider; one per expiry, linked to
+        # the app (link_type app_connection), a push type (needs_answer) (core/composio/expiry_notice.py).
+        "app_sign_in_expired",
         "agent_error",
     }
 )

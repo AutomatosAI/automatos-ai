@@ -34,12 +34,30 @@ def provider_label(provider: Optional[str]) -> str:
     return spec.label if spec else str(provider or "its provider")
 
 
+def not_set_up_sentence(provider: Optional[str], model: Optional[str]) -> Optional[str]:
+    """For a provider whose key is optional and whose address is the install's or the key's own
+    (your own model server, PRD-285 §5.6): what is missing is the address, and where to give it.
+    None for any other provider."""
+    from core.llm.providers import get_spec
+
+    spec = get_spec(provider)
+    if spec is None or not spec.key_optional or not spec.install_endpoint_key:
+        return None
+    named = f" for {model}" if model else ""
+    return (f"{spec.label} is not set up{named}: add its address in Settings → Model keys, "
+            f"or set {spec.install_endpoint_key} on the API service.")
+
+
 def no_key_sentence(provider: Optional[str], model: Optional[str]) -> str:
     """``No API key for Anthropic claude-haiku-5-5: add an Anthropic or OpenRouter key in
     Settings → Model keys, or choose a model whose provider has a key.`` OpenRouter is offered
-    only for a model it can run that isn't on OpenRouter already."""
+    only for a model it can run that isn't on OpenRouter already. Your own model server, whose
+    key is optional, gets ``not_set_up_sentence``."""
     from core.llm.providers import normalize_slug, openrouter_prefix_for
 
+    not_set_up = not_set_up_sentence(provider, model)
+    if not_set_up:
+        return not_set_up
     label = provider_label(provider)
     slug = normalize_slug(provider) or provider
     via_openrouter = slug != OPENROUTER and bool(openrouter_prefix_for(slug))
@@ -50,4 +68,4 @@ def no_key_sentence(provider: Optional[str], model: Optional[str]) -> str:
             "or choose a model whose provider has a key.")
 
 
-__all__ = ["NO_KEY_LEAD", "no_key_sentence", "provider_label"]
+__all__ = ["NO_KEY_LEAD", "no_key_sentence", "not_set_up_sentence", "provider_label"]

@@ -102,7 +102,7 @@ interface ToolsStatsProps {
 export function StudioToolsStats({ stats, loading }: ToolsStatsProps) {
   const cells = [
     { label: 'CONNECTED APPS', value: stats.connectedApps, tone: stats.connectedApps > 0 ? 'ok' : '', delta: 'active' },
-    { label: 'NEEDS CONNECTING', value: stats.needsConnecting, tone: stats.needsConnecting > 0 ? 'warn' : '', delta: 'agents need them' },
+    { label: 'NEEDS CONNECTING', value: stats.needsConnecting, tone: stats.needsConnecting > 0 ? 'warn' : '', delta: 'apps' },
     { label: 'TOOLS AVAILABLE', value: stats.toolsAvailable, tone: '', delta: 'actions' },
     { label: 'TRIGGERS', value: stats.triggers, tone: '', delta: 'available' },
   ]
@@ -122,7 +122,7 @@ export function StudioToolsStats({ stats, loading }: ToolsStatsProps) {
 export function ClassicToolsStats({ stats, loading }: ToolsStatsProps) {
   const items: StatItem[] = [
     { label: 'Connected Apps', value: String(stats.connectedApps), change: 'Active', icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_channel' },
-    { label: 'Needs Connecting', value: String(stats.needsConnecting), change: 'Agents need them', icon: AlertCircle, iconColor: 'text-[hsl(var(--warning))]' },
+    { label: 'Needs Connecting', value: String(stats.needsConnecting), change: 'Apps', icon: AlertCircle, iconColor: 'text-[hsl(var(--warning))]' },
     { label: 'Tools Available', value: String(stats.toolsAvailable), change: 'Actions', icon: Wrench, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_tool' },
     { label: 'Triggers', value: String(stats.triggers), change: 'Available', icon: Zap, iconColor: 'text-primary', globalIconKey: 'global_trigger' },
   ]

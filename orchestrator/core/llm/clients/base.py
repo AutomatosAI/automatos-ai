@@ -56,6 +56,7 @@ class LLMProvider(Enum):
     # (core/llm/clients/openai_compatible_client.py); specs in core/llm/providers.py.
     NVIDIA = "nvidia"  # build.nvidia.com hosted open models (trial endpoint, BYO key)
     DEEPSEEK = "deepseek"  # DeepSeek direct API
+    OWN_SERVER = "own_server"  # PRD-285: a model server the organisation runs (vLLM, Ollama, ...)
 
 
 class EmbeddingProvider(Enum):
@@ -67,6 +68,7 @@ class EmbeddingProvider(Enum):
     HUGGINGFACE_API = "huggingface_api"
     OPENROUTER = "openrouter"  # OpenRouter aggregator (20+ embedding models)
     BEDROCK = "bedrock"  # bedrock-runtime, with the Bedrock chat client's credentials (PRD-278 US-501)
+    OWN_SERVER = "own_server"  # your own model server, at an install address (PRD-285 §5.10)
     DISABLED = "disabled"  # Deterministic fallback
 
 
@@ -88,6 +90,7 @@ class LLMConfig:
     timeout: Optional[int] = None  # Request timeout in seconds
     output_ceiling: Optional[int] = None  # The model's own output maximum, when known (F196)
     endpoint_from_key: bool = False  # base_url is a workspace key's own endpoint: user input (#873)
+    endpoint_owner: Optional[str] = None  # the workspace whose key's endpoint it is (PRD-285 §5.12)
     # PRD-278 US-103: sign with the install's own role (the SDK's default chain), set only when the
     # key resolver answered with the install's workload identity (key_resolver.is_workload_identity).
     workload_identity: bool = False
@@ -107,7 +110,13 @@ def request_max_tokens(config: Any) -> int:
 # family shares one request shape. Matches API, Bedrock and OpenRouter ids
 # ("claude-sonnet-5", "anthropic.claude-opus-4-7", "anthropic/claude-sonnet-4.6").
 # Haiku 5.5 sent temperature and got "`temperature` is deprecated for this model" (9 Oct).
-_REJECTS_SAMPLING = re.compile(r"claude-((opus|sonnet)-4[.-][6-9]|(opus|sonnet|haiku)-[5-9]|fable|mythos)")
+# Amazon Ergo on Bedrock ("amazon.ergo-1.0", "global.amazon.ergo-1.0", etc.) also
+# rejects temperature with ValidationException ("This model doesn't support the
+# temperature field").
+_REJECTS_SAMPLING = re.compile(
+    r"claude-((opus|sonnet)-4[.-][6-9]|(opus|sonnet|haiku)-[5-9]|fable|mythos)"
+    r"|(?:^|[./])amazon[./]ergo-"
+)
 # The older Claude 4 models (Haiku 4.5, Sonnet 4.5) answer temperature AND top_p
 # together with a 400: they take one of the two.
 _CLAUDE = re.compile(r"claude-")
@@ -127,8 +136,9 @@ _OPENAI_REASONING = re.compile(
 def accepts_sampling_params(model: Optional[str]) -> bool:
     """Whether a request to ``model`` may carry temperature, top_p or top_k.
 
-    False for the Claude models that answer them with a 400 and, since #873,
-    for OpenAI's reasoning models (which also need ``max_completion_tokens``).
+    False for the Claude models and Amazon Ergo models that answer them with a
+    400, and since #873 for OpenAI's reasoning models (which also need
+    ``max_completion_tokens``).
     """
     name = (model or "").strip().lower()
     return not (_REJECTS_SAMPLING.search(name) or _OPENAI_REASONING.search(name))
@@ -203,6 +213,10 @@ class LLMResponse:
     # PRD-238 S1: the model's deliberation, separated from the answer — never
     # part of ``content``. None for models without a reasoning channel.
     reasoning: Optional[str] = None
+    # Opaque provider-native reasoning blocks (e.g. Bedrock Converse reasoningContent
+    # with redactedContent or reasoningText+signature) to replay verbatim in assistant
+    # turns during multi-turn tool loops.
+    reasoning_blocks: Optional[List[Dict[str, Any]]] = None
     # PRD-238 S2: True when the text/reasoning were already delivered live to
     # an ``on_delta`` callback, so the caller must not emit them a second time.
     streamed: bool = False

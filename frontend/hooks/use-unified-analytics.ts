@@ -989,9 +989,10 @@ interface AdminCostAnalyticsData {
   daily_cost_trend: AdminDailyCostTrend[]
 }
 
-export function useAdminCostAnalytics(period: string = '30d') {
+export function useAdminCostAnalytics(period: string = '30d', options?: { enabled?: boolean }) {
   return useQuery<AdminCostAnalyticsData | null>({
     queryKey: ['unified-analytics', wsScope(), 'admin', 'costs', period],
+    enabled: options?.enabled ?? true,
     queryFn: async () => {
       // Fetch from backend + agent data as fallback
       const [backendData, agents] = await Promise.all([
@@ -1091,9 +1092,10 @@ interface AdminDashboardData {
   }
 }
 
-export function useAdminDashboard(period: string = '30d') {
+export function useAdminDashboard(period: string = '30d', options?: { enabled?: boolean }) {
   return useQuery<AdminDashboardData | null>({
     queryKey: unifiedAnalyticsKeys.adminDashboard(period),
+    enabled: options?.enabled ?? true,
     queryFn: async () => {
       return apiClient.request<AdminDashboardData>(
         `/api/admin/analytics/dashboard?period=${period}`
@@ -1107,10 +1109,11 @@ export function useAdminDashboard(period: string = '30d') {
 }
 
 // ============= ADMIN: CROSS-WORKSPACE =============
-export function useAdminWorkspaceAnalytics(days: number = 30) {
+export function useAdminWorkspaceAnalytics(days: number = 30, options?: { enabled?: boolean }) {
   const period = periodFor(days)
   return useQuery({
     queryKey: unifiedAnalyticsKeys.adminWorkspaces(days),
+    enabled: options?.enabled ?? true,
     queryFn: async () => {
       const data = await apiClient.request<{
         overview: {

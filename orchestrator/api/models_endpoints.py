@@ -44,7 +44,7 @@ def list_models(
         GET /api/models/?provider=openai&status=active
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         models = registry.get_all_models(provider=provider, status=status)
         
         logger.info(f"Listed {len(models)} models (provider={provider}, status={status})")
@@ -88,11 +88,62 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
     embedding_model}`` with no secrets. Protected with ``agents:read`` (same as
     ``/platform-default``) and declared BEFORE ``/{model_id}`` so ``/policy``
     never falls into model lookup.
+
+    PRD-285 §5.9: a lock on the install's own model server answers the same shape with the provider
+    ``own_server``, plus ``provider_label`` and ``host`` (the server's scheme, host and port), the
+    host only for a caller who may read the install's settings (``may_see_install_host``: the local
+    edition, or a system admin), else null. A Bedrock lock's answer is unchanged.
     """
     from core.llm.model_policy_install import current_install_policy, unlocked_policy_dict
+    from core.llm.own_server_lock import policy_extras
 
     policy = current_install_policy()
-    return policy.to_public_dict() if policy is not None else unlocked_policy_dict()
+    if policy is None:
+        return unlocked_policy_dict()
+    return {**policy.to_public_dict(), **policy_extras(policy, lambda: may_see_install_host(ctx))}
+
+
+WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."
+WHERE_CALLS_GO_REFUSED = "Where model calls go shows this install's own settings, so only a system admin can see it."
+
+
+def may_see_install_host(ctx: RequestContext) -> bool:
+    """Whether the caller may read the install's own model settings (providers, models, which keys
+    are set, the model-server host). They are the operator's: on an edition where the person using
+    the app runs the server (``operator_is_user``, the local edition) they are theirs; elsewhere
+    only a system admin reads them (``caller_is_admin``, the check ``require_system_admin`` makes)."""
+    from core import editions
+    from core.auth.roles import caller_is_admin
+
+    if editions.current().operator_is_user:
+        return True
+    user = getattr(ctx, "user", None)
+    return user is not None and caller_is_admin(user)
+
+
+@router.get(
+    "/where-calls-go",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_workspace_permission("agents:read"))],  # as /policy
+)
+def get_where_calls_go(ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
+    """PRD-285 US-203 (§5.11, D-11): each model call that chooses its own provider (the
+    orchestrator and system tiers, memory distilling, the decision engine, the spoken model, the
+    blog cover image, embeddings, rerank), where it goes now, and whether that is this install's
+    own model server (``core/llm/call_map.py``). Names providers and models only: no key, no
+    address path, nothing from a workspace's own keys. A plain ``def``: it reads settings and the
+    database in the threadpool. Declared before ``/{model_id}``, which would otherwise take the path.
+    It lists the install's own settings, so it answers only a caller who may read them
+    (``may_see_install_host``: the local edition, or a system admin); anyone else gets a 403."""
+    from core.llm.call_map import where_calls_go
+
+    if not may_see_install_host(ctx):
+        raise HTTPException(status_code=403, detail=WHERE_CALLS_GO_REFUSED)
+    try:
+        return where_calls_go()
+    except Exception as exc:
+        logger.exception("Reading where model calls go failed")
+        raise HTTPException(status_code=500, detail=WHERE_CALLS_GO_UNREADABLE) from exc
 
 
 @router.get("/{model_id}", response_model=Dict[str, Any])
@@ -114,7 +165,7 @@ def get_model(
         GET /api/models/gpt-4
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.get_model(model_id)
         
         if not model:
@@ -154,7 +205,7 @@ def list_providers(ctx: RequestContext = Depends(get_request_context_hybrid), db
         ]
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         stats = registry.get_provider_stats()
         
         providers = []
@@ -207,7 +258,7 @@ def recommend_model(
         }
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.find_best_model(requirements)
         
         if not model:
@@ -273,7 +324,7 @@ def estimate_cost(
                 detail="model_id is required"
             )
         
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         model = registry.get_model(model_id)
         
         if not model:
@@ -331,7 +382,7 @@ def get_models_by_task(
         GET /api/models/by-task/code_analysis
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         models = registry.get_recommended_models(task_type)
         
         if not models:
@@ -368,7 +419,7 @@ def get_model_stats(ctx: RequestContext = Depends(get_request_context_hybrid), d
         }
     """
     try:
-        registry = ModelRegistry(db)
+        registry = ModelRegistry(db, ctx.workspace_id)  # PRD-285 §5.4: own_server rows of its server only
         provider_stats = registry.get_provider_stats()
         
         total_models = sum(p['model_count'] for p in provider_stats.values())

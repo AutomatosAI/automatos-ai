@@ -1,7 +1,7 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -280,9 +280,13 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
 
 
 async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List LLM models installed for this workspace + default models."""
+    """List LLM models installed for this workspace + default models. On your own model server only the
+    rows of the server that serves this workspace (PRD-285 §5.4, §5.12), as ``/installed`` lists them:
+    a name there can be held by the install's list and by this workspace's own server, with two sizes."""
+    from core.llm.own_server_models import listed_clause
     from core.models.core import LLMModel, WorkspaceModel
 
+    listed = listed_clause(db, workspace_id)
     # Workspace-installed models
     installed = (
         db.query(WorkspaceModel, LLMModel)
@@ -290,6 +294,7 @@ async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[st
         .filter(
             WorkspaceModel.workspace_id == workspace_id,
             WorkspaceModel.is_active == True,
+            listed,
         )
         .all()
     )
@@ -302,6 +307,7 @@ async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[st
         .filter(
             LLMModel.is_default == True,
             LLMModel.status == "active",
+            listed,
             ~LLMModel.id.in_(installed_llm_ids) if installed_llm_ids else True,
         )
         .all()
@@ -556,6 +562,22 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
     }
 
 
+def _catalogue_route(db: Session, model_id: str, route: Optional[str]) -> Any:
+    """The active row for ``model_id`` on ``route``; with no route OpenRouter's, else any, else a
+    suffix match ("llama-3.3-70b-instruct" → "meta-llama/llama-3.3-70b-instruct"). A name alone
+    never selects a row on your own model server (PRD-285 §5.4): that row belongs to one server."""
+    from core.models.core import LLMModel
+
+    not_own = LLMModel.serving_provider != "own_server"
+    q = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.status == "active", not_own)
+    if route:
+        return q.filter(LLMModel.serving_provider == route).first()
+    found = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
+    if found:
+        return found
+    return db.query(LLMModel).filter(LLMModel.model_id.endswith(f"/{model_id}"), not_own).first()
+
+
 async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Install an LLM model for this workspace from the OpenRouter catalog."""
     from core.models.core import LLMModel, WorkspaceModel
@@ -575,14 +597,15 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
     allowed, reason = check_install_chat_model(route, model_id)
     if not allowed:
         return {"success": False, "error": reason, "status_code": 422}
-    q = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.status == "active")
-    if route:
-        llm = q.filter(LLMModel.serving_provider == route).first()
+    from core.llm import own_server_models as own_server
+
+    if route == own_server.OWN_SERVER:
+        # PRD-285: only the row for the server that serves this workspace, never another's, never the cache
+        llm = own_server.own_server_row(db, model_id, workspace_id)
+        if not llm:
+            return {"success": False, "error": own_server.missing_row_sentence(db, model_id, workspace_id)}
     else:
-        llm = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
-    if not llm and not route:
-        # Suffix match: "llama-3.3-70b-instruct" → "meta-llama/llama-3.3-70b-instruct"
-        llm = db.query(LLMModel).filter(LLMModel.model_id.endswith(f"/{model_id}")).first()
+        llm = _catalogue_route(db, model_id, route)
 
     if not llm:
         cached = db.query(OpenRouterModelCache).filter(

@@ -343,7 +343,7 @@ is an installed theme. The load (`frontend/lib/theme-host/sources.ts`, `loader.t
    (`STUDIO_BASE_ONLY`): this host runs only Studio-based themes for now. The server accepts both bases, so a
    `classic` package installs and can be chosen, then fails here with the `manifest` reason ("Its theme.json could
    not be read."), which doesn't count toward the three failures.
-3. The manifest's `engines.sdk` must accept the host's SDK version (1.5.0), or the entry is never requested.
+3. The manifest's `engines.sdk` must accept the host's SDK version (1.6.0), or the entry is never requested.
 4. The browser's own `import()` loads `/api/themes/files/<digest>/dist/entry.js`. Its bare imports (`react`,
    `react-dom`, `@automatos/theme-sdk`) resolve through the import map to the host's own instances under
    `/theme-sdk/v1/` (`shared-modules.json`).
@@ -378,8 +378,13 @@ button, the session and its levels), and the page areas `pages/agents`, `pages/a
 row Listen is reading, and the brief's thumbs (`proactive.useRateBrief`). SDK 1.5.0 adds no name: the chat
 controller's `agentId`, `chooseAgent`, `planMode` and `setPlanMode` (who answers, and Plan, as in Studio's chat), and
 `RosterAgent.configuration`; a session agent, which a chat never talks to, opens with a link to `/chat?agent=<id>`
-(the core chat, its Claude Code session open). Every name is in the
-[SDK surface map](sdk-surface-map.md); what each version added is in `frontend/packages/theme-sdk/CHANGELOG.md`.
+(the core chat, its Claude Code session open). SDK 1.6.0 adds one name, `cards.ReplyExtras`: a theme that draws its
+own chat page places it once under each reply, and the host draws the cards that reply carries, as Studio does (the
+brief and suggestions, the inline connect cards, the calibration card, the follow-up lines and, with the theme's
+`onReply`, the chips). `skip` leaves out the kinds the theme draws itself, so a card core adds later appears without a
+new release of the theme. The brief and calibration cards hold the reply's own words, so a theme asks
+`cards.replyWordsAreInExtras(message, skip)` before drawing the message's text under ReplyExtras, and draws the words
+once. Every name is in the [SDK surface map](sdk-surface-map.md); what each version added is in `frontend/packages/theme-sdk/CHANGELOG.md`.
 
 ## 8. The look runtime
 

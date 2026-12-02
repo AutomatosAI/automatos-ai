@@ -4,7 +4,9 @@ When ``ENTERPRISE_LLM_PROVIDER`` is unset (the default), every check here is a
 no-op so ``local``, ``saas``, and unlocked ``enterprise`` installs keep their
 existing behaviour.
 
-When ``ENTERPRISE_LLM_PROVIDER=bedrock`` is set in an ``enterprise`` install:
+When ``ENTERPRISE_LLM_PROVIDER`` names a member of ``LOCKED_PROVIDERS`` (``bedrock``, or
+``own_server``, PRD-285 §5.9, whose own rules live in ``core.llm.own_server_lock``) in an
+``enterprise`` install:
 
 - ``validate_install_model_settings`` runs at start-up (via
   ``core.edition_start_up.check_start_up``) and raises ``EditionNotReady`` on
@@ -41,8 +43,11 @@ _PROFILE_REGION_PREFIXES: Mapping[str, Optional[Tuple[str, ...]]] = MappingProxy
     "global.": None,
 })
 
-# Providers that currently support the enterprise workload-identity lock.
-LOCKED_PROVIDERS: FrozenSet[str] = frozenset({"bedrock"})
+BEDROCK = "bedrock"
+OWN_SERVER = "own_server"
+# Providers an enterprise install may be locked to: Bedrock on the pod's workload identity (PRD-284),
+# and the install's own model server (PRD-285 §5.9). One provider for one lock.
+LOCKED_PROVIDERS: FrozenSet[str] = frozenset({BEDROCK, OWN_SERVER})
 
 # Canonical provider aliases (lightweight copy of core.llm.providers._ALIAS_INDEX
 # so this module never pulls core.llm.clients.base at import time).
@@ -96,6 +101,18 @@ _LOCKED_DELETE_KEYS: Mapping[str, FrozenSet[str]] = MappingProxyType({
     "decision_engine": frozenset({"provider", "model"}),
     "embeddings": frozenset({"provider", "model", "dimensions"}),
 })
+# The model settings of the callers that choose their own model, each checked against the lock.
+_CALLER_MODEL_SETTINGS: FrozenSet[Tuple[str, str]] = frozenset({
+    ("memory", "distill_model"),
+    ("content_creation", "blog_cover_model"),
+    ("recipe", "empty_completion_fallback_model"),
+    ("coordination", "verifier_fallback_model"),
+})
+# PRD-285 US-202: the provider settings beside two of them; a provider other than the lock's is refused.
+_CALLER_PROVIDER_SETTINGS: FrozenSet[Tuple[str, str]] = frozenset({
+    ("memory", "distill_provider"),
+    ("content_creation", "blog_cover_provider"),
+})
 
 
 class DisallowedModelError(ValueError):
@@ -131,7 +148,13 @@ class InstallModelPolicy:
         return bool(self.embedding_model) and candidate == self.embedding_model
 
     def expected_embedding_dimension(self) -> Optional[int]:
-        """Native vector dimension for this lock's embedding model, if known."""
+        """Native vector dimension for this lock's embedding model, if known: Bedrock's from its table;
+        your own model server's is the size declared for it (``OWN_MODEL_EMBEDDING_DIMENSION``, PRD-285
+        §5.10), never guessed from the name."""
+        if self.provider == OWN_SERVER:
+            from core.llm.own_server_lock import declared_embedding_dimension
+
+            return declared_embedding_dimension()
         return BEDROCK_EMBEDDING_MODEL_DIMENSIONS.get(self.embedding_model)
 
     def to_public_dict(self) -> Dict[str, Any]:
@@ -317,6 +340,39 @@ def enforce_install_embedding_model(
 
 
 # ---------------------------------------------------------------------------
+# A workspace's own-key override (PRD-284 US-302, PRD-285 §5.9)
+# ---------------------------------------------------------------------------
+
+
+BYOK_OVERRIDE_REFUSED = (
+    "BYOK override for provider '{provider}' cannot be enabled while this install's "
+    "model policy is locked to '{locked}'."
+)
+
+
+def byok_override_refusal(provider: str, enabled: bool, policy: Optional[Any]) -> Optional[str]:
+    """Why switching a workspace's own-key override for ``provider`` to ``enabled`` is refused, or None.
+
+    The one rule for both doors (``PUT /api/workspaces/current/byok-preferences`` and Auto's
+    ``platform_update_workspace_settings``): under any install lock (``policy``, Bedrock or the install's
+    own model server) switching one on is refused; switching one off is always allowed, so a workspace
+    can clear an override saved before the lock. Unlocked (``policy`` None), nothing is refused."""
+    if not enabled or policy is None:
+        return None
+    locked = getattr(policy, "provider", None) or "configured"
+    return BYOK_OVERRIDE_REFUSED.format(provider=provider, locked=locked)
+
+
+def byok_overrides_refusal(overrides: Mapping[str, Any], policy: Optional[Any]) -> Optional[str]:
+    """The first refusal ``byok_override_refusal`` gives among ``overrides`` (provider -> on or off), or None."""
+    for provider, enabled in overrides.items():
+        refused = byok_override_refusal(provider, bool(enabled), policy)
+        if refused:
+            return refused
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Single system_settings write chokepoint (PRD-284 US-103)
 # ---------------------------------------------------------------------------
 
@@ -373,6 +429,17 @@ def _check_verifier_mapping_write(value: str, policy: InstallModelPolicy) -> Tup
     return True, "allowed"
 
 
+def _check_caller_setting_write(setting: Tuple[str, str], value: str,
+                                policy: InstallModelPolicy) -> Tuple[bool, str]:
+    """A caller's own model or provider setting under the lock: empty is allowed (the caller's
+    default rule), a provider must be the lock's, a model must be one the lock allows."""
+    if not value:
+        return True, "allowed"
+    if setting in _CALLER_PROVIDER_SETTINGS:
+        return check_install_provider(value, policy=policy)
+    return check_install_chat_model(None, value, policy=policy)
+
+
 def check_system_setting_write(
     category: str,
     key: str,
@@ -381,7 +448,15 @@ def check_system_setting_write(
     operation: str = "write",
     policy: Optional[InstallModelPolicy] = None,
 ) -> Tuple[bool, str]:
-    """Single chokepoint validating any mutation of ``system_settings`` under an active lock."""
+    """Single chokepoint validating any mutation of ``system_settings`` under an active lock.
+
+    Locked or not, ``embeddings.provider=own_server`` is refused while the environment has no address
+    or no declared size for it (PRD-285 §5.10, ``own_server_embeddings.save_refusal``)."""
+    from core.llm.own_server_embeddings import save_refusal
+
+    refused = None if operation == "delete" else save_refusal(category, key, value)
+    if refused:
+        return False, refused
     active = policy if policy is not None else current_install_policy()
     if active is None:
         return True, "allowed"
@@ -399,13 +474,8 @@ def check_system_setting_write(
         return _check_decision_engine_write(setting_key, val, active)
     if cat == "embeddings":
         return _check_embeddings_write(setting_key, val, active)
-    if (cat, setting_key) in {
-        ("memory", "distill_model"),
-        ("content_creation", "blog_cover_model"),
-        ("recipe", "empty_completion_fallback_model"),
-        ("coordination", "verifier_fallback_model"),
-    }:
-        return (True, "allowed") if not val else check_install_chat_model(None, val, policy=active)
+    if (cat, setting_key) in _CALLER_MODEL_SETTINGS | _CALLER_PROVIDER_SETTINGS:
+        return _check_caller_setting_write((cat, setting_key), val, active)
     if cat == "coordination" and setting_key == "verifier_model_mapping" and val:
         return _check_verifier_mapping_write(val, active)
     return True, "allowed"
@@ -498,7 +568,13 @@ def _validate_chat_models(env: Mapping[str, Any], aws_region: str) -> Tuple[str,
                 f"'{model_id}': set ENTERPRISE_EMBEDDING_MODEL instead."
             )
         _validate_profile_region(model_id, aws_region)
+    validate_default_and_system(env, allowed)
+    return allowed
 
+
+def validate_default_and_system(env: Mapping[str, Any], allowed: Tuple[str, ...]) -> None:
+    """PRD-284's default-model and system-model rules, the same for every locked provider: the default is
+    required when more than one model is allowed, and each of the two must be an allowed model."""
     default_model = _trimmed(env, "ENTERPRISE_DEFAULT_MODEL")
     if len(allowed) > 1 and not default_model:
         _fail(
@@ -511,7 +587,6 @@ def _validate_chat_models(env: Mapping[str, Any], aws_region: str) -> Tuple[str,
     system_model = _trimmed(env, "ENTERPRISE_SYSTEM_MODEL")
     if system_model and system_model not in allowed:
         _fail(f"ENTERPRISE_SYSTEM_MODEL ('{system_model}') must be listed in ENTERPRISE_ALLOWED_MODELS.")
-    return allowed
 
 
 def _validate_embedding_settings(env: Mapping[str, Any]) -> None:
@@ -590,21 +665,36 @@ def validate_install_model_settings(capabilities: Any, env: Mapping[str, Any]) -
             "(got an unsupported provider)."
         )
 
+    if provider == OWN_SERVER:
+        from core.llm.own_server_lock import validate_own_server_lock
+
+        validate_own_server_lock(env)
+        return
+    _validate_bedrock_lock(env)
+
+
+def _validate_bedrock_lock(env: Mapping[str, Any]) -> None:
+    """PRD-284's rules for a Bedrock lock: the AWS checks, the chat models and the embedding settings."""
     aws_region = _validate_aws_credentials_and_region(env)
     _validate_chat_models(env, aws_region)
     _validate_embedding_settings(env)
 
 
 __all__ = [
+    "BEDROCK",
     "BEDROCK_EMBEDDING_MODEL_DIMENSIONS",
     "BEDROCK_PROFILE_PREFIXES",
+    "BYOK_OVERRIDE_REFUSED",
     "DIMENSION_ENV_NAMES",
     "DisallowedModelError",
     "INSTALL_MODEL_SETTING_NAMES",
     "InstallModelPolicy",
     "LOCKED_PROVIDERS",
+    "OWN_SERVER",
     "REEMBED_RUNBOOK_PATH",
     "STATIC_AWS_CREDENTIAL_ENV_NAMES",
+    "byok_override_refusal",
+    "byok_overrides_refusal",
     "canonical_provider",
     "check_install_chat_model",
     "check_install_embedding_model",
@@ -618,5 +708,6 @@ __all__ = [
     "parse_allowed_models",
     "policy_from_values",
     "unlocked_policy_dict",
+    "validate_default_and_system",
     "validate_install_model_settings",
 ]

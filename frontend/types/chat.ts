@@ -221,6 +221,17 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   replyChips?: string[]
   /** PRD-268 US-W03a: the follow-ups the turn scheduled, live from the same frame (saved as `follow_up@1` parts). */
   followUps?: TurnFollowUp[]
+  /** PRD-286 W4: the apps Auto asked the person to connect, live from the same frame (saved as `connect_app@1` parts). */
+  connectApps?: TurnConnectApp[]
+}
+
+/**
+ * PRD-286 W4: an app Auto asked the person to connect in its reply (`platform_connect_app`), as its `connect_app@1`
+ * part names it: the app's name (GMAIL) and the name shown for it (Gmail). The reply draws the inline connect card.
+ */
+export interface TurnConnectApp {
+  appName: string
+  displayName: string
 }
 
 /**

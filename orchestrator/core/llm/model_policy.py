@@ -102,22 +102,26 @@ def _check_workspace_approval_row(
     provider: Optional[str],
 ) -> Optional[Tuple[bool, str]]:
     """Evaluate a workspace's ``WorkspaceModel`` row; returns ``None`` to defer to platform policy."""
-    from core.llm.providers import normalize_slug
+    from core.llm.model_size import not_own_server_clause, provider_slug, route_clause
     from core.models.core import LLMModel, WorkspaceModel
 
     # PRD-236 W1: the same vendor id may be installed once per serving
-    # provider; when the caller knows the route, judge THAT row.
+    # provider; when the caller knows the route, judge THAT row. PRD-285 §5.4:
+    # on own_server only the row for the server that serves this workspace, and
+    # with no route never an own_server row.
+    route = provider_slug(provider) if provider else None
+    by_name_only = () if route else (not_own_server_clause(),)
     q = (
         db.query(WorkspaceModel)
         .join(LLMModel, WorkspaceModel.model_id == LLMModel.id)
         .filter(
             WorkspaceModel.workspace_id == workspace_id,
             LLMModel.model_id == candidate,
+            *by_name_only,
         )
     )
-    route = normalize_slug(provider) if provider else None
     if route:
-        q = q.filter(LLMModel.serving_provider == route)
+        q = q.filter(route_clause(db, route, workspace_id))
     row = q.first()
     if row is None:
         return None

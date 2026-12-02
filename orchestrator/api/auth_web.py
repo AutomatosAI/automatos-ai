@@ -61,7 +61,15 @@ def _shown_email(email: Optional[str]) -> Optional[str]:
     return email if email and not email.lower().endswith(PENDING_EMAIL_DOMAIN) else None
 
 
-def _who(db: Session, person: User) -> Dict[str, Any]:
+def _iso_utc(value: Optional[datetime]) -> Optional[str]:
+    """ISO-8601 UTC timestamp for the session's ``auth_time``, or None when absent."""
+    if value is None:
+        return None
+    utc = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return utc.astimezone(timezone.utc).isoformat()
+
+
+def _who(db: Session, person: User, auth_time: Optional[datetime] = None) -> Dict[str, Any]:
     """The answer for a live session's active person."""
     held = person_resolver.workspaces_of(db, person_resolver.by_user_pk(person.id))
     return {
@@ -71,6 +79,9 @@ def _who(db: Session, person: User) -> Dict[str, Any]:
             "email": _shown_email(person.email),
             "name": person.name or None,
             "system_role": stored_system_role(db, person.id) or PERSON_ROLE,
+        },
+        "session": {
+            "auth_time": _iso_utc(auth_time),
         },
         "workspaces": [{"id": one.id, "name": one.name, "role": one.role} for one in held],
         "in_no_workspace": not held,
@@ -90,7 +101,7 @@ def who_am_i(request: Request, db: Session = Depends(get_db)) -> Response:
     person = db.query(User).filter(User.id == row.user_id, User.is_active.isnot(False)).first()
     if person is None:
         return session_ended_answer(sessions.REVOKED)
-    answer = _who(db, person)
+    answer = _who(db, person, row.auth_time)
     sessions.touch_session(db, row, now)
     return JSONResponse(content=answer, headers=NO_STORE)
 

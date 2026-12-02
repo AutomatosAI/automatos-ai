@@ -142,6 +142,9 @@ class TestStartUpValidation:
         ("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "ap-southeast-2", False),
         ("global.anthropic.claude-haiku-4-5-20251001-v1:0", "eu-north-1", True),
         ("global.anthropic.claude-haiku-4-5-20251001-v1:0", "us-east-1", True),
+        ("global.amazon.ergo-1.0", "eu-north-1", True),
+        ("eu.amazon.nova-2-lite-v1:0", "eu-north-1", True),
+        ("eu.amazon.nova-2-lite-v1:0", "us-east-1", False),
         ("EU.anthropic.claude-haiku-4-5-20251001-v1:0", "eu-north-1", True),
         ("EU.anthropic.claude-haiku-4-5-20251001-v1:0", "us-east-1", False),
         ("amazon.nova-lite-v1:0", "eu-north-1", True),
@@ -153,6 +156,24 @@ class TestStartUpValidation:
         else:
             with pytest.raises(EditionNotReady, match="AWS_REGION"):
                 validate_install_model_settings(ENTERPRISE, env)
+
+    def test_ergo_global_and_nova_2_lite_eu_accepted_together_in_eu_north_1(self):
+        env = _valid_env(
+            AWS_REGION="eu-north-1",
+            ENTERPRISE_ALLOWED_MODELS="global.amazon.ergo-1.0,eu.amazon.nova-2-lite-v1:0",
+            ENTERPRISE_DEFAULT_MODEL="global.amazon.ergo-1.0",
+            ENTERPRISE_SYSTEM_MODEL="eu.amazon.nova-2-lite-v1:0",
+        )
+        validate_install_model_settings(ENTERPRISE, env)
+        pol = policy_from_values(
+            "bedrock",
+            env["ENTERPRISE_ALLOWED_MODELS"],
+            env["ENTERPRISE_DEFAULT_MODEL"],
+            env["ENTERPRISE_SYSTEM_MODEL"],
+            env["ENTERPRISE_EMBEDDING_MODEL"],
+        )
+        assert check_install_chat_model("bedrock", "global.amazon.ergo-1.0", policy=pol)[0] is True
+        assert check_install_chat_model("aws_bedrock", "eu.amazon.nova-2-lite-v1:0", policy=pol)[0] is True
 
     @pytest.mark.parametrize("emb_id", [
         "amazon.titan-embed-text-v2:0",

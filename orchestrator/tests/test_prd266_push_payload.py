@@ -44,6 +44,7 @@ from services.push.payload import (
     PUSH_TYPE_EVENTS,
     QUESTION_LINE,
     REVIEW_LINE,
+    SIGN_IN_EXPIRED_LINE,
     build_payload,
     canonical_message,
     push_type_for,
@@ -56,7 +57,7 @@ from services.push.sender import PRIORITY_DEFAULT, PRIORITY_HIGH, PushMessage
 
 VECTORS = Path(__file__).resolve().parent / "fixtures" / "prd266_push_signature_vectors.json"
 FIVE = {"question_pending", "approval_pending", "mission_plan_ready", "review_pending", "auto_message",
-        "suggestion_ready"}
+        "suggestion_ready", "app_sign_in_expired"}  # PRD-286 W5: an app's sign-in expired
 PUSH_KEY = "pk-test1"  # under 10 characters: gitleaks' generic-api-key never matches it
 TOKEN = "ExpoTok1"
 WS = uuid.UUID("5b0c4c8e-2f6a-4d3e-9a7b-1c2d3e4f5a6b")
@@ -106,6 +107,7 @@ def test_push_event_types_are_exactly_the_five():
 @pytest.mark.parametrize("event_type, push_type", [
     ("question_pending", "needs_answer"), ("approval_pending", "needs_answer"),
     ("mission_plan_ready", "needs_answer"), ("review_pending", "review"), ("auto_message", "auto_message"),
+    ("app_sign_in_expired", "needs_answer"),
 ])
 def test_each_push_event_has_its_push_type(event_type, push_type):
     assert push_type_for(event_type) == push_type
@@ -126,6 +128,7 @@ def test_any_other_event_never_pushes(event_type):
     ("mission_plan_ready", "mission", MISSION_PLAN_LINE, "questions", PRIORITY_HIGH),
     ("review_pending", "task", REVIEW_LINE, "review", PRIORITY_DEFAULT),
     ("auto_message", "chat", AUTO_MESSAGE_LINE, "auto", PRIORITY_DEFAULT),
+    ("app_sign_in_expired", "app_connection", SIGN_IN_EXPIRED_LINE, "questions", PRIORITY_HIGH),
 ])
 def test_every_other_push_carries_its_generic_line(event_type, link_type, line, channel, priority):
     built = build_payload(PUSH_KEY, event_type=event_type, workspace_id=WS, notification_id=7,

@@ -318,7 +318,8 @@ class ProviderCatalogSync:
         self, serving_provider: str, model_id: str, values: Dict[str, Any],
         insert_only: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """INSERT … ON CONFLICT (serving_provider, model_id) DO UPDATE.
+        """INSERT … ON CONFLICT (serving_provider, model_id, no workspace) DO UPDATE: the route's row
+        for the install (``uq_llm_models_provider_model``, NULLS NOT DISTINCT since PRD-285 W4).
 
         Workspace-facing state (install_count, featured/default flags,
         workspace_id, created_at) is never overwritten by a sync, and neither

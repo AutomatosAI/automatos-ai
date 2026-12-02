@@ -34,7 +34,10 @@ class _Lookup:
 
 
 class _Registry:
-    """``db.query(LLMModel.context_window).filter(LLMModel.model_id == x).first()``."""
+    """``db.query(LLMModel.context_window).filter(LLMModel.model_id == x, <not own_server>).first()``.
+
+    PRD-285 §5.4 added the second condition (a read by name never answers with an ``own_server``
+    row); the name is the first."""
 
     def __init__(self, **windows):
         self.windows, self.reads, self.fails = windows, [], False
@@ -42,8 +45,8 @@ class _Registry:
     def query(self, column):
         return self
 
-    def filter(self, condition):
-        return _Lookup(self, condition.right.value)
+    def filter(self, *conditions):
+        return _Lookup(self, conditions[0].right.value)
 
 
 @pytest.fixture(autouse=True)

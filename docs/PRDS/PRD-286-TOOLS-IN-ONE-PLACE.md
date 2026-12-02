@@ -1,6 +1,6 @@
 # PRD-286: Tools in one place — the app catalogue moves to Tools & Integrations
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. All five waves were merged on 2 Dec 2026, with Auto's skill at v2.3.9. Still open: Automatos Go's half of the expiry alert (US-505), the four "seen in a browser on a local install" checks, and the connect card in themes that draw their own chat page. Core now exports `cards.ReplyExtras` (theme SDK 1.6.0) for this, and a theme shows the cards once it places it. The boxes in §5 are not ticked one by one.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 286 is the next free number (`PRD-285` is in review).
 **Labels:** **[T]** read in code at `0d1eab968`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Line numbers in §2 are those of `0d1eab968`, before Wave 1 moved code.
@@ -198,9 +198,9 @@ One component replaces the three copies in the create modal, the configuration m
 | Action | Change |
 |---|---|
 | `platform_list_connected_apps` | Answers the connected apps and `needs_connecting` with agent names. Its note no longer mentions `added`. (Wave 2, with R7.) |
-| `platform_connect_app` (new, write) | Takes `app_name`. Answers "connected" for an app that needs no sign-in or is connected already; otherwise a sign-in link that lasts 10 minutes. Refused with a plain message when the person is not an owner or admin. Web chat draws the existing connect card for it; Automatos Go and channels show the link **[I]**. |
+| `platform_connect_app` (new, write) | Takes `app_name`. Answers "connected" for an app that needs no sign-in or is connected already; otherwise a sign-in link that lasts 10 minutes. Refused with a plain message when the person is not an owner or admin. Web chat draws the existing connect card under the reply, from a typed reply part (`connect_app@1`) that never carries the link. A chat page a theme draws itself, Automatos Go and channels do not draw the card: there the link is in Auto's own words. |
 | `platform_disconnect_app` (new, destructive) | Takes `app_name`. Goes through the approval destructive actions already use, then does R5. |
-| `platform_assign_tool_to_agent` | May assign an app that is not connected. Its answer says so, and the skill tells Auto to offer the connection in the same reply. |
+| `platform_assign_tool_to_agent` | May assign an app that is not connected. Its answer says so, and the skill tells Auto to offer the connection in the same reply. It is made under the catalogue's name for the app. Web chat draws the connect card from this answer too, for an app the catalogue holds, so the card does not depend on Auto making the second call. |
 
 Both new actions follow the three-file tool pattern in `orchestrator/modules/tools/README.md` and call the same service the routes call.
 
@@ -225,7 +225,7 @@ A sign-in can end without anyone pressing Disconnect: the provider revokes the g
 - Disconnect on an expired app sets it to `disconnected`, as for any other.
 - No listing counts it as connected (R7), so an agent's call is refused with a message that says to reconnect.
 
-**Three ways the platform learns of it.** Each asks Composio for the app's accounts before writing, so one odd error never ends a working connection.
+**Three ways the platform learns of it.** Each asks Composio for the app's accounts before writing, so one odd error never ends a working connection. An app that needs no sign-in, and a row with no account id, is never marked expired: there is no sign-in that could have ended.
 
 1. **Composio says so.** The webhook route (`POST /api/composio/webhook`) handles Composio's `composio.connected_account.expired` event: it finds the row by its connection id and, when Composio has no ACTIVE account left for the app, sets `expired`. This needs the install's webhook to be reachable, which a local install often is not.
 2. **A call fails.** When an agent's call fails and Composio's error says the account cannot be used, the executor checks the app's accounts once and sets `expired` when none is ACTIVE. The agent's answer says the sign-in has expired and where to reconnect **[I]**.
@@ -239,7 +239,7 @@ A sign-in can end without anyone pressing Disconnect: the provider revokes the g
 - **One mechanism.** It goes out through the platform's `NotificationDispatcher` (`core/services/notification_dispatcher.py`) as a new event type, the way a social post waiting for approval does **[T]**.
 - **In the web app.** A bell entry that names the app, marked as needing action, which opens `/tools?app=<slug>`.
 - **On the phone.** The event joins the existing "needs you" push type (`needs_answer` in `services/push/payload.py`), so each person's existing switch for that type governs it and no new setting is added. Its line follows the generic lines there.
-- **Who gets it.** The people who can reconnect the app: owners and admins **[I]**.
+- **Who gets it.** The notification system cannot address a role, and no new targeting is built for this. The bell entry is one row for the workspace, which every member sees. The push goes to the people the "needs you" type already reaches: owners, admins and editors. Only an owner or admin can reconnect the app; an editor or viewer who opens it is told to ask one.
 - **A courtesy, never part of the write.** It is sent after the status is saved; a failure to notify is logged and never undoes the status.
 
 *The other half is in the Automatos Go repo.* Go validates each push against its own payload schema and maps a notification to a screen (`src/push/schemas/payload.ts`, `src/push/links/targets.ts`). It needs the new event and link type, and a place for the tap to land. Go has no Tools page, so reconnecting from the phone goes through Auto, whose connect action (§4.6) hands over the sign-in link in chat. That change is made in the Go repo and kept in step with this one.
@@ -324,6 +324,8 @@ Between Wave 2 and this wave the agent Tools tab lists connected apps only. An a
   - [ ] Seen in a browser on a local install, on a new agent and an existing one.
 
 ### Wave 4 — Auto and docs
+
+The two actions and the connect card land first. Auto's skill text (US-402) is written once, after Wave 5, so that it also covers an expired sign-in. Until it lands, Auto has the actions with little guidance on them.
 
 - **US-401: `platform_connect_app` and `platform_disconnect_app`.**
   - [ ] Both exist in the three-file pattern, call the routes' service, and refuse a person who is not an owner or admin.

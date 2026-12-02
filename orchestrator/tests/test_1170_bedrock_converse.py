@@ -18,10 +18,13 @@ import json
 import pytest
 from botocore.awsrequest import AWSResponse
 
-from core.llm.clients.base import LLMConfig, LLMProvider
+from core.llm.clients.base import LLMConfig, LLMProvider, accepts_sampling_params
 from core.llm.clients.bedrock_client import BedrockProvider
+from core.llm.clients.bedrock_converse import answer
 
 NOVA = "amazon.nova-pro-v1:0"
+NOVA_2_LITE_EU = "eu.amazon.nova-2-lite-v1:0"
+ERGO_GLOBAL = "global.amazon.ergo-1.0"
 OPUS = "anthropic.claude-opus-5-5"
 API_KEY = "ABSK-fake-long-term"   # a fake long-term Bedrock API key (real ones start ABSK)
 
@@ -177,6 +180,151 @@ def test_a_newer_claude_gets_no_temperature_and_a_cut_off_answer_is_length():
     provider, seen = _bedrock(OPUS, reply=_reply(stop="max_tokens"), temperature=0.7)
     assert provider.generate_response_sync([{"role": "user", "content": "Go on"}]).finish_reason == "length"
     assert "temperature" not in _body(seen[0])["inferenceConfig"]
+
+
+@pytest.mark.parametrize("model", [
+    "amazon.ergo-1.0",
+    "global.amazon.ergo-1.0",
+    "us.amazon.ergo-1.0",
+    "eu.amazon.ergo-1.0",
+    "amazon.ergo-2.0",
+    "amazon/ergo-1.0",
+])
+def test_amazon_ergo_rejects_sampling_params(model):
+    assert accepts_sampling_params(model) is False
+
+
+@pytest.mark.parametrize("model", [
+    NOVA_2_LITE_EU,
+    "amazon.nova-2-lite-v1:0",
+    NOVA,
+    "myamazon.ergo-1.0",
+    "amazon.ergonomic-1.0",
+])
+def test_non_ergo_amazon_and_unrelated_models_accept_sampling_params(model):
+    assert accepts_sampling_params(model) is True
+
+
+def test_amazon_ergo_converse_request_omits_temperature_and_parses_redacted_reasoning():
+    redacted = base64.b64encode(b"opaque-reasoning-bytes").decode()
+    ergo_reply = {
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"redactedContent": redacted}},
+            {"text": "OK"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12},
+    }
+    provider, seen = _bedrock(ERGO_GLOBAL, region="eu-north-1", reply=ergo_reply, temperature=0.7, max_tokens=512)
+    response = provider.generate_response_sync([{"role": "user", "content": "Reply OK"}])
+    body = _body(seen[0])
+    assert body["inferenceConfig"] == {"maxTokens": 512}
+    assert "temperature" not in body["inferenceConfig"]
+    assert response.content == "OK"
+    assert response.reasoning is None
+    assert response.finish_reason == "stop"
+
+
+def test_nova_2_lite_eu_converse_request_keeps_temperature():
+    provider, seen = _bedrock(NOVA_2_LITE_EU, region="eu-north-1", temperature=0.4, max_tokens=256)
+    provider.generate_response_sync([{"role": "user", "content": "Hi"}])
+    assert _body(seen[0])["inferenceConfig"] == {"maxTokens": 256, "temperature": 0.4}
+
+
+def test_answer_parses_redacted_and_mixed_reasoning_content_cleanly():
+    parsed = answer({
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"redactedContent": "YWJj"}},
+            {"text": "OK"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 5, "outputTokens": 1, "totalTokens": 6},
+    })
+    assert parsed["content"] == "OK"
+    assert parsed["reasoning"] is None
+
+    mixed = answer({
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"reasoningText": {"text": "Step 1"}}},
+            {"reasoningContent": {"redactedContent": "YWJj"}},
+            {"reasoningContent": None},
+            {"reasoningContent": {"reasoningText": {"text": None}}},
+            {"reasoningContent": {"reasoningText": {"text": "Step 2"}}},
+            {"text": "Done"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 8, "outputTokens": 3, "totalTokens": 11},
+    })
+    assert mixed["content"] == "Done"
+    assert mixed["reasoning"] == "Step 1\n\nStep 2"
+    assert len(mixed["reasoning_blocks"]) == 4
+
+
+def test_ergo_tool_loop_replays_reasoning_content_blocks_unmodified_across_turns():
+    from core.llm.clients.openai_chat_request import chat_kwargs
+    from modules.tools.execution.tool_loop import _build_assistant_tool_message
+
+    redacted = base64.b64encode(b"opaque-ergo-thought").decode()
+    first_reply = {
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"redactedContent": redacted}},
+            {"reasoningContent": {"reasoningText": {"text": "Check Paris weather.", "signature": "sig-ergo-1"}}},
+            {"text": "Checking Paris."},
+            {"toolUse": {"toolUseId": "t1", "name": "weather", "input": {"city": "Paris"}}},
+        ]}},
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 20, "outputTokens": 12, "totalTokens": 32},
+    }
+    second_reply = _reply("18C and sunny.")
+    replies = iter([first_reply, second_reply])
+
+    provider = BedrockProvider(LLMConfig(
+        provider=LLMProvider.AWS_BEDROCK, model=ERGO_GLOBAL, api_key=API_KEY, base_url="eu-north-1",
+    ))
+    seen = []
+
+    def send(request, **_kwargs):
+        seen.append(request)
+        body = next(replies)
+        return AWSResponse(request.url, 200, {"content-type": "application/json"}, _Raw(json.dumps(body).encode()))
+
+    provider.client.meta.events.register("before-send.bedrock-runtime.Converse", send)
+    tools = [{"type": "function", "function": {
+        "name": "weather", "description": "Weather for a city",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+    }}]
+
+    messages = [{"role": "user", "content": "Weather in Paris?"}]
+    turn1 = asyncio.run(provider.generate_response(messages, tools=tools))
+    assert turn1.reasoning_blocks is not None
+    assert len(turn1.reasoning_blocks) == 2
+
+    assistant_msg = _build_assistant_tool_message(turn1.tool_calls, turn1.content, turn1.reasoning_blocks)
+    assert assistant_msg["reasoning_blocks"] == turn1.reasoning_blocks
+
+    # OpenAI-compatible request builders strip opaque provider reasoning_blocks safely.
+    openai_sent = chat_kwargs(
+        LLMConfig(provider=LLMProvider.OPENAI, model="gpt-4o"),
+        [assistant_msg],
+        sampling=True,
+        completion_tokens=False,
+    )
+    assert "reasoning_blocks" not in openai_sent["messages"][0]
+
+    messages.extend([
+        assistant_msg,
+        {"role": "tool", "tool_call_id": "t1", "name": "weather", "content": "18C, sunny"},
+    ])
+    turn2 = asyncio.run(provider.generate_response(messages, tools=tools))
+    assert turn2.content == "18C and sunny."
+
+    assistant_blocks = _body(seen[1])["messages"][1]["content"]
+    assert assistant_blocks == [
+        {"reasoningContent": {"redactedContent": redacted}},
+        {"reasoningContent": {"reasoningText": {"text": "Check Paris weather.", "signature": "sig-ergo-1"}}},
+        {"text": "Checking Paris."},
+        {"toolUse": {"toolUseId": "t1", "name": "weather", "input": {"city": "Paris"}}},
+    ]
 
 
 def test_a_bedrock_api_key_is_a_bearer_token_of_this_provider_alone():

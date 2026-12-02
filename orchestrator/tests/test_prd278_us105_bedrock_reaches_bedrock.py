@@ -148,7 +148,7 @@ def _factory(monkeypatch) -> AgentFactory:
     """A factory whose managers are captured (their config is what a client is built from)."""
     factory = AgentFactory(db_session=MagicMock())
     monkeypatch.setattr(factory, "_platform_unfunded", lambda _ws: None)
-    monkeypatch.setattr(factory, "_model_ceiling", lambda _model: None)
+    monkeypatch.setattr(factory, "_model_ceiling", lambda _model, *_route: None)
     monkeypatch.setattr(factory_mod, "LLMManager", lambda config, **_kw: SimpleNamespace(config=config))
     return factory
 

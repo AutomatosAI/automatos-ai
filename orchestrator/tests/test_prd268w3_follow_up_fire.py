@@ -275,6 +275,7 @@ def test_the_turn_runs_in_the_lane_as_auto_with_the_reason_and_the_chat_quoted_a
     [built] = team.built
     task = built["task_description"]
     assert built["mode"] == ContextMode.CHECK_IN and built["agent"] is AUTO
+    assert built["llm_manager"] is team.llm  # PRD-285 §5.4: sized by the route of the model that answers
     assert json.dumps(REASON) in task and FOLLOW_UP_SILENT in task
     assert json.dumps({"role": "user", "text": ASKED}) in task and json.dumps({"role": "assistant", "text": ANSWERED}) in task
     assert task.index(ASKED) < task.index(ANSWERED)  # oldest first

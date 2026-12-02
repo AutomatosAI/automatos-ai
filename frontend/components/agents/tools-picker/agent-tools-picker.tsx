@@ -97,6 +97,7 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
     setSearch(value)
   }, [setSearch, clearNotice])
 
+  const isExpired = (app: PickerApp) => lists.expiredNames.has(app.name.toUpperCase())
   const connectFor = (app: PickerApp) => (
     <ConnectControl
       label={app.displayName}
@@ -105,6 +106,7 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
       busy={connecting !== null}
       onConnect={() => connect(app)}
       className="h-7 text-xs px-2"
+      reconnect={isExpired(app)}
     />
   )
   const rows = [...lists.connected, ...lists.notConnected]
@@ -136,6 +138,7 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
               checked={selectedIds.includes(app.id)}
               onToggle={toggle}
               notConnected={notConnected.has(app.name)}
+              expired={isExpired(app)}
               connect={notConnected.has(app.name) ? connectFor(app) : undefined}
             />
           ))}

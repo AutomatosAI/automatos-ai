@@ -42,6 +42,9 @@ export interface WhoAmI {
     readonly name: string | null
     readonly system_role: SystemRole
   }
+  readonly session?: {
+    readonly auth_time?: string | number | null
+  }
   readonly workspaces: readonly HeldWorkspace[]
   readonly in_no_workspace: boolean
   readonly default_workspace_id: string | null

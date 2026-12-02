@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 interface AgentPerformanceWidgetProps {
   period: string
   className?: string
+  enabled?: boolean
 }
 
 function rateColor(rate: number): string {
@@ -21,8 +22,9 @@ function rateTextColor(rate: number): string {
   return 'text-destructive'
 }
 
-export function AgentPerformanceWidget({ period, className }: AgentPerformanceWidgetProps) {
-  const { data, isLoading } = useAgentPerformance(period)
+export function AgentPerformanceWidget({ period, className, enabled = true }: AgentPerformanceWidgetProps) {
+  const { data, isLoading } = useAgentPerformance(period, { enabled })
+  const loading = enabled && isLoading
 
   const agents = data?.agents ?? []
 
@@ -33,13 +35,13 @@ export function AgentPerformanceWidget({ period, className }: AgentPerformanceWi
           <TrendingUp className="w-4 h-4 text-[hsl(var(--info))]" />
           <h3 className="text-sm font-semibold">Agent Performance</h3>
         </div>
-        {!isLoading && agents.length > 0 && (
+        {!loading && agents.length > 0 && (
           <span className="text-[10px] text-muted-foreground">{agents.length} active</span>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-2 space-y-2">
-        {isLoading ? (
+        {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>

@@ -29,7 +29,7 @@ export function DeleteApiKeyDialog({ target, isPending, onClose, onConfirm }: De
           <DialogDescription>
             Are you sure you want to delete{' '}
             <span className="font-medium text-foreground">
-              {target?.display_name || target?.masked_key}
+              {target?.display_name || target?.masked_key || 'this key'}
             </span>
             ? This action cannot be undone.
           </DialogDescription>

@@ -20,7 +20,7 @@ silent fallbacks (PRD-236 Q2: free must never silently become paid).
 import logging
 from typing import Dict, Any, List, Optional, Tuple
 
-from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_params, run_blocking
+from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_params, start_blocking
 from .openai_chat_request import chat_kwargs
 from core.llm import providers as registry
 from core.llm.reasoning import coalesce_reasoning, reasoning_from_fields, split_think_tags
@@ -33,6 +33,7 @@ except ImportError:  # pragma: no cover — the SDK is a hard dependency in prod
 from core.llm.web_citations import citations_from_annotations, sources_markdown  # PRD-240
 from core.llm.clients.search_recovery import SearchRecoveringClient  # F264
 from core.llm.no_key import no_key_sentence
+from core.llm import own_server_errors
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,8 @@ def usage_dict(usage: Any) -> Dict[str, Any]:
     return out
 
 DEFAULT_TIMEOUT_SECONDS = 180.0
+# A call to a workspace's own model server on a guarded edition is tried once (PRD-285 §5.12).
+WORKSPACE_SERVER_RETRIES = 0
 
 
 class ProviderRateLimitError(ValueError):
@@ -111,15 +114,19 @@ class ProviderModelUnavailableError(ValueError):
     F141: ``definitive`` when the provider's own answer names THIS model and says
     it does not offer it (``_refused_for_good``). Only a definitive refusal is
     remembered (core.llm.model_refusals); the looser markers below still word
-    the chat's message."""
+    the chat's message.
+
+    PRD-285 US-105: ``names_the_server`` when the message is your own model server's plain
+    sentence, shown as it is (never reworded, never remembered: ``definitive`` is False)."""
 
     def __init__(self, message: str, *, provider: str = "", model: str = "",
-                 definitive: bool = False, said: str = "") -> None:
+                 definitive: bool = False, said: str = "", names_the_server: bool = False) -> None:
         super().__init__(message)
         self.provider = provider
         self.model = model
         self.definitive = definitive
         self.said = said
+        self.names_the_server = names_the_server
 
 
 # F141: the answers that say the provider does not offer the named model...
@@ -283,6 +290,10 @@ class _StreamAssembler:
 class OpenAICompatibleProvider(BaseLLMProvider):
     """Chat completions against any OpenAI-compatible base URL, spec-driven."""
 
+    # True when the client calls a workspace's own model server through the pinned client (PRD-285 §5.12),
+    # set by ``_initialize_client``.
+    _workspace_server_call = False
+
     def __init__(self, config: LLMConfig):
         self.spec = registry.get_spec(config.provider.value if config.provider else None)
         if self.spec is None or self.spec.adapter != registry.ADAPTER_OPENAI_COMPATIBLE:
@@ -300,8 +311,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if OpenAI is None:
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 
-        api_key = self.config.api_key or registry.env_api_key(self.spec.slug)
-        base_url = self.config.base_url or registry.base_url_for(self.spec.slug)
+        api_key = self._api_key()
+        base_url = self._base_url()
 
         if not api_key:
             logger.warning(
@@ -310,21 +321,78 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             )
             self.client = None
             return
+        if self.spec.endpoint_placeholder and not base_url:
+            # PRD-285: a provider that lives at the customer's address has no default of its own;
+            # the SDK's would send the call out of the network. No client: _require_client says why.
+            logger.warning("%s has no address. Add one in Settings → Model keys or set %s.",
+                           self.spec.label, self.spec.base_url_key or "its address")
+            self.client = None
+            return
 
-        client_kwargs: Dict[str, Any] = {
-            "api_key": api_key,
-            "base_url": base_url,
-            "timeout": float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS,
-        }
+        from core.llm.byok_endpoint import pinned_kwargs
+
+        timeout = float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS
+        pinned = pinned_kwargs(self.config.endpoint_from_key, timeout, limits=self._own_limits())
+        self._workspace_server_call = bool(pinned) and self.spec.kind == registry.KIND_OWN
+        client_kwargs: Dict[str, Any] = {"api_key": api_key, "base_url": base_url, "timeout": timeout, **pinned}
+        if self._workspace_server_call:
+            client_kwargs["max_retries"] = WORKSPACE_SERVER_RETRIES  # tried once: see _own_limits
         headers = registry.headers_for(self.spec.slug)
         if headers:
             client_kwargs["default_headers"] = headers
         self.client = SearchRecoveringClient(OpenAI(**client_kwargs))  # F264: a failed web search fails no call
         logger.info("Initialized %s client with model: %s", self.spec.label, self.config.model)
 
+    def _base_url(self) -> Optional[str]:
+        """The address the client calls: a workspace's own when its key carried one (``endpoint_from_key``,
+        never then the install's: PRD-285 §5.6), else the config's, else the provider's."""
+        if self.config.endpoint_from_key:
+            return self.config.base_url or None
+        return self.config.base_url or registry.base_url_for(self.spec.slug)
+
+    def _own_limits(self) -> Any:
+        """The limits a call to a workspace's own model server is held to on a guarded edition (PRD-285
+        §5.12, ``own_server_limits``); None for any other provider. Every request to an address a
+        workspace saved goes through the pinned client (``byok_endpoint.pinned_kwargs``), streamed or not,
+        with the call's own timeout; the install's address and any provider's fixed one keep the SDK's.
+
+        A call to a workspace's own server on a guarded edition is tried once: its client is built with no
+        retries (``WORKSPACE_SERVER_RETRIES``), so a refused address, a reached limit or a server that does
+        not answer is one attempt. Its calls in flight are counted for the workspace the address belongs
+        to (``LLMConfig.endpoint_owner``)."""
+        if self.spec.kind != registry.KIND_OWN:
+            return None
+        from core.llm.own_server_limits import workspace_call_limits
+
+        return workspace_call_limits(getattr(self.config, "endpoint_owner", None))
+
+    def _call_pool(self) -> Any:
+        """The executor this provider's blocking calls run on: the bounded pool of calls to a workspace's
+        own model server (``own_server_limits.call_pool``) for such a call, else None (the default one)."""
+        if not self._workspace_server_call:
+            return None
+        from core.llm.own_server_limits import call_pool
+
+        return call_pool()
+
+    def _api_key(self) -> Optional[str]:
+        """The key the client sends: the config's own; else the install's env key, but never to an
+        address a workspace saved with its key (PRD-285 §5.2: the install's key stays with the
+        install's server); else, for a provider whose key is optional, the no-key placeholder."""
+        key = self.config.api_key
+        if not key and not self.config.endpoint_from_key:
+            key = registry.env_api_key(self.spec.slug)
+        if not key and self.spec.key_optional:
+            key = registry.NO_KEY_PLACEHOLDER
+        return key or None
+
     def _require_client(self):
-        if self.client is None:
-            raise ValueError(no_key_sentence(self.spec.slug, self.config.model))
+        if self.client is not None:
+            return
+        if getattr(self.config, "endpoint_from_key", False) and not self.config.base_url:
+            # PRD-285 §5.6: the workspace's key could not be read for its address; never the install's.
+            raise own_server_errors.key_unreadable(self.config.model or "")
+        raise ValueError(no_key_sentence(self.spec.slug, self.config.model))
 
     def _rate_limit_error(self, exc: Exception) -> ProviderRateLimitError:
         note = self.spec.rate_limit_note or "The provider's rate limit was reached."
@@ -342,8 +410,32 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             said=" ".join(_provider_said(exc).split())[:300],
         )
 
-    def _classified(self, exc: Exception) -> Optional[ValueError]:
-        """The typed error for a provider refusal we recognise, else None."""
+    def _own_server_error(self, exc: Exception, tools_sent: bool, after_start: bool = False) -> Optional[ValueError]:
+        """PRD-285 US-105: your own model server's plain sentence for ``exc`` (no such model, cannot
+        connect, key refused, timeout, tools refused, request too large, an address that answers
+        "not found", a connection dropped after a streamed reply started: ``after_start``), else
+        None. Any other provider: None, so nothing changes for it."""
+        if getattr(self.spec, "kind", None) != registry.KIND_OWN:
+            return None
+        address = self.config.base_url or registry.base_url_for(self.spec.slug) or ""
+        found = own_server_errors.plain_failure(exc, self.config, address=address, tools_sent=tools_sent,
+                                                after_start=after_start)
+        if found is None:
+            return None
+        reason, sentence = found
+        model = self.config.model or ""
+        if reason == own_server_errors.NO_SUCH_MODEL:  # never definitive: the row and the agent stay (B11)
+            return ProviderModelUnavailableError(sentence, provider=self.spec.slug, model=model, definitive=False,
+                                                 said=" ".join(_provider_said(exc).split())[:300],
+                                                 names_the_server=True)
+        return own_server_errors.OwnServerCallFailed(sentence, reason=reason, model=model)
+
+    def _classified(self, exc: Exception, tools_sent: bool = False) -> Optional[ValueError]:
+        """The typed error for a provider refusal we recognise, else None. ``tools_sent``: the
+        refused request carried tools (your own model server says so in its sentence)."""
+        own_server = self._own_server_error(exc, tools_sent)
+        if own_server is not None:
+            return own_server
         if _is_rate_limited(exc):
             return self._rate_limit_error(exc)
         # F141: OpenRouter's "No endpoints found for <model>." never says "model".
@@ -435,7 +527,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 try:
                     return self.client.chat.completions.create(**kwargs)
                 except Exception as exc:
-                    typed = self._classified(exc)
+                    typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
                     if typed is not None:
                         raise typed from exc
                     err_str = str(exc)
@@ -451,7 +543,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         return self.client.chat.completions.create(**kwargs)
                     raise
 
-            response = await run_blocking(_call)
+            response = await start_blocking(_call, executor=self._call_pool())
 
             if not response.choices:
                 raise ValueError(
@@ -575,23 +667,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs = self._request_kwargs(messages, tools)
             kwargs["stream"] = True
             kwargs["stream_options"] = {"include_usage": True}
+            iterator = self._open_stream(kwargs)
             try:
-                iterator = self.client.chat.completions.create(**kwargs)
-            except Exception as exc:
-                typed = self._classified(exc)
-                if typed is not None:
-                    raise typed from exc
-                if "stream_options" in str(exc):
-                    kwargs.pop("stream_options", None)
-                    iterator = self.client.chat.completions.create(**kwargs)
-                else:
-                    raise
-            for chunk in iterator:
-                loop.call_soon_threadsafe(handoff.put_nowait, chunk)
+                for chunk in iterator:
+                    loop.call_soon_threadsafe(handoff.put_nowait, chunk)
+            except Exception as exc:  # PRD-285 US-105: your own server failing while its reply is read
+                self._raise_own_server(exc, kwargs, after_start=True)
+                raise
 
         async def _produce():
             try:
-                await run_blocking(_run_stream)
+                await start_blocking(_run_stream, executor=self._call_pool())
             except Exception as exc:  # surfaced to the consumer below
                 loop.call_soon_threadsafe(handoff.put_nowait, exc)
             finally:
@@ -619,6 +705,32 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         finally:
             await producer
         return assembler.response(self.spec.slug, streamed=streamed)
+
+    def _raise_own_server(self, exc: Exception, kwargs: Dict[str, Any], after_start: bool = False) -> None:
+        """Raise your own model server's plain sentence for ``exc`` when there is one; else return.
+        Any other provider: always returns, so its error is left exactly as it was."""
+        plain = self._own_server_error(exc, bool(kwargs.get("tools")), after_start=after_start)
+        if plain is not None:
+            raise plain from exc
+
+    def _open_stream(self, kwargs: Dict[str, Any]) -> Any:
+        """Open a streamed call. A server that refuses ``stream_options`` is asked once more without it.
+        The first call's refusals are typed as before; the second call's failure is your own server's
+        plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
+        try:
+            return self.client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
+            if typed is not None:
+                raise typed from exc
+            if "stream_options" not in str(exc):
+                raise
+        retry = {key: value for key, value in kwargs.items() if key != "stream_options"}
+        try:
+            return self.client.chat.completions.create(**retry)
+        except Exception as exc:
+            self._raise_own_server(exc, retry)
+            raise
 
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> LLMResponse:
         """Generate a response (synchronous)."""

@@ -199,8 +199,8 @@ def test_the_apps_agents_need_that_are_not_connected_are_named_with_those_agents
     result = workspace.run(rows, assigned=assigned)
 
     assert result["needs_connecting"] == [
-        {"app_name": "LINKEDIN", "display_name": "LINKEDIN", "agents": ["Writer"]},
-        {"app_name": "SLACK", "display_name": "SLACK", "agents": ["Analyst", "Writer"]},
+        {"app_name": "LINKEDIN", "display_name": "LINKEDIN", "agents": ["Writer"], "reason": "agents"},
+        {"app_name": "SLACK", "display_name": "SLACK", "agents": ["Analyst", "Writer"], "reason": "agents"},
     ]
     assert sorted(_by_app(result)) == ["GITHUB"]                          # a connected app never needs connecting
 

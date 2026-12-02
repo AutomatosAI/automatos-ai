@@ -214,6 +214,7 @@ async def _converse(db: Session, plan: _Plan, now: datetime) -> LoopResult:
         context = await ContextService(db).build_context(
             mode=ContextMode.CHECK_IN, agent=plan.agent, workspace_id=str(record.workspace_id),
             task_description=plan.task, model_id=getattr(getattr(plan.llm, "config", None), "model", None),
+            llm_manager=plan.llm,  # PRD-285 §5.4: sized by the call's own route
         )
         spec = LoopSpec(run_id=record.run_id, workspace_id=record.workspace_id, agent_id=record.agent_id,
                         system_prompt=context.system_prompt, start_message=start_message(now),

@@ -16,12 +16,14 @@
  */
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
+import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import { settleKeptDraft } from '@/lib/enterprise/kept-chat-draft'
 import {
   LOADING,
   SIGN_OUT,
+  STEP_UP_CONFIRMED_TOAST,
   TRY_AGAIN,
   UNREACHABLE_BODY,
   UNREACHABLE_TITLE,
@@ -34,6 +36,7 @@ import {
   type EnterpriseSession,
 } from '@/lib/enterprise/session-context'
 import { installSessionFetch } from '@/lib/enterprise/session-fetch'
+import { clearStepUpPending, takeStepUpReturned } from '@/lib/enterprise/step-up'
 import { useSessionState, type SessionState } from '@/lib/enterprise/use-session-state'
 
 import { EnterpriseNotice } from './enterprise-notice'
@@ -77,9 +80,34 @@ function useOneTimeSetup(): void {
   }, [])
 }
 
+/**
+ * After an OIDC step-up redirect returns silently (active IdP SSO cookie), inform the person once
+ * that their identity is confirmed — ONLY when the same person returned and the session's
+ * `auth_time` strictly advanced past the pre-step-up timestamp. Landing on `/sign-in` (e.g.
+ * `step_up_refused`) or signed out clears any pending marker without toasting.
+ */
+function useStepUpReturnToast(state: SessionState): void {
+  useEffect(() => {
+    if (state.onSignInPage || state.load === 'signed-out') {
+      clearStepUpPending()
+      return
+    }
+    if (state.load === 'signed-in' && state.who !== null) {
+      const confirmed = takeStepUpReturned({
+        ownerId: state.who.person.id,
+        authTime: state.who.session?.auth_time,
+      })
+      if (confirmed && state.workspaceId !== null) {
+        toast.info(STEP_UP_CONFIRMED_TOAST)
+      }
+    }
+  }, [state.load, state.onSignInPage, state.workspaceId, state.who])
+}
+
 export function EnterpriseSessionProvider({ children }: { children: ReactNode }) {
   useOneTimeSetup()
   const state = useSessionState(usePathname())
+  useStepUpReturnToast(state)
   const session = useMemo<EnterpriseSession>(
     () => ({
       status: state.load === 'signed-in' ? 'signed-in' : state.load === 'loading' ? 'loading' : 'signed-out',

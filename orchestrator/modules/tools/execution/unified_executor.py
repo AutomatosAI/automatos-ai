@@ -515,6 +515,7 @@ class UnifiedToolExecutor:
                     agent_id=agent_id,
                     caller_context=caller_context,
                     model_id=cc.get("model_id"),
+                    model_provider=cc.get("model_provider"),  # PRD-285 §5.8
                     est_input_tokens=est_in,
                     est_output_tokens=est_out,
                     is_composio=is_composio,

@@ -168,6 +168,8 @@ RECONNECT_CODES: Dict[str, str] = {
     # modules/tools/tool_router.py:131 (the constant), written at :202 and :1875: a
     # Composio call refused because the server has no Composio connection.
     "integrations_unavailable": ERROR_CLASS_CONNECTION,
+    # core/composio/expired_calls.py (PRD-286 Wave 5): the app's sign-in expired at the provider.
+    "composio_sign_in_expired": ERROR_CLASS_AUTH,
 }
 # (pattern, class); the first match classes a failure, so the server's own exact words come
 # before the generic ones. Each reads the code and the message together, so a row with no

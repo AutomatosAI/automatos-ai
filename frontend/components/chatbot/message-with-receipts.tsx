@@ -27,16 +27,21 @@
  *
  * PRD-268 US-W06: an assistant message's `calibration@1` part goes to ThreadCards as the calibration card, and its text
  * part steps aside (the card holds the lines: lib/proactive/thread-parts.ts).
+ *
+ * PRD-286 W4: the apps an assistant message asked the person to connect (its live `connectApps`, else its
+ * `connect_app@1` parts) go to ThreadCards as inline connect cards; none on a read-only chat, whose viewer is not the
+ * one Auto asked.
  */
 import { useMemo } from 'react'
 import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
-import { followUpsOfMessage, replyChipsOfMessage } from '@/lib/chat/turn-parts'
+import { connectAppsOfMessage, followUpsOfMessage, replyChipsOfMessage } from '@/lib/chat/turn-parts'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
 import { useRenderedMessage } from '@/components/proactive/newest-message'
 import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
+import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
 
@@ -67,6 +72,12 @@ function threadFollowUps({ chatId, message }: MessageProps): FollowUpLinesProps 
   return followUps.length > 0 ? { chatId, followUps } : undefined
 }
 
+/** The apps a message asked the person to connect; none when it asked for none, and none on a read-only chat. */
+function threadConnectApps({ message, isReadonly }: MessageProps): ThreadConnectAppsProps | undefined {
+  const apps = isReadonly ? [] : connectAppsOfMessage(message)
+  return apps.length > 0 ? { apps } : undefined
+}
+
 /** The calibration a message carries, with its chat; none when it carries none. */
 function threadCalibration({ chatId, isReadonly }: MessageProps, { calibration }: ThreadParts): ThreadCalibrationProps | undefined {
   return calibration ? { chatId, calibration, isReadonly } : undefined
@@ -87,6 +98,7 @@ export function MessageWithReceipts(props: MessageProps) {
         replyChips={threadReplyChips(props)}
         followUps={threadFollowUps(props)}
         calibration={threadCalibration(props, thread)}
+        connectApps={threadConnectApps(props)}
       />
     </>
   )

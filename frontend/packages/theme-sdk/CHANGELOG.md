@@ -4,6 +4,34 @@ What each version of the SDK's types added. A `1.x` only adds: a theme built aga
 a newer host. The host refuses a theme whose `engines.sdk` its version does not meet, so a theme that uses a name
 below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
 
+## 1.6.0
+
+Every card in every theme. Two names are added, and the host contract stays 1.1.0.
+
+- **cards:** `ReplyExtras` (`ReplyExtrasProps`, `ReplyExtraKind`): the host's own cards under one of Auto's replies,
+  for what the reply carries, drawn as Studio draws them and in Studio's order: the day's brief and the suggestions
+  (each while it is open and not pinned above a composer), the inline "Connect <App>" cards, the calibration card,
+  the follow-up lines (each while the person's own list holds it), then the reply chips. A theme that draws its own
+  chat page places it once under each reply, so a card core adds later appears with no release of the theme.
+  - `message`: a message from the controller's `messages`. It reads the reply the host holds behind that copy, so a
+    message the SDK did not hand out (a plain object, or a copy of a real one) draws nothing, and so does a person's
+    message.
+  - `skip`: the kinds the theme draws itself (`brief`, `suggestion`, `connect_app`, `calibration`, `follow_up`,
+    `reply_chips`), which the host leaves out. A name it doesn't know is ignored, so a theme that names a kind a later
+    1.x adds still loads; a `skip` that is not a list throws a TypeError.
+  - `onReply(reply)`: sends a chip's text as the person's message (the controller's `send`). Chips are drawn only when
+    it is given; give it on the conversation's newest message only. A false answer gives the chips back. The
+    calibration card's Something's off goes through it too, and is disabled without it. Anything but a function throws
+    a TypeError.
+  - `className`: on the wrapper of each group it draws. The cards take the width the theme gives them.
+  It renders nothing at all when it has nothing to draw. A theme that places `BriefCard`, `SuggestionCard`,
+  `CalibrationCard` or `ReplyChips` under a reply itself skips those kinds.
+- **cards:** `replyWordsAreInExtras(message, skip?)`: true when a card ReplyExtras draws for the message holds the
+  reply's own words (the day's brief, or the calibration), exactly when Studio draws the reply without its text. A
+  theme asks it before drawing `message.text` under ReplyExtras, so the words don't show twice. Give it the same
+  `skip` as ReplyExtras: a skipped kind is not counted. False for a message the chat area did not hand out; a `skip`
+  that is not a list throws a TypeError.
+
 ## 1.5.0
 
 Themes talk to individual agents and use Plan. No name is added (fields only), and the host contract stays 1.1.0.

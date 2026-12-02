@@ -21,8 +21,13 @@ vi.mock('@/hooks/use-tools-api', () => ({
   useWorkspaceApps: (opts?: { enabled?: boolean }) => useWorkspaceAppsMock(opts),
 }))
 vi.mock('../connect-app-card', () => ({
-  ConnectAppCard: ({ appName, displayName }: { appName: string; displayName?: string }) => (
-    <div data-testid="stub-connect-card" data-app={appName.toUpperCase()} data-label={displayName ?? ''} />
+  ConnectAppCard: ({ appName, displayName, expired }: { appName: string; displayName?: string; expired?: boolean }) => (
+    <div
+      data-testid="stub-connect-card"
+      data-app={appName.toUpperCase()}
+      data-label={displayName ?? ''}
+      data-expired={expired ? 'true' : 'false'}
+    />
   ),
 }))
 
@@ -31,6 +36,7 @@ import { OnboardingConnectCards } from '../onboarding-connect-cards'
 interface Needed {
   app_name: string
   display_name?: string
+  reason?: string
 }
 
 function setup(stage: string | undefined, needed: Needed[], apps: Array<{ app_name: string; status: string }> = []) {
@@ -62,6 +68,18 @@ describe('OnboardingConnectCards (US-019, PRD-286 US-202)', () => {
     expect(cards.map((c) => c.getAttribute('data-app'))).toEqual(['GMAIL', 'SLACK'])
     expect(cards.map((c) => c.getAttribute('data-label'))).toEqual(['Gmail', 'Slack'])
     expect(useWorkspaceAppsMock).toHaveBeenCalledWith({ enabled: true })
+  })
+
+  it('PRD-286 W5: tells the card an app whose sign-in expired; an app agents need, or one with no reason, is not', () => {
+    setup('building', [
+      { app_name: 'GMAIL', reason: 'expired' },
+      { app_name: 'SLACK', reason: 'agents' },
+      { app_name: 'NOTION' },
+    ])
+    render(<OnboardingConnectCards />)
+    const cards = screen.getAllByTestId('stub-connect-card')
+    expect(cards.map((c) => c.getAttribute('data-app'))).toEqual(['GMAIL', 'SLACK', 'NOTION'])
+    expect(cards.map((c) => c.getAttribute('data-expired'))).toEqual(['true', 'false', 'false'])
   })
 
   it('offers each needed app once', () => {

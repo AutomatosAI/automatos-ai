@@ -46,6 +46,20 @@ DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT = 90
 # a store that does not answer here as not configured, not down.
 QDRANT_URL_DEFAULT = "http://localhost:6333"
 
+# PRD-285 §5.5 rule 4: the least room to read a model on your own server may leave, by default.
+# Measured 1 Dec 2026 (tests/test_prd285_w1_what_a_turn_needs.py, a 32,767-token model, the full tool
+# surface): the fixed part of a turn is at most 19,976 tokens (chat: guaranteed sections 4,783 + tools
+# 15,193; task: 1,660 + 15,201). 24,000 is that plus about a fifth, for a first message and for growth.
+OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT = 24_000
+
+# PRD-285 §5.12: the limits on a call to a workspace's own model server where the edition guards a
+# workspace's endpoint (saas, enterprise): the most time and bytes one exchange may take, the calls in
+# flight for one workspace (a quarter of the threads), and the threads those calls run on.
+OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT = 1800
+OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT = 32 * 1024 * 1024
+OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT_DEFAULT = 4
+OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT = 16
+
 # PRD-279 US-303: what an API built without a version reports (a checkout's own build, the
 # test suite). images.yml builds every API image with AUTOMATOS_VERSION set.
 UNVERSIONED_BUILD = "dev"
@@ -70,6 +84,45 @@ def _whole_number_setting(name: str, default: int):
         return int(raw.strip())
     except ValueError:
         return raw
+
+
+def _positive_whole_number(name: str, default: int) -> int:
+    """``name`` as a whole number above zero; ``default`` when unset, and, logged, when it is anything
+    else. Never raises, so a mistyped limit cannot stop the API from starting (PRD-285 §5.12)."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if value > 0:
+        return value
+    logger.warning("%s must be a whole number above zero; using %s", name, default)
+    return default
+
+
+def _size_or_zero(raw) -> int:
+    """``raw`` as a whole number; 0 (not declared) when it is unset or not a whole number, such as
+    ``1,024``. Never raises, so a mistyped size cannot stop every process at import: the start-up
+    check that reads it names the setting instead (PRD-285 §5.10)."""
+    try:
+        return int(str(raw or "").strip() or "0")
+    except ValueError:
+        return 0
+
+
+def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) -> str:
+    """Resolve an S3 bucket setting, falling back to S3_DOCUMENTS_BUCKET in enterprise when unset."""
+    explicit = (os.getenv(env_name) or "").strip()
+    if explicit:
+        return explicit
+    if auth_edition == "enterprise":
+        docs_bucket = (os.getenv("S3_DOCUMENTS_BUCKET") or "").strip()
+        if docs_bucket:
+            return docs_bucket
+    return default
+
 
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
@@ -147,6 +200,8 @@ class Config:
     CONTEXT_BUDGET_AWARENESS: int = int(os.getenv("CONTEXT_BUDGET_AWARENESS", "200"))
     CONTEXT_BUDGET_TOOLS: int = int(os.getenv("CONTEXT_BUDGET_TOOLS", "1000"))
     CONTEXT_BUDGET_SYSTEM_PROMPT: int = int(os.getenv("CONTEXT_BUDGET_SYSTEM_PROMPT", "600"))
+    # PRD-285 §5.5: the share of a model's window kept free because the model counts tokens its own way.
+    CONTEXT_FIT_MARGIN: float = float(os.getenv("CONTEXT_FIT_MARGIN", "0.05"))
     # Knowledge awareness: TTL for per-workspace capability map cached in Redis
     MEMORY_AWARENESS_CACHE_TTL_SECONDS: int = int(os.getenv("MEMORY_AWARENESS_CACHE_TTL_SECONDS", "600"))
     # L2 Decay: Ebbinghaus decay rate per hour (higher = faster forgetting).
@@ -301,6 +356,8 @@ class Config:
     # (core/llm/providers.py marks it byok_only).
     NVIDIA_API_KEY: str = os.getenv("NVIDIA_API_KEY")
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY")
+    # PRD-285: the key of the install's own model server, sent to OWN_MODEL_BASE_URL and nowhere else.
+    OWN_MODEL_API_KEY: str = os.getenv("OWN_MODEL_API_KEY")
     COHERE_API_KEY: str = os.getenv("COHERE_API_KEY")
 
     # LLM settings - loaded from database system_settings
@@ -400,6 +457,34 @@ class Config:
                     or get_system_setting("system_llm", "model", DEFAULT_LLM_MODEL))
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
+
+    # PRD-285 US-202 (§5.11): a provider setting beside each model setting a caller chose its
+    # provider by, so no caller names a provider in code (core/llm/caller_routes.py reads both).
+    @property
+    def MEMORY_DISTILL_PROVIDER(self) -> str:
+        """The provider memory distilling runs on: system_settings (memory.distill_provider) → env
+        MEMORY_DISTILL_PROVIDER → empty. Empty keeps the rule before it: the provider is worked out
+        from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
+        model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        return (value or "").strip().lower()
+
+    @property
+    def BLOG_COVER_PROVIDER(self) -> str:
+        """The provider BLOG_COVER_MODEL is sent to: system_settings (content_creation.
+        blog_cover_provider) → env BLOG_COVER_PROVIDER → DEFAULT_IMAGE_GEN_PROVIDER (openrouter).
+        Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
+        from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("BLOG_COVER_PROVIDER", "")
+        return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
 
     @property
     def MEMORY_RELEVANCE_FLOOR(self) -> float:
@@ -695,6 +780,27 @@ class Config:
     # PRD-236 — base URLs of the other OpenAI-compatible providers (registry reads these).
     NVIDIA_BASE_URL: str = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    # PRD-285: where the install's own model server answers the OpenAI protocol (http or https,
+    # any address the operator names). Empty: the install has none.
+    OWN_MODEL_BASE_URL: str = os.getenv("OWN_MODEL_BASE_URL", "")
+    # PRD-285 §5.4: the models on that server, a JSON list of {"model_id", "context_window",
+    # "max_output_tokens"?, "supports_functions"?, "supports_vision"?}; seeded at the leader stage.
+    OWN_MODEL_MODELS: str = os.getenv("OWN_MODEL_MODELS", "")
+    # PRD-285 §5.5 rule 4: the least room to read (window less most output less margin) a model may leave.
+    # The default's measurement is by OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT.
+    OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS",
+                                                    str(OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)))
+    # PRD-285 §5.12: a call to a workspace's own model server on saas and enterprise (never the install's,
+    # never local): the most seconds and bytes one exchange may take, the calls in flight for one workspace,
+    # and the threads those calls run on. Not a whole number above zero: the default, logged.
+    OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS", OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALL_MAX_BYTES: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_MAX_BYTES", OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT", OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALL_THREADS: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALL_THREADS", OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT)
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")
     # OpenRouter routes embeddings by PRICE by default, so the slowest upstream
     # can win ties (qwen3-embedding-8b measured 37-67s/call, 2026-07-09).
@@ -1723,7 +1829,9 @@ class Config:
     # =============================================================================
     # MARKETPLACE / S3 (Plugin Marketplace)
     # =============================================================================
-    MARKETPLACE_S3_BUCKET: str = os.getenv("MARKETPLACE_S3_BUCKET", "automatos-marketplace")
+    MARKETPLACE_S3_BUCKET: str = _enterprise_bucket_fallback(
+        "MARKETPLACE_S3_BUCKET", "automatos-marketplace", AUTH_EDITION
+    )
     # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_ENDPOINT_URL defined
     # above (object storage section). Local runs use MinIO through the same path —
     # the MARKETPLACE_LOCAL_DIR filesystem fallback was deleted (PRD-233 S4).
@@ -1833,7 +1941,9 @@ class Config:
     # RECIPE EXECUTION (Scratchpad, Logs, Memory)
     # =============================================================================
     RECIPE_SCRATCHPAD_TTL: int = int(os.getenv("RECIPE_SCRATCHPAD_TTL", "3600"))
-    RECIPE_LOG_S3_BUCKET: str = os.getenv("RECIPE_LOG_S3_BUCKET", "automatos-ai")
+    RECIPE_LOG_S3_BUCKET: str = _enterprise_bucket_fallback(
+        "RECIPE_LOG_S3_BUCKET", "automatos-ai", AUTH_EDITION
+    )
 
     # =============================================================================
     # QDRANT — PRD-108 Memory Field (Shared Semantic Context)
@@ -1905,6 +2015,12 @@ class Config:
     EMBEDDING_QUERY_TIMEOUT_S: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_S", "15"))
     EMBEDDING_BATCH_TIMEOUT_S: float = float(os.getenv("EMBEDDING_BATCH_TIMEOUT_S", "60"))
     EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "1"))
+    # PRD-285 §5.10: embeddings on your own model server (EMBEDDING_PROVIDER=own_server). The address
+    # (empty: OWN_MODEL_BASE_URL's), the key sent to that address only, and the size its vectors have
+    # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
+    OWN_MODEL_EMBEDDING_BASE_URL: str = os.getenv("OWN_MODEL_EMBEDDING_BASE_URL", "")
+    OWN_MODEL_EMBEDDING_API_KEY: str = os.getenv("OWN_MODEL_EMBEDDING_API_KEY", "")
+    OWN_MODEL_EMBEDDING_DIMENSION: int = _size_or_zero(os.getenv("OWN_MODEL_EMBEDDING_DIMENSION"))
     # F105: best-effort writes (usage rows, telemetry, heartbeat findings, the
     # NL2SQL audit) run on this many threads of their own, never on the loop.
     BEST_EFFORT_WRITE_THREADS: int = int(os.getenv("BEST_EFFORT_WRITE_THREADS", "4"))
@@ -2987,7 +3103,8 @@ class Config:
 
         Reads ``AWS_REGION``, ``AWS_BEARER_TOKEN_BEDROCK``, and dimension vars directly
         from ``os.environ`` so ``config.py``'s built-in defaults never mask unset or
-        explicitly configured values.
+        explicitly configured values. A lock on the install's own model server (PRD-285 §5.9)
+        reads its address, its list of models and its declared embedding size.
         """
         from core.llm.model_policy_install import (
             DIMENSION_ENV_NAMES,
@@ -3004,6 +3121,9 @@ class Config:
         env["EMBEDDING_MODEL"] = self.EMBEDDING_MODEL or os.environ.get("EMBEDDING_MODEL") or ""
         for dim_name in DIMENSION_ENV_NAMES:
             env[dim_name] = os.environ.get(dim_name) or str(getattr(self, dim_name))
+        env["OWN_MODEL_BASE_URL"] = self.OWN_MODEL_BASE_URL
+        env["OWN_MODEL_MODELS"] = self.OWN_MODEL_MODELS
+        env["OWN_MODEL_EMBEDDING_DIMENSION"] = self.OWN_MODEL_EMBEDDING_DIMENSION
         return env
 
     def validate(self) -> bool:

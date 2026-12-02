@@ -52,6 +52,8 @@ services, or anything you run yourself.
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Optional. Object storage credentials, for S3 or for MinIO with `S3_ENDPOINT_URL` in `config`. |
    | `OIDC_CLIENT_SECRET` | The enterprise edition only, and required there: the application's client secret at your identity provider. |
    | `QDRANT_API_KEY` | Required while `qdrant.enabled` is true, and not empty; not read otherwise. The memory store requires it on every request but its health checks, and the API sends it. |
+   | `OWN_MODEL_API_KEY` | Optional, in every edition, locked or not. The key of your own model server, sent to its address only (`edition.enterprise.models.ownServer.address`, or `OWN_MODEL_BASE_URL` in `config`). A server that takes no key needs none. |
+   | `OWN_MODEL_EMBEDDING_API_KEY` | Optional. The key of an embedding server at an address other than the chat address. |
 
 2. Install:
 
@@ -108,7 +110,7 @@ See [`values.yaml`](values.yaml). The ones you're most likely to change:
 | `edition.authEdition` | `local` | Which edition the API and the web app run: `local`, `enterprise` (below) or `saas` (the hosted edition), spelled exactly so. Rendering stops on any other spelling. |
 | `edition.defaultWorkspaceId` | `00000000-…-0000000000c1` | The local workspace's id; in enterprise, the default workspace's (a UUID). |
 | `edition.enterprise.*` | empty | The enterprise edition's sign-in: [The enterprise edition](#the-enterprise-edition). |
-| `config` | optional services off | Extra non-secret settings for the API and the Job: a name `orchestrator/config.py` reads, e.g. `S3_ENDPOINT_URL`, `QDRANT_URL`. Rendering fails on `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (they go in the Secret), on `DOCUMENT_UPLOAD_DIR` and `DOCUMENT_STORAGE_DIR` while `api.data` is on (and, while it is off under a read-only root, on either outside the API's scratch volumes), on `HOME` under the API's read-only root (the chart sets it), on `DATABASE_SSLMODE` and `DATABASE_SSLROOTCERT` (set `database.*`), on `OIDC_CLIENT_SECRET` (it goes in the Secret), with `qdrant.enabled` on a non-empty `QDRANT_URL` (the chart sets it) and on `QDRANT_API_KEY` (it goes in the Secret), and in the enterprise edition on each setting `edition.enterprise` sets and on `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. Quote `LOCAL_REMOTE_ACCESS`: YAML reads a bare `off` as `false`, which the API refuses. |
+| `config` | optional services off | Extra non-secret settings for the API and the Job: a name `orchestrator/config.py` reads, e.g. `S3_ENDPOINT_URL`, `QDRANT_URL`. Rendering fails on `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (they go in the Secret), on `DOCUMENT_UPLOAD_DIR` and `DOCUMENT_STORAGE_DIR` while `api.data` is on (and, while it is off under a read-only root, on either outside the API's scratch volumes), on `HOME` under the API's read-only root (the chart sets it), on `DATABASE_SSLMODE` and `DATABASE_SSLROOTCERT` (set `database.*`), on `OIDC_CLIENT_SECRET`, `OWN_MODEL_API_KEY` and `OWN_MODEL_EMBEDDING_API_KEY` (they go in the Secret), with `qdrant.enabled` on a non-empty `QDRANT_URL` (the chart sets it) and on `QDRANT_API_KEY` (it goes in the Secret), and in the enterprise edition on each setting `edition.enterprise` sets and on `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. Quote `LOCAL_REMOTE_ACCESS`: YAML reads a bare `off` as `false`, which the API refuses. |
 | `config.LOG_FORMAT`, `config.LOG_LEVEL` | unset (text), `INFO` | The logs (PRD-282). `LOG_FORMAT: json` writes one JSON record per line from the API and the worker, each with its own service name; unset, every pod writes text as before. The migration Job is given both, but its output (the start script's lines, the migration tool's and the seed loader's) stays text at its own level. `LOG_LEVEL` is the API's level: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (`WARN` and `FATAL` too), in any case; `DEBUG` is for a development install. The worker is not given it and keeps its image's `INFO`. Rendering stops on a `LOG_FORMAT` other than `text` or `json` and on a `LOG_LEVEL` the code does not read; at run time either would be the default, with one warning. |
 | `database.sslmode`, `database.caConfigMap`, `database.caKey` | empty, empty, `ca.crt` | TLS on every connection to PostgreSQL, from the API, the migration Job and the worker. `sslmode` sets `DATABASE_SSLMODE`; `verify-full` checks the server's certificate and its host name. `caConfigMap` names a ConfigMap you create in the release's namespace holding the CA that signed the server's certificate (for a managed database, the provider's bundle), under the key `caKey`, as a PEM file (the three read a file: libpq's `system` store is not used): the chart mounts it read-only at `/etc/automatos/database-ca` in all three and sets `DATABASE_SSLROOTCERT` to the file. It needs `sslmode` `verify-ca` or `verify-full`, and each of those needs it: rendering stops on one without the other. In the enterprise edition rendering stops unless `sslmode` is `verify-full` with `caConfigMap` (PRD-278 D-6), and its API refuses to start without `DATABASE_SSLMODE=verify-full`. The API enforces that rule itself; the worker and the migration step get it only from these values, so an enterprise install made without this chart must set `DATABASE_SSLMODE=verify-full` and `DATABASE_SSLROOTCERT` on all three. When you change the ConfigMap, the kubelet updates the mounted file after its sync delay (a minute or so); each new connection then trusts the new file, while a connection already open keeps its session until it closes, and a file with no certificate in it stops a pod at its next start. Keep the old and the new CA in one bundle until the server presents its new certificate, and restart the pods to be certain. All empty: nothing is set or mounted, and each connection behaves as before. Example: `kubectl -n automatos create configmap database-ca --from-file=ca.crt=<bundle>.pem`, then `--set database.sslmode=verify-full --set database.caConfigMap=database-ca`. The API holds two session-level advisory locks on this database, the scheduler's lock and the start-up lock its boot seeding takes, so a connection pooler in transaction mode, which hands each transaction a different server connection, cannot sit between the API and PostgreSQL: connect it directly, or through a pooler in session mode. |
 | `api.image.tag`, `frontend.image.tag`, `frontend.enterpriseImage.tag`, `worker.image.tag` | the chart's `appVersion` (`edge`) | Pin a `sha-…` or version tag for repeatable installs (below). |
@@ -182,11 +184,15 @@ or is one the API would refuse at start.
 | `edition.enterprise.hostedServices.cloudItems` | `ENTERPRISE_CALLS_CLOUD_ITEMS` | `false` (the default) or `true`: the agents, Playbooks, packages and plugins a Sync brings from Automatos Cloud. Needs `cloudSync`. |
 | `edition.enterprise.devicePairing` | `ENTERPRISE_DEVICE_PAIRING` | `true` (the default) or `false`: whether people may pair their phones (PRD-277 US-601). Each person pairs their own phone from Settings, signed in as themselves, and the phone acts as that person with their current role. |
 | `edition.enterprise.deviceTokenMaxAgeDays` | `ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS` | `90` (the default): how many days, from 1 to 3650, a phone keeps its token after its person last paired it or signed in on it (PRD-277 US-601). There is no "off". |
-| `edition.enterprise.models.provider` | `ENTERPRISE_LLM_PROVIDER` | Empty (unlocked, the default) or `bedrock` (PRD-284 US-201). Locks the install to AWS Bedrock via workload identity (`config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` required). All-or-none: leave every field under `models` empty when `provider` is empty. |
+| `edition.enterprise.models.provider` | `ENTERPRISE_LLM_PROVIDER` | Empty (unlocked, the default), `bedrock` (PRD-284 US-201) or `own_server` (PRD-285 US-302). `bedrock` locks the install to AWS Bedrock via workload identity (`config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` required); `own_server` locks it to your own model server, named under `ownServer`. All-or-none: leave every field under `models` empty when `provider` is empty. |
 | `edition.enterprise.models.chat.foundationModels`, `chat.inferenceProfiles` | `ENTERPRISE_ALLOWED_MODELS` | Direct Bedrock chat model IDs (without a profile prefix, e.g. `amazon.nova-lite-v1:0`) and geographic inference profile IDs (starting with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`). Combined and deduplicated into a comma-separated allowlist. At least one entry is required when locked; embedding model IDs (`amazon.titan-embed-*`, `cohere.embed-*`) are refused here. |
 | `edition.enterprise.models.default` | `ENTERPRISE_DEFAULT_MODEL` | Default chat model ID (must be in `chat`). Required when `chat` lists more than one model; defaults to the sole entry when length is 1. |
 | `edition.enterprise.models.system` | `ENTERPRISE_SYSTEM_MODEL` | System LLM model ID (must be in `chat`). Optional; defaults to `default`. |
-| `edition.enterprise.models.embedding` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Required when `provider` is `bedrock`. Currently supports `amazon.titan-embed-text-v2:0` (1024 dimensions), automatically deriving all PRD-278 US-501 embedding and vector dimension settings. |
+| `edition.enterprise.models.embedding` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Required when `provider` is `bedrock`. Currently supports `amazon.titan-embed-text-v2:0` (1024 dimensions), automatically deriving all PRD-278 US-501 embedding and vector dimension settings. Empty when `provider` is `own_server`. |
+| `edition.enterprise.models.ownServer.address` | `OWN_MODEL_BASE_URL` | Required when `provider` is `own_server`, and empty otherwise. Your own model server's address, `http` or `https`, with `/v1` where the server needs it. No user name or password, `?` part, `#` part or whitespace in it: a key goes in the Secret as `OWN_MODEL_API_KEY`. |
+| `edition.enterprise.models.ownServer.models` | `OWN_MODEL_MODELS`, `ENTERPRISE_ALLOWED_MODELS` | Required when `provider` is `own_server`: at least one model, each with `id` (the server's own name for it, given once, no whitespace or comma) and `contextWindow`, and optionally `maxOutputTokens`, `tools` and `vision`. Rendered as one JSON list on one line (`model_id`, `context_window`, `max_output_tokens`, `supports_functions`, `supports_vision`), a key left out when its value is not given; the ids are the allowed models. Numbers and `true`/`false` unquoted. `default` and `system` name one of the ids. |
+| `edition.enterprise.models.ownServer.embedding.model`, `.dimension` | `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER=own_server`, `EMBEDDING_MODEL`, `OWN_MODEL_EMBEDDING_DIMENSION`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` | Both required when `provider` is `own_server`: the embedding model on your server and the size of its vectors, a whole number, never guessed. |
+| `edition.enterprise.models.ownServer.embedding.address` | `OWN_MODEL_EMBEDDING_BASE_URL` | Optional: an embedding server at another address. Empty: the chat address. Its key goes in the Secret as `OWN_MODEL_EMBEDDING_API_KEY`. |
 
 The hosted services are off by default: an enterprise install calls none of Automatos's hosted
 services until you switch one on. Each is `true` or `false`, written without quotes; rendering
@@ -294,11 +300,12 @@ read only when `edition.authEdition` is `enterprise` and rendered into both the 
 migration Job.
 
 - **Unlocked by default.** When `models.provider` is empty, nothing is rendered. Rendering stops if
-  any of `chat.foundationModels`, `chat.inferenceProfiles`, `default`, `system` or `embedding` is
-  set while `provider` is empty (all-or-none lock).
+  any of `chat.foundationModels`, `chat.inferenceProfiles`, `default`, `system`, `embedding` or a
+  value under `ownServer` is set while `provider` is empty (all-or-none lock).
 - **Bedrock workload identity required.** Setting `models.provider: bedrock` requires
   `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and a non-empty `config.AWS_REGION` (not
-  `AWS_DEFAULT_REGION`). Any other `provider` value is refused.
+  `AWS_DEFAULT_REGION`). A `provider` other than `bedrock`, `own_server` (the next section) or
+  empty is refused.
 - **Direct models vs geographic inference profiles.** Put direct foundation models (such as
   `amazon.nova-lite-v1:0`) in `chat.foundationModels` and geographic inference profiles (starting
   with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`) in `chat.inferenceProfiles`. Every model
@@ -342,6 +349,77 @@ config:
   AWS_USE_WORKLOAD_IDENTITY: "true"
   AWS_REGION: eu-north-1
 ```
+
+### Install-wide lock on your own model server (`edition.enterprise.models.ownServer`)
+
+`models.provider: own_server` (PRD-285 US-302) locks an enterprise install to a model server you
+run, one that answers the OpenAI protocol. `chat`, `default`, `system` and `embedding` keep their
+meaning: the allowed chat models are the ids under `ownServer.models`, `default` and `system` name
+one of them, and the embedding model is `ownServer.embedding.model`. Amazon Bedrock's
+`chat.foundationModels`, `chat.inferenceProfiles` and `embedding` stay empty, and no AWS setting
+is needed.
+
+- **What the API and the migration Job are given.** `ENTERPRISE_LLM_PROVIDER=own_server`,
+  `ENTERPRISE_ALLOWED_MODELS` (the ids, joined with commas), `ENTERPRISE_DEFAULT_MODEL` (the sole
+  id when there is one), `ENTERPRISE_SYSTEM_MODEL` (`default` when empty),
+  `ENTERPRISE_EMBEDDING_MODEL`, `EMBEDDING_PROVIDER=own_server`, `EMBEDDING_MODEL`,
+  `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION` and `FIELD_EMBEDDING_DIM` (each the declared
+  size, so the vector stores take the server's vectors), `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`,
+  `OWN_MODEL_EMBEDDING_BASE_URL` (only when `ownServer.embedding.address` is set) and
+  `OWN_MODEL_EMBEDDING_DIMENSION`.
+- **The keys.** `OWN_MODEL_API_KEY` and `OWN_MODEL_EMBEDDING_API_KEY` are optional keys of the
+  Secret `existingSecret` names, read by the API and the migration Job in every edition, locked or
+  not. Rendering stops while either is in `config`.
+- **Rendering stops** on: `own_server` with no address or no models; an address that is not `http`
+  or `https` with a host, or that holds a user name before the host, a `?` part, a `#` part or
+  whitespace (a key goes in the Secret); a model with no `id` or no `contextWindow`, an id given
+  twice, holding whitespace, a comma or a control character, or longer than 255 characters, a size
+  that is not a whole number written without quotes or is above 10,000,000, a `maxOutputTokens`
+  that is not less than `contextWindow`, `tools` or `vision` that is not `true` or `false`; more than one
+  model and no `default`; a `default` or `system` that is not one of the ids; no embedding model, an
+  embedding model with no dimension, or a dimension with no model; `chat` or `embedding` set; any
+  `ownServer` value set while `provider` is `bedrock` or empty; a key under `ownServer` the chart
+  does not read; and `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_BASE_URL` or
+  `OWN_MODEL_EMBEDDING_DIMENSION` in `config`, besides the `config` names any lock refuses.
+- **Room to read: judged by the API at start.** The chart does not check that each model leaves
+  room to read, because that rule's two settings, `OWN_MODEL_MIN_INPUT_TOKENS` and
+  `CONTEXT_FIT_MARGIN`, can be changed in `config`. The API makes that judgement when it starts,
+  and refuses to start with a message that names the model. By default a model must leave 24,000
+  tokens to read after its answer and a 5% margin, so with the default answer size (a quarter of
+  the window, at most 4,096 tokens) the smallest window is about 29,600 tokens.
+- **What the API may call.** The chart adds no NetworkPolicy and limits no pod's outbound calls.
+  Where your cluster does, allow the API's pods to reach the model server's address and port, and
+  the embedding server's.
+- **Unlocked.** An install that is not locked needs none of this: leave `ownServer` empty and set
+  `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` (one JSON list on one line) in `config`, with the key
+  in the Secret as above.
+
+Example locked values:
+
+```yaml
+edition:
+  authEdition: enterprise
+  enterprise:
+    models:
+      provider: own_server
+      default: gemma-4-26b-it
+      ownServer:
+        address: http://model-server.models.svc:8000/v1
+        models:
+          - id: gemma-4-26b-it
+            contextWindow: 32767
+            maxOutputTokens: 4096
+            tools: true
+            vision: false
+          - id: gpt-oss-20b
+            contextWindow: 131072
+        embedding:
+          model: nomic-embed-text
+          dimension: 768
+```
+
+The models' sizes, the smallest size accepted and the embedder's size are explained in
+[Run agents on your own model server](../../docs/deployment-infrastructure/your-own-model-server.md).
 
 ## The worker in a namespace of its own
 
@@ -393,7 +471,8 @@ Rendering stops with a message on a combination that cannot work:
   - to call any of Automatos's hosted services, each switched on under `edition.enterprise.hostedServices` (`themeRevocations`, `cloudSync`, `cloudItems`; all off by default, so nothing is called until you do).
   The chart then runs the enterprise web image (`frontend.enterpriseImage`), gives it `BACKEND_INTERNAL_URL`, `MEDIA_ORIGINS` (`frontend.mediaOrigins`) and `ENTERPRISE_CALLS_CLOUD_SYNC` (`edition.enterprise.hostedServices.cloudSync`), and gives the API and the migration Job the settings in [The enterprise edition](#the-enterprise-edition).
 - **`edition.authEdition` must be exactly `local`, `enterprise` or `saas`**, in lower case with no spaces; rendering stops on any other spelling. 0.10.0 documented `local` alone and rendered any value.
-- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (including the three `ENTERPRISE_CALLS_*` hosted service settings and the five `ENTERPRISE_LLM_PROVIDER`, `ENTERPRISE_ALLOWED_MODELS`, `ENTERPRISE_DEFAULT_MODEL`, `ENTERPRISE_SYSTEM_MODEL` and `ENTERPRISE_EMBEDDING_MODEL` model-lock settings) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. When `edition.enterprise.models.provider` is set, `config` also refuses `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION`, `FIELD_EMBEDDING_DIM` and `AWS_BEARER_TOKEN_BEDROCK`, and requires `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` (not `AWS_DEFAULT_REGION`).
+- **`config` refuses `OIDC_CLIENT_SECRET` in every edition**: a secret is never a chart value. In the enterprise edition it also refuses each setting the chart sets (including the three `ENTERPRISE_CALLS_*` hosted service settings and the five `ENTERPRISE_LLM_PROVIDER`, `ENTERPRISE_ALLOWED_MODELS`, `ENTERPRISE_DEFAULT_MODEL`, `ENTERPRISE_SYSTEM_MODEL` and `ENTERPRISE_EMBEDDING_MODEL` model-lock settings) and `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. When `edition.enterprise.models.provider` is set, `config` also refuses `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION` and `FIELD_EMBEDDING_DIM`. With `bedrock` it also refuses `AWS_BEARER_TOKEN_BEDROCK` and requires `config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` (not `AWS_DEFAULT_REGION`); with `own_server` it refuses `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_BASE_URL` and `OWN_MODEL_EMBEDDING_DIMENSION`, which the chart sets from `ownServer`.
+- **The API and the migration Job read `OWN_MODEL_API_KEY` and `OWN_MODEL_EMBEDDING_API_KEY` from the Secret** (PRD-285 US-302), as optional keys, in every edition: a pod starts without them. `config` refuses both. With either in `config` before, rendering now stops: move it to the Secret under the same key.
 - **A released chart names one web image per published edition**, each by digest: `frontend.image` (local) and `frontend.enterpriseImage` (enterprise).
 - **`config.LOG_FORMAT` reaches the worker too** (PRD-282 US-303): set to `json`, the API and the worker each write one JSON record per line; the migration Job is given it as well, but the migration tool's own output stays text. Unset, nothing in the render changes. The API now honours `config.LOG_LEVEL` (`INFO` by default), which it ignored before: check yours before upgrading, since `DEBUG` now writes debug lines and is for a development install. Rendering now stops on a `LOG_LEVEL` or `LOG_FORMAT` the code does not read.
 

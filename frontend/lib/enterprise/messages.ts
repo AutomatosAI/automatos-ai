@@ -52,6 +52,7 @@ export const PROFILE_MANAGED_NOTE =
   "Your account is managed by your organisation's identity provider. Change your name or email there; they update here the next time you sign in."
 
 export const STEP_UP_REQUIRED_CODE = 'step_up_required'
+export const STEP_UP_CONFIRMED_TOAST = 'Identity confirmed — please try your action again.'
 
 export const WAITING_PAGE_LABEL = (first: number, last: number, total: number) =>
   `${first}–${last} of ${total}, oldest first`

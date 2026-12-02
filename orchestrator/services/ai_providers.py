@@ -170,13 +170,14 @@ def _platform_routes(db: Session, workspace_id: uuid.UUID) -> ProviderNames:
     """(b) Chat providers this edition allows a platform key for, with a platform key present.
 
     ``workspace_id`` is unused: a platform key serves every workspace. The pod's own role
-    counts as Bedrock's key when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103).
+    counts as Bedrock's key when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103), and the
+    install's own model server's address as that server's (PRD-285: it needs no key).
     """
     allowed = [slug for slug in registry.chat_slugs() if registry.platform_key_allowed(slug)]
     present = (
         set(_operator_workspace_slugs(db))
         | set(_credential_store_slugs(db, allowed))
-        | {slug for slug in allowed if registry.env_api_key(slug) or registry.runs_on_workload_identity(slug)}
+        | {slug for slug in allowed if registry.install_can_call(slug)}
     )
     return _registry_names(slug for slug in allowed if slug in present)
 

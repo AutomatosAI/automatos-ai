@@ -66,16 +66,19 @@ def test_the_query_carries_the_persons_words_to_the_generator():
     cred_store.get_credential.return_value = SimpleNamespace(encrypted_data=b"x")
     enc = MagicMock()
     enc.decrypt_dict.return_value = {"host": "h", "port": 5432, "database": "d", "user": "u", "password": "p"}
+    context_service = MagicMock()
     with patch(f"{SERVICE}.NaturalLanguageToSQLService", return_value=gen), \
             patch(f"{SERVICE}._emit_nl2sql_primitive", MagicMock()), \
             patch("core.database.database.SessionLocal", MagicMock()), \
             patch("core.credentials.service.CredentialStore", return_value=cred_store), \
             patch("core.credentials.encryption.EncryptionService", return_value=enc), \
-            patch("modules.context.ContextService", MagicMock()):
+            patch("modules.context.ContextService", context_service):
         result = asyncio.run(svc.query_database(source_id="36", natural_language_query=RESTATED, user_id="u-1",
                                                 workspace_id="ws-1", auto_train=False, owner_question=OWN_WORDS))
     assert result["success"] is True
     assert gen.generate_sql.call_args.kwargs["owner_question"] == OWN_WORDS
+    # PRD-285 §5.4: the prompt is sized by the route of the manager that writes the SQL
+    assert context_service.return_value.build_context.call_args.kwargs["llm_manager"] is svc.llm_provider
 
     routed = _bare_service()
     routed.query_database = AsyncMock(return_value={"success": True})

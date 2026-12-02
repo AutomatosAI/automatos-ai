@@ -10,7 +10,8 @@ PRD-136: Collapsed 12 LLM silos to 3 tiers (Auto / System / Embeddings).
 CRITICAL: This script NEVER overwrites existing user values, with ONE explicit
 documented exception (PRD-284 US-102): when an active enterprise install model
 lock renders an existing ``orchestrator_llm``, ``system_llm``, ``decision_engine``,
-``embeddings``, or ``recipe.empty_completion_fallback_model`` row disallowed,
+``embeddings``, or ``recipe.empty_completion_fallback_model`` row disallowed (or a
+stored ``memory.distill_*`` / ``content_creation.blog_cover_*`` row, which is not seeded, PRD-285),
 the row is reconciled to the locked default, an admin audit-log entry records
 previous and new values, and inheriting Auto agents are restamped after commit.
 - If setting exists and is allowed: only updates default_value, description,
@@ -30,6 +31,7 @@ from core.seeds.install_policy_seed import (
     active_seed_policy,
     finalize_install_policy_reconciliation,
     locked_default_for,
+    reconcile_caller_settings,
     reconciled_value_if_disallowed,
 )
 from core.seeds.llm_tier_route import on_the_default_route
@@ -264,11 +266,13 @@ def seed_system_settings(db: Session):
             "value_type": "string",
             "description": (
                 "Which provider serves embeddings. OpenRouter routes to "
-                "Qwen/Cohere/OpenAI; pick `disabled` to turn off RAG entirely."
+                "Qwen/Cohere/OpenAI; `own_server` is your own model server, at the "
+                "address OWN_MODEL_EMBEDDING_BASE_URL (else OWN_MODEL_BASE_URL) with the "
+                "size OWN_MODEL_EMBEDDING_DIMENSION; pick `disabled` to turn off RAG entirely."
             ),
             "is_required": True,
             "validation_rules": {
-                "options": ["openrouter", "openai", "google", "cohere", "bedrock", "huggingface_local", "huggingface_api", "disabled"]
+                "options": ["openrouter", "openai", "google", "cohere", "bedrock", "own_server", "huggingface_local", "huggingface_api", "disabled"]
             },
         },
         {
@@ -846,7 +850,7 @@ def seed_system_settings(db: Session):
                 "tier through a JSON adapter — the no-cloud-key baseline."
             ),
             "is_required": False,
-            "validation_rules": {"options": ["openrouter", "typesafe", "llm", "bedrock"]},
+            "validation_rules": {"options": ["openrouter", "typesafe", "llm", "bedrock", "own_server"]},
         },
         {
             "category": SettingCategory.DECISION_ENGINE.value,
@@ -952,6 +956,7 @@ def seed_system_settings(db: Session):
             created_count += 1
 
     try:
+        reconciled.extend(reconcile_caller_settings(db, policy))  # PRD-285 US-202: rows the seed does not define
         if reconciled:
             db.flush()
             finalize_install_policy_reconciliation(db, policy, reconciled)

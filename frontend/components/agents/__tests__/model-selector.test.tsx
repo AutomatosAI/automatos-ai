@@ -125,3 +125,67 @@ describe('ModelSelector', () => {
     expect(screen.getByText(/served by/)).toHaveTextContent('served by bedrock')
   })
 })
+
+describe('ModelSelector under a lock on your own model server (PRD-285 US-303)', () => {
+  const OWN_SERVER_LOCK = {
+    locked: true,
+    provider: 'own_server',
+    allowed_models: ['llama-3.3-70b-instruct'],
+    default_model: 'llama-3.3-70b-instruct',
+    system_model: 'llama-3.3-70b-instruct',
+    embedding_model: 'nomic-embed-text',
+    provider_label: 'Your own model server',
+    host: 'http://10.0.0.5:8000',
+  }
+
+  it('names the server and its host, and serves an allowed model from it', () => {
+    hook.useModelPolicy.mockReturnValue(OWN_SERVER_LOCK)
+    hook.useWorkspaceModels.mockReturnValue({ data: [], isLoading: false, error: null })
+    render(<ModelSelector value="llama-3.3-70b-instruct" provider="own_server" onChange={vi.fn()} />)
+
+    expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(
+      `${MODEL_POLICY_LOCKED_NOTICE}: Your own model server at http://10.0.0.5:8000`,
+    )
+    expect(screen.queryByTestId('model-unavailable')).toBeNull()
+    expect(screen.getByText(/served by/)).toHaveTextContent('served by Your own model server')
+  })
+
+  it('flags a saved model the lock does not allow', () => {
+    hook.useModelPolicy.mockReturnValue(OWN_SERVER_LOCK)
+    hook.useWorkspaceModels.mockReturnValue({ data: models, isLoading: false, error: null })
+    render(<ModelSelector value="anthropic/claude-opus-4.6" provider="openrouter" onChange={vi.fn()} />)
+
+    expect(screen.getByTestId('model-unavailable')).toHaveTextContent('Model disallowed by install policy')
+  })
+})
+
+describe('ModelSelector: a model that cannot use tools (PRD-285 §5.7)', () => {
+  const ownServerNoTools = row({
+    id: 3001,
+    provider: 'own_server',
+    serving_provider: 'own_server',
+    serving_provider_label: 'Your own model server',
+    model_id: 'gemma-4-26b-it',
+    display_name: 'gemma-4-26b-it',
+    input_cost_per_1k: 0,
+    output_cost_per_1k: 0,
+    supports_functions: false,
+    tier: 'direct',
+  })
+  const withOwnServer = [...models, ownServerNoTools]
+
+  it('says so in one plain line when the chosen model cannot use tools', () => {
+    hook.useModelPolicy.mockReturnValue(UNLOCKED_MODEL_POLICY)
+    hook.useWorkspaceModels.mockReturnValue({ data: withOwnServer, isLoading: false, error: null })
+    render(<ModelSelector value="gemma-4-26b-it" provider="own_server" onChange={vi.fn()} />)
+    expect(screen.getByTestId('model-no-tools')).toHaveTextContent('This model cannot use tools.')
+  })
+
+  it('shows no such line for a model that can use tools', () => {
+    hook.useModelPolicy.mockReturnValue(UNLOCKED_MODEL_POLICY)
+    hook.useWorkspaceModels.mockReturnValue({ data: withOwnServer, isLoading: false, error: null })
+    render(<ModelSelector value="moonshotai/kimi-k3" provider="nvidia" onChange={vi.fn()} />)
+    expect(screen.queryByTestId('model-no-tools')).toBeNull()
+    expect(screen.queryByText('This model cannot use tools.')).toBeNull()
+  })
+})

@@ -34,6 +34,7 @@ import type { ModelPolicy } from '@/lib/api/model-policy'
 import { useModelPolicy } from '@/hooks/use-model-policy'
 import { chatProviders, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
+import { OWN_SERVER_LABEL, OWN_SERVER_PROVIDER } from './own-server/own-server-types'
 
 const LLM_BASIC = ['provider', 'model', 'temperature', 'max_tokens'] as const
 const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as const
@@ -55,12 +56,17 @@ const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = 
 
 // PRD-236 / PRD-284 US-302: LLM providers come from the backend registry (see
 // LLMTierCard body); embeddings include Bedrock and S3 Vectors for enterprise.
+// PRD-285: the embeddings provider's options are the ones the backend hands out
+// on the setting row (validation_rules.options): it leaves out huggingface_local
+// where that embedder cannot load (D-10). This list is used only when a row
+// carries none.
 export const EMBEDDING_PROVIDER_OPTIONS = [
   'openrouter',
   'openai',
   'google',
   'cohere',
   'bedrock',
+  'own_server',
   'huggingface_local',
   'huggingface_api',
   'disabled',
@@ -103,9 +109,38 @@ function humanizeKey(key: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-function providerOptionsFor(category: string, llmProviderOptions: string[], policy: ModelPolicy): string[] {
+function offeredOptions(setting: SystemSetting): string[] | null {
+  const options = setting.validation_rules?.options
+  if (!Array.isArray(options) || options.length === 0) return null
+  return options.every((opt) => typeof opt === 'string') ? (options as string[]) : null
+}
+
+function providerOptionsFor(
+  category: string,
+  llmProviderOptions: string[],
+  policy: ModelPolicy,
+  setting: SystemSetting,
+): string[] {
   if (policy.locked && policy.provider) return [policy.provider]
-  return category === 'embeddings' ? EMBEDDING_PROVIDER_OPTIONS : llmProviderOptions
+  if (category !== 'embeddings') return llmProviderOptions
+  return withStoredValue(offeredOptions(setting) ?? EMBEDDING_PROVIDER_OPTIONS, setting.value)
+}
+
+/**
+ * The options, plus the stored value when they leave it out (an install already on
+ * huggingface_local where its library is missing), so the control never shows blank.
+ */
+function withStoredValue(options: string[], stored: string | null): string[] {
+  const value = (stored ?? '').trim()
+  return value && !options.includes(value) ? [...options, value] : options
+}
+
+/**
+ * A provider option's text: the slug as before, except `own_server`, which reads "Your own model
+ * server" (PRD-285 US-303). The option's value stays the slug.
+ */
+function providerOptionLabel(slug: string): string {
+  return slug === OWN_SERVER_PROVIDER ? OWN_SERVER_LABEL : slug
 }
 
 function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {
@@ -123,6 +158,7 @@ function SelectField(props: {
   placeholder: string
   options: string[]
   disabled?: boolean
+  optionLabel?: (opt: string) => string
   onChange: (next: string) => void
 }) {
   return (
@@ -132,7 +168,7 @@ function SelectField(props: {
         <SelectTrigger id={props.id}><SelectValue placeholder={props.placeholder} /></SelectTrigger>
         <SelectContent>
           {props.options.map((opt) => (
-            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+            <SelectItem key={opt} value={opt}>{props.optionLabel ? props.optionLabel(opt) : opt}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -162,7 +198,7 @@ function renderField(
   )
 
   if (setting.key === 'provider') {
-    const options = providerOptionsFor(category, llmProviderOptions, policy)
+    const options = providerOptionsFor(category, llmProviderOptions, policy, setting)
     return (
       <SelectField
         key={id}
@@ -171,6 +207,7 @@ function renderField(
         value={value}
         placeholder="Select provider"
         options={options}
+        optionLabel={providerOptionLabel}
         disabled={policy.locked && Boolean(policy.provider)}
         onChange={onChange}
       />
@@ -325,7 +362,7 @@ export default function LLMTierCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <ModelPolicyNotice locked={policy.locked} />
+        <ModelPolicyNotice locked={policy.locked} policy={policy} />
 
         {/* Basic fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

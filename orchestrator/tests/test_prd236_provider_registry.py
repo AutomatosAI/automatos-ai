@@ -453,9 +453,9 @@ def test_providers_endpoint_returns_the_public_registry(monkeypatch):
     nvidia = next(p for p in payload["providers"] if p["slug"] == "nvidia")
     assert nvidia["platform_key"] is False and nvidia["terms_note"]
     assert set(payload["providers"][0].keys()) == {
-        "slug", "label", "kind", "chat", "embeddings", "byok", "platform_key",
+        "slug", "label", "kind", "chat", "embeddings", "byok", "key_optional", "platform_key",
         "hosts_vendor_models", "free", "key_placeholder", "docs_url", "terms_note", "rate_limit_note",
-        "setup_note", "endpoint_placeholder", "workspace_id_placeholder",
+        "setup_note", "endpoint_placeholder", "endpoint_note", "workspace_id_placeholder",
     }
 
 

@@ -299,21 +299,23 @@ true
 
 {{/*
 Validates edition.enterprise.models (PRD-284 US-201): all-or-none lock, supported provider
-("bedrock"), workload identity and AWS_REGION requirements, foundation-model vs inference-profile
-separation and geography check, embedding-ID exclusion from chat, default/system membership,
-supported embedding model, and conflicting raw config keys.
+("bedrock" or, from PRD-285 US-302, "own_server"), workload identity and AWS_REGION requirements,
+foundation-model vs inference-profile separation and geography check, embedding-ID exclusion from
+chat, default/system membership, supported embedding model, and conflicting raw config keys. The
+own_server lock's checks are automatos.validateOwnServerLock's; ownServer is refused under any
+other provider.
 */}}
 {{- define "automatos.validateEnterpriseModels" -}}
 {{- $enterprise := .Values.edition.enterprise | default dict -}}
 {{- $modelsRaw := $enterprise.models -}}
 {{- if not (or (kindIs "invalid" $modelsRaw) (kindIs "map" $modelsRaw)) }}
-{{- fail "edition.enterprise.models must be a map of provider, chat, default, system and embedding" }}
+{{- fail "edition.enterprise.models must be a map of provider, chat, default, system and embedding, with ownServer for your own model server" }}
 {{- end }}
 {{- $models := $modelsRaw | default dict -}}
-{{- $knownKeys := list "provider" "chat" "default" "system" "embedding" -}}
+{{- $knownKeys := list "provider" "chat" "default" "system" "embedding" "ownServer" -}}
 {{- range $key := keys $models | sortAlpha }}
 {{- if not (has $key $knownKeys) }}
-{{- fail (printf "edition.enterprise.models.%s is not a supported key: supported keys are provider, chat, default, system and embedding" $key) }}
+{{- fail (printf "edition.enterprise.models.%s is not a supported key: supported keys are provider, chat, default, system, embedding and ownServer" $key) }}
 {{- end }}
 {{- end }}
 {{- range $field := list "provider" "default" "system" "embedding" }}
@@ -346,19 +348,29 @@ supported embedding model, and conflicting raw config keys.
 {{- $defaultModel := toString ($models.default | default "") | trim -}}
 {{- $systemModel := toString ($models.system | default "") | trim -}}
 {{- $embedding := toString ($models.embedding | default "") | trim -}}
+{{- include "automatos.validateOwnServerShape" . }}
 {{- if not $provider }}
+{{- if include "automatos.ownServerSet" . }}
+{{- fail "edition.enterprise.models.ownServer must be empty unless edition.enterprise.models.provider is \"own_server\" (all-or-none install lock): set provider to \"own_server\" to lock the install to your own model server, or leave ownServer empty and, for an install that is not locked, set OWN_MODEL_BASE_URL and OWN_MODEL_MODELS in config" }}
+{{- end }}
 {{- if or (gt (len $foundation) 0) (gt (len $profiles) 0) $defaultModel $systemModel $embedding }}
-{{- fail "edition.enterprise.models.provider is empty, so edition.enterprise.models.chat, default, system and embedding must also be empty (all-or-none install lock): set edition.enterprise.models.provider to \"bedrock\", or leave all models fields empty" }}
+{{- fail "edition.enterprise.models.provider is empty, so edition.enterprise.models.chat, default, system and embedding must also be empty (all-or-none install lock): set edition.enterprise.models.provider to \"bedrock\" or \"own_server\", or leave all models fields empty" }}
 {{- end }}
 {{- else }}
-{{- if ne $provider "bedrock" }}
-{{- fail "edition.enterprise.models.provider must be \"bedrock\" (ENTERPRISE_LLM_PROVIDER): other providers are not supported for install-wide locking" }}
+{{- if not (has $provider (list "bedrock" "own_server")) }}
+{{- fail "edition.enterprise.models.provider must be \"bedrock\" (ENTERPRISE_LLM_PROVIDER) for Amazon Bedrock, \"own_server\" for your own model server, or empty for an unlocked install: other providers are not supported for install-wide locking" }}
 {{- end }}
 {{- $config := .Values.config | default dict -}}
 {{- range $key := list "LLM_PROVIDER" "LLM_MODEL" "EMBEDDING_PROVIDER" "EMBEDDING_MODEL" "VECTOR_STORE_DIMENSIONS" "S3_VECTORS_DIMENSION" "FIELD_EMBEDDING_DIM" }}
 {{- if hasKey $config $key }}
 {{- fail (printf "config.%s cannot be set when edition.enterprise.models.provider is set: the chart derives model and embedding settings from edition.enterprise.models. Remove it from config" $key) }}
 {{- end }}
+{{- end }}
+{{- if eq $provider "own_server" }}
+{{- include "automatos.validateOwnServerLock" . }}
+{{- else }}
+{{- if include "automatos.ownServerSet" . }}
+{{- fail "edition.enterprise.models.ownServer must be empty unless edition.enterprise.models.provider is \"own_server\" (all-or-none install lock): set provider to \"own_server\" to lock the install to your own model server, or leave ownServer empty and, for an install that is not locked, set OWN_MODEL_BASE_URL and OWN_MODEL_MODELS in config" }}
 {{- end }}
 {{- if hasKey $config "AWS_BEARER_TOKEN_BEDROCK" }}
 {{- fail "config.AWS_BEARER_TOKEN_BEDROCK cannot be set when edition.enterprise.models.provider is set: locked enterprise Bedrock installs require workload identity. Remove it from config" }}
@@ -450,13 +462,19 @@ supported embedding model, and conflicting raw config keys.
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end }}
 
-{{/* Renders the install-wide model lock and derived Bedrock embedding settings when enabled. */}}
+{{/*
+Renders the install-wide model lock and derived embedding settings when enabled. Under
+own_server the chat lists are empty and the allowed models are ownServer.models' ids; the
+embedding model and its size are ownServer.embedding's, then the server's own settings follow.
+*/}}
 {{- define "automatos.enterpriseModelsEnv" -}}
 {{- $models := (.Values.edition.enterprise | default dict).models | default dict -}}
 {{- $provider := toString ($models.provider | default "") | trim -}}
 {{- if $provider }}
 {{- $chat := $models.chat | default dict }}
+{{- $ownServer := $models.ownServer | default dict }}
 {{- $allowed := list }}
 {{- range $raw := ($chat.foundationModels | default list) }}
 {{- $id := toString $raw | trim }}
@@ -466,12 +484,21 @@ supported embedding model, and conflicting raw config keys.
 {{- $id := toString $raw | trim }}
 {{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
 {{- end }}
+{{- range $entry := ($ownServer.models | default list) }}
+{{- $id := toString ($entry.id | default "") | trim }}
+{{- if not (has $id $allowed) }}{{ $allowed = append $allowed $id }}{{ end }}
+{{- end }}
 {{- $defaultModel := toString ($models.default | default "") | trim }}
 {{- if not $defaultModel }}{{ $defaultModel = index $allowed 0 }}{{ end }}
 {{- $systemModel := toString ($models.system | default "") | trim }}
 {{- if not $systemModel }}{{ $systemModel = $defaultModel }}{{ end }}
 {{- $embedding := toString ($models.embedding | default "") | trim }}
 {{- $embeddingDim := include "automatos.bedrockEmbeddingDimension" $embedding }}
+{{- if eq $provider "own_server" }}
+{{- $ownEmbedding := $ownServer.embedding | default dict }}
+{{- $embedding = toString ($ownEmbedding.model | default "") | trim }}
+{{- $embeddingDim = include "automatos.positiveWhole" $ownEmbedding.dimension }}
+{{- end }}
 - name: ENTERPRISE_LLM_PROVIDER
   value: {{ $provider | quote }}
 - name: ENTERPRISE_ALLOWED_MODELS
@@ -492,6 +519,9 @@ supported embedding model, and conflicting raw config keys.
   value: {{ $embeddingDim | quote }}
 - name: FIELD_EMBEDDING_DIM
   value: {{ $embeddingDim | quote }}
+{{- if eq $provider "own_server" }}
+{{- include "automatos.ownServerEnv" . }}
+{{- end }}
 {{- end }}
 {{- end }}
 

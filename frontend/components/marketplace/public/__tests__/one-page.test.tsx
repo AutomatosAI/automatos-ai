@@ -53,7 +53,7 @@ vi.mock('@clerk/nextjs', () => ({
   useReverification: (fetcher: unknown) => fetcher,
 }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: providerWorkspace }))
-vi.mock('@/contexts/role-context', () => ({ useSystemRole: () => ({ systemRole: 'user', isAdmin: false, isLoading: false }) }))
+vi.mock('@/contexts/role-context', () => ({ useSystemRole: () => ({ systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }) }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ setStyle: vi.fn() }) }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: vi.fn() }))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: () => <div data-testid="main-layout" /> }))

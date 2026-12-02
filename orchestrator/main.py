@@ -157,6 +157,7 @@ from api.agent_endpoints import router as agent_endpoints_router
 # redis_websocket removed - using AI SDK SSE streaming instead
 from api.models_endpoints import router as models_router  # PRD-15: Model management
 from api.llm_marketplace import router as llm_marketplace_router  # PRD-54: LLM Marketplace
+from api.own_server_models import router as own_server_models_router  # PRD-285: your own model server's models
 from api.openrouter_marketplace import router as openrouter_marketplace_router  # OpenRouter Model Cache
 from api.llm_analytics import router as llm_analytics_router, admin_router as llm_admin_analytics_router, sync_router as llm_sync_analytics_router  # PRD-54: LLM Analytics
 from api.composio_analytics import router as composio_analytics_router  # PRD-54: Composio Analytics
@@ -670,6 +671,9 @@ async def lifespan(app: FastAPI):
     # (create_tables, the idempotent column migrations) was skipped on every
     # boot. A fail-closed guard that serves traffic anyway is not a guard.
     config.validate_security()
+    from core.llm.fit_settings import verify_fit_settings  # PRD-285 §5.5: a size setting out of range
+
+    verify_fit_settings()
     # PRD-278: the pod's own cloud role, and an index core may not create, proven in the same
     # hard-fail phase. Each is a no-op, with no call, while its setting is at its default.
     from core.storage.workload_identity import verify_workload_identity
@@ -1180,6 +1184,7 @@ app.include_router(billing_webhooks_router)  # PRD-265 US-010: Stripe webhook (s
 app.include_router(billing_manage_router)  # PRD-265 W2: card, invoices, cancel, plan change — all in Studio
 app.include_router(marketplace_plugins_router)  # PRD-42: Public Marketplace Plugins
 app.include_router(llm_marketplace_router)  # PRD-54: LLM Provider Marketplace
+app.include_router(own_server_models_router)  # PRD-285: your own model server's models
 app.include_router(openrouter_marketplace_router)  # OpenRouter Model Cache (separate sync)
 app.include_router(llm_analytics_router)  # PRD-54: LLM Usage Analytics
 app.include_router(llm_sync_analytics_router)  # su-only mutating sync (same prefix)
