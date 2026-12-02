@@ -8,6 +8,9 @@
  * - `chat_changed`: `automatos:chat-changed` (the open conversation merges a background message in);
  * - `suggestion_changed`: `automatos:suggestion-changed` (the open suggestions are asked again, so a card started,
  *   hidden or expired elsewhere changes in place). Its data names ids and the status only.
+ * - `room_changed` (PRD-289 Wave 1): `automatos:room-changed` (the Rooms page refetches the open room's newest messages,
+ *   or refreshes its list). Its data is ids only, `{workspace_id, chat_id, message_id, event}`, and carries no user: the
+ *   server sends a room's event to the room's members only, so the page never filters it by person.
  * Each event's `detail` is the frame's data; any other frame is ignored.
  */
 
@@ -22,6 +25,7 @@ export const FRAME_EVENTS: Readonly<Record<string, string>> = Object.freeze({
   board_changed: 'automatos:board-changed',
   chat_changed: 'automatos:chat-changed',
   suggestion_changed: 'automatos:suggestion-changed',
+  room_changed: 'automatos:room-changed',
 })
 
 const BOARD_CHANGED = 'board_changed'
