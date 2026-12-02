@@ -263,11 +263,14 @@ def plan_typed_memories(
 # ---------------------------------------------------------------------------
 
 def _load_chat(db, workspace_id: str, chat_id: str):
+    """The chat to checkpoint in this workspace; None for a room (PRD-289 §5.11): a checkpoint's memories are
+    filed as one person's (``chats.user_id``), and a room's words are its members', never its creator's."""
     from core.models.core import Chat
+    from core.models.rooms import CHAT_KIND_ROOM
 
     return (
         db.query(Chat)
-        .filter(Chat.id == chat_id, Chat.workspace_id == workspace_id)
+        .filter(Chat.id == chat_id, Chat.workspace_id == workspace_id, Chat.kind != CHAT_KIND_ROOM)
         .first()
     )
 

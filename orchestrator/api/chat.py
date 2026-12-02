@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from config import config
 from core.database.database import SessionLocal, get_db
 from consumers.chatbot import ChatService, StreamingChatService
-from consumers.chatbot.chat_history import ChatCursorNotFound, history_row
+from consumers.chatbot.chat_history import ChatCursorNotFound, history_row, search_messages, title_taken
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
 from api.chat_dispatch import TurnLane, apps_skipped, auto_lane, chosen_agent_lane, response_headers, said_before
@@ -247,10 +247,7 @@ def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
     first = parts[0] if parts else None
     base = first.text[:_TITLE_MAX_CHARS] if first and first.text else _UNTITLED_CHAT
     title, counter = base, 1
-    while db.execute(
-        text("SELECT 1 FROM chats WHERE user_id = :user_id AND title = :title LIMIT 1"),
-        {"user_id": user_id, "title": title},
-    ).fetchone():
+    while title_taken(db, user_id, title):  # PRD-289: a room's title is not the creator's
         counter += 1
         title = f"{base} ({counter})"
     return title
@@ -579,47 +576,9 @@ def search_chat_history(
     order, so with this below the param route ``/api/chat/search`` resolved as
     ``chat_id="search"`` and 404'd (PRD-220 drive-by fix).
     """
-    from datetime import datetime, timedelta
-
     user_id = get_user_id(db, ctx)
-    since = datetime.utcnow() - timedelta(days=min(days, 365))
-    search_term = f"%{q}%"
-
-    rows = db.execute(
-        text("""
-            SELECT m.id, m.chat_id, m.role, m.parts, m.created_at,
-                   c.title AS chat_title
-            FROM messages m
-            JOIN chats c ON c.id = m.chat_id
-            WHERE c.user_id = :user_id
-              AND c.workspace_id = :workspace_id
-              AND m.created_at >= :since
-              AND EXISTS (
-                  SELECT 1 FROM jsonb_array_elements(m.parts) AS p
-                  WHERE p->>'text' ILIKE :search
-              )
-            ORDER BY m.created_at DESC
-            LIMIT :lim
-        """),
-        {"user_id": user_id, "workspace_id": str(ctx.workspace_id), "since": since, "search": search_term, "lim": min(limit, 100)},
-    ).fetchall()
-
-    results = []
-    for r in rows:
-        # Extract text content from parts
-        parts = r.parts if isinstance(r.parts, list) else []
-        text_content = " ".join(
-            p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
-        )
-        results.append({
-            "message_id": str(r.id),
-            "chat_id": str(r.chat_id),
-            "chat_title": r.chat_title,
-            "role": r.role,
-            "content": text_content[:500],
-            "created_at": utc_iso(r.created_at),
-        })
-
+    # PRD-289 (§5.11): the caller's own chats only, never a room (rooms search on /api/rooms).
+    results = search_messages(db, user_id=user_id, workspace_id=ctx.workspace_id, q=q, limit=limit, days=days)
     return {"query": q, "total": len(results), "results": results}
 
 

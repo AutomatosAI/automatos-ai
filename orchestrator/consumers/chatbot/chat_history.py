@@ -1,4 +1,5 @@
-"""The chat list, ``GET /api/chat/history``: one page of a user's chats in a workspace.
+"""The chat list, ``GET /api/chat/history``: one page of a user's chats in a workspace; and the
+search over them, ``GET /api/chat/search``, and a new chat's free title.
 
 PRD-220 S2 ordered the list by most recent activity (``updated_at``, bumped on every
 ``save_message``), so a thread that just received a message surfaces first. PRD-266
@@ -10,16 +11,44 @@ gap and no repeat. A cursor that is not the caller's chat in this workspace rais
 
 ``history_row`` is the row each chat becomes in the route's answer (it moved here from
 ``api/chat.py``, which is over AGENTS.md's 800-line limit).
+
+PRD-289 (§5.11, US-109): all three stay personal. A room's creator is its ``chats.user_id``, and a
+room is no chat here: it is never listed, never searched, never a cursor (``starting_after`` naming a
+room answers as an unknown chat does), and its title never numbers a new chat's. Rooms have their own
+list and search, by membership, on ``/api/rooms``.
 """
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, desc, or_
+from sqlalchemy import and_, desc, or_, text
 from sqlalchemy.orm import Query, Session
 
 from core.models import Chat
+from core.models.rooms import CHAT_KIND_ROOM
 from core.utils.timestamps import utc_iso
+
+SEARCH_MAX_RESULTS = 100
+SEARCH_MAX_DAYS = 365
+SEARCH_CONTENT_MAX_CHARS = 500
+_SEARCH = text("""
+    SELECT m.id, m.chat_id, m.role, m.parts, m.created_at,
+           c.title AS chat_title
+    FROM messages m
+    JOIN chats c ON c.id = m.chat_id
+    WHERE c.user_id = :user_id
+      AND c.kind <> :room
+      AND c.workspace_id = :workspace_id
+      AND m.created_at >= :since
+      AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(m.parts) AS p
+          WHERE p->>'text' ILIKE :search
+      )
+    ORDER BY m.created_at DESC
+    LIMIT :lim
+""")
+_TITLE_TAKEN = text("SELECT 1 FROM chats WHERE user_id = :user_id AND title = :title AND kind <> :room LIMIT 1")
 
 
 class ChatCursorNotFound(LookupError):
@@ -27,8 +56,8 @@ class ChatCursorNotFound(LookupError):
 
 
 def _users_chats(db: Session, user_id: int, workspace_id: Optional[uuid.UUID]) -> Query:
-    """The user's chats, in ``workspace_id`` when one is given (as the list always was)."""
-    query = db.query(Chat).filter(Chat.user_id == user_id)
+    """The user's chats, in ``workspace_id`` when one is given (as the list always was); never a room."""
+    query = db.query(Chat).filter(Chat.user_id == user_id, Chat.kind != CHAT_KIND_ROOM)
     if workspace_id is not None:
         query = query.filter(Chat.workspace_id == workspace_id)
     return query
@@ -86,3 +115,35 @@ def history_row(chat: Chat, preview: Optional[str]) -> Dict[str, Any]:
         # PRD-205 S7: 'auto' marks the thread where Auto speaks unprompted.
         "kind": chat.kind,
     }
+
+
+def title_taken(db: Session, user_id: int, title: str) -> bool:
+    """Whether one of the user's own chats (in any workspace, as titles always were) has ``title``."""
+    return db.execute(_TITLE_TAKEN, {"user_id": user_id, "title": title, "room": CHAT_KIND_ROOM}).fetchone() is not None
+
+
+def _search_row(row: Any) -> Dict[str, Any]:
+    """One found message as ``GET /api/chat/search`` answers it."""
+    parts = row.parts if isinstance(row.parts, list) else []
+    text_content = " ".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text"))
+    return {
+        "message_id": str(row.id),
+        "chat_id": str(row.chat_id),
+        "chat_title": row.chat_title,
+        "role": row.role,
+        "content": text_content[:SEARCH_CONTENT_MAX_CHARS],
+        "created_at": utc_iso(row.created_at),
+    }
+
+
+def search_messages(db: Session, *, user_id: int, workspace_id: Any, q: str, limit: int,
+                    days: int) -> List[Dict[str, Any]]:
+    """The messages of the user's own chats in the workspace whose text holds ``q`` (any case), newest
+    first: at most ``limit`` (capped at ``SEARCH_MAX_RESULTS``), from the last ``days`` (capped at
+    ``SEARCH_MAX_DAYS``). A room's messages are never among them."""
+    since = datetime.utcnow() - timedelta(days=min(days, SEARCH_MAX_DAYS))
+    rows = db.execute(_SEARCH, {
+        "user_id": user_id, "room": CHAT_KIND_ROOM, "workspace_id": str(workspace_id), "since": since,
+        "search": f"%{q}%", "lim": min(limit, SEARCH_MAX_RESULTS),
+    }).fetchall()
+    return [_search_row(row) for row in rows]
