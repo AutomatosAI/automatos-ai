@@ -191,11 +191,15 @@ def route_capabilities(m: LLMModel) -> Dict[str, Any]:
     return {}
 
 
-def _choice_out(choice: Optional[ModelChoice], callable_now: bool) -> Dict[str, Any]:
-    """The PRD-287 US-301 fields: from the catalogue's judgement, else callable only, as ``key_available``."""
+def _access_out(serving_provider: str, available_providers: Optional[set],
+                choice: Optional[ModelChoice]) -> Dict[str, Any]:
+    """``key_available`` and the PRD-287 US-301 fields: from the catalogue's judgement, else callable only,
+    the same answer as ``key_available``."""
+    callable_now = (available_providers is None) or (serving_provider in available_providers)
     if choice is None:
-        return {"callable": callable_now}
+        return {"key_available": callable_now, "callable": callable_now}
     return {
+        "key_available": callable_now,
         "callable": choice.is_callable, "who_pays": choice.who_pays, "choosable": choice.choosable,
         "not_choosable_reason": asdict(choice.not_choosable_reason) if choice.not_choosable_reason else None,
         "note": asdict(choice.note) if choice.note else None,
@@ -209,7 +213,6 @@ def _model_to_out(
     choice: Optional[ModelChoice] = None,
 ) -> LLMModelOut:
     spec = registry.get_spec(m.serving_provider)
-    callable_now = (available_providers is None) or (m.serving_provider in available_providers)
     label = spec.label if spec else (m.serving_provider or "").title()
     in_cost, out_cost, is_free = route_price(m)
     # A row with no catalogue price shows its list price when core/llm/list_prices holds the model
@@ -251,11 +254,10 @@ def _model_to_out(
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),
-        key_available=callable_now,
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
         **facts_out(m),
-        **_choice_out(choice, callable_now),
+        **_access_out(m.serving_provider, available_providers, choice),
     )
 
 
