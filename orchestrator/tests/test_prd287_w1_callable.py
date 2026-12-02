@@ -252,6 +252,28 @@ def test_a_hosted_workspace_that_cannot_pay_has_only_its_own_keys(world, monkeyp
     assert (access["deepseek"].is_callable, access["deepseek"].pays) == (True, provider_access.PAYS_OWN_KEY)
 
 
+def test_where_the_install_keeps_keys_to_itself_no_reason_asks_the_workspace_to_add_one(world, monkeypatch):
+    _hosted(world, monkeypatch, spendable=0)
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", False)
+
+    access = _assert_parity(world, own_keys_only=True)
+
+    assert access["openrouter"].reason == provider_access.REASON_NO_CREDITS, "the code never changes"
+    assert access["deepseek"].is_callable is False, "its saved key is not read"
+    for reason in (provider_access.REASON_NO_KEY, provider_access.REASON_NO_CREDITS,
+                   provider_access.REASON_OWN_KEY_ONLY):
+        words = provider_access.ProviderAccess(provider="openai", is_callable=False, reason=reason).message
+        assert "administrator sets the keys" in words, reason
+        assert "add one" not in words.lower() and "your own key" not in words.lower(), reason
+
+
+def test_where_a_workspace_may_add_a_key_the_reasons_say_so(monkeypatch):
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
+
+    for reason, words in provider_access.REASON_MESSAGES.items():
+        assert provider_access.ProviderAccess(provider="openai", is_callable=False, reason=reason).message == words
+
+
 def test_a_hosted_workspace_with_credits_is_paid_with_credits(world, monkeypatch):
     _hosted(world, monkeypatch, spendable=100)
 

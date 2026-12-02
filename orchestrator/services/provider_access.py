@@ -82,6 +82,14 @@ REASON_MESSAGES: Dict[str, str] = {
     REASON_OWN_KEY_ONLY: "This provider runs on your own key only. Add one in Settings.",
     REASON_LOCKED: "This install runs only the models its operator chose.",
 }
+# The same reasons where the install keeps keys to itself (``WORKSPACE_KEYS_ALLOWED`` off, PRD-287 D14): a
+# workspace cannot save a key there, so no sentence asks it to.
+REASON_MESSAGES_KEYS_KEPT_TO_INSTALL: Dict[str, str] = {
+    **REASON_MESSAGES,
+    REASON_NO_KEY: "No key for this provider. This install's administrator sets the keys.",
+    REASON_NO_CREDITS: "Top up to keep going. This install's administrator sets the keys.",
+    REASON_OWN_KEY_ONLY: "This provider needs a key of its own, and this install's administrator sets the keys.",
+}
 
 # The name the install lock's key lookups log under (``key_resolver.locked_key``'s ``agent_name``).
 _CALLER = "provider access"
@@ -108,8 +116,15 @@ class ProviderAccess:
 
     @property
     def message(self) -> Optional[str]:
-        """The reason's sentence, or None while callable."""
-        return REASON_MESSAGES.get(self.reason) if self.reason else None
+        """The reason's sentence, or None while callable (``reason_message``)."""
+        return reason_message(self.reason) if self.reason else None
+
+
+def reason_message(reason: str) -> Optional[str]:
+    """The sentence for a reason code, worded for whether a workspace may add a key of its own
+    (``providers.workspace_keys_allowed``); the codes themselves never change."""
+    messages = REASON_MESSAGES if registry.workspace_keys_allowed() else REASON_MESSAGES_KEYS_KEPT_TO_INSTALL
+    return messages.get(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -315,8 +330,10 @@ def _is_own_kind(slug: str) -> bool:
 __all__ = [
     "CREDENTIAL_NAME_FORMS", "LANE_CREDENTIAL_STORE", "LANE_ENV", "LANE_INSTALL_LOCK", "LANE_INSTALL_SERVER",
     "LANE_OPERATOR_WORKSPACE", "LANE_OWN_KEY", "LANE_WORKLOAD_IDENTITY", "PAYS_CREDITS", "PAYS_FREE",
-    "PAYS_INSTALL_KEY", "PAYS_OWN_KEY", "PAYS_OWN_SERVER", "REASON_LOCKED", "REASON_MESSAGES", "REASON_NO_CREDITS",
+    "PAYS_INSTALL_KEY", "PAYS_OWN_KEY", "PAYS_OWN_SERVER", "REASON_LOCKED", "REASON_MESSAGES",
+    "REASON_MESSAGES_KEYS_KEPT_TO_INSTALL", "REASON_NO_CREDITS",
     "REASON_NO_KEY", "REASON_OWN_KEY_ONLY", "ProviderAccess", "ProviderLanes", "callable_providers",
     "credential_store_slugs", "install_lanes", "install_lanes_unfunded", "operator_workspace_id",
-    "operator_workspace_slugs", "own_key_slugs", "provider_lanes", "who_pays", "workspace_provider_access",
+    "operator_workspace_slugs", "own_key_slugs", "provider_lanes", "reason_message", "who_pays",
+    "workspace_provider_access",
 ]
