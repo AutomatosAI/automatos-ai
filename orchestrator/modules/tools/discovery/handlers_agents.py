@@ -243,9 +243,7 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
                 return None, None, {"success": False, "error": f"Model rejected: {reason}"}
             model_config["model_id"] = model_id
             model_config["provider"] = resolved.serving_provider  # PRD-236 W1: the route, never the vendor
-    from services.model_limit import refusal as outside_the_limit
-
-    # PRD-287 US-401: the model the new agent gets, named or the default, is judged by the owner's limit.
+    from services.model_limit import refusal as outside_the_limit  # PRD-287 US-401: named or the default
     outside = outside_the_limit(db, workspace_id, model_config.get("provider"), model_config.get("model_id"))
     if outside:
         return None, None, {"success": False, "error": outside}
@@ -383,9 +381,7 @@ def _validate_update_model(db: Session, workspace_id: UUID, agent: Any, params: 
     )
     if not allowed:
         return None, {"success": False, "error": f"Model rejected: {reason}"}
-    from services.model_choice import current_route, limit_change_refusal
-
-    # PRD-287 US-401: the owner's limit, as the two model saves apply it; keeping the agent's model passes.
+    from services.model_choice import current_route, limit_change_refusal  # PRD-287 US-401, as the saves
     outside = limit_change_refusal(db, workspace_id, route, current=current_route(agent.model_config),
                                    requested_provider=params.get("provider"))
     if outside:
