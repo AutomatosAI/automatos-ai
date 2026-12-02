@@ -1,8 +1,8 @@
 """PRD-287 Wave 2 (US-205, R12): the release names a suggested model, and a system admin changes it.
 
-* The seed (``core/seeds/seed_suggested_models.py``) marks the model this release names where its provider
-  has no suggested model, keeps an admin's choice that is still active, and replaces one that is no longer
-  active. It marks only a row the catalogue holds. Each name it carries is one the repository already named
+* The seed (``core/seeds/seed_suggested_models.py``, through ``core.llm.suggested_models.seed_one``) marks
+  the model this release names where its provider has no suggested model, keeps an admin's choice that is
+  still active, and replaces one that is no longer active. It marks only a row the catalogue holds. Each name it carries is one the repository already named
   as that provider's starter or default model. The boot leader runs it after the lock's catalogue section.
 * ``PUT`` and ``DELETE /api/models/suggested/{provider}`` are for a system admin only: a workspace owner who
   is not one is refused. A refusal answers with its status and a plain sentence; the body is validated.
@@ -61,7 +61,7 @@ def test_the_seed_marks_the_release_model_where_the_provider_has_none(db_session
     _unmark(db_session, "openai")
     named = _row(db_session, "openai", _name())
 
-    assert seed.seed_one(db_session, "openai", named.model_id) == seed.SET
+    assert suggested.seed_one(db_session, "openai", named.model_id) == suggested.SET
     assert _marked(db_session, "openai") == [named.model_id]
 
 
@@ -70,7 +70,7 @@ def test_the_seed_keeps_an_admins_choice_that_is_still_active(db_session):
     admins, named = _row(db_session, "openai", _name()), _row(db_session, "openai", _name())
     suggested.mark_suggested(db_session, admins)
 
-    assert seed.seed_one(db_session, "openai", named.model_id) == seed.KEPT
+    assert suggested.seed_one(db_session, "openai", named.model_id) == suggested.KEPT
     assert _marked(db_session, "openai") == [admins.model_id]
 
 
@@ -81,7 +81,7 @@ def test_the_seed_replaces_a_suggested_model_that_was_retired(db_session):
     retired.status = "deprecated"  # its provider stopped listing it
     db_session.flush()
 
-    assert seed.seed_one(db_session, "openai", named.model_id) == seed.SET
+    assert suggested.seed_one(db_session, "openai", named.model_id) == suggested.SET
     assert _marked(db_session, "openai") == [named.model_id]
 
 
@@ -89,8 +89,8 @@ def test_the_seed_marks_nothing_the_catalogue_does_not_hold_active(db_session):
     _unmark(db_session, "google")
     retired = _row(db_session, "google", _name(), status="deprecated")
 
-    assert seed.seed_one(db_session, "google", _name()) == seed.NOT_IN_CATALOGUE
-    assert seed.seed_one(db_session, "google", retired.model_id) == seed.NOT_IN_CATALOGUE
+    assert suggested.seed_one(db_session, "google", _name()) == suggested.NOT_IN_CATALOGUE
+    assert suggested.seed_one(db_session, "google", retired.model_id) == suggested.NOT_IN_CATALOGUE
     assert _marked(db_session, "google") == []
     assert db_session.query(LLMModel).filter(LLMModel.model_id == retired.model_id).count() == 1  # no row added
 
@@ -100,10 +100,11 @@ def test_the_seed_counts_each_providers_outcome(db_session, monkeypatch):
         _unmark(db_session, provider)
     openai_named, google_kept = _row(db_session, "openai", _name()), _row(db_session, "google", _name())
     suggested.mark_suggested(db_session, google_kept)
-    monkeypatch.setattr(seed, "RELEASE_SUGGESTED_MODELS", (
+    monkeypatch.setattr(suggested, "RELEASE_SUGGESTED_MODELS", (
         ("openai", openai_named.model_id), ("google", _name()), ("openrouter", _name())))
 
-    assert seed.seed_suggested_models(db_session) == {seed.SET: 1, seed.KEPT: 1, seed.NOT_IN_CATALOGUE: 1}
+    assert seed.seed_suggested_models(db_session) == {
+        suggested.SET: 1, suggested.KEPT: 1, suggested.NOT_IN_CATALOGUE: 1}
     assert _marked(db_session, "openai") == [openai_named.model_id]
     assert _marked(db_session, "google") == [google_kept.model_id]
 
@@ -120,17 +121,17 @@ def _first_catalogue_defaults() -> set:
 
 
 def test_every_name_the_release_carries_is_one_the_repository_already_named():
-    named = dict(seed.RELEASE_SUGGESTED_MODELS)
-    assert len(named) == len(seed.RELEASE_SUGGESTED_MODELS), "one name for each provider"
+    named = dict(suggested.RELEASE_SUGGESTED_MODELS)
+    assert len(named) == len(suggested.RELEASE_SUGGESTED_MODELS), "one name for each provider"
     assert named[DEFAULT_LLM_PROVIDER] == DEFAULT_LLM_MODEL  # the platform's default route
     assert named["openrouter"] == VERIFIER_FALLBACK_MODEL  # the default the install sends through OpenRouter
-    starters = {(p, m) for p, m in seed.RELEASE_SUGGESTED_MODELS if p in ("openai", "google")}
+    starters = {(p, m) for p, m in suggested.RELEASE_SUGGESTED_MODELS if p in ("openai", "google")}
     assert starters == {pair for pair in _first_catalogue_defaults() if pair[0] in ("openai", "google")}
     assert len(starters) == 2
 
 
 def test_every_provider_the_release_names_is_a_chat_provider():
-    for provider, _model_id in seed.RELEASE_SUGGESTED_MODELS:
+    for provider, _model_id in suggested.RELEASE_SUGGESTED_MODELS:
         assert suggested.provider_slug(provider) == provider
 
 

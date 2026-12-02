@@ -12,21 +12,49 @@ row and flushes before it marks the new one, so the two never meet in the index.
 provider: Claude served by Anthropic and by OpenRouter are two routes, each in its own provider's count.
 
 A row of a workspace (a model a workspace named on its own server) is never suggested.
+
+**This release's names** (``RELEASE_SUGGESTED_MODELS``). Each comes from what the repository already named as
+a provider's starter or default model, never a new pick:
+
+* Anthropic: the platform's default route (``core/llm/defaults.py``: ``DEFAULT_LLM_PROVIDER``,
+  ``DEFAULT_LLM_MODEL``), whose row ``seed_claude_list_prices`` seeds.
+* OpenAI and Google: the one starter of each that the first catalogue seed marked ``is_default``
+  (``alembic/versions/20260214_seed_llm_models.py``).
+* OpenRouter: the default model the install itself sends through OpenRouter: the cross-model verifier's
+  default (``core/llm/defaults.py``: ``VERIFIER_FALLBACK_MODEL``, an OpenRouter id), which is also the
+  default of web search's OpenRouter model.
+
+The other providers get none from the release. ``seed_one`` is the one rule that applies a name: it marks the
+named row only where the provider has no active suggested model, so an admin's active choice stands.
 """
 from __future__ import annotations
 
 import logging
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query, Session
 
 from core.llm import providers as registry
+from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, VERIFIER_FALLBACK_MODEL
 from core.models.core import LLMModel
 
 logger = logging.getLogger(__name__)
 
 ACTIVE = "active"
+
+# (serving provider, model id): this release's suggested model for each provider it names.
+RELEASE_SUGGESTED_MODELS: Tuple[Tuple[str, str], ...] = (
+    (DEFAULT_LLM_PROVIDER, DEFAULT_LLM_MODEL),
+    ("openai", "gpt-4o-mini"),
+    ("google", "gemini-2.0-flash"),
+    ("openrouter", VERIFIER_FALLBACK_MODEL),
+)
+
+# What applying a release's name did.
+SET = "set"                  # the provider had none, or an inactive one: the named model is marked
+KEPT = "kept"                # the provider's suggested model is active: left as it is
+NOT_IN_CATALOGUE = "not_in_catalogue"  # the named model has no active row of the install yet: nothing marked
 
 # Why a change is refused: stable words the route maps to a status.
 UNKNOWN_PROVIDER = "unknown_provider"
@@ -102,6 +130,18 @@ def keep_in_step_with_lock(db: Session, row: LLMModel, is_lock_default: bool) ->
         row.is_suggested = False
 
 
+def seed_one(db: Session, provider: str, model_id: str) -> str:
+    """Mark ``model_id`` as ``provider``'s suggested model where the provider has no active one. Returns
+    ``SET``, ``KEPT`` or ``NOT_IN_CATALOGUE``. Flushes, commits nothing."""
+    if suggested_row(db, provider, active_only=True) is not None:
+        return KEPT
+    row = active_install_row(db, provider, model_id)
+    if row is None:
+        return NOT_IN_CATALOGUE
+    mark_suggested(db, row)
+    return SET
+
+
 def provider_slug(provider: str) -> str:
     """The registry slug of a chat provider, by its slug or any name it has been stored under; refused for
     any other name."""
@@ -162,7 +202,8 @@ def clear_provider_suggested(db: Session, provider: str) -> Optional[str]:
 
 
 __all__ = [
-    "ACTIVE", "CHANGED_MEANWHILE", "LOCKED", "NOT_ACTIVE", "SuggestedModelRefused", "UNKNOWN_PROVIDER",
-    "active_install_row", "clear_provider_suggested", "clear_suggested", "keep_in_step_with_lock",
-    "mark_suggested", "provider_slug", "set_suggested", "suggested_row",
+    "ACTIVE", "CHANGED_MEANWHILE", "KEPT", "LOCKED", "NOT_ACTIVE", "NOT_IN_CATALOGUE", "RELEASE_SUGGESTED_MODELS",
+    "SET", "SuggestedModelRefused", "UNKNOWN_PROVIDER", "active_install_row", "clear_provider_suggested",
+    "clear_suggested", "keep_in_step_with_lock", "mark_suggested", "provider_slug", "seed_one", "set_suggested",
+    "suggested_row",
 ]
