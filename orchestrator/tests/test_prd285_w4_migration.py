@@ -3,15 +3,21 @@
 * The revision chains onto ``prd286_w2_added_to_disconnected_20261201`` and is the one head; both head
   pins name it (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s
   chain).
-* Its upgrade drops ``uq_llm_models_provider_model`` if it exists and adds it back, under the same name,
-  unique on (``serving_provider``, ``model_id``, ``workspace_id``) ``NULLS NOT DISTINCT``: what the model
-  declares, so a database ``create_all`` built is already there. It writes no row.
-* Its downgrade puts the two-column rule back, and refuses with the count, changing nothing, while two
-  rows share a provider and a name: it never deletes or renames a row.
+* Its upgrade bounds its wait for the lock (``lock_timeout``, for its transaction only, set back to the
+  default as its last statement), takes the lock, refuses in a server-side block while a row on a
+  provider other than ``own_server`` carries a workspace, then drops ``uq_llm_models_provider_model`` if
+  it exists and adds it back, under the same name, unique on (``serving_provider``, ``model_id``,
+  ``workspace_id``) ``NULLS NOT DISTINCT``: what the model declares, so a database ``create_all`` built is
+  already there. It writes no row.
+* Its downgrade puts the two-column rule back, and refuses with the counts, changing nothing, while two
+  rows share a provider and a name: it never deletes or renames a row. Both checks are SQL the database
+  runs, never a Python query, so they hold in Alembic's offline (``--sql``) mode too.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s table
-  keeps the rule; the rule allows one name in two workspaces and the install's list, and refuses a second
-  install row or a second row in one workspace; the upserts that name the constraint still conflict with
-  the install's row; the downgrade refuses while a name is shared, then succeeds once it is not.
+  keeps the rule and leaves ``lock_timeout`` at its default; a row of another provider with a workspace
+  stops the upgrade and leaves the old rule; the rule allows one name in two workspaces and the install's
+  list, and refuses a second install row or a second row in one workspace; the upserts that name the
+  constraint still conflict with the install's row; the downgrade refuses while a name is shared, then
+  succeeds once it is not.
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.schema import CreateTable
 
 import core.models  # noqa: F401  (registers every table on Base)
@@ -39,6 +46,11 @@ NEW_RULE = "UNIQUE NULLS NOT DISTINCT (serving_provider, model_id, workspace_id)
 OLD_RULE = "UNIQUE (serving_provider, model_id)"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 OWN = "own_server"
+SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
+DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
+LOCK = "LOCK TABLE llm_models IN ACCESS EXCLUSIVE MODE;"
+STRAY_CHECK = re.compile(r"^DO \$\$.*workspace_id IS NOT NULL AND serving_provider <> 'own_server'.*RAISE EXCEPTION.*END \$\$;$")
+SHARED_CHECK = re.compile(r"^DO \$\$.*GROUP BY serving_provider, model_id HAVING count\(\*\) > 1.*RAISE EXCEPTION.*END \$\$;$")
 
 
 def _assigned() -> dict:
@@ -59,21 +71,11 @@ def _module():
     return module
 
 
-class _Bind:
-    """A connection whose one query answers ``shared``: (names held by more than one row, those rows)."""
-
-    def __init__(self, shared):
-        self.shared, self.asked = shared, []
-
-    def execute(self, statement):
-        self.asked.append(str(statement))
-        return SimpleNamespace(one=lambda: self.shared)
-
-
-def _statements(step: str, shared=(0, 0)) -> list:
+def _statements(step: str) -> list:
+    """What ``step`` sends, through an ``op`` with no connection (``get_bind``), as in offline mode."""
     module = _module()
     statements: list = []
-    module.op = SimpleNamespace(execute=statements.append, get_bind=lambda: _Bind(shared))
+    module.op = SimpleNamespace(execute=statements.append)
     getattr(module, step)()
     return statements
 
@@ -111,12 +113,24 @@ def test_the_revision_chains_onto_prd286_w2_and_is_the_one_head():
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
 
 
-def test_the_upgrade_drops_the_rule_if_it_exists_and_adds_it_per_workspace_writing_no_row():
-    assert _statements("upgrade") == [
+def test_the_upgrade_bounds_its_wait_checks_then_adds_the_rule_per_workspace_writing_no_row():
+    statements = _statements("upgrade")
+    assert statements[:2] == [SET_TIMEOUT, LOCK]
+    assert STRAY_CHECK.match(statements[2])
+    assert statements[3:] == [
         f"ALTER TABLE llm_models DROP CONSTRAINT IF EXISTS {RULE};",
         f"ALTER TABLE llm_models ADD CONSTRAINT {RULE} {NEW_RULE};",
+        DEFAULT_TIMEOUT,  # last: a later revision in the same transaction is not bound by it
     ]
-    assert not [s for s in _statements("upgrade") if ROW_WRITES.search(s)]
+    assert _module().LOCK_TIMEOUT == "10s"
+    assert not [s for s in statements if ROW_WRITES.search(s)]
+
+
+def test_the_upgrades_refusal_gives_the_count_and_what_to_do():
+    check = _statements("upgrade")[2]
+    assert "' || stray || ' llm_models row(s) on a provider other than own_server" in check
+    assert "Nothing was changed" in check and "Clear the workspace_id of those rows" in check
+    assert "run the upgrade again" in check and REVISION in check
 
 
 def test_the_model_declares_what_the_upgrade_adds():
@@ -124,27 +138,28 @@ def test_the_model_declares_what_the_upgrade_adds():
     assert f"CONSTRAINT {RULE} {NEW_RULE}" in ddl
 
 
-def test_the_downgrade_takes_the_lock_checks_then_puts_the_two_column_rule_back():
-    assert _statements("downgrade") == [
-        "LOCK TABLE llm_models IN ACCESS EXCLUSIVE MODE;",
+def test_the_downgrade_takes_the_lock_checks_in_the_database_then_puts_the_two_column_rule_back():
+    statements = _statements("downgrade")  # no connection asked for: the check is SQL, as offline needs
+    assert statements[0] == LOCK
+    assert SHARED_CHECK.match(statements[1])
+    assert statements[2:] == [
         f"ALTER TABLE llm_models DROP CONSTRAINT IF EXISTS {RULE};",
         f"ALTER TABLE llm_models ADD CONSTRAINT {RULE} {OLD_RULE};",
     ]
-    assert not [s for s in _statements("downgrade") if ROW_WRITES.search(s)]
+    assert not [s for s in statements if ROW_WRITES.search(s)]
 
 
-def test_the_downgrade_refuses_with_the_count_while_a_name_is_shared_and_changes_nothing():
-    module = _module()
-    statements: list = []
-    module.op = SimpleNamespace(execute=statements.append, get_bind=lambda: _Bind((2, 5)))
+def test_the_downgrades_refusal_gives_the_counts_and_what_to_do():
+    check = _statements("downgrade")[1]
+    assert "' || names || ' model name(s)" in check and "(' || held_by || ' rows in all)" in check
+    assert "Remove the extra rows first" in check and "Nothing was changed" in check
 
-    with pytest.raises(RuntimeError) as refused:
-        module.downgrade()
 
-    message = str(refused.value)
-    assert "2 model name(s)" in message and "5 rows" in message
-    assert "Remove the extra rows first" in message and "Nothing was changed" in message
-    assert statements == ["LOCK TABLE llm_models IN ACCESS EXCLUSIVE MODE;"]
+def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
+    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter, and ``%`` is doubled
+    for some drivers. The checks' messages carry neither."""
+    for statement in _statements("upgrade") + _statements("downgrade"):
+        assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
 
 
 # --------------------------------------------------------------------------- Postgres (CI)
@@ -160,8 +175,19 @@ def pg(db_session, seed_workspace):
 
 def _run(db, step: str) -> None:
     module = _module()
-    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)), get_bind=db.connection)
+    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
     getattr(module, step)()
+
+
+def _refused(db, step: str, match: str) -> None:
+    """``step`` raises in the database; its savepoint is rolled back, so nothing it did is kept."""
+    with pytest.raises(DBAPIError, match=match):
+        with db.begin_nested():
+            _run(db, step)
+
+
+def _lock_timeout(db) -> tuple:
+    return db.execute(text("SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
 
 
 def _rule(db) -> str:
@@ -180,6 +206,11 @@ def _count(db, model_id: str) -> int:
     return db.execute(text("SELECT count(*) FROM llm_models WHERE model_id = :m"), {"m": model_id}).scalar_one()
 
 
+def _stray(db) -> int:
+    return db.execute(text("SELECT count(*) FROM llm_models WHERE workspace_id IS NOT NULL "
+                           "AND serving_provider <> :own"), {"own": OWN}).scalar_one()
+
+
 def _shared_names(db) -> int:
     return db.execute(text("SELECT count(*) FROM (SELECT 1 FROM llm_models GROUP BY serving_provider, model_id "
                            "HAVING count(*) > 1) AS shared")).scalar_one()
@@ -194,6 +225,32 @@ def test_over_create_all_the_upgrade_twice_keeps_the_rule_and_every_row(pg):
 
     assert _rule(pg.db) == NEW_RULE
     assert pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one() == rows
+
+
+def test_after_the_upgrade_lock_timeout_is_back_to_its_default(pg):
+    assert _lock_timeout(pg.db)[0] == "5000"  # the fixture's own bound, in milliseconds
+
+    _run(pg.db, "upgrade")
+
+    setting, default = _lock_timeout(pg.db)
+    assert setting == default
+
+
+def test_a_row_of_another_provider_with_a_workspace_stops_the_upgrade_and_keeps_the_old_rule(pg):
+    assert _shared_names(pg.db) == 0, "the test database already holds a name on two rows of one provider"
+    assert _stray(pg.db) == 0, "the test database already holds a row of another provider with a workspace"
+    pg.db.execute(text(f"ALTER TABLE llm_models DROP CONSTRAINT {RULE}"))  # the database before Wave 4
+    pg.db.execute(text(f"ALTER TABLE llm_models ADD CONSTRAINT {RULE} {OLD_RULE}"))
+    _row(pg.db, pg.name, pg.first, provider="openai")
+
+    _refused(pg.db, "upgrade", r"1 llm_models row\(s\) on a provider other than own_server carry a workspace")
+
+    assert _rule(pg.db) == OLD_RULE  # nothing changed
+    assert str(pg.db.execute(text("SELECT workspace_id FROM llm_models WHERE model_id = :m"),
+                             {"m": pg.name}).scalar_one()) == str(pg.first)
+    pg.db.execute(text("UPDATE llm_models SET workspace_id = NULL WHERE model_id = :m"), {"m": pg.name})
+    _run(pg.db, "upgrade")  # what the message says to do, then again
+    assert _rule(pg.db) == NEW_RULE
 
 
 def test_one_name_in_two_workspaces_and_the_installs_list_and_no_second_row_in_either(pg):
@@ -235,8 +292,7 @@ def test_the_downgrade_refuses_while_a_name_is_shared_then_puts_the_rule_back(pg
     _row(pg.db, pg.name, pg.first)
     _row(pg.db, pg.name, None)
 
-    with pytest.raises(RuntimeError, match=r"1 model name\(s\).*2 rows"):
-        _run(pg.db, "downgrade")
+    _refused(pg.db, "downgrade", r"1 model name\(s\) are each held by more than one llm_models row.*\(2 rows in all\)")
     assert _rule(pg.db) == NEW_RULE and _count(pg.db, pg.name) == 2  # nothing changed, nothing deleted
 
     pg.db.execute(text("DELETE FROM llm_models WHERE model_id = :m AND workspace_id IS NOT NULL"), {"m": pg.name})
