@@ -4,7 +4,8 @@ A turn whose ``platform_connect_app`` answered ``sign_in_needed`` saves, after i
 ``{type: 'connect_app@1', app_name, display_name}`` part per app, and sends it live on the turn's
 ``turn_parts`` frame, as ``follow_up@1`` goes (``consumers/chatbot/turn_parts.py``). The web chat
 draws the connect card from it; the card starts its own sign-in, so the part never carries the link.
-An app connected already, or a refused call, gets no part.
+An app connected already, or a refused call, gets no part. (Since then an assignment of an app that
+is not connected gives the same part: test_prd286_connect_card_on_assign.py.)
 
 The turn is driven through the same harness as the follow-up's (test_prd268w3_turn_parts.py).
 """

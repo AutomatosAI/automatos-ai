@@ -121,6 +121,11 @@ NOT_A_STANDING_RULE = "not_a_standing_rule"
 CONNECT_APP = "platform_connect_app"
 SIGN_IN_NEEDED = "sign_in_needed"
 SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
+# The connect card is also drawn for an assignment of an app the workspace has not connected
+# (platform_assign_tool_to_agent answering ``connected`` False), so it never waits on a second
+# call. ``APP_CONNECTED`` is a connect's ``status`` when the app is connected outright.
+ASSIGN_APP = "platform_assign_tool_to_agent"
+APP_CONNECTED = "connected"
 
 
 def answers_in(result: Any) -> List[Dict[str, Any]]:
@@ -204,6 +209,6 @@ def call_params(tool_name: str, tool_args: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in tool_args.items() if k not in ("action", "name", "params")}
 
 
-__all__ = ["CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID",
+__all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID",
            "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
            "call_params", "done_effects", "refused_effects", "result_effects", "what_it_said"]
