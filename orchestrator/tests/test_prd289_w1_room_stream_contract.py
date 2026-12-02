@@ -70,8 +70,27 @@ def test_the_reply_and_the_note_read_back_as_the_agents_answers_to_the_message(w
     assert [(a["id"], reply_to) for a, reply_to in answers] == [(world.scout, asked), (second, asked)]
 
 
-def test_stop_and_the_room_answer_with_booleans(world):
+class _Idle:
+    """The turn registry with nothing in flight, recording every cancel it is asked for."""
+
+    def __init__(self):
+        self.cancelled = []
+
+    async def is_in_flight(self, key):
+        return False
+
+    async def request_cancel(self, key):
+        self.cancelled.append(key)
+        return True
+
+
+def test_stop_and_the_room_answer_with_booleans(world, monkeypatch):
+    registry = _Idle()
+    monkeypatch.setattr("api.rooms_turns.get_turn_registry", lambda: registry)
+    asked = as_(world, "ed").post(f"/api/rooms/{world.room.id}/messages", json={"content": "go"}).json()["id"]
+
     room = as_(world, "ed").get(f"/api/rooms/{world.room.id}").json()
-    stopped = as_(world, "ed").post(f"/api/rooms/{world.room.id}/cancel").json()
+    stopped = as_(world, "ed").post(f"/api/rooms/{world.room.id}/cancel", json={"messageId": asked}).json()
 
     assert room["turnInFlight"] is False and stopped == {"cancelled": False}
+    assert registry.cancelled == []

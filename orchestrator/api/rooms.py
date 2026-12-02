@@ -8,11 +8,11 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 |---|---|---|
 | ``POST /api/rooms`` | ``rooms:create`` | make a room; the maker is its room owner (201) |
 | ``GET /api/rooms`` | ``rooms:read`` | the caller's rooms, most recent activity first |
-| ``GET /api/rooms/search?q=`` | ``rooms:read`` | messages over the caller's rooms only |
+| ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
 | ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``) |
-| ``POST /api/rooms/{room_id}/cancel`` | ``rooms:post`` + room owner or member | stop the room's turns |
+| ``POST /api/rooms/{room_id}/cancel`` | ``rooms:post`` + the post's asker or the room's owner | stop one post's turns |
 
 Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hybrid context and scoped to
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
@@ -29,8 +29,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from api.rooms_common import CREATE_ROOMS, POST_IN_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
-from api.rooms_models import CreateRoomRequest, PostMessageRequest
-from api.rooms_turns import MESSAGE_ID_HEADER, checked_agents, stop_turns, turn_in_flight, turn_plan, turns_stream
+from api.rooms_models import CancelTurnRequest, CreateRoomRequest, PostMessageRequest
+from api.rooms_turns import MESSAGE_ID_HEADER, checked_agents, stop_post, turn_in_flight, turn_plan, turns_stream
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
@@ -51,6 +51,8 @@ ROOMS_LISTED_MAX = 200
 SEARCH_RESULTS_DEFAULT = 20
 SEARCH_RESULTS_MAX = 100
 SEARCH_WORDS_MAX = 200
+SEARCH_DAYS_DEFAULT = 30
+SEARCH_DAYS_MAX = 365
 MESSAGES_PAGE_DEFAULT = 50
 MESSAGES_PAGE_MAX = 100
 NO_WORDS = "Search for at least one word."
@@ -94,14 +96,16 @@ def list_rooms(
 def search_rooms(
     q: str = Query(..., min_length=1, max_length=SEARCH_WORDS_MAX),
     limit: int = Query(SEARCH_RESULTS_DEFAULT, ge=1, le=SEARCH_RESULTS_MAX),
+    days: int = Query(SEARCH_DAYS_DEFAULT, ge=1, le=SEARCH_DAYS_MAX),
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Messages holding ``q``, newest first, over the rooms the caller is an active member of."""
+    """Messages holding ``q``, newest first, of the last ``days``, over the rooms the caller is an active
+    member of."""
     words = q.strip()
     if not words:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=NO_WORDS)
-    return reads.search_messages(db, ctx.workspace_id, the_person(db, ctx), words, limit)
+    return reads.search_messages(db, ctx.workspace_id, the_person(db, ctx), words, limit, days=days)
 
 
 @router.get("/{room_id}")
@@ -171,10 +175,13 @@ def post_room_message(
 @router.post("/{room_id}/cancel")
 def cancel_room_turn(
     room_id: str,
+    body: CancelTurnRequest,
     ctx: RequestContext = Depends(require_workspace_permission(POST_IN_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Stop: the agents' turns running for the room, and those still to run in the same post, stop, each
-    leaving its note. Who may post may stop; a viewer may not (403)."""
+    """Stop one post: the agents' turns running for the message ``messageId`` names, and those still to run
+    in that post, stop, each leaving its note; another post in the room runs on. Its author or the room's
+    owner may stop it (403 for another member, and for a viewer); a message of no post in this room is 404.
+    ``cancelled`` is false when nothing of that post is in flight."""
     opened = _poster(db, ctx, room_id)
-    return {"cancelled": stop_turns(str(opened.room.id))}
+    return {"cancelled": stop_post(db, opened, body.messageId)}

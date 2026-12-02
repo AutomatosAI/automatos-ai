@@ -10,6 +10,9 @@
 * ``PostMessageRequest``: ``{parts | content, mentions?, replyTo?}``. A ``content``-only message is one
   text part, as chat's is. ``mentions`` is ``[{type: "user" | "agent", id}]``; ``replyTo`` a message of
   the same room.
+* ``CancelTurnRequest``: ``{messageId}``, the person's message whose post Stop stops.
+
+A person's or an agent's id is a positive integer of at most ``ID_MAX`` (an ``integer`` column).
 
 **A room message is text only (Wave 1).** In a personal chat only the poster reads a message's parts; in
 a room every member does. So a part is ``{type: "text", text}`` and nothing else (``RoomTextPart``): no
@@ -32,6 +35,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from core.models.rooms import CORE_ROOM_KINDS, MEMBER_ROLE_MEMBER, ROOM_KIND_CHANNEL
 
 TITLE_MAX = 255  # chats.title
+ID_MAX = 2**31 - 1  # users.id, agents.id: integer columns
 MEMBERS_IN_ONE_REQUEST_MAX = 200
 MENTIONS_IN_ONE_MESSAGE_MAX = 50
 PARTS_IN_ONE_MESSAGE_MAX = 20
@@ -59,7 +63,7 @@ class MemberRef(BaseModel):
     """A person (``user``, their ``users.id``) or an agent (``agent``, its ``agents.id``)."""
 
     type: MemberType
-    id: int = Field(..., gt=0)
+    id: int = Field(..., gt=0, le=ID_MAX)
 
 
 class NewMemberRequest(MemberRef):
@@ -161,8 +165,17 @@ class PostMessageRequest(BaseModel):
         return [{"type": mention.type, "id": mention.id} for mention in self.mentions]
 
 
+class CancelTurnRequest(BaseModel):
+    """``POST /api/rooms/{room_id}/cancel``: the person's message whose post's turns stop."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messageId: UUID
+
+
 __all__ = [
     "AddMemberRequest",
+    "CancelTurnRequest",
     "CreateRoomRequest",
     "EMPTY_MESSAGE",
     "EMPTY_PART",
@@ -171,6 +184,7 @@ __all__ = [
     "PARTS_IN_ONE_MESSAGE_MAX",
     "PARTS_OR_CONTENT",
     "EMPTY_TITLE",
+    "ID_MAX",
     "MemberRef",
     "MemberType",
     "NewMemberRequest",

@@ -11,8 +11,8 @@
 * Every reply emits the room's event. A failed turn leaves the agent's note and the next agent still
   answers; an agent removed, or made inactive, before its turn does not answer and the room gets its note.
 * One turn at a time in a room (the room's session queue). ``turnInFlight`` on the room. Stop
-  (``POST /api/rooms/{id}/cancel``): the registry is asked to cancel the room's turn; the agents that had
-  not answered leave the ``STOPPED`` note.
+  (``POST /api/rooms/{id}/cancel`` with ``{messageId}``): the registry is asked to cancel that post's
+  turns, for its asker or the room's owner; the agents that had not answered leave the ``STOPPED`` note.
 
 Real Postgres and the real routers (``tests/helpers_prd289_rooms.py``); the agent is a stand-in with the
 streaming service's entry point (``tests/helpers_prd289_turns.py``).
@@ -25,10 +25,11 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from api.rooms_turns import MESSAGE_ID_HEADER, NO_AGENTS_FOR_YOU
+from api.rooms_turns import MESSAGE_ID_HEADER, NO_AGENTS_FOR_YOU, ONLY_ITS_ASKER_OR_OWNER
 from consumers.chatbot.turn_errors import CODE_TURN_FAILED, CODE_TURN_STOPPED, TURN_ERROR_ORIGIN
 from core.session_queue import SessionQueue
 from services.rooms import turns as room_turns
+from services.rooms.in_flight import post_key
 from services.rooms.mentions import CANNOT_ANSWER, TOO_MANY_AGENTS
 from tests.helpers_prd289_rooms import as_, count, db_session, rooms_on, settle, world  # noqa: F401
 from tests.helpers_prd289_turns import (  # noqa: F401 - fixtures used by name
@@ -256,16 +257,23 @@ def test_the_room_says_whether_a_turn_is_in_flight(world, monkeypatch):
     assert as_(world, "vic").get(f"/api/rooms/{world.room.id}").json()["turnInFlight"] is False
 
 
-def test_stop_cancels_the_rooms_turn_for_a_member_who_may_post(world, monkeypatch):
-    registry = _Registry({str(world.room.id)})
+def _stop(world, who, message_id, room_id=None):
+    return as_(world, who).post(f"/api/rooms/{room_id or world.room.id}/cancel", json={"messageId": str(message_id)})
+
+
+def test_stop_cancels_one_post_for_its_asker_or_the_rooms_owner(world, monkeypatch):
+    vics = _post(world, "vic", content="go").json()["id"]
+    eds = _post(world, "ed", content="and go").json()["id"]
+    registry = _Registry({post_key(world.room.id, vics), post_key(world.room.id, eds)})
     monkeypatch.setattr("api.rooms_turns.get_turn_registry", lambda: registry)
 
-    stopped = as_(world, "vic").post(f"/api/rooms/{world.room.id}/cancel")
-    viewer = as_(world, "watcher").post(f"/api/rooms/{world.room.id}/cancel")
-    outsider = as_(world, "outsider").post(f"/api/rooms/{world.room.id}/cancel")
-    missing = as_(world, "ed").post(f"/api/rooms/{uuid.uuid4()}/cancel")
+    by_asker, by_owner = _stop(world, "vic", vics), _stop(world, "ed", vics)
+    by_member = _stop(world, "vic", eds)
+    viewer, outsider = _stop(world, "watcher", vics), _stop(world, "outsider", vics)
+    missing = _stop(world, "ed", vics, room_id=uuid.uuid4())
 
-    assert (stopped.status_code, stopped.json()) == (200, {"cancelled": True})
+    assert [(a.status_code, a.json()) for a in (by_asker, by_owner)] == [(200, {"cancelled": True})] * 2
+    assert (by_member.status_code, by_member.json()["detail"]) == (403, ONLY_ITS_ASKER_OR_OWNER)
     assert (viewer.status_code, outsider.status_code, missing.status_code) == (403, 404, 404)
-    assert registry.cancelled == [str(world.room.id)]
+    assert registry.cancelled == [post_key(world.room.id, vics)] * 2
 

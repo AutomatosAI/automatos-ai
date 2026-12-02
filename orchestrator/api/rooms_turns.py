@@ -12,9 +12,14 @@ starts nothing) is checked here before anything is saved:
 Then the message is saved and its room event committed, and the answer is the agents' turns as a stream
 (``services.rooms.turns``), status 200, ``text/plain; charset=utf-8``, the frames ``POST /api/chat`` sends
 (``services.chat_turns.run_detached_turn``), with ``X-Room-Message-Id`` naming the saved message. Before
-each agent's frames comes a ``room-turn`` data frame, ``{agentId, agentName, replyTo}``.
+each agent's frames comes a ``room-turn`` data frame, ``{agentId, agentName, replyTo}``. A post's turns run
+under their own key in the turn registry (``services.rooms.in_flight.post_key``: the room's id and the
+message's), so two posts in one room are stopped apart.
 
-``POST /api/rooms/{room_id}/cancel`` stops the room's turns, gated as the post is.
+``POST /api/rooms/{room_id}/cancel`` (``stop_post``) stops one post's turns: the body names the person's
+message, ``{"messageId"}``. The message must be this room's (404); the caller its author or the room's
+owner (403 for anyone else who may post). It cancels only a post whose turns are in flight, so no cancel
+marker is ever left to stop a later post; ``{"cancelled": <bool>}``.
 """
 from __future__ import annotations
 
@@ -25,7 +30,10 @@ from fastapi import HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from core.auth.workspace_permission import workspace_permission_granted
+from core.models.core import Message
+from core.models.rooms import MEMBER_ROLE_OWNER
 from services.chat_turns import get_turn_registry, run_detached_turn
+from services.rooms.in_flight import post_key, room_in_flight
 from services.rooms.mentions import agents_to_answer, mentioned_agents
 from services.rooms.roster import UNNAMED_AGENT, names_of
 from services.rooms.turns import AgentCall, Progress, RoomTurnPlan, after_the_turns, produce
@@ -33,6 +41,8 @@ from services.rooms.turns import AgentCall, Progress, RoomTurnPlan, after_the_tu
 RUN_AGENTS = "agents:execute"
 NO_AGENTS_FOR_YOU = "You can post here, but your role in this workspace can't ask agents to answer."
 MESSAGE_ID_HEADER = "X-Room-Message-Id"
+NO_SUCH_MESSAGE = "Message not found"
+ONLY_ITS_ASKER_OR_OWNER = "Only the person who asked, or the room's owner, can stop these replies."
 STREAM_MEDIA_TYPE = "text/plain; charset=utf-8"
 
 
@@ -65,22 +75,42 @@ def turns_stream(plan: RoomTurnPlan) -> StreamingResponse:
     """The agents' turns, detached from the request (it may end first), as the chat stream."""
     progress = Progress()
     return StreamingResponse(
-        run_detached_turn(chat_id=plan.room_id, produce=lambda: produce(plan, progress),
+        run_detached_turn(chat_id=post_key(plan.room_id, plan.message_id), produce=lambda: produce(plan, progress),
                           on_complete=after_the_turns(plan, progress)),
         media_type=STREAM_MEDIA_TYPE,
         headers={MESSAGE_ID_HEADER: plan.message_id},
     )
 
 
-def stop_turns(room_id: str) -> bool:
-    """Stop the room's turns (from a route's thread); True when one was reachable."""
-    return bool(anyio.from_thread.run(get_turn_registry().request_cancel, room_id))
+async def _cancel_in_flight(key: str) -> bool:
+    registry = get_turn_registry()
+    if not await registry.is_in_flight(key):
+        return False
+    return bool(await registry.request_cancel(key))
+
+
+def stop_turns(key: str) -> bool:
+    """Stop the post's turns under ``key`` (from a route's thread), only when they are in flight; True when
+    they were reachable. Nothing in flight: False, and no cancel marker is left."""
+    return bool(anyio.from_thread.run(_cancel_in_flight, key))
+
+
+def stop_post(db: Any, opened: Any, message_id: Any) -> bool:
+    """Stop the turns of the post ``message_id`` names in ``opened.room``, for its author or the room's owner:
+    404 for a message of no post in this room, 403 for anyone else."""
+    message = db.get(Message, message_id)
+    if message is None or str(message.chat_id) != str(opened.room.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_SUCH_MESSAGE)
+    if message.author_user_id != opened.member.user_id and opened.member.role != MEMBER_ROLE_OWNER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ONLY_ITS_ASKER_OR_OWNER)
+    return stop_turns(post_key(opened.room.id, message.id))
 
 
 def turn_in_flight(room_id: str) -> bool:
-    """Whether a turn is running in the room now (from a route's thread)."""
-    return bool(anyio.from_thread.run(get_turn_registry().is_in_flight, room_id))
+    """Whether a post holds the room for an agent's turn now, in this process or any (from a route's thread)."""
+    return room_in_flight(room_id) or bool(anyio.from_thread.run(get_turn_registry().is_in_flight, room_id))
 
 
-__all__ = ["MESSAGE_ID_HEADER", "NO_AGENTS_FOR_YOU", "RUN_AGENTS", "checked_agents", "is_super_admin",
-           "stop_turns", "turn_in_flight", "turn_plan", "turns_stream"]
+__all__ = ["MESSAGE_ID_HEADER", "NO_AGENTS_FOR_YOU", "NO_SUCH_MESSAGE", "ONLY_ITS_ASKER_OR_OWNER", "RUN_AGENTS",
+           "checked_agents", "is_super_admin", "stop_post", "stop_turns", "turn_in_flight", "turn_plan",
+           "turns_stream"]

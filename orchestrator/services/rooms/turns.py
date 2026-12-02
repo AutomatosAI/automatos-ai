@@ -1,9 +1,13 @@
 """An agent answers a mention (PRD-289 Wave 1, §5.3, §5.4, US-105).
 
 A person's message that mentions agents (as data, checked by the route) is answered by one turn for each
-agent, in the order mentioned, inside ONE producer (``produce``) that holds the session queue for
-``{workspace}:{room}`` (the queue ``api/chat.py`` keeps a chat's turns in order with). So one turn runs in a
-room at a time, and a second post that mentions an agent waits for the first to finish.
+agent, in the order mentioned, inside ONE producer (``produce``). Each agent's turn holds the session queue
+for ``{workspace}:{room}`` (the queue ``api/chat.py`` keeps a chat's turns in order with) for that turn
+alone (``holding_the_room``). So one turn runs in a room at a time, a second post waits for one turn at
+most, and the agents of two posts may take turns; each post's own agents answer in the order mentioned.
+While a turn holds the lock the room is marked answering (``services.rooms.in_flight``). When the wait for
+the lock times out, the stream gets the ``ROOM_BUSY`` error frame and each agent of the post that got no
+turn leaves its note saying so.
 
 Each agent's turn:
 
@@ -19,9 +23,9 @@ Each agent's turn:
   longer able to answer, or the asker can no longer post in it: the room gets the agent's note instead.
 
 A turn that fails leaves its note (the streaming service's own, or ``UNFINISHED`` for a failure outside it)
-and the next agent still gets its turn. Stop (``POST /api/rooms/{id}/cancel``) cancels the producer: the
-turn running and those after it in the post do not run, and each of them leaves the ``STOPPED`` note
-(``after_the_turns``). The producer is handed plain values only (``RoomTurnPlan``), never the request's
+and the next agent still gets its turn. Stop (``POST /api/rooms/{id}/cancel``, for one post) cancels that
+post's producer: the turn running and those after it in the post do not run, and each of them leaves the
+``STOPPED`` note (``after_the_turns``). The producer is handed plain values only (``RoomTurnPlan``), never the request's
 session; it opens its own.
 """
 from __future__ import annotations
@@ -29,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Optional, Set, Tuple
 
@@ -40,8 +45,9 @@ from core.models.core import Chat, Message
 from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT
 from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
-from services.chat_turns import error_frame
+from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
+from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
 from services.rooms.roster import Roster, room_roster
 from services.rooms.turn_input import Asked, room_turn_messages
@@ -53,6 +59,9 @@ CODE_AGENT_NOT_IN_ROOM = "room_agent_unavailable"
 CODE_ASKER_NOT_IN_ROOM = "room_asker_left"
 AGENT_GONE = "{agent} is no longer in this room or can't answer now, so it did not reply."
 ASKER_GONE = "{agent} did not reply: the person who asked can no longer post in this room."
+CODE_ROOM_BUSY = "room_busy"
+ROOM_BUSY = "The room is busy. Try again in a moment."
+BUSY_NOTE = "{agent} did not reply: the room was busy. Try again in a moment."
 ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may post may ask (api/rooms.py)
 
 
@@ -217,14 +226,55 @@ async def one_agent(db: Any, plan: RoomTurnPlan, call: AgentCall, progress: Prog
             save_note(db, db.get(Chat, uuid.UUID(plan.room_id)), plan, call, progress, UNFINISHED)
 
 
+class RoomBusy(Exception):
+    """The wait for the room's lock timed out before an agent's turn."""
+
+
+@asynccontextmanager
+async def holding_the_room(plan: RoomTurnPlan) -> AsyncIterator[None]:
+    """The room's lock (the session queue, keyed by the room) for one agent's turn, the room marked answering
+    while it is held. ``RoomBusy`` when the wait for it times out."""
+    async with AsyncExitStack() as held:
+        try:
+            await held.enter_async_context(get_session_queue().acquire(f"{plan.workspace_id}:{plan.room_id}"))
+        except asyncio.TimeoutError:
+            raise RoomBusy() from None
+        mark_answering(plan.room_id)
+        try:
+            await get_turn_registry().mark_inflight(plan.room_id)
+            yield
+        finally:
+            clear_answering(plan.room_id)
+            await get_turn_registry().clear_inflight(plan.room_id)
+
+
+def _busy_notes(db: Any, plan: RoomTurnPlan, progress: Progress) -> None:
+    """Each agent of the post that got no turn leaves its note: the room was busy."""
+    room = db.get(Chat, uuid.UUID(plan.room_id))
+    for call in progress.unanswered(plan):
+        save_note(db, room, plan, call, progress, TurnError(CODE_ROOM_BUSY, BUSY_NOTE.format(agent=call.name)))
+
+
+async def _held_turn(db: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress) -> AsyncIterator[str]:
+    """One agent's frames, the room's lock held for its turn alone."""
+    async with holding_the_room(plan):
+        async for chunk in one_agent(db, plan, call, progress):
+            yield chunk
+
+
 async def produce(plan: RoomTurnPlan, progress: Progress) -> AsyncIterator[str]:
-    """Every mentioned agent's turn, in order, one room turn at a time (the room's session queue)."""
+    """Every mentioned agent's turn, in order, each holding the room's lock for its turn alone. When the wait
+    for the lock times out: the ``ROOM_BUSY`` error frame, and the notes of the agents that got no turn."""
     db = SessionLocal()
     try:
-        async with get_session_queue().acquire(f"{plan.workspace_id}:{plan.room_id}"):
-            for call in plan.agents:
-                async for chunk in one_agent(db, plan, call, progress):
+        for call in plan.agents:
+            try:
+                async for chunk in _held_turn(db, plan, call, progress):
                     yield chunk
+            except RoomBusy:
+                yield error_frame(ROOM_BUSY, CODE_ROOM_BUSY)
+                _busy_notes(db, plan, progress)
+                return
     finally:
         db.close()
 
@@ -250,6 +300,6 @@ def after_the_turns(plan: RoomTurnPlan, progress: Progress) -> Callable[..., Any
     return _on_complete
 
 
-__all__ = ["AgentCall", "Progress", "ROOM_TURN_FRAME", "RoomReplies", "RoomTurnPlan", "after_the_turns",
-           "asker_is_super_admin_now",
+__all__ = ["AgentCall", "BUSY_NOTE", "CODE_ROOM_BUSY", "Progress", "ROOM_BUSY", "ROOM_TURN_FRAME", "RoomBusy",
+           "RoomReplies", "RoomTurnPlan", "after_the_turns", "asker_is_super_admin_now", "holding_the_room",
            "one_agent", "produce", "save_note", "streaming_service", "why_not"]
