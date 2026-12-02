@@ -132,16 +132,17 @@ def _in_the_room(db, table, room_id) -> int:
 
 
 def test_the_purge_deletes_the_rooms_members_and_messages(world):
-    assert [_in_the_room(world.db, table, world.room.id) for table in ROOM_TABLES] == [1, 2, 3]
+    room_id = world.room.id  # read before the purge deletes the row: an expired object cannot load it after
+    assert [_in_the_room(world.db, table, room_id) for table in ROOM_TABLES] == [1, 2, 3]
 
     counts = workspace_purge._delete_rows(world.db, world.workspace)
 
     # Tables go alphabetically: the agent's membership goes with ``agents`` (its cascade) before
     # ``chat_members`` is reached, so the table's own count is not the room's; what is left is the point.
     assert all(counts.get(table, 0) >= 0 for table in ROOM_TABLES), counts
-    assert [_in_the_room(world.db, table, world.room.id) for table in ROOM_TABLES] == [0, 0, 0]
+    assert [_in_the_room(world.db, table, room_id) for table in ROOM_TABLES] == [0, 0, 0]
     for table in ROOM_TABLES:
         left = world.db.execute(text(f'SELECT count(*) FROM "{table}" WHERE workspace_id = :w'),  # noqa: S608
                                 {"w": world.workspace}).scalar()
         assert left == 0, table
-    assert world.db.execute(text("SELECT count(*) FROM chat_members WHERE chat_id = :c"), {"c": world.room.id}).scalar() == 0
+    assert world.db.execute(text("SELECT count(*) FROM chat_members WHERE chat_id = :c"), {"c": room_id}).scalar() == 0

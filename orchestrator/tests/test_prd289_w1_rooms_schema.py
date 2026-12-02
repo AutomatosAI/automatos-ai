@@ -118,11 +118,12 @@ def test_one_active_row_per_person_and_per_agent_and_a_member_who_left_may_join_
 def test_deleting_a_room_deletes_its_members(world):
     _member(world, user_id=world.people[0], role=MEMBER_ROLE_OWNER)
     _member(world, agent_id=world.agent)
+    room_id = world.room.id  # read before the row is deleted: an expired object cannot load it after
 
-    world.db.execute(text("DELETE FROM chats WHERE id = :id"), {"id": world.room.id})
+    world.db.execute(text("DELETE FROM chats WHERE id = :id"), {"id": room_id})
 
     assert world.db.execute(text("SELECT count(*) FROM chat_members WHERE chat_id = :id"),
-                            {"id": world.room.id}).scalar() == 0
+                            {"id": room_id}).scalar() == 0
 
 
 def test_a_message_outlives_its_author_and_the_message_it_answers(world):

@@ -79,7 +79,7 @@ def test_renaming_and_deleting_are_written_and_the_row_outlives_the_room(world):
     assert (renamed.action, renamed.user_id, renamed.details) == (
         "room:renamed", world.ed.pk, {"from": "Launch", "to": "Launch day"})
     assert (deleted.action, deleted.user_id, deleted.resource_id) == ("room:deleted", world.boss.pk, str(room_id))
-    assert count(world.db, "SELECT count(*) FROM chats WHERE id = :c", c=world.room.id) == 0
+    assert count(world.db, "SELECT count(*) FROM chats WHERE id = :c", c=room_id) == 0
 
 
 def test_a_refused_change_and_a_post_write_no_row_and_no_row_holds_a_messages_text(world):

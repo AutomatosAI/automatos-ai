@@ -124,7 +124,9 @@ def test_the_chat_history_reads_a_room_or_a_person_never_one_statement_for_both(
     persons, person_bound = _statement(order, user_id=9, room_id=None)
 
     assert room_bound == {"room_id": ROOM.room_id}
-    assert ":user_id" not in rooms and "IS NULL" not in rooms and "c.kind = 'room'" in rooms
+    # The old one statement for both switched on "CAST(:room_id AS uuid) IS NULL"; the role filter's own
+    # "CAST(:role AS text) IS NULL" belongs to both reads and is not that switch.
+    assert ":user_id" not in rooms and "CAST(:room_id AS uuid) IS NULL" not in rooms and "c.kind = 'room'" in rooms
     assert person_bound == {"user_id": 9}
     assert ":room_id" not in persons and "c.kind <> 'room'" in persons and "c.user_id = :user_id" in persons
 

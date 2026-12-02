@@ -198,15 +198,22 @@ def test_mentions_of_her_go_and_the_rest_stay_in_order(world):
     assert _message(world.db, world.only_her.id).mentions is None
 
 
+def _ids(*rows):
+    """The rows' ids, read before the step under test may delete a row (its object can then never load)."""
+    return [row.id for row in rows]
+
+
 def test_her_rooms_pass_to_an_owner_or_go_when_she_was_their_only_person(world):
+    shared, bens, solo, deserted = _ids(world.shared, world.bens, world.solo, world.deserted)
+
     erased = erase_person_from_rooms(world.db, world.ana)
 
-    assert _owner_of(world.db, world.shared.id) == world.ben          # a room owner before the longest-standing
-    assert _owner_of(world.db, world.bens.id) == world.ben
-    assert _owner_of(world.db, world.solo.id) is None                 # deleted, its messages and members with it
-    assert _owner_of(world.db, world.deserted.id) == world.wanda      # Cy was in it: it stays, the workspace owner's
+    assert _owner_of(world.db, shared) == world.ben          # a room owner before the longest-standing
+    assert _owner_of(world.db, bens) == world.ben
+    assert _owner_of(world.db, solo) is None                 # deleted, its messages and members with it
+    assert _owner_of(world.db, deserted) == world.wanda      # Cy was in it: it stays, the workspace owner's
     assert (erased.rooms_handed_over, erased.rooms_deleted) == (2, 1)
-    assert members.is_active_agent(world.db, world.shared.id, world.agent)
+    assert members.is_active_agent(world.db, shared, world.agent)
 
 
 def test_a_room_she_had_left_that_holds_others_words_stays_with_the_workspace_owner(world):
@@ -228,10 +235,12 @@ def test_with_no_heir_in_a_workspace_she_owns_the_room_goes_with_her(world):
     world.db.execute(text("UPDATE workspaces SET owner_id = :o WHERE id = CAST(:w AS uuid)"),
                      {"o": world.ana, "w": str(world.workspace)})
 
+    deserted, shared = _ids(world.deserted, world.shared)
+
     erase_person_from_rooms(world.db, world.ana)
 
-    assert _owner_of(world.db, world.deserted.id) is None
-    assert _owner_of(world.db, world.shared.id) == world.ben
+    assert _owner_of(world.db, deserted) is None
+    assert _owner_of(world.db, shared) == world.ben
 
 
 def test_a_room_viewer_is_never_promoted_nor_inherits(world):
@@ -309,15 +318,16 @@ def test_her_memberships_go_and_her_personal_chat_is_left_to_the_cascade(world):
 
 
 def test_the_user_row_can_then_go_and_the_shared_rooms_stay(world):
+    shared, bens, personal = _ids(world.shared, world.bens, world.personal)
     erase_person_from_rooms(world.db, world.ana)
     # workspace_members.user_id has no ON DELETE (core/workspaces/models.py): the purge deletes the
     # workspace's member rows before the person's row, so the test does too.
     world.db.execute(text("DELETE FROM workspace_members WHERE user_id = :u"), {"u": world.ana})
     world.db.execute(text("DELETE FROM users WHERE id = :u"), {"u": world.ana})
 
-    assert _owner_of(world.db, world.shared.id) == world.ben and _owner_of(world.db, world.bens.id) == world.ben
-    assert _owner_of(world.db, world.personal.id) is None
-    count = world.db.execute(text("SELECT count(*) FROM messages WHERE chat_id = :c"), {"c": world.shared.id}).scalar()
+    assert _owner_of(world.db, shared) == world.ben and _owner_of(world.db, bens) == world.ben
+    assert _owner_of(world.db, personal) is None
+    count = world.db.execute(text("SELECT count(*) FROM messages WHERE chat_id = :c"), {"c": shared}).scalar()
     assert count == 3
 
 
@@ -373,8 +383,8 @@ def test_a_purge_that_deletes_its_owner_leaves_their_room_elsewhere_standing(new
          "'prd289 gone', :o, now())", id=gone, o=ana)
     _run(new_session, "INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), 'prd289 other')", id=other)
     room, message = str(uuid.uuid4()), str(uuid.uuid4())
-    _run(new_session, "INSERT INTO chats (id, user_id, workspace_id, title, kind, room_kind) VALUES "
-         "(CAST(:id AS uuid), :u, CAST(:w AS uuid), 'ops', 'room', 'channel')", id=room, u=ana, w=other)
+    _run(new_session, "INSERT INTO chats (id, user_id, workspace_id, title, visibility, kind, room_kind) VALUES "
+         "(CAST(:id AS uuid), :u, CAST(:w AS uuid), 'ops', 'private', 'room', 'channel')", id=room, u=ana, w=other)
     _run(new_session, "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES "
          "(CAST(:w AS uuid), :u, 'member', true)", w=other, u=ben)
     for person, role in ((ana, MEMBER_ROLE_OWNER), (ben, MEMBER_ROLE_MEMBER)):
