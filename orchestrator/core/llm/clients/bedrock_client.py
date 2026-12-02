@@ -71,8 +71,7 @@ _ENVIRONMENT_NOT_FOR_CHAT = (
 )
 # The registry slug whose env-key switch decides whether a chat call may use the environment's chain.
 _BEDROCK_SLUG = "bedrock"
-# PRD-287 US-203: the control-plane client that reads Bedrock's model list.
-LIST_SERVICE = "bedrock"
+# PRD-287 US-203: the control-plane client (``bedrock``) that reads Bedrock's model list.
 LIST_CONNECT_TIMEOUT_SECONDS = 10
 LIST_READ_TIMEOUT_SECONDS = 30
 LIST_TOTAL_ATTEMPTS = 3  # the first attempt and two retries
@@ -156,7 +155,10 @@ def list_client(region: Optional[str]) -> Any:
     config = Config(region_name=region or DEFAULT_REGION, connect_timeout=LIST_CONNECT_TIMEOUT_SECONDS,
                     read_timeout=LIST_READ_TIMEOUT_SECONDS,
                     retries={"total_max_attempts": LIST_TOTAL_ATTEMPTS, "mode": "standard"})
-    return boto3.client(LIST_SERVICE, config=config)
+    # The service is named as a literal: the API image keeps botocore's models for the services the
+    # code names only (orchestrator/Dockerfile's prune), and tests/test_prd262_botocore_services.py reads
+    # each client's service from the source to hold the two together.
+    return boto3.client("bedrock", config=config)
 
 
 def model_not_served(text: str) -> bool:
