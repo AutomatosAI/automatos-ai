@@ -63,6 +63,9 @@ NO_INSTALL_WORKSPACE = (
 
 _cache: TTLCache = TTLCache(maxsize=CACHE_ENTRIES, ttl=CACHE_SECONDS)
 _cache_lock = threading.Lock()
+# How many times the cache has been forgotten (``forget``), under ``_cache_lock``: a read caches its answer
+# only if this has not moved since it began.
+_generation: List[int] = [0]
 
 RowFinder = Callable[[Session, Any], Optional[Credential]]
 
@@ -194,9 +197,14 @@ def install_credential_data_of_type(type_name: str, environment: str) -> Dict[st
 
 
 def _cached(cache_key: Hashable, label: str, find_row: RowFinder) -> Dict[str, Any]:
-    """The cached answer for ``cache_key``, else ``_read``'s, cached; {} and nothing cached when it fails."""
+    """The cached answer for ``cache_key``, else ``_read``'s; {} and nothing cached when it fails.
+
+    A read's answer is cached only when nothing was forgotten (``forget``) while it ran, so a read that
+    began before a save or a removal never stores its answer over it: this process sees the change at once.
+    Another process sees it when its own cached answer lapses, within ``CACHE_SECONDS``."""
     with _cache_lock:
         found = _cache.get(cache_key)
+        began = _generation[0]
     if found is not None:
         return dict(found)
     try:
@@ -205,7 +213,8 @@ def _cached(cache_key: Hashable, label: str, find_row: RowFinder) -> Dict[str, A
         logger.exception("The install's credential '%s' could not be read; no key from it this time", label)
         return {}
     with _cache_lock:
-        _cache[cache_key] = dict(data)
+        if _generation[0] == began:
+            _cache[cache_key] = dict(data)
     return dict(data)
 
 
@@ -227,9 +236,11 @@ def _read(find_row: RowFinder) -> Dict[str, Any]:
 
 
 def forget() -> None:
-    """Clear this process's cache of the install's credentials. The routes that save and remove an
-    install key call it, so the next read sees the change."""
+    """Clear this process's cache of the install's credentials, and start a new generation so no read
+    begun before now caches its answer. The routes that save and remove an install key call it, so the
+    next read in this process sees the change; other processes see it within ``CACHE_SECONDS``."""
     with _cache_lock:
+        _generation[0] += 1
         _cache.clear()
 
 

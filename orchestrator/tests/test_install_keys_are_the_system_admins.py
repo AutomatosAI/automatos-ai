@@ -528,6 +528,25 @@ def test_a_save_and_a_removal_are_seen_at_once(install):
     assert _lane_key() is None
 
 
+def test_a_read_that_began_before_a_save_does_not_cache_its_answer_over_it(install, monkeypatch):
+    """A save lands (``forget``) while a read is still running: that read's answer is not cached."""
+    reads: list = []
+
+    def _read(_find_row):
+        reads.append(1)
+        if len(reads) == 1:
+            install_credentials.forget()  # the save lands now, before this read returns
+            return {"api_key": INSTALL_KEY}
+        return {"api_key": NEW_KEY}
+
+    monkeypatch.setattr(install_credentials, "_read", _read)
+
+    assert install_credentials.install_credential_data(SAVED_NAME) == {"api_key": INSTALL_KEY}
+    assert install_credentials.install_credential_data(SAVED_NAME) == {"api_key": NEW_KEY}
+    assert install_credentials.install_credential_data(SAVED_NAME) == {"api_key": NEW_KEY}
+    assert len(reads) == 2  # the second read began after the save, so it was cached
+
+
 def test_a_read_that_fails_answers_no_key_and_is_not_cached(install, monkeypatch, caplog):
     _credential(install, install.install_ws, INSTALL_KEY)
     real = CredentialStore.get_decrypted_credential
