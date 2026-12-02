@@ -641,10 +641,11 @@ def compare_models(
 
 @router.get("/categories", response_model=List[Dict[str, Any]])
 def list_categories(db: Session = Depends(get_db)):
-    """List available model categories with counts."""
+    """List available model categories with counts. The route has no caller's workspace, so it counts
+    the install's rows only, never a workspace's own model or named deployment (as ``/providers``)."""
     rows = (
         db.query(LLMModel.category, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active", LLMModel.category.isnot(None))
+        .filter(LLMModel.status == "active", LLMModel.category.isnot(None), own_server.install_rows_clause())
         .group_by(LLMModel.category)
         .all()
     )

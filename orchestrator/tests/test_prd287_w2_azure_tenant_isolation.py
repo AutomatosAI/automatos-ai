@@ -6,6 +6,7 @@ One workspace never sees, changes, removes, calls, or is sized or priced by anot
 
 - every list (the deployments, ``/installed``, ``/models``, Auto's list, the registry) gives each
   workspace its own deployment of the name and nobody else's; a reader with no workspace lists none;
+  the category counts (``/categories``) count the install's rows only;
 - detail and install by name reach only the caller's own deployment;
 - change and remove by row id reach only the caller's own row (404 otherwise), and another workspace's
   agent never blocks a removal;
@@ -27,7 +28,7 @@ from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.llm.model_registry import ModelRegistry
 from core.models.core import LLMModel, WorkspaceModel
-from tests.helpers_prd285_w1_own_server import add_agent
+from tests.helpers_prd285_w1_own_server import add_agent, add_priced_model
 from tests.helpers_prd287_w2_azure import (
     AZURE,
     DEPLOYMENTS,
@@ -99,6 +100,18 @@ def test_a_workspace_that_named_nothing_and_a_reader_with_no_workspace_list_none
     assert _windows_of_the_name(client.get(f"{MARKETPLACE}/models").json()) == []
     assert ModelRegistry(world.db, world.third).get_model(NAME, provider=AZURE) is None
     assert [m for m in ModelRegistry(world.db, None).get_all_models() if m.model_id == NAME] == []
+
+
+def test_the_category_counts_are_the_installs_rows_only_never_a_workspaces_deployment(world):
+    named_category = {row.category for row in deployments_named(world.db, NAME)}
+    assert named_category == {"premium"}  # each deployment carries its catalogue entry's category
+    add_priced_model(world.db, "openai/gpt-4o", provider="openrouter")
+    world.db.query(LLMModel).filter_by(model_id="openai/gpt-4o").update({"category": "premium"})
+    world.db.commit()
+
+    for workspace in (world.first, world.second, world.third):
+        counts = client_for(world.sessions, workspace).get(f"{MARKETPLACE}/categories").json()
+        assert counts == [{"category": "premium", "count": 1}]
 
 
 def test_detail_and_install_by_name_reach_the_callers_own_deployment_only(world):
