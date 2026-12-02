@@ -1,0 +1,55 @@
+'use client'
+
+/**
+ * PRD-287 §4.5 — Settings → Models (the Model keys tab before it, D3). Top to bottom, as built in Wave 3:
+ *
+ * 1. the header: how many models from how many providers; for a system admin, when the list was last
+ *    updated and **Update list** (`models-header.tsx`);
+ * 3. the default model: the model Auto runs on (D23), the same setting as Auto's settings (`default-model-card.tsx`);
+ * 4. the providers, one block each, with keys, who pays, Replace, Azure's deployments and your own model
+ *    server's models (`../ApiKeysSettingsTab.tsx`);
+ * 6. all models: the popup's list to read and search; `?model=` opens one (`all-models-section.tsx`).
+ *
+ * Sections 2 (agents that cannot run) and 5 (the limit) are Wave 4's.
+ */
+import { useSearchParams } from 'next/navigation'
+
+import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { useWorkspace } from '@/components/workspace-provider'
+import { useSystemRoleOptional } from '@/contexts/role-context'
+import { MODELS_MODEL_PARAM } from '@/lib/settings/models-links'
+import { ApiKeysSettingsTab } from '../ApiKeysSettingsTab'
+import { AllModelsSection } from './all-models-section'
+import { DefaultModelCard } from './default-model-card'
+import { ModelsHeader, providerLabels } from './models-header'
+import { isSyncing, useCatalogSync } from './use-catalog-sync'
+import { useModelsSummary } from './use-models-summary'
+
+export function ModelsTab() {
+  const { workspace, isLoading } = useWorkspace()
+  const canManage = canManageThemes(workspace?.role)
+  const isSystemAdmin = useSystemRoleOptional()?.isAdmin ?? false
+  const linkedModel = useSearchParams()?.get(MODELS_MODEL_PARAM) ?? null
+  const summary = useModelsSummary()
+  const sync = useCatalogSync()
+  const syncable = summary.answer?.syncable ?? []
+  const syncing = syncable.filter((provider) => isSyncing(sync, provider))
+  const labels = providerLabels(summary.answer)
+
+  return (
+    <div className="space-y-6" data-testid="models-tab">
+      <ModelsHeader summary={summary} isSystemAdmin={isSystemAdmin} sync={sync} />
+      <DefaultModelCard canChange={canManage} />
+      <ApiKeysSettingsTab
+        groups={summary.answer?.provider_groups ?? null}
+        syncable={syncable}
+        syncing={syncing}
+        onSync={(provider, label) => sync.mutate({ providers: [provider], labels: { ...labels, [provider]: label } })}
+        canManage={canManage}
+        roleKnown={!isLoading}
+        isSystemAdmin={isSystemAdmin}
+      />
+      <AllModelsSection linkedModel={linkedModel} />
+    </div>
+  )
+}
