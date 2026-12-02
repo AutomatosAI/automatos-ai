@@ -1,9 +1,11 @@
 """PRD-288 US-102 (§4.2, §9.1) — a module's id and the names everything it adds takes from it.
 
-A module id is ``<namespace>.<slug>``. The namespace is a lower-case letter, then up to 19 lower-case letters,
-digits or hyphens; the slug the same, up to 29. So the cluster namespace of a module's service,
-``automatos-m-<namespace>-<slug>``, is at most 63 characters, a Kubernetes namespace's limit. Neither part may end
-with a hyphen: a namespace name must end with a letter or a digit, and the slug ends it.
+A module id is ``<namespace>.<slug>``. The namespace is a lower-case letter, then up to 19 lower-case letters or
+digits, with no hyphen. The slug is a lower-case letter, then up to 29 lower-case letters, digits or hyphens, not
+ending with a hyphen (a Kubernetes namespace name ends with a letter or a digit, and the slug ends it). So the
+cluster namespace of a module's service, ``automatos-m-<namespace>-<slug>``, is at most 63 characters, a Kubernetes
+namespace's limit, and two ids never share one: with no hyphen in a namespace, the first hyphen after
+``automatos-m-`` always ends the namespace (``a-b.c`` and ``a.b-c`` would both have given ``automatos-m-a-b-c``).
 
 Everything a module adds is named from its id (§4.2): its page ``/m/<namespace>/<slug>``, its permission keys
 ``<id>:<name>``, its cluster namespace. The ``automatos`` namespace is reserved (``RESERVED_NAMESPACES``): a
@@ -22,8 +24,9 @@ KEY_SEPARATOR = ":"
 PAGE_PREFIX = "/m"
 CLUSTER_NAMESPACE_PREFIX = "automatos-m-"
 CLUSTER_NAMESPACE_MAX = 63
-# A namespace: a letter, then up to 19 characters, the last a letter or a digit; a slug the same, up to 29.
-NAMESPACE_GRAMMAR = r"[a-z](?:[a-z0-9-]{0,18}[a-z0-9])?"
+# A namespace: a letter, then up to 19 letters or digits, no hyphen. A slug: a letter, then up to 29 letters, digits
+# or hyphens, the last a letter or a digit.
+NAMESPACE_GRAMMAR = r"[a-z][a-z0-9]{0,19}"
 SLUG_GRAMMAR = r"[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?"
 _MODULE_ID = re.compile(rf"(?P<namespace>{NAMESPACE_GRAMMAR})\.(?P<slug>{SLUG_GRAMMAR})")
 # A permission key's name: a lower-case letter, then up to 31 letters, digits, '_' or '-' (§9.1).
@@ -31,8 +34,9 @@ _KEY_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 DEFAULT_FIELD = "module.id"
 NOT_AN_ID = (
-    "{field} {value} is not a module id: write <namespace>.<slug>, each a lower-case letter, then lower-case "
-    "letters, digits or hyphens (up to 20 characters for the namespace, 30 for the slug), not ending with a hyphen."
+    "{field} {value} is not a module id: write <namespace>.<slug>. The namespace is a lower-case letter, then "
+    "lower-case letters or digits, no hyphen (up to 20 characters); the slug a lower-case letter, then lower-case "
+    "letters, digits or hyphens, not ending with a hyphen (up to 30 characters)."
 )
 
 

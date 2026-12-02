@@ -14,13 +14,15 @@ Pure checks, no database. Pinned:
 * an echoed name is escaped and capped (``services.themes.contract.echo``);
 * ``check_files`` refuses a file the manifest does not list, a file whose text does not match its sha256 and a file
   that is not text; ``files_complete`` answers whether every listed file is given;
-* ``ids``: the page, the cluster namespace (at most 63 characters) and a permission key's name.
+* ``ids``: the page, the cluster namespace (at most 63 characters) and a permission key's name; a namespace holds
+  no hyphen, so two different valid ids never share a cluster namespace (``a-b.c`` and ``a.b-c`` would have).
 """
 from __future__ import annotations
 
 import copy
 import dataclasses
 import hashlib
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -127,6 +129,9 @@ MEANING_REFUSALS: Dict[str, Tuple[Callable[[Dict[str, Any]], None], str, Tuple[s
     "namespace of 21": (_set(BODY + ("id",), "a" * 21 + ".x"), "id", ('"' + "a" * 21 + '.x"',)),
     "slug of 31": (_set(BODY + ("id",), "acme." + "b" * 31), "id", ('"acme.' + "b" * 31 + '"',)),
     "namespace ending with a hyphen": (_set(BODY + ("id",), "acme-.example"), "id", ('"acme-.example"',)),
+    "namespace with a hyphen": (_set(BODY + ("id",), "ac-me.example"), "id", ("bundle.module.id", '"ac-me.example"')),
+    "a hard need with a hyphenated namespace": (_set(BODY + ("needs", "modules"), ["a-b.c"]), "id",
+                                                ("bundle.module.needs.modules[0]", '"a-b.c"')),
     "slug ending with a hyphen": (_set(BODY + ("id",), "acme.example-"), "id", ('"acme.example-"',)),
     # needs
     "a hard need that is no id": (_set(BODY + ("needs", "modules"), ["Base"]), "id",
@@ -357,3 +362,30 @@ def test_ids_name_everything_from_the_module_id():
             ids.page_path(bad)
         assert refused.value.code == "id" and f'"{bad}"' in refused.value.message
 
+
+
+def _candidate_ids():
+    """Every ``<namespace>.<slug>`` whose parts are 1 to 3 characters of 'a', 'b', '1' and '-', and the pair that
+    collided before a namespace lost its hyphen."""
+    parts = ["".join(chars) for size in (1, 2, 3) for chars in itertools.product("ab1-", repeat=size)]
+    return ["a-b.c", "a.b-c"] + [f"{namespace}.{slug}" for namespace in parts for slug in parts]
+
+
+def test_a_namespace_holds_no_hyphen_and_the_slug_may():
+    assert ids.is_module_id("a.b-c") and ids.is_module_id("acme.ex-ample")
+    for text in ("a-b.c", "ac-me.example", "acme-.example", "a-.b"):
+        assert not ids.is_module_id(text), text
+        with pytest.raises(ManifestRefused) as refused:
+            ids.cluster_namespace(text)
+        assert refused.value.code == "id" and f'"{text}"' in refused.value.message
+    assert ids.cluster_namespace("a.b-c") == "automatos-m-a-b-c"
+
+
+def test_two_different_valid_ids_never_share_a_cluster_namespace():
+    valid = sorted({text for text in _candidate_ids() if ids.is_module_id(text)})
+    assert "a.b-c" in valid and "a-b.c" not in valid and len(valid) > 100
+    owners: Dict[str, str] = {}
+    for module_id in valid:
+        namespace = ids.cluster_namespace(module_id)
+        assert namespace not in owners, (module_id, owners.get(namespace))
+        owners[namespace] = module_id
