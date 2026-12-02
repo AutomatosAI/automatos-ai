@@ -5,6 +5,9 @@
 * The daily job (``models.catalog_refresh``) refreshes every syncable provider the install can call,
   then checks each workspace key not checked for ``MODEL_KEY_RECHECK_AFTER_HOURS``. It is a scheduled
   service with its own switch and hour, and its handler module is loaded by the worker.
+* The daily check of keys checks only a key whose workspace's "use my key" switch is on for its provider,
+  the keys checked longest ago first (never checked before all others), at most ``MAX_KEYS_PER_RUN`` of
+  them, and starts none after ``RUN_DEADLINE_SECONDS``; the log counts the keys left for the next run.
 * An unreachable, failing or empty answer changes no model's state: OpenRouter's projection is not
   run, NVIDIA deprecates nothing. (Anthropic's, and R9's workspace key: test_829.)
 * The catalogue sync routes are install-wide: a workspace owner who is not a system admin is refused,
@@ -248,9 +251,16 @@ class _SdkError(Exception):
         self.status_code = status
 
 
+def _switch(db, workspace_id, on: bool) -> None:
+    """The workspace's "use my key" switch for OpenAI (``byok_overrides``), as the settings routes write it."""
+    db.execute(text("UPDATE workspaces SET settings = CAST(:s AS jsonb) WHERE id = CAST(:id AS uuid)"),
+               {"s": json.dumps({"byok_overrides": {"openai": on}}), "id": workspace_id})
+
+
 @pytest.fixture
 def keys(db_session, seed_workspace, monkeypatch):
-    """Two workspaces' keys, one checked an hour ago; the check this test's to give."""
+    """Four workspaces' keys, each switched on for its provider, one checked an hour ago; the check this
+    test's to give."""
     from config import config
     from core.database import database
     from core.llm import model_policy_install
@@ -262,14 +272,16 @@ def keys(db_session, seed_workspace, monkeypatch):
     monkeypatch.setattr("core.credentials.encryption.get_encryption_service",
                         lambda: SimpleNamespace(decrypt=lambda stored: stored))
     now = datetime.utcnow()
-    rows = {}
+    rows, workspaces = {}, {}
     for name, checked_at, active in (("due", None, True), ("stale", now - timedelta(days=2), True),
                                      ("recent", now - timedelta(hours=1), True), ("off", None, False)):
+        workspaces[name] = seed_workspace()
+        _switch(db_session, workspaces[name], True)
         rows[name] = db_session.execute(text(
             "INSERT INTO user_api_keys (workspace_id, provider, encrypted_key, is_active, check_status, checked_at) "
             "VALUES (CAST(:ws AS uuid), 'openai', :k, :active, 'works', :checked_at) RETURNING id"),
-            {"ws": seed_workspace(), "k": RAW_KEY, "active": active, "checked_at": checked_at}).scalar_one()
-    return SimpleNamespace(db=db_session, rows=rows, now=now)
+            {"ws": workspaces[name], "k": RAW_KEY, "active": active, "checked_at": checked_at}).scalar_one()
+    return SimpleNamespace(db=db_session, rows=rows, workspaces=workspaces, now=now)
 
 
 def _status(db, key_id) -> str:
@@ -322,6 +334,75 @@ def test_under_an_install_lock_the_daily_check_reads_no_key(keys, monkeypatch):
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: SimpleNamespace())
 
     assert check_workspace_keys(now=keys.now) == {} and asked == []
+
+
+def _checked_in_order(monkeypatch) -> list:
+    """The key ids the daily check asks about, in its order; each is still checked."""
+    from core.llm import key_daily_check
+
+    order, real = [], key_daily_check._check_one
+    monkeypatch.setattr(key_daily_check, "_check_one", lambda key_id, ws: order.append(key_id) or real(key_id, ws))
+    return order
+
+
+def test_a_key_whose_switch_is_off_is_never_sent_anywhere(keys, monkeypatch):
+    from core.llm.key_daily_check import check_workspace_keys
+
+    asked = _answering(monkeypatch, lambda *_a: key_check.KEY_VALID)
+    order = _checked_in_order(monkeypatch)
+    _switch(keys.db, keys.workspaces["due"], False)
+
+    assert check_workspace_keys(now=keys.now) == {"works": 1}
+    assert order == [keys.rows["stale"]] and asked == [RAW_KEY]
+
+
+@pytest.mark.parametrize("due_checked_days_ago, stale_checked_days_ago", [
+    (3, None),   # never checked comes before checked long ago
+    (2, 3),      # checked longer ago comes first
+], ids=["never-checked-first", "oldest-first"])
+def test_the_keys_checked_longest_ago_go_first(keys, monkeypatch, due_checked_days_ago, stale_checked_days_ago):
+    from core.llm.key_daily_check import check_workspace_keys
+
+    for name, days in (("due", due_checked_days_ago), ("stale", stale_checked_days_ago)):
+        keys.db.execute(text("UPDATE user_api_keys SET checked_at = :at WHERE id = :id"),
+                        {"at": None if days is None else keys.now - timedelta(days=days), "id": keys.rows[name]})
+    _answering(monkeypatch, lambda *_a: key_check.KEY_VALID)
+    order = _checked_in_order(monkeypatch)
+
+    check_workspace_keys(now=keys.now)
+
+    assert order == [keys.rows["stale"], keys.rows["due"]]
+
+
+def test_one_run_checks_at_most_its_cap(keys, monkeypatch):
+    from core.llm import key_daily_check
+
+    asked = _answering(monkeypatch, lambda *_a: key_check.KEY_VALID)
+    monkeypatch.setattr(key_daily_check, "MAX_KEYS_PER_RUN", 1)
+
+    assert key_daily_check.check_workspace_keys(now=keys.now) == {"works": 1}
+    assert asked == [RAW_KEY]
+    # The never-checked key went first; the stale one was not checked: it waits for the next run.
+    assert keys.db.execute(text("SELECT checked_at FROM user_api_keys WHERE id = :id"),
+                           {"id": keys.rows["stale"]}).scalar_one() < keys.now - timedelta(days=1)
+
+
+def test_no_check_starts_after_the_runs_deadline_and_the_rest_are_counted(monkeypatch, caplog):
+    import logging
+
+    from core.llm import key_daily_check, key_resolver
+
+    ticks = iter([0.0, 0.0, key_daily_check.RUN_DEADLINE_SECONDS + 1.0])  # the start, key 1, key 2
+    checked = []
+    monkeypatch.setattr(key_daily_check, "_clock", lambda: next(ticks))
+    monkeypatch.setattr(key_resolver, "own_keys_readable", lambda: True)
+    monkeypatch.setattr(key_daily_check, "_due_keys", lambda _cutoff: [(1, "ws-a"), (2, "ws-b"), (3, "ws-c")])
+    monkeypatch.setattr(key_daily_check, "_check_one", lambda key_id, _ws: checked.append(key_id) or "works")
+    caplog.set_level(logging.INFO, logger=key_daily_check.__name__)
+
+    assert key_daily_check.check_workspace_keys() == {"works": 1}
+    assert checked == [1]
+    assert "2 keys left for the next run" in caplog.text
 
 
 def test_with_keys_kept_to_the_install_the_daily_check_reads_no_key(keys, monkeypatch):
