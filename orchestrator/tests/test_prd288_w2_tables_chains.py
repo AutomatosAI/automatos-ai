@@ -53,7 +53,7 @@ from tests.fixtures.prd288_chains import (
     stray_metadata,
 )
 
-MODULE_TABLE_START = "m_prd288_tables_"
+MODULE_TABLE_START = "m_prd288__tables_"
 CORE_VERSION_TABLE = "alembic_version"
 # A row the test puts in core's alembic_version when CI's database (built by create_all) has none.
 CORE_STAMP = "prd288_w2_tables_core_stamp"
@@ -186,8 +186,8 @@ def test_a_chain_that_makes_a_table_off_its_prefix_is_refused(pg):
         upgrade_chain(_stray(), pg)
     assert refused.value.code == "tables"
     assert f'Module {STRAY_ID}\'s migrations made the table "public.{STRAY_TABLE}"' in refused.value.message
-    assert "whose name does not start with m_prd288_tables_stray_" in refused.value.message
-    assert STRAY_VERSION.startswith("m_prd288_tables_stray_")
+    assert "which is not named m_prd288__tables_stray__<name> by the rule" in refused.value.message
+    assert STRAY_VERSION.startswith("m_prd288__tables_stray__")
 
 
 # --------------------------------------------------------------------------- erasure (§10.5)

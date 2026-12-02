@@ -16,7 +16,7 @@ TABLE = "prd288_stray_not_prefixed"
 
 
 def upgrade() -> None:
-    """Make a table whose name does not start with m_prd288_tables_stray_."""
+    """Make a table whose name does not start with m_prd288__tables_stray__."""
     op.create_table(TABLE, sa.Column("id", sa.Integer, primary_key=True))
 
 

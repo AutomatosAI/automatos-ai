@@ -2,13 +2,16 @@
 
 No database here (``test_prd288_w2_tables_chains.py`` runs the chains on Postgres):
 
-* ``table_prefix`` and ``version_table_of`` are named from the id, hyphens written as underscores, and the version
-  table of the longest id the grammar allows fits Postgres's 63 characters.
+* ``table_prefix`` and ``version_table_of`` are named from the id, ``m_<namespace>__<slug>__``, the slug's hyphens
+  written as single underscores; the version table of the longest id the grammar allows is exactly Postgres's 63
+  characters. A slug with two hyphens in a row cannot have tables (it would write the double underscore).
+* No module's table prefix is the start of another module's prefix, version table or tables, ``a.b`` beside
+  ``a.b-c`` included, so no special case is needed for two modules side by side.
 * ``checked_chain`` refuses, each with a sentence naming what it refused: core's ``Base.metadata``, something that
-  is not MetaData, a table off the prefix, a table named like the version table, a table in another schema, a name
-  longer than Postgres keeps, a migrations folder that does not exist, and a text that is no module id.
-* ``upgrade_chains`` refuses two chains of one module, and a table named with another module's prefix, before it
-  connects; with no chain it never connects.
+  is not MetaData, a table off the prefix or the name grammar (two underscores in a row, one at the end), a table
+  named like the version table, a table in another schema, a name longer than Postgres keeps, a migrations folder
+  that does not exist, and a text that is no module id.
+* ``upgrade_chains`` refuses two chains of one module before it connects; with no chain it never connects.
 * A chain's Alembic config reads only its own folder (alpha's two revisions, none of core's); core's single-head
   test and ``scripts/alembic_heads.py`` still read only ``alembic/versions``, whose one head is unchanged.
 """
@@ -31,6 +34,7 @@ from services.module_host.built_in.tables import (
     TableChain,
     chain_config,
     checked_chain,
+    is_table_of,
     table_prefix,
     upgrade_chains,
     version_table_of,
@@ -52,7 +56,7 @@ from tests.test_prd209_alembic_single_head import EXPECTED_HEAD
 ORCH = Path(__file__).resolve().parents[1]
 # The longest id the grammar allows: a 20-character namespace and a 30-character slug.
 LONGEST_ID = f"{'a' + 'b' * 19}.{'c' + 'd' * 29}"
-LONGEST_VERSION_TABLE_LENGTH = len("m_") + 20 + len("_") + 30 + len("_version")
+LONGEST_VERSION_TABLE_LENGTH = len("m_") + 20 + len("__") + 30 + len("__version")
 
 
 def _one_table(name: str, schema: str | None = None) -> MetaData:
@@ -72,16 +76,49 @@ def _refusal(module_id: str, metadata, migrations: Path = ALPHA_MIGRATIONS) -> B
 
 
 def test_the_prefix_and_the_version_table_are_named_from_the_id():
-    assert table_prefix(ALPHA_ID) == "m_prd288_tables_alpha_"
-    assert version_table_of(ALPHA_ID) == ALPHA_VERSION == "m_prd288_tables_alpha_version"
-    assert table_prefix("acme.incident-desk") == "m_acme_incident_desk_"
+    assert table_prefix(ALPHA_ID) == "m_prd288__tables_alpha__"
+    assert version_table_of(ALPHA_ID) == ALPHA_VERSION == "m_prd288__tables_alpha__version"
+    assert table_prefix("acme.incident-desk") == "m_acme__incident_desk__"
+    assert table_prefix("a.b") == "m_a__b__" and table_prefix("a.b-c") == "m_a__b_c__"
 
 
 def test_the_longest_id_has_a_version_table_postgres_keeps_whole():
     assert is_module_id(LONGEST_ID)
     assert POSTGRES_NAME_MAX == 63
-    assert len(version_table_of(LONGEST_ID)) == LONGEST_VERSION_TABLE_LENGTH == 61
-    assert len(version_table_of(LONGEST_ID)) <= POSTGRES_NAME_MAX
+    assert len(version_table_of(LONGEST_ID)) == LONGEST_VERSION_TABLE_LENGTH == POSTGRES_NAME_MAX
+    assert len(table_prefix(LONGEST_ID)) == 56
+
+
+def _candidate_ids() -> list:
+    namespaces = ("a", "ab", "a1", "b", "ba")
+    slugs = ("b", "c", "bc", "b-c", "b-c-d", "bc-d", "b-cd", "b1", "b-1", "c-b", "a", "a-b")
+    return [f"{namespace}.{slug}" for namespace in namespaces for slug in slugs]
+
+
+def test_no_modules_table_prefix_is_the_start_of_another_modules_names():
+    """The double underscores mark where the namespace and the slug end, so ``a.b`` (``m_a__b__``) and ``a.b-c``
+    (``m_a__b_c__``) can never reach each other's tables, nor can any other two ids."""
+    valid = sorted({text for text in _candidate_ids() if is_module_id(text)})
+    assert "a.b" in valid and "a.b-c" in valid and len(valid) == 60
+    prefixes = {module_id: table_prefix(module_id) for module_id in valid}
+    assert len(set(prefixes.values())) == len(valid)
+    for module_id, prefix in prefixes.items():
+        for other in valid:
+            if other == module_id:
+                continue
+            assert not prefixes[other].startswith(prefix), (module_id, other)
+            assert not version_table_of(other).startswith(prefix), (module_id, other)
+            for name in ("x", "x_y", "items_2"):
+                assert not is_table_of(prefix, prefixes[other] + name), (module_id, other, name)
+
+
+def test_a_slug_with_two_hyphens_in_a_row_cannot_have_tables():
+    """``a.b--c`` is a valid id, but its prefix would be ``m_a__b__c__``, which starts with ``a.b``'s."""
+    assert is_module_id("a.b--c")
+    with pytest.raises(BuiltInRefused) as refused:
+        table_prefix("a.b--c")
+    assert refused.value.code == "id"
+    assert "Module a.b--c cannot have tables: its slug has two hyphens in a row" in refused.value.message
 
 
 def test_a_text_that_is_no_module_id_is_refused():
@@ -116,15 +153,17 @@ def test_something_that_is_not_metadata_is_refused():
     assert "not as SQLAlchemy MetaData" in refused.message
 
 
-OFF_PREFIX = ("items", "m_prd288_tables_beta_items", "m_prd288_tables_alpha_", "m_prd288_tables_alpha_Items",
-              "alembic_version")
+OFF_PREFIX = ("items", "alembic_version", "m_prd288_tables_alpha_items", "m_prd288__tables_beta__items",
+              "m_prd288__tables_alpha__", "m_prd288__tables_alpha__Items", "m_prd288__tables_alpha__two__parts",
+              "m_prd288__tables_alpha__ends_", "m_prd288__tables_alpha___leading")
 
 
 @pytest.mark.parametrize("name", OFF_PREFIX)
 def test_a_table_off_the_prefix_is_refused_by_name(name):
     refused = _refusal(ALPHA_ID, _one_table(name))
     assert f'may not have the table "{name}"' in refused.message
-    assert "every table of it is named m_prd288_tables_alpha_<name>" in refused.message
+    assert "every table of it is named m_prd288__tables_alpha__<name>" in refused.message
+    assert "single underscores, not ending in one" in refused.message
 
 
 def test_a_table_named_like_the_version_table_is_refused():
@@ -137,8 +176,14 @@ def test_a_table_in_another_schema_is_refused():
     assert f'puts the table "elsewhere.{ALPHA_ITEMS}" in the schema "elsewhere"' in refused.message
 
 
+def test_a_table_of_exactly_postgres_length_is_taken():
+    name = table_prefix(LONGEST_ID) + "x" * 7
+    assert len(name) == POSTGRES_NAME_MAX
+    assert list(checked_chain(LONGEST_ID, _one_table(name), ALPHA_MIGRATIONS).metadata.tables) == [name]
+
+
 def test_a_table_longer_than_postgres_keeps_is_refused():
-    name = table_prefix(LONGEST_ID) + "x" * 10
+    name = table_prefix(LONGEST_ID) + "x" * 8
     assert len(name) == POSTGRES_NAME_MAX + 1
     refused = _refusal(LONGEST_ID, _one_table(name))
     assert f"is {len(name)} characters long, and Postgres keeps {POSTGRES_NAME_MAX}" in refused.message
@@ -173,20 +218,17 @@ def test_two_chains_of_one_module_are_refused(no_database):
     assert f"Module {ALPHA_ID} registers its tables twice" in refused.value.message
 
 
-def test_a_table_named_with_another_modules_prefix_is_refused(no_database):
-    """``prd288.tables`` may name ``m_prd288_tables_alpha_extra`` on its own, but not beside ``prd288.tables-alpha``."""
-    taken = "m_prd288_tables_alpha_extra"
-    shorter = checked_chain("prd288.tables", _one_table(taken), ALPHA_MIGRATIONS)
-    alpha = checked_chain(ALPHA_ID, alpha_metadata(), ALPHA_MIGRATIONS)
-    with pytest.raises(BuiltInRefused) as refused:
-        upgrade_chains((shorter, alpha))
-    assert f'Module prd288.tables may not have the table "{taken}"' in refused.value.message
-    assert f"the prefix of module {ALPHA_ID}" in refused.value.message
+def test_a_shorter_id_cannot_name_a_table_inside_a_longer_ids_names():
+    """``prd288.tables`` writes ``m_prd288__tables__<name>``: alpha's ``m_prd288__tables_alpha__extra`` is off its
+    prefix, so the naming rule alone refuses it, with no check between modules."""
+    taken = "m_prd288__tables_alpha__extra"
+    refused = _refusal("prd288.tables", _one_table(taken))
+    assert f'Module prd288.tables may not have the table "{taken}"' in refused.message
+    assert "every table of it is named m_prd288__tables__<name>" in refused.message
 
 
-def test_a_shorter_ids_chain_leaves_a_longer_ids_own_tables_alone():
-    """Every table of ``prd288.tables-alpha`` starts with ``prd288.tables``'s prefix too, and is still alpha's own."""
-    shorter = checked_chain("prd288.tables", _one_table("m_prd288_tables_other"), ALPHA_MIGRATIONS)
+def test_a_shorter_id_and_a_longer_one_have_their_tables_side_by_side():
+    shorter = checked_chain("prd288.tables", _one_table("m_prd288__tables__other"), ALPHA_MIGRATIONS)
     alpha = checked_chain(ALPHA_ID, alpha_metadata(), ALPHA_MIGRATIONS)
     assert tables._checked_apart((shorter, alpha)) == (shorter, alpha)
     assert tables._checked_apart((alpha, shorter)) == (alpha, shorter)

@@ -4,8 +4,9 @@ It is not core's (``alembic/env.py``): it reads no revision of ``alembic/version
 ``alembic_version``. The caller (``services.module_host.built_in.tables.upgrade_chain``) hands it, in
 ``Config.attributes``, the chain (its metadata, the folder of its revisions, set as the config's
 ``version_locations``, and its own version table) and an open connection to core's database. The run is one
-transaction, the caller's: a chain whose migrations made or dropped a table off the module's prefix is refused
-inside it, so nothing of that run is kept.
+transaction, the caller's: a chain whose migrations made or dropped a table that is not the module's
+(``m_<namespace>__<slug>__<name>`` by the rule, or its version table: ``tables.is_table_of``) is refused inside it,
+so nothing of that run is kept.
 """
 from alembic import context
 

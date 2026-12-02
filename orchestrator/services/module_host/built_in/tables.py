@@ -5,16 +5,20 @@ its one Alembic head lives in ``alembic/versions``. A built-in module's tables s
 
 * **Its own metadata.** ``checked_chain`` refuses core's ``Base.metadata``: a table put there would be created by
   core's ``create_all``, never by the module's chain.
-* **Named from the id.** Every table is ``m_<namespace>_<slug>_<name>``, hyphens written as underscores, in the
-  default schema (where erasure finds a table with a ``workspace_id`` column, ``services/workspace_purge.py``). Its
-  version table is ``m_<namespace>_<slug>_version``: at most 61 characters for the longest id the grammar allows
-  (``services/module_host/ids.py``), inside Postgres's 63.
+* **Named from the id.** Every table is ``m_<namespace>__<slug>__<name>``: a double underscore after the namespace
+  and after the slug, the slug's hyphens written as single underscores, and a name of single underscores only. A
+  namespace holds no underscore and a slug no underscore and (for a module with tables) no two hyphens in a row, so
+  the two double underscores always mark where the id ends: no module's prefix is the start of another's, and no
+  module's table can fall inside another's names. Tables are in the default schema (where erasure finds a table
+  with a ``workspace_id`` column, ``services/workspace_purge.py``). The version table is
+  ``m_<namespace>__<slug>__version``: exactly 63 characters for the longest id the grammar allows
+  (``services/module_host/ids.py``), Postgres's limit.
 * **Its own chain.** The module's revisions are in a folder of its own. Every chain runs in the one environment in
   ``alembic_module_chains/`` (``CHAIN_ENVIRONMENT``), which takes the chain from ``Config.attributes``, never reads
   core's ``alembic/versions`` and never writes core's ``alembic_version``.
 * **Run with core's.** ``upgrade_chains`` runs each chain to its head, each in one transaction, after core's
   migrations (``scripts/upgrade_built_in_chains.py``, called by ``docker-entrypoint.sh``). A chain whose migrations
-  make or drop a table off its prefix is refused and rolled back (``refuse_strays``).
+  make or drop a table that is not its own is refused and rolled back (``refuse_strays``).
 
 A module author writes a revision with Alembic's own command on the chain's config, so the new file lands in the
 module's folder and chains onto that folder's head::
@@ -49,6 +53,9 @@ CHAIN_ENVIRONMENT = ORCHESTRATOR / "alembic_module_chains"
 # Core's own alembic.ini: its address is the fallback core's alembic/env.py uses when DATABASE_URL is unset.
 CORE_ALEMBIC_INI = ORCHESTRATOR / "alembic.ini"
 TABLE_PREFIX_START = "m_"
+# Marks where the namespace ends and where the slug ends; a table's name never holds it.
+ID_PART_END = "__"
+SLUG_HYPHEN, SLUG_HYPHEN_WRITTEN = "-", "_"
 VERSION_TABLE_END = "version"
 POSTGRES_NAME_MAX = 63
 UPGRADE_TARGET = "heads"
@@ -58,8 +65,9 @@ TABLES_CODE = "tables"
 # The keys of Config.attributes the chain environment reads.
 CHAIN_ATTRIBUTE = "chain"
 CONNECTION_ATTRIBUTE = "connection"
-# What follows a table's prefix: a lower-case letter, then lower-case letters, digits or underscores.
-_TABLE_TAIL = re.compile(r"[a-z][a-z0-9_]*")
+# A table's name after its prefix: a lower-case letter, then lower-case letters, digits and single underscores,
+# never two underscores in a row and never one at the end.
+_TABLE_NAME = re.compile(r"[a-z](?:_?[a-z0-9])*")
 # Every table and view outside Postgres's own schemas.
 _RELATIONS = text(
     "SELECT table_schema, table_name FROM information_schema.tables "
@@ -81,18 +89,31 @@ class TableChain:
 
 
 def table_prefix(module_id: str) -> str:
-    """The prefix of every table of the module, ``m_<namespace>_<slug>_`` with the slug's hyphens written as
-    underscores; ``BuiltInRefused`` ('id') for a text that is no module id."""
+    """The prefix of every table of the module, ``m_<namespace>__<slug>__`` with the slug's hyphens written as
+    single underscores; ``BuiltInRefused`` ('id') for a text that is no module id, or for a slug with two hyphens in
+    a row, which would write the double underscore that marks where the slug ends."""
     try:
         parsed = parse_module_id(module_id)
     except ManifestRefused as refused:
         raise BuiltInRefused(ID_CODE, refused.message) from refused
-    return f"{TABLE_PREFIX_START}{parsed.namespace}_{parsed.slug.replace('-', '_')}_"
+    slug = parsed.slug.replace(SLUG_HYPHEN, SLUG_HYPHEN_WRITTEN)
+    if ID_PART_END in slug:
+        raise BuiltInRefused(ID_CODE, (
+            f"Module {module_id} cannot have tables: its slug has two hyphens in a row, which would write the double "
+            "underscore that marks where a slug ends in a table's name."))
+    return f"{TABLE_PREFIX_START}{parsed.namespace}{ID_PART_END}{slug}{ID_PART_END}"
 
 
 def version_table_of(module_id: str) -> str:
-    """The table the module's chain records its revision in, ``m_<namespace>_<slug>_version``."""
+    """The table the module's chain records its revision in, ``m_<namespace>__<slug>__version``."""
     return f"{table_prefix(module_id)}{VERSION_TABLE_END}"
+
+
+def is_table_of(prefix: str, name: str) -> bool:
+    """Whether ``name`` is a name the module with this prefix may use: its version table, or the prefix then a name
+    of the grammar, at most Postgres's 63 characters in all."""
+    tail = name[len(prefix):] if name.startswith(prefix) else ""
+    return len(name) <= POSTGRES_NAME_MAX and (tail == VERSION_TABLE_END or bool(_TABLE_NAME.fullmatch(tail)))
 
 
 def checked_chain(module_id: str, metadata: MetaData, migrations: Path) -> TableChain:
@@ -137,10 +158,11 @@ def _refuse_table(module_id: str, table: Table, prefix: str, version_table: str)
     if name == version_table:
         raise BuiltInRefused(TABLES_CODE, (
             f"Module {module_id} may not have the table {_named(name)}: that name is its chain's version table."))
-    if not name.startswith(prefix) or not _TABLE_TAIL.fullmatch(name[len(prefix):]):
+    if not name.startswith(prefix) or not _TABLE_NAME.fullmatch(name[len(prefix):]):
         raise BuiltInRefused(TABLES_CODE, (
             f"Module {module_id} may not have the table {_named(name)}: every table of it is named {prefix}<name>, "
-            "the name a lower-case letter, then lower-case letters, digits or underscores."))
+            "the name a lower-case letter, then lower-case letters, digits and single underscores, not ending in "
+            "one."))
     if len(name) > POSTGRES_NAME_MAX:
         raise BuiltInRefused(TABLES_CODE, (
             f"Module {module_id} may not have the table {_named(name)}: it is {len(name)} characters long, and "
@@ -215,31 +237,15 @@ def _database_url(url: Optional[str]) -> str:
 
 
 def _checked_apart(chains: Sequence[TableChain]) -> Tuple[TableChain, ...]:
-    """Every chain checked again, and none sharing a module id or another's table prefix."""
+    """Every chain checked again, and no module with two. Two modules' tables cannot overlap: no module's prefix
+    is the start of another's (``table_prefix``)."""
     checked = tuple(checked_chain(chain.module_id, chain.metadata, chain.migrations) for chain in chains)
     module_ids = [chain.module_id for chain in checked]
     twice = sorted({module_id for module_id in module_ids if module_ids.count(module_id) > 1})
     if twice:
         raise BuiltInRefused(
             TABLES_CODE, f"Module {twice[0]} registers its tables twice: a module has one migration chain.")
-    for chain in checked:
-        for other in checked:
-            _refuse_overlap(chain, other)
     return checked
-
-
-def _refuse_overlap(chain: TableChain, other: TableChain) -> None:
-    """Refuse a table of ``chain`` whose name starts with ``other``'s longer prefix: ``a.b``'s ``m_a_b_c_x`` beside
-    ``a.b-c``, whose every table starts ``m_a_b_c_``. ``a.b-c``'s own tables start with ``a.b``'s shorter prefix too,
-    and are its own."""
-    prefix = table_prefix(other.module_id)
-    if len(prefix) <= len(table_prefix(chain.module_id)):
-        return
-    taken = sorted(name for name in chain.metadata.tables if name.startswith(prefix))
-    if taken:
-        raise BuiltInRefused(TABLES_CODE, (
-            f"Module {chain.module_id} may not have the table {_named(taken[0])}: its name starts with {prefix}, "
-            f"the prefix of module {other.module_id}."))
 
 
 def relations_of(connection: Connection) -> FrozenSet[Tuple[str, str]]:
@@ -249,15 +255,15 @@ def relations_of(connection: Connection) -> FrozenSet[Tuple[str, str]]:
 
 
 def refuse_strays(chain: TableChain, before: FrozenSet[Tuple[str, str]], after: FrozenSet[Tuple[str, str]]) -> None:
-    """Refuse a chain whose migrations made or dropped a table off its prefix: raised inside the chain's
-    transaction, so nothing of the run is kept."""
+    """Refuse a chain whose migrations made or dropped a table that is not its own (``is_table_of``): raised inside
+    the chain's transaction, so nothing of the run is kept."""
     prefix = table_prefix(chain.module_id)
-    made = sorted(f"{schema}.{name}" for schema, name in after - before if not name.startswith(prefix))
-    dropped = sorted(f"{schema}.{name}" for schema, name in before - after if not name.startswith(prefix))
+    made = sorted(f"{schema}.{name}" for schema, name in after - before if not is_table_of(prefix, name))
+    dropped = sorted(f"{schema}.{name}" for schema, name in before - after if not is_table_of(prefix, name))
     if made:
         raise BuiltInRefused(TABLES_CODE, (
-            f"Module {chain.module_id}'s migrations made the table {_named(made[0])}, whose name does not start "
-            f"with {prefix}: nothing of that run was kept."))
+            f"Module {chain.module_id}'s migrations made the table {_named(made[0])}, which is not named "
+            f"{prefix}<name> by the rule: nothing of that run was kept."))
     if dropped:
         raise BuiltInRefused(TABLES_CODE, (
             f"Module {chain.module_id}'s migrations dropped the table {_named(dropped[0])}, which is not the "
@@ -266,6 +272,6 @@ def refuse_strays(chain: TableChain, before: FrozenSet[Tuple[str, str]], after: 
 
 __all__ = [
     "CHAIN_ATTRIBUTE", "CHAIN_ENVIRONMENT", "CONNECTION_ATTRIBUTE", "POSTGRES_NAME_MAX", "TableChain",
-    "chain_config", "checked_chain", "refuse_strays", "relations_of", "table_prefix", "upgrade_chain",
+    "chain_config", "checked_chain", "is_table_of", "refuse_strays", "relations_of", "table_prefix", "upgrade_chain",
     "upgrade_chains", "version_table_of",
 ]

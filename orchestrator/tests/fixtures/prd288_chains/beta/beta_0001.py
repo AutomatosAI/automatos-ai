@@ -11,7 +11,7 @@ down_revision = None
 branch_labels = None
 depends_on = None
 
-TABLE = "m_prd288_tables_beta_notes"
+TABLE = "m_prd288__tables_beta__notes"
 
 
 def upgrade() -> None:

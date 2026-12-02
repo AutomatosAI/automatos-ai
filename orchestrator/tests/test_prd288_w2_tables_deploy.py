@@ -50,7 +50,7 @@ from tests.fixtures.prd288_chains import (
     stray_metadata,
 )
 
-MODULE_TABLE_START = "m_prd288_tables_"
+MODULE_TABLE_START = "m_prd288__tables_"
 # Every table these tests may make. The stray module's table is off its prefix on purpose (its chain is refused
 # and rolled back); it is dropped by its own constant too, should a run ever keep it.
 MADE_TABLES = (ALPHA_ITEMS, ALPHA_VERSION, BETA_NOTES, BETA_VERSION, STRAY_VERSION)

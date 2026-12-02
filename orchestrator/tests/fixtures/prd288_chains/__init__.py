@@ -17,20 +17,20 @@ HERE = Path(__file__).resolve().parent
 
 ALPHA_ID = "prd288.tables-alpha"
 ALPHA_MIGRATIONS = HERE / "alpha"
-ALPHA_ITEMS = "m_prd288_tables_alpha_items"
-ALPHA_VERSION = "m_prd288_tables_alpha_version"
+ALPHA_ITEMS = "m_prd288__tables_alpha__items"
+ALPHA_VERSION = "m_prd288__tables_alpha__version"
 ALPHA_FIRST, ALPHA_SECOND = "alpha_0001", "alpha_0002"
 
 BETA_ID = "prd288.tables-beta"
 BETA_MIGRATIONS = HERE / "beta"
-BETA_NOTES = "m_prd288_tables_beta_notes"
-BETA_VERSION = "m_prd288_tables_beta_version"
+BETA_NOTES = "m_prd288__tables_beta__notes"
+BETA_VERSION = "m_prd288__tables_beta__version"
 BETA_FIRST = "beta_0001"
 
 STRAY_ID = "prd288.tables-stray"
 STRAY_MIGRATIONS = HERE / "stray"
 STRAY_TABLE = "prd288_stray_not_prefixed"
-STRAY_VERSION = "m_prd288_tables_stray_version"
+STRAY_VERSION = "m_prd288__tables_stray__version"
 
 
 def alpha_metadata() -> MetaData:
