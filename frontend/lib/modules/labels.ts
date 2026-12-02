@@ -89,16 +89,19 @@ export function installRequestedSentence(request: { readonly task_id: number; re
   return `Install requested: Task ${request.number ?? request.task_id}.`
 }
 
-/** The reason of each state that is false, in the order present, allowed, on; blank reasons left out. */
+/**
+ * The reason of the first state that is false, in the server's order: allowed, present, on. That is the
+ * state the row's word names; the server also sends a reason for the later ones, which is noise here.
+ * A blank reason gives none.
+ */
 export function falseReasons(row: Pick<ModuleRow, 'present' | 'allowed' | 'on'>): string[] {
-  const flags: readonly ModuleStateFlag[] = [row.present, row.allowed, row.on]
-  return flags
-    .filter((flag) => !flag.value && typeof flag.reason === 'string' && flag.reason.trim() !== '')
-    .map((flag) => flag.reason as string)
+  const flags: readonly ModuleStateFlag[] = [row.allowed, row.present, row.on]
+  const first = flags.find((flag) => !flag.value)
+  return first && typeof first.reason === 'string' && first.reason.trim() !== '' ? [first.reason] : []
 }
 
 /**
- * Why the caller can't use a module (`visible` false): each state's reason that is false, or, when all
+ * Why the caller can't use a module (`visible` false): the reason of the state that is false, or, when all
  * three hold, that their role holds none of its permission keys.
  */
 export function notVisibleReasons(row: Pick<ModuleRow, 'present' | 'allowed' | 'on'>): string[] {

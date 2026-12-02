@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  NOT_READY_HERE,
   ROLE_HAS_NO_ACCESS,
   falseReasons,
   installRequestedSentence,
@@ -15,7 +16,8 @@ import {
 } from '../labels'
 import { leftOutSentence, partTitle } from '../parts'
 import { UNREADABLE_MODULE, UNREADABLE_MODULES, moduleOf, modulesOf } from '../rows'
-import { NOT_ALLOWED_REASON, ROWS_BY_STATE, moduleRow } from './module-row-fixture'
+import type { ModuleRow } from '../types'
+import { NOT_ALLOWED_REASON, NOT_PRESENT_REASON, ROWS_BY_STATE, moduleRow } from './module-row-fixture'
 
 describe('reading the answers (rows.ts)', () => {
   it('reads the list as { modules }', () => {
@@ -40,14 +42,26 @@ describe('reading the answers (rows.ts)', () => {
 })
 
 describe('the rules behind the words (labels.ts, parts.ts)', () => {
-  it('gives the reason of each state that is false, and no other', () => {
-    expect(falseReasons(ROWS_BY_STATE.not_allowed)).toEqual([NOT_ALLOWED_REASON])
+  it('gives one reason: the first state that is false, in the order allowed, present, on', () => {
+    const NOT_ON = 'No one has switched it on in this workspace.'
+    // The server sends the `on` reason whenever a module is not on, so each row also carries it.
+    const withOnReason = (row: ModuleRow): ModuleRow => ({ ...row, on: { value: false, reason: NOT_ON } })
+    expect(falseReasons(withOnReason(ROWS_BY_STATE.not_allowed))).toEqual([NOT_ALLOWED_REASON])
+    expect(falseReasons(withOnReason(ROWS_BY_STATE.not_present))).toEqual([NOT_PRESENT_REASON])
+    expect(falseReasons(ROWS_BY_STATE.off)).toEqual([ROWS_BY_STATE.off.on.reason])
     expect(falseReasons(ROWS_BY_STATE.on)).toEqual([])
+    expect(falseReasons(ROWS_BY_STATE.read_only)).toEqual([])
     expect(falseReasons(moduleRow({ on: { value: false, reason: '  ' } }))).toEqual([])
   })
 
   it('says why the caller cannot use a module, or that their role is why', () => {
-    expect(notVisibleReasons(ROWS_BY_STATE.not_allowed)).toEqual([NOT_ALLOWED_REASON])
+    const NOT_ON = 'No one has switched it on in this workspace.'
+    const notAllowed = { ...ROWS_BY_STATE.not_allowed, on: { value: false, reason: NOT_ON } }
+    const notPresent = { ...ROWS_BY_STATE.not_present, on: { value: false, reason: NOT_ON } }
+    expect(notVisibleReasons(notAllowed)).toEqual([NOT_ALLOWED_REASON])
+    expect(notVisibleReasons(notPresent)).toEqual([NOT_PRESENT_REASON])
+    expect(notVisibleReasons(ROWS_BY_STATE.off)).toEqual([ROWS_BY_STATE.off.on.reason])
+    expect(notVisibleReasons(moduleRow({ on: { value: false, reason: null } }))).toEqual([NOT_READY_HERE])
     expect(notVisibleReasons(moduleRow({ on: { value: true, reason: null }, visible: false }))).toEqual([
       ROLE_HAS_NO_ACCESS,
     ])
