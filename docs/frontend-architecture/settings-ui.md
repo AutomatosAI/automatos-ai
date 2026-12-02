@@ -51,7 +51,7 @@ graph TD
     A --> G[Orchestrator Tab]
     A --> H[Webhooks Tab]
     A --> I[API keys Tab]
-    A --> I2[Model keys Tab]
+    A --> I2[Models Tab]
     A --> J[Credentials Tab]
     A --> K[Channels Tab]
     A --> L[Notifications Tab]
@@ -290,11 +290,17 @@ Sources:
 * [frontend/components/settings/ApiKeyManager.tsx]()
 * [frontend/components/settings/api-keys/]()
 
-## Model keys Tab
+## Models Tab
 
-`ApiKeysSettingsTab` holds the person's own model-provider keys (BYOK): OpenRouter, Anthropic, OpenAI and the other providers in the registry. A toggle per provider chooses which key chat and agents use. It is in both editions, at `/settings?tab=model-keys`. The platform's own provider keys are under System Settings → API Keys, for admins.
+`ModelsTab` (PRD-287 §4.5; the Model keys tab before it) is at `/settings?tab=models` in both editions; an old `/settings?tab=model-keys` link lands there and the address is rewritten (`MOVED_SETTINGS_TABS` in `use-settings-tab.ts`). Top to bottom:
+
+1. **Header**: how many models this workspace can use, from how many providers (the catalogue's `provider_groups`). A system admin also sees when the list was last updated and **Update list**, which refreshes each provider's list in turn (`POST /api/marketplace/llm/sync/{provider}`).
+2. **Default model**: the model Auto runs on, in the closed model field, with "Reset to this install's default". It reads and saves the same setting as Auto's settings (`PUT /api/workspaces/current/orchestrator`); an editor or member sees it and cannot change it.
+3. **Providers** (`ApiKeysSettingsTab`): one block per provider with how many of its models the workspace can use, who pays, the state of the workspace's own key and its saved endpoint or address (for key managers), then the key row it always had (masked key, "use my key", Test, Delete, your own model server's Models). An owner or admin gets **Add key** and **Replace**: Replace saves the new key, and deletes the old one only after the new one passes; a new key that fails is removed and the old one kept. Azure OpenAI adds "Your deployments" (on the workspace's own Azure key) and, for a system admin, "This install's deployments". Where the install keeps keys to itself, nobody is offered a key and the card says so. The platform's own provider keys stay under System Settings → API Keys, for admins.
+4. **All models**: the model popup's list and details, to read and search; `?model=<provider>:<model id>` (or a bare model id) opens that model.
 
 Sources:
+* [frontend/components/settings/models/models-tab.tsx]()
 * [frontend/components/settings/ApiKeysSettingsTab.tsx]()
 
 ## Session Mode Tab

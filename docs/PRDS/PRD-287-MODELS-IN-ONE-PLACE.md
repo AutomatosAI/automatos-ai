@@ -487,11 +487,25 @@ Every story ships with the test that fails without it. CI is the gate.
     `GET /api/marketplace/llm/installed` from these screens (Settings' own-server dialog still reads it).
     Nothing was run: the tests run in CI.
 - **US-304: Settings → Models** (§4.5, sections 1, 3, 4 and 6).
-  - [ ] Replace deletes the old key only after the new one passes.
+  - [x] Replace deletes the old key only after the new one passes.
   - [ ] Seen in a browser on a local install.
+  - As built (no design round: the app's own components): `frontend/components/settings/models/`. The tab is
+    `models`; an old `?tab=model-keys` link lands there and the address is rewritten (`MOVED_SETTINGS_TABS`).
+    Header: usable models and providers from `provider_groups`; a system admin sees when the list was last
+    updated and Update list (the existing per-provider sync, in turn). Default model: Auto's model through the
+    closed field and `PUT /api/workspaces/current/orchestrator`, with "Reset to this install's default"; the read
+    says no "follows" flag, so the field compares with `/api/models/platform-default`. Providers: the Model keys
+    card restructured into one block per provider (key state, who pays, count, saved endpoint for key
+    managers through a new `base_url` on the key read). Replace is the screen's: `POST /api/keys` with the new
+    key; if its check does not pass the new row is deleted and the old key kept; if it passes the old keys are
+    deleted (the backend allows several keys for one provider). A passing key switches "use my key" on, as a
+    first key does. Azure: "Your deployments" (workspace routes, writable on the workspace's own Azure key)
+    and, for a system admin, "This install's deployments" (US-307). All models: the popup's list and details
+    read only (`READ_ONLY` pick mode, the one change in `components/models/`); `?model=` opens one. Not drawn:
+    Bedrock's region (no read exposes it). Sections 2 and 5 are Wave 4's. Nothing was run: the tests run in CI.
 - **US-305: The Marketplace loses LLMs** (D4).
   - [x] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
-  - [ ] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.
+  - [x] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.
   - [ ] The Marketplace's remaining tabs, deep links and share cards pass their existing tests.
   - As built: the tab, its four files, the LLM deep-link opener and loader, `llmOf`, `llms` in the public types
     and the backend read `services/marketplace_public/llms.py` (with `LLM_FIELDS` and `LLM_CAPABILITY_FIELDS`)
@@ -499,7 +513,7 @@ Every story ships with the test that fails without it. CI is the gate.
     manifest is unchanged (`/{type}` stays). `/marketplace?tab=llms` goes to `/settings?tab=models`, `&item=<key>`
     carried as `&model=<key>`, through the retired-tab redirect the Applications links use (`retiredTabTarget`,
     `lib/settings/models-links.ts`); a signed-out visitor signs in first, as for any page but `/marketplace`
-    (`retired-llms-link.test.ts`). `?tab=model-keys` belongs to the Models tab (US-304). A package's model member
+    (`retired-llms-link.test.ts`). `?tab=model-keys` lands on `?tab=models` with its other parameters (US-304, `settings-panel-tab-param.test.tsx`). A package's model member
     is still listed, with "Needs a key for its provider. This package does not install it."; the installer still
     adds the model until US-404. The tests that named the LLMs tab were changed with it; CI has not run them yet.
 - **US-307: Deployments on the install's own Azure** (D29).
