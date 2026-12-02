@@ -1,6 +1,6 @@
 # PRD-288: The module host — modules and their parts in one Studio
 
-**Status:** Draft for review, 2 Dec 2026. Nothing is built. It specifies core's share of the module design of 2 Dec 2026. Gerard accepted that design's recommendations on 2 Dec 2026, and they stand until he changes them; the decisions here (§7) follow them.
+**Status:** Draft for review, 2 Dec 2026. The Wave 1 build started on 2 Dec 2026, to the contract in §9; nothing is merged. It specifies core's share of the module design of 2 Dec 2026. Gerard accepted that design's recommendations on 2 Dec 2026, and they stand until he changes them; the decisions here (§7) follow them.
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 288 is the next free number: 287 is "Models in one place". Also read: `automatos-enterprise` `main @ b77ce28` (ENT-005, ENT-010, `docs/war-room.md`, `docs/messaging.md`).
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -96,13 +96,17 @@ A module's manifest is `module.json`: the module card of ENT-005, on the Marketp
 {
   "bundle": 1,
   "type": "module",
-  "externalId": "automatos.example",
+  "externalId": "5f0c2a9e7b414d6f8a3e1c0b9d2f4a67",
   "version": "0.1.0",
   "name": "Example",
   "description": "One sentence a person reads on the Modules screen.",
-  "publisher": "Automatos",
+  "category": "operations",
+  "icon": "box",
+  "tags": [],
+  "publisher": {"name": "Automatos"},
   "module": {
     "schema": "automatos-module/v1",
+    "id": "automatos.example",
     "needs": {"core": ">=0.14.0", "modules": [], "optional": []},
     "parts": [
       {"socket": "records", "form": "data", "files": [{"path": "records.json", "sha256": "..."}]},
@@ -110,11 +114,12 @@ A module's manifest is `module.json`: the module card of ENT-005, on the Marketp
       {"socket": "marketplace-item", "form": "data", "files": [{"path": "agents/helper.json", "sha256": "..."}]}
     ],
     "permissions": ["automatos.example:read", "automatos.example:manage"],
-    "scopes": ["records:write"]
+    "scopes": ["tasks:write"]
   }
 }
 ```
 
+- **The envelope is the Marketplace's own, unchanged** **[T]**: `externalId` is 32 hex characters, `publisher` is an object, and `category`, `icon` and `tags` are required. So the module's id, `<namespace>.<slug>`, is `module.id` (D12). §9.1 has the full rules.
 - **Read as data.** Installing never runs a module's code.
 - **Points at each part's file and never adds a field to it.** A pack stays a pack, a theme stays a theme **[E]**.
 - **Holds no host, no key and nothing that exists only in one workspace** **[E]**.
@@ -352,6 +357,24 @@ These follow the module design of 2 Dec 2026. Gerard accepted its recommendation
 | D10 | May a customer change a module's pages? | Yes, the view only, never the data rules. An upgrade never overwrites a workspace's version, and a module can lock a page. A page that shows a module's evidence is locked by default |
 | D11 | The page document format | Settled once, for module pages and described dashboards together, before Wave 3. An outside format's missing renderers become Wave 3 stories |
 
+**Made while planning the Wave 1 build (2 Dec 2026), from a read of the code.** Each is a recommendation that stands until Gerard changes it. §9 has the detail.
+
+| # | Decision | Decided |
+|---|---|---|
+| D12 | Where the module's id is written | In the body, as `module.id`. The Marketplace's envelope is not changed: its `externalId` stays 32 hex characters |
+| D13 | Whose signature the `automatos` namespace needs | A key in the install's list of trusted signing keys, the list themes use. The signed text names its own form, so a theme's signature is never a module's. No admin may add an unsigned `automatos` module |
+| D14 | The core version a module needs | `>=X.Y.Z` only. A build with no release version (a development build) cannot be compared: the module is accepted and its row says the version is unknown |
+| D15 | Which scopes a manifest may list | Only scopes core can already give a server key. `records`, `audit`, `approvals` and `notify` scopes arrive with the routes that honour them |
+| D16 | Which roles hold a module's permission keys | By the key's name: `read` from viewer up, `write` from editor up, `manage` and every other name for admins and owners. A workspace cannot change this yet |
+| D17 | What a module key is | A server key that carries its module's id. Switching on asks for a fresh sign-in check, as making a key does. The key is refused when its module is not present, allowed and on, and its writes are refused while the module is read-only. Each write it makes leaves an audit row that names the module |
+| D18 | The hosted answer | A plan may list module ids. A plan that lists none gives core's default answer. No plan is changed in Wave 1 |
+| D19 | Which list is the one menu | Studio's, as it is today: the same entries, labels, groups and order. The classic rail and the classic phone menu keep their icons, their short labels and their own Docs and Settings links. §9.4 lists what changes on them |
+| D20 | What Automatos Go draws | Its own rows, as today, then a section for each module. Core's web entries have no native page on the phone, and Go shows no row that opens nothing |
+| D21 | Where the Modules screen is | A tab in Settings |
+| D22 | What discovery says | That this install serves a menu and modules. Which modules it has is told only to a signed-in person |
+| D23 | A module's menu entries in Wave 1 | One, the module's own page. More arrive with built-in pages (Wave 2) and described pages (Wave 3) |
+| D24 | How the operator adds a module | One route takes a module's package: its manifest and the files it lists. A manifest alone makes the module known and not present, so a workspace can ask for it |
+
 ---
 
 ## 8. How we will know it worked
@@ -359,3 +382,190 @@ These follow the module design of 2 Dec 2026. Gerard accepted its recommendation
 - **A module needs no change to the host.** The first real module adds its parts without changing the menu, the Modules screen or the loader. If it needs a change, the host was missing something, and this PRD is updated.
 - **One menu everywhere.** Studio, the classic rail, the phone-width menu, every theme and Automatos Go show the same module entries.
 - **Core runs alone.** The CI job that removes built-in code stays green.
+
+---
+
+## 9. The Wave 1 contract
+
+Written on 2 Dec 2026 while planning the Wave 1 build, from a read of `main @ 22d01d5c7`. It says exactly what Wave 1 builds. Where it differs from §4, this section holds, and §7 records the difference as a decision (D12 to D24).
+
+### 9.1 The manifest
+
+The manifest is checked in two steps: its shape, by the Marketplace's own bundle check with a new `module` type **[T]** (`services/marketplace_bundles/schema.py`, `validate.py`); then its meaning, by the module host. Either refusal names the field and the name that broke the rule.
+
+**The body, `module`:**
+
+| Field | Rule |
+|---|---|
+| `schema` | `automatos-module/v1` |
+| `id` | `<namespace>.<slug>`. The namespace is a lower-case letter, then up to 19 letters, digits or hyphens. The slug is the same, up to 29. This keeps the cluster namespace `automatos-m-<namespace>-<slug>` inside 63 characters |
+| `needs.core` | `>=X.Y.Z` |
+| `needs.modules`, `needs.optional` | Module ids, at most 20 in each. No id is in both, and none is the module's own |
+| `parts` | 1 to 50 |
+| `permissions` | At most 20. Each is `<id>:<name>`, the name a lower-case letter then up to 31 letters, digits, `_` or `-` |
+| `scopes` | At most 20. Each is a scope core can give a server key today (D15) |
+
+**A part:**
+
+| Field | Rule |
+|---|---|
+| `socket` | One of `theme`, `marketplace-item`, `partner-pack`, `signal-source`, `fix-template`, `adapter`, `metric-source`, `records`, `screens`, `service` |
+| `form` | `data`, `service` or `built-in`. `records` takes only `data`; `screens` takes `data` or `built-in`; `service` takes only `service` |
+| `files` | A data part lists 1 to 100 files, each a relative `path` and its `sha256`. A path appears once in a manifest. A service part lists none |
+| `chart`, `images` | A service part names its chart and its images. No other part does |
+| `needs` | Optional. Module ids from `needs.optional`: the part is left out while one of them is absent |
+
+**The signature** travels beside the manifest, never inside it:
+
+```json
+{"form": "automatos-module-signature/v1", "algorithm": "ed25519", "keyId": "ed25519:…", "signature": "…"}
+```
+
+- It is an Ed25519 signature over the canonical text of `{form, id, version, digest}`. The digest is the sha256 of the manifest's canonical bytes, so it covers every file the manifest lists.
+- It is checked against the install's trusted signing keys, the list themes use **[T]** (`services/themes/signature_verify.py`). A key the revocation feed has revoked does not count.
+- **The `automatos` namespace** is refused without a signature that an active key verifies. Nobody's role changes that (D13).
+- **Any other namespace** may be unsigned, and its row then says "not reviewed". A signature that does not verify is refused.
+
+**Needs:**
+- A package whose hard need the install does not know is refused, and the refusal names both modules.
+- A module is not switched on while a hard need is off in that workspace, and not switched off while a module that needs it is on. Each refusal names both.
+- A part whose `needs` names an absent optional module is left out. The module's row lists each part left out and the module it waits for.
+
+**The core version.** Core's version is `AUTOMATOS_VERSION` **[T]**. On a release build it is `X.Y.Z`, and a module that needs a newer one is refused before anything is stored. On any other build it is `dev` or a commit id and cannot be compared: the module is accepted, and its row says the version is unknown (D14).
+
+### 9.2 What is stored
+
+| Table | Holds |
+|---|---|
+| `module_packages` | One row for each module the install knows: its id, version, manifest, the text of its files, the key that signed it, and whether the operator has confirmed its services run |
+| `workspace_modules` | One row for a workspace and a module: on or off, who switched it and when, and the open install request |
+| `sdk_api_keys.module_id` | New, empty for every key that exists. It marks a module's key |
+
+A package's files are data and are stored as text. Wave 1 checks each against its `sha256` and holds it. Nothing reads inside a records or a screens file before Wave 3.
+
+**Present** means: every file the manifest lists is stored and matches; the operator has confirmed every service part; and the module has no built-in part, because nothing loads one before Wave 2. A manifest alone, with no files, is a module the install knows and does not have (D24).
+
+### 9.3 Routes
+
+Every route is scoped to the caller's workspace.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /api/modules` | Any member | Every module the install knows, with its states for this workspace |
+| `GET /api/modules/{id}` | Any member | One module |
+| `POST /api/modules/{id}/on` | A workspace manager, after a fresh sign-in check | Switches it on. The body carries the scopes the person was shown; when they are not the manifest's, nothing happens and the answer says to look again. Mints the module key when the manifest lists scopes, and returns the secret once |
+| `POST /api/modules/{id}/off` | A workspace manager | Switches it off and revokes its key. Deletes nothing else |
+| `POST /api/modules/{id}/install-request` | A workspace manager | Files one board ticket for the operator, or returns the one already open |
+| `PUT /api/modules/{id}/package` | A system admin, after a fresh sign-in check | Adds or replaces the module's package: `{manifest, files, signature, services_confirmed}` |
+| `DELETE /api/modules/{id}/package` | A system admin, after a fresh sign-in check | Removes the package. Every workspace's row for the module stays |
+| `GET /api/menu` | Any member | The menu (§9.4) |
+
+"A workspace manager" holds `workspace:manage` **[T]**. "A system admin" passes `require_system_admin` **[T]**. A server key reaches none of these routes.
+
+**A module's row:**
+
+```json
+{
+  "id": "automatos.example", "name": "Example", "description": "…", "icon": "box",
+  "version": "0.1.0", "publisher": "Automatos", "reviewed": true,
+  "href": "/m/automatos/example",
+  "state": "off",
+  "present": {"value": true, "reason": null},
+  "allowed": {"value": true, "reason": null},
+  "on": {"value": false, "reason": null},
+  "read_only": false,
+  "visible": false,
+  "core_version": {"needs": ">=0.14.0", "known": true},
+  "needs": {"modules": [], "optional": []},
+  "parts": [{"socket": "records", "form": "data", "files": ["records.json"], "left_out_for": null}],
+  "permissions": ["automatos.example:read", "automatos.example:manage"],
+  "scopes": ["tasks:write"],
+  "key": null,
+  "install_request": null,
+  "contact": null
+}
+```
+
+- `state` is the one word the Modules screen shows: `not_allowed`, `not_present`, `off`, `on` or `read_only`, tried in that order except that `read_only` comes before `off` and `on`.
+- A `reason` is a sentence for a person, present whenever its `value` is false.
+- `visible` is true when the module is present, allowed and on, and the caller's role holds one of its permission keys (D16).
+- `key` is `{id, prefix, scopes_match}` while the module is on and has a key, and only a workspace manager is told. `scopes_match` is false after an upgrade changed the manifest's scopes: a minted key is never widened, and the row says to switch the module off and on again.
+- `install_request` is `{task_id, number}` while a request is open.
+- `contact` is the install's `MODULES_CONTACT` setting, shown under "Ask for it".
+
+**Switching on answers** `{"module": <row>, "key": {"id", "prefix", "secret"} | null}`.
+
+**The install request** is a board ticket in the asking workspace: in the Inbox, for a person to review, tagged `module-install` and `module:<id>`. Its text names the module and version, what the install is missing, and the change that adds it. Asking again while that ticket is open returns it and files nothing.
+
+**The module key** (D17):
+- It is a server key named for its module, holding exactly the manifest's scopes.
+- A manager cannot revoke it from the API keys screen: the answer says to switch the module off.
+- A request made with it is refused, with the reason, when its module is not present, allowed and on in that workspace. While the module is read-only, its reads work and its writes are refused.
+- Each write it makes leaves an audit row that names the module, the key and the route. A ticket it files is also tagged `module:<id>`.
+
+**Audit.** Adding and removing a package, switching on and off, and an install request each write an audit row.
+
+### 9.4 The menu
+
+```json
+{
+  "schema": "automatos-menu/v1",
+  "sections": [
+    {"id": "operations", "label": "OPERATIONS", "module": null, "entries": [
+      {"id": "chat", "label": "Chat", "short_label": "Chat", "description": "Your AI workspace",
+       "href": "/chat", "icon": "messages-square", "icon_key": "nav_chat", "external": false, "match": ["/chat"]}
+    ]},
+    {"id": "automatos.example", "label": "EXAMPLE",
+     "module": {"id": "automatos.example", "name": "Example", "version": "0.1.0", "read_only": false},
+     "entries": [
+      {"id": "automatos.example", "label": "Example", "short_label": "Example", "description": "…",
+       "href": "/m/automatos/example", "icon": "box", "icon_key": null, "external": false, "match": ["/m/automatos/example"]}
+    ]}
+  ],
+  "footer": [
+    {"id": "docs", "label": "Docs", "short_label": "Docs", "description": null,
+     "href": "https://docs.automatos.app", "icon": "book-open", "icon_key": null, "external": true, "match": []}
+  ]
+}
+```
+
+- **Core's entries are Studio's menu as it is today** **[T]** (`frontend/lib/studio-menu.ts`): the same eleven entries in three groups, and Docs and Settings at the foot (D19).
+- **Core decides who sees an entry**, with the rules the browser applies today: Team needs an edition with several people and a plan that shows it; Analytics needs a plan that shows it; Workspace Admin needs the hosted edition and a system admin; Settings needs a system admin. A plan hides an entry only when it says so.
+- **`match`** lists the paths an entry is active on: its own page and the pages under it. It replaces the rules written in the browser today, with the same results.
+- **`icon`** is a name the browser and the phone map to their own icon. An unknown name draws a default. **`icon_key`** is the name an admin's icon setting uses for a core entry **[T]**.
+- **A module's section** comes after core's, one for each module the caller may see, with one entry in Wave 1 (D23).
+
+**In the browser:**
+- The three fixed lists are deleted. Studio's sidebar, the classic rail, the classic phone menu and `useCoreNav()` read this document.
+- The last menu a person was served is kept on their device and drawn at once on the next visit, then refreshed. If no menu can be loaded and none is kept, the rail says so and offers to try again.
+- `useCoreNav()` and `resolveActiveNavId()` keep their shapes, so no theme and no SDK version changes. A module's section reaches a theme as one more group.
+
+**What changes on the classic rail and the classic phone menu,** because their lists differ from Studio's today:
+- The classic rail says "Command Centre", as Studio does.
+- The classic phone menu takes Studio's order, and shows Workspace Admin to a system admin on the hosted edition.
+- An entry is marked active on its sub-pages too, as in Studio.
+- Unchanged: each rail's icons and an admin's own icon choices, the phone menu's short labels, the Chat History button, and the Docs and Settings links at the foot of both.
+
+**A module's page in Wave 1** is the host's own, at `/m/<namespace>/<slug>`: the module's name, version and state, the parts it has, and any part left out. When the caller may not see the module, the page says why.
+
+### 9.5 The one question
+
+`may_use(workspace, module)` answers `allowed`, `read_only` and a reason.
+
+| Order | Who answers | The answer |
+|---|---|---|
+| 1 | A provider registered at start-up (none in open core) | Its own |
+| 2 | The hosted edition | The workspace's plan: a plan that lists module ids allows those; a plan that lists none gives core's default (D18) |
+| 3 | Core's default | A module made only of data parts is allowed. Any other is not, and the reason says so |
+
+Registration closes when start-up ends, and a second provider is an error, as for sign-in methods **[T]**.
+
+### 9.6 What Wave 1 leaves open
+
+Each of these is Gerard's to decide. None is settled by this section.
+
+1. **Three boxes of US-106 speak of records.** They are "switching off keeps every record", "deleting a module's data" and "export in read-only". Module records arrive in Wave 3 (US-301), so before then a module has no records to keep, export or delete. Wave 1 proves what exists: switching off deletes nothing (the module's state, the tickets it filed and its audit rows all stay), and a read-only module's key cannot write. Recommended: prove the three boxes with US-301.
+2. **No story puts a module's agents, Playbooks or packs into a workspace.** §4.5 says a switched-off module's agents and schedules stop, which assumes switching on installed them. No story in any wave does. Wave 1 stores those files and lists them on the module's page. Recommended: a story of its own, built before the first real module.
+3. **Automatos Go.** Core serves the menu and tells the phone it does. Drawing it is a change in the Go repository (D20).
+4. **The browser's edition.** The menu no longer depends on what was fixed when the frontend was built. Everything else that does (the sign-in pages, for one) is unchanged.
+5. **The operator has no screen.** A package is added through its route.
