@@ -257,6 +257,7 @@ def _allowed_install_rows(db: Any, policy: InstallModelPolicy) -> List[Any]:
     """The install's active rows for the models the lock allows, the default one marked. A model with
     no row (its entry was refused, which start-up does not let pass) is logged and left out."""
     from core.llm import own_server_models as own
+    from core.llm.suggested_models import keep_in_step_with_lock
 
     rows = []
     for model_id in policy.allowed_models:
@@ -266,6 +267,7 @@ def _allowed_install_rows(db: Any, policy: InstallModelPolicy) -> List[Any]:
                            "it can't run until the list holds it", model_id)
             continue
         row.is_default = model_id == policy.default_model
+        keep_in_step_with_lock(db, row, row.is_default)  # PRD-287 R12: the lock's default is the suggested one
         rows.append(row)
     return rows
 
@@ -281,6 +283,7 @@ def _deactivate_the_rest(db: Any, allowed_ids: set) -> int:
         if row.id not in allowed_ids:
             row.status = own.INACTIVE
             row.is_default = False
+            row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             count += 1
     return count
 

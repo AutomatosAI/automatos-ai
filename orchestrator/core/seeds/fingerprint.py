@@ -74,6 +74,7 @@ INPUT_FILES = (
     "core/llm/own_server_catalog.py",
     "core/llm/own_server_lock.py",
     "core/llm/own_server_models.py",
+    "core/llm/suggested_models.py",
     "core/monitoring/request_log_guard.py",
     "core/services/anthropic_catalog_sync.py",
     "core/workspaces/audit.py",

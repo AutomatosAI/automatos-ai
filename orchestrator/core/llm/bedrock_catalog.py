@@ -555,6 +555,9 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
         for attr, val in fields.items():
             setattr(row, attr, val)
         db.flush()
+    from core.llm.suggested_models import keep_in_step_with_lock
+
+    keep_in_step_with_lock(db, row, is_default)  # PRD-287 R12: the lock's default is Bedrock's suggested model
     return row
 
 
@@ -639,6 +642,7 @@ def sync_locked_bedrock_catalog(
         if model_row.id not in allowed_db_ids:
             model_row.status = INACTIVE_STATUS
             model_row.is_default = False
+            model_row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             deactivated_models += 1
 
     ws_installed, ws_deactivated = _sync_default_workspace_models(db, default_workspace_id, allowed_rows)
