@@ -568,9 +568,13 @@ def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
 
 
 def _insert(db: Any, fields: Dict[str, Any]) -> Any:
+    from sqlalchemy import null
+
     from core.models.core import LLMModel, WorkspaceModel
 
-    row = LLMModel(**fields)
+    # A fact given as None is stored empty. Handed a plain None, the ORM writes the column's default
+    # instead (False for an ability), and "not known" would be stored as "no".
+    row = LLMModel(**{column: null() if value is None else value for column, value in fields.items()})
     db.add(row)
     db.flush()
     db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True, source="marketplace"))
