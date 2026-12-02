@@ -9,9 +9,9 @@ this order, the first that answers wins:
    (``close_registration``, called by ``core/auth/sign_in_start_up.py``) or at the first question,
    whichever is first; after that it is ``RegistrationClosed``. A provider that fails, or answers
    anything but an ``Answer``, is a refusal with a reason, logged.
-2. **The hosted edition's plan** (the ``module_entitlement`` capability is ``plan``): a plan that
-   lists module ids (``services/plan_tiers.plan_modules``) allows those and no other. A plan that
-   lists none gives core's default.
+2. **The hosted edition's plan** (the ``module_entitlement`` capability is ``plan``): a plan with a
+   ``modules`` list (``services/plan_tiers.plan_modules``) allows exactly the ids in it and no other;
+   an empty list allows none. Only a plan with no list gives core's default.
 3. **Core's default.** A module made only of data parts is allowed. Any other is not, and the reason
    says so.
 
@@ -113,7 +113,7 @@ def default_answer(manifest: Manifest) -> Answer:
 @dataclass(frozen=True)
 class PlanListing:
     """A workspace plan's module ids, read once for a request that asks about many modules; ``ids`` is
-    None when the plan lists none, and core's default answers."""
+    None when the plan has no list, and core's default answers (an empty list allows no module)."""
 
     ids: Optional[FrozenSet[str]]
 

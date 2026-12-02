@@ -2,8 +2,9 @@
 
 * Core's default: a module made only of data parts is allowed; one with a service or built-in part
   is not, with the reason.
-* The hosted edition (``module_entitlement`` is ``plan``): a plan that lists module ids allows those
-  and no other; a plan that lists none gives the default. Other editions never read the plan.
+* The hosted edition (``module_entitlement`` is ``plan``): a plan with a list of module ids allows those
+  and no other, and an empty list allows none; only a plan with no list gives the default. Other
+  editions never read the plan.
 * A registered provider answers first: allowed, not allowed with its reason, read-only. A provider
   that fails is a refusal with a reason. A second provider, and one registered after start-up, are
   errors; start-up closes registration, and so does the first question.
@@ -95,14 +96,25 @@ def test_a_plan_that_lists_modules_allows_those_and_no_other(db, ws, monkeypatch
     assert (refused.allowed, refused.reason) == (False, entitlement.PLAN_REFUSED)
 
 
-@pytest.mark.parametrize("listed", [None, []])
-def test_a_plan_that_lists_none_gives_the_default(db, ws, monkeypatch, listed):
+@pytest.mark.parametrize("listed", [None, "acme.one"])
+def test_a_plan_with_no_list_gives_the_default(db, ws, monkeypatch, listed):
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     _tiers(monkeypatch, **({} if listed is None else {"pro": listed}))
     _on_plan(db, ws, "pro")
 
     assert may_use(db, ws, parse_manifest(DATA_ONLY)).allowed is True
     assert may_use(db, ws, parse_manifest(WITH_SERVICE)).reason == entitlement.DEFAULT_REFUSED
+
+
+@pytest.mark.parametrize("listed", [[], ["", 7]])
+def test_a_plan_with_an_empty_list_allows_no_module(db, ws, monkeypatch, listed):
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
+    _tiers(monkeypatch, pro=listed)
+    _on_plan(db, ws, "pro")
+
+    for raw in (DATA_ONLY, WITH_SERVICE):
+        refused = may_use(db, ws, parse_manifest(raw))
+        assert (refused.allowed, refused.reason) == (False, entitlement.PLAN_REFUSED)
 
 
 def test_outside_the_hosted_edition_the_plan_is_never_read(db, ws, monkeypatch):
@@ -123,6 +135,7 @@ def test_plan_modules_reads_a_tiers_list_and_nothing_else():
     assert plan_tiers.plan_modules("pro", tiers) == ("acme.one", "acme.two")
     assert plan_tiers.plan_modules("business", tiers) is None  # not a list
     assert plan_tiers.plan_modules("basic", tiers) is None
+    assert plan_tiers.plan_modules("empty", {"empty": {"modules": []}}) == ()  # a list: it allows none
     assert plan_tiers.plan_modules("unknown", {"basic": {"modules": ["acme.one"]}}) == ("acme.one",)  # entry tier
 
 

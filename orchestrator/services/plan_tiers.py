@@ -274,19 +274,18 @@ def family_enabled(plan: Optional[str], family: str, tiers: Optional[dict] = Non
 
 
 def plan_modules(plan: Optional[str], tiers: Optional[dict] = None) -> Optional[Tuple[str, ...]]:
-    """The module ids a workspace on ``plan`` may use (PRD-288 D18), or None when the tier lists none.
+    """The module ids a workspace on ``plan`` may use (PRD-288 D18), or None when the tier has no list.
 
-    A tier may carry ``modules``, a list of module ids (``<namespace>.<slug>``). None, for a tier
-    without the key, with an empty list or with anything that is not a list, means the plan says
-    nothing about modules and the module host gives core's default answer
-    (``services/module_host/entitlement.py``). An unknown or empty plan is the entry tier, as
-    :func:`exposure_for_plan` reads it. No tier in ``config.PLAN_TIERS`` lists any yet.
+    A tier may carry ``modules``, a list of module ids (``<namespace>.<slug>``). A list, even an empty
+    one, allows exactly the ids in it: an empty list allows no module. None, for a tier without the key
+    or with anything that is not a list, means the plan says nothing about modules and the module host
+    gives core's default answer (``services/module_host/entitlement.py``). An unknown or empty plan is
+    the entry tier, as :func:`exposure_for_plan` reads it. No tier in ``config.PLAN_TIERS`` lists any yet.
     """
     listed = _tier_or_entry(plan, tiers).get("modules")
     if not isinstance(listed, (list, tuple)):
         return None
-    ids = tuple(module_id for module_id in listed if isinstance(module_id, str) and module_id)
-    return ids or None
+    return tuple(module_id for module_id in listed if isinstance(module_id, str) and module_id)
 
 
 def _nav_exposure(families: dict, declares_families: bool = True) -> dict:
