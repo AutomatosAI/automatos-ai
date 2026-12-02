@@ -3,7 +3,7 @@
  * - canonicalProvider() alias normalization
  * - useModelPolicy() retry after transient 401/error (no cache poisoning)
  * - LLMTierCard stale/alias provider & embedding normalization on render + save
- * - OrchestratorLLMSection pinned-different-provider recovery + atomic save + aws_bedrock alias
+ * - Auto's settings: the closed model field (PRD-287 US-303) and a pick saved as one pair
  * - ApiKeyProviderRow locked workload-identity badge & disabled controls
  * - PlatformApiKeysCard locked vs unlocked UX
  * - ReportNoteSection enterprise vs local edition copy
@@ -20,6 +20,8 @@ vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/hooks/use-workspace', () => ({
   useWorkspace: () => ({ workspaceId: 'ws-test', loading: false, error: null }),
 }))
+// The closed model field has its own tests (components/models/__tests__).
+vi.mock('@/components/models/model-field', async () => ({ ModelField: (await import('./model-field-stub')).ModelFieldStub }))
 vi.mock('@/components/ui/select', () => ({
   Select: ({ value, onValueChange, disabled, children }: any) => {
     const items: Array<{ value: string; label: string }> = []
@@ -64,13 +66,13 @@ vi.mock('@/components/ui/select', () => ({
 import LLMTierCard from '../LLMTierCard'
 import { ApiKeyProviderRow } from '../ApiKeyProviderRow'
 import { PlatformApiKeysCard } from '../PlatformApiKeysCard'
-import { OrchestratorLLMSection, useOrchestratorModelOptions } from '../orchestrator-llm-section'
+import { OrchestratorLLMSection } from '../orchestrator-llm-section'
+import { PICK_BUTTON, stubPick } from './model-field-stub'
 import { useLLMSave, useOrchestratorConfig } from '../use-orchestrator-settings'
 import { fallbackOrchestratorConfig } from '../orchestrator-settings-config'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import {
   canonicalProvider,
-  MODEL_DISALLOWED_NOTICE,
   MODEL_POLICY_LOCKED_NOTICE,
   MODEL_POLICY_PATH,
   type ModelPolicy,
@@ -178,11 +180,12 @@ describe('LLMTierCard stale provider & embedding normalization under lock', () =
       />,
     )
 
-    const providerSelect = screen.getByTestId('select-orchestrator_llm_provider') as HTMLSelectElement
-    expect(providerSelect.value).toBe('bedrock')
+    // PRD-287 US-303: the closed field stands in for the provider and model rows
+    expect(screen.queryByTestId('select-orchestrator_llm_provider')).toBeNull()
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|bedrock')
 
     fireEvent.change(screen.getByLabelText(/temperature/i), { target: { value: '0.3' } })
-    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     expect(onSaveChat).toHaveBeenCalledWith({
       provider: 'bedrock',
       model: 'amazon.nova-lite-v1:0',
@@ -210,7 +213,8 @@ describe('LLMTierCard stale provider & embedding normalization under lock', () =
 
     expect((screen.getByTestId('select-embeddings_provider') as HTMLSelectElement).value).toBe('bedrock')
     expect((screen.getByTestId('select-embeddings_model') as HTMLSelectElement).value).toBe('amazon.titan-embed-text-v2:0')
-    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    expect(screen.queryByTestId('model-field')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     expect(onSaveEmb).toHaveBeenCalledWith({
       provider: 'bedrock',
       model: 'amazon.titan-embed-text-v2:0',
@@ -218,8 +222,8 @@ describe('LLMTierCard stale provider & embedding normalization under lock', () =
   })
 })
 
-describe('OrchestratorLLMSection pinned-workspace recovery & alias handling', () => {
-  it('recovers a workspace pinned to openrouter and atomically saves locked provider + allowed model', async () => {
+describe('Auto\'s model under the install lock (PRD-287 US-303)', () => {
+  it('draws the closed field on the stored pair and saves the pair a pick hands back, together', async () => {
     const staleConfig = {
       ...fallbackOrchestratorConfig(),
       llm: {
@@ -232,12 +236,12 @@ describe('OrchestratorLLMSection pinned-workspace recovery & alias handling', ()
         presence_penalty: 0.0,
         stop: null,
         timeout: 180,
-        fallback_model_id: null,
+        follows_install_default: false,
       },
     }
+    stubPick.current = { model_id: 'amazon.nova-lite-v1:0', provider: 'bedrock' }
     api.get.mockImplementation(async (path: string) => {
       if (path === MODEL_POLICY_PATH) return LOCKED_BEDROCK_POLICY
-      if (path === '/api/marketplace/llm/installed') return []
       throw new Error(`unmocked ${path}`)
     })
     api.request.mockImplementation(async (route: string, init?: { method?: string }) => {
@@ -245,14 +249,12 @@ describe('OrchestratorLLMSection pinned-workspace recovery & alias handling', ()
       return { status: 'saved' }
     })
 
-    function RecoveryHarness() {
+    function Harness() {
       const cfg = useOrchestratorConfig()
-      const modelOptions = useOrchestratorModelOptions(cfg.orchConfig?.llm?.provider || '')
       const llmSave = useLLMSave(cfg.orchConfig, cfg.setOrchConfig)
       return (
         <OrchestratorLLMSection
           orchConfig={cfg.orchConfig}
-          modelOptions={modelOptions}
           formData={{}}
           saving={llmSave.selfSaving}
           onLLMChange={cfg.handleLLMChange}
@@ -265,28 +267,16 @@ describe('OrchestratorLLMSection pinned-workspace recovery & alias handling', ()
       )
     }
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <QueryClientProvider client={qc}>
-        <RecoveryHarness />
-      </QueryClientProvider>,
-    )
+    render(<Harness />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('orchestrator-model-disallowed')).toHaveTextContent(MODEL_DISALLOWED_NOTICE)
+      expect(screen.getByTestId('model-field-value')).toHaveTextContent('anthropic/claude-opus-4.6|openrouter')
     })
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
 
-    const selects = screen.getAllByTestId('select') as HTMLSelectElement[]
-    const providerSelect = selects[0]
-    const modelSelect = selects[1]
-    expect(providerSelect.value).toBe('bedrock')
-    expect(providerSelect.disabled).toBe(true)
-    expect(Array.from(modelSelect.options).map((o) => o.value)).toEqual(LOCKED_BEDROCK_POLICY.allowed_models)
-
-    fireEvent.change(modelSelect, { target: { value: 'amazon.nova-lite-v1:0' } })
-    await waitFor(() => {
-      expect(screen.queryByTestId('orchestrator-model-disallowed')).toBeNull()
-    })
+    fireEvent.click(screen.getByRole('button', { name: PICK_BUTTON }))
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|bedrock')
 
     fireEvent.click(screen.getByRole('button', { name: /save llm settings/i }))
     await waitFor(() => {

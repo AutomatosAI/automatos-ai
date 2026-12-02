@@ -597,10 +597,6 @@
       }
     },
     "llm": {
-      "provider": {
-        "text": "The AI company whose models power your orchestrator. OpenRouter recommended — gives access to 400+ models from all providers through a single API key.",
-        "docLink": "/settings/models"
-      },
       "model": {
         "text": "The specific AI model the orchestrator uses for routing, task decomposition, and chat. Larger models reason better but cost more and respond slower.",
         "docLink": "/settings/models"
