@@ -19,7 +19,7 @@ Every read is scoped to the state's workspace.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -88,7 +88,7 @@ def _card(state: ModuleState) -> Dict[str, Any]:
     manifest = state.manifest
     return {
         "id": manifest.id, "name": manifest.name, "description": manifest.description, "icon": manifest.icon,
-        "version": state.package.version, "publisher": publisher_name(manifest.publisher),
+        "version": state.package.version, "publisher": manifest.publisher,
         "reviewed": state.package.signed_key_id is not None, "href": page_path(manifest.id),
     }
 
@@ -102,12 +102,4 @@ def _waits_for(state: ModuleState, part: Any) -> Optional[str]:
     return next((absent for left, absent in state.left_out if left is part or left == part), None)
 
 
-def publisher_name(publisher: Any) -> Optional[str]:
-    """The publisher's name, whether the manifest keeps the envelope's object or only the name."""
-    if isinstance(publisher, Mapping):
-        name = publisher.get("name")
-        return name if isinstance(name, str) else None
-    return publisher if isinstance(publisher, str) else None
-
-
-__all__ = ["ENDED_TICKET_STATUSES", "install_request", "module_key", "module_row", "publisher_name"]
+__all__ = ["ENDED_TICKET_STATUSES", "install_request", "module_key", "module_row"]

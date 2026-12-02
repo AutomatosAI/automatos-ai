@@ -5,7 +5,8 @@
 * Each refusal stores nothing: a manifest the host cannot read, a path id that is not the manifest's,
   a core version known and too old (an unknown one is accepted), a hard need the install does not
   know (the refusal names both modules), a file that does not match its sha256, a package over
-  ``MODULE_PACKAGE_MAX_BYTES``, and the ``automatos`` namespace without a signature.
+  ``MODULE_PACKAGE_MAX_BYTES``, and the ``automatos`` namespace without a signature. Each is the host's one
+  refusal, ``ManifestRefused``, with a code it lists; and a body that large reaches the route.
 * Removing deletes the package and its audit row is written; every workspace's row for the module stays.
 * Presence and its reason: no files, some files, a built-in part, a service part not confirmed; a
   module of data parts with every file is present, and so is one whose service the operator confirmed.
@@ -20,8 +21,8 @@ from sqlalchemy import text
 from config import config
 from core.models.module_host import ModulePackage, WorkspaceModule
 from services.module_host import packages
-from services.module_host.errors import ManifestRefused
-from services.module_host.packages import Actor, PackageRefused, PackageRequest, add_package, remove_package
+from services.module_host.errors import MANIFEST_REFUSAL_CODES, ManifestRefused
+from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
 from services.module_host.presence import presence_of
 from tests import helpers_prd288_w1_modules as h
 
@@ -58,6 +59,24 @@ def _audits(db, module_id) -> list:
 def _stored(db, module_id):
     db.expire_all()
     return db.get(ModulePackage, module_id)
+
+
+# --------------------------------------------------------------------------- the helpers' manifests
+
+
+@pytest.mark.parametrize("raw", [
+    h.manifest(h.module_id()),
+    h.manifest(h.module_id(namespace="automatos")),
+    h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.service_part()]),
+    h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.built_in_part()]),
+    h.manifest(h.module_id(), needs=["acme.base"], optional=["acme.extra"], scopes=("tasks:read", "tasks:write"),
+               parts=[h.data_part("records", h.RECORDS), h.data_part("screens", h.SCREENS, needs=["acme.extra"])]),
+    h.manifest(h.module_id(), permissions=[], scopes=()),
+], ids=["data", "reserved", "service", "built-in", "needs", "no-keys"])
+def test_every_manifest_the_helpers_build_reads(raw):
+    """The helpers build what parse_manifest takes: the envelope's fields and patterns, every body key."""
+    manifest = packages.parse_manifest(raw)
+    assert manifest.id == raw["module"]["id"] and len(raw["externalId"]) == 32
 
 
 # --------------------------------------------------------------------------- adding
@@ -118,6 +137,7 @@ def _refused(db, actor, raw, kind, files=None, module_id=None, **extra):
     with pytest.raises(kind) as refused:
         add_package(db, PackageRequest(module_id=mid, manifest=raw, files=files or {}, **extra), actor)
     assert _stored(db, raw["module"]["id"]) is None and _audits(db, raw["module"]["id"]) == []
+    assert refused.value.code in MANIFEST_REFUSAL_CODES and refused.value.message.endswith(".")
     return refused.value
 
 
@@ -129,15 +149,15 @@ def test_a_manifest_the_host_cannot_read_is_refused(db, actor):
 
 def test_the_path_must_name_the_manifests_own_module(db, actor):
     raw = h.manifest(h.module_id())
-    refused = _refused(db, actor, raw, PackageRefused, module_id=h.module_id())
-    assert refused.code == packages.ID_MISMATCH and raw["module"]["id"] in refused.message
+    refused = _refused(db, actor, raw, ManifestRefused, module_id=h.module_id())
+    assert refused.code == "id" and raw["module"]["id"] in refused.message
 
 
 def test_a_core_version_known_and_too_old_is_refused(db, actor, monkeypatch):
     monkeypatch.setattr(config, "AUTOMATOS_VERSION", "0.13.0")
     raw = h.manifest(h.module_id(), core=">=0.14.0")
-    refused = _refused(db, actor, raw, PackageRefused)
-    assert refused.code == packages.CORE_TOO_OLD and ">=0.14.0" in refused.message and "0.13.0" in refused.message
+    refused = _refused(db, actor, raw, ManifestRefused)
+    assert refused.code == "core-version" and ">=0.14.0" in refused.message and "0.13.0" in refused.message
 
 
 def test_a_core_version_that_cannot_be_compared_is_accepted(db, actor):
@@ -149,9 +169,9 @@ def test_a_hard_need_the_install_does_not_know_is_refused_naming_both_modules(db
     needed = h.module_id()
     raw = h.manifest(h.module_id(), needs=[needed])
 
-    refused = _refused(db, actor, raw, PackageRefused)
+    refused = _refused(db, actor, raw, ManifestRefused)
 
-    assert refused.code == packages.NEEDS_UNKNOWN
+    assert refused.code == "needs"
     assert raw["module"]["id"] in refused.message and needed in refused.message
     _add(db, actor, h.manifest(needed))  # what the refusal says to do
     assert _add(db, actor, raw).module_id == raw["module"]["id"]
@@ -169,9 +189,9 @@ def test_a_package_over_the_size_limit_is_refused(db, actor, monkeypatch):
     size = packages.package_size(raw, files)
     monkeypatch.setattr(config, "MODULE_PACKAGE_MAX_BYTES", size - 1)
 
-    refused = _refused(db, actor, raw, PackageRefused, files=files)
+    refused = _refused(db, actor, raw, ManifestRefused, files=files)
 
-    assert refused.code == packages.TOO_LARGE and str(size) in refused.message
+    assert refused.code == "size" and str(size) in refused.message
     monkeypatch.setattr(config, "MODULE_PACKAGE_MAX_BYTES", size)
     assert _add(db, actor, raw, files).module_id == raw["module"]["id"]
 
@@ -183,6 +203,25 @@ def test_the_automatos_namespace_without_a_signature_is_refused(db, actor):
 
 def test_the_size_limit_defaults_to_two_mebibytes():
     assert config.MODULE_PACKAGE_MAX_BYTES == 2 * 1024 * 1024
+
+
+def test_the_host_has_one_refusal_class():
+    assert not hasattr(packages, "PackageRefused")
+    assert "size" in MANIFEST_REFUSAL_CODES
+
+
+def test_a_body_as_large_as_the_package_limit_reaches_the_route():
+    """main.py's transport cap for the package route holds a package of MODULE_PACKAGE_MAX_BYTES, sent as the
+    route's JSON body: a manifest and one file of that size."""
+    import json
+
+    import main
+
+    raw = h.manifest(h.module_id())
+    body = json.dumps({"manifest": raw, "files": {"records.json": "x" * config.MODULE_PACKAGE_MAX_BYTES},
+                       "signature": None, "services_confirmed": False})
+    limit = main._body_limit_for(f"/api/modules/{raw['module']['id']}/package")
+    assert len(body.encode("utf-8")) <= limit
 
 
 # --------------------------------------------------------------------------- removing

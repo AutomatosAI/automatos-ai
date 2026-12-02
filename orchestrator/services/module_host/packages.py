@@ -5,17 +5,19 @@ this order, and stores nothing until every check has passed:
 
 1. the manifest (``parse_manifest``: its shape and the naming rule);
 2. the path's id is the manifest's own;
-3. the core version: refused only when this build's version is known and too old (D14);
-4. the hard needs: every module it needs is one the install already knows, and the refusal names
-   both modules;
+3. the core version (``check_core_version``): refused only when this build's version is known and
+   too old (D14);
+4. the hard needs (``check_hard_needs``): every module it needs is one the install already knows,
+   and the refusal names both modules;
 5. the files given (``check_files``). None given is allowed: the module is then known and not
    present, so a workspace can ask for it;
 6. the size: the manifest and the files together fit ``config.MODULE_PACKAGE_MAX_BYTES``;
 7. the signature (``check_signature``): the ``automatos`` namespace needs one an active key
    verifies; any other may be unsigned, and a signature that does not verify is refused.
 
-Then it stores one row for the module id, replacing the one there. ``remove_package`` deletes the row
-and leaves every workspace's ``workspace_modules`` row as it was.
+Every refusal is the host's one refusal, ``ManifestRefused``, with its code and a sentence for the
+operator. Then it stores one row for the module id, replacing the one there. ``remove_package``
+deletes the row and leaves every workspace's ``workspace_modules`` row as it was.
 
 Both write an ``audit_logs`` row in the caller's workspace, in the same transaction as the change.
 ``AuditService.log`` is not used: it commits on its own and swallows a failure, so a package could
@@ -34,9 +36,10 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.module_host import ModulePackage
 from core.workspaces.audit import AuditLog
-from services.module_host.core_version import core_satisfies
+from services.module_host.core_version import check_core_version
+from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, check_files, parse_manifest
-from services.module_host.needs import missing_hard_needs
+from services.module_host.needs import check_hard_needs
 from services.module_host.signature import check_signature
 
 logger = logging.getLogger(__name__)
@@ -45,22 +48,12 @@ PACKAGE_ADDED = "module:package_added"
 PACKAGE_REPLACED = "module:package_replaced"
 PACKAGE_REMOVED = "module:package_removed"
 AUDIT_RESOURCE = "module"
+ACTOR_PERSON = "user"
 TEXT_ENCODING = "utf-8"
 
-# PackageRefused codes: what the operator must change.
-ID_MISMATCH = "module_id_mismatch"
-CORE_TOO_OLD = "core_too_old"
-NEEDS_UNKNOWN = "needs_unknown_module"
-TOO_LARGE = "package_too_large"
-
-
-class PackageRefused(Exception):
-    """A package the host will not store. ``code`` names the rule; ``message`` is for a person."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
+ANOTHER_MODULES_PATH = "The manifest names the module {module}; add it at /api/modules/{module_id}/package."
+TOO_LARGE = ("The package holds {size} bytes, and this install takes at most {limit} "
+             "(MODULE_PACKAGE_MAX_BYTES).")
 
 
 @dataclass(frozen=True)
@@ -106,12 +99,12 @@ def manifest_of(package: ModulePackage) -> Manifest:
 def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePackage:
     """Check ``request`` and store it as the module's package, replacing the one there.
 
-    Raises ``ManifestRefused`` or ``PackageRefused`` with what to change; nothing is stored then.
+    Raises ``ManifestRefused`` with what to change; nothing is stored then.
     """
     manifest = parse_manifest(dict(request.manifest))
     _same_id(request.module_id, manifest)
-    _core_fits(manifest)
-    _needs_known(db, manifest)
+    check_core_version(manifest, config.AUTOMATOS_VERSION)
+    check_hard_needs(manifest, known_ids(db))
     files = dict(request.files)
     if files:
         check_files(manifest, files)
@@ -125,7 +118,7 @@ def remove_package(db: Session, module_id: str, actor: Actor) -> bool:
     package = package_of(db, module_id)
     if package is None:
         return False
-    db.add(_audit_row(actor, PACKAGE_REMOVED, module_id, {"version": package.version}))
+    db.add(audit_row(actor, PACKAGE_REMOVED, module_id, {"version": package.version}))
     db.delete(package)
     db.commit()
     logger.info("[module-host] package %s %s removed", module_id, package.version)
@@ -139,32 +132,16 @@ def package_size(manifest: Mapping[str, Any], files: Mapping[str, str]) -> int:
 
 
 def _same_id(module_id: str, manifest: Manifest) -> None:
+    """The package is sent to its own module's path ('id' otherwise)."""
     if manifest.id != module_id:
-        raise PackageRefused(ID_MISMATCH, f"The manifest names the module '{manifest.id}'; add it at "
-                                          f"/api/modules/{manifest.id}/package.")
-
-
-def _core_fits(manifest: Manifest) -> None:
-    running = config.AUTOMATOS_VERSION
-    verdict = core_satisfies(manifest.core_range, running)
-    if verdict.known and not verdict.satisfied:
-        raise PackageRefused(CORE_TOO_OLD, f"{manifest.id} needs Automatos {manifest.core_range}, and this "
-                                           f"install runs {running}. Upgrade Automatos first.")
-
-
-def _needs_known(db: Session, manifest: Manifest) -> None:
-    missing = tuple(missing_hard_needs(manifest, known_ids(db) - {manifest.id}))
-    if missing:
-        names = ", ".join(missing)
-        raise PackageRefused(NEEDS_UNKNOWN, f"{manifest.id} needs {names}, which this install does not know. "
-                                            f"Add {names} first.")
+        raise ManifestRefused("id", ANOTHER_MODULES_PATH.format(module=shown(manifest.id), module_id=manifest.id))
 
 
 def _fits_size(manifest: Mapping[str, Any], files: Mapping[str, str]) -> None:
+    """The manifest and the files fit ``MODULE_PACKAGE_MAX_BYTES`` ('size' otherwise)."""
     size, limit = package_size(manifest, files), config.MODULE_PACKAGE_MAX_BYTES
     if size > limit:
-        raise PackageRefused(TOO_LARGE, f"The package holds {size} bytes, and this install takes at most "
-                                        f"{limit} (MODULE_PACKAGE_MAX_BYTES).")
+        raise ManifestRefused("size", TOO_LARGE.format(size=size, limit=limit))
 
 
 def _store(db: Session, manifest: Manifest, request: PackageRequest, files: Mapping[str, str],
@@ -182,22 +159,24 @@ def _store(db: Session, manifest: Manifest, request: PackageRequest, files: Mapp
     package.added_by = actor.user_id
     details = {"version": manifest.version, "files": len(files), "signed_key_id": key_id,
                "services_confirmed": package.services_confirmed}
-    db.add(_audit_row(actor, action, manifest.id, details, name=manifest.name))
+    db.add(audit_row(actor, action, manifest.id, details, name=manifest.name))
     db.commit()
     db.refresh(package)
     logger.info("[module-host] package %s %s stored (%s)", manifest.id, manifest.version, action)
     return package
 
 
-def _audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, Any],
-               name: Optional[str] = None) -> AuditLog:
-    return AuditLog(workspace_id=actor.workspace_id, user_id=actor.user_id, actor_type="user", action=action,
+def audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, Any],
+              name: Optional[str] = None) -> AuditLog:
+    """An ``audit_logs`` row for a person's change to a module, in the actor's workspace: added to the
+    caller's transaction so the row and the change commit together (switching.py, install_request.py)."""
+    return AuditLog(workspace_id=actor.workspace_id, user_id=actor.user_id, actor_type=ACTOR_PERSON, action=action,
                     resource_type=AUDIT_RESOURCE, resource_id=module_id, resource_name=name or module_id,
                     details=dict(details))
 
 
 __all__ = [
-    "AUDIT_RESOURCE", "CORE_TOO_OLD", "ID_MISMATCH", "NEEDS_UNKNOWN", "PACKAGE_ADDED", "PACKAGE_REMOVED",
-    "PACKAGE_REPLACED", "TOO_LARGE", "Actor", "PackageRefused", "PackageRequest", "add_package", "known_ids",
-    "known_packages", "manifest_of", "package_of", "package_size", "remove_package",
+    "AUDIT_RESOURCE", "PACKAGE_ADDED", "PACKAGE_REMOVED", "PACKAGE_REPLACED", "Actor", "PackageRequest",
+    "add_package", "audit_row", "known_ids", "known_packages", "manifest_of", "package_of", "package_size",
+    "remove_package",
 ]

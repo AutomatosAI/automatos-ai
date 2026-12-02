@@ -28,7 +28,7 @@ from core.auth.step_up import require_step_up
 from core.auth.super_admin import SYSTEM_ADMIN_ONLY, require_system_admin
 from core.database.database import get_db
 from services.module_host.errors import ManifestRefused
-from services.module_host.packages import Actor, PackageRefused, PackageRequest, add_package, remove_package
+from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
 from services.module_host.rows import module_row
 from services.module_host.states import state_of
 
@@ -73,7 +73,7 @@ def put_module_package(module_id: str, body: PackageBody,
                              signature=body.signature, services_confirmed=body.services_confirmed)
     try:
         package = add_package(db, request, _actor(db, ctx))
-    except (ManifestRefused, PackageRefused) as refused:
+    except ManifestRefused as refused:
         raise HTTPException(status_code=UNPROCESSABLE, detail=refused.message) from None
     state = state_of(db, ctx.workspace_id, package)
     return module_row(db, ctx, state) if state is not None else {"id": package.module_id}

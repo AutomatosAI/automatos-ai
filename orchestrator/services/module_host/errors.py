@@ -13,7 +13,8 @@ from services.themes.contract import echo
 
 # What each code means:
 # 'shape'        the document is not a module's manifest the bundle format allows (its message is the format's)
-# 'id'           a module id off the naming rule (the module's own, or one it needs)
+# 'id'           a module id off the naming rule (the module's own, or one it needs), or a package sent to
+#                another module's path
 # 'needs'        a need that names the module itself, one in both lists, one twice, or one the install lacks
 # 'part'         a part's socket, form, files, chart, images or needs break the part rules
 # 'path'         a file's path is not a relative path inside the package, or appears twice
@@ -22,8 +23,9 @@ from services.themes.contract import echo
 # 'files'        a package's files do not match the manifest
 # 'core-version' the module needs a newer core than this install runs
 # 'signature'    the signature is missing where it is required, malformed, or not verified
+# 'size'         a package larger than this install takes (``MODULE_PACKAGE_MAX_BYTES``)
 MANIFEST_REFUSAL_CODES = (
-    "shape", "id", "needs", "part", "path", "permission", "scope", "files", "core-version", "signature",
+    "shape", "id", "needs", "part", "path", "permission", "scope", "files", "core-version", "signature", "size",
 )
 
 
