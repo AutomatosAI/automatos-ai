@@ -8,8 +8,17 @@
   ``viewer`` for a person; an agent is always ``member``.
 * ``RenameRoomRequest``: ``{title}``.
 * ``PostMessageRequest``: ``{parts | content, mentions?, replyTo?}``. A ``content``-only message is one
-  text part, as chat's is; a message needs some text, at most ``MESSAGE_TEXT_MAX`` characters.
-  ``mentions`` is ``[{type: "user" | "agent", id}]``; ``replyTo`` a message of the same room.
+  text part, as chat's is. ``mentions`` is ``[{type: "user" | "agent", id}]``; ``replyTo`` a message of
+  the same room.
+
+**A room message is text only (Wave 1).** In a personal chat only the poster reads a message's parts; in
+a room every member does. So a part is ``{type: "text", text}`` and nothing else (``RoomTextPart``): no
+``url``, ``attachment_id``, ``mediaType`` or ``filename`` from a client reaches a room, any other field or
+type is refused, each part's text is non-blank and at most ``PART_TEXT_MAX`` characters, a message holds
+at most ``PARTS_IN_ONE_MESSAGE_MAX`` parts and ``MESSAGE_TEXT_MAX`` characters in all, and the body takes
+no field it does not name. Every refusal is a 422. What a stored row's parts hold is shown unchanged
+(``services.rooms.views``): a background post may carry server-made parts, an erased message a
+``removed`` part.
 
 A title is trimmed, and is 1 to 255 characters (``chats.title``).
 """
@@ -18,20 +27,23 @@ from __future__ import annotations
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from api.chat_models import MessagePart
 from core.models.rooms import CORE_ROOM_KINDS, MEMBER_ROLE_MEMBER, ROOM_KIND_CHANNEL
 
 TITLE_MAX = 255  # chats.title
 MEMBERS_IN_ONE_REQUEST_MAX = 200
 MENTIONS_IN_ONE_MESSAGE_MAX = 50
-PARTS_IN_ONE_MESSAGE_MAX = 50
-MESSAGE_TEXT_MAX = 20000
+PARTS_IN_ONE_MESSAGE_MAX = 20
+MESSAGE_TEXT_MAX = 20000  # the whole message, every part's text together
+PART_TEXT_MAX = MESSAGE_TEXT_MAX  # one part may hold the whole message
+TEXT_PART = "text"
 EMPTY_TITLE = "A room needs a title."
 UNKNOWN_ROOM_KIND = "A room's kind is one of: " + ", ".join(CORE_ROOM_KINDS) + "."
 EMPTY_MESSAGE = "A message needs some text."
+EMPTY_PART = "Each part of a message needs some text."
 LONG_MESSAGE = f"A message is at most {MESSAGE_TEXT_MAX} characters."
+PARTS_OR_CONTENT = "Send the message as parts or as content, not both."
 
 MemberType = Literal["user", "agent"]
 
@@ -53,11 +65,15 @@ class MemberRef(BaseModel):
 class NewMemberRequest(MemberRef):
     """A member to add, in a room role."""
 
+    model_config = ConfigDict(extra="forbid")
+
     role: str = MEMBER_ROLE_MEMBER
 
 
 class CreateRoomRequest(BaseModel):
     """``POST /api/rooms``."""
+
+    model_config = ConfigDict(extra="forbid")
 
     title: str = Field(..., max_length=TITLE_MAX)
     room_kind: str = Field(ROOM_KIND_CHANNEL, validation_alias=AliasChoices("roomKind", "room_kind"))
@@ -83,6 +99,8 @@ class AddMemberRequest(NewMemberRequest):
 class RenameRoomRequest(BaseModel):
     """``PATCH /api/rooms/{room_id}``."""
 
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(..., max_length=TITLE_MAX)
 
     @field_validator("title")
@@ -91,22 +109,42 @@ class RenameRoomRequest(BaseModel):
         return _title(value)
 
 
-class PostMessageRequest(BaseModel):
-    """``POST /api/rooms/{room_id}/messages``."""
+class RoomTextPart(BaseModel):
+    """One part of a room message: text, and nothing else."""
 
-    parts: Optional[List[MessagePart]] = Field(None, max_length=PARTS_IN_ONE_MESSAGE_MAX)
-    content: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["text"]
+    text: str = Field(..., max_length=PART_TEXT_MAX)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError(EMPTY_PART)
+        return value
+
+
+class PostMessageRequest(BaseModel):
+    """``POST /api/rooms/{room_id}/messages``: text parts, or ``content``, and mentions as data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parts: Optional[List[RoomTextPart]] = Field(None, max_length=PARTS_IN_ONE_MESSAGE_MAX)
+    content: Optional[str] = Field(None, max_length=MESSAGE_TEXT_MAX)
     mentions: List[MemberRef] = Field(default_factory=list, max_length=MENTIONS_IN_ONE_MESSAGE_MAX)
     replyTo: Optional[UUID] = None
 
-    def _parts(self) -> List[MessagePart]:
+    def _texts(self) -> List[str]:
         if self.parts:
-            return list(self.parts)
-        return [MessagePart(type="text", text=self.content)] if self.content else []
+            return [part.text for part in self.parts]
+        return [self.content] if self.content else []
 
     @model_validator(mode="after")
-    def _has_text(self) -> "PostMessageRequest":
-        texts = [part.text for part in self._parts() if isinstance(part.text, str)]
+    def _bounded_text(self) -> "PostMessageRequest":
+        if self.parts and self.content is not None:
+            raise ValueError(PARTS_OR_CONTENT)
+        texts = self._texts()
         if not any(text.strip() for text in texts):
             raise ValueError(EMPTY_MESSAGE)
         if sum(len(text) for text in texts) > MESSAGE_TEXT_MAX:
@@ -114,8 +152,9 @@ class PostMessageRequest(BaseModel):
         return self
 
     def message_parts(self) -> List[dict]:
-        """The message's parts as saved: ``parts``, or one text part for ``content``."""
-        return [part.model_dump(exclude_none=True) for part in self._parts()]
+        """The message's parts as saved: one ``{type: "text", text}`` for each part, or for ``content``.
+        Built here, so nothing else a client sends reaches them."""
+        return [{"type": TEXT_PART, "text": text} for text in self._texts()]
 
     def mention_list(self) -> List[dict]:
         """The mentions as ``[{type, id}]``, in the order given."""
@@ -126,11 +165,17 @@ __all__ = [
     "AddMemberRequest",
     "CreateRoomRequest",
     "EMPTY_MESSAGE",
+    "EMPTY_PART",
+    "LONG_MESSAGE",
+    "MESSAGE_TEXT_MAX",
+    "PARTS_IN_ONE_MESSAGE_MAX",
+    "PARTS_OR_CONTENT",
     "EMPTY_TITLE",
     "MemberRef",
     "MemberType",
     "NewMemberRequest",
     "PostMessageRequest",
     "RenameRoomRequest",
+    "RoomTextPart",
     "TITLE_MAX",
 ]

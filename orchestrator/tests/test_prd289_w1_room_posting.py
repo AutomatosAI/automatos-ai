@@ -6,6 +6,9 @@
   message whose TEXT names an agent (``@Scout``) starts none either: a mention is data, never text.
 * Each message is saved with its author, and every member reads each, with its author.
 * A message is answered in the shape the message list uses; ``content`` alone is one text part.
+* A room message is bounded text parts only: a part with a ``url``, an ``attachment_id``, another type,
+  an extra field or blank text, too many parts, an over-long message, and a body with a field it does not
+  name are each refused (422) and nothing is saved. A stored row's parts are shown unchanged.
 * A mention of a member is saved with the message (each member once, in order); a mention of anyone who
   is not a member now (no member, another workspace's agent, a member who left the workspace) is refused
   and nothing is saved. A room viewer cannot post. A reply names a message of the same room only.
@@ -15,11 +18,14 @@ Real Postgres, the real routers and permission gate (``tests/helpers_prd289_room
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import text
 
 from api.rooms import VIEWERS_READ
+from api.rooms_models import PARTS_IN_ONE_MESSAGE_MAX
 from consumers.chatbot.service import StreamingChatService
 from modules.agents.factory.agent_factory import AgentFactory
 from services.rooms.mentions import NOT_A_MEMBER
+from services.rooms.messages import save_room_message
 from tests.helpers_prd289_rooms import (  # noqa: F401 - fixtures used by name
     as_, count, db_session, rooms_on, settle, world,
 )
@@ -142,6 +148,48 @@ def test_a_room_viewer_cannot_post(world):
 def test_a_message_without_text_or_with_too_much_is_refused(world, body):
     assert _post(world, "ed", **body).status_code == 422
     assert _count(world) == 0
+
+
+TEN_THOUSAND_AND_ONE = "y" * 10001
+
+
+@pytest.mark.parametrize("body", [
+    {"parts": [{"type": "text", "text": "see", "url": "https://example.invalid/x"}]},
+    {"parts": [{"type": "text", "text": "see", "attachment_id": "a1"}]},
+    {"parts": [{"type": "file", "url": "https://example.invalid/x", "mediaType": "image/png", "filename": "x.png"}]},
+    {"parts": [{"type": "text", "text": "see", "note": "extra"}]},
+    {"parts": [{"type": "text", "text": "  "}]},
+    {"parts": [{"type": "text"}]},
+    {"parts": [{"type": "text", "text": "a"}] * (PARTS_IN_ONE_MESSAGE_MAX + 1)},
+    {"parts": [{"type": "text", "text": TEN_THOUSAND_AND_ONE}, {"type": "text", "text": TEN_THOUSAND_AND_ONE}]},
+    {"content": "see", "attachment_ids": ["a1"]},
+    {"content": "see", "parts": [{"type": "text", "text": "this"}]},
+], ids=["url", "attachment_id", "file part", "extra field", "blank text", "no text", "too many parts",
+        "over-long message", "attachment ids beside content", "parts and content"])
+def test_a_room_message_takes_bounded_text_parts_only(world, body):
+    answer = _post(world, "ed", **body)
+
+    assert answer.status_code == 422, answer.text
+    assert _count(world) == 0
+
+
+def test_text_parts_and_content_are_saved_as_text_parts_only(world):
+    _post(world, "ed", parts=[{"type": "text", "text": "first"}, {"type": "text", "text": "second"}])
+    _post(world, "vic", content="third")
+
+    stored = world.db.execute(text("SELECT parts FROM messages WHERE chat_id = :c ORDER BY created_at"),
+                              {"c": world.room.id}).scalars().all()
+    assert stored == [[{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
+                      [{"type": "text", "text": "third"}]]
+
+
+def test_a_stored_rows_parts_are_shown_unchanged(world):
+    removed = save_room_message(world.db, world.room, [{"type": "removed"}], author_user_id=world.vic.pk)
+    settle(world.db)
+
+    shown = {m["id"]: m["parts"] for m in _messages(world)}
+
+    assert shown[str(removed.id)] == [{"type": "removed"}]
 
 
 def test_a_reply_names_a_message_of_this_room_only(world):
