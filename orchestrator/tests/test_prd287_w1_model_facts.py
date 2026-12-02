@@ -139,7 +139,7 @@ def _route(**facts):
         max_output_tokens=32_768, input_cost_per_1k_tokens=0.001, output_cost_per_1k_tokens=0.002,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=True,
         supports_streaming=True, status="active", sourcing="aggregator", category=None, tags=[],
-        is_featured=False, is_default=False, requires_plan=None, install_count=0,
+        is_featured=False, is_default=False, is_suggested=False, requires_plan=None, install_count=0,
     )
     return NS(**{**base, **facts})
 

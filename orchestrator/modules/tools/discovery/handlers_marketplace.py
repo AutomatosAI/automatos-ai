@@ -565,10 +565,12 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
 def _catalogue_route(db: Session, model_id: str, route: Optional[str]) -> Any:
     """The active row for ``model_id`` on ``route``; with no route OpenRouter's, else any, else a
     suffix match ("llama-3.3-70b-instruct" → "meta-llama/llama-3.3-70b-instruct"). A name alone
-    never selects a row on your own model server (PRD-285 §5.4): that row belongs to one server."""
+    never selects a row on your own model server (PRD-285 §5.4): that row belongs to one server; nor a
+    deployment a workspace named on Azure (PRD-287 US-204)."""
+    from core.llm.model_size import not_own_server_clause
     from core.models.core import LLMModel
 
-    not_own = LLMModel.serving_provider != "own_server"
+    not_own = not_own_server_clause()
     q = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.status == "active", not_own)
     if route:
         return q.filter(LLMModel.serving_provider == route).first()
@@ -592,18 +594,19 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
     # PRD-236 W1: one row per route — honour an explicit provider, else prefer
     # the OpenRouter route (the platform key everyone has), else any row.
     from core.llm.model_policy_install import check_install_chat_model
-    from core.llm.providers import normalize_slug
+    from core.llm.providers import model_is_deployment_name, normalize_slug
     route = normalize_slug(params.get("provider"))
     allowed, reason = check_install_chat_model(route, model_id)
     if not allowed:
         return {"success": False, "error": reason, "status_code": 422}
     from core.llm import own_server_models as own_server
 
-    if route == own_server.OWN_SERVER:
-        # PRD-285: only the row for the server that serves this workspace, never another's, never the cache
-        llm = own_server.own_server_row(db, model_id, workspace_id)
+    if model_is_deployment_name(route):
+        # PRD-285, PRD-287 US-204: only this workspace's row (its own server's, or the Azure deployment it
+        # named), never another workspace's, never the cache
+        llm = own_server.named_row(db, model_id, workspace_id, route)
         if not llm:
-            return {"success": False, "error": own_server.missing_row_sentence(db, model_id, workspace_id)}
+            return {"success": False, "error": own_server.not_named_sentence(db, model_id, workspace_id, route)}
     else:
         llm = _catalogue_route(db, model_id, route)
 

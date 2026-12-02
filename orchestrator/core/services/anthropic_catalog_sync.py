@@ -37,6 +37,9 @@ id, served by Anthropic:
   ``claude-sonnet-4-5-20250929``, not ``claude-sonnet-4-5`` or
   ``claude-3-5-sonnet-latest`` (``is_alias_of_listed``), and a deprecated route
   stops routing every agent on it (``model_refusals._route_is_retired``).
+- PRD-287 R8: where the edition bills, a model with no price to store (no OpenRouter twin and no list
+  price) is not added until its price is known (``core.services.priced_routes``). An existing row of it
+  keeps its state and gets its facts; its id still keeps a route (and an alias of it) from retirement.
 
 The key is sent in the ``x-api-key`` header only; it is never logged or put in a
 message. Failures raise ``AnthropicCatalogError`` with a message for the owner,
@@ -55,6 +58,7 @@ from core.llm.anthropic_ids import DATE_SUFFIX, openrouter_twin_ids
 from core.llm.anthropic_workspace import workspace_for_key, workspace_headers
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services import priced_routes
 from core.services.model_facts import facts_from_cache
 
 logger = logging.getLogger(__name__)
@@ -119,13 +123,13 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
         result = _sync_listed(catalog, resolved.api_key, install_key=not resolved.is_byok)
     except Exception as exc:
         db.rollback()
-        _record_failure(db, job, exc)
+        record_failure(db, job, exc)
         logger.exception("[CatalogSync] Anthropic sync failed")
         raise
-    _record_success(db, job, started, result)
+    record_success(db, job, started, result)
     logger.info(
-        "[CatalogSync] Anthropic: %d routes from %d listed (%d deprecated)",
-        result["models_synced"], result["listed"], result["deprecated"],
+        "[CatalogSync] Anthropic: %d routes from %d listed (%d left out for want of a price, %d deprecated)",
+        result["models_synced"], result["listed"], result["left_out_unpriced"], result["deprecated"],
     )
     return result
 
@@ -143,31 +147,41 @@ def workspace_key(db: Session, workspace_id: Any) -> Any:
 
 def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[str, Any]:
     """Upsert every listed model; with ``install_key`` (the install's key, not a workspace's) set a listed
-    route active and retire the unlisted ones, else leave every existing route's state as it is (R9)."""
+    route active and retire the unlisted ones, else leave every existing route's state as it is (R9).
+
+    The rule decides on the price the row will hold (``decided_route``): a new row's is ``row_price``; an
+    existing row with no price is given ``row_price`` first (``price_unpriced_row``), and then holds what is
+    stored. Where the edition bills, a model whose row would hold no usable price is not added, and an
+    existing row of it gets its facts and keeps its state (``priced_routes``); it is not counted as stored,
+    so a list with nothing stored retires nothing, and its id still protects a route (and an alias of it)
+    from retirement."""
     models = fetch_anthropic_models(api_key)
+    bills = priced_routes.edition_bills()
     kept: List[str] = []
     for model in models:
         model_id = model["id"]
-        values, insert_only = route_values(model, openrouter_twin(catalog.db, model_id), install_key)
-        catalog._upsert_route(PROVIDER, model_id, values, insert_only=insert_only)
-        price_unpriced_row(catalog.db, model_id)
-        kept.append(model_id)
-    deprecated = _deprecate_unlisted(catalog.db, kept) if install_key else 0
+        values, insert_only = decided_route(catalog.db, model, install_key)
+        if priced_routes.store_listed_route(catalog, PROVIDER, model_id, values, insert_only, bills):
+            kept.append(model_id)
+    listed_ids = [model["id"] for model in models]
+    deprecated = _deprecate_unlisted(catalog.db, listed_ids) if install_key and kept else 0
     return {
-        "provider": PROVIDER, "status": "completed", "models_synced": len(kept),
-        "listed": len(models), "deprecated": deprecated,
+        "provider": PROVIDER, "status": "completed", "models_synced": len(kept), "listed": len(models),
+        "left_out_unpriced": len(models) - len(kept), "deprecated": deprecated,
     }
 
 
 def _deprecate_unlisted(db: Session, kept: List[str]) -> int:
-    """Active Anthropic routes the API no longer lists stop being offered,
-    unless the route is an alias of a listed id (Anthropic still answers it)."""
+    """Active Anthropic routes of the install the API no longer lists stop being offered,
+    unless the route is an alias of a listed id (Anthropic still answers it). A route
+    that belongs to a workspace is never touched (PRD-287)."""
     if not kept:
         return 0
     unlisted = (
         db.query(LLMModel.model_id)
         .filter(
             LLMModel.serving_provider == PROVIDER,
+            LLMModel.workspace_id.is_(None),
             LLMModel.status == "active",
             ~LLMModel.model_id.in_(kept),
         )
@@ -178,7 +192,8 @@ def _deprecate_unlisted(db: Session, kept: List[str]) -> int:
         return 0
     deprecated = (
         db.query(LLMModel)
-        .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id.in_(retired))
+        .filter(LLMModel.serving_provider == PROVIDER, LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active", LLMModel.model_id.in_(retired))
         .update({"status": "deprecated"}, synchronize_session=False)
     )
     return int(deprecated or 0)
@@ -200,7 +215,8 @@ def is_alias_of_listed(model_id: str, listed: List[str]) -> bool:
     )
 
 
-def _record_success(db: Session, job: OpenRouterSyncJob, started: datetime, result: Dict[str, Any]) -> None:
+def record_success(db: Session, job: OpenRouterSyncJob, started: datetime, result: Dict[str, Any]) -> None:
+    """A completed catalogue sync on its job row (``models_synced``, ``listed``, ``deprecated``), committed."""
     finished = datetime.utcnow()
     job.status = "completed"
     job.models_synced = result["models_synced"]
@@ -211,7 +227,8 @@ def _record_success(db: Session, job: OpenRouterSyncJob, started: datetime, resu
     db.commit()
 
 
-def _record_failure(db: Session, job: OpenRouterSyncJob, exc: Exception) -> None:
+def record_failure(db: Session, job: OpenRouterSyncJob, exc: Exception) -> None:
+    """A failed catalogue sync on its job row, with the failure's own (owner-worded) message, committed."""
     job.status = "failed"
     job.errors_count = 1
     job.error_details = {"error": str(exc)[:500]}
@@ -293,8 +310,38 @@ def route_values(model: Dict[str, Any], twin: Optional[OpenRouterModelCache],
     facts refresh every row, new or not. With a workspace's own key (not ``install_key``), ``status`` is
     only a new row's: an existing row keeps the state the platform gave it."""
     values = {**synced_values(model), **facts_from_cache(twin)}
-    insert_only = new_row_defaults(model, twin)
-    if install_key:
+    return keep_existing_state(values, new_row_defaults(model, twin), install_key)
+
+
+def decided_route(db: Session, model: Dict[str, Any], install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """``route_values`` with the price the price rule decides on set to the price the row will hold. An
+    existing install row with no price is given ``row_price`` first; an existing row then holds its stored
+    price (what only a new row gets never reaches it), so a row left with none counts as unpriced."""
+    model_id = model["id"]
+    twin = openrouter_twin(db, model_id)
+    values, insert_only = route_values(model, twin, install_key)
+    price_unpriced_row(db, model_id, twin)
+    stored = install_row_price(db, model_id)
+    if stored is None:
+        return values, insert_only
+    return values, {**insert_only, priced_routes.INPUT_PRICE: stored[0], priced_routes.OUTPUT_PRICE: stored[1]}
+
+
+def install_row_price(db: Session, model_id: str) -> Optional[Tuple[Any, Any]]:
+    """(input, output) as stored on the install's row of this route (no workspace); None when it has none."""
+    row = (db.query(LLMModel.input_cost_per_1k_tokens, LLMModel.output_cost_per_1k_tokens)
+           .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id == model_id,
+                   LLMModel.workspace_id.is_(None))
+           .first())
+    return None if row is None else (row[0], row[1])
+
+
+def keep_existing_state(values: Dict[str, Any], insert_only: Dict[str, Any],
+                        install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """PRD-287 R9 for any list: read with the install's key (``install_key``), ``status`` is written on every
+    sync; read with a workspace's own key, it is only a new row's, so an existing route keeps the state the
+    platform gave it (never retired, never brought back by one workspace's key)."""
+    if install_key or "status" not in values:
         return values, insert_only
     return ({name: value for name, value in values.items() if name != "status"},
             {**insert_only, "status": values["status"]})
@@ -319,21 +366,20 @@ def new_row_defaults(model: Dict[str, Any], twin: Optional[OpenRouterModelCache]
         capabilities={},
         recommended_for=[],
     )
+    price = row_price(model["id"], twin)
+    priced = {} if price is None else _price_values(price)
     if twin is None:
-        listed = list_price(model["id"])
-        return defaults if listed is None else dict(defaults, **_price_values(listed))
+        return dict(defaults, **priced)
     return dict(
         defaults,
         description=twin.description or defaults["description"],
         context_window=int(twin.context_length or 0),
         max_output_tokens=int(twin.max_completion_tokens or 0),
-        input_cost_per_1k_tokens=float(twin.prompt_cost or 0) * 1000,
-        output_cost_per_1k_tokens=float(twin.completion_cost or 0) * 1000,
         supports_functions=bool(twin.supports_tools),
         supports_vision=bool(twin.supports_vision),
         category=twin.category,
         tags=sorted(set(list(twin.tags or []) + [ANTHROPIC_TAG])),
-        pricing_updated_at=datetime.utcnow(),
+        **priced,
     )
 
 
@@ -345,27 +391,50 @@ def list_price(model_id: str) -> Optional[Tuple[float, float]]:
     return MODEL_COST_MAP.get(DATE_SUFFIX.sub("", model_id))
 
 
+def twin_price(twin: Optional[OpenRouterModelCache]) -> Optional[Tuple[float, float]]:
+    """(input, output) per 1k tokens from the OpenRouter twin's per-token price, when it is a usable price
+    (``priced_routes.usable_price``); None otherwise."""
+    if twin is None or not priced_routes.usable_price(twin.prompt_cost, twin.completion_cost):
+        return None
+    return float(twin.prompt_cost) * 1000, float(twin.completion_cost) * 1000
+
+
+def row_price(model_id: str, twin: Optional[OpenRouterModelCache]) -> Optional[Tuple[float, float]]:
+    """The price a row of this model is given: the twin's, else the list price, each only when it is a
+    usable price; None when neither is."""
+    borrowed = twin_price(twin)
+    if borrowed is not None:
+        return borrowed
+    listed = list_price(model_id)
+    return listed if listed is not None and priced_routes.usable_price(*listed) else None
+
+
 def _price_values(price: Tuple[float, float]) -> Dict[str, Any]:
     return dict(input_cost_per_1k_tokens=price[0], output_cost_per_1k_tokens=price[1],
                 pricing_updated_at=datetime.utcnow())
 
 
-def price_unpriced_row(db: Session, model_id: str) -> int:
-    """An existing route with NO price gets the model's list price (9 Oct: the 5.5 models were
-    added unpriced and showed as free). A row with any price, an explicit 0 included, keeps it."""
-    listed = list_price(model_id)
+def price_unpriced_row(db: Session, model_id: str, twin: Optional[OpenRouterModelCache] = None) -> int:
+    """An existing route with NO price gets ``row_price``: the twin's, else the model's list price (9 Oct:
+    the 5.5 models were added unpriced and showed as free). A row with any price, an explicit 0 included,
+    keeps it."""
+    listed = row_price(model_id, twin)
     if listed is None:
         return 0
     return (db.query(LLMModel)
             .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id == model_id,
+                    LLMModel.workspace_id.is_(None),  # the install's row: never a row a workspace owns
                     LLMModel.input_cost_per_1k_tokens.is_(None), LLMModel.output_cost_per_1k_tokens.is_(None))
             .update(_price_values(listed), synchronize_session=False))
 
 
-def openrouter_twin(db: Session, model_id: str) -> Optional[OpenRouterModelCache]:
-    """The OpenRouter cache row for the same model (``openrouter_twin_ids``), if the cache has one."""
+def openrouter_twin(db: Session, model_id: str,
+                    candidates: Optional[List[str]] = None) -> Optional[OpenRouterModelCache]:
+    """The OpenRouter cache row for the same model, if the cache has one: the first of ``candidates`` (the
+    OpenRouter ids to try, best first; by default ``openrouter_twin_ids`` of a direct Anthropic id) that the
+    cache holds exactly. Never a near match (PRD-287 US-201 borrows through here too)."""
     q = db.query(OpenRouterModelCache)
-    for candidate in openrouter_twin_ids(model_id):
+    for candidate in openrouter_twin_ids(model_id) if candidates is None else candidates:
         row = q.filter(OpenRouterModelCache.model_id == candidate).first()
         if row is not None:
             return row
@@ -390,7 +459,8 @@ def _supported(capabilities: Any, name: str) -> Optional[bool]:
 
 
 __all__ = [
-    "AnthropicCatalogError", "fetch_anthropic_models", "is_alias_of_listed", "list_price", "new_row_defaults",
-    "openrouter_twin", "price_unpriced_row", "route_values",
-    "run_anthropic_sync", "synced_values", "workspace_key",
+    "AnthropicCatalogError", "decided_route", "fetch_anthropic_models", "install_row_price", "is_alias_of_listed",
+    "keep_existing_state", "list_price", "new_row_defaults", "openrouter_twin", "price_unpriced_row",
+    "record_failure", "record_success", "route_values", "row_price", "run_anthropic_sync", "synced_values",
+    "twin_price", "workspace_key",
 ]

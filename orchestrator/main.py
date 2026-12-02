@@ -156,6 +156,7 @@ from api.chat import router as chat_router  # PRD-27: New streaming chat with hi
 from api.agent_endpoints import router as agent_endpoints_router
 # redis_websocket removed - using AI SDK SSE streaming instead
 from api.models_endpoints import router as models_router  # PRD-15: Model management
+from api.suggested_models import router as suggested_models_router  # PRD-287 US-205: each provider's suggested model
 from api.llm_marketplace import router as llm_marketplace_router  # PRD-54: LLM Marketplace
 from api.own_server_models import router as own_server_models_router  # PRD-285: your own model server's models
 from api.openrouter_marketplace import router as openrouter_marketplace_router  # OpenRouter Model Cache
@@ -1115,6 +1116,7 @@ app.include_router(jobs_router)  # PRD-276: a workspace's dead jobs, retried or 
 app.include_router(run_callbacks_router)  # PRD-274 Wave 1: the callback signing secret
 app.include_router(partner_packs_router)  # PRD-275: a workspace's partner packs (404 unless PARTNER_TOOLS_ENABLED)
 app.include_router(models_router)  # PRD-15: Model management
+app.include_router(suggested_models_router)  # PRD-287 US-205: each provider's suggested model (system admin)
 app.include_router(widget_workflows_router)  # US-014: Widget workflow control (pause/resume/cancel) — must be before workflows_router to avoid /{id} catch-all
 app.include_router(workflows_router)
 app.include_router(workflow_templates_router)  # Legacy - backward compatibility

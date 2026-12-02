@@ -1,6 +1,6 @@
 # PRD-287: Models in one place — a key is all it takes, and one popup wherever a model is chosen
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). One point is open, D26, found while building Wave 1 and needed by Wave 4. Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). D26 to D30 were found while building Waves 1 and 2, and the owner answered them on 2 Dec 2026 (§7). Wave 1 is the first code.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 7258b2e1a`, read on 1 Dec 2026, and checked again on 2 Dec 2026 at `22d01d5c7`, after `PRD-285` and `PRD-286` merged. What those two changed for this PRD is in §2.1.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build. Line numbers in §2 are those of `7258b2e1a`; the two merges moved code in most of those files.
@@ -186,8 +186,28 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 | OpenAI, Google, DeepSeek, Grok / xAI | The provider's models list, read with a key **[I]** | New. Size, price and abilities are borrowed from OpenRouter's entry for the same model, as the NVIDIA and Anthropic refreshes already do. A model with no such entry is listed with "size not published" and "price not published". Ids that are not chat models are left out. |
 | Azure OpenAI | Named by the workspace: each deployment's name, and which model it is (D13) | New. Facts are borrowed from that model's entry. |
 | Your own model server | Named by the workspace or the install (`PRD-285` §5.4) | From `PRD-285` |
-| AWS Bedrock | The built-in list in `core/llm/bedrock_catalog.py`, for the install's region (D13) | It is seeded on an install with no lock too. Today only a locked install seeds it. |
+| AWS Bedrock | Bedrock's own list, read with the install's own AWS credentials, for the install's region (D13, D27) | New, on an install with no lock. Facts come from the built-in table in `core/llm/bedrock_catalog.py` where it matches the id. A locked install keeps its own seeding. |
 | HuggingFace | The hand-written list | None |
+
+  As built in Wave 2:
+  - **OpenAI, Google, DeepSeek, Grok / xAI** (`core/services/keyed_model_lists.py` reads, `keyed_catalog_sync.py` writes). Each list is read with the key the workspace's calls use, sent as that provider's key check sends it: a bearer token, and for Google the `x-goog-api-key` header the Gen AI SDK sends; never in a URL. DeepSeek's address is the registry's (`DEEPSEEK_BASE_URL`). OpenAI and Google have no address in the registry, so theirs are named constants; xAI's is built on the Grok client's own base. xAI is read from its language-models list, Google page by page, keeping only what answers `generateContent`.
+  - **Each read is bounded:** 30 seconds a step, 60 seconds for the whole read, 4 MiB a page, 10 pages, 2,000 models, asked uncompressed. A read past any of them, a refusal, an error or an answer not in the form expected writes nothing and records a failed job. The words never carry the key.
+  - **Borrowing** goes through the Anthropic sync's own lookup (`openrouter_twin`). It tries the id with the provider's OpenRouter prefix, then each alias the list names, and matches only exactly. The twin brings size, price, tools, vision and the facts, refreshed on every sync.
+  - **With no twin:** size is the provider's stated one (Google's limits), else 0 ("not published"); price stays NULL ("not published"); tools and vision stay NULL (not known).
+  - **Where the edition bills, a model with no price to store is not added until its price is known** (`core/services/priced_routes.py`, for every list read with a key, Anthropic's included, and Bedrock's). An existing row of it keeps its state, and its id still keeps a route from being retired. A price is an input and an output price, both finite and not negative, at least one above zero; anything else is no price on every edition: it never replaces a stored price, and a new row without one starts with its price empty, not 0.
+  - **Retiring never touches a route that belongs to a workspace,** for every list.
+  - **What is left out:** ids carrying a non-chat marker (`NON_CHAT_ID_MARKERS`, and for OpenAI `OPENAI_COMPLETION_ONLY_MARKERS`) and fine-tunes (`ft:`, D25).
+  - **R9** is Wave 1's, shared with Anthropic (`keep_existing_state`). With the install's key, an id the list names as an alias of a listed model is not retired.
+  - **Bedrock** (`core/services/bedrock_model_list.py` reads, `bedrock_list_sync.py` writes; D27) reads Bedrock's own list on an install with no lock, for the install's region (`AWS_REGION`). Two operations of Bedrock's control plane (service `bedrock`, API version 2023-04-20):
+    - `ListFoundationModels` with `byOutputModality=TEXT`: one answer, no paging;
+    - `ListInferenceProfiles` with `typeEquals=SYSTEM_DEFINED` and `maxResults=1000`, page by page on `nextToken`.
+  - **What is listed:** what the install's account can call for chat. First each system-defined inference profile (`eu.…`, `global.…`) that is active and whose every model (`models[].modelArn`) is a text model listed here; then each foundation model that supports on-demand inference (`inferenceTypesSupported` has `ON_DEMAND`). A text model is active (`modelLifecycle.status` `ACTIVE`), outputs text and nothing else (`outputModalities`), and is not a reranker or an embeddings model by its id. Image, embeddings and legacy models, application profiles, and models served only through a profile or provisioned throughput are left out. The name is Bedrock's (`inferenceProfileName`, `modelName`).
+  - **The image carries the service's description.** The API image keeps botocore's models only for the services the code names (`PRD-262` US-021); `bedrock`, the control plane these two operations belong to, is added to that list (`orchestrator/Dockerfile`, `scripts/ci/image_botocore.py`), which is now seven.
+  - **Listing is not calling.** The list says what Bedrock offers in the region, not what the install's role may call. A geographic profile routes to other regions of its geography, so a role or an organisation policy that allows `bedrock:InvokeModel` in one region only will list a profile it cannot use; the call then fails in Bedrock's words. An operator who restricts regions checks the profile's destination regions too.
+  - **Credentials: the install's own, never a key.** The client (`bedrock_client.list_client`) applies the rule a chat call on the install's credentials follows: the pod's role with `AWS_USE_WORKLOAD_IDENTITY` on, else the default chain only while `BEDROCK_USES_ENVIRONMENT_CREDENTIALS` is on; otherwise refused. A workspace's Bedrock key is never used: a Save of one still starts the refresh, which reads with the install's credentials where the install may use them and is skipped otherwise. The install's role or AWS user needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles` beside the `bedrock:InvokeModel*` it already has.
+  - **Each read is bounded:** 10 seconds to connect, 30 seconds a read, 3 attempts in all, 60 seconds for the whole read, 10 pages of profiles, 2,000 models and profiles together. A read past any of them, missing credentials, a refusal or an answer not in the form expected writes nothing and records a failed job, worded plainly with nothing AWS said; a refusal of access names the two permissions. The SDK reads each answer whole, so there is no cap on a page's bytes beyond what AWS sends for 1,000 profiles.
+  - **Facts.** For an id the built-in table matches (`bedrock_catalog.table_metadata`: after the profile prefix, the id is a key, or a key followed by only a date, a version or a revision, as `-20250929-v1:0`; a key that is only the start of a longer model's name does not match it): the table's name, size, price, tools, vision and streaming. For any other id: Bedrock's name, size 0 ("not published"), price NULL, tools and vision NULL. The table's defaults for an unlisted id (`_fallback_metadata`) are never stored by the refresh; the locked path still uses them, unchanged.
+  - **R9 and R10.** The list is the install's, so a listed route is set active, and the install's Bedrock routes it no longer names are retired. A route that belongs to a workspace is never touched. An empty list retires nothing. Under any install lock nothing is read.
 
 - **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`. The same holds the other way: a refresh made with a workspace's own key adds missing models and updates facts, and never changes the state of a model the catalogue already holds, so it cannot bring back one the install retired.
 - **R10. When a list refreshes.**
@@ -196,8 +216,30 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
   - When a system admin presses **Update list** on the Models tab.
   - A refresh that fails, or comes back empty, changes no model's state.
 - **R11. The facts the popup filters on are kept.** `llm_models` gains what a model accepts (`input_modalities`) and whether it does JSON output and reasoning (`supports_json_mode`, `supports_reasoning`). The projection copies them from OpenRouter's cache, and a borrowed entry brings them along. A row with no source keeps them empty, never guessed. One migration for the wave, `prd287_w1_key_state_and_facts_20261202`; the next refresh fills the facts, and nothing is backfilled.
-- **R12. One suggested model for each provider (D18).** Automatos names it in each release, and a system admin can change it. It is the one editorial mark the popup carries, and the model Auto moves to in §4.6. **[I]** It reuses `llm_models.is_default`, renamed `is_suggested`, with at most one per provider. A refresh never overwrites it, as today (`provider_catalog_sync.py:317-347`).
+- **R12. One suggested model for each provider (D18).** Automatos names it in each release, and a system admin can change it. It is the one editorial mark the popup carries, and the model Auto moves to in §4.6. A refresh never overwrites it: it never moves or removes a mark on an active row.
+  - As built in Wave 2: a new column, `llm_models.is_suggested` (not null, false by default), in the migration `prd287_w2_suggested_model_20261202`. `is_default` is not renamed and keeps every reader it has. Two reasons:
+    - The entrypoint migrates the shared database before the new release serves, while the release before it still serves (Railway's new container on its own boot; the Helm migration Job before the new pods start). That release's `LLMModel` maps `is_default` and selects it in every model read, so a rename would break it for the length of the rollout.
+    - `services/workspace_model_seeding.py` picks a new workspace's models by `is_default`. It is deleted in Wave 4 (US-404); until then it reads `is_default` as before.
+  - At most one per provider is a database rule: the partial unique index `uq_llm_models_one_suggested_per_provider` on `serving_provider` over the marked rows. "Provider" is the serving provider, so a model served by Anthropic and by OpenRouter counts once in each. Every writer unmarks the provider's other row and flushes before it marks the new one, and a change that still meets the index (two at the same moment) is rolled back whole.
+  - Only an active row of the install (no workspace) can be suggested. `core/llm/suggested_models.py` holds the rule; a system admin sets it with `PUT /api/models/suggested/{provider}` (body `{"model_id": ...}`) and clears it with `DELETE` on the same path. A clear puts the provider back on this release's suggestion, in the same transaction: the admin's choice is unmarked and the release's name is marked when its row is active, else the provider has none; the answer says which model is suggested now. Both need the system role. The path sits beside `/api/models/platform-default` and `/api/models/policy`, which stay when the Marketplace routes go (§4.5). The model rows the Marketplace read returns carry `is_suggested` until then.
+  - This release's names are the owner's (D18, §7). A mark still on a name an earlier release carried was set by a release, not chosen by an admin, so a later release's name replaces it once its own row is in the catalogue (`EARLIER_RELEASE_NAMES`, empty in this first release). An admin's choice is never moved.
+  - Under an install lock the lock's default model is its provider's suggested model, and the lock's sync (`bedrock_catalog.py`, `own_server_lock.py`) keeps it so; the two routes refuse a change while a lock is on (409).
+  - Each release names one for a provider that has none, or whose suggested model is no longer active; an admin's choice that is still active is kept. One rule applies the name (`seed_one`), at two moments:
+    - the release's seed, `core/seeds/seed_suggested_models.py`, once per release in the leader's seed stage;
+    - after every catalogue refresh of that provider that brought models, in `ProviderCatalogSync.sync`, the one door the sync route, a key's Save and the daily job all come through. So a name lands when its row first arrives, also on a fresh install whose lists had not refreshed when the seed ran. A refresh that fails, is skipped or brings nothing applies nothing, and nothing is applied under an install lock. It holds for a refresh made with a workspace's own key too: marking a row is not a change of its state, and R9 is about `status`. The mark is written in a savepoint after the refresh has committed, so a failure while applying it is logged and never fails or undoes the refresh.
+    - A clear is not undone by a later refresh: what the refresh would apply is what the clear already applied.
+  - The names live beside the rule in `core/llm/suggested_models.py` (`RELEASE_SUGGESTED_MODELS`), which the seed fingerprint hashes, so a release that changes a name runs the seed again. The names come from the repo's own data: Anthropic `claude-haiku-5-5` (`core/llm/defaults.py`), OpenAI `gpt-4o-mini` and Google `gemini-2.0-flash` (the starting list's defaults, migration `20260214_seed_llm_models`), OpenRouter `openai/gpt-4o-mini` (the verifier's fallback in `core/llm/defaults.py`, also the web search default). A name not in the install's catalogue yet is skipped, and the seed says so; the provider's next refresh that brings the row marks it. NVIDIA, DeepSeek, Grok / xAI, HuggingFace and Azure have no suggested model from the release; Bedrock and a model server have one only under a lock.
 - **Named models for Azure** use the routes `PRD-285` added for a model server, widened to every provider whose model names are the customer's own (`names_as_given`). `PRD-285` Wave 4 merged on 2 Dec 2026, so the wait D24 asked for is over: a named deployment belongs to the workspace that named it, and two workspaces may use the same name. This PRD adds no migration for it.
+
+  As built in Wave 2 (US-204):
+  - **Routes** (`api/azure_deployments.py`), under `/api/marketplace/llm/azure`, beside the model server's, which keep their paths: `GET /deployments`, `POST /deployments`, `PATCH /deployments/{id}`, `DELETE /deployments/{id}`. All need `workspace:manage` and act on the caller's workspace only. The `/api/marketplace/llm` prefix stays when the Marketplace's LLM routes go (§4.5 deletes routes under it, not the prefix), and the Models tab's "Your deployments" (§4.5) reads and writes here.
+  - **The rules are the model server's** (`core/llm/own_server_models.py`, now taking the provider): one name per workspace (a name the workspace already named is a `409`), the add installs the row for the workspace so today's pickers list it, the name never changes, a deployment an agent uses is not removed and the answer names the agents (an alias of Azure counts), and another workspace's row is a `404`.
+  - **A named deployment needs the workspace's own Azure key**, with "use my key" on: it is named, changed and removed only on that key (`own_key_slugs`, otherwise `409`), and a call to it runs only on that key, never on the install's (`refuse_a_model_not_added`). Under an install lock the lock refuses the add (`422`), as for a model on your own server under a lock on another provider. Azure's own list of deployments is not read (§9).
+  - **Which model it runs** is kept in `model_family`, so the answer the screens read shows it. Its size, price, tools, vision and facts are borrowed from OpenRouter's entry for that model through `openrouter_twin`: a name with a vendor prefix is looked up as written, a bare name as OpenAI's (`openai/<name>`) and then as written, matched exactly. A change of the model borrows again and keeps nothing of the last model.
+  - **With no entry** price, abilities and facts stay empty (not known). The size is what the person typed, judged by the model server's size rule (`size_refusal`), the most it may write defaulting as there; with nothing typed it is 0 ("not published"). Where the entry states a size, a typed size is not used.
+  - **One workspace never sees, changes, removes, calls, or is sized or priced by another's deployment.** Every reader that found a row by provider and name now asks for the caller's row on a `names_as_given` provider (`named_row`): the agent and Auto model saves (`route_for_workspace`), the marketplace's detail, compare, install and uninstall, Auto's install, the registry, the sizes a call is built with (`model_size`) and the context guard's window (read from the deployment's row when it states one, else by name as before), and the price a call is booked at (`usage_tracker`, which now takes the calling workspace). The sizes, the window and the price read a deployment's row only for a call on the workspace's own key (`deployment_row`: the call's `is_byok` where the reader has it, else the resolver's first tier). The lists show the install's rows and the caller's own (`workspace_rows_clause`), a reader with no workspace only rows nobody named, and a read by name alone never returns a row a workspace named. A save of a name the workspace has not named is refused with where to name it.
+  - **A refusal from Azure is not remembered** (`remembers_refusals`), as a model server's is not: a "deployment not found" is about one workspace's resource, and recording it would have retired every workspace's deployment of that name. The call still fails in Azure's words; the agent is not marked as unable to run by it. This holds for every Azure call, on the install's key or a workspace's own.
+  - **Not changed:** PRD-285 Wave 4's downgrade, which refuses while two rows share a name, now also refuses while two workspaces name the same Azure deployment. No migration and no setting were added. Nothing was run: the tests are traced by hand and run in CI.
 
 ### 4.3 The read the popup uses (Wave 3)
 
@@ -365,17 +407,20 @@ Every story ships with the test that fails without it. CI is the gate.
 ### Wave 2 — Every provider has a list (backend)
 
 - **US-201: Lists read with a key.** As a workspace with an OpenAI key, I want OpenAI's current models, not six from a starting list.
-  - [ ] OpenAI, Google, DeepSeek and Grok / xAI each refresh from the provider's own list (R8).
-  - [ ] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published".
-  - [ ] Ids that are not chat models are left out.
+  - [x] OpenAI, Google, DeepSeek and Grok / xAI each refresh from the provider's own list (R8).
+  - [x] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published", where the edition does not bill. Where the provider's list states a size (Google), that size is kept.
+  - [x] Ids that are not chat models are left out, and so are fine-tunes (D25).
 - **US-202: A workspace's key adds, never takes away.** Built in Wave 1 with US-103.
-  - [ ] The four new refreshes in US-201 keep the same rule (R9).
-- **US-203: Bedrock's built-in list** is seeded on an install with no lock, for its region.
+  - [x] The four new refreshes in US-201 keep the same rule (R9).
+- **US-203: Bedrock's list** is seeded on an install with no lock, for its region.
+  - [x] As built (D27): Bedrock's own list, read with the install's own credentials, with facts from the built-in table where it matches; under a lock it does nothing (R8's as-built note).
 - **US-204: Named models for Azure** (D13).
-  - [ ] An owner or admin adds, edits and removes a deployment; a deployment in use by an agent cannot be removed, and the answer names the agents.
-  - [ ] An agent saved on a named deployment calls Azure with that name.
+  - [x] An owner or admin adds, edits and removes a deployment; a deployment in use by an agent cannot be removed, and the answer names the agents.
+  - [x] An agent saved on a named deployment calls Azure with that name.
+  - [x] As built: a deployment belongs to the workspace that named it; no other workspace sees, changes, removes, calls, or is sized or priced by it (R8's as-built note on Azure).
 - **US-205: One suggested model for each provider** (R12).
-  - [ ] At most one per provider; a refresh never changes it; a system admin can.
+  - [x] At most one per provider; a refresh never changes it; a system admin can.
+  - Built in Wave 2 as R12 describes: a new column beside `is_default`, not a rename. The release's name is applied by the seed and again after each refresh that brings models, so on a fresh install it lands with the provider's first refresh; a clear goes back to it.
 
 ### Wave 3 — The popup and the Models tab (the swap lands together)
 
@@ -400,6 +445,9 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
   - [ ] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.
   - [ ] The Marketplace's remaining tabs, deep links and share cards pass their existing tests.
+- **US-307: Deployments on the install's own Azure** (D29).
+  - [ ] A system admin names, changes and removes a deployment on the install's Azure key. It belongs to no workspace, every workspace of the install can choose it, and it is priced and sized from the model the admin says it is.
+  - [ ] A workspace's own deployment of the same name stays that workspace's, on its own key; the install's serves the others.
 - **US-306: Routes deleted.**
   - [ ] The routes in §4.5 are gone and the route manifest is regenerated.
   - [ ] `PRD-285`'s model-server routes no longer add a row to `workspace_models`.
@@ -423,11 +471,16 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] A template marked as a session agent, installed where session mode is off, becomes an ordinary agent on the default, and the install says so.
   - [ ] The cascade and the package installer add no row to `workspace_models`; new-workspace seeding and the lock's workspace seeding are deleted.
 - **US-405: Agents that cannot run** (§4.7).
-  - [ ] A key marked `refused` is treated as D26 decides, by the resolver and by the callable rule alike.
+  - [ ] A key marked `refused` is treated as D26 decided, by the resolver and by the callable rule alike: where the edition bills, the workspace's calls to that provider stop, with a message that names the key; elsewhere the install's key takes over.
   - [ ] The read gives each agent, its model, the reason and the fix, for all four reasons.
   - [ ] Where a provider is callable, the fix moves the agent to that provider's suggested model in one press.
   - [ ] An agent running by fallback says which provider serves it (R6).
   - [ ] The Models tab and the closed field show it. Seen in a browser, by deleting a key an agent depends on.
+- **US-409: A model with no known price is not run on the install's key** (D28).
+  - [ ] Where the edition bills, a call on the install's key for a model with no known price is refused before it is made, with the reason and the way out (a key of your own).
+  - [ ] A call on the workspace's own key, and any call where the edition does not bill, is not checked.
+- **US-410: The daily key check reaches every key** (D30).
+  - [ ] A key the check could not reach records when it was tried, and the next run takes the longest untried first.
 - **US-406: The owner is told once** (D11).
   - [ ] A key that goes from `works` to `refused`, and a model in use that is retired, each send one notification; a second detection sends none.
   - [ ] A failure to notify leaves the state as saved and is logged.
@@ -457,7 +510,7 @@ Every story ships with the test that fails without it. CI is the gate.
 
 Approving this PRD is that yes; each pull request links here.
 
-1. **Migrations.** New columns on `llm_models` (R11) and on `user_api_keys` (R4); `is_default` renamed `is_suggested` (R12); four columns dropped in Wave 5. No row of `workspace_models` is changed or deleted.
+1. **Migrations.** New columns on `llm_models` (R11) and on `user_api_keys` (R4); a new column `is_suggested` on `llm_models` with a one-per-provider index, beside `is_default`, which is not renamed because the release before still reads it while the next one migrates (R12); four columns dropped in Wave 5. No row of `workspace_models` is changed or deleted.
 2. **Public API routes removed:** the nine routes under `/api/marketplace/llm`, the five under `/api/openrouter`, seven under `/api/models`, and three under `/api/agents`, all listed in §4.5; and the public read `llms`.
 3. **Permissions:** a catalogue refresh needs the system role, as the tools refresh does. The limit is new and needs `workspace:manage`. Nothing is loosened.
 4. **Auto's tools removed:** `platform_list_workspace_models` and `platform_install_model`.
@@ -497,7 +550,7 @@ All answered by the owner on 1 Dec 2026.
 | D15 | Which places move to the popup? | All of them (§4.4). The fallback controls are deleted instead (D17). Embeddings keep their own control; media models are untouched. |
 | D16 | Build order | After `PRD-285` Wave 1 and `PRD-286` Wave 3. |
 | D17 | The agent's "Fallback Model" control | Deleted. Nothing reads it when an agent runs. |
-| D18 | Where the suggested model comes from | Automatos names one for each provider in each release; a system admin can change it. |
+| D18 | Where the suggested model comes from | Automatos names one for each provider in each release; a system admin can change it. **This release's names** (approved 2 Dec 2026: each provider's current mid-priced model that does tool calling, read from OpenRouter's and NVIDIA's public lists that day): Anthropic `claude-sonnet-5-5`, OpenAI `gpt-6.2-sol`, Google `gemini-4-hydrogen`, DeepSeek `deepseek-v4.1-flash`, Grok / xAI `grok-4.7`, OpenRouter `anthropic/claude-sonnet-5.5`, NVIDIA `nvidia/nemotron-3-ultra-550b-a55b`. None for HuggingFace, Bedrock, Azure and a model server. |
 | D19 | On Automatos Go, where does a tap on the alert land? | Auto's chat, with the key card as a native card. |
 | D20 | The look of the popup and the Models tab | A design round; the build follows the handoff. |
 | D21 | The limit is switched on while an agent is on a model outside the list. Does that agent stop? | **Yes.** A limit that stops only new choices is not a limit. The switch first names those agents and offers to move them to the default. |
@@ -514,11 +567,15 @@ Kept without a decision, because the rule already exists:
 | K2 | The catalogue refreshes when a key is saved and once a day (R10). |
 | K3 | The refresh button moves to the Models tab, for system admins, as the tools one moved in `PRD-286`. |
 
-Open, found while building Wave 1:
+Found while building, and answered by the owner on 2 Dec 2026:
 
-| # | Question | Recommendation |
+| # | Question | Outcome |
 |---|---|---|
-| D26 | A provider refuses a workspace's own key on a call, and again on a second check. On the hosted edition, what happens to that workspace's calls to that provider? | **They stop,** with a message that names the refused key and says to replace it, or to switch it off to run on credits. Carrying on with Automatos's key would spend credits the owner chose not to spend, without their say. On an edition that does not bill, the install's own key takes over, as it does today for a key that failed when saved. Needed by Wave 4; Wave 1 only records the state. |
+| D26 | A provider refuses a workspace's own key on a call, and again on a second check. On the hosted edition, what happens to that workspace's calls to that provider? | **They stop,** with a message that names the refused key and says to replace it, or to switch it off to run on credits. Carrying on with Automatos's key would spend credits the owner chose not to spend, without their say. On an edition that does not bill, the install's own key takes over, as it does today for a key that failed when saved. Wave 4 (US-405); Wave 1 only records the state. |
+| D27 | D13 says Bedrock's list is the built-in one. The built-in table is not a list of ids Bedrock serves: it was written as facts for ids an operator names, and 13 of its 23 keys are prefixes (a Claude entry without its date and version) that Bedrock does not serve as written. Listing them offers models that fail at the call. Where should Bedrock's list come from? | **Bedrock's own list, read with the install's own AWS credentials, and the table for facts only** (R8's as-built note). Built in Wave 2. D13's "built-in list" no longer holds for Bedrock. |
+| D28 | Where the edition bills, a model with no known price is called on the install's key. Wave 2 keeps its lists from adding such a model, but a call for one that is in the catalogue by another road is metered at nothing. Refuse it? | **Yes.** Such a call is refused before it is made, with a message that says the model has no published price and can be used with a key of your own. The answer is kept for a short time, so a call does not read the database for it. Wave 4 (US-409), beside D26's check. |
+| D29 | Wave 2 lets a workspace name deployments on its own Azure key. An install that runs on its own Azure key has no Azure model to offer in the popup. May the install name its deployments too? | **Yes, a system admin names them:** rows that belong to no workspace, offered to every workspace of the install, each priced from the model the admin says it is. Wave 3 (US-307), before the popup needs them. |
+| D30 | The daily check takes the 200 keys unchecked longest. A key whose provider cannot be reached records nothing, so the same 200 are taken every day and the others are never checked. | **Record when a key was last tried,** in one nullable column, and take the longest untried first. Wave 4 (US-410), where a refused key starts to stop calls. |
 
 ---
 
@@ -534,7 +591,19 @@ Open, found while building Wave 1:
 
 ## 9. Not checked
 
-- What each provider's models list returns for OpenAI, Google, DeepSeek and Grok / xAI, and which of their ids are chat models.
+- What each provider's models list returns for OpenAI, Google, DeepSeek and Grok / xAI, and which of their ids are chat models. Wave 2 was built from those providers' docs, read on 2 Dec 2026; none of the four lists was called. Not known:
+  - whether OpenAI lists its dated snapshots;
+  - which header form Google takes (the build sends the Gen AI SDK's);
+  - which size fields DeepSeek sends;
+  - whether xAI's aliases cover every id it answers;
+  - whether the non-chat markers, taken from those docs, miss an id or catch a chat one; models that answer only OpenAI's Responses API are not told apart;
+  - whether a provider still answers a model it no longer lists and does not name as an alias: with the install's key such a model is retired, as Anthropic's and NVIDIA's syncs already do;
+  - how many listed ids have an OpenRouter entry of the same name: a model with none has no price.
+- What Bedrock's own list returns. Wave 2 read the operations, their parameters, paging and fields from the AWS SDK's service description for `bedrock` (API version 2023-04-20); nothing was called against AWS. Not known:
+  - whether every model a system-defined profile routes to is listed by `ListFoundationModels` in the install's region (a profile whose model is not listed there is left out);
+  - whether a model served only through a profile reports that in `inferenceTypesSupported` (the service description names only `ON_DEMAND` and `PROVISIONED`); either way such a model is listed only through its profile;
+  - whether every text model listed answers Bedrock's Converse API, which chat uses; one that does not fails at the call, in Bedrock's words;
+  - whether a reranker or another non-chat model outputs text under an id the markers (`rerank`, `embed`) miss.
 - Whether Azure's own list of deployments could spare the person naming them. D13 does not depend on it.
 - Whether Anthropic's list differs from one key to another. R9 does not depend on it.
 - The size of the native key card in Automatos Go.

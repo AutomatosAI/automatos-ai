@@ -782,14 +782,14 @@ class LLMManager:
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
         running cost has reached the workspace's balance).
 
-        PRD-285 §5.5 rule 1 runs first, on the same thread: a call to your own model
-        server for a model with no row for the server that receives it is refused
-        (``ModelNotAdded``) before the client is built."""
+        First ``ModelNotAdded`` refuses a call with no row it may run on (``calling_workspace``'s)."""
         from core.llm.own_server_models import refuse_a_model_not_added
+        from core.llm.usage_tracker import calling_workspace
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
-        refuse_a_model_not_added(getattr(self, "config", None), ctx.get("workspace_id"))
+        caller = calling_workspace(ctx.get("workspace_id"))
+        refuse_a_model_not_added(getattr(self, "config", None), caller, bool(ctx.get("is_byok")))
         before_platform_call(
             workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
             purpose=self._credit_purpose(),
@@ -846,9 +846,8 @@ class LLMManager:
                                       model=getattr(getattr(self, "config", None), "model", "unknown"))
 
     def _remember_refusal(self, exc: Exception) -> None:
-        """F141: the provider refused this model for good (the typed error says so):
-        record it for the route and for the agent that asked, whatever lane the
-        call came from (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
+        """F141: a refusal for good is recorded for the route (on the install's key) and the agent that
+        asked (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
         if getattr(exc, "definitive", False) is not True:
             return key_refusals.note_failed_call(self, exc)  # checks a refused workspace key once more
         try:
@@ -860,6 +859,7 @@ class LLMManager:
                 provider=exc.provider,
                 model=exc.model,
                 said=exc.said,
+                own_key=bool(self._tracking_ctx.get("is_byok")),
             )
         except Exception:  # noqa: BLE001 — never mask the refusal itself
             logger.warning("[model-refusal] not recorded", exc_info=True)
@@ -893,10 +893,10 @@ class LLMManager:
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
-            from .usage_tracker import UsageTracker, resolve_workspace_id
+            from .usage_tracker import UsageTracker, calling_workspace
 
             scope = current_usage_scope()
-            ws = resolve_workspace_id(self._tracking_ctx.get("workspace_id") or scope.get("workspace_id"))
+            ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
             with usage_scope(charge_class=call_class(self._credit_purpose())):

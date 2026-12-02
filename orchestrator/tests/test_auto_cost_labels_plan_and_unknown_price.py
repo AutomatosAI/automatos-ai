@@ -92,7 +92,7 @@ def _route(**kw):
         max_output_tokens=128_000, input_cost_per_1k_tokens=None, output_cost_per_1k_tokens=None,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=True,
         supports_streaming=True, status="active", sourcing="direct", category=None, tags=["anthropic"],
-        is_featured=False, is_default=False, requires_plan=None, install_count=0,
+        is_featured=False, is_default=False, is_suggested=False, requires_plan=None, install_count=0,
     )
     return NS(**{**base, **kw})
 

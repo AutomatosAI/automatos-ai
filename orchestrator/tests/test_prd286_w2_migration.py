@@ -23,7 +23,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd286_w2_added_to_disconnected_20261201", "prd277_w6b_phone_sign_in_20261121"
 CHILD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
-HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on PRD-287 Wave 1's, which is on CHILD
+HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on PRD-288 Wave 1's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SCHEMA_CHANGES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP|ALTER TABLE|CREATE|INSERT INTO)\b", re.IGNORECASE)
 

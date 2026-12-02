@@ -34,7 +34,7 @@ VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w6b_phone_sign_in_20261121", "prd277_w4b_step_up_20261120"
 # PRD-286 Wave 2 (R2, R5) chains its one migration onto this revision: composio_connections 'added' rows.
 MOVE = "prd286_w2_added_to_disconnected_20261201"
-HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on PRD-287 Wave 1's
+HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on PRD-288 Wave 1's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("mobile_devices", "oidc_pending_sign_ins")
 DEVICE_COLUMNS = {"sign_in_challenge": 43, "sign_in_install_id": 128, "sign_in_app_link": 16,

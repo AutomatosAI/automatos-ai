@@ -25,6 +25,12 @@ PRD-287 R7 (D22): with the role off, a CHAT client (``chat=True``) falls through
 chain only while ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` is on (``providers.env_key_counts_for_chat``):
 off, the environment's AWS credentials (the default compose file's file store user) never sign a
 chat call. The embedding client keeps the default chain whatever that setting says.
+
+PRD-287 US-203: Bedrock's own model list is read with a ``bedrock`` (control plane) client,
+``list_client``, on the install's own credentials only, by the rule a chat client applies to the
+install: the pod's role with ``AWS_USE_WORKLOAD_IDENTITY`` on, else the default chain only while the
+environment's credentials count for chat; otherwise it is refused. It takes no key: a workspace's
+Bedrock key never reads the list. Each call has connect and read timeouts and capped retries.
 """
 
 import logging
@@ -65,6 +71,15 @@ _ENVIRONMENT_NOT_FOR_CHAT = (
 )
 # The registry slug whose env-key switch decides whether a chat call may use the environment's chain.
 _BEDROCK_SLUG = "bedrock"
+# PRD-287 US-203: the control-plane client (``bedrock``) that reads Bedrock's model list.
+LIST_CONNECT_TIMEOUT_SECONDS = 10
+LIST_READ_TIMEOUT_SECONDS = 30
+LIST_TOTAL_ATTEMPTS = 3  # the first attempt and two retries
+_NO_SDK = "boto3 package not installed. Run: pip install boto3"
+_INSTALL_CANNOT_LIST = (
+    "Bedrock's model list is read with the install's own AWS credentials, and this install has none it may "
+    "use: have the administrator turn on AWS_USE_WORKLOAD_IDENTITY or BEDROCK_USES_ENVIRONMENT_CREDENTIALS."
+)
 
 
 class _StaticToken:
@@ -117,6 +132,33 @@ def _refuse_environment_chain_for_chat() -> None:
 
     if not env_key_counts_for_chat(_BEDROCK_SLUG):
         raise ValueError(_ENVIRONMENT_NOT_FOR_CHAT)
+
+
+def install_reads_list() -> bool:
+    """Can the install read Bedrock's model list on credentials of its own (PRD-287 US-203)? With
+    ``AWS_USE_WORKLOAD_IDENTITY`` on (the pod's role), or while the environment's AWS credentials count
+    for chat (``BEDROCK_USES_ENVIRONMENT_CREDENTIALS``): the rule ``runtime_client`` applies to a chat
+    call on the install's own credentials."""
+    from core.llm.providers import env_key_counts_for_chat  # imported here: providers imports this package
+
+    return bool(app_config.AWS_USE_WORKLOAD_IDENTITY) or env_key_counts_for_chat(_BEDROCK_SLUG)
+
+
+def list_client(region: Optional[str]) -> Any:
+    """A ``bedrock`` control-plane client on the install's own credentials, for its model list
+    (PRD-287 US-203): the default chain (the pod's role, or the environment's credentials), refused
+    unless ``install_reads_list``. Bounded: connect and read timeouts, ``LIST_TOTAL_ATTEMPTS`` in all."""
+    if boto3 is None:
+        raise ValueError(_NO_SDK)
+    if not install_reads_list():
+        raise ValueError(_INSTALL_CANNOT_LIST)
+    config = Config(region_name=region or DEFAULT_REGION, connect_timeout=LIST_CONNECT_TIMEOUT_SECONDS,
+                    read_timeout=LIST_READ_TIMEOUT_SECONDS,
+                    retries={"total_max_attempts": LIST_TOTAL_ATTEMPTS, "mode": "standard"})
+    # The service is named as a literal: the API image keeps botocore's models for the services the
+    # code names only (orchestrator/Dockerfile's prune), and tests/test_prd262_botocore_services.py reads
+    # each client's service from the source to hold the two together.
+    return boto3.client("bedrock", config=config)
 
 
 def model_not_served(text: str) -> bool:

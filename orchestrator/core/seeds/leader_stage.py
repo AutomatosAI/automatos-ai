@@ -85,6 +85,17 @@ def _seed_bedrock_catalog() -> None:
         sync_locked_own_server_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
 
 
+def _seed_suggested_models() -> None:
+    """PRD-287 R12: this release's suggested model for each provider it names, where the provider has no
+    active one; an admin's active choice is kept. After the lock's catalogue section, so under a lock only
+    the lock's rows are active and the lock's default stays the suggested one."""
+    from core.database.database import get_db_session
+    from core.seeds.seed_suggested_models import seed_suggested_models
+
+    with get_db_session() as db:
+        seed_suggested_models(db)  # get_db_session commits on exit
+
+
 def _seed_own_server_models() -> None:
     """PRD-285 §5.4: the install's own model server's models (``OWN_MODEL_MODELS``). Runs before the
     lock's catalogue section, so an install lock still retires every row it does not allow.
@@ -186,6 +197,7 @@ SECTIONS: Tuple[Section, ...] = (
     ("System settings", _seed_system_settings),
     ("Your own model server's models", _seed_own_server_models),
     ("Bedrock model catalog", _seed_bedrock_catalog),
+    ("Suggested models", _seed_suggested_models),
     ("Credential types", _seed_credential_types),
     ("Auto persona doctrine backfill", _sync_auto_personas),
     ("Built-in skills", _seed_builtin_skills),
