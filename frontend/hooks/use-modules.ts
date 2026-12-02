@@ -22,7 +22,12 @@ import { toast } from 'sonner'
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
 import { SWITCHED_OFF } from '@/lib/modules/labels'
-import type { ModuleInstallRequestResult, ModuleRow, ModuleSwitchOnResult } from '@/lib/modules/types'
+import type {
+  ModuleInstallRequestResult,
+  ModuleRow,
+  ModuleSwitchOffResult,
+  ModuleSwitchOnResult,
+} from '@/lib/modules/types'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
 
 export const moduleQueryKeys = {
@@ -131,7 +136,7 @@ export function useSwitchModuleOn() {
 
 /** Switch a module off and revoke its key; nothing else is deleted (manage). */
 export function useSwitchModuleOff() {
-  return useModuleWrite<string, unknown>((moduleId) => apiClient.switchModuleOff(moduleId), SWITCHED_OFF)
+  return useModuleWrite<string, ModuleSwitchOffResult>((moduleId) => apiClient.switchModuleOff(moduleId), SWITCHED_OFF)
 }
 
 /** File one Task for the operator, or get back the one already open (manage). */

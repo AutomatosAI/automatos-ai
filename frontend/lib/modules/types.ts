@@ -98,6 +98,11 @@ export interface ModuleSwitchOnResult {
   readonly key: ModuleMintedKey | null
 }
 
+/** `POST /api/modules/{id}/off`: the row after the switch. */
+export interface ModuleSwitchOffResult {
+  readonly module: ModuleRow
+}
+
 /** `POST /api/modules/{id}/install-request`: the Task filed, or the one already open. */
 export interface ModuleInstallRequestResult {
   readonly task_id: number

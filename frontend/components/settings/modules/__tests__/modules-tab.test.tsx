@@ -221,7 +221,7 @@ describe('Request install', () => {
 describe('Switch off', () => {
   it('says what stops and that nothing is deleted, then switches off and refreshes the menu', async () => {
     serve(ROWS_BY_STATE.on)
-    api.switchModuleOff.mockResolvedValue(ROWS_BY_STATE.off)
+    api.switchModuleOff.mockResolvedValue({ module: ROWS_BY_STATE.off })
     const { row, client } = await renderTab()
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     fireEvent.click(within(row).getByRole('button', { name: SWITCH_OFF }))

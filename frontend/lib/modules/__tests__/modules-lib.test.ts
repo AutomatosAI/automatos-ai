@@ -18,23 +18,23 @@ import { UNREADABLE_MODULE, UNREADABLE_MODULES, moduleOf, modulesOf } from '../r
 import { NOT_ALLOWED_REASON, ROWS_BY_STATE, moduleRow } from './module-row-fixture'
 
 describe('reading the answers (rows.ts)', () => {
-  it('reads the list as { modules } or as a bare array', () => {
+  it('reads the list as { modules }', () => {
     const row = moduleRow()
     expect(modulesOf({ modules: [row] })).toEqual([row])
-    expect(modulesOf([row])).toEqual([row])
     expect(modulesOf({ modules: [] })).toEqual([])
   })
 
   it('refuses a list it cannot read', () => {
     expect(() => modulesOf(null)).toThrow(UNREADABLE_MODULES)
+    expect(() => modulesOf([moduleRow()])).toThrow(UNREADABLE_MODULES)
     expect(() => modulesOf({ installs: [] })).toThrow(UNREADABLE_MODULES)
     expect(() => modulesOf({ modules: [{ id: 'x' }] })).toThrow(UNREADABLE_MODULES)
   })
 
-  it('reads one module as the row or as { module }', () => {
+  it('reads one module as the row itself', () => {
     const row = moduleRow()
     expect(moduleOf(row)).toEqual(row)
-    expect(moduleOf({ module: row, key: null })).toEqual(row)
+    expect(() => moduleOf({ module: row, key: null })).toThrow(UNREADABLE_MODULE)
     expect(() => moduleOf({ detail: 'nope' })).toThrow(UNREADABLE_MODULE)
   })
 })

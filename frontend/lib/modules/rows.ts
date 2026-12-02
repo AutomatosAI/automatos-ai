@@ -1,9 +1,7 @@
 /**
  * PRD-288 Wave 1 — reading the module host's answers at the boundary.
  *
- * §9.3 gives a module's row exactly, but not the envelope of the list and of one module. The list
- * is read as `{ modules: [...] }` (the house shape: `{ installs }`, `{ revocations }`) or as a bare
- * array; one module as the row itself or as `{ module: row }` (the shape switching on answers).
+ * The server answers the list as `{ modules: [row, ...] }` and one module as the row itself.
  * Anything else is refused with a clear message instead of drawing a broken screen.
  */
 import type { ModuleRow } from './types'
@@ -29,7 +27,7 @@ export function isModuleRow(value: unknown): value is ModuleRow {
 
 /** The rows of `GET /api/modules`. */
 export function modulesOf(answer: unknown): ModuleRow[] {
-  const rows = Array.isArray(answer) ? answer : isRecord(answer) ? answer.modules : undefined
+  const rows = isRecord(answer) ? answer.modules : undefined
   if (!Array.isArray(rows) || !rows.every(isModuleRow)) throw new Error(UNREADABLE_MODULES)
   return rows
 }
@@ -37,6 +35,5 @@ export function modulesOf(answer: unknown): ModuleRow[] {
 /** The row of `GET /api/modules/{id}`. */
 export function moduleOf(answer: unknown): ModuleRow {
   if (isModuleRow(answer)) return answer
-  if (isRecord(answer) && isModuleRow(answer.module)) return answer.module
   throw new Error(UNREADABLE_MODULE)
 }

@@ -35,7 +35,12 @@ import type {
   SocialPostedResponse,
   SocialVoiceExample,
 } from './socials-results-types'
-import type { ModuleInstallRequestResult, ModuleRow, ModuleSwitchOnResult } from './modules/types'
+import type {
+  ModuleInstallRequestResult,
+  ModuleRow,
+  ModuleSwitchOffResult,
+  ModuleSwitchOnResult,
+} from './modules/types'
 import { moduleOf, modulesOf } from './modules/rows'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
@@ -4065,8 +4070,8 @@ class ApiClient {
   }
 
   /** POST /api/modules/{id}/off: switch it off and revoke its key; nothing else is deleted (manage). */
-  async switchModuleOff(moduleId: string): Promise<unknown> {
-    return this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
+  async switchModuleOff(moduleId: string): Promise<ModuleSwitchOffResult> {
+    return this.request<ModuleSwitchOffResult>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
   }
 
   /** POST /api/modules/{id}/install-request: file one Task for the operator, or answer the one open (manage). */
