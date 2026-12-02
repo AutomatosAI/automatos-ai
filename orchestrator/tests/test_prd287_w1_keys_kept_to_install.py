@@ -55,8 +55,7 @@ def install(monkeypatch):
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", False)
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
     monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
     keys_read_as_stored(monkeypatch)

@@ -162,8 +162,8 @@ def test_the_vendor_fit_finds_no_key_for_own_server_from_the_operator_workspace(
 
 @pytest.fixture
 def credential_store_holds_everything(monkeypatch):
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *_a, **_k: "stored-key-example")))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data",
+                        lambda _name: {"api_key": "stored-key-example"})
     monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "")
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)

@@ -323,13 +323,7 @@ def test_openrouter_model_id_uses_registry_prefixes():
 @pytest.fixture
 def platform_tiers_stubbed(monkeypatch):
     """No workspace key, no credential-store key: only the env tier can answer."""
-    monkeypatch.setitem(
-        sys.modules,
-        "core.credentials.resolver",
-        types.SimpleNamespace(
-            get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)
-        ),
-    )
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(
         sys.modules,
         "core.llm.workspace_keys",

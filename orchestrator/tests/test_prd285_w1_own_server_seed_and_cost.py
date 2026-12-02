@@ -317,8 +317,7 @@ def operator_workspace_has_keys(monkeypatch):
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: session)
     monkeypatch.setattr("core.credentials.encryption.get_encryption_service",
                         lambda: SimpleNamespace(decrypt=lambda _blob: "operator-example"))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)

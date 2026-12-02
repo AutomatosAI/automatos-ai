@@ -84,8 +84,7 @@ def install(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", ROLE_KEY_ID)
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", ROLE_SECRET)
     monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):

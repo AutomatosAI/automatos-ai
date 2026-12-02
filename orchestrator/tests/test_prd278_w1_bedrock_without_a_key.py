@@ -52,8 +52,7 @@ NOVA = "amazon.nova-pro-v1:0"
 @pytest.fixture(autouse=True)
 def no_platform_keys(monkeypatch):
     """No workspace key, no credential-store key, no env key: only the role can answer."""
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     monkeypatch.setattr(config, "AWS_ACCESS_KEY_ID", None)

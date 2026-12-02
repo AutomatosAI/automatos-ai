@@ -8,7 +8,8 @@ beside $22.65 of OpenRouter spend, and the owner never saw the balance run down.
 The agent factory and the card now both use this resolver, in the calls' own order:
 1. the workspace's BYOK key, when its override is on;
 2. the operator workspace's key;
-3. the credential store;
+3. the install's stored key: a credential of the install's own, in the install's workspace or with no
+   workspace (``core.llm.install_credentials``), which a system admin sets in System Settings;
 4. the config's env key (Bedrock's only with ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` on, PRD-287 R7);
    for a provider whose key is optional (your own model server, PRD-285),
    the install's own address with no key, which resolves to the no-key placeholder;
@@ -307,7 +308,7 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
 
 def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     """The operator workspace's key (never for kind ``own``: ``get_platform_workspace_key``), then
-    the credential store's (``_stored_key``), then the env's (``env_chat_key``: Bedrock's only with
+    the install's stored key (``_stored_key``), then the env's (``env_chat_key``: Bedrock's only with
     ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` on, PRD-287 R7)."""
     from core.llm.providers import env_chat_key
     from core.llm.workspace_keys import get_platform_workspace_key
@@ -327,22 +328,21 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
 
 
 def _stored_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
-    """The credential store's key for ``provider_name``, or None. Never for your own model server
-    (kind ``own``, PRD-285 §5.3): the install's key for it is ``OWN_MODEL_API_KEY`` and nothing else."""
-    from core.credentials.resolver import get_credential_resolver
+    """The install's stored key for ``provider_name``, or None: only a credential of the install's own, in
+    the install's workspace or with no workspace (``install_credentials.install_key``). Never for your own
+    model server (kind ``own``, PRD-285 §5.3): the install's key for it is ``OWN_MODEL_API_KEY`` and nothing else."""
+    from core.llm import install_credentials
     from core.llm.providers import KIND_OWN, get_spec
 
     spec = get_spec(provider_name)
     if spec is not None and spec.kind == KIND_OWN:
         return None
-    resolver = get_credential_resolver()
-    for name in (f"development_{provider_name}_api", f"development_{provider_name}", f"{provider_name}_api",
-                 provider_name):
-        key = _credential(resolver, name)
-        if key:
-            logger.info("Resolved platform API key from credential '%s' for %s", name, agent_name)
-            return ResolvedKey(api_key=key, source="platform", is_byok=False, provider=provider_name)
-    return None
+    found = install_credentials.install_key(provider_name)
+    if found is None:
+        return None
+    name, key = found
+    logger.info("Resolved the install's stored key from credential '%s' for %s", name, agent_name)
+    return ResolvedKey(api_key=key, source="platform", is_byok=False, provider=provider_name)
 
 
 def _keyless_install_server(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
@@ -396,13 +396,6 @@ def locked_key(policy: Any, provider_name: str, agent_name: str = "") -> Optiona
     if not policy.allows_provider(provider_name):
         return None
     return _LOCKED_KEYS[policy.provider](provider_name, agent_name)
-
-
-def _credential(resolver: Any, name: str) -> Optional[str]:
-    try:
-        return resolver.get_credential_field(name, "api_key") or resolver.get_credential_field(name, "api_token")
-    except Exception:  # noqa: BLE001 - a missing credential is the next name's turn, as the factory always did
-        return None
 
 
 __all__ = [
