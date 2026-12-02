@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
-from sqlalchemy import case, or_
+from sqlalchemy import case
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -55,6 +55,7 @@ from core.services.keyed_catalog_sync import KEYED_JOB_TYPES
 from core.services.keyed_model_lists import KEYED_LIST_PROVIDERS
 from core.services.model_facts import facts_from_cache
 from core.services.openrouter_sync_service import OpenRouterSyncService
+from core.services.priced_routes import stored_price_is_usable
 
 logger = logging.getLogger(__name__)
 
@@ -400,12 +401,11 @@ class ProviderCatalogSync:
     def _refresh_existing_route(self, serving_provider: str, model_id: str, values: Dict[str, Any]) -> int:
         """UPDATE the install's row of this route (no workspace) when there is one; never INSERT. A listed
         model with no price to store, where the edition bills (``core.services.priced_routes``): its facts
-        are refreshed, and ``status``, when given, is written only where the row holds a price, so a row with
-        none keeps its state (never activated, never deactivated)."""
+        are refreshed, and ``status``, when given, is written only where the row holds a usable price
+        (``stored_price_is_usable``), so a row with none keeps its state (never activated, never deactivated)."""
         update: Dict[str, Any] = {name: value for name, value in values.items() if name != "status"}
         if "status" in values:
-            holds_price = or_(LLMModel.input_cost_per_1k_tokens.isnot(None),
-                              LLMModel.output_cost_per_1k_tokens.isnot(None))
+            holds_price = stored_price_is_usable(LLMModel)
             update = {**update, "status": case((holds_price, values["status"]), else_=LLMModel.status)}
         changed = (
             self.db.query(LLMModel)

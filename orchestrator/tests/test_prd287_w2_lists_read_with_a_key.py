@@ -134,12 +134,12 @@ def catalog(db_session):
     return db_session
 
 
-def _twin(db, model_id: str, name: str) -> None:
+def _twin(db, model_id: str, name: str, prompt: float = 0.000002, completion: float = 0.000008) -> None:
     from core.models.openrouter_cache import OpenRouterModelCache
 
     db.add(OpenRouterModelCache(
         model_id=model_id, display_name=name, provider=model_id.split("/")[0], description="OpenRouter's words",
-        prompt_cost=0.000002, completion_cost=0.000008, context_length=400_000, max_completion_tokens=128_000,
+        prompt_cost=prompt, completion_cost=completion, context_length=400_000, max_completion_tokens=128_000,
         supports_tools=True, supports_vision=True, supports_streaming=True, category="premium", tags=["tools"],
         input_modalities=["text", "image"], supports_json_mode=True, supports_reasoning=True, status="active",
     ))
@@ -428,6 +428,53 @@ def test_the_installs_key_never_retires_a_workspaces_row(catalog, monkeypatch, s
                                  "AND model_id = 'gpt-287-gone' AND workspace_id = CAST(:w AS uuid)"),
                             {"w": workspace}).scalar_one()
     assert owned == "active"
+
+
+# ── a twin with no usable price is no price ─────────────────────────────────
+
+NO_USABLE_PRICE = [(0, 0), (-0.000001, 0.000008)]  # OpenRouter's cache keeps 0 for a price it could not read
+
+
+@pytest.mark.parametrize("prompt, completion", NO_USABLE_PRICE)
+def test_where_the_edition_bills_a_twin_with_no_usable_price_adds_no_row(catalog, monkeypatch, prompt, completion):
+    billing(monkeypatch, True)
+    _twin(catalog, "openai/gpt-287-a", "OpenAI: GPT 287 A", prompt, completion)
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=True)
+
+    result = ProviderCatalogSync(catalog).sync("openai", workspace_id=uuid4())
+
+    assert (result["models_synced"], result["left_out_unpriced"]) == (0, 2)
+    assert _row(catalog, "openai", "gpt-287-a") is None
+
+
+@pytest.mark.parametrize("bills", [True, False])
+@pytest.mark.parametrize("prompt, completion", NO_USABLE_PRICE)
+def test_a_twin_with_no_usable_price_never_replaces_a_stored_price(catalog, monkeypatch, bills, prompt, completion):
+    billing(monkeypatch, bills)
+    _route(catalog, "openai", "gpt-287-a", status="deprecated")  # 0.01 / 0.03, set by hand
+    _twin(catalog, "openai/gpt-287-a", "OpenAI: GPT 287 A", prompt, completion)
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=False)
+
+    ProviderCatalogSync(catalog).sync("openai")
+
+    row = _row(catalog, "openai", "gpt-287-a")
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == pytest.approx((0.01, 0.03))
+    assert row["status"] == "active" and row["context_window"] == 400_000  # its state and facts as before
+
+
+def test_where_the_edition_does_not_bill_a_twin_with_no_usable_price_leaves_the_price_empty(catalog, monkeypatch):
+    billing(monkeypatch, False)
+    _twin(catalog, "openai/gpt-287-a", "OpenAI: GPT 287 A", 0, 0)
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=True)
+
+    ProviderCatalogSync(catalog).sync("openai", workspace_id=uuid4())
+
+    row = _row(catalog, "openai", "gpt-287-a")
+    assert (row["input_cost_per_1k_tokens"], row["output_cost_per_1k_tokens"]) == (None, None)  # empty, not 0
+    assert row["context_window"] == 400_000  # the twin's other facts still land
 
 
 # ── R10: a failed read changes nothing and never carries the key ────────────
