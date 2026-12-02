@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # PRD-278 US-103: the call is signed by the pod's own role; there is no key to send.
 SOURCE_WORKLOAD_IDENTITY = "workload_identity"
+# The workspace setting that switches its own key on, per provider name (``api/user_api_keys`` writes it).
+BYOK_OVERRIDES_KEY = "byok_overrides"
 
 
 @dataclass
@@ -78,9 +80,8 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
     from core.llm.model_policy_install import current_install_policy
 
     policy = current_install_policy()
-    locked_key = _LOCKED_KEYS.get(policy.provider) if policy is not None else None
-    if locked_key is not None:
-        return locked_key(provider_name, agent_name) if policy.allows_provider(provider_name) else None
+    if names_its_key(policy):
+        return locked_key(policy, provider_name, agent_name)
     own_key_lookup_failed = False
     if workspace_id:
         byok = _own_key(db, provider_name, workspace_id)
@@ -192,6 +193,35 @@ def with_workload_identity(llm_config: Any) -> Any:
                    base_url=workload_identity_region(provider, llm_config.base_url, on_role=on_role))
 
 
+def own_keys_readable() -> bool:
+    """Is a workspace's own key read at all on this install? Never under any install model lock
+    (PRD-284, PRD-285 §5.9). ``own_key_row`` and the presence read that says which providers a
+    workspace can call (``services.provider_access``) both ask this one rule."""
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy() is None
+
+
+def switched_on_providers(workspace: Any) -> frozenset:
+    """The provider names whose "use my key" switch (``byok_overrides``) is on for ``workspace``: a
+    truthy value under the stored name. None, or no overrides, is none."""
+    settings = (getattr(workspace, "settings", None) or {}) if workspace is not None else {}
+    overrides = settings.get(BYOK_OVERRIDES_KEY)
+    if not isinstance(overrides, dict):
+        return frozenset()
+    return frozenset(str(name) for name, enabled in overrides.items() if enabled)
+
+
+def usable_own_key_clauses(workspace_id: Any) -> tuple:
+    """The filter a workspace's own key row must pass to be used: this workspace's, and active.
+
+    The one place the state of a saved key joins the rule (PRD-287 R4): ``own_key_row`` and the
+    presence read (``services.provider_access``) both filter with it."""
+    from core.models.core import UserApiKey
+
+    return (UserApiKey.workspace_id == workspace_id, UserApiKey.is_active.is_(True))
+
+
 def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
     """The workspace's own active key row for ``provider_name`` when it has switched the override on,
     else None. Never decrypted here; a database error is raised to the caller.
@@ -205,19 +235,17 @@ def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
     pinned (``byok_endpoint.endpoint_http_client``), so an address saved earlier on ``local``, private or
     ``http://``, is refused at the call rather than reached (PRD-285 §5.12).
     """
-    from core.llm.model_policy_install import current_install_policy
     from core.models.core import UserApiKey
     from core.models.workspaces import Workspace
 
-    if current_install_policy() is not None:
+    if not own_keys_readable():
         logger.info("A workspace's own key for '%s' is not read under the install model lock", provider_name)
         return None
     workspace = db.query(Workspace).get(workspace_id)
-    if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):
+    if provider_name not in switched_on_providers(workspace):
         return None
     row = (db.query(UserApiKey)
-           .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.provider == provider_name,
-                   UserApiKey.is_active.is_(True))
+           .filter(*usable_own_key_clauses(workspace_id), UserApiKey.provider == provider_name)
            .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
     if row is None:
         logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
@@ -340,6 +368,20 @@ _LOCKED_KEYS = {
 }
 
 
+def names_its_key(policy: Any) -> bool:
+    """Is ``policy`` an install lock that answers with one key of its own (``_LOCKED_KEYS``)? Under one,
+    ``locked_key`` is the whole answer for every provider."""
+    return policy is not None and policy.provider in _LOCKED_KEYS
+
+
+def locked_key(policy: Any, provider_name: str, agent_name: str = "") -> Optional[ResolvedKey]:
+    """Under a lock that names its key (``names_its_key``): the one key it allows for ``provider_name``,
+    or None for any provider the lock does not allow. Reads no workspace's key and decrypts nothing."""
+    if not policy.allows_provider(provider_name):
+        return None
+    return _LOCKED_KEYS[policy.provider](provider_name, agent_name)
+
+
 def _credential(resolver: Any, name: str) -> Optional[str]:
     try:
         return resolver.get_credential_field(name, "api_key") or resolver.get_credential_field(name, "api_token")
@@ -348,6 +390,8 @@ def _credential(resolver: Any, name: str) -> Optional[str]:
 
 
 __all__ = [
-    "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity",
-    "own_key_row", "resolve_provider_key", "with_workload_identity",
+    "BYOK_OVERRIDES_KEY", "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "ResolvedKey",
+    "byok_endpoint", "carries_calls", "is_workload_identity", "locked_key", "names_its_key", "own_key_row",
+    "own_keys_readable", "resolve_provider_key", "switched_on_providers", "usable_own_key_clauses",
+    "with_workload_identity",
 ]

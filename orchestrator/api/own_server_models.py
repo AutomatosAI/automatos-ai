@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from api.llm_marketplace import (
     LLMModelOut,
     _enforce_marketplace_model_policy,
-    _get_available_providers,
     _get_installed_ids,
     _model_to_out,
 )
@@ -39,6 +38,7 @@ from core.llm import own_server_models as own
 from core.llm.byok_endpoint import endpoint_client
 from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
+from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm/own-server", tags=["LLM Marketplace"])
@@ -118,7 +118,7 @@ def _listed(listed: List[Any], added: set) -> List[Dict[str, Any]]:
 
 def _row_out(db: Session, row: Any, workspace_id: Any) -> LLMModelOut:
     """The row as ``GET /api/marketplace/llm/installed`` sends it."""
-    return _model_to_out(row, _get_installed_ids(db, workspace_id), _get_available_providers(db, workspace_id))
+    return _model_to_out(row, _get_installed_ids(db, workspace_id), callable_providers(db, workspace_id))
 
 
 def _refuse_a_size(context_window: Any, max_output_tokens: Any) -> None:

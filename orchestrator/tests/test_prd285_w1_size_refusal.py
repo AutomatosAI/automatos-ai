@@ -102,7 +102,7 @@ def sessions(monkeypatch):
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
     for module in (mp, osm):
-        monkeypatch.setattr(module, "_get_available_providers", lambda _db, _ws: {OWN})
+        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
     return sqlite_sessions()
 
 

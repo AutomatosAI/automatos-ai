@@ -427,14 +427,28 @@ def install_endpoint(provider: Optional[str]) -> Optional[str]:
     return getattr(config, spec.install_endpoint_key, None) or None
 
 
-def install_can_call(provider: Optional[str]) -> bool:
-    """Can the install itself call this provider, with no workspace's key: an env key, the pod's
-    own role (PRD-278 US-103), or, for a provider whose key is optional, the install's own
-    endpoint (PRD-285 §5.3). Presence only: never the key."""
-    if env_api_key(provider) or runs_on_workload_identity(provider):
-        return True
+# How the install itself calls a provider with no workspace's key and no stored key (``install_lane``),
+# in the order the key resolver tries them (``key_resolver._platform_key``, then ``_role_key``).
+INSTALL_LANE_ENV = "env"                      # the config's env key
+INSTALL_LANE_OWN_ADDRESS = "install_server"   # the install's own model server's address, no key (PRD-285 §5.3)
+INSTALL_LANE_ROLE = "workload_identity"       # the pod's own cloud role (PRD-278 US-103)
+
+
+def install_lane(provider: Optional[str]) -> Optional[str]:
+    """Which of the install's own lanes serves this provider, or None: an env key, then, for a provider
+    whose key is optional, the install's own endpoint (PRD-285 §5.3), then the pod's own role (PRD-278
+    US-103). Presence only: never the key."""
+    if env_api_key(provider):
+        return INSTALL_LANE_ENV
     spec = get_spec(provider)
-    return bool(spec and spec.key_optional and install_endpoint(provider))
+    if spec and spec.key_optional and install_endpoint(provider):
+        return INSTALL_LANE_OWN_ADDRESS
+    return INSTALL_LANE_ROLE if runs_on_workload_identity(provider) else None
+
+
+def install_can_call(provider: Optional[str]) -> bool:
+    """Can the install itself call this provider, with no workspace's key (``install_lane``)?"""
+    return install_lane(provider) is not None
 
 
 def _guards_endpoints(guarded: Optional[bool]) -> bool:

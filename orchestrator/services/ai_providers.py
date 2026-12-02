@@ -4,14 +4,15 @@ The app's one-time AI consent sheet names them, and shows itself again when the
 list changes. ``workspace_ai_providers`` answers a new list of ``{id, name}``,
 sorted by id with each id once, built from one small function per source:
 
-* (a) **the workspace's own keys**: an active ``user_api_keys`` row of this
-  workspace whose ``byok_overrides`` switch is on, the lane
-  ``core.llm.key_resolver`` tries first; chat providers only;
-* (b) **platform routes**: every chat provider this edition allows a platform
-  key for (``platform_key_allowed``: NVIDIA is the user's own key on saas) with
-  a platform key present: an active row in the operator workspace
-  (``PLATFORM_KEY_WORKSPACE_ID``), the credential store under the resolver's
-  four names, or the config's env key;
+* (a) **the workspace's own keys** and (b) **the install's keys**: every chat
+  provider a call by this workspace would find a key for, by the callable rule's
+  lanes before credits (``services.provider_access.provider_lanes``, which follows
+  ``core.llm.key_resolver``): its own active key with its ``byok_overrides``
+  switch on, or a key of the install's this edition allows (``platform_key_allowed``:
+  NVIDIA is the user's own key on saas): the operator workspace's
+  (``PLATFORM_KEY_WORKSPACE_ID``), the credential store's under the resolver's four
+  names, the config's env key, the install's own model server's address, or the
+  pod's own role; under an install lock, the lock's key only;
 * (c) **the embeddings provider**: the ``embeddings.provider`` system setting,
   else ``config.EMBEDDING_PROVIDER``, the read ``EmbeddingManager`` makes
   (``disabled`` and ``huggingface_local`` send nothing out);
@@ -25,7 +26,7 @@ sorted by id with each id once, built from one small function per source:
 
 Ids are the provider registry's slugs (``core/llm/providers.py``, stable),
 names its labels. A key-only provider (Cohere has no chat client) is never a
-chat route, so neither (a) nor (b) lists it; (c) and (d) can.
+chat route, so (a) and (b) never list it; (c) and (d) can.
 
 It reads key PRESENCE only. It selects the ``provider`` and ``name`` columns,
 never a key column; nothing is decrypted, and no key value is returned, logged
@@ -44,10 +45,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from config import config
@@ -56,26 +55,13 @@ from core.cli_presets import USAGE_PROVIDER_LABELS, usage_provider_slug
 from core.cli_runtime import is_cli_agent, session_cli
 from core.llm import embedding_manager, rerank_manager
 from core.llm import providers as registry
-from core.models.core import Agent, UserApiKey
-from core.models.credentials import Credential
+from core.models.core import Agent
 from core.models.workspaces import Workspace
 from modules.voice import live_settings
-from services import plan_tiers
+from services import plan_tiers, provider_access
+from services.provider_access import CREDENTIAL_NAME_FORMS
 
 logger = logging.getLogger(__name__)
-
-# The workspace setting that switches its own key on, per provider slug
-# (api/user_api_keys._enable_proven_key writes it; key_resolver._byok_key reads it).
-BYOK_OVERRIDES_KEY = "byok_overrides"
-
-# The names the credential store holds a platform key under, in the resolver's
-# order (key_resolver._platform_key, api/user_api_keys.get_platform_key_status).
-CREDENTIAL_NAME_FORMS: Tuple[str, ...] = (
-    "development_{slug}_api",
-    "development_{slug}",
-    "{slug}_api",
-    "{slug}",
-)
 
 # (c) Embeddings provider values that send nothing out: the deterministic
 # fallback and the model on this machine (EmbeddingManager._load_provider).
@@ -120,117 +106,18 @@ def _registry_names(slugs: Iterable[str]) -> ProviderNames:
     return names
 
 
-def _chat_slug(stored: Optional[str]) -> Optional[str]:
-    """The canonical slug of a stored provider name when it has a chat client, else None."""
-    spec = registry.get_spec(stored)
-    return spec.slug if spec is not None and spec.chat else None
-
-
-def _chat_slugs(stored: Iterable[Optional[str]]) -> List[str]:
-    return [slug for slug in (_chat_slug(name) for name in stored) if slug]
-
-
 # ---------------------------------------------------------------------------
-# (a) the workspace's own keys
+# (a) the workspace's own keys and (b) the install's keys
 # ---------------------------------------------------------------------------
 
 
-def _own_keys(db: Session, workspace_id: uuid.UUID) -> ProviderNames:
-    """(a) Chat providers whose own key this workspace has switched on and holds active."""
-    switched_on = _overrides_on(db.get(Workspace, workspace_id))
-    if not switched_on:
-        return {}
-    rows = (
-        db.query(UserApiKey.provider)
-        .filter(
-            UserApiKey.workspace_id == workspace_id,
-            UserApiKey.provider.in_(switched_on),
-            UserApiKey.is_active.is_(True),
-        )
-        .distinct()
-        .all()
-    )
-    return _registry_names(_chat_slugs(row.provider for row in rows))
-
-
-def _overrides_on(workspace: Optional[Workspace]) -> List[str]:
-    """The provider names whose ``byok_overrides`` switch is on (the resolver reads it as truthy)."""
-    overrides = ((workspace.settings or {}) if workspace is not None else {}).get(BYOK_OVERRIDES_KEY)
-    if not isinstance(overrides, dict):
-        return []
-    return sorted(str(name) for name, enabled in overrides.items() if enabled)
-
-
-# ---------------------------------------------------------------------------
-# (b) platform routes
-# ---------------------------------------------------------------------------
-
-
-def _platform_routes(db: Session, workspace_id: uuid.UUID) -> ProviderNames:
-    """(b) Chat providers this edition allows a platform key for, with a platform key present.
-
-    ``workspace_id`` is unused: a platform key serves every workspace. The pod's own role
-    counts as Bedrock's key when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103), and the
-    install's own model server's address as that server's (PRD-285: it needs no key).
+def _chat_routes(db: Session, workspace_id: uuid.UUID) -> ProviderNames:
+    """(a) and (b): every chat provider a call by this workspace would find a key for, by the callable
+    rule's lanes before credits (``services.provider_access.provider_lanes``): its own key with its
+    switch on, or a lane of the install's this edition allows. A credit balance does not change the list.
     """
-    allowed = [slug for slug in registry.chat_slugs() if registry.platform_key_allowed(slug)]
-    present = (
-        set(_operator_workspace_slugs(db))
-        | set(_credential_store_slugs(db, allowed))
-        | {slug for slug in allowed if registry.install_can_call(slug)}
-    )
-    return _registry_names(slug for slug in allowed if slug in present)
-
-
-def _operator_workspace_slugs(db: Session) -> List[str]:
-    """Chat providers with an active key in the operator workspace (PLATFORM_KEY_WORKSPACE_ID)."""
-    operator_workspace = _operator_workspace_id()
-    if operator_workspace is None:
-        return []
-    rows = (
-        db.query(UserApiKey.provider)
-        .filter(UserApiKey.workspace_id == operator_workspace, UserApiKey.is_active.is_(True))
-        .distinct()
-        .all()
-    )
-    return _chat_slugs(row.provider for row in rows)
-
-
-def _operator_workspace_id() -> Optional[uuid.UUID]:
-    """The operator workspace, or None when unset or not a UUID (the query would abort the transaction)."""
-    raw = (config.PLATFORM_KEY_WORKSPACE_ID or "").strip()
-    if not raw:
-        return None
-    try:
-        return uuid.UUID(raw)
-    except ValueError:
-        logger.warning("PLATFORM_KEY_WORKSPACE_ID is not a UUID; the operator workspace's keys are not counted")
-        return None
-
-
-def _credential_store_slugs(db: Session, slugs: List[str]) -> List[str]:
-    """Those of ``slugs`` with an active, unexpired credential under one of the resolver's names.
-
-    Read as the resolver reads it: by name, in any workspace (the platform lane of
-    ``CredentialStore.get_credential_by_name``). The resolver also needs an
-    ``api_key`` or ``api_token`` field in the row, which only decrypting shows, so
-    a row under one of the names counts: the list errs towards naming a provider.
-    """
-    slug_by_name = {form.format(slug=slug): slug for slug in slugs for form in CREDENTIAL_NAME_FORMS}
-    if not slug_by_name:
-        return []
-    now = datetime.now(timezone.utc).replace(tzinfo=None)  # the column is naive UTC
-    rows = (
-        db.query(Credential.name)
-        .filter(
-            Credential.name.in_(sorted(slug_by_name)),
-            Credential.is_active.is_(True),
-            or_(Credential.expires_at.is_(None), Credential.expires_at > now),
-        )
-        .distinct()
-        .all()
-    )
-    return sorted({slug_by_name[row.name] for row in rows})
+    lanes = provider_access.provider_lanes(db, workspace_id)
+    return _registry_names(slug for slug, found in lanes.items() if found.own_key or found.install)
 
 
 # ---------------------------------------------------------------------------
@@ -323,12 +210,11 @@ def _plan_allows_voice(plan: Optional[str]) -> bool:
 
 
 _SOURCES: Tuple[ProviderSource, ...] = (
-    _own_keys,
-    _platform_routes,
+    _chat_routes,
     _embeddings,
     _reranker,
     _session_runtimes,
     _retell,
 )
 
-__all__ = ["workspace_ai_providers"]
+__all__ = ["CREDENTIAL_NAME_FORMS", "workspace_ai_providers"]

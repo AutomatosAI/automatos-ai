@@ -1,0 +1,322 @@
+"""Can this workspace call this provider, and who pays? One answer (PRD-287 §4.1, R1, R2, R3, R5).
+
+``workspace_provider_access`` answers, for every chat provider in the registry, whether a call by
+this workspace would find a key, which lane would serve it, who pays, and when it would not, why.
+It follows ``core.llm.key_resolver.resolve_provider_key`` lane by lane, in the resolver's order:
+
+1. under an install lock that names its key (``key_resolver.names_its_key``), only the lock's
+   provider, by the lock's key (``key_resolver.locked_key``), whatever the workspace's credits;
+2. the workspace's own key: an active row of this workspace whose "use my key" switch is on (R2),
+   read only where ``key_resolver.own_keys_readable`` says a workspace's key is read at all;
+3. on an edition that bills, the install's lanes count only while the workspace can pay for them
+   (R3): the factory's own check (``AgentFactory._platform_unfunded``), for a call that is not
+   background work;
+4. a provider that is BYO-key only in this edition (``platform_key_allowed``) has no install lane;
+5. the install's lanes: the operator workspace's key, the credential store, then the install's own
+   (``providers.install_lane``: the env key, the install's own model server's address, the pod's role).
+
+It reads key PRESENCE only. Each store is read with one query that selects the ``provider`` or
+``name`` column, never a key column: nothing is decrypted, and no key value is returned, logged or
+cached. The credential store also needs an ``api_key`` or ``api_token`` field, which only decrypting
+shows, so a row under one of the resolver's names counts: the answer errs towards "callable" there.
+
+``provider_lanes`` is the same answer before credits; ``services.ai_providers`` builds the list of
+providers a workspace's data goes to on it, so that list does not change with a credit balance.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from config import config
+from core import editions
+from core.llm import key_resolver
+from core.llm import providers as registry
+from core.models.core import UserApiKey
+from core.models.credentials import Credential
+from core.models.workspaces import Workspace
+from services.credits import routing
+
+logger = logging.getLogger(__name__)
+
+# The names the credential store holds a platform key under, in the resolver's order
+# (key_resolver._stored_key, api/user_api_keys.get_platform_key_status).
+CREDENTIAL_NAME_FORMS: Tuple[str, ...] = (
+    "development_{slug}_api",
+    "development_{slug}",
+    "{slug}_api",
+    "{slug}",
+)
+
+# Which lane would serve a call (``ProviderAccess.lane``).
+LANE_OWN_KEY = "own_key"                         # the workspace's own key, switch on
+LANE_INSTALL_LOCK = "install_lock"               # the one key an install lock allows
+LANE_OPERATOR_WORKSPACE = "operator_workspace"   # PLATFORM_KEY_WORKSPACE_ID's key
+LANE_CREDENTIAL_STORE = "credential_store"       # the platform credential store
+LANE_ENV = registry.INSTALL_LANE_ENV
+LANE_INSTALL_SERVER = registry.INSTALL_LANE_OWN_ADDRESS
+LANE_WORKLOAD_IDENTITY = registry.INSTALL_LANE_ROLE
+
+# Who pays for a call (``ProviderAccess.pays``, R5). Stable: screens and Auto read them.
+PAYS_OWN_KEY = "own_key"          # the workspace's own key: "Your key"
+PAYS_CREDITS = "credits"          # an install lane where the edition bills: "Paid with credits"
+PAYS_INSTALL_KEY = "install_key"  # an install lane where it does not: "Install's key"
+PAYS_FREE = "free"                # a provider that does not bill for calls (NVIDIA's trial): "Free"
+PAYS_OWN_SERVER = "own_server"    # the workspace's or the install's own model server: "Your server"
+
+# Why a provider is not callable (``ProviderAccess.reason``). Stable codes, each with its sentence.
+REASON_NO_KEY = "no_key"
+REASON_NO_CREDITS = "no_credits"
+REASON_OWN_KEY_ONLY = "own_key_only"
+REASON_LOCKED = "locked"
+REASON_MESSAGES: Dict[str, str] = {
+    REASON_NO_KEY: "No key for this provider. Add one in Settings.",
+    REASON_NO_CREDITS: "Top up, or add your own key.",
+    REASON_OWN_KEY_ONLY: "This provider runs on your own key only. Add one in Settings.",
+    REASON_LOCKED: "This install runs only the models its operator chose.",
+}
+
+# The name the install lock's key lookups log under (``key_resolver.locked_key``'s ``agent_name``).
+_CALLER = "provider access"
+
+
+@dataclass(frozen=True)
+class ProviderLanes:
+    """Which lanes could serve one provider for one workspace, before credits are counted."""
+
+    own_key: bool = False
+    install: Optional[str] = None   # the install lane that would serve it, or None
+    locked_out: bool = False        # an install lock allows another provider
+
+
+@dataclass(frozen=True)
+class ProviderAccess:
+    """Can this workspace call ``provider`` now, by which lane, who pays; when not, why (a code)."""
+
+    provider: str
+    is_callable: bool
+    lane: Optional[str] = None
+    pays: Optional[str] = None
+    reason: Optional[str] = None
+
+    @property
+    def message(self) -> Optional[str]:
+        """The reason's sentence, or None while callable."""
+        return REASON_MESSAGES.get(self.reason) if self.reason else None
+
+
+# ---------------------------------------------------------------------------
+# The answer
+# ---------------------------------------------------------------------------
+
+
+def workspace_provider_access(db: Session, workspace_id: Any) -> Dict[str, ProviderAccess]:
+    """Every chat provider in the registry, by slug, as ``workspace_id`` can call it now.
+
+    Raises when a key store cannot be read: an unknown answer is the caller's to word.
+    """
+    lanes = provider_lanes(db, workspace_id)
+    unfunded = install_lanes_unfunded(db, workspace_id)
+    billing = editions.current().billing
+    return {slug: _access(slug, found, unfunded, billing) for slug, found in lanes.items()}
+
+
+def callable_providers(db: Session, workspace_id: Any) -> FrozenSet[str]:
+    """The slugs ``workspace_provider_access`` answers callable."""
+    return frozenset(slug for slug, access in workspace_provider_access(db, workspace_id).items()
+                     if access.is_callable)
+
+
+def provider_lanes(db: Session, workspace_id: Any) -> Dict[str, ProviderLanes]:
+    """Every chat provider's lanes for ``workspace_id``, before credits are counted (steps 1, 2, 4, 5)."""
+    from core.llm.model_policy_install import current_install_policy
+
+    slugs = registry.chat_slugs()
+    policy = current_install_policy()
+    if key_resolver.names_its_key(policy):
+        return {slug: _locked_lanes(policy, slug) for slug in slugs}
+    own = own_key_slugs(db, workspace_id)
+    install = install_lanes(db, slugs)
+    return {slug: ProviderLanes(own_key=slug in own, install=install.get(slug)) for slug in slugs}
+
+
+def install_lanes_unfunded(db: Session, workspace_id: Any) -> bool:
+    """True when the workspace's credits cannot pay for a call on the install's keys now (step 3).
+
+    ``AgentFactory._platform_unfunded``'s rule, for a call that is not background work: False with no
+    workspace, on an edition that does not bill, on an allowance, or with credits left."""
+    if not workspace_id:
+        return False
+    funding = routing.workspace_funding(db, workspace_id, background=False)
+    return funding.funded_by == routing.FUNDED_BY_CREDITS and not routing.can_pay(funding, 1)
+
+
+def _locked_lanes(policy: Any, slug: str) -> ProviderLanes:
+    """Under a lock that names its key: the lock's key for the provider it allows, nothing for any other."""
+    if not policy.allows_provider(slug):
+        return ProviderLanes(locked_out=True)
+    found = key_resolver.carries_calls(key_resolver.locked_key(policy, slug, _CALLER))
+    return ProviderLanes(install=LANE_INSTALL_LOCK if found else None)
+
+
+def _access(slug: str, lanes: ProviderLanes, unfunded: bool, billing: bool) -> ProviderAccess:
+    """The answer for one provider: its own key first, then the lock's key (which no credit check
+    stops), then an install lane while the workspace can pay for it."""
+    if lanes.own_key:
+        return _callable(slug, LANE_OWN_KEY, billing)
+    if lanes.install == LANE_INSTALL_LOCK or (lanes.install is not None and not unfunded):
+        return _callable(slug, lanes.install, billing)
+    return ProviderAccess(provider=slug, is_callable=False, reason=_closed_reason(slug, lanes, unfunded))
+
+
+def _callable(slug: str, lane: str, billing: bool) -> ProviderAccess:
+    return ProviderAccess(provider=slug, is_callable=True, lane=lane, pays=who_pays(slug, lane, billing))
+
+
+def who_pays(slug: str, lane: str, billing: bool) -> str:
+    """Who pays for a call to ``slug`` served by ``lane`` (R5): your server, free, your key, credits
+    where the edition bills, else the install's key."""
+    spec = registry.get_spec(slug)
+    if spec is not None and spec.kind == registry.KIND_OWN:
+        return PAYS_OWN_SERVER
+    if spec is not None and spec.free:
+        return PAYS_FREE
+    if lane == LANE_OWN_KEY:
+        return PAYS_OWN_KEY
+    return PAYS_CREDITS if billing else PAYS_INSTALL_KEY
+
+
+def _closed_reason(slug: str, lanes: ProviderLanes, unfunded: bool) -> str:
+    if lanes.locked_out:
+        return REASON_LOCKED
+    if lanes.install is not None and unfunded:
+        return REASON_NO_CREDITS
+    if not registry.platform_key_allowed(slug):
+        return REASON_OWN_KEY_ONLY
+    return REASON_NO_KEY
+
+
+# ---------------------------------------------------------------------------
+# Presence reads: one query per store
+# ---------------------------------------------------------------------------
+
+
+def own_key_slugs(db: Session, workspace_id: Any) -> FrozenSet[str]:
+    """The chat providers whose own key ``workspace_id`` holds usable with its switch on: the rows
+    ``key_resolver.own_key_row`` would pick, read by their ``provider`` column only, in one query."""
+    if not workspace_id or not key_resolver.own_keys_readable():
+        return frozenset()
+    workspace_uuid = uuid.UUID(str(workspace_id))
+    switched_on = key_resolver.switched_on_providers(db.get(Workspace, workspace_uuid))
+    if not switched_on:
+        return frozenset()
+    rows = (
+        db.query(UserApiKey.provider)
+        .filter(*key_resolver.usable_own_key_clauses(workspace_uuid), UserApiKey.provider.in_(sorted(switched_on)))
+        .distinct()
+        .all()
+    )
+    return frozenset(_chat_slugs_as_stored(row.provider for row in rows))
+
+
+def install_lanes(db: Session, slugs: List[str]) -> Dict[str, str]:
+    """For each of ``slugs`` this edition allows an install key for, the install lane that would serve
+    it: the operator workspace's key, the credential store's, then ``providers.install_lane``."""
+    allowed = [slug for slug in slugs if registry.platform_key_allowed(slug)]
+    operator = set(operator_workspace_slugs(db))
+    stored = set(credential_store_slugs(db, allowed))
+    lanes: Dict[str, str] = {}
+    for slug in allowed:
+        lane = _install_lane(slug, operator, stored)
+        if lane is not None:
+            lanes = {**lanes, slug: lane}
+    return lanes
+
+
+def _install_lane(slug: str, operator: set, stored: set) -> Optional[str]:
+    if slug in operator:
+        return LANE_OPERATOR_WORKSPACE
+    if slug in stored:
+        return LANE_CREDENTIAL_STORE
+    return registry.install_lane(slug)
+
+
+def operator_workspace_slugs(db: Session) -> List[str]:
+    """Chat providers with an active key in the operator workspace (PLATFORM_KEY_WORKSPACE_ID); never
+    your own model server (``workspace_keys.get_platform_workspace_key`` never answers for it)."""
+    operator_workspace = operator_workspace_id()
+    if operator_workspace is None:
+        return []
+    rows = (
+        db.query(UserApiKey.provider)
+        .filter(UserApiKey.workspace_id == operator_workspace, UserApiKey.is_active.is_(True))
+        .distinct()
+        .all()
+    )
+    return [slug for slug in _chat_slugs_as_stored(row.provider for row in rows) if not _is_own_kind(slug)]
+
+
+def operator_workspace_id() -> Optional[uuid.UUID]:
+    """The operator workspace, or None when unset or not a UUID (the query would abort the transaction)."""
+    raw = (config.PLATFORM_KEY_WORKSPACE_ID or "").strip()
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        logger.warning("PLATFORM_KEY_WORKSPACE_ID is not a UUID; the operator workspace's keys are not counted")
+        return None
+
+
+def credential_store_slugs(db: Session, slugs: List[str]) -> List[str]:
+    """Those of ``slugs`` with an active, unexpired credential under one of the resolver's names; never
+    your own model server (``key_resolver._stored_key`` never reads one for it).
+
+    Read as the resolver reads it: by name, in any workspace (the platform lane of
+    ``CredentialStore.get_credential_by_name``).
+    """
+    slug_by_name = {form.format(slug=slug): slug for slug in slugs if not _is_own_kind(slug)
+                    for form in CREDENTIAL_NAME_FORMS}
+    if not slug_by_name:
+        return []
+    now = datetime.now(timezone.utc).replace(tzinfo=None)  # the column is naive UTC
+    rows = (
+        db.query(Credential.name)
+        .filter(
+            Credential.name.in_(sorted(slug_by_name)),
+            Credential.is_active.is_(True),
+            or_(Credential.expires_at.is_(None), Credential.expires_at > now),
+        )
+        .distinct()
+        .all()
+    )
+    return sorted({slug_by_name[row.name] for row in rows})
+
+
+def _chat_slugs_as_stored(stored: Iterable[Optional[str]]) -> List[str]:
+    """Those stored provider names that are a chat provider's own slug: the resolver asks for a
+    provider by its slug, so a row saved under another name is not the row it reads."""
+    chat = set(registry.chat_slugs())
+    return sorted({name for name in stored if name in chat})
+
+
+def _is_own_kind(slug: str) -> bool:
+    spec = registry.get_spec(slug)
+    return spec is not None and spec.kind == registry.KIND_OWN
+
+
+__all__ = [
+    "CREDENTIAL_NAME_FORMS", "LANE_CREDENTIAL_STORE", "LANE_ENV", "LANE_INSTALL_LOCK", "LANE_INSTALL_SERVER",
+    "LANE_OPERATOR_WORKSPACE", "LANE_OWN_KEY", "LANE_WORKLOAD_IDENTITY", "PAYS_CREDITS", "PAYS_FREE",
+    "PAYS_INSTALL_KEY", "PAYS_OWN_KEY", "PAYS_OWN_SERVER", "REASON_LOCKED", "REASON_MESSAGES", "REASON_NO_CREDITS",
+    "REASON_NO_KEY", "REASON_OWN_KEY_ONLY", "ProviderAccess", "ProviderLanes", "callable_providers",
+    "credential_store_slugs", "install_lanes", "install_lanes_unfunded", "operator_workspace_id",
+    "operator_workspace_slugs", "own_key_slugs", "provider_lanes", "who_pays", "workspace_provider_access",
+]
