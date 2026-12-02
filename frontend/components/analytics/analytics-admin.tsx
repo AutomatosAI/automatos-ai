@@ -34,6 +34,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts'
+import { useSystemRole } from '@/contexts/role-context'
 import {
   useAdminDashboard,
   useAdminWorkspaceAnalytics,
@@ -165,12 +166,13 @@ function SortHeader({
 // ═══════════════════════════════════════════════════════════════════════
 
 export function AnalyticsAdmin({ days }: Props) {
+  const { isSuperAdmin } = useSystemRole()
   const [period, setPeriod] = useState('30d')
 
-  // ─── Data hooks ─────────────────────────────────────────────────────
-  const { data: dashboard, isLoading: dashLoading } = useAdminDashboard(period)
-  const { data: legacyData, isLoading: legacyLoading } = useAdminWorkspaceAnalytics(days)
-  const { data: legacyCostData } = useAdminCostAnalytics(period)
+  // ─── Data hooks (defense-in-depth: never poll super_admin routes for non-super-admins) ──
+  const { data: dashboard, isLoading: dashLoading } = useAdminDashboard(period, { enabled: isSuperAdmin })
+  const { data: legacyData, isLoading: legacyLoading } = useAdminWorkspaceAnalytics(days, { enabled: isSuperAdmin })
+  const { data: legacyCostData } = useAdminCostAnalytics(period, { enabled: isSuperAdmin })
 
   // ─── Top spenders sorting ──────────────────────────────────────────
   const [spenderSort, setSpenderSort] = useState<'cost' | 'requests' | 'agents' | 'name'>('cost')
@@ -262,6 +264,8 @@ export function AnalyticsAdmin({ days }: Props) {
   }
 
   // ─── Loading ────────────────────────────────────────────────────────
+  if (!isSuperAdmin) return null
+
   if (dashLoading && legacyLoading) {
     return (
       <div className="space-y-6">

@@ -13,10 +13,9 @@ interface Props {
 }
 
 export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
-  const { systemRole } = useSystemRole()
   // /api/admin/analytics/dashboard is strictly super_admin-only (core/auth/super_admin.py).
   // Enterprise install admins carry system_role='admin', so skip fetching and rendering for them.
-  const isSuperAdmin = systemRole === 'super_admin'
+  const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
   const { data } = useAdminWorkspaceAnalytics(30, { enabled: isSuperAdmin })
   const current = getAdminWorkspaceOverride() || 'mine'

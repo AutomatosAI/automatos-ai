@@ -238,11 +238,18 @@ def test_llm_analytics_openrouter_sync_stays_super_admin_locked():
 #
 # All 5 KPI GET routes (incl. default-visible Cost Tracker) filter strictly by
 # ctx.workspace_id and ride require_workspace_admin: workspace owners/admins on
-# Clerk and Enterprise OIDC session lanes pass, while plain members and API-key
-# principals still 403. Cross-workspace /api/admin/analytics/dashboard stays
-# strictly super_admin-only even for Enterprise install admins (system_role='admin').
+# Clerk and Enterprise OIDC session lanes pass, while plain members, non-member
+# Enterprise install admins, non-admin paired devices, anonymous callers, and
+# API-key principals still 403. Cross-workspace /api/admin/analytics/dashboard
+# stays strictly super_admin-only even for Enterprise install admins.
 
-_KPI_COST = "/api/kpi/cost-tracker?period=1d"
+_KPI_PATHS = [
+    "/api/kpi/cost-tracker",
+    "/api/kpi/agent-performance",
+    "/api/kpi/playbook-metrics",
+    "/api/kpi/approval-gates",
+    "/api/kpi/decisions-needed",
+]
 _ADMIN_DASHBOARD = "/api/admin/analytics/dashboard?period=30d"
 
 
@@ -257,7 +264,30 @@ def _session_user(user_pk: int, system_role: str = "admin") -> UserContext:
     )
 
 
-def _kpi_client(user: UserContext, *, auth_type: str = "clerk", is_admin_member: bool = False) -> TestClient:
+def _device_user(user_pk: int, system_role: str = "user") -> UserContext:
+    from core.auth.principal import MOBILE_DEVICE_CLAIM_SOURCE
+
+    return UserContext(
+        id=f"device-{user_pk}@example.test",
+        email=f"device-{user_pk}@example.test",
+        system_role=system_role,
+        raw_claims={"source": MOBILE_DEVICE_CLAIM_SOURCE, "user_id": user_pk},
+    )
+
+
+def _dependant_calls(dependant) -> list:
+    found = [dependant.call]
+    for sub in dependant.dependencies:
+        found.extend(_dependant_calls(sub))
+    return found
+
+
+def _kpi_client(
+    user: UserContext | None,
+    *,
+    auth_type: str = "clerk",
+    is_admin_member: bool = False,
+) -> TestClient:
     import importlib
 
     module = importlib.import_module("api.kpi_api")
@@ -275,43 +305,99 @@ def _kpi_client(user: UserContext, *, auth_type: str = "clerk", is_admin_member:
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_kpi_cost_tracker_enterprise_session_workspace_admin_passes():
+def test_kpi_router_structurally_carries_require_workspace_admin_on_every_route():
+    """Structural guard: kpi_api.router carries require_workspace_admin router-wide,
+    enumerates exactly the 5 expected KPI routes, and no route overrides/bypasses it."""
+    import importlib
+
+    from fastapi.routing import APIRoute
+
+    from core.auth.workspace_admin import require_workspace_admin
+
+    module = importlib.import_module("api.kpi_api")
+    router_dep_fns = [getattr(d, "dependency", None) for d in (module.router.dependencies or [])]
+    assert require_workspace_admin in router_dep_fns, (
+        "api.kpi_api.router lost its router-wide require_workspace_admin dependency"
+    )
+
+    api_routes = [r for r in module.router.routes if isinstance(r, APIRoute)]
+    assert sorted(r.path for r in api_routes) == sorted(_KPI_PATHS)
+    for route in api_routes:
+        assert require_workspace_admin in _dependant_calls(route.dependant), (
+            f"{route.path} bypassed router-wide require_workspace_admin"
+        )
+
+
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_enterprise_session_workspace_admin_passes(path):
     from core.auth.session_lane import SESSION_AUTH_TYPE
 
     install_admin = _session_user(42, system_role="admin")
-    resp = _kpi_client(install_admin, auth_type=SESSION_AUTH_TYPE, is_admin_member=True).get(_KPI_COST)
-    assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
-    assert resp.json()["period"] == "1d"
+    resp = _kpi_client(install_admin, auth_type=SESSION_AUTH_TYPE, is_admin_member=True).get(path)
+    assert resp.status_code == 200, f"{path}: expected 200, got {resp.status_code}: {resp.text}"
 
 
-def test_kpi_cost_tracker_enterprise_session_non_admin_member_403():
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_enterprise_install_admin_without_workspace_membership_403(path):
+    """Enterprise install admin (system_role='admin') who is NOT an owner/admin member of
+    the target workspace must still receive 403 from require_workspace_admin."""
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+
+    install_admin = _session_user(42, system_role="admin")
+    resp = _kpi_client(install_admin, auth_type=SESSION_AUTH_TYPE, is_admin_member=False).get(path)
+    assert resp.status_code == 403, f"{path}: expected 403, got {resp.status_code}: {resp.text}"
+    assert resp.json()["detail"] == "Workspace admin only"
+
+
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_enterprise_session_non_admin_member_403(path):
     from core.auth.session_lane import SESSION_AUTH_TYPE
 
     member = _session_user(99, system_role="user")
-    resp = _kpi_client(member, auth_type=SESSION_AUTH_TYPE, is_admin_member=False).get(_KPI_COST)
-    assert resp.status_code == 403, f"expected 403, got {resp.status_code}: {resp.text}"
+    resp = _kpi_client(member, auth_type=SESSION_AUTH_TYPE, is_admin_member=False).get(path)
+    assert resp.status_code == 403, f"{path}: expected 403, got {resp.status_code}: {resp.text}"
     assert resp.json()["detail"] == "Workspace admin only"
 
 
-def test_kpi_cost_tracker_clerk_workspace_admin_and_owner_pass():
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_paired_device_non_admin_403(path):
+    from core.auth.device import DEVICE_AUTH_TYPE
+
+    device_member = _device_user(77, system_role="user")
+    resp = _kpi_client(device_member, auth_type=DEVICE_AUTH_TYPE, is_admin_member=False).get(path)
+    assert resp.status_code == 403, f"{path}: expected 403, got {resp.status_code}: {resp.text}"
+    assert resp.json()["detail"] == "Workspace admin only"
+
+
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_anonymous_caller_403(path):
+    resp = _kpi_client(None, auth_type="anonymous", is_admin_member=False).get(path)
+    assert resp.status_code == 403, f"{path}: expected 403, got {resp.status_code}: {resp.text}"
+    assert resp.json()["detail"] == "Workspace admin only"
+
+
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_clerk_workspace_admin_and_owner_pass(path):
     for user in (CK_WS_ADMIN, CK_WS_OWNER):
-        resp = _kpi_client(user, auth_type="clerk", is_admin_member=True).get(_KPI_COST)
-        assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
+        resp = _kpi_client(user, auth_type="clerk", is_admin_member=True).get(path)
+        assert resp.status_code == 200, f"{path}: expected 200, got {resp.status_code}: {resp.text}"
 
 
-def test_kpi_cost_tracker_member_and_api_key_still_403():
-    resp = _kpi_client(CK_MEMBER, auth_type="clerk", is_admin_member=False).get(_KPI_COST)
-    assert resp.status_code == 403
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_member_and_api_key_still_403(path):
+    resp = _kpi_client(CK_MEMBER, auth_type="clerk", is_admin_member=False).get(path)
+    assert resp.status_code == 403, f"{path}: expected 403, got {resp.status_code}: {resp.text}"
     assert resp.json()["detail"] == "Workspace admin only"
 
-    api_resp = _kpi_client(API_KEY_ADMIN, auth_type="api_key", is_admin_member=True).get(_KPI_COST)
-    assert api_resp.status_code == 403
+    api_resp = _kpi_client(API_KEY_ADMIN, auth_type="api_key", is_admin_member=True).get(path)
+    assert api_resp.status_code == 403, f"{path}: expected 403, got {api_resp.status_code}: {api_resp.text}"
     assert api_resp.json()["detail"] == "Workspace admin only"
 
 
-def test_kpi_cost_tracker_super_admin_passes_without_membership():
-    resp = _kpi_client(SUPER_ADMIN, auth_type="clerk", is_admin_member=False).get(_KPI_COST)
-    assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
+@pytest.mark.parametrize("path", _KPI_PATHS)
+def test_kpi_super_admin_passes_without_membership(path):
+    resp = _kpi_client(SUPER_ADMIN, auth_type="clerk", is_admin_member=False).get(path)
+    assert resp.status_code == 200, f"{path}: expected 200, got {resp.status_code}: {resp.text}"
 
 
 def test_admin_analytics_dashboard_stays_super_admin_only_in_enterprise_session():

@@ -46,10 +46,17 @@ import { pageGateOf, signInPageFor, useSessionState } from '@/lib/enterprise/use
 
 const WS_A = '00000000-0000-0000-0000-00000000000a'
 
-function who(role: WhoAmI['person']['system_role'] = 'user'): WhoAmI {
+const AUTH_TIME_BEFORE = '2026-12-02T11:00:00+00:00'
+const AUTH_TIME_AFTER = '2026-12-02T11:05:00+00:00'
+
+function who(
+  role: WhoAmI['person']['system_role'] = 'user',
+  overrides?: { id?: number; authTime?: string | number | null },
+): WhoAmI {
   return {
     edition: 'enterprise',
-    person: { id: 7, email: 'ada@example.test', name: 'Ada Example', system_role: role },
+    person: { id: overrides?.id ?? 7, email: 'ada@example.test', name: 'Ada Example', system_role: role },
+    session: { auth_time: overrides?.authTime ?? AUTH_TIME_BEFORE },
     workspaces: [{ id: WS_A, name: 'Research', role: 'editor' }],
     in_no_workspace: false,
     default_workspace_id: null,
@@ -168,9 +175,9 @@ describe('the session and the app', () => {
     window.fetch = before
   })
 
-  it('shows a confirmation toast once when returning signed in after an OIDC step-up redirect', async () => {
-    markStepUpPending(window.sessionStorage, Date.now())
-    api.get.mockResolvedValue(who('admin'))
+  it('shows a confirmation toast once when the same person returns with an advanced auth_time', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_AFTER }))
     render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('the app')).toBeTruthy()
     expect(toastMock.info).toHaveBeenCalledTimes(1)
@@ -178,9 +185,31 @@ describe('the session and the app', () => {
     expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
   })
 
+  it('does not toast and clears the marker on Back/Cancel when auth_time did not advance', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_BEFORE }))
+    render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
+
+  it('does not toast and clears the marker when a different user signs in', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 8, authTime: AUTH_TIME_AFTER }))
+    render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
+
   it('does not toast when the step-up marker has expired or on /sign-in after a refusal', async () => {
-    markStepUpPending(window.sessionStorage, Date.now() - STEP_UP_RETURN_TTL_MS - 1000)
-    api.get.mockResolvedValue(who('admin'))
+    markStepUpPending(
+      { ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE },
+      window.sessionStorage,
+      Date.now() - STEP_UP_RETURN_TTL_MS - 1000,
+    )
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_AFTER }))
     const view = render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('the app')).toBeTruthy()
     expect(toastMock.info).not.toHaveBeenCalled()
@@ -188,7 +217,7 @@ describe('the session and the app', () => {
     view.unmount()
 
     nav.pathname = '/sign-in'
-    markStepUpPending(window.sessionStorage, Date.now())
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
     render(<EnterpriseSessionProvider><p>sign in page</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('sign in page')).toBeTruthy()
     expect(toastMock.info).not.toHaveBeenCalled()
@@ -199,7 +228,7 @@ describe('the session and the app', () => {
 describe('signing out', () => {
   it('removes the kept draft and any pending step-up marker', async () => {
     keepChatDraft('half a question', window.sessionStorage, Date.now(), '7')
-    markStepUpPending(window.sessionStorage, Date.now())
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
     api.post.mockResolvedValue(null)
     const navigate = vi.fn()
     void signOutOfEnterprise(navigate)

@@ -82,19 +82,26 @@ function useOneTimeSetup(): void {
 
 /**
  * After an OIDC step-up redirect returns silently (active IdP SSO cookie), inform the person once
- * that their identity is confirmed so they know to retry the action. Landing on `/sign-in` (e.g.
- * `step_up_refused`) clears any pending marker without toasting.
+ * that their identity is confirmed — ONLY when the same person returned and the session's
+ * `auth_time` strictly advanced past the pre-step-up timestamp. Landing on `/sign-in` (e.g.
+ * `step_up_refused`) or signed out clears any pending marker without toasting.
  */
 function useStepUpReturnToast(state: SessionState): void {
   useEffect(() => {
-    if (state.onSignInPage) {
+    if (state.onSignInPage || state.load === 'signed-out') {
       clearStepUpPending()
       return
     }
-    if (state.load === 'signed-in' && state.workspaceId !== null && takeStepUpReturned()) {
-      toast.info(STEP_UP_CONFIRMED_TOAST)
+    if (state.load === 'signed-in' && state.who !== null) {
+      const confirmed = takeStepUpReturned({
+        ownerId: state.who.person.id,
+        authTime: state.who.session?.auth_time,
+      })
+      if (confirmed && state.workspaceId !== null) {
+        toast.info(STEP_UP_CONFIRMED_TOAST)
+      }
     }
-  }, [state.load, state.onSignInPage, state.workspaceId])
+  }, [state.load, state.onSignInPage, state.workspaceId, state.who])
 }
 
 export function EnterpriseSessionProvider({ children }: { children: ReactNode }) {

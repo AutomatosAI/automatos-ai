@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatsBar } from '@/components/shared/stats-bar'
+import { useSystemRole } from '@/contexts/role-context'
 import { useAnalyticsOverview, usePlanUsage, useRecommendations } from '@/hooks/use-unified-analytics'
 import { AnalyticsRecommendations } from './analytics-recommendations'
 import { AnalyticsPlanUsage } from './analytics-plan-usage'
@@ -21,27 +22,30 @@ interface OverviewProps {
 }
 
 export function AnalyticsOverview({ days }: OverviewProps) {
+  const { isSuperAdmin } = useSystemRole()
   const { data: overview, isLoading } = useAnalyticsOverview(days)
   const { data: planUsage, isLoading: planLoading } = usePlanUsage()
   const { data: recommendations, isLoading: recsLoading } = useRecommendations()
 
-  // PRD-55: Heartbeat and Channel analytics
+  // PRD-55: Heartbeat (/api/heartbeat/analytics is super_admin-only) and Channel analytics
   const [heartbeatStats, setHeartbeatStats] = useState<any>({ total_heartbeats: 0, total_tokens: 0, successes: 0, errors: 0, recent_events: [] })
   const [channelStats, setChannelStats] = useState<any>({})
 
   useEffect(() => {
     import('@/lib/api-client').then(({ apiClient }) => {
-      apiClient.request('/api/heartbeat/analytics')
-        .then((data: any) => {
-          setHeartbeatStats({
-            total_heartbeats: data.today?.total_heartbeats || 0,
-            total_tokens: data.today?.total_tokens || 0,
-            successes: data.today?.successes || 0,
-            errors: data.today?.errors || 0,
-            recent_events: data.recent_events || [],
+      if (isSuperAdmin) {
+        apiClient.request('/api/heartbeat/analytics')
+          .then((data: any) => {
+            setHeartbeatStats({
+              total_heartbeats: data.today?.total_heartbeats || 0,
+              total_tokens: data.today?.total_tokens || 0,
+              successes: data.today?.successes || 0,
+              errors: data.today?.errors || 0,
+              recent_events: data.recent_events || [],
+            })
           })
-        })
-        .catch((err: any) => console.warn('[Analytics] Heartbeat fetch failed:', err?.message || err))
+          .catch((err: any) => console.warn('[Analytics] Heartbeat fetch failed:', err?.message || err))
+      }
 
       apiClient.request('/api/channels/analytics')
         .then((data: any) => {
@@ -62,7 +66,7 @@ export function AnalyticsOverview({ days }: OverviewProps) {
         })
         .catch((err: any) => console.warn('[Analytics] Channel fetch failed:', err?.message || err))
     })
-  }, [days])
+  }, [days, isSuperAdmin])
 
   const summaryCards = [
     {
@@ -139,7 +143,8 @@ export function AnalyticsOverview({ days }: OverviewProps) {
         <AnalyticsRecommendations recommendations={recommendations || []} isLoading={recsLoading} />
       </motion.div>
 
-      {/* PRD-55: Heartbeat Activity */}
+      {/* PRD-55: Heartbeat Activity (super_admin-only) */}
+      {isSuperAdmin && (
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.65 }}>
         <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
           <CardHeader>
@@ -205,6 +210,7 @@ export function AnalyticsOverview({ days }: OverviewProps) {
           </CardContent>
         </Card>
       </motion.div>
+      )}
 
       {/* PRD-55: Channel Activity */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.7 }}>

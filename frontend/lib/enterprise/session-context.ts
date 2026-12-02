@@ -12,7 +12,7 @@ import { createContext, useContext } from 'react'
 
 import { signOutAtApi, type SystemRole, type WhoAmI } from './auth-api'
 import { forgetChatDraft, setDraftOwner } from './kept-chat-draft'
-import { clearStepUpPending } from './step-up'
+import { clearStepUpPending } from './step-up-marker'
 
 export type EnterpriseSessionStatus = 'loading' | 'signed-in' | 'signed-out'
 
