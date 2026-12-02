@@ -9,9 +9,10 @@
  * work. Tests set it directly with `showMenu`.
  *
  * The server render and the first client render both see `loading`: the kept menu is read in an
- * effect, after hydration.
+ * effect, after hydration, and a component takes the store's menu only after it has mounted, as a
+ * transition (see `useMenuState`).
  */
-import { useSyncExternalStore } from 'react'
+import { startTransition, useEffect, useState } from 'react'
 
 import type { MenuDocument } from './types'
 
@@ -39,10 +40,6 @@ function publish(next: MenuState): void {
 /** The menu state now (for code outside React, such as `resolveActiveNavId`). */
 export function getMenuState(): MenuState {
   return current
-}
-
-function getServerMenuState(): MenuState {
-  return LOADING
 }
 
 export function subscribeMenu(listener: () => void): () => void {
@@ -79,7 +76,21 @@ export function retryMenu(): void {
   retryHandler?.()
 }
 
-/** The menu state, re-read when it changes. Needs no provider. */
+/**
+ * The menu state, re-read when it changes. Needs no provider.
+ *
+ * The first render is always `loading`, on the server and in the browser, so the two agree. The
+ * store's menu is taken after mount and on every change, inside a transition: a menu arriving is
+ * never an urgent update. An urgent one that lands while React is still attaching to the page the
+ * server sent (a kept menu is drawn straight after load) makes React rebuild the page in the
+ * browser, and that drops the style classes the boot script put on <html>.
+ */
 export function useMenuState(): MenuState {
-  return useSyncExternalStore(subscribeMenu, getMenuState, getServerMenuState)
+  const [state, setState] = useState<MenuState>(LOADING)
+  useEffect(() => {
+    const take = () => startTransition(() => setState(getMenuState()))
+    take()
+    return subscribeMenu(take)
+  }, [])
+  return state
 }
