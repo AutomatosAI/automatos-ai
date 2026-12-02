@@ -130,11 +130,13 @@ class KeyedList:
 
 
 def _positive_int(value: Any) -> Optional[int]:
-    if isinstance(value, bool):
+    """A whole number above zero, given as an int or as its digits. A float is not a token count (1.5
+    would be stored as 1, and an infinite one cannot be turned into an int at all), nor is a bool."""
+    if isinstance(value, (bool, float)):
         return None
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if number > 0 else None
 
@@ -308,9 +310,16 @@ def _entries(page: Dict[str, Any], source: KeyedList, label: str) -> List[Dict[s
     return [entry for entry in entries if isinstance(entry, dict)]
 
 
-def _next_token(page: Dict[str, Any], source: KeyedList) -> Optional[str]:
+def _next_token(page: Dict[str, Any], source: KeyedList, label: str) -> Optional[str]:
+    """The next page's token, or None at the end of the list. A token that is not text, or is longer
+    than ``MAX_PAGE_TOKEN_CHARS``, fails the read: ending the list there would leave pages unread, and a
+    list read with the install's key retires what it does not name."""
     token = page.get("nextPageToken") if source.paged else None
-    return token if isinstance(token, str) and 0 < len(token) <= MAX_PAGE_TOKEN_CHARS else None
+    if token is None or token == "":
+        return None
+    if not isinstance(token, str) or len(token) > MAX_PAGE_TOKEN_CHARS:
+        raise ModelListError(MALFORMED_MESSAGE.format(label=label))
+    return token
 
 
 def _read_pages(client: httpx.Client, source: KeyedList, url: str, headers: Dict[str, str],
@@ -327,7 +336,7 @@ def _read_pages(client: httpx.Client, source: KeyedList, url: str, headers: Dict
         entries = entries + _entries(page, source, label)
         if len(entries) > LIST_MAX_MODELS:
             raise ModelListError(TOO_MANY_MODELS_MESSAGE.format(label=label, limit=LIST_MAX_MODELS))
-        token = _next_token(page, source)
+        token = _next_token(page, source, label)
         if not token:
             return entries
     raise ModelListError(TOO_MANY_PAGES_MESSAGE.format(label=label, pages=LIST_MAX_PAGES))
