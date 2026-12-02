@@ -27,6 +27,9 @@ from core.llm.key_cut import cut_key
 AZURE_CHECK_TIMEOUT_SECONDS = 15.0
 KEY_VALID = "API key is valid"
 INVALID_KEY_CHARS = 200
+# A plain sentence (``KeyCheckFailed``) is ours and short, but names a host the person typed: room for the
+# longest one whole, and never more of the text than this is searched for the key (``key_cut``).
+PLAIN_SENTENCE_CHARS = 600
 
 # Why a check failed (PRD-287 R4), which decides the state it may write (``core.llm.key_state``):
 FAILED_KEY = "key"  # the provider refused the key itself (HTTP 401 or 403)
@@ -77,13 +80,13 @@ def refusal_status(exc: BaseException) -> Optional[int]:
 
 def _failed(exc: Exception, tested_at: datetime, raw_key: Optional[str]) -> ApiKeyValidation:
     """``valid=False`` in the provider's words, saying whether the key itself was refused. The key is cut
-    from the provider's full text first, and only then is the text shortened (``key_cut``)."""
+    from the provider's text and the text shortened in one step (``key_cut``)."""
     refused = refusal_status(exc) is not None
-    said = cut_key(str(exc), raw_key)
     if isinstance(exc, KeyCheckFailed):  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
-        return ApiKeyValidation(valid=False, message=said, tested_at=tested_at,
-                                failure=FAILED_KEY if refused else FAILED_CHECK)
-    return ApiKeyValidation(valid=False, message=f"Invalid key: {said[:INVALID_KEY_CHARS]}", tested_at=tested_at,
+        return ApiKeyValidation(valid=False, message=cut_key(str(exc), raw_key, PLAIN_SENTENCE_CHARS),
+                                tested_at=tested_at, failure=FAILED_KEY if refused else FAILED_CHECK)
+    said = cut_key(str(exc), raw_key, INVALID_KEY_CHARS)
+    return ApiKeyValidation(valid=False, message=f"Invalid key: {said}", tested_at=tested_at,
                             failure=FAILED_KEY if refused else FAILED_ERROR)
 
 

@@ -43,11 +43,11 @@ def state_after_a_background_check(validation: ApiKeyValidation) -> Optional[str
 
 
 def said(message: Optional[str], raw_key: Optional[str]) -> Optional[str]:
-    """``message`` for ``check_message``: the key cut out (whole or in part, ``key_cut``), then shortened.
-    The same cut as the message the Save and Test answers carry (``key_check._failed``)."""
+    """``message`` for ``check_message``: the key cut out (whole or in part) and the text shortened, in one
+    step (``key_cut``). The same cut as the message the Save and Test answers carry (``key_check._failed``)."""
     if not message:
         return None
-    return key_cut.cut_key(message, raw_key)[:CHECK_MESSAGE_LENGTH]
+    return key_cut.cut_key(message, raw_key, CHECK_MESSAGE_LENGTH)
 
 
 def state_values(state: str, validation: ApiKeyValidation, raw_key: Optional[str]) -> Dict[str, Any]:

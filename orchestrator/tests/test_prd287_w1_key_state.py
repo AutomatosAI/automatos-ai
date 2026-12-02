@@ -117,8 +117,11 @@ def test_a_person_reads_any_failure_and_nobody_watching_only_a_refusal(validatio
 
 
 def test_the_providers_words_are_kept_short_and_without_the_key():
-    said = key_state.said(f"Incorrect API key provided: {RAW_KEY}. " + "x" * 400, RAW_KEY)
-    assert RAW_KEY not in said and key_state.KEY_CUT in said and len(said) == CHECK_MESSAGE_LENGTH
+    lead = "Incorrect API key provided: "
+    said = key_state.said(f"{lead}{RAW_KEY}. " + "x" * 400, RAW_KEY)
+    # The provider's first CHECK_MESSAGE_LENGTH characters are kept, with the key in them cut out (key_cut).
+    assert said == f"{lead}{key_state.KEY_CUT}. " + "x" * (CHECK_MESSAGE_LENGTH - len(lead) - len(RAW_KEY) - 2)
+    assert RAW_KEY not in said and len(said) <= CHECK_MESSAGE_LENGTH
     assert key_state.state_values(KEY_WORKS, _v(message="API key is valid"), RAW_KEY)["check_message"] is None
 
 
