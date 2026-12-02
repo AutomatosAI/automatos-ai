@@ -461,11 +461,31 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] Seen in a browser on a local install, with screenshots in the pull request.
   - As built (no design round, owner's decision of 2 Dec 2026: the app's own components): `frontend/components/models/` (its README says how a screen uses the field). The key form moved out of Settings' Add API Key dialog into `components/settings/api-key-form.tsx`, which both draw. The registry type reads `workspace_keys` (D14): where the install keeps keys to itself nobody is offered a key or told to ask. Not yet drawn: "the workspace is limited" (the read says so from Wave 4), and a fallback is named only when the screen passes its provider (Wave 4's read). Nothing was run: the tests run in CI.
 - **US-303: In place everywhere.**
-  - [ ] The three agent screens, Auto's settings and the two install-default cards draw the closed field; each of the three agent files is shorter than before.
-  - [ ] An id that is not in the catalogue can no longer be saved as an install default.
-  - [ ] A session agent shows the one line and no field.
-  - [ ] The cost comparison in Analytics uses the several-at-once form.
-  - [ ] Both fallback controls and the value's reader are gone (D17).
+  - [x] The three agent screens, Auto's settings and the two install-default cards draw the closed field; each of the three agent files is shorter than before.
+  - [x] An id that is not in the catalogue can no longer be saved as an install default.
+  - [x] A session agent shows the one line and no field.
+  - [x] The cost comparison in Analytics uses the several-at-once form.
+  - [x] Both fallback controls and the value's reader are gone (D17).
+  - As built: the three agent screens share `components/agents/agent-model-field.tsx` (create 1,018 → 984 lines,
+    the configure popup 1,869 → 1,838, the configure page 945 → 932), saving the same pair through the same
+    `PUT /api/agents/{id}/model-config`; a session agent is one whose runtime is `cli`. Auto's settings draw
+    `components/settings/auto-model-field.tsx` (purpose `auto`) and keep `PUT /api/workspaces/current/orchestrator`;
+    "follows the install's default" is the Auto row's own marker (`auto_model_sync.is_inheriting`), which the LLM
+    block now carries as `follows_install_default` (read only; a save writes only `LLM_KEYS`), and the save takes
+    the block from its answer. "Reset to this install's default" is the old Reset (it saves the default's pair, so
+    the row follows it again), moved beside the field. The install-default cards draw
+    `components/settings/tier-model-field.tsx` in place of the `provider` and `model` rows (purpose `auto` for
+    Auto's, `list` for system calls); the embeddings card is unchanged. The cost comparison draws
+    `components/analytics/model-comparison-picker.tsx` and asks for each route as `model@provider`, so a model with
+    no usage on the chosen route compares as no usage. The fallback's one reader was the agent factory's create
+    path (a second connection check on create; nothing read it when an agent runs); it is deleted with
+    `ModelConfiguration.fallback_model_id`. The stored key stays where older rows hold it: the model-config save
+    stores the whole body it is sent, the switch-model route and Auto's save (`LLM_KEYS`) carry it over, and the
+    defaults and seeds write it as null. `ModelSelector`, its test, the ten hooks and three types of
+    `use-model-api.ts` nothing called, `use-openrouter-api.ts` and `lib/ai/models.ts` are deleted (US-505's first
+    box). The routes the web app no longer calls: `GET /api/models/` (the fallback control's list) and
+    `GET /api/marketplace/llm/installed` from these screens (Settings' own-server dialog still reads it).
+    Nothing was run: the tests run in CI.
 - **US-304: Settings → Models** (§4.5, sections 1, 3, 4 and 6).
   - [ ] Replace deletes the old key only after the new one passes.
   - [ ] Seen in a browser on a local install.
@@ -539,7 +559,7 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] The doctrine checks pass.
 - **US-504: Docs.** The pages in §4.9 describe one rule, the popup and the Models tab.
 - **US-505: Clean-up.**
-  - [ ] The unused hooks, `use-openrouter-api.ts` and `lib/ai/models.ts` are deleted.
+  - [x] The unused hooks, `use-openrouter-api.ts` and `lib/ai/models.ts` are deleted (with US-303).
   - [ ] The catalogue columns this PRD leaves with no reader (`capabilities`, `recommended_for`, `install_count`, `is_featured`) are dropped in one migration, one release after nothing reads them.
 
 ---
