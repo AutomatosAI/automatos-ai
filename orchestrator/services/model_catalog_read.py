@@ -15,12 +15,15 @@ popup needs, beside them:
   first, then each provider's suggested model, then the name; the route ends on the row id, so paging is
   stable. The catalogue records no release date (``llm_models.release_date`` has no writer), so "newest"
   is not a key.
+* **the owner's limit** (US-401, ``services.model_limit``): while the workspace is limited to chosen
+  models, for ``auto`` and ``agent`` only the models on its list are listed (and counted); for ``list``
+  every model is, those off the list not choosable with the reason. The answer says whether it is limited.
 
-What one request reads, each once: the access answer (``services.provider_access``), the workspace's rows
-of the models on the page (``workspace_rows``, for the quarantine), the workspace's own key states
-(``key_states``), and for
-Auto's seat the platform's two orchestrator lists. Nothing is read per model. Every read is scoped to the
-caller's workspace: the providers block describes that workspace only.
+What one request reads, each once: the access answer (``services.provider_access``), the workspace's switch
+(``model_limit.is_limited``), the workspace's rows of the models on the page (``workspace_rows``, for the
+quarantine and the limit), the workspace's own key states (``key_states``), and for Auto's seat the
+platform's two orchestrator lists. Nothing is read per model; the list narrows the page's own queries as a
+subquery. Every read is scoped to the caller's workspace: the providers block describes that workspace only.
 """
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ from core.llm import providers as registry
 from core.llm.model_policy_install import InstallModelPolicy, current_install_policy
 from core.models.core import LLMModel, UserApiKey, WorkspaceModel
 from core.models.model_catalog_columns import KEY_NOT_CHECKED
-from services import provider_access
+from services import model_limit, provider_access
 from services.model_choice import (
     PURPOSE_LIST,
     TOOL_PURPOSES,
@@ -83,12 +86,14 @@ class CatalogChoice:
 
 @dataclass(frozen=True)
 class CatalogRead:
-    """What the request read before the models: the access answer, the lock, the rows it may list."""
+    """What the request read before the models: the access answer, the lock, the rows it may list, and
+    whether the workspace is limited to chosen models."""
 
     choice: CatalogChoice
     access: Mapping[str, provider_access.ProviderAccess]
     lock: Optional[InstallModelPolicy]
     listed: Any  # the SQL clause for the rows this workspace may list
+    limited: bool = False
 
     @property
     def callable_slugs(self) -> FrozenSet[str]:
@@ -120,13 +125,16 @@ def lock_clause(lock: InstallModelPolicy) -> Any:
 def prepare(db: Session, workspace_id: Any, choice: CatalogChoice) -> CatalogRead:
     """Read, once, what every model on the page is judged by: the access answer and the rows the
     workspace may list (its own Azure deployments and own server's models for it alone; under the lock,
-    the lock's models only)."""
+    the lock's models only; while the workspace is limited, for Auto or an agent, its list only)."""
     lock = current_install_policy()
     listed = own_server.listed_clause(db, workspace_id)
     if lock is not None:
         listed = and_(listed, lock_clause(lock))
+    limited = model_limit.is_limited(db, workspace_id)
+    if limited and choice.purpose in TOOL_PURPOSES:
+        listed = and_(listed, model_limit.listed_clause(workspace_id))
     access = provider_access.workspace_provider_access(db, workspace_id)
-    return CatalogRead(choice=choice, access=access, lock=lock, listed=listed)
+    return CatalogRead(choice=choice, access=access, lock=lock, listed=listed, limited=limited)
 
 
 def on_their_lane_clause(access: Mapping[str, Any]) -> Any:
@@ -187,7 +195,7 @@ def judged(db: Session, workspace_id: Any, read: CatalogRead, models: Sequence[A
     """Each model on the page judged for the purpose asked, by ``llm_models.id``."""
     rows = workspace_rows(db, workspace_id, [model.id for model in models])
     rules = ChoiceRules(purpose=read.choice.purpose, access=read.access, workspace_rows=rows,
-                        auto_lists=auto_lists_for(read.choice.purpose), lock=read.lock)
+                        auto_lists=auto_lists_for(read.choice.purpose), lock=read.lock, limited=read.limited)
     return {model.id: judge(model, rules) for model in models}
 
 

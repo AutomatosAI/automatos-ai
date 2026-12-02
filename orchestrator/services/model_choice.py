@@ -9,13 +9,14 @@ function, so its sentence is the save's:
 2. the workspace's own row of the model (``model_policy.workspace_row_refusal``, PRD-223): a quarantine,
    and for Auto's seat a role list that leaves the seat out;
 3. for Auto's seat, the platform's quarantine and strict allowlist (``model_policy.orchestrator_list_refusal``);
-4. on a provider whose model names are the customer's own and that is not a model server (Azure), the
+4. the owner's limit (``services.model_limit``, US-401): while the workspace is limited to chosen models,
+   a model it has no active ``workspace_models`` row for; with the limit off nothing is read for it;
+5. on a provider whose model names are the customer's own and that is not a model server (Azure), the
    key a named deployment belongs to (``deployment_lane_reason``): the install's deployment only while the
    workspace's calls go out on an install lane, the workspace's own only while they go out on its own key;
-5. the callable rule (``services.provider_access``, R1): no key, no credits, own key only, locked.
+6. the callable rule (``services.provider_access``, R1): no key, no credits, own key only, locked.
 
-The first rule that bars a model is its ``not_choosable_reason``. ``BARS`` holds them in that order, so a
-later rule (the owner's limit, Wave 4) is one more function in the tuple.
+The first rule that bars a model is its ``not_choosable_reason``. ``BARS`` holds them in that order.
 
 Tool calling (D6) does not bar a model: for Auto and an agent, a model that does not do it, or whose
 tool calling is not known (NULL), carries a ``note`` and stays choosable. The catalogue leaves such models
@@ -34,7 +35,7 @@ from core.llm import providers as registry
 from core.llm.model_policy import orchestrator_list_refusal, orchestrator_lists, workspace_row_refusal
 from core.llm.model_policy_install import InstallModelPolicy, check_install_chat_model
 from core.llm.no_key import no_key_sentence, provider_label
-from services import provider_access
+from services import model_limit, provider_access
 from services.provider_access import (
     LANE_OWN_KEY,
     REASON_LOCKED,
@@ -100,6 +101,7 @@ class ChoiceRules:
     workspace_rows: Mapping[int, Any] = field(default_factory=dict)   # llm_models.id → the workspace's row
     auto_lists: Optional[Tuple[List[str], List[str]]] = None          # (quarantine, allowlist), Auto's seat only
     lock: Optional[InstallModelPolicy] = None
+    limited: bool = False                                              # the owner's limit is on (US-401)
 
 
 @dataclass(frozen=True)
@@ -143,6 +145,17 @@ def _auto_lists(model: Any, rules: ChoiceRules) -> Optional[Reason]:
         return None
     quarantined, allowlist = rules.auto_lists
     return _as_reason(orchestrator_list_refusal(model.model_id, quarantined, allowlist))
+
+
+def _limit(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    """While the workspace is limited, a model it has no active row for (its rows on the page, read once)."""
+    if not rules.limited:
+        return None
+    row = rules.workspace_rows.get(model.id)
+    if row is not None and row.is_active:
+        return None
+    return Reason(code=model_limit.REASON_OUTSIDE_LIMIT,
+                  message=model_limit.outside_limit_sentence(model.serving_provider, model.model_id))
 
 
 def lane_bound(provider: Optional[str]) -> bool:
@@ -192,7 +205,7 @@ def _closed_code(access: Optional[ProviderAccess]) -> str:
 
 # The rules that bar a model, in the order the saves apply them.
 BARS: Tuple[Callable[[Any, ChoiceRules], Optional[Reason]], ...] = (
-    _install_lock, _workspace_row, _auto_lists, _deployment_lane, _provider,
+    _install_lock, _workspace_row, _auto_lists, _limit, _deployment_lane, _provider,
 )
 
 
@@ -259,14 +272,28 @@ def refusal_sentence(model: Any, access: Optional[ProviderAccess]) -> str:
     return f"{provider_label(model.serving_provider)} {model.model_id}: {reason_message(code)}"
 
 
-def change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,
-                   requested_provider: Optional[str]) -> Optional[str]:
-    """The sentence a save refuses a CHANGE to ``model`` with when this workspace cannot call its provider,
-    or when ``model`` is a deployment on a key its calls to that provider do not go out on
-    (``deployment_lane_reason``), or None. A save that keeps the current model is never refused for want
-    of a key, so its other settings can still be saved; it reads nothing."""
+def limit_change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,
+                         requested_provider: Optional[str]) -> Optional[str]:
+    """The sentence a CHANGE to ``model`` is refused with because the workspace is limited to chosen models
+    and ``model`` is not on its list (``services.model_limit.refusal``), or None. A save that keeps the
+    current model is never refused by it, so its other settings can still be saved; that reads nothing.
+    Auto's tools that set an agent's model ask this, as the two saves do through ``change_refusal``."""
     if keeps_current(model, current, requested_provider):
         return None
+    return model_limit.refusal(db, workspace_id, model.serving_provider, model.model_id)
+
+
+def change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,
+                   requested_provider: Optional[str]) -> Optional[str]:
+    """The sentence a save refuses a CHANGE to ``model`` with, or None: outside the owner's limit
+    (``limit_change_refusal``); a deployment on a key the workspace's calls to its provider do not go out
+    on (``deployment_lane_reason``); a provider this workspace cannot call. A save that keeps the current
+    model is never refused, so its other settings can still be saved; it reads nothing."""
+    if keeps_current(model, current, requested_provider):
+        return None
+    outside = limit_change_refusal(db, workspace_id, model, current=current, requested_provider=requested_provider)
+    if outside is not None:
+        return outside
     access = provider_access.workspace_provider_access(db, workspace_id).get(model.serving_provider)
     off_its_lane = deployment_lane_reason(model, access)
     if off_its_lane is not None:
@@ -281,6 +308,7 @@ __all__ = [
     "NOTE_MESSAGES", "NOTE_NO_TOOL_CALLING", "NOTE_TOOL_CALLING_NOT_KNOWN", "PURPOSES", "PURPOSE_AGENT",
     "PURPOSE_AUTO", "PURPOSE_LIST", "REASON_INSTALL_DEPLOYMENT_ON_OWN_KEY", "REASON_OWN_DEPLOYMENT_OFF_OWN_KEY",
     "TOOL_PURPOSES", "ChoiceRules", "ModelChoice", "Reason", "auto_lists_for", "change_refusal", "current_route",
-    "deployment_lane_reason", "judge", "keeps_current", "lane_bound", "not_choosable_reason", "on_own_key",
+    "deployment_lane_reason", "judge", "keeps_current", "lane_bound", "limit_change_refusal", "not_choosable_reason",
+    "on_own_key",
     "refusal_sentence", "tool_calling_note",
 ]

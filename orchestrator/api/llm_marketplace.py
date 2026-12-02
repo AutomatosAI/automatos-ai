@@ -127,6 +127,7 @@ class CatalogOut(BaseModel):
     last_synced: Dict[str, Optional[str]]
     syncable: List[str]
     provider_groups: Optional[List[ProviderGroupOut]] = None  # PRD-287 US-301; None under the install lock
+    limited: bool = False              # PRD-287 US-401: this workspace is limited to chosen models
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
@@ -488,6 +489,7 @@ def browse_catalog(
         syncable=list(SYNCABLE_PROVIDERS),
         provider_groups=_provider_groups_out(
             catalog_read.provider_groups(db, ctx.workspace_id, read, provider_counts)),
+        limited=read.limited,
     )
 
 
