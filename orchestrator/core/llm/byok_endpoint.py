@@ -5,15 +5,18 @@ Azure OpenAI (Microsoft Foundry) has no fixed address: every resource has its ow
 only reach the API service's ``AZURE_OPENAI_ENDPOINT``, which on the hosted edition
 is not the customer's resource. The endpoint is now saved with the key
 (``user_api_keys.base_url``), and a BYOK ``LLMManager`` hands it to the client.
+Your own model server (PRD-285) keeps its address the same way.
 
-The server calls that URL, so on the hosted (saas) edition:
+The server calls that URL, so where the edition guards a workspace's endpoint
+(``guards_user_endpoints``: saas and enterprise):
 - it must be https, and must not resolve into a private, loopback, link-local or
   metadata range, or a ``WEB_ACCESS_DENY`` host, when the key is saved;
 - every request to it goes through ``core.security.pinned_http``, which checks the
-  address again and connects to exactly that one, with redirects off.
+  address again and connects to exactly that one, over https, with redirects off.
 
-Self-hosted installs skip both: the operator is the user, and a bank's Azure private
-endpoint resolves to a 10.x address on purpose.
+That guard at save and that pin at call are the whole network rule for both providers
+(PRD-285 §5.12). The ``local`` edition skips both: the operator is the user, and a bank's
+Azure private endpoint, or a model server on the same machine, is private on purpose.
 """
 
 from __future__ import annotations
@@ -64,23 +67,13 @@ def endpoint_required(provider: Optional[str], guarded: Optional[bool] = None) -
     return _guarded(guarded) or not providers.install_endpoint(provider)
 
 
-def workspace_key_refusal(provider: Optional[str], guarded: Optional[bool] = None) -> Optional[str]:
-    """Why a workspace may not save its own key for this provider in this edition, or None.
-
-    PRD-285 §5.2: your own model server is a workspace's only where the edition does not guard a
-    workspace's endpoint, until Wave 4 pins the call (``providers.workspace_key_allowed``).
-    """
-    if providers.workspace_key_allowed(provider, _guarded(guarded)):
-        return None
-    return "A workspace can't add its own model server on this edition."
-
-
 def clean_endpoint(provider: Optional[str], raw: Optional[str], guarded: Optional[bool] = None) -> Optional[str]:
     """The endpoint to store with a key, normalised by the provider's ``endpoint_form``: Azure's
     to its v1 base URL, any other kept as typed (PRD-285 §5.2); None when blank.
 
     Raises ``EndpointRefused`` for a provider that takes no endpoint, a URL with a credential
-    in it or with no host, or (saas) one the server may not call.
+    in it or with no host, or (where the edition guards it) one the server may not call, in a
+    sentence that calls it by the provider's own word (``providers.endpoint_noun``).
     """
     text = (raw or "").strip()
     if not text:
@@ -91,7 +84,7 @@ def clean_endpoint(provider: Optional[str], raw: Optional[str], guarded: Optiona
         # A credential in the URL would be stored and logged in clear; the key field is encrypted.
         raise EndpointRefused("Put the key in the key field, not in the endpoint URL.")
     url = _normalised(provider, text)
-    refusal = endpoint_refusal(url, guarded)
+    refusal = endpoint_refusal(url, guarded, noun=providers.endpoint_noun(provider))
     if refusal:
         raise EndpointRefused(refusal)
     return url
@@ -121,20 +114,22 @@ def _split(text: str) -> Any:
         raise EndpointRefused(MALFORMED_ADDRESS) from exc
 
 
-def endpoint_refusal(url: str, guarded: Optional[bool] = None) -> Optional[str]:
-    """Why the server may not call ``url`` in this edition, or None when it may."""
+def endpoint_refusal(url: str, guarded: Optional[bool] = None, *, noun: str = providers.ENDPOINT_NOUN) -> Optional[str]:
+    """Why the server may not call ``url`` in this edition, or None when it may. The sentence calls the
+    URL ``noun``: "endpoint" (Azure), or "address" for your own model server."""
     if not _guarded(guarded):
         return None
     if not url.lower().startswith("https://"):
-        return "The endpoint must start with https://."
+        return f"The {noun} must start with https://."
     from core.security.web_access import resolve_outbound
 
     target = resolve_outbound(url, enforce_switch=False)
-    return None if target.ok else f"The endpoint can't be used: {target.reason}."
+    return None if target.ok else f"The {noun} can't be used: {target.reason}."
 
 
 def endpoint_http_client(timeout: float, guarded: Optional[bool] = None) -> Any:
-    """The httpx client for calls to a key's own endpoint: pinned on saas, else None (the SDK's own)."""
+    """The httpx client for calls to a key's own endpoint: pinned (``pinned_http.pinned_client``) where
+    the edition guards a workspace's endpoint, else None (the SDK's own)."""
     if not _guarded(guarded):
         return None
     from core.security.pinned_http import pinned_client
@@ -158,5 +153,5 @@ def with_key_endpoint(llm_config: Any, workspace_id: Any) -> Any:
 
 __all__ = [
     "EndpointRefused", "clean_endpoint", "endpoint_http_client", "endpoint_refusal",
-    "endpoint_required", "takes_endpoint", "with_key_endpoint", "workspace_key_refusal",
+    "endpoint_required", "takes_endpoint", "with_key_endpoint",
 ]

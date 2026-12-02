@@ -6,8 +6,9 @@ What is pinned here, one block per finding:
 - the operator workspace's key is never your own server's, on any path (``get_platform_workspace_key``);
 - the install's key for your own server is ``OWN_MODEL_API_KEY`` only: no credential-store tier, no
   ``PUT /api/keys/platform``, not offered on the platform keys card;
-- a workspace's own key saved on ``local`` is not used, tested or listed once the install runs as
-  ``enterprise`` or ``saas``;
+- a workspace's own key saved on ``local`` is used once the install runs as ``enterprise`` or ``saas``
+  (Wave 4, §5.12), and its Test and its models list reach a private ``http://`` address never: the pin
+  refuses it before connecting, with a sentence that says where to change it;
 - a save with neither a key nor an address is refused; the key check runs off the event loop;
 - a malformed address, or one with a ``?`` or ``#`` part, is a plain refusal;
 - sizes have an upper bound; a model name with a control character is refused; an over-long name from
@@ -40,6 +41,7 @@ import core.llm.key_resolver as kr
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
+from core.llm import endpoint_check
 from core.llm import own_server_models as own
 from core.llm import providers as registry
 from core.llm.own_server_catalog import sync_own_server_catalog
@@ -48,6 +50,7 @@ from tests.helpers_prd285_w1_own_server import (
     INSTALL_ADDRESS,
     OWN,
     SAVED,
+    SAVED_HOST,
     add_install_model,
     add_workspace,
     add_workspace_model,
@@ -191,17 +194,28 @@ def test_the_platform_keys_card_never_offers_own_server(monkeypatch, name):
     assert registry.platform_key_allowed(OWN) is (name != "saas")  # the resolver's rule is unchanged
 
 
-# ── B5: a key saved on local is not used once the install is guarded ──────
+# ── B5: a key saved on local, once the install is guarded ──────────────────
+# Waves 1 to 3 ignored it. From Wave 4 (§5.12) it is used, and every call to its address is pinned, so a
+# private or http:// address saved on local is refused at the call, never reached.
+
+
+@pytest.fixture
+def nothing_connects(monkeypatch):
+    """Any connection attempt fails the test: the pin must refuse before one is opened."""
+    import httpx
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_a: pytest.fail("a connection was opened"))
 
 
 @pytest.mark.parametrize("name", GUARDED)
-def test_a_workspace_own_server_row_is_not_used_on_a_guarded_edition(monkeypatch, db, name):
+def test_a_workspace_own_server_row_saved_on_local_is_used_on_a_guarded_edition(monkeypatch, db, name):
     workspace = add_workspace(db, own_server=True)
     assert kr.own_key_row(db, OWN, workspace) is not None  # local: used
     monkeypatch.setattr(config, "AUTH_EDITION", name)
-    assert kr.own_key_row(db, OWN, workspace) is None
-    assert kr.resolve_provider_key(db, OWN, workspace_id=workspace, own_keys_only=True) is None
-    assert own.serving_workspace(db, workspace) is None
+    assert kr.own_key_row(db, OWN, workspace) is not None
+    resolved = kr.resolve_provider_key(db, OWN, workspace_id=workspace, own_keys_only=True)
+    assert (resolved.base_url, resolved.is_byok) == (SAVED, True)
+    assert own.serving_workspace(db, workspace) == workspace
 
 
 class _OneKey:
@@ -224,20 +238,23 @@ class _OneKey:
 
 
 @pytest.mark.parametrize("name", GUARDED)
-def test_the_key_test_refuses_a_workspace_own_server_on_a_guarded_edition(monkeypatch, name):
+def test_the_key_test_of_a_private_address_saved_on_local_is_refused_by_the_pin(monkeypatch, nothing_connects,
+                                                                                name):
     monkeypatch.setattr(config, "AUTH_EDITION", name)
     monkeypatch.setattr(uak, "current_install_policy", lambda: None)
-    monkeypatch.setattr(uak, "_validate_provider_key", lambda *_a, **_k: pytest.fail("the key was tested"))
-    row = SimpleNamespace(provider=OWN, encrypted_key="stored", base_url=SAVED, provider_workspace_id=None)
+    monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(decrypt=lambda stored: stored))
+    row = SimpleNamespace(provider=OWN, encrypted_key=registry.NO_KEY_PLACEHOLDER, base_url=SAVED,
+                          provider_workspace_id=None)
 
-    with pytest.raises(HTTPException) as refused:
-        asyncio.run(uak.test_api_key(key_id=1, ctx=SimpleNamespace(workspace_id="ws-1"), db=_OneKey(row)))
+    result = asyncio.run(uak.test_api_key(key_id=1, ctx=SimpleNamespace(workspace_id="ws-1"), db=_OneKey(row)))
 
-    assert (refused.value.status_code, refused.value.detail) == (400, be.workspace_key_refusal(OWN))
+    assert result.valid is False
+    assert result.message == endpoint_check.ADDRESS_REFUSED_SENTENCE.format(host=SAVED_HOST)
 
 
 @pytest.mark.parametrize("name", GUARDED)
-def test_the_models_routes_refuse_a_workspace_own_server_on_a_guarded_edition(monkeypatch, sessions, db, name):
+def test_the_models_list_of_a_private_address_saved_on_local_is_refused_by_the_pin(monkeypatch, sessions, db,
+                                                                                    nothing_connects, name):
     workspace = add_workspace(db, own_server=True)
     monkeypatch.setattr(config, "AUTH_EDITION", name)
     client = _client(sessions, workspace)
@@ -245,8 +262,9 @@ def test_the_models_routes_refuse_a_workspace_own_server_on_a_guarded_edition(mo
     listed = client.get(f"{MODELS}/available")
     added = client.post(MODELS, json={"model_id": MODEL, "context_window": 32_768})
 
-    for answer in (listed, added):
-        assert answer.status_code == 409 and answer.json()["detail"] == be.workspace_key_refusal(OWN)
+    assert listed.status_code == 502
+    assert listed.json()["detail"] == endpoint_check.ADDRESS_REFUSED_SENTENCE.format(host=SAVED_HOST)
+    assert added.status_code == 201, added.text  # a row is no call: the routes are open on every edition
 
 
 # ── B6, B7: a save with neither key nor address; the check off the loop ────

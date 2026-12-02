@@ -36,7 +36,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.llm import endpoint_check, key_resolver, own_server_lock
 from core.llm import own_server_models as own
-from core.llm.byok_endpoint import endpoint_http_client, workspace_key_refusal
+from core.llm.byok_endpoint import endpoint_http_client
 from core.llm.providers import NO_KEY_PLACEHOLDER
 
 logger = logging.getLogger(__name__)
@@ -84,11 +84,8 @@ def _workspace(ctx: RequestContext) -> Any:
 
 
 def _require_own_server(db: Session, workspace_id: Any) -> None:
-    """409 unless this workspace's calls go to its own server. Where this edition does not allow a
-    workspace's own server (PRD-285 §5.2), the 409 says so, whatever row was saved before."""
-    refusal = workspace_key_refusal(own.OWN_SERVER)
-    if refusal:
-        raise HTTPException(status.HTTP_409_CONFLICT, refusal)
+    """409 unless this workspace's calls go to its own server, on any edition (PRD-285 §5.12). Under an
+    install lock ``serving_workspace`` answers None, so the 409 holds there too."""
     try:
         serving = own.serving_workspace(db, workspace_id)
     except own.ServingServerUnknown as unknown:
@@ -143,7 +140,8 @@ def available_models(
 ) -> Dict[str, Any]:
     """What the workspace's own server lists, each with the window it reports (else null) and whether
     this workspace has added it. A blocking call to the server: a plain ``def``. It makes the server
-    call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too."""
+    call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too, and
+    goes through the pinned client where the edition guards a workspace's endpoint (PRD-285 §5.12)."""
     workspace_id = _workspace(ctx)
     address, key = _workspace_server(db, workspace_id)
     try:

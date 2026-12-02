@@ -22,7 +22,7 @@ from core.database.database import get_db
 from core.models.core import UserApiKey
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
-from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required, workspace_key_refusal
+from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
 from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
@@ -159,14 +159,17 @@ def _openai_compatible_models_list(provider: str) -> bool:
 
 
 def _key_endpoint(provider: str, raw: Optional[str]) -> Optional[str]:
-    """The endpoint to save with a key (#873), or a 400 the dialog can show."""
+    """The endpoint to save with a key (#873), or a 400 the dialog can show. A missing one is asked for
+    by the provider's own word ("address" for your own model server) and the example this edition
+    takes (a public https:// one where the edition guards a workspace's endpoint, PRD-285 §5.12)."""
     try:
         endpoint = clean_endpoint(provider, raw)
     except EndpointRefused as exc:
         raise HTTPException(400, str(exc)) from exc
     if endpoint is None and endpoint_required(provider):
         spec = provider_registry.get_spec(provider)
-        raise HTTPException(400, f"Enter the endpoint for this key, e.g. {spec.endpoint_placeholder}")
+        noun = provider_registry.endpoint_noun(provider)
+        raise HTTPException(400, f"Enter the {noun} for this key, e.g. {provider_registry.endpoint_placeholder_for(spec)}")
     return endpoint
 
 
@@ -220,8 +223,10 @@ def _check_openai_compatible(
 
 def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
     """A models-list call at the address saved with the key, else the install's own, with a
-    timeout and no retries, as Azure's check (PRD-285 §5.3). A failure raises ``KeyCheckFailed``
-    with a plain sentence naming the host and the reason; with no address there is nothing to ask."""
+    timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
+    client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
+    alike. A failure raises ``KeyCheckFailed`` with a plain sentence naming the host and the reason;
+    with no address there is nothing to ask."""
     from core.llm.byok_endpoint import endpoint_http_client
     from core.llm.endpoint_check import list_models_at
 
@@ -326,22 +331,12 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
 
 def _workspace_key_provider(body: ApiKeyCreate) -> str:
     """The lower-cased provider a workspace saves its own key for: 400 when unsupported, 422 when
-    an install lock refuses it (PRD-284), 400 when this edition keeps the provider from a
-    workspace's own key (PRD-285 §5.2), before its endpoint is looked at."""
+    an install lock refuses it (PRD-284, PRD-285 §5.9), before its endpoint is looked at."""
     provider = body.provider.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
-    _refuse_workspace_key(provider)
     return provider
-
-
-def _refuse_workspace_key(provider: str) -> None:
-    """400 with ``workspace_key_refusal``'s sentence when this edition keeps the provider from a
-    workspace's own key (PRD-285 §5.2): checked when a key is saved and again when it is tested."""
-    refusal = workspace_key_refusal(provider) if provider_registry.get_spec(provider) else None
-    if refusal:
-        raise HTTPException(400, refusal)
 
 
 # PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in
@@ -512,7 +507,6 @@ async def test_api_key(
     if not row:
         raise HTTPException(404, "API key not found")
     _enforce_install_provider(row.provider)
-    _refuse_workspace_key(row.provider)
 
     encryption = get_encryption_service()
     raw_key = encryption.decrypt(row.encrypted_key)

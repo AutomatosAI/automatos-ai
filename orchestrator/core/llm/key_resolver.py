@@ -189,17 +189,18 @@ def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
     The row ``_byok_key`` resolves, so whoever asks which address serves a workspace (PRD-285
     ``own_server_models.serving_workspace``) sees the row its calls use.
 
-    None for a ``workspace_key_unguarded_only`` provider where this edition does not allow a
-    workspace's key (``providers.workspace_key_allowed``): a row saved on ``local`` is not used once
-    the install runs as ``enterprise`` or ``saas`` (PRD-285 §5.2).
+    Under any install model lock (PRD-284, PRD-285 §5.9) always None, with no lookup: a workspace's own
+    key is never read there, whatever was saved before the lock. On every edition a row is otherwise
+    used as saved; where the edition guards a workspace's endpoint, a call to the address it carries is
+    pinned (``byok_endpoint.endpoint_http_client``), so an address saved earlier on ``local``, private or
+    ``http://``, is refused at the call rather than reached (PRD-285 §5.12).
     """
-    from core.llm.providers import get_spec, workspace_key_allowed
+    from core.llm.model_policy_install import current_install_policy
     from core.models.core import UserApiKey
     from core.models.workspaces import Workspace
 
-    spec = get_spec(provider_name)
-    if spec is not None and spec.workspace_key_unguarded_only and not workspace_key_allowed(provider_name):
-        logger.info("A workspace's own key for '%s' is not used in this edition", provider_name)
+    if current_install_policy() is not None:
+        logger.info("A workspace's own key for '%s' is not read under the install model lock", provider_name)
         return None
     workspace = db.query(Workspace).get(workspace_id)
     if not ((workspace.settings or {}).get("byok_overrides", {}) if workspace else {}).get(provider_name, False):

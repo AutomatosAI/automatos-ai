@@ -1,8 +1,8 @@
 """PRD-285 §5.9, US-202: what the seeds do under an install lock, for two cases the seeds missed.
 
-**An allowed model whose name a workspace's row holds.** A workspace on an unguarded edition may have
-added a model before the lock under a name that ``ENTERPRISE_ALLOWED_MODELS`` now allows. Wave 3 made
-the install take that row, because the table held one row per provider and model name. Since Wave 4
+**An allowed model whose name a workspace's row holds.** A workspace (on any edition since Wave 4) may
+have added a model before the lock under a name that ``ENTERPRISE_ALLOWED_MODELS`` now allows. Wave 3
+made the install take that row, because the table held one row per provider and model name. Since Wave 4
 (§5.12) the table holds a name once per server, so the seed adds the install's row beside the
 workspace's, locked or not, and leaves the workspace's row as it was. Under the lock the catalogue
 sync then keeps the install's row active, installed and approved, and sets the workspace's row and its

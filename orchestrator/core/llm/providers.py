@@ -56,6 +56,17 @@ ENDPOINT_AZURE_V1 = "azure_v1"    # Azure's resource URL, rewritten to its /open
 # OpenAI client library needs a non-empty key; a server that takes none ignores it.
 NO_KEY_PLACEHOLDER = "no-key-needed"
 
+# What a key's own endpoint is called on screen and in a refusal: "address" for your own model server
+# (PRD-285: its screens say "Address"), "endpoint" for every other provider (Azure's resource URL, #873).
+ENDPOINT_NOUN_OWN = "address"
+ENDPOINT_NOUN = "endpoint"
+# PRD-285 §5.12: shown under the endpoint input where the edition guards a workspace's endpoint
+# (``guards_user_endpoints``): the guard at save and the pin at call take only a public https:// address.
+PUBLIC_ENDPOINT_NOTE = (
+    "This install calls only a public https:// address: one inside a private network, or plain http://, "
+    "is refused."
+)
+
 
 @dataclass(frozen=True)
 class ProviderSpec:
@@ -101,9 +112,9 @@ class ProviderSpec:
     key_optional: bool = False             # PRD-285 §5.3: a key may be left empty
     # PRD-285 §5.6: a call meant for this provider is never sent to another provider.
     no_fallback: bool = False
-    # PRD-285 §5.2: a workspace may save a key for it only where the edition does not guard a
-    # workspace's endpoint (``guards_user_endpoints`` false), until Wave 4 pins the call.
-    workspace_key_unguarded_only: bool = False
+    # PRD-285 §5.12: the endpoint input's placeholder where the edition guards a workspace's endpoint
+    # (``guards_user_endpoints``): there only a public https:// address is taken. None: the one above.
+    public_endpoint_placeholder: Optional[str] = None
     endpoint_form: str = ENDPOINT_AS_GIVEN  # how a key's saved endpoint is normalised
     # The config.py attribute holding the install's own endpoint, for a provider whose key carries one.
     install_endpoint_key: Optional[str] = None
@@ -148,6 +159,7 @@ _OWN_SERVER_SETUP = (
     "server needs it. The model names are your server's own."
 )
 _OWN_SERVER_ENDPOINT_PLACEHOLDER = "http://model-server:8000/v1"
+_OWN_SERVER_PUBLIC_ENDPOINT_PLACEHOLDER = "https://models.example.com/v1"
 _OWN_SERVER_KEY_PLACEHOLDER = "Leave empty if your server needs no key"
 
 _SPECS: Tuple[ProviderSpec, ...] = (
@@ -222,7 +234,8 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         enum_value="own_server", env_key="OWN_MODEL_API_KEY", base_url_key="OWN_MODEL_BASE_URL",
         install_endpoint_key="OWN_MODEL_BASE_URL", byok_only=True, free=True, price_multiplier=0.0,
         validation=VALIDATION_MODELS_LIST, names_as_given=True, key_optional=True, no_fallback=True,
-        workspace_key_unguarded_only=True, endpoint_placeholder=_OWN_SERVER_ENDPOINT_PLACEHOLDER,
+        endpoint_placeholder=_OWN_SERVER_ENDPOINT_PLACEHOLDER,
+        public_endpoint_placeholder=_OWN_SERVER_PUBLIC_ENDPOINT_PLACEHOLDER,
         key_placeholder=_OWN_SERVER_KEY_PLACEHOLDER, setup_note=_OWN_SERVER_SETUP,
     ),
 )
@@ -424,18 +437,31 @@ def install_can_call(provider: Optional[str]) -> bool:
     return bool(spec and spec.key_optional and install_endpoint(provider))
 
 
-def workspace_key_allowed(provider: Optional[str], guarded: Optional[bool] = None) -> bool:
-    """May a workspace save its own key for this provider in this edition?
+def _guards_endpoints(guarded: Optional[bool]) -> bool:
+    """``guarded`` when given, else the running edition's ``guards_user_endpoints``, read now."""
+    return editions.current().guards_user_endpoints if guarded is None else guarded
 
-    False for a ``workspace_key_unguarded_only`` provider where the edition guards a workspace's
-    endpoint (PRD-285 §5.2: until Wave 4 pins the call). ``guarded`` defaults to the running
-    edition's ``guards_user_endpoints``, read now.
-    """
+
+def endpoint_noun(provider: Optional[str]) -> str:
+    """What a key's own endpoint is called for this provider: "address" for your own model server
+    (kind ``own``, PRD-285), else "endpoint"."""
     spec = get_spec(provider)
-    if spec is None:
-        return False
-    guarded = editions.current().guards_user_endpoints if guarded is None else guarded
-    return not (spec.workspace_key_unguarded_only and guarded)
+    return ENDPOINT_NOUN_OWN if spec is not None and spec.kind == KIND_OWN else ENDPOINT_NOUN
+
+
+def endpoint_placeholder_for(spec: ProviderSpec, guarded: Optional[bool] = None) -> Optional[str]:
+    """The endpoint input's example for ``spec``: its public one where the edition guards a workspace's
+    endpoint and it has one (``public_endpoint_placeholder``, PRD-285 §5.12), else its own; None for a
+    provider whose key takes no endpoint."""
+    if spec.public_endpoint_placeholder and _guards_endpoints(guarded):
+        return spec.public_endpoint_placeholder
+    return spec.endpoint_placeholder
+
+
+def endpoint_note(spec: ProviderSpec, guarded: Optional[bool] = None) -> Optional[str]:
+    """``PUBLIC_ENDPOINT_NOTE`` for a provider whose key takes an endpoint, where the edition guards a
+    workspace's endpoint (PRD-285 §5.12); else None."""
+    return PUBLIC_ENDPOINT_NOTE if spec.endpoint_placeholder and _guards_endpoints(guarded) else None
 
 
 # A bare model id that names its vendor, for the factory's mismatch rule.
@@ -488,15 +514,17 @@ def price_multiplier_for(provider: Optional[str]) -> float:
 
 def to_public_dict(spec: ProviderSpec, billing: Optional[bool] = None,
                    guarded: Optional[bool] = None) -> Dict[str, object]:
-    """The registry as the UI sees it — never a key, never a config attribute name. ``byok`` is
-    whether a workspace may add its own key here (``workspace_key_allowed``, PRD-285 §5.2)."""
+    """The registry as the UI sees it — never a key, never a config attribute name. A workspace may add
+    its own key for every provider (``byok``). Where the edition guards a workspace's endpoint
+    (``guarded``, default the running edition's), a key's endpoint is a public https:// address: the
+    input's example (``endpoint_placeholder_for``) and its note (``endpoint_note``) say so (PRD-285 §5.12)."""
     return {
         "slug": spec.slug,
         "label": spec.label,
         "kind": spec.kind,
         "chat": spec.chat,
         "embeddings": spec.embeddings,
-        "byok": workspace_key_allowed(spec.slug, guarded),
+        "byok": True,
         "key_optional": spec.key_optional,
         # Your own model server's install key is OWN_MODEL_API_KEY only (PRD-285 §5.3): the platform
         # keys card never offers it, though the resolver still reads that setting.
@@ -508,7 +536,8 @@ def to_public_dict(spec: ProviderSpec, billing: Optional[bool] = None,
         "terms_note": spec.terms_note,
         "rate_limit_note": spec.rate_limit_note,
         "setup_note": spec.setup_note,
-        "endpoint_placeholder": spec.endpoint_placeholder,
+        "endpoint_placeholder": endpoint_placeholder_for(spec, guarded),
+        "endpoint_note": endpoint_note(spec, guarded),
         "workspace_id_placeholder": spec.workspace_id_placeholder,
     }
 
@@ -555,7 +584,7 @@ def describe_usage_provider(provider: Optional[str]) -> Dict[str, object]:
 
 def public_registry() -> Dict[str, object]:
     """The registry with the running edition's name, each provider's ``platform_key`` by its billing
-    and ``byok`` by whether it guards a workspace's endpoint."""
+    and its endpoint's example and note by whether it guards a workspace's endpoint."""
     capabilities = editions.current()
     return {
         "edition": editions.current_name(),
