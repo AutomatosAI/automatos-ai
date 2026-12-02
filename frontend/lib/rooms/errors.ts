@@ -30,3 +30,10 @@ export function roomErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.startsWith(SIGNED_OUT)) return SIGNED_OUT_MESSAGE
   return fallback
 }
+
+const NOT_FOUND = 404
+
+/** True when the room is not there for this person (deleted, or they are no longer in it). */
+export function isGone(error: unknown): boolean {
+  return isRecord(error) && error.status === NOT_FOUND
+}

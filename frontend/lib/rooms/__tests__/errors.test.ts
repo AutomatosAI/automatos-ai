@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { SIGNED_OUT_MESSAGE, detailSentence, roomErrorMessage } from '../errors'
+import { SIGNED_OUT_MESSAGE, detailSentence, isGone, roomErrorMessage } from '../errors'
 
 function apiError(status: number, body: unknown): Error {
   return Object.assign(new Error('raw'), { status, body })
@@ -28,5 +28,14 @@ describe('roomErrorMessage', () => {
     expect(detailSentence('  Room not found ')).toBe('Room not found')
     expect(detailSentence([{ nope: 1 }])).toBeNull()
     expect(detailSentence(null)).toBeNull()
+  })
+})
+
+describe('isGone', () => {
+  it('is true only for a 404', () => {
+    expect(isGone(apiError(404, { detail: 'Room not found' }))).toBe(true)
+    expect(isGone(apiError(403, { detail: 'No' }))).toBe(false)
+    expect(isGone(new Error('Failed to fetch'))).toBe(false)
+    expect(isGone(null)).toBe(false)
   })
 })

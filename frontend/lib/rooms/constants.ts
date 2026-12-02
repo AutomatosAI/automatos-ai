@@ -37,3 +37,9 @@ export const ROOM_ROLE_LABELS: Readonly<Record<string, string>> = Object.freeze(
   member: 'Member',
   viewer: 'Viewer',
 })
+
+/** The longest room title the backend takes (orchestrator/api/rooms_models.py TITLE_MAX, chats.title). */
+export const ROOM_TITLE_MAX = 255
+
+/** The longest message the backend takes (rooms_models.py MESSAGE_TEXT_MAX). */
+export const MESSAGE_TEXT_MAX = 20000
