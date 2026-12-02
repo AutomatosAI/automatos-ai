@@ -285,8 +285,8 @@ def _route_row(**fields):
         model_family="gpt", description="d", context_window=1000, max_output_tokens=100,
         input_cost_per_1k_tokens=0.001, output_cost_per_1k_tokens=0.002, capabilities={}, recommended_for=[],
         supports_functions=True, supports_vision=False, supports_streaming=True, status="active",
-        sourcing="direct", category=None, tags=[], is_featured=False, is_default=False, requires_plan=None,
-        install_count=0,
+        sourcing="direct", category=None, tags=[], is_featured=False, is_default=False, is_suggested=False,
+        requires_plan=None, install_count=0,
     )
     return NS(**{**base, **fields})
 
@@ -296,5 +296,5 @@ def test_a_model_row_says_whether_it_is_its_providers_suggested_model():
 
     assert _model_to_out(_route_row(is_suggested=True)).is_suggested is True
     assert _model_to_out(_route_row(is_suggested=False)).is_suggested is False
-    assert _model_to_out(_route_row()).is_suggested is False  # a row read before the column existed
+    assert _model_to_out(_route_row(is_suggested=None)).is_suggested is False  # a NULL reads as not suggested
     assert _model_to_out(_route_row(is_default=True, is_suggested=False)).is_default is True  # kept apart

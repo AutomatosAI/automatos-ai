@@ -29,7 +29,7 @@ def _route(**kw):
         context_window=200_000, max_output_tokens=64_000, input_cost_per_1k_tokens=0.001,
         output_cost_per_1k_tokens=0.005, capabilities=["chat"], recommended_for=[],
         supports_functions=True, supports_vision=True, supports_streaming=True, status="active",
-        sourcing="direct", category=None, tags=[], is_featured=False, is_default=False,
+        sourcing="direct", category=None, tags=[], is_featured=False, is_default=False, is_suggested=False,
         requires_plan=None, install_count=0,
     )
     return NS(**{**base, **kw})

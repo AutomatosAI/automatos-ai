@@ -205,7 +205,7 @@ def _model_to_out(
         tags=m.tags or [],
         is_featured=m.is_featured or False,
         is_default=m.is_default or False,
-        is_suggested=bool(getattr(m, "is_suggested", False)),  # PRD-287 R12; a row stub may not carry it
+        is_suggested=m.is_suggested or False,  # PRD-287 R12
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),

@@ -40,7 +40,7 @@ def _row(**kw):
         max_output_tokens=32768, input_cost_per_1k_tokens=0.003, output_cost_per_1k_tokens=0.015,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=False,
         supports_streaming=True, status="active", sourcing="aggregator", category="premium",
-        tags=["function-calling"], is_featured=False, is_default=False, requires_plan=None,
+        tags=["function-calling"], is_featured=False, is_default=False, is_suggested=False, requires_plan=None,
         install_count=0,
     )
     base.update(kw)
