@@ -87,6 +87,19 @@ def _size_or_zero(raw) -> int:
     except ValueError:
         return 0
 
+
+def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) -> str:
+    """Resolve an S3 bucket setting, falling back to S3_DOCUMENTS_BUCKET in enterprise when unset."""
+    explicit = (os.getenv(env_name) or "").strip()
+    if explicit:
+        return explicit
+    if auth_edition == "enterprise":
+        docs_bucket = (os.getenv("S3_DOCUMENTS_BUCKET") or "").strip()
+        if docs_bucket:
+            return docs_bucket
+    return default
+
+
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
@@ -1781,7 +1794,9 @@ class Config:
     # =============================================================================
     # MARKETPLACE / S3 (Plugin Marketplace)
     # =============================================================================
-    MARKETPLACE_S3_BUCKET: str = os.getenv("MARKETPLACE_S3_BUCKET", "automatos-marketplace")
+    MARKETPLACE_S3_BUCKET: str = _enterprise_bucket_fallback(
+        "MARKETPLACE_S3_BUCKET", "automatos-marketplace", AUTH_EDITION
+    )
     # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_ENDPOINT_URL defined
     # above (object storage section). Local runs use MinIO through the same path —
     # the MARKETPLACE_LOCAL_DIR filesystem fallback was deleted (PRD-233 S4).
@@ -1891,7 +1906,9 @@ class Config:
     # RECIPE EXECUTION (Scratchpad, Logs, Memory)
     # =============================================================================
     RECIPE_SCRATCHPAD_TTL: int = int(os.getenv("RECIPE_SCRATCHPAD_TTL", "3600"))
-    RECIPE_LOG_S3_BUCKET: str = os.getenv("RECIPE_LOG_S3_BUCKET", "automatos-ai")
+    RECIPE_LOG_S3_BUCKET: str = _enterprise_bucket_fallback(
+        "RECIPE_LOG_S3_BUCKET", "automatos-ai", AUTH_EDITION
+    )
 
     # =============================================================================
     # QDRANT — PRD-108 Memory Field (Shared Semantic Context)
