@@ -79,6 +79,20 @@ export const MODULE_SECTION: MenuSection = {
   ],
 }
 
+/**
+ * PRD-288 §10.4 — the same module's section once its built-in `screens` part names pages: one
+ * entry for each page in the menu (the module's own page and Incidents), in the manifest's order,
+ * each `<module id>/<page id>` and active on its own href. Its Timeline page is not in the menu.
+ * The row fixture's EXAMPLE_PAGES are the pages it is served from.
+ */
+export const MODULE_PAGES_SECTION: MenuSection = {
+  ...MODULE_SECTION,
+  entries: [
+    entry({ id: 'automatos.example/overview', label: 'Overview', short_label: 'Overview', description: null, href: '/m/automatos/example', icon: 'example-orbit', icon_key: null, match: ['/m/automatos/example'] }),
+    entry({ id: 'automatos.example/incident', label: 'Incidents', short_label: 'Incidents', description: null, href: '/m/automatos/example/incidents', icon: 'example-orbit', icon_key: null, match: ['/m/automatos/example/incidents'] }),
+  ],
+}
+
 /** The hrefs of core's eleven entries, in the served order. */
 export const CORE_HREFS: readonly string[] = CORE_MENU.sections.flatMap((section) => section.entries.map((e) => e.href))
 
