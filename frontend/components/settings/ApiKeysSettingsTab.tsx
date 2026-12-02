@@ -13,6 +13,7 @@ import { AddApiKeyDialog } from './AddApiKeyDialog'
 import { ApiKeyProviderRow } from './ApiKeyProviderRow'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
+import { WhereCallsGoCard } from './WhereCallsGoCard'
 import { useApiKeysMutations } from './use-api-keys-mutations'
 import type { ApiKeyOut, ByokPreferences, PlatformKeyStatus } from './api-keys-types'
 
@@ -132,6 +133,8 @@ export function ApiKeysSettingsTab() {
           )}
         </CardContent>
       </Card>
+
+      <WhereCallsGoCard />
 
       <DeleteApiKeyDialog
         target={deleteTarget}

@@ -78,6 +78,16 @@ def _whole_number_setting(name: str, default: int):
         return raw
 
 
+def _size_or_zero(raw) -> int:
+    """``raw`` as a whole number; 0 (not declared) when it is unset or not a whole number, such as
+    ``1,024``. Never raises, so a mistyped size cannot stop every process at import: the start-up
+    check that reads it names the setting instead (PRD-285 §5.10)."""
+    try:
+        return int(str(raw or "").strip() or "0")
+    except ValueError:
+        return 0
+
+
 def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) -> str:
     """Resolve an S3 bucket setting, falling back to S3_DOCUMENTS_BUCKET in enterprise when unset."""
     explicit = (os.getenv(env_name) or "").strip()
@@ -423,6 +433,34 @@ class Config:
                     or get_system_setting("system_llm", "model", DEFAULT_LLM_MODEL))
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
+
+    # PRD-285 US-202 (§5.11): a provider setting beside each model setting a caller chose its
+    # provider by, so no caller names a provider in code (core/llm/caller_routes.py reads both).
+    @property
+    def MEMORY_DISTILL_PROVIDER(self) -> str:
+        """The provider memory distilling runs on: system_settings (memory.distill_provider) → env
+        MEMORY_DISTILL_PROVIDER → empty. Empty keeps the rule before it: the provider is worked out
+        from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
+        model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
+        return (value or "").strip().lower()
+
+    @property
+    def BLOG_COVER_PROVIDER(self) -> str:
+        """The provider BLOG_COVER_MODEL is sent to: system_settings (content_creation.
+        blog_cover_provider) → env BLOG_COVER_PROVIDER → DEFAULT_IMAGE_GEN_PROVIDER (openrouter).
+        Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
+        from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
+        try:
+            from core.llm.manager import get_system_setting
+            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
+            value = os.getenv("BLOG_COVER_PROVIDER", "")
+        return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
 
     @property
     def MEMORY_RELEVANCE_FLOOR(self) -> float:
@@ -1942,6 +1980,12 @@ class Config:
     EMBEDDING_QUERY_TIMEOUT_S: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_S", "15"))
     EMBEDDING_BATCH_TIMEOUT_S: float = float(os.getenv("EMBEDDING_BATCH_TIMEOUT_S", "60"))
     EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "1"))
+    # PRD-285 §5.10: embeddings on your own model server (EMBEDDING_PROVIDER=own_server). The address
+    # (empty: OWN_MODEL_BASE_URL's), the key sent to that address only, and the size its vectors have
+    # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
+    OWN_MODEL_EMBEDDING_BASE_URL: str = os.getenv("OWN_MODEL_EMBEDDING_BASE_URL", "")
+    OWN_MODEL_EMBEDDING_API_KEY: str = os.getenv("OWN_MODEL_EMBEDDING_API_KEY", "")
+    OWN_MODEL_EMBEDDING_DIMENSION: int = _size_or_zero(os.getenv("OWN_MODEL_EMBEDDING_DIMENSION"))
     # F105: best-effort writes (usage rows, telemetry, heartbeat findings, the
     # NL2SQL audit) run on this many threads of their own, never on the loop.
     BEST_EFFORT_WRITE_THREADS: int = int(os.getenv("BEST_EFFORT_WRITE_THREADS", "4"))

@@ -11,6 +11,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import type { ApiKeyTestResult } from './api-keys-types'
+import { WHERE_CALLS_GO_KEY } from './use-where-calls-go'
 
 export function useApiKeysMutations() {
   const queryClient = useQueryClient()
@@ -20,6 +21,7 @@ export function useApiKeysMutations() {
     mutationFn: (id: number) => apiClient.delete(`/api/keys/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+      queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
       toast.success('API key deleted')
     },
     onError: (err: Error) => {
@@ -33,6 +35,7 @@ export function useApiKeysMutations() {
       return apiClient.post<ApiKeyTestResult>(`/api/keys/${id}/test`)
     },
     onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
       if (result.valid) {
         toast.success('Key is valid')
       } else {

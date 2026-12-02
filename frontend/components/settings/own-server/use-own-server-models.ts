@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient, type ApiHttpError } from '@/lib/api-client'
 import { useWorkspaceModels, type ModelInfo } from '@/hooks/use-model-api'
 import { useWorkspace } from '@/hooks/use-workspace'
+import { WHERE_CALLS_GO_KEY } from '../use-where-calls-go'
 import {
   OWN_SERVER_AVAILABLE_PATH,
   OWN_SERVER_MODELS_PATH,
@@ -60,6 +61,7 @@ export function useOwnServerModelMutations() {
   const refresh = () => {
     INSTALLED_MODEL_KEYS.forEach((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] }))
     queryClient.invalidateQueries({ queryKey: [...ownServerAvailableKey(workspaceId)] })
+    queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
   }
 
   const add = useMutation<ModelInfo, ApiHttpError, OwnServerModelCreate>({

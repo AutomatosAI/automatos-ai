@@ -55,12 +55,17 @@ const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = 
 
 // PRD-236 / PRD-284 US-302: LLM providers come from the backend registry (see
 // LLMTierCard body); embeddings include Bedrock and S3 Vectors for enterprise.
+// PRD-285: the embeddings provider's options are the ones the backend hands out
+// on the setting row (validation_rules.options): it leaves out huggingface_local
+// where that embedder cannot load (D-10). This list is used only when a row
+// carries none.
 export const EMBEDDING_PROVIDER_OPTIONS = [
   'openrouter',
   'openai',
   'google',
   'cohere',
   'bedrock',
+  'own_server',
   'huggingface_local',
   'huggingface_api',
   'disabled',
@@ -103,9 +108,30 @@ function humanizeKey(key: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-function providerOptionsFor(category: string, llmProviderOptions: string[], policy: ModelPolicy): string[] {
+function offeredOptions(setting: SystemSetting): string[] | null {
+  const options = setting.validation_rules?.options
+  if (!Array.isArray(options) || options.length === 0) return null
+  return options.every((opt) => typeof opt === 'string') ? (options as string[]) : null
+}
+
+function providerOptionsFor(
+  category: string,
+  llmProviderOptions: string[],
+  policy: ModelPolicy,
+  setting: SystemSetting,
+): string[] {
   if (policy.locked && policy.provider) return [policy.provider]
-  return category === 'embeddings' ? EMBEDDING_PROVIDER_OPTIONS : llmProviderOptions
+  if (category !== 'embeddings') return llmProviderOptions
+  return withStoredValue(offeredOptions(setting) ?? EMBEDDING_PROVIDER_OPTIONS, setting.value)
+}
+
+/**
+ * The options, plus the stored value when they leave it out (an install already on
+ * huggingface_local where its library is missing), so the control never shows blank.
+ */
+function withStoredValue(options: string[], stored: string | null): string[] {
+  const value = (stored ?? '').trim()
+  return value && !options.includes(value) ? [...options, value] : options
 }
 
 function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {
@@ -162,7 +188,7 @@ function renderField(
   )
 
   if (setting.key === 'provider') {
-    const options = providerOptionsFor(category, llmProviderOptions, policy)
+    const options = providerOptionsFor(category, llmProviderOptions, policy, setting)
     return (
       <SelectField
         key={id}

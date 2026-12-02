@@ -625,11 +625,13 @@ class SmartMemoryManager:
             # Imported here (not at module top) so tests can monkeypatch
             # ``core.llm.create_llm_manager`` and have it take effect per call.
             from core.llm import create_llm_manager
-            from config import config
+            from core.llm.caller_routes import distill_route
 
+            provider, model = distill_route()  # PRD-285 US-202: memory.distill_provider, when set
             llm = create_llm_manager(
                 service_name="memory_integration",
-                model=config.MEMORY_DISTILL_MODEL,
+                provider=provider,
+                model=model,
                 workspace_id=workspace_id,
                 agent_id=agent_id,
                 request_type="memory_distill",

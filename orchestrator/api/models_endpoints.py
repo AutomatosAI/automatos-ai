@@ -95,6 +95,49 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
     return policy.to_public_dict() if policy is not None else unlocked_policy_dict()
 
 
+WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."
+WHERE_CALLS_GO_REFUSED = "Where model calls go shows this install's own settings, so only a system admin can see it."
+
+
+def may_see_install_host(ctx: RequestContext) -> bool:
+    """Whether the caller may read the install's own model settings (providers, models, which keys
+    are set, the model-server host). They are the operator's: on an edition where the person using
+    the app runs the server (``operator_is_user``, the local edition) they are theirs; elsewhere
+    only a system admin reads them (``caller_is_admin``, the check ``require_system_admin`` makes)."""
+    from core import editions
+    from core.auth.roles import caller_is_admin
+
+    if editions.current().operator_is_user:
+        return True
+    user = getattr(ctx, "user", None)
+    return user is not None and caller_is_admin(user)
+
+
+@router.get(
+    "/where-calls-go",
+    response_model=Dict[str, Any],
+    dependencies=[Depends(require_workspace_permission("agents:read"))],  # as /policy
+)
+def get_where_calls_go(ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
+    """PRD-285 US-203 (§5.11, D-11): each model call that chooses its own provider (the
+    orchestrator and system tiers, memory distilling, the decision engine, the spoken model, the
+    blog cover image, embeddings, rerank), where it goes now, and whether that is this install's
+    own model server (``core/llm/call_map.py``). Names providers and models only: no key, no
+    address path, nothing from a workspace's own keys. A plain ``def``: it reads settings and the
+    database in the threadpool. Declared before ``/{model_id}``, which would otherwise take the path.
+    It lists the install's own settings, so it answers only a caller who may read them
+    (``may_see_install_host``: the local edition, or a system admin); anyone else gets a 403."""
+    from core.llm.call_map import where_calls_go
+
+    if not may_see_install_host(ctx):
+        raise HTTPException(status_code=403, detail=WHERE_CALLS_GO_REFUSED)
+    try:
+        return where_calls_go()
+    except Exception as exc:
+        logger.exception("Reading where model calls go failed")
+        raise HTTPException(status_code=500, detail=WHERE_CALLS_GO_UNREADABLE) from exc
+
+
 @router.get("/{model_id}", response_model=Dict[str, Any])
 def get_model(
     model_id: str,

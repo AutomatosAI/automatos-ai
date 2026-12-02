@@ -264,11 +264,13 @@ def seed_system_settings(db: Session):
             "value_type": "string",
             "description": (
                 "Which provider serves embeddings. OpenRouter routes to "
-                "Qwen/Cohere/OpenAI; pick `disabled` to turn off RAG entirely."
+                "Qwen/Cohere/OpenAI; `own_server` is your own model server, at the "
+                "address OWN_MODEL_EMBEDDING_BASE_URL (else OWN_MODEL_BASE_URL) with the "
+                "size OWN_MODEL_EMBEDDING_DIMENSION; pick `disabled` to turn off RAG entirely."
             ),
             "is_required": True,
             "validation_rules": {
-                "options": ["openrouter", "openai", "google", "cohere", "bedrock", "huggingface_local", "huggingface_api", "disabled"]
+                "options": ["openrouter", "openai", "google", "cohere", "bedrock", "own_server", "huggingface_local", "huggingface_api", "disabled"]
             },
         },
         {

@@ -1,6 +1,6 @@
 # PRD-285: Your own model server — run agents on a model you host, in every edition, and let an enterprise install lock to it
 
-**Status:** Approved 1 Dec 2026. Wave 1 is built (pull request #1706), and what the build found is written in below. Waves 2 to 4 are not built. Not run against a real model server.
+**Status:** Approved 1 Dec 2026. Wave 1 is merged (pull request #1706) and Wave 2 is built (pull request #1708); what each build found is written in below. Wave 3 is in pull request #1711. Wave 4 is not built. Not run against a real model server.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 285 is the next free number (`PRD-284` is the highest on `main`).
 **Labels:** **[T]** read in code at that commit; **[I]** inferred, to be confirmed during the build; **[?]** not known, or open for decision.
@@ -217,7 +217,9 @@ A lock that leaves embeddings on an outside service is not a lock, and a person 
 - **Each address has its own key.** When embeddings go to the chat address, they carry the chat key (`OWN_MODEL_API_KEY`). When they go to a different address, they carry `OWN_MODEL_EMBEDDING_API_KEY`, or the placeholder (§5.3) when that is empty. The chat key is never sent to a different address (§5.2).
 - The size is declared, never guessed. Start-up refuses a size that disagrees with a vector index in use, as PRD-278 and PRD-284 do for Bedrock, and the message names the settings and both numbers.
 - Changing embedder means embedding again. The existing runbook (`docs/deployment-infrastructure/bedrock-embeddings.md`) is the pattern; this PRD adds a short section for your own server.
-- How each vector store on the `local` edition takes a new size is **[?]**: not traced.
+- **Built (Wave 2):** the start-up check compares the declared size with S3 Vectors and with the memory store. Documents kept in Postgres on the `local` edition have no size setting, so a mismatch there shows when a search runs. The page says to embed everything again after a change of embedder.
+- **Built (Wave 2): a choice made in Settings never stops the install from starting.** Saving `embeddings.provider=own_server` is refused until an address and a size are set. A stored choice with no size logs an error at start-up and embeddings are refused when used. `EMBEDDING_PROVIDER=own_server` in the environment with no size still stops the start.
+- **Built (Wave 2):** `huggingface_local` is left out of the provider choices where its library cannot be imported (D-10).
 - Rerank is unchanged: it calls Cohere, does nothing without a key, and is off under a lock **[T]**.
 
 ### 5.11 Every other model call
@@ -226,6 +228,16 @@ A lock that leaves embeddings on an outside service is not a lock, and a person 
 - Memory distilling names a model only (`memory.distill_model`), and `vendor_fit.fitted` works out the provider from the name. A name can exist under two providers, so a name alone never selects `own_server`. Memory distilling gains a provider setting beside its model setting (`memory.distill_provider` **[I]**): when it is set, that provider is used as given, and when it is empty, today's rule applies unchanged.
 - The decision engine, the spoken model and the blog cover image each read a provider setting. Each must accept `own_server`, or be left on its own provider on purpose. The caller at `modules/tools/discovery/handlers_blog.py:373` names OpenRouter in code and moves to a setting.
 - **Where model calls go.** One read-only list in Settings → Models: each of these callers, the provider it uses now, and whether that is this install's own server. Outside a lock it is the only way a person can see what still leaves (D-11).
+
+**Built (Wave 2):**
+
+- Memory distilling reads `memory.distill_provider` (`MEMORY_DISTILL_PROVIDER`). The blog cover image reads `content_creation.blog_cover_provider` (`BLOG_COVER_PROVIDER`).
+- The spoken model and the decision engine accept `own_server`. The decision engine sends a plain prompt and reads JSON out of the reply text, so any chat server can answer it.
+- The blog cover image refuses `own_server`, because a chat server makes no images.
+- With nothing set, every caller uses the provider and model it used before. A test pins each default.
+- The list is `GET /api/models/where-calls-go`, shown as a card at the bottom of Settings → Model keys. It has eight lines: the orchestrator, the system model, memory distilling, the decision engine, spoken turns, the blog cover image, embeddings and rerank. Each line gives the provider, the model, and one of on, off, not set, refused or unreadable.
+- **The list is for the operator.** It names the install's model server, so the route answers on the `local` edition and to a system admin, and the card appears for no one else.
+- The list shows where a call would go. A line can read "on" for a caller whose call would fail for want of a key.
 
 ### 5.12 A workspace's own public address on a shared install (Wave 4)
 
@@ -303,12 +315,13 @@ Sizes: S is under a day, M is one to three days. CI is the gate for every story.
 ### Wave 2 — every other model call
 
 - **US-201 (M) Embeddings on your own server** (§5.10).
-  - [ ] Start-up refuses a declared size that disagrees with an index in use, naming the settings and both numbers.
-  - [ ] Embeddings sent to an address other than the chat address never carry `OWN_MODEL_API_KEY`.
+  - [x] Start-up refuses a declared size that disagrees with an index in use, naming the settings and both numbers.
+  - [x] Embeddings sent to an address other than the chat address never carry `OWN_MODEL_API_KEY`.
 - **US-202 (S) The other callers** (§5.11).
-  - [ ] Memory distilling with its provider set to `own_server` calls `own_server`. With the provider empty and a name that two providers hold, it does not.
-  - [ ] No caller outside `core/llm/clients/` names a provider in code (PRD-284's AST test is extended).
+  - [x] Memory distilling with its provider set to `own_server` calls `own_server`. With the provider empty and a name that two providers hold, it does not.
+  - [x] No caller outside `core/llm/` names a provider in code. Built as a new test beside PRD-284's guard, which is unchanged.
 - **US-203 (S) Where model calls go** (§5.11).
+  - [ ] Seen in a browser. (Built and tested in CI; the card has not been seen in a browser.)
 
 ### Wave 3 — the enterprise lock and the chart
 
@@ -345,14 +358,14 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 | D-7 | Embeddings on your own server: in this PRD? | **Yes.** The lock in Wave 3 cannot be honest without it. |
 | D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. |
 | D-9 | Several model servers for one install or workspace? | **No.** One address. A gateway in front of several servers is one address. |
-| D-10 | The `huggingface_local` embedder that cannot load in the shipped image (B13): fix it, hide it, or leave it? | **Hide it in Settings where the library is missing.** Your own server replaces what it was for. |
-| D-11 | The "where model calls go" list (US-203). | **Keep it.** It is small, and it is how a person on an unlocked install knows the answer. |
+| D-10 | The `huggingface_local` embedder that cannot load in the shipped image (B13): fix it, hide it, or leave it? | **Hide it in Settings where the library is missing.** Your own server replaces what it was for. **Built in Wave 2.** |
+| D-11 | The "where model calls go" list (US-203). | **Keep it.** It is small, and it is how a person on an unlocked install knows the answer. **Built in Wave 2, for the operator (§5.11).** |
 
 ---
 
 ## 8. Not checked
 
-- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. Wave 1's tests run in CI. Nothing has been run against a real model server.
+- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 and 2 run in CI. Nothing has been run against a real model server.
 - How vLLM, Ollama and the other servers answer in practice: which fields their model list returns, what they say when they refuse tools, whether they accept `stream_options`. These are **[I]** from their published APIs and are confirmed in "Proof outside CI".
 - What a turn needs for an agent with skills, memory and a long identity. §5.5's measurement is a plain agent.
 - How far the platform's token count is from an open model's own count. The margin in §5.5 is **[I]** until "Proof outside CI" measures it against a real model server.
