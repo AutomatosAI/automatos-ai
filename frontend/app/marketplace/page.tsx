@@ -15,6 +15,11 @@
  * `/sign-in?redirect_url=<the /tools URL>`, and Clerk takes that `redirect_url` ahead of the sign-in
  * page's legacy `redirectUrl="/"` and the provider's fallback `/`. Only a force redirect URL would
  * beat it, and none is set (retired-applications-link.test.ts pins both).
+ *
+ * PRD-287 (D4): the LLMs tab moved to Settings → Models, by the same rule. An old link
+ * (`?tab=llms`, `&item=<key>`) goes to `/settings?tab=models`, or `/settings?tab=models&model=<key>`.
+ * `/settings` is not public either, so a signed-out visitor on SaaS signs in and comes back to it
+ * (retired-llms-link.test.ts).
  */
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'

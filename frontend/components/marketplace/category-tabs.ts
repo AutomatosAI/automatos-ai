@@ -9,6 +9,7 @@ import type { LucideIcon } from 'lucide-react'
 
 import type { PublicMarketplaceType } from '@/lib/marketplace/public-items'
 import { MAX_PARAM_LENGTH } from '@/lib/marketplace/return-after-sign-in'
+import { SETTINGS_MODELS_PATH, settingsModelPath } from '@/lib/settings/models-links'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 
 import { THEMES_TAB_LABEL, THEMES_TAB_VALUE } from './themes/listing-format'
@@ -98,12 +99,28 @@ export function openedMarketplaceTab(param: string | null | undefined): OpenedMa
 const RETIRED_APPLICATIONS_TABS: ReadonlySet<string> = new Set(['tools', 'applications'])
 
 /**
- * Where an old Applications link goes now: `/tools`, or `/tools?app=<slug>` when it named an app
- * (`&item=<slug>`). Null for every other link, which the Marketplace opens as before.
+ * PRD-287 (D4) — the LLMs tab left the Marketplace for Settings → Models. Its old links
+ * (`?tab=llms`, by value or label) are retired tabs too.
+ */
+const RETIRED_LLMS_TABS: ReadonlySet<string> = new Set(['llms'])
+
+/** The link's item, trimmed, or null when it names none or an overlong one. */
+function linkedItem(item: string | null | undefined): string | null {
+  const named = item?.trim()
+  return named && named.length <= MAX_PARAM_LENGTH ? named : null
+}
+
+/**
+ * Where an old link to a retired tab goes now. An Applications link: `/tools`, or
+ * `/tools?app=<slug>` when it named an app (`&item=<slug>`). An LLMs link: `/settings?tab=models`,
+ * or `/settings?tab=models&model=<key>` when it named a model (`&item=<key>`). Null for every other
+ * link, which the Marketplace opens as before.
  */
 export function retiredTabTarget(tab: string | null | undefined, item: string | null | undefined): string | null {
   const wanted = tab?.trim().toLowerCase()
-  if (!wanted || !RETIRED_APPLICATIONS_TABS.has(wanted)) return null
-  const app = item?.trim()
-  return app && app.length <= MAX_PARAM_LENGTH ? toolsAppPath(app) : TOOLS_PATH
+  if (!wanted) return null
+  const named = linkedItem(item)
+  if (RETIRED_APPLICATIONS_TABS.has(wanted)) return named ? toolsAppPath(named) : TOOLS_PATH
+  if (RETIRED_LLMS_TABS.has(wanted)) return named ? settingsModelPath(named) : SETTINGS_MODELS_PATH
+  return null
 }
