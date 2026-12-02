@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 
 async def list_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List all available tools -- platform actions + Composio integrations."""
-    from core.models import Agent
-    from core.models.composio_cache import ComposioAppCache, AgentAppAssignment
+    from core.composio.workspace_apps import active_app_names
+    from core.models.composio_cache import ComposioAppCache
 
     category = params.get("category", "all")
     search = (params.get("search") or "").lower()
@@ -49,28 +49,16 @@ async def list_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
                 "permission": action.permission_level,
             })
 
-    # 2. Composio integrations (from cache + assignments)
+    # 2. The app catalogue. An app is ``connected`` when the workspace has an active connection
+    # for it, as platform_list_connected_apps reads it (PRD-286). Before, this read the agents'
+    # assignments: an app an agent merely had assigned was "connected", and an app connected for
+    # the workspace that no agent had was not.
     if category in ("all", "composio"):
         apps = db.query(ComposioAppCache).all()
-        # Get connected apps for this workspace
-        connected = set()
-        try:
-            rows = (
-                db.query(AgentAppAssignment.app_name)
-                .join(Agent, AgentAppAssignment.agent_id == Agent.id)
-                .filter(
-                    Agent.workspace_id == workspace_id,
-                    AgentAppAssignment.is_active == True,
-                )
-                .distinct()
-                .all()
-            )
-            connected = {r.app_name for r in rows}
-        except Exception:
-            pass
+        connected = active_app_names(db, workspace_id)
 
         for app in apps:
-            is_connected = app.app_name in connected
+            is_connected = (app.app_name or "").upper() in connected
             if connected_only and not is_connected:
                 continue
             if search and search not in app.app_name.lower() and search not in (app.display_name or "").lower():
