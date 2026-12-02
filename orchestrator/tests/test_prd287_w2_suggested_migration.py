@@ -1,6 +1,6 @@
 """PRD-287 Wave 2 (US-205, R12): prd287_w2_suggested_model_20261202, the suggested model's migration.
 
-* The revision chains onto ``prd287_w1_key_state_and_facts_20261202`` and is the one head both head pins
+* The revision chains onto ``prd288_w1_module_host_20261202`` (PRD-288 Wave 1's) and is the one head both head pins
   name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * ``llm_models`` gains ``is_suggested`` (not null, false by default) with ``ADD COLUMN IF NOT EXISTS`` and
   the partial unique index ``uq_llm_models_one_suggested_per_provider`` on ``serving_provider`` over the
@@ -31,7 +31,7 @@ from core.models.core import LLMModel
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd287_w2_suggested_model_20261202", "prd287_w1_key_state_and_facts_20261202"
+REVISION, PARENT = "prd287_w2_suggested_model_20261202", "prd288_w1_module_host_20261202"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 INDEX = "uq_llm_models_one_suggested_per_provider"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -75,7 +75,7 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd287_w1_and_is_the_one_head_both_pins_name():
+def test_the_revision_chains_onto_prd288_w1_and_is_the_one_head_both_pins_name():
     module = _module()
     assert (module.revision, module.down_revision) == (REVISION, PARENT)
     revisions = _revisions()

@@ -478,7 +478,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — module_packages, workspace_modules and sdk_api_keys.module_id; the guard follows it.
     module_host = (versions / "prd288_w1_module_host_20261202.py").read_text()
     assert 'down_revision = "prd287_w1_key_state_and_facts_20261202"' in module_host
-    assert 'EXPECTED_HEAD = "prd288_w1_module_host_20261202"' in guard
+    # 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto PRD-288 Wave 1's
+    # revision — llm_models.is_suggested and its one-per-provider index; the guard follows it.
+    suggested = (versions / "prd287_w2_suggested_model_20261202.py").read_text()
+    assert 'down_revision = "prd288_w1_module_host_20261202"' in suggested
+    assert 'EXPECTED_HEAD = "prd287_w2_suggested_model_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

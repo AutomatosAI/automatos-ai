@@ -27,13 +27,13 @@ IF NOT EXISTS`` keep them, and a second run changes nothing. The downgrade drops
 column this revision added, with ``IF EXISTS``.
 
 Revision ID: prd287_w2_suggested_model_20261202
-Revises: prd287_w1_key_state_and_facts_20261202
+Revises: prd288_w1_module_host_20261202
 Create Date: 2026-12-02
 """
 from alembic import op
 
 revision = "prd287_w2_suggested_model_20261202"
-down_revision = "prd287_w1_key_state_and_facts_20261202"
+down_revision = "prd288_w1_module_host_20261202"
 branch_labels = None
 depends_on = None
 

@@ -36,7 +36,8 @@ from core.models.core import LLMModel, UserApiKey
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
-HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
+CHILD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
+HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
@@ -87,9 +88,10 @@ def test_the_revision_chains_onto_prd285_w4_and_prd288_w1_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, so the one head is
-    # PRD-288 Wave 1's (tests/test_prd288_w1_migration.py pins it).
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, and PRD-287 Wave 2
+    # prd287_w2_suggested_model_20261202 onto that, so the one head is PRD-287 Wave 2's
+    # (tests/test_prd287_w2_suggested_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
     assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head

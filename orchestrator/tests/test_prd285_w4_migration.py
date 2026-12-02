@@ -1,8 +1,8 @@
 """PRD-285 Wave 4 (US-402, §5.12): prd285_w4_models_per_workspace_20261202, the story's one migration.
 
 * The revision chains onto ``prd286_w2_added_to_disconnected_20261201``; PRD-287 Wave 1's
-  ``prd287_w1_key_state_and_facts_20261202`` chains onto it, and PRD-288 Wave 1's ``prd288_w1_module_host_20261202`` onto that, the one head both head
-  pins name
+  ``prd287_w1_key_state_and_facts_20261202`` chains onto it, PRD-288 Wave 1's ``prd288_w1_module_host_20261202`` onto that, and PRD-287 Wave 2's
+  ``prd287_w2_suggested_model_20261202`` onto that, the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade bounds its wait for the lock (``lock_timeout``, for its transaction only, set back to the
   default as its last statement), takes the lock, refuses in a server-side block while a row on a
@@ -42,7 +42,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd285_w4_models_per_workspace_20261202", "prd286_w2_added_to_disconnected_20261201"
 CHILD = "prd287_w1_key_state_and_facts_20261202"  # PRD-287 Wave 1's revision, on this one
-HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on CHILD
+HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on PRD-288 Wave 1's, which is on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 RULE = "uq_llm_models_provider_model"
 NEW_RULE = "UNIQUE NULLS NOT DISTINCT (serving_provider, model_id, workspace_id)"
@@ -108,8 +108,8 @@ def test_the_revision_chains_onto_prd286_w2_and_prd287_w1_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-287 Wave 1 chained prd287_w1_key_state_and_facts_20261202 onto this revision, and PRD-288 Wave 1
-    # prd288_w1_module_host_20261202 onto that, so the one head is PRD-288 Wave 1's
-    # (tests/test_prd288_w1_migration.py pins it).
+    # prd288_w1_module_host_20261202 onto that, and PRD-287 Wave 2 prd287_w2_suggested_model_20261202
+    # onto that, so the one head is PRD-287 Wave 2's (tests/test_prd287_w2_suggested_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}
