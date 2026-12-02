@@ -145,16 +145,6 @@ const KEYS = [OWN_SERVER_KEY]
 const PLATFORM_STATUS = { platform_keys: {} }
 const BYOK_PREFS = { byok_overrides: {} }
 
-function installed(id: number, modelId: string, servingProvider: string) {
-  return { id, model_id: modelId, display_name: modelId, provider: servingProvider, serving_provider: servingProvider, context_window: 8192 }
-}
-
-const INSTALLED = [
-  installed(1, 'llama-3.3-70b-instruct', 'own_server'),
-  installed(2, 'gemma-3-27b-it', 'own_server'),
-  installed(3, 'anthropic/claude-opus-4.6', 'openrouter'),
-]
-
 function setting(category: string, key: string, value: string): SystemSetting {
   return {
     id: key.length,
@@ -181,14 +171,20 @@ const TIER_SETTINGS = [
 // Overrides switched on before the lock was set: one for the server, one stale for another provider.
 const STALE_BYOK_PREFS = { byok_overrides: { openrouter: true, own_server: true } }
 
-function answer(policy: ModelPolicy, byokPrefs: { byok_overrides: Record<string, boolean> } = BYOK_PREFS) {
+// The same edition with AWS Bedrock in its registry, for the Bedrock lock.
+const BEDROCK_REGISTRY = { ...REGISTRY, providers: [...REGISTRY.providers, spec('bedrock', 'AWS Bedrock')] }
+
+function answer(
+  policy: ModelPolicy,
+  byokPrefs: { byok_overrides: Record<string, boolean> } = BYOK_PREFS,
+  registry: typeof REGISTRY = REGISTRY,
+) {
   return async (path: string) => {
     if (path === MODEL_POLICY_PATH) return policy
-    if (path === PROVIDER_REGISTRY_PATH) return REGISTRY
+    if (path === PROVIDER_REGISTRY_PATH) return registry
     if (path === '/api/keys') return KEYS
     if (path === '/api/keys/platform-status') return PLATFORM_STATUS
     if (path === '/api/workspaces/current/byok-preferences') return byokPrefs
-    if (path === '/api/marketplace/llm/installed') return INSTALLED
     throw new Error(`unmocked ${path}`)
   }
 }
@@ -261,14 +257,15 @@ describe('Settings → Models providers under a lock on your own model server', 
     })
   })
 
-  it('reads exactly as before under a Bedrock lock', async () => {
-    api.get.mockImplementation(answer(LOCKED_BEDROCK_POLICY))
+  it('reads exactly as before under a Bedrock lock, and offers no Add key on its block', async () => {
+    api.get.mockImplementation(answer(LOCKED_BEDROCK_POLICY, BYOK_PREFS, BEDROCK_REGISTRY))
     render(withQueryClient(<ApiKeysSettingsTab />))
 
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(MODEL_POLICY_LOCKED_NOTICE)
     })
     await waitFor(() => expect(screen.getByTestId('provider-block')).toHaveAttribute('data-provider', 'bedrock'))
+    expect(screen.getByText('AWS Bedrock')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
   })
 })

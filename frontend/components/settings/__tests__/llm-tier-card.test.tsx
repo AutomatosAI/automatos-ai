@@ -398,7 +398,7 @@ describe('ApiKeysSettingsTab — locked-mode BYOK UX (US-302)', () => {
       expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     })
 
-    expect(screen.getByText('AWS Bedrock')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('AWS Bedrock')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
     expect(screen.queryByText('OpenAI')).toBeNull()
   })
