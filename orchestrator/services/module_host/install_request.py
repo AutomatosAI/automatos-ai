@@ -27,7 +27,6 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core.models.core import BoardTask
-from services.module_host.manifest import files_complete
 from services.module_host.module_keys import module_tag
 from services.module_host.packages import Actor, audit_row
 from services.module_host.presence import FORM_SERVICE, has_built_in_part
@@ -120,7 +119,7 @@ def describe(state: ModuleState) -> str:
 def install_steps(state: ModuleState) -> List[str]:
     """One step for each missing piece: the files, each unconfirmed service part, a built-in part."""
     manifest, package = state.manifest, state.package
-    steps = [] if files_complete(manifest, package.files or {}) else [FILES_STEP.format(module=manifest.id)]
+    steps = [] if package.all_files_stored else [FILES_STEP.format(module=manifest.id)]
     if not package.services_confirmed:
         steps += [SERVICE_STEP.format(socket=part.socket, chart=part.chart, images=", ".join(part.images))
                   for part in manifest.parts if part.form == FORM_SERVICE]

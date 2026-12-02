@@ -44,7 +44,8 @@ from core.models.module_host import ModulePackage, WorkspaceModule
 from core.workspaces.audit import AuditLog
 from services.module_host.core_version import check_core_version
 from services.module_host.errors import ManifestRefused, shown
-from services.module_host.manifest import Manifest, check_files, parse_manifest
+from services.module_host.manifest import Manifest, check_files, files_complete, parse_manifest
+from services.module_host.manifest_cache import parsed_manifest
 from services.module_host.module_keys import revoke_keys_everywhere
 from services.module_host.needs import check_hard_needs
 from services.module_host.signature import check_signature
@@ -89,7 +90,7 @@ def package_of(db: Session, module_id: str) -> Optional[ModulePackage]:
 
 
 def known_packages(db: Session) -> Tuple[ModulePackage, ...]:
-    """Every package the install holds, by module id."""
+    """Every package the install holds, by module id; their file texts are left unloaded (deferred)."""
     return tuple(db.query(ModulePackage).order_by(ModulePackage.module_id).all())
 
 
@@ -99,8 +100,9 @@ def known_ids(db: Session) -> FrozenSet[str]:
 
 
 def manifest_of(package: ModulePackage) -> Manifest:
-    """The package's stored manifest, read again. ``ManifestRefused`` when it no longer reads."""
-    return parse_manifest(dict(package.manifest or {}))
+    """The package's stored manifest, parsed once per process until it changes (``manifest_cache``).
+    ``ManifestRefused`` when it no longer reads."""
+    return parsed_manifest(package.module_id, package.manifest or {})
 
 
 def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePackage:
@@ -176,6 +178,7 @@ def _store(db: Session, manifest: Manifest, request: PackageRequest, files: Mapp
     package.version = manifest.version
     package.manifest = dict(request.manifest)
     package.files = dict(files)
+    package.all_files_stored = files_complete(manifest, files)  # each file given passed check_files
     package.signed_key_id = key_id
     package.services_confirmed = bool(request.services_confirmed)
     package.added_by = actor.user_id

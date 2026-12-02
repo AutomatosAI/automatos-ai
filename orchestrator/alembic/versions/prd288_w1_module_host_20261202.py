@@ -4,8 +4,9 @@ PRD-288, the module host, Wave 1 (§9.2). Two new tables and one new column:
 
 * ``module_packages``: one row for each module the install knows, keyed by its id. It holds the
   module's version, its manifest, the text of its files (path to text, empty until the operator adds
-  them), the signing key that verified it, whether the operator has confirmed its services run, and
-  who added it. Install-wide: it has no workspace. ``added_by`` is SET NULL when that person goes.
+  them), whether every file the manifest lists is stored, the signing key that verified it, whether
+  the operator has confirmed its services run, and who added it. Install-wide: it has no workspace.
+  ``added_by`` is SET NULL when that person goes.
 * ``workspace_modules``: one row for a workspace and a module, keyed by both. It holds on or off, who
   switched it on and when, when it was switched off, and the board ticket of an open install request
   (SET NULL when the ticket goes). ON DELETE CASCADE with the workspace. It has no foreign key to
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS module_packages (
     version VARCHAR(32) NOT NULL,
     manifest JSONB NOT NULL,
     files JSONB NOT NULL DEFAULT '{}'::jsonb,
+    all_files_stored BOOLEAN NOT NULL DEFAULT false,
     signed_key_id VARCHAR(64),
     services_confirmed BOOLEAN NOT NULL DEFAULT false,
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,

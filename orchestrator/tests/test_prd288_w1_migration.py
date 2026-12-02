@@ -5,7 +5,8 @@
   chain).
 * Its upgrade creates ``module_packages`` and ``workspace_modules`` and adds ``sdk_api_keys.module_id``
   and its index, each only when missing, writing no row; its downgrade drops exactly those.
-* The models declare what the DDL builds: every column, in both tables, and the key column.
+* The models declare what the DDL builds: every column, in both tables, and the key column. A package's
+  file texts are deferred; whether every listed file is stored is a column of its own.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s
   tables changes nothing; after the downgrade and the upgrade again the columns, keys and index are
   what ``create_all`` built; an existing key's ``module_id`` is empty; a workspace's row goes with its
@@ -175,7 +176,7 @@ def pg(db_session, seed_workspace):
 
 def test_over_create_all_the_upgrade_twice_changes_nothing(pg):
     before = (_columns(pg.db), _constraints(pg.db), _key_index(pg.db))
-    assert len(before[0]) == 9 + 9 + 1 and before[2]
+    assert len(before[0]) == 10 + 9 + 1 and before[2]
 
     _run(pg.db, "upgrade")
     _run(pg.db, "upgrade")
@@ -241,6 +242,14 @@ def test_a_workspaces_row_goes_with_its_workspace(pg):
 def test_a_package_stored_with_no_files_holds_an_empty_object(pg):
     pg.db.execute(text("INSERT INTO module_packages (module_id, version, manifest) VALUES (:m, '0.1.0', '{}')"),
                   {"m": pg.module})
-    row = pg.db.execute(text("SELECT files, services_confirmed, signed_key_id FROM module_packages "
-                             "WHERE module_id = :m"), {"m": pg.module}).one()
-    assert (row.files, row.services_confirmed, row.signed_key_id) == ({}, False, None)
+    row = pg.db.execute(text("SELECT files, all_files_stored, services_confirmed, signed_key_id "
+                             "FROM module_packages WHERE module_id = :m"), {"m": pg.module}).one()
+    assert (row.files, row.all_files_stored, row.services_confirmed, row.signed_key_id) == ({}, False, False, None)
+
+
+def test_the_file_texts_are_deferred_and_the_stored_flag_is_not():
+    from sqlalchemy import inspect as mapper_of
+
+    columns = mapper_of(ModulePackage).column_attrs
+    assert columns["files"].deferred is True
+    assert not columns["all_files_stored"].deferred and not columns["manifest"].deferred

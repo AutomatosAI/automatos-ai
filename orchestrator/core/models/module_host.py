@@ -2,8 +2,12 @@
 
 * ``ModulePackage``: one row for each module the install knows, keyed by the module's id
   (``<namespace>.<slug>``): its version, its manifest as it was checked, the text of each file it
-  lists (path to text; none until the operator adds them), the signing key that verified it, and
-  whether the operator has confirmed its services run. Install-wide: it has no workspace.
+  lists (path to text; none until the operator adds them), whether every file the manifest lists is
+  stored (``all_files_stored``, set when the package is stored, after each file given was checked
+  against its sha256), the signing key that verified it, and whether the operator has confirmed its
+  services run. Install-wide: it has no workspace. ``files`` is deferred: the menu, the module list
+  and the key's gate read a package on every request and never need the texts (up to
+  ``MODULE_PACKAGE_MAX_BYTES`` each), so a read loads them only when it touches ``files``.
 * ``WorkspaceModule``: one row for a workspace and a module: switched on or off, who switched it
   and when, and the board ticket of an open install request. It has no foreign key to
   ``module_packages``: a workspace's row outlives a removed package, switched off (removing a package
@@ -18,6 +22,7 @@ from __future__ import annotations
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import deferred
 from sqlalchemy.sql import func
 
 from core.database.base import Base
@@ -35,7 +40,8 @@ class ModulePackage(Base):
     module_id = Column(String(MODULE_ID_MAX), primary_key=True)
     version = Column(String(MODULE_VERSION_MAX), nullable=False)
     manifest = Column(JSONB, nullable=False)
-    files = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    files = deferred(Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")))
+    all_files_stored = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     signed_key_id = Column(String(SIGNING_KEY_ID_MAX), nullable=True)
     services_confirmed = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     added_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

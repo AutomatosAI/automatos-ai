@@ -16,13 +16,18 @@ this order, the first that answers wins:
    says so.
 
 The edition is read only through its capability (``core.editions``), never compared.
+
+A request that asks about every module (the menu, the module list) reads the workspace's plan once,
+with ``plan_listing``, and hands it to ``may_use`` for each module; asked alone, ``may_use`` reads it
+itself. The plan comes from the workspace's row through the session (``db.get``), so a request that
+has already loaded that row (the menu does) sends no second query for it.
 """
 from __future__ import annotations
 
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, FrozenSet, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -105,15 +110,35 @@ def default_answer(manifest: Manifest) -> Answer:
     return Answer(allowed=False, reason=DEFAULT_REFUSED)
 
 
-def may_use(db: Session, workspace_id: Any, manifest: Manifest) -> Answer:
-    """May ``workspace_id`` use the module ``manifest`` describes? The provider, the plan, or the default."""
+@dataclass(frozen=True)
+class PlanListing:
+    """A workspace plan's module ids, read once for a request that asks about many modules; ``ids`` is
+    None when the plan lists none, and core's default answers."""
+
+    ids: Optional[FrozenSet[str]]
+
+
+def plan_listing(db: Session, workspace_id: Any) -> Optional[PlanListing]:
+    """The workspace plan's module ids when the plan answers on this install (the hosted edition, and no
+    provider registered); None, reading nothing, when it does not."""
+    if REGISTRY.provider() is not None:
+        return None
+    if editions.current().module_entitlement != editions.MODULE_ENTITLEMENT_PLAN:
+        return None
+    listed = _plan_modules(db, workspace_id)
+    return PlanListing(ids=None if listed is None else frozenset(listed))
+
+
+def may_use(db: Session, workspace_id: Any, manifest: Manifest, listing: Optional[PlanListing] = None) -> Answer:
+    """May ``workspace_id`` use the module ``manifest`` describes? The provider, the plan, or the default.
+    ``listing`` is the plan's module ids read once for the request (``plan_listing``); read here when None."""
     provider = REGISTRY.provider()
     if provider is not None:
         return _asked(provider, db, workspace_id, manifest)
     if editions.current().module_entitlement == editions.MODULE_ENTITLEMENT_PLAN:
-        listed = _plan_modules(db, workspace_id)
-        if listed is not None:
-            return Answer(allowed=True) if manifest.id in listed else Answer(allowed=False, reason=PLAN_REFUSED)
+        plan = listing if listing is not None else plan_listing(db, workspace_id)
+        if plan is not None and plan.ids is not None:
+            return Answer(allowed=True) if manifest.id in plan.ids else Answer(allowed=False, reason=PLAN_REFUSED)
     return default_answer(manifest)
 
 
@@ -135,11 +160,12 @@ def _plan_modules(db: Session, workspace_id: Any) -> Optional[Tuple[str, ...]]:
     from core.models.workspaces import Workspace
     from services.plan_tiers import plan_modules
 
-    plan = db.query(Workspace.plan).filter(Workspace.id == workspace_id).scalar()
-    return plan_modules(plan)
+    workspace = db.get(Workspace, workspace_id)
+    return plan_modules(workspace.plan if workspace is not None else None)
 
 
 __all__ = [
     "DEFAULT_REFUSED", "NOT_ALLOWED", "PLAN_REFUSED", "PROVIDER_FAILED", "REGISTRY", "Answer", "ModuleProvider",
-    "ProviderRegistry", "close_registration", "default_answer", "may_use", "register_provider",
+    "PlanListing", "ProviderRegistry", "close_registration", "default_answer", "may_use", "plan_listing",
+    "register_provider",
 ]

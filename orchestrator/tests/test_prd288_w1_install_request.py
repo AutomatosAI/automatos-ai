@@ -36,7 +36,7 @@ from core.workspaces.audit import AuditLog
 from services.module_host import entitlement, install_request
 from services.module_host.entitlement import Answer, ProviderRegistry
 from services.module_host.packages import Actor, PackageRequest, add_package
-from services.module_host.presence import NO_FILES, SERVICES_UNCONFIRMED
+from services.module_host.presence import FILES_MISSING, SERVICES_UNCONFIRMED
 from tests import helpers_prd288_w1_modules as h
 
 ORCH = Path(__file__).resolve().parents[1]
@@ -142,7 +142,7 @@ def test_a_manager_asks_for_a_module_and_one_ticket_is_filed_with_the_row(db, ws
     assert (task.status, task.review_mode, task.assigned_agent_id) == ("inbox", "human", None)
     assert task.tags == [install_request.INSTALL_TAG, f"module:{mid}"]
     assert task.title == install_request.TITLE.format(name="Stock", version="0.3.0", module=mid)
-    assert NO_FILES in task.description
+    assert FILES_MISSING in task.description
     assert install_request.FILES_STEP.format(module=mid) in task.description
     assert task.created_by_type == "user"
 

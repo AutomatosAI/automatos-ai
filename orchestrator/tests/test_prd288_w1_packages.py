@@ -11,6 +11,7 @@
   switched off.
 * Presence and its reason: no files, some files, a built-in part, a service part not confirmed; a
   module of data parts with every file is present, and so is one whose service the operator confirmed.
+  Presence reads ``all_files_stored``, set when the package is stored, never the file texts.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
@@ -24,7 +25,7 @@ from core.models.module_host import ModulePackage, WorkspaceModule
 from services.module_host import packages
 from services.module_host.errors import MANIFEST_REFUSAL_CODES, ManifestRefused
 from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
-from services.module_host.presence import presence_of
+from services.module_host.presence import FILES_MISSING, presence_of
 from tests import helpers_prd288_w1_modules as h
 
 
@@ -90,9 +91,9 @@ def test_a_manifest_alone_makes_the_module_known_and_not_present(db, actor):
 
     stored = _stored(db, package.module_id)
     assert (stored.version, stored.files, stored.signed_key_id, stored.added_by) == ("0.1.0", {}, None, actor.user_id)
-    assert stored.manifest == raw
+    assert stored.manifest == raw and stored.all_files_stored is False
     presence = presence_of(stored, packages.manifest_of(stored))
-    assert presence.value is False and "its files are not on this install" in presence.reason
+    assert presence.value is False and FILES_MISSING in presence.reason
     assert _audits(db, package.module_id) == [packages.PACKAGE_ADDED]
 
 
@@ -102,7 +103,7 @@ def test_with_every_file_it_lists_the_module_is_present(db, actor):
     package = _add(db, actor, raw, h.files_of(raw, h.ALL_TEXTS))
 
     stored = _stored(db, package.module_id)
-    assert stored.files == h.ALL_TEXTS
+    assert stored.files == h.ALL_TEXTS and stored.all_files_stored is True
     assert presence_of(stored, packages.manifest_of(stored)).value is True
     assert packages.package_of(db, package.module_id) is not None
     assert package.module_id in packages.known_ids(db)
@@ -253,10 +254,19 @@ def _presence(db, actor, raw, files=None, **extra):
     return presence_of(_stored(db, package.module_id), packages.manifest_of(package))
 
 
-def test_some_files_missing_says_how_many(db, actor):
+def test_some_files_missing_is_not_present(db, actor):
     raw = h.manifest(h.module_id())
     presence = _presence(db, actor, raw, {"records.json": h.RECORDS["records.json"]})
-    assert presence.value is False and "1 of its 2 files are not on this install" in presence.reason
+    assert presence.value is False and FILES_MISSING in presence.reason
+    assert _stored(db, raw["module"]["id"]).all_files_stored is False
+
+
+def test_replacing_with_fewer_files_clears_the_stored_flag(db, actor):
+    raw = h.manifest(h.module_id())
+    _add(db, actor, raw, h.files_of(raw, h.ALL_TEXTS))
+    assert _stored(db, raw["module"]["id"]).all_files_stored is True
+    _add(db, actor, raw, {"records.json": h.RECORDS["records.json"]})
+    assert _stored(db, raw["module"]["id"]).all_files_stored is False
 
 
 def test_a_built_in_part_is_never_present_in_wave_1(db, actor):
@@ -281,5 +291,5 @@ def test_every_gap_is_named_in_one_sentence(db, actor):
     raw = h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.service_part(), h.built_in_part()])
     reason = _presence(db, actor, raw).reason
     assert reason.startswith("This install does not have all of this module yet: ") and reason.endswith(".")
-    for gap in ("built-in code", "its files are not on this install", "services are running"):
+    for gap in ("built-in code", FILES_MISSING, "services are running"):
         assert gap in reason

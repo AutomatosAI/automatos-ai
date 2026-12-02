@@ -16,6 +16,11 @@ left out; ``left_out`` pairs each such part with the module it waits for.
 (``signer.py``); a module in a reserved namespace whose key no longer counts is not present, with
 ``signer.UNTRUSTED_SIGNER`` as the reason, so it is hidden and its key is refused.
 
+What every module's state needs from the database is read once for a list (``states_for_workspace``):
+the packages (their file texts left unloaded), the workspace's rows, the plan (``entitlement.plan_listing``,
+hosted edition) and the signing keys still trusted (only when a package is signed). Each manifest is
+parsed once per process until it changes (``manifest_cache``).
+
 Every read is scoped to the workspace asked about; ``module_packages`` is install-wide.
 """
 from __future__ import annotations
@@ -29,7 +34,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.module_host import ModulePackage, WorkspaceModule
 from services.module_host.core_version import CoreVersion, core_satisfies
-from services.module_host.entitlement import may_use
+from services.module_host.entitlement import PlanListing, may_use, plan_listing
 from services.module_host.errors import ManifestRefused
 from services.module_host.manifest import Manifest, Part
 from services.module_host.needs import left_out_parts
@@ -101,10 +106,12 @@ def state_word(present: bool, allowed: bool, on: bool, read_only: bool) -> str:
 
 @dataclass(frozen=True)
 class _Known:
-    """What every module's state reads once: the present module ids and the signing keys still trusted."""
+    """What every module's state reads once: the present module ids, the signing keys still trusted, and the
+    plan's module ids (None: ``may_use`` reads them itself, or the plan does not answer here)."""
 
     present_ids: FrozenSet[str]
     trusted: FrozenSet[str]
+    listing: Optional[PlanListing] = None
 
 
 def state_of(db: Session, workspace_id: Any, package: ModulePackage) -> Optional[ModuleState]:
@@ -126,7 +133,8 @@ def states_for_workspace(db: Session, workspace_id: Any) -> Tuple[ModuleState, .
     choices = {row.module_id: row for row in
                db.query(WorkspaceModule).filter(WorkspaceModule.workspace_id == workspace_id).all()}
     trusted = trusted_signers(db, (package for package, _ in readable))
-    known = _Known(present_ids=_present_ids(readable, trusted), trusted=trusted)
+    listing = plan_listing(db, workspace_id) if readable else None
+    known = _Known(present_ids=_present_ids(readable, trusted), trusted=trusted, listing=listing)
     return tuple(_state(db, workspace_id, package, manifest, choices.get(package.module_id), known)
                  for package, manifest in readable)
 
@@ -141,7 +149,7 @@ def presence(package: ModulePackage, manifest: Manifest, trusted: FrozenSet[str]
 def _state(db: Session, workspace_id: Any, package: ModulePackage, manifest: Manifest,
            choice: Optional[WorkspaceModule], known: _Known) -> ModuleState:
     present_now = presence(package, manifest, known.trusted)
-    answer = may_use(db, workspace_id, manifest)
+    answer = may_use(db, workspace_id, manifest, known.listing)
     present = Flag(present_now.value, present_now.reason)
     allowed = Flag(answer.allowed, None if answer.allowed else (answer.reason or NOT_ALLOWED_REASON))
     on = _on(choice)
