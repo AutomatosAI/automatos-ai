@@ -379,6 +379,11 @@ This is worked out, not stored, as "Needs connecting" is in `PRD-286`.
   - One for each change, not one for each failed call.
   - It goes through `NotificationDispatcher` as a new event type, and joins the existing "needs you" push type (`services/push/payload.py:53`), so each person's existing switch governs it.
   - It is sent after the state is saved. A failure to notify is logged and undoes nothing.
+  - As built in Wave 4 (US-406): the event type is `model_stopped_working`, written in one place, `core/llm/model_notice.py`.
+    - **A key.** Each writer of a key's state (Test, the daily check, the second check after a refused call) writes a refusal with one compare-and-set that changes the row only while it holds `works`. The writer whose statement changed the row tells; any other detection finds `refused` and tells nobody. A Save writes a new row, so it never makes the change. A key counts as in use when it is active, its workspace's "use my key" switch for its provider is on, and the install reads a workspace's keys.
+    - **A model.** A refresh locks the routes it is about to retire and retires only those (`ProviderCatalogSync._deprecate_unlisted`, which Anthropic's refresh now uses too). `sync` then tells about exactly those routes. A refused model retires its row only while the row is not yet retired. Each workspace with an agent saved on the model (session agents excluded) gets its own notice, with how many of its agents are on it. A workspace with none gets nothing.
+    - **The words.** A key notice gives the provider's label and the key's name. A model notice gives the model's name, the provider and the agent count. Never the key and never the provider's words. Both link to Settings → Models (`link_type` `model_key` or `model`, `link_id` the provider).
+    - **Who and when.** Each owner and admin gets a dispatch with their own `user_id`. The push is in the `needs_answer` type, and until the event has a switch of its own it follows each person's `approval_pending` switch. The notice is sent on the writer's session after its commit. A failure is logged, and the next workspace is still told.
 - **On the phone (D19).** A tap opens Auto's chat. Auto says what failed and shows the key card as a native card. This is a change in the Automatos Go repo (`src/push/schemas/payload.ts`, `src/push/links/targets.ts`, `src/chat/cards/`), kept in step with this one.
 
 ### 4.8 Auto (Wave 5)
@@ -573,8 +578,9 @@ Every story ships with the test that fails without it. CI is the gate.
   - [x] A key the check could not reach records when it was tried, and the next run takes the longest untried first.
   - As built: `user_api_keys.check_tried_at` (nullable, naive UTC), added by `prd287_w4_key_tried_at_20261203` on `prd289_w1_rooms_20261202`. The daily run (`core/llm/key_daily_check.py`) marks each key it reaches tried, in a write committed before its check starts, whatever the check concludes; it takes the keys never tried first, then the longest untried, then the longest unchecked, and a key tried since the cut-off (`MODEL_KEY_RECHECK_AFTER_HOURS`) is not due. A check that concludes still writes `check_status` and `checked_at` as before.
 - **US-406: The owner is told once** (D11).
-  - [ ] A key that goes from `works` to `refused`, and a model in use that is retired, each send one notification; a second detection sends none.
-  - [ ] A failure to notify leaves the state as saved and is logged.
+  - [x] A key that goes from `works` to `refused`, and a model in use that is retired, each send one notification; a second detection sends none.
+  - [x] A failure to notify leaves the state as saved and is logged.
+  - [x] As built: `model_stopped_working`, to owners and admins, in the "needs you" push; see §4.7's as-built note.
 - **US-407: On the phone** (D19).
   - [ ] Automatos Go accepts the event and the link, and shows the key card as a native card in Auto's chat (a change in the Go repo, merged in step with this one).
 - **US-408: Allowed-model lists get a screen** (D15), for a lean agent and for a server key.
