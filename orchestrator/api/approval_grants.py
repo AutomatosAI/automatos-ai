@@ -42,7 +42,7 @@ from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import executed_summary, failed_summary, said_in_the_chat
-from services.rooms.approvals import answered_by_its_asker, runs_in_its_room
+from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, runs_in_its_room
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -134,7 +134,7 @@ def list_grants(
     from services.grant_owners import grant_owners
 
     owners = grant_owners(db, ctx.workspace_id, rows)
-    return {"grants": [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows]}
+    return {"grants": as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])}  # PRD-289
 
 
 # F091-A2 (night 3): the two kinds keep their own verbs (PRD-225), but a refusal
@@ -325,7 +325,7 @@ def deny_approval(
     return {"grant": grant.to_dict()}
 
 
-@router.post("/{grant_id}/revoke")
+@router.post("/{grant_id}/revoke", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 def revoke_approval(
     grant_id: int,
     ctx: RequestContext = Depends(require_workspace_admin),

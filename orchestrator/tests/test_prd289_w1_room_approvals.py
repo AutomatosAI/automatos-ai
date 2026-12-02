@@ -217,3 +217,45 @@ def test_answering_a_rooms_card_remembers_nothing(world, room, monkeypatch, in_a
 
     assert (answer is None) is in_a_room
     assert stored.await_count == (0 if in_a_room else 1)
+
+
+# ── the card list and revoke ──────────────────────────────────────────────────
+
+def _listed(world, someone, grant_id):
+    answer = _as(world, someone).get(GRANTS)
+    assert answer.status_code == 200
+    return next(card for card in answer.json()["grants"] if card["id"] == grant_id)
+
+
+def test_a_rooms_card_is_listed_in_full_to_its_asker_alone(world, room):
+    from services.rooms.approvals import SHOWN_TO_OTHERS
+
+    card = _card(world, room.id, world.outsider)
+
+    assert set(_listed(world, world.admin, card)) == set(SHOWN_TO_OTHERS)
+    assert _listed(world, world.admin, card)["tool_name"] == "platform_create_task"
+    assert _listed(world, world.outsider, card)["reason"] == "File the launch checklist"
+
+
+def test_a_card_raised_outside_a_room_is_listed_in_full_as_before(world, room):
+    personal = Chat(user_id=world.outsider.pk, workspace_id=world.home, title="Out's notes")
+    world.db.add(personal)
+    settle(world.db)
+    card = _card(world, personal.id, world.outsider)
+
+    assert _listed(world, world.admin, card)["reason"] == "File the launch checklist"
+
+
+def test_a_rooms_card_is_revoked_by_its_asker_alone(world, room, ran):
+    card = _card(world, room.id, world.outsider)
+    refused = _as(world, world.admin).post(f"{GRANTS}/{card}/revoke")
+
+    assert (refused.status_code, refused.json()["detail"]) == (403, ONLY_THE_ASKER)
+    assert _status(world, card) == "pending"
+
+    personal = Chat(user_id=world.outsider.pk, workspace_id=world.home, title="Out's notes")
+    world.db.add(personal)
+    settle(world.db)
+    elsewhere = _card(world, personal.id, world.outsider)
+    assert _as(world, world.admin).post(f"{GRANTS}/{elsewhere}/revoke").status_code == 200
+    assert _status(world, elsewhere) == "revoked"

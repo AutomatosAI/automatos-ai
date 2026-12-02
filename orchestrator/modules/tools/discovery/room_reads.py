@@ -30,7 +30,9 @@ and the platform executor reads the mark, never a parameter the model can write:
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
 * **Actions follow the asker.** Every other call keeps the person the turn was run for, the asker, as its
   driving user with their super-admin flag: the admin gates judge the asker, never the room's creator or
-  another member.
+  another member (``asker_is_an_admin``: the full-autonomy dial makes no one an admin in a room). No one's
+  instruction is a confirmation's approval in a room, and the dial skips no card there
+  (``no_instruction_is_approval``, ``the_dial_skips_no_card``).
 * **The owner's words are the asker's.** The rules that judge a call by what the person it is made for said in
   the chat (``handlers_board_task_review.owner_words``: the owner's review, the calls that follow the owner's
   words) read the asker's own messages in the room, never another member's (``the_askers_words``).
@@ -299,6 +301,31 @@ def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
+def no_instruction_is_approval() -> bool:
+    """In a room's turn no one's instruction is a confirmation's approval (``human_directed`` is false): the card
+    is raised, and answered by its asker (``services.rooms.approvals``)."""
+    return in_a_room_turn()
+
+
+def the_dial_skips_no_card() -> bool:
+    """In a room's turn the full-autonomy dial skips no confirmation card."""
+    return in_a_room_turn()
+
+
+def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
+    """In a room's turn, whether the asker (the mark's, never a parameter) is an active owner or admin of the
+    workspace, or a super admin (the server-built caller context's ``system_role``, built for the asker). The
+    full-autonomy dial makes no one an admin in a room. False on any other turn."""
+    turn = current_room_turn()
+    if turn is None:
+        return False
+    from core.security.driving_user import driver_is_workspace_admin
+
+    built = caller_context if isinstance(caller_context, dict) else {}
+    return driver_is_workspace_admin(db, workspace_id, {"driving_user_id": turn.asker_id,
+                                                        "system_role": built.get("system_role")})
+
+
 def read_as_the_room(action_name: str, params: Any) -> Any:
     """``params`` for the handler: in a room's turn, a call in ``READ_AS_NO_ONE`` carries no person."""
     if not (in_a_room_turn() and action_name in READ_AS_NO_ONE and isinstance(params, dict)):
@@ -340,7 +367,7 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",

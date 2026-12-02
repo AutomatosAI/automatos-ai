@@ -154,6 +154,19 @@ def why_not(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, roster: Ros
     return None
 
 
+def asker_is_super_admin_now(db: Any, plan: RoomTurnPlan) -> bool:
+    """The asker's super-admin flag, read again when each agent's turn starts (as their membership is): where the
+    role is stored (``core.auth.system_role``, the OIDC edition), the stored role must still be the super
+    admin's; elsewhere the flag the post was made with (the sign-in's own claim) stands. Never raised from
+    false."""
+    if not plan.asker_is_super_admin:
+        return False
+    from core.auth.system_role import stored_system_role, stores_system_role
+    from core.security.driving_user import SUPER_ADMIN
+
+    return not stores_system_role() or stored_system_role(db, plan.asker_id) == SUPER_ADMIN
+
+
 def _room_and_message(db: Any, plan: RoomTurnPlan) -> Tuple[Any, Any]:
     room = db.get(Chat, uuid.UUID(plan.room_id))
     return room, db.get(Message, uuid.UUID(plan.message_id))
@@ -170,7 +183,7 @@ async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: Agen
     with room_turn(mark):
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
-            is_super_admin=plan.asker_is_super_admin,
+            is_super_admin=asker_is_super_admin_now(db, plan),
         ):
             yield chunk
 
@@ -238,4 +251,5 @@ def after_the_turns(plan: RoomTurnPlan, progress: Progress) -> Callable[..., Any
 
 
 __all__ = ["AgentCall", "Progress", "ROOM_TURN_FRAME", "RoomReplies", "RoomTurnPlan", "after_the_turns",
+           "asker_is_super_admin_now",
            "one_agent", "produce", "save_note", "streaming_service", "why_not"]

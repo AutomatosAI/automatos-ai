@@ -141,7 +141,7 @@ from modules.tools.discovery.confirmation_gate import asks_at_the_confirmation_g
 from modules.tools.discovery.check_in_lane import carries_the_check_in, reads_only_in_a_check_in  # PRD-268 US-C02b/C03b
 from modules.tools.discovery.session_ticket import carries_the_session_ticket  # PRD-255 US-012
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
-from modules.tools.discovery.room_reads import kept_to_the_room, read_as_the_room  # PRD-289 §5.6
+from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, the_dial_skips_no_card)  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
@@ -429,7 +429,7 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
     """
     from core.security.surface import widget_turn
 
-    if widget_turn():  # F155: a widget visitor's instruction is no approval
+    if widget_turn() or no_instruction_is_approval():  # F155: a widget visitor's, PRD-289: a room's, is none
         return False
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if not ctx.get("conversation_id"):
@@ -458,7 +458,7 @@ ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url"})
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
     """Whether the full-autonomy dial skips this action's confirmation card."""
-    return bool(full_autonomy and action_def is not None
+    return bool(full_autonomy and action_def is not None and not the_dial_skips_no_card()  # PRD-289: not a room's
                 and action_def.name not in ASKS_EVEN_UNDER_FULL_AUTONOMY)
 
 
@@ -596,8 +596,8 @@ class PlatformActionExecutor:
         """
         from core.security.surface import widget_turn
 
-        if widget_turn():  # F155: a public widget's visitor is never an admin
-            return False
+        if widget_turn() or in_a_room_turn():  # F155: a widget's visitor never is; PRD-289: in a room, the asker
+            return not widget_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
         if full_autonomy:
             return True
         if caller_context is None:

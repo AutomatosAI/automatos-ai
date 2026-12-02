@@ -9,6 +9,8 @@ for, ``driving_user_id``, the asker). When that chat is a room, the card is the 
   ``answered_by_its_asker``) to everyone but the asker, while they are still an active member of the room:
   never another member, the room's creator, or a workspace admin who is not the asker. A room card that
   names no asker is answered by no one.
+* **Listing it** (``GET /api/v1/approval-grants``) shows it in full to its asker alone; anyone else reads only
+  that it exists (``as_the_caller_sees_them``). Revoking it (``/revoke``) is its asker's, as answering it is.
 * **Telegram** cannot say which person replies, so a room's question is never answered there
   (``open_outside_rooms``, read by ``api/webhooks.py``).
 * **Its resume** runs as the turn it was raised in did (``runs_in_its_room``): under the room's mark, for
@@ -82,6 +84,28 @@ def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_an
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ONLY_THE_ASKER)
 
 
+# What the card list shows a room's card to anyone but its asker: that a card exists, and no more.
+SHOWN_TO_OTHERS = ("id", "tool_name", "status", "agent_id", "requested_at", "expires_at", "granted_at", "revoked_at",
+                   "answered_at")
+
+
+def as_the_caller_sees_them(db: Any, ctx: Any, grants: List[Any], payloads: List[dict]) -> List[dict]:
+    """The card list's ``payloads`` (one per grant of ``grants``) as the caller may read them: a card raised
+    outside a room, or a room's card its own asker reads, in full; another room's card only its id, tool, status,
+    agent and timestamps (``SHOWN_TO_OTHERS``): its call, question and words stay the asker's."""
+    person = None
+    shown = []
+    for grant, payload in zip(grants, payloads):
+        if room_of(db, grant) is None:
+            shown.append(payload)
+            continue
+        person = caller_person_id(db, ctx) if person is None else person
+        asker = asker_of(grant)
+        full = asker is not None and asker == person
+        shown.append(payload if full else {key: payload.get(key) for key in SHOWN_TO_OTHERS})
+    return shown
+
+
 def open_outside_rooms(db: Any, grants: Iterable[Any]) -> List[Any]:
     """``grants`` less those raised in a room (answered by their asker, in the app, only)."""
     return [grant for grant in grants if room_of(db, grant) is None]
@@ -103,5 +127,5 @@ def runs_in_its_room(resume: Callable[..., Awaitable[None]]) -> Callable[..., Aw
     return wrapped
 
 
-__all__ = ["ONLY_THE_ASKER", "answered_by_its_asker", "asker_of", "may_answer", "open_outside_rooms", "room_of",
-           "runs_in_its_room"]
+__all__ = ["ONLY_THE_ASKER", "SHOWN_TO_OTHERS", "answered_by_its_asker", "as_the_caller_sees_them", "asker_of",
+           "may_answer", "open_outside_rooms", "room_of", "runs_in_its_room"]
