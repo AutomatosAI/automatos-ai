@@ -482,7 +482,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — llm_models.is_suggested and its one-per-provider index; the guard follows it.
     suggested = (versions / "prd287_w2_suggested_model_20261202.py").read_text()
     assert 'down_revision = "prd288_w1_module_host_20261202"' in suggested
-    assert 'EXPECTED_HEAD = "prd287_w2_suggested_model_20261202"' in guard
+    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-287 Wave 2's
+    # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
+    rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
+    assert 'down_revision = "prd287_w2_suggested_model_20261202"' in rooms
+    assert 'EXPECTED_HEAD = "prd289_w1_rooms_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

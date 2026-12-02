@@ -89,7 +89,7 @@ Studio's sidebar, the classic rail, the classic phone menu and the theme SDK's `
 
 ### What the Server Serves
 
-Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, with Docs and Settings in the footer. Each entry has an id, label, short label, description, href, icon, `icon_key` (the key an admin's own icon choice is read by), an `external` flag and the `match` prefixes it is active on. The server decides who sees what: Team needs an edition that several people share and a plan that shows it, Analytics a plan that shows it, Workspace Admin the edition's admin console and a system admin, and Settings a system admin. [orchestrator/services/core_menu/entries.py:62-111]()
+Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, with Docs and Settings in the footer. Each entry has an id, label, short label, description, href, icon, `icon_key` (the key an admin's own icon choice is read by), an `external` flag and the `match` prefixes it is active on. The server decides who sees what: Team needs an edition that several people share and a plan that shows it, Analytics a plan that shows it, Workspace Admin the edition's admin console and a system admin, Settings a system admin, and Rooms (PRD-289, right after Chat) an install with rooms switched on (`ROOMS_ENABLED`), in every edition. [orchestrator/services/core_menu/entries.py:62-111]()
 
 | Group or footer | ID | Label | Route | Who is served it |
 |---|---|---|---|---|

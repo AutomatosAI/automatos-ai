@@ -32,6 +32,7 @@ from core.composio.post_gate import refused_result
 from core.composio.resolved_action import post_action_refusal  # P256-FIX-RVW-3: + the click on a resolved send
 from core.composio import upload_spec
 from core.composio.linkedin_image_workaround import leaves_its_images_to_the_direct_api
+from core.composio.room_files import no_workspace_files_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,7 @@ class ComposioToolExecutor:
             app_name=app_name, upload_params=upload_params, way_through=way_through,
         )
 
+    @no_workspace_files_in_a_room  # PRD-289 §5.6: in a room, no file from the workspace's volume
     async def execute(
         self,
         action: str,

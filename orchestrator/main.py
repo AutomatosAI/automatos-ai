@@ -87,6 +87,8 @@ from api.admin_workspaces import router as admin_workspaces_router  # Admin work
 from api.admin_credits import router as admin_credits_router  # PRD-265 US-007: admin credit grants
 from api.admin_products import router as admin_products_router  # PRD-274 W5a: products (admin)
 from api.products import router as products_router  # PRD-274 W5b: a product's own routes, with its key
+from api.rooms import ROOM_HEADERS, router as rooms_router  # PRD-289 W1: rooms, chats with people and agents in them; ROOM_HEADERS, the headers a browser reads
+from api.rooms_members import router as rooms_members_router  # PRD-289 W1: a room's members, rename, delete
 from api.billing import router as billing_router  # PRD-265 US-008: balance, status, ledger
 from api.billing_manage import router as billing_manage_router  # PRD-265 W2: card, invoices, plan changes in-app
 from api.billing_webhooks import STRIPE_WEBHOOK_MAX_BYTES, STRIPE_WEBHOOK_ROUTE  # PRD-265: its body cap
@@ -910,7 +912,7 @@ app.add_middleware(
     # traceparent/tracestate (PRD-256 O2a): a browser that starts a trace can continue it here.
     allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Workspace-ID", "X-Request-ID",
                    "traceparent", "tracestate"],
-    expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID"],
+    expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID", *ROOM_HEADERS],
 )
 
 # PRD-38.4: Widget SDK middleware
@@ -1181,6 +1183,8 @@ app.include_router(admin_workspaces_router)  # Admin workspace lifecycle
 app.include_router(admin_credits_router)  # PRD-265 US-007: admin credit grants
 app.include_router(admin_products_router)  # PRD-274 W5a: products, created and kept by an admin
 app.include_router(products_router)  # PRD-274 W5b: a product finds or creates its customers' workspaces
+app.include_router(rooms_router)  # PRD-289 W1: /api/rooms (404 while ROOMS_ENABLED is off)
+app.include_router(rooms_members_router)  # PRD-289 W1: /api/rooms/{room_id} members, leave, rename, delete
 app.include_router(billing_router)  # PRD-265 US-008: balance, status, ledger
 app.include_router(billing_webhooks_router)  # PRD-265 US-010: Stripe webhook (signature-checked, no auth)
 app.include_router(billing_manage_router)  # PRD-265 W2: card, invoices, cancel, plan change — all in Studio

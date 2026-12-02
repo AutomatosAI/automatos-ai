@@ -462,6 +462,24 @@ def _delete_key_service_users(db: Session, user_ids: list[int], result: "PurgeRe
         result.rows_deleted["users (key service users)"] = deleted
 
 
+def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
+    """Deletes the person's ``users`` row (their personal chats go with it, by cascade). PRD-289 (§5.11)
+    first, in the same transaction: their words in rooms become a "removed" line, mentions of them and
+    their memberships go, a room they created passes to another member (or the workspace's owner) or,
+    when nothing in it is anyone else's, is deleted, and a room left with people but no owner gets one
+    (``services.rooms.erasure``). Without it the row's cascade would delete every room they created,
+    other people's words with it, and keep the words they wrote in other people's rooms."""
+    from services.rooms.erasure import erase_person_from_rooms
+
+    erased = erase_person_from_rooms(db, user_id)
+    db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+    result.rows_deleted["users"] = 1
+    if erased.rooms_deleted:
+        result.rows_deleted["chats (rooms erased with them)"] = erased.rooms_deleted
+    if erased.memberships_deleted:
+        result.rows_deleted["chat_members (theirs)"] = erased.memberships_deleted
+
+
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
     """Synchronous purge entry point — used by `BackgroundTasks` callers.
 
@@ -518,8 +536,7 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
 
         # 5) Owner user row, only when they have nothing left (see _owner_has_nothing_left).
         if owner_leaves:
-            db.execute(text("DELETE FROM users WHERE id = :id"), {"id": owner_id})
-            result.rows_deleted["users"] = 1
+            _delete_person(db, owner_id, result)
 
         db.commit()
         logger.warning(

@@ -30,6 +30,7 @@ from services.digest_feedback import STATE_HASH_MAX_LENGTH, rater_of, rating_of,
 from services.digest_service import generate_digest
 from services.needs_you import needs_you
 from services.proactive.display_state import needs_you_with_status
+from services.rooms.access import caller_person_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/activity", tags=["Activity"])
@@ -349,7 +350,8 @@ def get_needs_you(
     language ``Accept-Language`` asks for (English by default).
     """
     try:
-        found = needs_you(db, ctx.workspace_id, may_answer=may_answer_workspace_questions(db, ctx))
+        found = needs_you(db, ctx.workspace_id, may_answer=may_answer_workspace_questions(db, ctx),
+                          person_id=caller_person_id(db, ctx))  # PRD-289: a room's card in its words, to its asker
         return needs_you_with_status(found, request_locale(accept_language))
     except Exception as e:
         logger.exception("Needs-you read failed for workspace %s", ctx.workspace_id)

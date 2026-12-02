@@ -153,7 +153,7 @@ def owner_of(grant: Any, decision: str) -> Optional[str]:
 
 def _a_calls_card(db: Any, workspace_id: Any, grant_id: Any) -> Any:
     """The grant, in this workspace only, when it is a call's approval card (not a question)
-    for a call that is remembered (not a HARNESS change's, PRD-263 US-055)."""
+    for a call that is remembered (not a HARNESS change's, PRD-263 US-055; not a room's, PRD-289)."""
     from core.models.approval_grants import KIND_QUESTION, SUBJECT_TOOL_CALL, ApprovalGrant
 
     if db is None or workspace_id is None or grant_id is None:
@@ -162,7 +162,15 @@ def _a_calls_card(db: Any, workspace_id: Any, grant_id: Any) -> Any:
              .filter(ApprovalGrant.id == int(grant_id), ApprovalGrant.workspace_id == workspace_id).first())
     if grant is None or grant.kind == KIND_QUESTION or grant.subject_type != SUBJECT_TOOL_CALL:
         return None
-    return None if _a_harness_change(grant) else grant
+    return None if _a_harness_change(grant) or _a_rooms_card(db, grant) else grant
+
+
+def _a_rooms_card(db: Any, grant: Any) -> bool:
+    """PRD-289 §5.6: whether the card was raised in a room (``services.rooms.approvals.room_of``). Answering a
+    room's card remembers nothing: what is said in a room stays in the room."""
+    from services.rooms.approvals import room_of
+
+    return room_of(db, grant) is not None
 
 
 def _a_harness_change(grant: Any) -> bool:

@@ -50,6 +50,7 @@ from core.observability.substrate_metrics import (
 from modules.rag.owner_leg import owners_documents_searched
 from modules.rag.owner_passages import owners_passages_kept
 from modules.rag.whole_documents import short_documents_whole
+from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
 
 
@@ -1269,6 +1270,7 @@ class RAGService:
             logger.error(f"Error getting candidates from S3 Vectors: {e}", exc_info=True)
             return []
     
+    @keeps_a_rooms_documents  # PRD-289 §5.6: a room's turn keeps only the documents the room may read
     async def _expand_to_parent_context(
         self,
         candidates: List[Dict],

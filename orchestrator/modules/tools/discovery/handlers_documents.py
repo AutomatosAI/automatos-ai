@@ -130,7 +130,10 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
 
     limit = min(max(_whole_number(params.get("limit"), 50), 1), 200)
     offset = max(_whole_number(params.get("offset"), 0), 0)
-    query = db.query(Document).filter(Document.workspace_id == workspace_id)
+    from services.document_key_access import reachable_by
+
+    # PRD-289 §5.6: a room's turn lists only what no team limits and no person keeps.
+    query = reachable_by(db.query(Document).filter(Document.workspace_id == workspace_id), None)
     # F155: a widget turn lists only its key's team's documents and those
     # shared with every team (the PRD-124 rule of TEAM_FILTER_CLAUSE).
     from core.security.surface import widget_team

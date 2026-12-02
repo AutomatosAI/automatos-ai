@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Chat, Message
 from core.models.proactive import CALIBRATION_DECLINED, CALIBRATION_OPEN
+from core.models.rooms import CHAT_KIND_ROOM
 from services.calibration import claim
 from services.calibration.audit import CONSENTED, DECLINED, audit
 from services.calibration.build import build_calibration
@@ -85,7 +86,8 @@ class Offered:
 
 def own_chat(db: Session, workspace_id: Any, user_id: int, chat_id: Any) -> Optional[str]:
     """``chat_id`` while it is the person's own private chat in the workspace and no widget
-    visitor's; None otherwise (the post then goes to their Auto thread)."""
+    visitor's; None otherwise (the post then goes to their Auto thread). PRD-289: never a room they created
+    (a calibration is the person's own, and a room's other members would read it)."""
     if chat_id is None:
         return None
     found = (
@@ -96,6 +98,7 @@ def own_chat(db: Session, workspace_id: Any, user_id: int, chat_id: Any) -> Opti
             Chat.user_id == int(user_id),
             Chat.widget_key_id.is_(None),
             Chat.visibility == PRIVATE,
+            Chat.kind != CHAT_KIND_ROOM,
         )
         .first()
     )

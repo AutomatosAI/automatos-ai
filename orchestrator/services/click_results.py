@@ -89,7 +89,8 @@ def said_in_the_chat(db: Any, grant: Any) -> None:
     caller = details.get("caller_context") if isinstance(details.get("caller_context"), dict) else {}
     deliver_background_message(db, workspace_id=grant.workspace_id, text=click_line(grant, result),
                                source={"origin": ORIGIN, "grant_id": grant.id}, chat_id=str(chat_id),
-                               clerk_user_id=caller.get("user_id"), link_type=LINK_TYPE, link_id=str(grant.id))
+                               clerk_user_id=caller.get("user_id"), link_type=LINK_TYPE, link_id=str(grant.id),
+                               author_agent_id=getattr(grant, "agent_id", None))  # PRD-289: the acting agent
 
 
 def click_line(grant: Any, result: Dict[str, Any]) -> str:

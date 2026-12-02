@@ -10,6 +10,7 @@ import {
   Box,
   Building2,
   ClipboardList,
+  Hash,
   LayoutDashboard,
   Library,
   MessagesSquare,
@@ -25,6 +26,7 @@ export const DEFAULT_MENU_ICON: LucideIcon = Box
 
 const MENU_ICONS: Readonly<Record<string, LucideIcon>> = Object.freeze({
   'messages-square': MessagesSquare,
+  hash: Hash,
   'layout-dashboard': LayoutDashboard,
   'clipboard-list': ClipboardList,
   package: Package,

@@ -12,7 +12,7 @@ from modules.tools.discovery.mission_approval_rule import names_the_approval_pol
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
 from modules.tools.discovery.plan_edits import reads_the_plan_edits
-from services.chat_messenger import strip_caller_narration_origin
+from services.chat_messenger import ORIGIN_AGENT_KEY, strip_caller_narration_origin
 
 logger = logging.getLogger(__name__)
 
@@ -27,21 +27,41 @@ def _actor(params: Dict[str, Any]) -> str:
     return str(params.get("_created_by") or params.get("_agent_id") or "agent")
 
 
+def _narration_origin(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Where a mission launched in a chat turn narrates (PRD-227): ``origin_chat_id``, the server-injected
+    ``_origin_chat_id``; and PRD-289, the agent it narrates as, the server-minted ``_agent_id`` of the turn
+    (``ORIGIN_AGENT_KEY``), so a room it was launched in hears it from a member. {} with no origin."""
+    from modules.tools.discovery.handlers_watches import _origin_chat_id
+
+    origin = _origin_chat_id(params)
+    if not origin:
+        return {}
+    agent = params.get("_agent_id")
+    named = {ORIGIN_AGENT_KEY: int(agent)} if str(agent or "").isdigit() else {}
+    return {"origin_chat_id": str(origin), **named}
+
+
 def _recent_chat_context(db: Session, workspace_id: UUID, chat_id: Any = None,
                          limit: int = _CONTEXT_MESSAGE_LIMIT) -> list:
     """Recent workspace chat turns, oldest-first, as ``[{role, content}]``.
 
     The executor (Auto-tool) path has no chat_id, so we best-effort read the
-    workspace's most recent messages; an explicit chat_id narrows to one thread.
+    workspace's most recent messages, never a room's (PRD-289: a room's messages
+    are its members'); an explicit chat_id narrows to one thread.
     Parts→text extraction mirrors handlers_search. Best-effort: any failure
     yields no context rather than blocking mission creation.
     """
-    from core.models.core import Message
+    from sqlalchemy import exists
+
+    from core.models.core import Chat, Message
+    from core.models.rooms import CHAT_KIND_ROOM
 
     try:
         q = db.query(Message).filter(Message.workspace_id == workspace_id)
         if chat_id:
             q = q.filter(Message.chat_id == chat_id)
+        else:
+            q = q.filter(~exists().where(Chat.id == Message.chat_id, Chat.kind == CHAT_KIND_ROOM))
         rows = q.order_by(Message.created_at.desc()).limit(limit).all()
     except Exception as exc:
         logger.warning("[Missions] could not load chat context: %s", exc)
@@ -171,9 +191,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # re-checks that the target chat is owned by the run's creator at delivery.
     from modules.tools.discovery.handlers_watches import _origin_chat_id
     _origin = _origin_chat_id(params)
-    config = strip_caller_narration_origin(params.get("config"))
-    if _origin:
-        config["origin_chat_id"] = str(_origin)
+    config = {**strip_caller_narration_origin(params.get("config")), **_narration_origin(params)}
     # F155: the coordinator server-sets where a mission starts from, and drops a
     # widget turn's cost ceiling (services.coordinator_service._creator_config).
 

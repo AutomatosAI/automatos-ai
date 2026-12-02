@@ -117,6 +117,7 @@ def build_pinned_context(
         ),
         {"chat": str(chat_id), "ws": str(workspace_id)},
     ).fetchall()
+    rows = _readable_here(db, rows, workspace_id)
     if not rows:
         return "", []
 
@@ -145,6 +146,19 @@ def build_pinned_context(
 
     selection = select_within_budget(candidates, token_budget, presorted=True)
     return assemble_with_citations(selection.chunks, query=None, include_query_header=False)
+
+
+def _readable_here(db: Any, rows: List[Any], workspace_id: Any) -> List[Any]:
+    """The pinned rows the turn may read: all of them, except in a room's turn (PRD-289 §5.6), where only
+    the documents no team limits and no person keeps (the room's retrieval scope)."""
+    from core.security.room_turn import in_a_room_turn
+    from modules.rag.retrieval_filters import allowed_document_ids, build_retrieval_filters
+
+    if not (rows and in_a_room_turn()):
+        return rows
+    allowed = allowed_document_ids(db, [r.document_id for r in rows],
+                                   build_retrieval_filters(workspace_id=str(workspace_id)))
+    return [r for r in rows if str(r.document_id) in allowed]
 
 
 def build_pinned_system_message(

@@ -18,6 +18,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from core.security.room_turn import in_a_room_turn
 from core.team_access import normalize_team, metadata_team_filter_clause
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,9 @@ logger = logging.getLogger(__name__)
 # search_knowledge, over their embedded chunks (F081, Gerard's option A).
 # An explicit "document" is still honoured.
 DEFAULT_KB_TYPES = ("table", "image", "formula", "codegraph")
+# PRD-289 §5.6: a room's turn reads an item no team limits and no person keeps.
+ROOM_ITEMS_CLAUSE = ("AND COALESCE(ki.metadata->'team_access', '[]'::jsonb) = '[]'::jsonb "
+                     "AND ki.visibility IS DISTINCT FROM 'private' AND ki.visibility IS DISTINCT FROM 'team'")
 
 
 class MultimodalKnowledgeTools:
@@ -75,7 +79,8 @@ class MultimodalKnowledgeTools:
         scoping lives in ``metadata->'team_access'`` — so team filtering reuses
         ``core.team_access.metadata_team_filter_clause`` (the JSONB variant of
         the canonical PRD-124 clause). Team filter applies only when a team is
-        supplied, mirroring ``modules/rag/service.py``.
+        supplied, mirroring ``modules/rag/service.py``. PRD-289 §5.6: in a room's turn,
+        only items no team limits (in their metadata) and no person keeps (``visibility``).
         """
         clause = "AND ki.workspace_id = CAST(:workspace_id AS uuid)"
         params: Dict[str, Any] = {"workspace_id": str(workspace_id)}
@@ -83,6 +88,8 @@ class MultimodalKnowledgeTools:
         if team_norm:
             clause += " " + metadata_team_filter_clause("ki.metadata", "team_access")
             params["team"] = team_norm
+        if in_a_room_turn():  # PRD-289 §5.6: what no team limits and no person keeps
+            clause += " " + ROOM_ITEMS_CLAUSE
         return clause, params
 
     async def search_tables(

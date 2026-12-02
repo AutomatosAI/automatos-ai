@@ -84,6 +84,9 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
     case 'agent':
       handlers.onAgent(frame.name)
       return state
+    case 'room-turn':
+      // A room's frame (PRD-289): a personal chat's stream never carries one.
+      return state
     default:
       return { ...state, errorMessage: frame.message }
   }

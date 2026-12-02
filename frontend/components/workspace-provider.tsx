@@ -74,6 +74,8 @@ export interface Workspace {
     socials?: WorkspaceSocialsState
     /** `available` is the SaaS plan gate for Auto Live, `enabled` this workspace's own switch. */
     voiceLive?: WorkspaceVoiceLiveState
+    /** PRD-289: the install has rooms switched on (ROOMS_ENABLED); false until the server says so. */
+    rooms?: boolean
     webhookUrl?: string
     webhookKey?: string
     settings?: {
@@ -151,6 +153,7 @@ function workspaceFrom(data: any): Workspace {
         onboarding: data.onboarding ?? undefined,
         socials: data.socials ?? undefined,
         voiceLive: data.voice_live ?? undefined,
+        rooms: data.rooms === true,
         webhookUrl: data.webhook_url,
         webhookKey: data.webhook_key,
         settings: data.settings || {},

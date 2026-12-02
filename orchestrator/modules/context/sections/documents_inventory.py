@@ -107,6 +107,14 @@ def _key_may(scope: str) -> bool:
     return not widget_turn() or scope in widget_scopes()
 
 
+def _rooms_filter() -> str:
+    """PRD-289 §5.6: in a room's turn, only documents no team limits and no person keeps are counted or named."""
+    from core.security.room_turn import in_a_room_turn
+    from services.document_key_access import REACHABLE_WHERE
+
+    return f" AND {REACHABLE_WHERE}" if in_a_room_turn() else ""
+
+
 def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
     """"2 of the owner's documents (a, b) and 1 report its agents saved", or None."""
     # Imported where it queries, like the other sections: the package imports
@@ -119,7 +127,7 @@ def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
 
     # F155: a widget key with a team lock sees its team's documents and the shared ones.
     lock = widget_team()
-    team_filter = f" {TEAM_FILTER_CLAUSE}" if lock else ""
+    team_filter = (f" {TEAM_FILTER_CLAUSE}" if lock else "") + _rooms_filter()
     params = {"ws": str(workspace_id), **({"team": lock} if lock else {})}
     counts = db.execute(
         text(f"SELECT (source_type IS NOT DISTINCT FROM 'agent_output') AS report, count(*) FROM documents "
@@ -154,7 +162,7 @@ def _holds_a_spreadsheet(db: Any, workspace_id: Any) -> bool:
     from core.team_access import TEAM_FILTER_CLAUSE
 
     lock = widget_team()
-    team_filter = f" {TEAM_FILTER_CLAUSE}" if lock else ""
+    team_filter = (f" {TEAM_FILTER_CLAUSE}" if lock else "") + _rooms_filter()
     params = {"ws": str(workspace_id), **({"team": lock} if lock else {})}
     return bool(db.execute(
         text(f"SELECT EXISTS (SELECT 1 FROM documents WHERE workspace_id = CAST(:ws AS uuid) AND {_READY}"

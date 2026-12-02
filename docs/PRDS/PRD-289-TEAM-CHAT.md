@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Draft for review, 2 Dec 2026. Nothing is built. Decisions D1 to D13 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Wave 1 is built, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. Waves 2 to 4 are not started. Decisions D1 to D13 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -369,3 +369,59 @@ Each recommendation stands unless the owner changes it.
 - How the channel adapters would treat a room. Outside channels are not rooms, and this PRD does not join them.
 - What erasure and workspace export do with chats today was read from their callers, not traced end to end.
 - The cost of drawing rooms in Automatos Go. That is the app's own plan.
+
+---
+
+## 11. Wave 1 as built
+
+Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagree, this section says what the code does. Each difference is a call made during the build. The owner confirms or changes it.
+
+### 11.1 Where it differs from §5
+
+| § | As built | Why |
+|---|---|---|
+| 5.1 | A fourth column on `messages`, `reply_to_message_id` | §5.3 needs a place for "names the message it answers", and `messages.source` already means "posted from the background" |
+| 5.1 | `chat_members.created_at` is the wall clock, and `messages` and `chat_members` get indexes for the new columns | Members added together keep their order. A user or agent delete does not scan `messages` for the new foreign keys |
+| 5.2, D8 | A fourth permission, `rooms:create`. Owner and admin hold `rooms:*`. An editor holds create, read and post. A viewer holds read and post | With three, an editor could either not make a room, or manage every room |
+| 5.2 | Two more routes: `GET /api/rooms/search`, and `POST /api/rooms/{id}/cancel` | §5.11 asks for search by membership. A reply that is being written needs a Stop |
+| 5.2 | A holder of `rooms:manage` who is not a member can add, remove, rename and delete, and is answered with the room's id and the change only | Reading a room always needs membership |
+| 5.2 | On every `/api/chat` route a room behaves as an id that does not exist, for its creator and its members too | No agent turn can start in a room through `/api/chat` |
+| 5.3 | A post that mentions an agent answers the chat's data stream. A post that mentions none answers JSON. A `room-turn` frame comes before each agent's reply | D11: the person who asked sees the reply written |
+| 5.3 | The room is held for one agent's turn at a time, not for a whole post. Agents of two posts may interleave. Each post's agents still answer in the order mentioned | A second post would wait behind up to three turns and time out |
+| 5.3 | Stop names the message it stops, and belongs to the person who asked and to the room's owner | Two posts can overlap in a room |
+| 5.3 | A room message is text only | Chat's message parts carry addresses and attachment ids the client supplies, and in a room every member reads them |
+| 5.3, 5.11 | **Not built: work started from a room that runs later.** A scheduled task, a Watch, a Mission, a Playbook run or a ticket cannot be started from a room turn. A background post is accepted into a room only from a run that carries that room's mark, and in Wave 1 nothing outside a turn carries it | The later run would read under the ordinary rules, not the room's, and post what it read into the room. See 11.3 |
+| 5.4 | Only the mentioning message is given to the agent as a request. The room's title, its members' names and the earlier messages are quoted data inside one marked block | A name, a title or an earlier message must not read as an instruction |
+| 5.6 | A room turn has no memory viewer at all, not even the person who asked | One rule: nothing private to one person |
+| 5.6 | A room turn writes no durable memory, and answering a room's card writes none | §5.6 covers reads only. Without this, what is said in a room reaches agents and people outside it through the workspace's memory |
+| 5.6 | Every platform action is classified for rooms in `orchestrator/modules/tools/discovery/room_reads.py`: 106 allowed, 12 allowed with their reads narrowed to the room, 100 refused. An action nobody has classified is refused, and a test fails until it is | A list of refusals misses the next action added |
+| 5.6 | Refused in a room turn: anything that starts work outside the turn, anything that can store instructions or a timer for a later run (Playbooks, agent and skill edits, settings), private memory, and the workspace's files and commands | The workspace's files hold a copy of every uploaded spreadsheet, whatever its team or person limit |
+| 5.6 | In a room the mention is never the approval. An action that needs a card raises one, whoever asked and whatever the autonomy setting. Only the person who asked reads and answers it | The text an agent acts on may have been written by another member |
+| 5.6 | An agent's one-off writes in a room (a document it uploads, a notification) follow the person who asked. They are not held in the room | "Actions follow the person who asked" |
+| 5.7 | Membership is read for each event and each listener, with no cache | Someone removed stops receiving at once. The cost is one to three queries for each open stream in the workspace, for each room event |
+| 5.9 | The menu entry is one of core's own in the menu core serves (`GET /api/menu`), and is absent while rooms are off. `GET /api/workspaces/current` carries `rooms`, which the page reads | The module host replaced the hand-written menu while Wave 1 was being built |
+| 5.11 | Erasure deletes a room only when everything in it is the erased person's. Otherwise the room is kept and its creator passes to a room owner, then to the longest-standing member, then to the workspace's owner. A room viewer is never promoted. Traces on an agent's replies to the person's messages are cleared too | "It never deletes a room other people are in" |
+| 5.11 | Erasure is one step of the only place that deletes a person's row today: the purge of a workspace whose owner has nothing left. No route erases one member of a workspace | A route added later must call the same step |
+| 5.11 | A reply in a room can be reported by any active member of the room | It followed the chat's creator |
+| 5.12 | `ROOMS_ENABLED` stays off by default. The `AGENT_ASK_*` settings are not added | Switching it on by default is the owner's call. The others belong to Wave 2 |
+
+### 11.2 Known gaps
+
+- **Nothing was run before the pull request's CI.** No test, no type check and no browser. The Rooms page was built from the chat page's parts and has not been seen.
+- **No test runs the real chat service in a room.** The repository has no fixture that does. That an agent's reply is saved with its author is tested through a stand-in.
+- **Plugin tools were not read one by one for rooms.**
+- **A super admin's flag** is read when the message is posted. On the hosted edition it cannot be read again when the turn starts.
+- **A card's question and reason** go to the model that judges decisions, and a preview is stored with the decision, for a room's card as for any other.
+- **Making a document in a room.** `generate_document` works, but its copy into the workspace's files is skipped without telling the person. The PDF and Office converters fail in a room, because they read their source from those files.
+- **The Rooms page:** a person cannot reply to a named message, a search result opens the room and not the message, and unread marks are lost on reload.
+- **No index on `messages (chat_id)` exists.** Every read of a chat's messages scans the table, in personal chat too. Rooms add more of those reads.
+- **A manual downgrade** of the migration validates a constraint on `chats` under a blocking lock.
+
+### 11.3 Open for the owner
+
+1. **The name** (D13). The label is one constant on each side: `ROOMS_LABEL` in `orchestrator/services/core_menu/entries.py` and in `frontend/lib/rooms/constants.ts`.
+2. **Work started from a room that runs later.** §5.3 and §5.11 say a scheduled task, a Watch or a Mission posts back into its room. That needs room-born work to run under the room's rule: carry the room and the person on the work, as `core/security/surface.py` does for a widget turn, enter the mark again in each runner, and check the person again on each run. Build it before rooms are switched on, or leave it refused.
+3. **The workspace's files and commands in a room turn.** Refused in Wave 1. The other way is to keep limited spreadsheets out of the shared files, which changes existing uploads.
+4. **Files in a room message.** Chat's uploads live seven days and no route serves them to a person. A room needs durable storage, an ownership check and a route that serves a file after a membership check.
+5. **An index on `messages (chat_id, created_at, id)`,** built without blocking writes.
+6. **`ROOMS_ENABLED` on by default.**

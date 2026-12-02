@@ -236,10 +236,12 @@ def test_post_background_message_keeps_its_keywords_and_gains_parts():
 
     params = inspect.signature(post_background_message).parameters
 
+    # PRD-289 W1 added ``author_agent_id`` last (a room's post is its agent's); every earlier keyword is kept.
     assert list(params) == ["db", "workspace_id", "text", "source", "chat_id", "clerk_user_id",
-                            "link_type", "link_id", "parts"]
+                            "link_type", "link_id", "parts", "author_agent_id"]
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for name, p in params.items() if name != "db")
     assert params["parts"].default is None
+    assert params["author_agent_id"].default is None
 
 
 def test_deliver_background_message_passes_parts_through_unchanged(monkeypatch):

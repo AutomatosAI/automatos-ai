@@ -49,7 +49,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w2_identities_20261120", "merge_heads_20261117"
 WAVE_3 = "prd277_w3_sessions_20261120"
-HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on PRD-288 Wave 1's
+HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on PRD-287 Wave 2's, on PRD-288 Wave 1's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLE = "user_identities"
 COLUMNS = ("id", "user_id", "issuer", "subject", "created_at", "updated_at")
@@ -108,8 +108,10 @@ def test_the_revision_chains_onto_the_merge_and_wave_3_chains_onto_it():
     # prd277_w4_oidc_sign_ins_20261120 onto Wave 3's and prd277_w4b_step_up_20261120 onto that, and
     # Wave 6 part 2 prd277_w6b_phone_sign_in_20261121 onto that, and PRD-286 Wave 2
     # prd286_w2_added_to_disconnected_20261201 onto that, and PRD-285 Wave 4
-    # prd285_w4_models_per_workspace_20261202 onto that, so the one head is PRD-285 Wave 4's and the
-    # head pins name it (tests/test_prd285_w4_migration.py pins it).
+    # prd285_w4_models_per_workspace_20261202 onto that, and PRD-287 Wave 1
+    # prd287_w1_key_state_and_facts_20261202 onto that, and PRD-288 Wave 1 prd288_w1_module_host_20261202
+    # onto that, and PRD-287 Wave 2 prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1
+    # prd289_w1_rooms_20261202 onto that, so the one head is PRD-289 Wave 1's and the head pins name it.
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [WAVE_3]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}

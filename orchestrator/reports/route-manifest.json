@@ -1,5 +1,5 @@
 {
-  "route_count": 1083,
+  "route_count": 1095,
   "routes": [
     {
       "method": "GET",
@@ -2428,6 +2428,54 @@
     {
       "method": "PATCH",
       "path": "/api/reports/{report_id}/grade"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/search"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/leave"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/{room_id}/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/members"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/{room_id}/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/messages"
     },
     {
       "method": "GET",

@@ -59,6 +59,12 @@ context variable set for the whole turn and the work it starts in-process, as ab
 
 A key's turn that names an end user is theirs, as above, and a person's turn is unchanged.
 
+**A turn in a room (PRD-289 §5.6, ``core.security.room_turn``) stores no memory either**
+(``stores_no_memory``): what is said in a room stays in the room. Every write the hold above covers
+answers as when it stores nothing, the turn runs no distil and captures no tool outcome, and the memory
+tool keeps nothing. Like a product's turn it reads no other conversation of the workspace and no daily log,
+and makes no on-demand checkpoint (``reads_no_other_conversation``).
+
 **A product's turn, a key's own or an end user's, follows §5.5 for what it reads and for the work done after
 it** (``on_a_products_turn``):
 
@@ -82,6 +88,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Iterator, Optional
 
+from core.security.room_turn import in_a_room_turn
+
 logger = logging.getLogger(__name__)
 
 END_USER_ID_KEY = "end_user_id"
@@ -91,6 +99,7 @@ NAMESPACE_PREFIX = "mem:"
 NOT_SHARED = "an end user's turn: nothing is shared with the workspace"
 ERASED = "the end user is erased, or their erase has started: nothing more is written for them"
 KEYS_OWN = "a server key's own turn: it stores no memory"
+IN_A_ROOM = "a turn in a room: what is said in the room stays in the room, so it stores no memory"
 KEPT_FROM_A_KEYS_OWN_TURN = "_kept_from_a_keys_own_turn"  # the mark every write the hold covers carries
 CLEAR_ATTEMPTS = 3  # tries to clear a session written as their erase started, before the failure is raised
 CLEAR_RETRY_SECONDS = 0.2  # the wait before the next try grows by this much each time
@@ -171,19 +180,36 @@ def on_a_products_turn() -> bool:
     return _keys_own.get() or _end_user.get() is not None
 
 
+def stores_no_memory() -> bool:
+    """Whether the turn stores no memory: a server key's own turn, or a turn in a room (PRD-289 §5.6)."""
+    return _keys_own.get() or in_a_room_turn()
+
+
+def reads_no_other_conversation() -> bool:
+    """Whether the turn reads none of the workspace's other conversations, no daily log, and makes no
+    on-demand checkpoint: a product's turn (§5.5), or a turn in a room (PRD-289 §5.6)."""
+    return on_a_products_turn() or in_a_room_turn()
+
+
+def why_nothing_is_kept() -> str:
+    """Why the turn stores no memory, for a tool's answer."""
+    return IN_A_ROOM if in_a_room_turn() else KEYS_OWN
+
+
 def kept_nothing() -> Dict[str, Any]:
-    """A durable write's answer on a server key's own turn: no error, nothing stored."""
-    return {"success": False, "skipped": KEYS_OWN}
+    """A durable write's answer on a turn that stores no memory: no error, nothing stored."""
+    return {"success": False, "skipped": why_nothing_is_kept()}
 
 
 def kept_from_a_keys_own_turn(answer: Any) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
-    """Wrap a memory write: on a server key's own turn it is not made, and the call answers ``answer``
-    (called when callable: what the write answers when it stores nothing). The check runs before the
-    write's own work, a hop to a thread included. The wrapped write carries ``KEPT_FROM_A_KEYS_OWN_TURN``."""
+    """Wrap a memory write: on a turn that stores no memory (a server key's own, or one in a room:
+    ``stores_no_memory``) it is not made, and the call answers ``answer`` (called when callable: what the
+    write answers when it stores nothing). The check runs before the write's own work, a hop to a thread
+    included. The wrapped write carries ``KEPT_FROM_A_KEYS_OWN_TURN``."""
     def decorate(write: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
         @functools.wraps(write)
         async def wrapped(*args: Any, **kwargs: Any) -> Any:
-            if _keys_own.get():
+            if stores_no_memory():
                 return answer() if callable(answer) else answer
             return await write(*args, **kwargs)
 
@@ -197,6 +223,12 @@ def turn_subject(person: Optional[str]) -> Optional[str]:
     """The turn's data subject: the end user's on their turn, else ``person`` (``user:{users.id}``)."""
     end_user = _end_user.get()
     return person if end_user is None else end_user.subject
+
+
+def turn_viewer(person: Optional[str]) -> Optional[str]:
+    """Whose private memory and standing rules the turn reads: its data subject (``turn_subject``); no one's
+    on a turn in a room (PRD-289 §5.6), which reads in front of everyone there."""
+    return None if in_a_room_turn() else turn_subject(person)
 
 
 def end_user_key() -> str:
@@ -402,4 +434,4 @@ def shared_with_no_end_user(skipped: Any) -> Callable[[Callable[..., Awaitable[A
 
 def skipped_log() -> Dict[str, Any]:
     """A daily log's answer when none is written: no error, nothing stored, and whose turn it was."""
-    return {"success": False, "skipped": KEYS_OWN if _keys_own.get() else NOT_SHARED}
+    return {"success": False, "skipped": why_nothing_is_kept() if stores_no_memory() else NOT_SHARED}

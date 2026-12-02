@@ -564,7 +564,7 @@ class ScheduledTaskService:
                     deliver_background_message(
                         db, workspace_id=workspace_id, text=queued_line(ticket),
                         source={"origin": "scheduled_task"}, chat_id=str(origin_chat_id),
-                        link_type="board_task", link_id=str(ticket.id),
+                        link_type="board_task", link_id=str(ticket.id), author_agent_id=agent_id,
                     )
                 return
             from modules.agents.factory.agent_factory import AgentFactory
@@ -607,7 +607,8 @@ class ScheduledTaskService:
                     text=str(llm_text),
                     source={"origin": "scheduled_task"},
                     chat_id=str(origin_chat_id),
-                    link_type="scheduled_task",
+                    # PRD-289: the agent that ran it; a room's post is its agent's.
+                    link_type="scheduled_task", author_agent_id=agent_id,
                     link_id=str(task_id) if task_id is not None else None,
                 )
         except Exception as e:

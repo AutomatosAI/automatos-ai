@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.memory_off import off_when_nothing_is_found
+from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, quer
     found = [{**m, "_tier": "global"} for m in (global_results or []) if isinstance(m, dict)]
     for (aid,), batch in zip(agents, batches):
         found += [{**m, "_tier": f"agent-{aid}"} for m in (batch or []) if isinstance(m, dict)]
-    return found, len(agents), total_agents
+    return seen_in_a_room(found), len(agents), total_agents  # PRD-289 §5.6: a room's turn has no viewer
 
 
 def _memory_search_answer(query: str, kept: List[Dict[str, Any]], limit: int, agents_read: Tuple[int, int],

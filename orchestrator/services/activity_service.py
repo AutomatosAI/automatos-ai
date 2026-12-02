@@ -225,7 +225,7 @@ class ActivityService:
             )
             chats = (
                 self.db.query(Chat)
-                .filter(ws_filter, Chat.updated_at >= since)
+                .filter(ws_filter, Chat.updated_at >= since, Chat.room_kind.is_(None))  # PRD-289: only a room has a room_kind; its members alone see it
                 .order_by(desc(Chat.updated_at))
                 .limit(max_rows)
                 .all()

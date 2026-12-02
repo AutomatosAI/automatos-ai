@@ -83,6 +83,8 @@ _MOVED = (
     moved("chats", CHATS, "Chats; the Auto thread becomes the target's Auto thread."),
     moved("messages", CHATS, "The chats' messages."),
     moved("pinned_documents", CHATS, "Documents pinned to a chat."),
+    moved("chat_members", CHATS, "A room's members (PRD-289): its people and agents, their roles, who added "
+          "them and when they left."),
     child("votes", "chats", "chat_id", CHATS, "Thumbs up and down on messages."),
     # ── Deliverables ────────────────────────────────────────────────────────
     moved("deliverables", DELIVERABLES, "Deliverables; each file goes in files/ by content hash."),

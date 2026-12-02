@@ -12,6 +12,9 @@ editor answers; a viewer is refused), and revoke keeps ``require_workspace_admin
 
 Every state change is audited (governance action) via the S1 nullable-user audit
 path — the actor here is the human approver.
+
+PRD-289 Wave 1 (§5.6, US-106): a card raised in a room's turn is answered (grant, deny, answer) by the person
+whose mention raised it, alone (``services.rooms.approvals``); its call and its click's line run under the room's mark.
 """
 from __future__ import annotations
 
@@ -38,6 +41,7 @@ from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import executed_summary, failed_summary, said_in_the_chat
+from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker, runs_in_its_room
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -129,7 +133,7 @@ def list_grants(
     from services.grant_owners import grant_owners
 
     owners = grant_owners(db, ctx.workspace_id, rows)
-    return {"grants": [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows]}
+    return {"grants": as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])}  # PRD-289
 
 
 # F091-A2 (night 3): the two kinds keep their own verbs (PRD-225), but a refusal
@@ -169,7 +173,7 @@ def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGran
     return grant
 
 
-@router.post("/{grant_id}/grant")
+@router.post("/{grant_id}/grant", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 @remembers_the_decision(APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
 async def grant_approval(
     grant_id: int,
@@ -202,7 +206,8 @@ async def grant_approval(
     # (consume-then-execute against the now-committed grant).
     await _requeue_subject(db, grant)
     db.commit()
-    said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+    with in_its_room(db, grant):  # PRD-289 §5.6: a room's line is posted under the card's room mark
+        said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
     _audit(db, ctx, "approval_grant:granted", grant)
     return {"grant": grant.to_dict()}
 
@@ -277,7 +282,7 @@ def _cas_resolve_grant(
     return True
 
 
-@router.post("/{grant_id}/deny")
+@router.post("/{grant_id}/deny", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 @remembers_the_decision(DECLINED)  # P256-FIX-N13-4: a decline is remembered too
 def deny_approval(
     grant_id: int,
@@ -320,7 +325,7 @@ def deny_approval(
     return {"grant": grant.to_dict()}
 
 
-@router.post("/{grant_id}/revoke")
+@router.post("/{grant_id}/revoke", dependencies=[Depends(revoked_by_its_asker)])  # PRD-289: a room card's asker, under the admin gate
 def revoke_approval(
     grant_id: int,
     ctx: RequestContext = Depends(require_workspace_admin),
@@ -358,7 +363,7 @@ class AnswerRequest(BaseModel):
     option: Optional[str] = None
 
 
-@router.post("/{grant_id}/answer")
+@router.post("/{grant_id}/answer", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 async def answer_question(
     grant_id: int,
     body: AnswerRequest,
@@ -709,6 +714,7 @@ def _resume_clarification_if_parked(db: Session, grant: ApprovalGrant) -> bool:
     return apply_answered_clarification(db, task)
 
 
+@runs_in_its_room  # PRD-289 §5.6: a room card's call resumes under the room's mark, for its asker
 async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
     """PRD-193 S4 (P2-12): approving must complete the work, not just flip a row.
 
