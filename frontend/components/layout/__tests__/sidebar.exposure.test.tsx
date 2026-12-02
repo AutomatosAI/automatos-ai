@@ -55,3 +55,25 @@ describe('Sidebar — plan-tier exposure gating (US-024)', () => {
     expect(screen.getByText('Team Management')).toBeInTheDocument()
   })
 })
+
+describe('Sidebar — PRD-289 Rooms needs the install switch', () => {
+  beforeEach(() => {
+    workspaceRef.current = null
+  })
+
+  it('shows Rooms when the server says rooms are on', () => {
+    workspaceRef.current = { exposure: { nav: { analytics: true, team: true } }, rooms: true }
+    render(<Sidebar collapsed={false} onToggle={() => {}} />)
+    expect(screen.getByText('Rooms')).toBeInTheDocument()
+  })
+
+  it('hides Rooms while rooms are off or unknown', () => {
+    workspaceRef.current = { exposure: { nav: { analytics: true, team: true } }, rooms: false }
+    const { unmount } = render(<Sidebar collapsed={false} onToggle={() => {}} />)
+    expect(screen.queryByText('Rooms')).toBeNull()
+    unmount()
+    workspaceRef.current = null
+    render(<Sidebar collapsed={false} onToggle={() => {}} />)
+    expect(screen.queryByText('Rooms')).toBeNull()
+  })
+})

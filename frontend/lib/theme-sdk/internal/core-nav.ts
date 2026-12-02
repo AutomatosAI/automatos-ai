@@ -1,12 +1,14 @@
 /**
  * PRD-261 A-10a — the core nav items a theme's frame may draw: the Studio menu
- * (lib/studio-menu.ts) after the same three filters StudioSidebar applies (the edition's routes,
- * the admin role gate, the plan-tier exposure). Pure data, no React and no icons: a theme draws
- * its own. The routes stay in the menu, never a second list here.
+ * (lib/studio-menu.ts) after the same filters StudioSidebar applies (the edition's routes,
+ * the admin role gate, the plan-tier exposure and, PRD-289, the install switches such as rooms).
+ * Pure data, no React and no icons: a theme draws its own. The routes stay in the menu, never a
+ * second list here.
  */
 import type { WorkspaceExposure } from '@/components/workspace-provider'
 import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition'
 import { isNavItemVisible } from '@/lib/nav-exposure'
+import { isNavFeatureOn, type NavFeatures } from '@/lib/nav-features'
 import { STUDIO_MENU_FOOTER, STUDIO_MENU_PRIMARY } from '@/lib/studio-menu'
 
 export interface CoreNavItem {
@@ -33,6 +35,8 @@ export interface CoreNavAccess {
   readonly isAdmin: boolean
   /** The workspace's plan-tier exposure, as the workspace provider has it. */
   readonly exposure: WorkspaceExposure | null | undefined
+  /** PRD-289: the install switches the server reports; absent, every item that needs one is hidden. */
+  readonly features?: NavFeatures | null
 }
 
 interface MenuEntry {
@@ -61,10 +65,11 @@ function toCoreItem(item: MenuEntry): CoreNavItem {
 }
 
 /** The core nav for this edition, role and plan. */
-export function buildCoreNav({ isAdmin, exposure }: CoreNavAccess): CoreNav {
+export function buildCoreNav({ isAdmin, exposure, features }: CoreNavAccess): CoreNav {
   const navExposure = navExposureForEdition(exposure)
   const primary = filterNavForEdition(STUDIO_MENU_PRIMARY)
     .filter((item) => roleAllows(item, isAdmin) && isNavItemVisible(item.requiredExposure, navExposure))
+    .filter((item) => isNavFeatureOn(item.requiredFeature, features))
     .map(toCoreItem)
   const footer = filterNavForEdition(STUDIO_MENU_FOOTER)
     .filter((item) => roleAllows(item, isAdmin))

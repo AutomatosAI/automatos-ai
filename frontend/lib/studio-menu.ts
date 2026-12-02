@@ -2,8 +2,11 @@
  * Studio sidebar menu — single source of truth.
  *
  * Locked from the round-3 shell delivery (`DUMPING AREA/sidebar-header-shell/
- * menu.jsx`). 11 primary items in 3 groups + 2 footer items. British spelling.
+ * menu.jsx`). 12 primary items in 3 groups + 2 footer items. British spelling.
  * Routes match the live Next app routes. Lucide icon names.
+ *
+ * PRD-289 Wave 1 (US-108): Rooms sits beside Chat, its label ROOMS_LABEL (the name is still open, D13), shown only
+ * where the install has rooms switched on (`requiredFeature: 'rooms'`, lib/nav-features.ts).
  *
  * PRD §1 / shell rollout reference.
  */
@@ -11,6 +14,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   MessagesSquare,
+  Hash,
   LayoutDashboard,
   ClipboardList,
   Package,
@@ -24,6 +28,8 @@ import {
   BookOpen,
   Settings,
 } from 'lucide-react';
+import type { NavFeature } from '@/lib/nav-features';
+import { ROOMS_HREF, ROOMS_LABEL } from '@/lib/rooms/constants';
 
 export type StudioMenuGroup = 'OPERATIONS' | 'WORKFORCE' | 'WORKSPACE';
 
@@ -51,6 +57,11 @@ export interface StudioMenuItem {
    * (`components/layout/sidebar.tsx`). Absent ⇒ every member sees it.
    */
   requiredRole?: 'admin';
+  /**
+   * PRD-289: an install switch the server reports on GET /api/workspaces/current (lib/nav-features.ts). Absent ⇒
+   * always shown; present ⇒ hidden until the server says the switch is on.
+   */
+  requiredFeature?: NavFeature;
 }
 
 export interface StudioFooterItem {
@@ -68,6 +79,7 @@ export interface StudioFooterItem {
 export const STUDIO_MENU_PRIMARY: StudioMenuItem[] = [
   // OPERATIONS — daily-use surfaces
   { id: 'chat',     label: 'Chat',             desc: 'Your AI workspace',                  href: '/chat',           icon: MessagesSquare,    group: 'OPERATIONS' },
+  { id: 'rooms',    label: ROOMS_LABEL,        desc: 'People and agents, together',        href: ROOMS_HREF,        icon: Hash,              group: 'OPERATIONS', requiredFeature: 'rooms' },
   { id: 'cmd',      label: 'Command Centre',   desc: 'Your AI workforce at a glance',      href: '/command-center', icon: LayoutDashboard,   group: 'OPERATIONS' },
   { id: 'assign',   label: 'Assignments',      desc: 'Plan, schedule & orchestrate',       href: '/assignments',    icon: ClipboardList,     group: 'OPERATIONS' },
   { id: 'deliv',    label: 'Deliverables',     desc: 'Files, code & agent output',         href: '/deliverables',   icon: Package,           group: 'OPERATIONS' },

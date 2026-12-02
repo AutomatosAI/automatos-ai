@@ -89,3 +89,16 @@ describe('MobileSidebar — saas edition renders exactly as today', () => {
     expect(railHrefs(container)).toEqual(SAAS_RAIL.filter((h) => h !== '/team' && h !== '/analytics'))
   })
 })
+
+describe('PRD-289 — Rooms needs the install switch (mobile rail)', () => {
+  it('shows Rooms after Chat when rooms are on, and never while they are off', async () => {
+    workspaceRef.current = { exposure: BUSINESS_EXPOSURE, rooms: true }
+    const on = await renderMobile('saas')
+    expect(railHrefs(on.container).slice(0, 2)).toEqual(['/chat', '/rooms'])
+    cleanup()
+    vi.resetModules()
+    workspaceRef.current = { exposure: BUSINESS_EXPOSURE, rooms: false }
+    const off = await renderMobile('saas')
+    expect(railHrefs(off.container)).toEqual(SAAS_RAIL)
+  })
+})

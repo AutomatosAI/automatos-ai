@@ -18,6 +18,7 @@ import {
   ExternalLink,
   Radar,
   ClipboardList,
+  Hash,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { PremiumIcon } from '@/components/shared'
@@ -25,6 +26,8 @@ import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { useSystemRole } from '@/contexts/role-context'
 import { useWorkspace } from '@/components/workspace-provider'
 import { isNavItemVisible } from '@/lib/nav-exposure'
+import { isNavFeatureOn, navFeaturesOf, type NavFeature } from '@/lib/nav-features'
+import { ROOMS_HREF, ROOMS_LABEL } from '@/lib/rooms/constants'
 import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition'
 
 interface MobileSidebarProps {
@@ -39,6 +42,16 @@ const navigationItems = [
     iconColor: 'text-primary',
     navIconKey: 'nav_chat',
     description: 'Your AI workspace'
+  },
+  {
+    // PRD-289: Rooms, beside Chat; shown only where the install has rooms switched on.
+    name: ROOMS_LABEL,
+    href: ROOMS_HREF,
+    icon: Hash,
+    iconColor: 'text-primary',
+    navIconKey: 'nav_rooms',
+    description: 'People and agents, together',
+    requiredFeature: 'rooms' as const,
   },
   {
     name: 'Assignments',
@@ -122,12 +135,14 @@ export function MobileSidebar({ onNavigate }: MobileSidebarProps) {
   const { data: iconMappings = {} } = useSystemIcons()
   const { workspace } = useWorkspace()
   const navExposure = navExposureForEdition(workspace?.exposure)
+  const navFeatures = navFeaturesOf(workspace)
 
   // PRD-233 S7: SaaS-only surfaces are absent in local by the seam's explicit
   // list (not by role). Then the system-role gate (admin) + plan-tier exposure
   // gate (US-024). A gated surface is hidden from the rail but its route still
   // resolves (D5). Exposure is unknown in local, so it fails open there.
   const filteredNavItems = filterNavForEdition(navigationItems).filter(item => {
+    if (!isNavFeatureOn((item as { requiredFeature?: NavFeature }).requiredFeature, navFeatures)) return false
     if ((item as any).requiredRole) {
       return (item as any).requiredRole === 'admin' && isAdmin
     }

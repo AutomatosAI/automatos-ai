@@ -163,7 +163,7 @@ describe('PRD-261 A-10a — HostLink', () => {
 
 describe('PRD-261 A-10a — the core nav', () => {
   it("is the Studio menu's items for this edition, in order, for an admin", () => {
-    const coreNav = buildCoreNav({ isAdmin: true, exposure: null })
+    const coreNav = buildCoreNav({ isAdmin: true, exposure: null, features: { rooms: true } })
     expect(coreNav.primary.map((item) => item.href)).toEqual(filterNavForEdition(STUDIO_MENU_PRIMARY).map((item) => item.href))
     expect(coreNav.footer.map((item) => item.id)).toEqual(filterNavForEdition(STUDIO_MENU_FOOTER).map((item) => item.id))
     expect(coreNav.primary[0]).toEqual({ id: 'chat', label: 'Chat', description: 'Your AI workspace', href: '/chat', group: 'OPERATIONS', external: false })
@@ -178,6 +178,16 @@ describe('PRD-261 A-10a — the core nav', () => {
     expect(ids).not.toContain('settings')
     expect(ids).not.toContain('team')
     expect(ids).toContain('analytics')
+  })
+
+  it('PRD-289: offers Rooms only while the install has rooms switched on', () => {
+    const on = buildCoreNav({ isAdmin: false, exposure: null, features: { rooms: true } })
+    expect(on.primary.map((item) => item.id).slice(0, 2)).toEqual(['chat', 'rooms'])
+    for (const features of [{ rooms: false }, null, undefined]) {
+      const off = buildCoreNav({ isAdmin: false, exposure: null, features })
+      expect(off.primary.map((item) => item.id)).not.toContain('rooms')
+      expect(off.primary.map((item) => item.id)).toContain('chat')
+    }
   })
 
   it('hands out frozen items with no icon', () => {

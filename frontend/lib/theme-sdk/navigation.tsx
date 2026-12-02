@@ -100,9 +100,11 @@ export const HostLink = forwardRef<HTMLAnchorElement, HostLinkProps>(function Ho
 
 /** The core nav for this caller: the Studio menu after the edition, role and plan filters. */
 export function useCoreNav(): CoreNav {
-  const exposure = useWorkspaceOptional()?.workspace?.exposure
+  const workspace = useWorkspaceOptional()?.workspace
+  const exposure = workspace?.exposure
+  const roomsOn = workspace?.rooms === true
   const isAdmin = useSystemRoleOptional()?.isAdmin === true
-  return useMemo(() => buildCoreNav({ isAdmin, exposure }), [isAdmin, exposure])
+  return useMemo(() => buildCoreNav({ isAdmin, exposure, features: { rooms: roomsOn } }), [isAdmin, exposure, roomsOn])
 }
 
 /** The id of the core nav item `pathname` belongs to, or null. */

@@ -12,6 +12,7 @@ import {
 import { useWorkspaceOptional } from '@/components/workspace-provider';
 import { useSystemRoleOptional } from '@/contexts/role-context';
 import { isNavItemVisible } from '@/lib/nav-exposure';
+import { isNavFeatureOn, navFeaturesOf } from '@/lib/nav-features';
 import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition';
 
 /**
@@ -55,14 +56,18 @@ export function StudioSidebar({
   // US-024: plan-tier exposure gating for the studio rail (hidden ≠ deleted).
   // Optional context — the studio shell can render in isolation (fails open).
   // In local there is no plan: the seam reports exposure as unknown (fail-open).
-  const exposure = navExposureForEdition(useWorkspaceOptional()?.workspace?.exposure);
+  const workspace = useWorkspaceOptional()?.workspace;
+  const exposure = navExposureForEdition(workspace?.exposure);
+  // PRD-289: an item that needs an install switch (Rooms) shows only once the server says it is on.
+  const features = navFeaturesOf(workspace);
   // PRD-233 S7: SaaS-only entries (Team, Workspace Admin) are absent in local —
   // the seam's explicit list, applied once per menu; not the operator's role.
   // PRD-244 W0: the same system-role gate as the classic rail. Unknown (no
   // provider) is not an admin — admin-only items are hidden, never guessed in.
   const isAdmin = useSystemRoleOptional()?.isAdmin ?? false;
   const roleAllows = (item: { requiredRole?: 'admin' }) => !item.requiredRole || isAdmin;
-  const primaryMenu = filterNavForEdition(STUDIO_MENU_PRIMARY).filter(roleAllows);
+  const primaryMenu = filterNavForEdition(STUDIO_MENU_PRIMARY)
+    .filter((item) => roleAllows(item) && isNavFeatureOn(item.requiredFeature, features));
   const footerMenu = filterNavForEdition(STUDIO_MENU_FOOTER).filter(roleAllows);
 
   return (

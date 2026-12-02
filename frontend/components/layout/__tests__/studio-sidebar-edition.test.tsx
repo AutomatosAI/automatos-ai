@@ -113,3 +113,25 @@ describe('StudioSidebar — saas edition renders exactly as today', () => {
     expect(railHrefs(container)).toEqual(SAAS_RAIL)
   })
 })
+
+describe('PRD-289 — Rooms needs the install switch', () => {
+  it('shows Rooms beside Chat only when the server says rooms are on, in every edition', async () => {
+    for (const edition of ['local', 'saas'] as const) {
+      workspaceRef.current = { exposure: BUSINESS_EXPOSURE, rooms: true }
+      const { container } = await renderStudio(edition)
+      expect(railHrefs(container).slice(0, 2)).toEqual(['/chat', '/rooms'])
+      cleanup()
+      vi.resetModules()
+    }
+  })
+
+  it('hides Rooms while rooms are off or unknown', async () => {
+    for (const workspace of [{ exposure: BUSINESS_EXPOSURE, rooms: false }, { exposure: BUSINESS_EXPOSURE }, null]) {
+      workspaceRef.current = workspace
+      const { container } = await renderStudio('saas')
+      expect(railHrefs(container)).not.toContain('/rooms')
+      cleanup()
+      vi.resetModules()
+    }
+  })
+})
