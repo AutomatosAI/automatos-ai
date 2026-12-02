@@ -202,7 +202,21 @@ One screen lists every module the install knows, with its state and one action:
 | **Described page** | Data: a page made from a fixed set of views (a list with filters, one record, a form, a timeline, tiles) over the module's records | Anyone | Drawn natively from the same description |
 | **Built-in page** | A screen compiled into Studio, named by id in the manifest | Automatos only | Built natively in Go when it is needed there |
 
-Described pages and dashboards described as data share **one catalogue of views**, built once.
+**A described page is a document, and so is a dashboard a person describes.** They are one build: one catalogue of views that core owns, one store of page documents, and two renderers (Studio in whichever theme is active, and Automatos Go natively) **[I]**.
+
+- **Module pages are its first use.** We write them ourselves, so nothing depends on a model composing a good page. Their data is already in core, read when the page opens, so they need no feeds and no schedule. Core's permission keys decide what a viewer sees. Dashboards that people describe come second, on a catalogue and renderers that are already proved.
+- **A module page needs more than tiles:** a list with filters, one record, a form, a timeline, buttons that run the module's named actions, and moving from a list to one record.
+- **The limit.** A described page has components, data and named actions, and nothing scripted. It must not grow into a page builder with logic. Anything more is a built-in page.
+- **The document format** is settled before Wave 3 starts **[?]**. If it is an outside format, its gaps count against it: no React Native renderer, and no chart component in Automatos Go today.
+
+**A customer may change a module's page, never its data rules:**
+
+- **The module ships its pages as default documents.** A workspace may keep its own version of any of them: drop a column, add a filter, or put a tile from one of its own connected tools beside the module's.
+- **People change a page by hand or by asking Auto.** Auto can place only what is in the catalogue, so an edit cannot break the page.
+- **The view only.** Record types, permission keys and actions stay the module's. A changed page shows a viewer only what that viewer's keys allow.
+- **An upgrade never overwrites a workspace's version.** It says a newer default exists, and offers a comparison. There is always a way back to the default.
+- **A module can lock a page,** for example an evidence view an auditor relies on. A locked page cannot be changed by a workspace.
+- **On an enterprise install, a changed page that others will see** is compared with its last version and approved before it is shown.
 
 **Module records** (Wave 3):
 - A module declares its record types in a data part: each field's name and type, whether it is required, and whether it is sensitive.
@@ -305,8 +319,15 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
   - [ ] A module key reads and writes only its own module's records.
 - **US-302: Described pages.**
   - [ ] A page described as data, from the catalogue's views, renders in Studio inside the active theme and natively in Automatos Go.
-  - [ ] Described pages and dashboards described as data share one catalogue of views.
-  - [ ] A description that names a view or a record type the module does not have is refused.
+  - [ ] Module pages and described dashboards use the same catalogue, the same store of page documents and the same two renderers; there is no second copy of any of them.
+  - [ ] A description that names a view or a record type the module does not have, or that holds anything scripted, is refused.
+  - [ ] A button on a page can run only an action the module names, and only for a viewer whose keys allow it.
+- **US-303: A workspace's own version of a page.** As a workspace manager, I want to change how a module's page looks for us, so that it fits how we work, without touching what the module does.
+  - [ ] A workspace can keep its own version of a page, by hand or by asking Auto, and it is the one shown.
+  - [ ] A change to a record type, a permission key or an action through a page is refused.
+  - [ ] An upgrade with a newer default leaves the workspace's version as it is, says a newer default exists and offers a comparison. Going back to the default is one action.
+  - [ ] A locked page cannot be changed by a workspace.
+  - [ ] On an enterprise install, a changed page that others will see is compared with its last version and approved before it is shown.
 
 ### Wave 4 — Team chat
 
@@ -332,7 +353,7 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
 AGENTS.md asks for a maintainer's yes before these:
 
 - **Permissions.** Permission keys per module, the module key and its new scopes, room membership and clearance.
-- **New tables.** Module records, rooms and their members, the agents' inbox.
+- **New tables.** Module records, the store of page documents, rooms and their members, the agents' inbox.
 - **A new route family:** `/api/modules`, `/api/m/<namespace>/<slug>/` and the records routes.
 - **A new Marketplace type:** `module`.
 
@@ -352,6 +373,8 @@ These follow the module design of 2 Dec 2026, whose recommendations stand unless
 | D6 | Naming | Everything a module adds is named from its id. A module adds and never replaces |
 | D7 | Shared-service gaps | Each is built by the first module that needs it |
 | D8 | Team chat | Rooms and agents asking agents are open core, a change to core's own chat |
+| D9 | Described pages and described dashboards | One build: one catalogue, one store of page documents, two renderers. Module pages are its first use; dashboards people describe come second |
+| D10 | May a customer change a module's pages? | Yes, the view only, never the data rules. An upgrade never overwrites a workspace's version, and a module can lock a page |
 
 ---
 
