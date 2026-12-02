@@ -19,10 +19,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.scopes import (
-    AGENTS_CHAT, DOCUMENTS_READ, DOCUMENTS_WRITE, MEMORY_READ, MEMORY_WRITE, REPORTS_WRITE, TASKS_READ,
-    TASKS_WRITE,
-)
+from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
 from core.services.api_key_service import ApiKeyService
 from config import config
@@ -37,32 +34,8 @@ router = APIRouter(prefix="/api/api-keys", tags=["API Keys"])
 # A key or anonymous caller cannot reverify, so in SaaS it is refused (step_up_unavailable).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
-# PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
-# workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
-# Nothing ever CHECKED workflows:* (grep-verified), so already-minted keys
-# carrying the old strings lose nothing; the validator only shapes new mints.
-VALID_PERMISSIONS = [
-    "chat",
-    "blog",
-    DOCUMENTS_READ,  # PRD-274 W1: a server key also lists, gets and searches knowledge documents
-    DOCUMENTS_WRITE,  # and uploads and deletes them (api/documents.py)
-    "data:query",
-    "data:execute",
-    "agents:read",
-    "agents:execute",
-    "missions:read",
-    "missions:execute",
-    "playbooks:read",
-    "playbooks:execute",
-    # Board task scopes (PRD-09). Named constant = single source of truth shared
-    # with the board auth gate in core/auth/hybrid.py.
-    TASKS_READ,
-    TASKS_WRITE,  # PRD-274 W1: a server key files a ticket (core/auth/server_key_gate.py)
-    MEMORY_READ,  # PRD-274 W1: a server key reads and stores the workspace's memory
-    MEMORY_WRITE,
-    AGENTS_CHAT,  # PRD-274 W1: a server key chats with a lean agent (api/chat_server_key.py)
-    REPORTS_WRITE,  # a server key reports a reply in its own chats (api/content_reports.py)
-]
+# The scopes a key can be given: core/auth/scopes.py VALID_PERMISSIONS, imported above (PRD-288: the
+# module host reads the same list, and a service never imports an api module).
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
