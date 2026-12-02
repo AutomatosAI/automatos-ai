@@ -30,6 +30,9 @@ id, served by Anthropic:
   row), as the OpenRouter and NVIDIA syncs do. An empty answer retires nothing,
   and neither does a sync read with a workspace's own key (PRD-287 R9: what one
   workspace's key can see is not the install's list); only the install's key retires.
+  The mirror rule: a sync read with a workspace's own key inserts the routes that are missing and never
+  changes the ``status`` of a route that exists, so it cannot bring back a model the platform retired;
+  only the install's key sets an existing route active again.
   An alias Anthropic still answers but does not list is kept: the API lists
   ``claude-sonnet-4-5-20250929``, not ``claude-sonnet-4-5`` or
   ``claude-3-5-sonnet-latest`` (``is_alias_of_listed``), and a deprecated route
@@ -113,7 +116,7 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
     db.commit()
     try:
         resolved = workspace_key(db, workspace_id)
-        result = _sync_listed(catalog, resolved.api_key, retire=not resolved.is_byok)
+        result = _sync_listed(catalog, resolved.api_key, install_key=not resolved.is_byok)
     except Exception as exc:
         db.rollback()
         _record_failure(db, job, exc)
@@ -138,20 +141,18 @@ def workspace_key(db: Session, workspace_id: Any) -> Any:
     return resolved
 
 
-def _sync_listed(catalog: Any, api_key: str, retire: bool = True) -> Dict[str, Any]:
-    """Upsert every listed model; retire the unlisted ones only when ``retire`` (the install's key)."""
+def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[str, Any]:
+    """Upsert every listed model; with ``install_key`` (the install's key, not a workspace's) set a listed
+    route active and retire the unlisted ones, else leave every existing route's state as it is (R9)."""
     models = fetch_anthropic_models(api_key)
     kept: List[str] = []
     for model in models:
         model_id = model["id"]
-        twin = openrouter_twin(catalog.db, model_id)
-        catalog._upsert_route(  # PRD-287 US-104: the twin's facts refresh every row, new or not
-            PROVIDER, model_id, {**synced_values(model), **facts_from_cache(twin)},
-            insert_only=new_row_defaults(model, twin),
-        )
+        values, insert_only = route_values(model, openrouter_twin(catalog.db, model_id), install_key)
+        catalog._upsert_route(PROVIDER, model_id, values, insert_only=insert_only)
         price_unpriced_row(catalog.db, model_id)
         kept.append(model_id)
-    deprecated = _deprecate_unlisted(catalog.db, kept) if retire else 0
+    deprecated = _deprecate_unlisted(catalog.db, kept) if install_key else 0
     return {
         "provider": PROVIDER, "status": "completed", "models_synced": len(kept),
         "listed": len(models), "deprecated": deprecated,
@@ -286,6 +287,19 @@ def synced_values(model: Dict[str, Any]) -> Dict[str, Any]:
     return values
 
 
+def route_values(model: Dict[str, Any], twin: Optional[OpenRouterModelCache],
+                 install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """(what every sync writes, what only a new row gets) for one listed model. PRD-287 US-104: the twin's
+    facts refresh every row, new or not. With a workspace's own key (not ``install_key``), ``status`` is
+    only a new row's: an existing row keeps the state the platform gave it."""
+    values = {**synced_values(model), **facts_from_cache(twin)}
+    insert_only = new_row_defaults(model, twin)
+    if install_key:
+        return values, insert_only
+    return ({name: value for name, value in values.items() if name != "status"},
+            {**insert_only, "status": values["status"]})
+
+
 def new_row_defaults(model: Dict[str, Any], twin: Optional[OpenRouterModelCache]) -> Dict[str, Any]:
     """Fields only a NEW row gets; an existing row keeps its own (price, description, tags…)."""
     name = model.get("display_name") or model["id"]
@@ -377,6 +391,6 @@ def _supported(capabilities: Any, name: str) -> Optional[bool]:
 
 __all__ = [
     "AnthropicCatalogError", "fetch_anthropic_models", "is_alias_of_listed", "list_price", "new_row_defaults",
-    "openrouter_twin", "price_unpriced_row",
+    "openrouter_twin", "price_unpriced_row", "route_values",
     "run_anthropic_sync", "synced_values", "workspace_key",
 ]
