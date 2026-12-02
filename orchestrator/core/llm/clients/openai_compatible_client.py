@@ -323,16 +323,28 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             self.client = None
             return
 
+        timeout = float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS
         client_kwargs: Dict[str, Any] = {
             "api_key": api_key,
             "base_url": base_url,
-            "timeout": float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS,
+            "timeout": timeout,
+            **self._pinned(timeout),
         }
         headers = registry.headers_for(self.spec.slug)
         if headers:
             client_kwargs["default_headers"] = headers
         self.client = SearchRecoveringClient(OpenAI(**client_kwargs))  # F264: a failed web search fails no call
         logger.info("Initialized %s client with model: %s", self.spec.label, self.config.model)
+
+    def _pinned(self, timeout: float) -> Dict[str, Any]:
+        """An address a workspace saved with its key is user input: where the edition guards a workspace's
+        endpoint, every request to it, streamed or not, goes through the pinned client, with the call's own
+        timeout (PRD-285 §5.2, §5.12; Azure's rule, #873). The install's address (``OWN_MODEL_BASE_URL``)
+        and any provider's fixed one are the operator's, and keep the SDK's own client."""
+        from core.llm.byok_endpoint import endpoint_http_client
+
+        http_client = endpoint_http_client(timeout) if self.config.endpoint_from_key else None
+        return {"http_client": http_client} if http_client else {}
 
     def _api_key(self) -> Optional[str]:
         """The key the client sends: the config's own; else the install's env key, but never to an

@@ -19,6 +19,13 @@ Two more come from the same answers:
   off), so the sentence sends the person to where the address is set, never to the model picker;
 - **connection dropped**: the connection was lost after a streamed reply had started.
 
+And one from the pin (PRD-285 §5.12):
+
+- **address refused**: where the edition guards a workspace's endpoint, the call to a workspace's own
+  address is pinned (``core.security.pinned_http``), and the pin refused it before connecting: not
+  https, inside a private, loopback, link-local or metadata range, on ``WEB_ACCESS_DENY``, or not found
+  in DNS. Nothing was sent, so it is never "could not connect"; the sentence says where to change it.
+
 None of them is retried against another provider, remembered as a refusal, or reworded by the
 manager. A refusal that matches nothing here keeps the client's existing handling.
 
@@ -56,6 +63,7 @@ TOOLS_REFUSED = "tools_refused"
 TOO_LARGE = "too_large"
 ADDRESS_NOT_FOUND = "address_not_found"
 CONNECTION_DROPPED = "connection_dropped"
+ADDRESS_REFUSED = "address_refused"
 
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
@@ -117,6 +125,7 @@ _PLAIN_SENTENCES = {
     TOOLS_REFUSED: TOOLS_REFUSED_SENTENCE,
     CANNOT_CONNECT: endpoint_check.CANNOT_CONNECT_SENTENCE,
     CONNECTION_DROPPED: CONNECTION_DROPPED_SENTENCE,
+    ADDRESS_REFUSED: endpoint_check.ADDRESS_REFUSED_SENTENCE,
 }
 
 
@@ -218,6 +227,10 @@ def _lost_connection(exc: BaseException, status: Any) -> bool:
 def reason_for(exc: BaseException, model: str, *, tools_sent: bool, after_start: bool = False) -> Optional[str]:
     """Which reason ``exc`` is, or None. ``after_start``: it was raised while a streamed reply was read,
     so a lost connection was dropped, not refused. Pure: no lookups."""
+    from core.security.pinned_http import refused_by_the_pin
+
+    if refused_by_the_pin(exc):
+        return ADDRESS_REFUSED
     status = getattr(exc, "status_code", None)
     if _timed_out(exc, status):
         return TIMEOUT
@@ -337,7 +350,7 @@ def names_the_server(exc: BaseException) -> bool:
 
 
 __all__ = [
-    "ADDRESS_NOT_FOUND", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED", "NO_SUCH_MODEL",
+    "ADDRESS_NOT_FOUND", "ADDRESS_REFUSED", "CANNOT_CONNECT", "CONNECTION_DROPPED", "KEY_REFUSED", "NO_SUCH_MODEL",
     "NO_SUCH_MODEL_PHRASES", "OWN_SERVER", "OwnServerCallFailed",
     "TIMEOUT", "TOOLS_REFUSED", "TOOLS_REFUSED_PHRASES", "TOO_LARGE", "TOO_LARGE_PHRASES", "calls_by", "held_window",
     "names_the_server", "plain_failure", "reason_for", "sentence",
