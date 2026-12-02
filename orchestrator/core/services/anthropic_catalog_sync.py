@@ -119,10 +119,10 @@ def run_anthropic_sync(catalog: Any, workspace_id: Any = None) -> Dict[str, Any]
         result = _sync_listed(catalog, resolved.api_key, install_key=not resolved.is_byok)
     except Exception as exc:
         db.rollback()
-        _record_failure(db, job, exc)
+        record_failure(db, job, exc)
         logger.exception("[CatalogSync] Anthropic sync failed")
         raise
-    _record_success(db, job, started, result)
+    record_success(db, job, started, result)
     logger.info(
         "[CatalogSync] Anthropic: %d routes from %d listed (%d deprecated)",
         result["models_synced"], result["listed"], result["deprecated"],
@@ -200,7 +200,8 @@ def is_alias_of_listed(model_id: str, listed: List[str]) -> bool:
     )
 
 
-def _record_success(db: Session, job: OpenRouterSyncJob, started: datetime, result: Dict[str, Any]) -> None:
+def record_success(db: Session, job: OpenRouterSyncJob, started: datetime, result: Dict[str, Any]) -> None:
+    """A completed catalogue sync on its job row (``models_synced``, ``listed``, ``deprecated``), committed."""
     finished = datetime.utcnow()
     job.status = "completed"
     job.models_synced = result["models_synced"]
@@ -211,7 +212,8 @@ def _record_success(db: Session, job: OpenRouterSyncJob, started: datetime, resu
     db.commit()
 
 
-def _record_failure(db: Session, job: OpenRouterSyncJob, exc: Exception) -> None:
+def record_failure(db: Session, job: OpenRouterSyncJob, exc: Exception) -> None:
+    """A failed catalogue sync on its job row, with the failure's own (owner-worded) message, committed."""
     job.status = "failed"
     job.errors_count = 1
     job.error_details = {"error": str(exc)[:500]}
@@ -293,8 +295,15 @@ def route_values(model: Dict[str, Any], twin: Optional[OpenRouterModelCache],
     facts refresh every row, new or not. With a workspace's own key (not ``install_key``), ``status`` is
     only a new row's: an existing row keeps the state the platform gave it."""
     values = {**synced_values(model), **facts_from_cache(twin)}
-    insert_only = new_row_defaults(model, twin)
-    if install_key:
+    return keep_existing_state(values, new_row_defaults(model, twin), install_key)
+
+
+def keep_existing_state(values: Dict[str, Any], insert_only: Dict[str, Any],
+                        install_key: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """PRD-287 R9 for any list: read with the install's key (``install_key``), ``status`` is written on every
+    sync; read with a workspace's own key, it is only a new row's, so an existing route keeps the state the
+    platform gave it (never retired, never brought back by one workspace's key)."""
+    if install_key or "status" not in values:
         return values, insert_only
     return ({name: value for name, value in values.items() if name != "status"},
             {**insert_only, "status": values["status"]})
@@ -362,10 +371,13 @@ def price_unpriced_row(db: Session, model_id: str) -> int:
             .update(_price_values(listed), synchronize_session=False))
 
 
-def openrouter_twin(db: Session, model_id: str) -> Optional[OpenRouterModelCache]:
-    """The OpenRouter cache row for the same model (``openrouter_twin_ids``), if the cache has one."""
+def openrouter_twin(db: Session, model_id: str,
+                    candidates: Optional[List[str]] = None) -> Optional[OpenRouterModelCache]:
+    """The OpenRouter cache row for the same model, if the cache has one: the first of ``candidates`` (the
+    OpenRouter ids to try, best first; by default ``openrouter_twin_ids`` of a direct Anthropic id) that the
+    cache holds exactly. Never a near match (PRD-287 US-201 borrows through here too)."""
     q = db.query(OpenRouterModelCache)
-    for candidate in openrouter_twin_ids(model_id):
+    for candidate in openrouter_twin_ids(model_id) if candidates is None else candidates:
         row = q.filter(OpenRouterModelCache.model_id == candidate).first()
         if row is not None:
             return row
@@ -390,7 +402,7 @@ def _supported(capabilities: Any, name: str) -> Optional[bool]:
 
 
 __all__ = [
-    "AnthropicCatalogError", "fetch_anthropic_models", "is_alias_of_listed", "list_price", "new_row_defaults",
-    "openrouter_twin", "price_unpriced_row", "route_values",
-    "run_anthropic_sync", "synced_values", "workspace_key",
+    "AnthropicCatalogError", "fetch_anthropic_models", "is_alias_of_listed", "keep_existing_state", "list_price",
+    "new_row_defaults", "openrouter_twin", "price_unpriced_row", "record_failure", "record_success",
+    "route_values", "run_anthropic_sync", "synced_values", "workspace_key",
 ]
