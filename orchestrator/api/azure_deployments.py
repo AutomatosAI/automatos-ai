@@ -165,6 +165,7 @@ def add_deployment(
     try:
         row = own.add_row(db, workspace, azure.new_deployment_fields(model_id, values, workspace))
         db.commit()
+        own.forget_deployment(workspace, azure.AZURE, model_id)  # named now: no "not named" kept
     except IntegrityError as clash:  # another add of this name to this workspace landed first
         db.rollback()
         taken = own.name_taken_sentence(db, model_id, workspace, azure.AZURE)
@@ -200,6 +201,7 @@ def change_deployment(
     for column, value in azure.deployment_values(base_model, entry, size, shown).items():
         setattr(row, column, value)
     db.commit()
+    own.forget_deployment(workspace, azure.AZURE, row.model_id)  # its window may have changed
     return _row_out(db, row, workspace)
 
 
@@ -214,11 +216,13 @@ def remove_deployment(
     workspace = _workspace(ctx)
     _require_own_key(db, workspace)
     row = _named_row_or_404(db, model_row_id, workspace)
-    users = own.agents_using(db, workspace, row.model_id, azure.AZURE)
+    model_id = row.model_id
+    users = own.agents_using(db, workspace, model_id, azure.AZURE)
     if users:
-        raise HTTPException(status.HTTP_409_CONFLICT, own.in_use_sentence(row.model_id, users))
+        raise HTTPException(status.HTTP_409_CONFLICT, own.in_use_sentence(model_id, users))
     db.delete(row)
     db.commit()
+    own.forget_deployment(workspace, azure.AZURE, model_id)
     logger.info("Azure deployment removed from workspace %s (row %s)", workspace, model_row_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

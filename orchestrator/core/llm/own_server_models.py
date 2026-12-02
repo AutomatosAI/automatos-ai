@@ -70,6 +70,9 @@ NAMED_CHECK_FAILED = ("Whether {model_id} is a deployment this workspace named c
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
 _found: Dict[Tuple[str, str], float] = {}
+# A deployment a workspace has NOT named, for a call off its own key (Azure), remembered for
+# FOUND_TTL_SECONDS by workspace, provider and name; a named one (a refusal) is never remembered.
+_not_named: Dict[Tuple[str, str, str], float] = {}
 
 
 class ServingServerUnknown(RuntimeError):
@@ -321,8 +324,25 @@ def forget(serving: Any, model_id: str) -> None:
 
 
 def _found_recently(key: Tuple[str, str]) -> bool:
-    expires = _found.get(key)
+    return _fresh(_found, key)
+
+
+def _fresh(remembered: Dict[Any, float], key: Any) -> bool:
+    expires = remembered.get(key)
     return expires is not None and expires > time.monotonic()
+
+
+def _not_named_key(workspace: Any, provider: Optional[str], model_id: str) -> Tuple[str, str, str]:
+    return (str(as_uuid(workspace) or ""), normalize_slug(provider) or "", model_id)
+
+
+def forget_deployment(workspace_id: Any, provider: str, model_id: str) -> None:
+    """Drop what this process remembers about a deployment ``workspace_id`` named, changed or removed:
+    that it was not named (the call check) and its window (``core.llm.deployment_window``)."""
+    from core.llm.deployment_window import forget_deployment_window
+
+    _not_named.pop(_not_named_key(workspace_id, provider, model_id), None)
+    forget_deployment_window(as_uuid(workspace_id), provider, model_id)
 
 
 def _workspace_named(workspace: UUID, model_id: str, provider: str) -> bool:
@@ -343,19 +363,30 @@ def _refuse_a_deployment_off_its_key(llm_config: Any, workspace_id: Any, provide
     ``workspace_id`` is the workspace the call is priced for (``usage_tracker.calling_workspace``), so the
     check and the price never disagree. A call that no source ties to a workspace passes, by rule: it
     is install-level work (a settings-built service model, a system task) on the install's own
-    Azure, and with no workspace the price reads no workspace's row (``named_row`` answers None)."""
+    Azure, and with no workspace the price reads no workspace's row (``deployment_row``).
+
+    "Not named" is remembered for ``FOUND_TTL_SECONDS`` per workspace, provider and name, and dropped
+    when the workspace names or removes that deployment (:func:`forget_deployment`). A stale "not named"
+    can let one call through on the install's key, but never changes what it costs: the price reads a
+    workspace's deployment only for a call on that workspace's own key (``deployment_row``). A failed
+    read is never remembered and refuses the call."""
     workspace = as_uuid(workspace_id)
     if is_byok or workspace is None or not model_is_deployment_name(provider):
         return
     model_id = getattr(llm_config, "model", None) or ""
+    key = _not_named_key(workspace, provider, model_id)
+    if _fresh(_not_named, key):
+        return
     try:
         named = _workspace_named(workspace, model_id, provider)
     except Exception as exc:
         logger.exception("Could not look up %s on %s for workspace %s", model_id, provider, workspace)
         raise ModelNotAdded(NAMED_CHECK_FAILED.format(model_id=model_id)) from exc
-    if named:
-        spec = get_spec(provider)
-        raise ModelNotAdded(NOT_ON_OWN_KEY.format(model_id=model_id, label=spec.label if spec else provider))
+    if not named:
+        _not_named[key] = time.monotonic() + FOUND_TTL_SECONDS
+        return
+    spec = get_spec(provider)
+    raise ModelNotAdded(NOT_ON_OWN_KEY.format(model_id=model_id, label=spec.label if spec else provider))
 
 
 def refuse_a_model_not_added(llm_config: Any, workspace_id: Any, is_byok: bool = False) -> None:
@@ -611,7 +642,8 @@ __all__ = [
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
     "NAMED_CHECK_FAILED", "NOT_NAMED", "NOT_ON_OWN_KEY", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
-    "default_max_output_tokens", "deployment_row", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
+    "default_max_output_tokens", "deployment_row", "forget", "forget_deployment", "in_use_sentence",
+    "install_rows_clause", "listed_clause",
     "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "not_added_sentence",
     "not_named_sentence", "on_own_key", "own_server_row",
     "refuse_a_model_not_added", "reported_context_window", "row_fields", "row_for_call", "rows_for_server",
