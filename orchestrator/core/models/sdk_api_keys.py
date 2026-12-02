@@ -63,6 +63,10 @@ class SdkApiKey(Base):
     model_allow_list = Column(JSONB, nullable=True)
     service_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
+    # PRD-288 Wave 1 (§9.2): the module this key was minted for (``<namespace>.<slug>``), or None for
+    # every other key. A module's key is minted when the module is switched on in the workspace.
+    module_id = Column(String(64), nullable=True, index=True)
+
     # Access restrictions
     allowed_domains = Column(ARRAY(String), nullable=True)
     allowed_ips = Column(ARRAY(String), nullable=True)

@@ -1,6 +1,6 @@
 """PRD-289 Wave 1 (US-101, §5.1): prd289_w1_rooms_20261202, the wave's one migration.
 
-* The revision chains onto ``prd285_w4_models_per_workspace_20261202`` and sits under the one head: it is
+* The revision chains onto ``prd288_w1_module_host_20261202`` and sits under the one head: it is
   the head, or an ancestor of it (another revision may chain onto it later; then only this file's
   ``PARENT`` and the head pins move). Both head pins name it in their history.
 * Its upgrade has two parts. In the transaction, only steps that read no table, between a bounded wait
@@ -44,7 +44,7 @@ from core.models.rooms import ChatMember
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd289_w1_rooms_20261202", "prd285_w4_models_per_workspace_20261202"
+REVISION, PARENT = "prd289_w1_rooms_20261202", "prd288_w1_module_host_20261202"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -144,7 +144,7 @@ def _ancestors(revisions: dict, revision: str) -> set:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd285_w4_and_sits_under_the_one_head():
+def test_the_revision_chains_onto_prd288_w1_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]

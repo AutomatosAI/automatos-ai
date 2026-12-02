@@ -1,5 +1,5 @@
 {
-  "route_count": 1081,
+  "route_count": 1089,
   "routes": [
     {
       "method": "GET",
@@ -1979,6 +1979,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/menu"
+    },
+    {
+      "method": "GET",
       "path": "/api/missions"
     },
     {
@@ -2112,6 +2116,34 @@
     {
       "method": "GET",
       "path": "/api/models/{model_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/install-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/off"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/on"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/package"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/modules/{module_id}/package"
     },
     {
       "method": "GET",

@@ -91,16 +91,18 @@ def test_the_install_can_call_its_own_server_with_an_address_and_no_key(monkeypa
 
 
 def test_the_marketplace_counts_the_installs_own_server_as_callable(monkeypatch):
-    from api import llm_marketplace
     from config import config
+    from services import provider_access
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "http://model-server:8000/v1")
-    monkeypatch.setattr(llm_marketplace, "_stored_platform_providers", lambda found: set())
-    assert OWN in llm_marketplace._get_available_providers(MagicMock(), None)
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
+    assert OWN in provider_access.callable_providers(MagicMock(), None)
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
-    assert OWN not in llm_marketplace._get_available_providers(MagicMock(), None)
+    assert OWN not in provider_access.callable_providers(MagicMock(), None)
 
 
 # ── the agent paths keep the server's own name ──────────────────────────────

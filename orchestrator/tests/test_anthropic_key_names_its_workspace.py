@@ -22,7 +22,7 @@ from fastapi import HTTPException
 import api.user_api_keys as uak
 import core.llm.anthropic_workspace as aw
 import core.llm.providers as registry
-from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, _validate_provider_key
+from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, validate_provider_key
 
 WORKSPACE = "wrkspc_01JwQvzr7rXLA5AGx3HKfFUJ"
 ORG_KEY = "sk-ant-api03-org-level-key"
@@ -87,14 +87,14 @@ def test_the_registry_offers_the_workspace_field_for_anthropic_only():
 
 
 def test_the_key_check_names_the_workspace(fake_sdk):
-    result = asyncio.run(_validate_provider_key("anthropic", ORG_KEY, workspace_id=WORKSPACE))
+    result = asyncio.run(validate_provider_key("anthropic", ORG_KEY, workspace_id=WORKSPACE))
 
     assert result.valid
     assert fake_sdk[-1]["default_headers"] == {"anthropic-workspace-id": WORKSPACE}
 
 
 def test_a_scoped_key_is_checked_without_the_header(fake_sdk):
-    assert asyncio.run(_validate_provider_key("anthropic", ORG_KEY)).valid
+    assert asyncio.run(validate_provider_key("anthropic", ORG_KEY)).valid
     assert fake_sdk[-1]["default_headers"] == {}
 
 
@@ -123,7 +123,7 @@ def test_saving_a_key_stores_its_workspace_and_checks_it_there(monkeypatch):
         seen.update(provider=provider, workspace_id=workspace_id)
         return ApiKeyValidation(valid=False, message="Invalid key: 401", tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _check)
+    monkeypatch.setattr(uak, "validate_provider_key", _check)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
     db = _KeysDB()
@@ -141,7 +141,7 @@ def test_a_key_saved_without_a_workspace_stores_no_fingerprint(monkeypatch):
     async def _check(provider, key, base_url=None, workspace_id=None):
         return ApiKeyValidation(valid=False, message="Invalid key: 401", tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _check)
+    monkeypatch.setattr(uak, "validate_provider_key", _check)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
     db = _KeysDB()

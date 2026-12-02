@@ -1,9 +1,10 @@
 /**
  * PRD-261 A-10a — SDK area `navigation`. The router and HostLink take a path inside the app or,
- * for a link, https out of it, and refuse everything else; the core nav is the Studio menu after
- * the host's role and plan filters, with no icons and no second route list.
+ * for a link, https out of it, and refuse everything else; the core nav is the menu core serves
+ * (PRD-288 §9.4: already cut to the caller's edition, role and plan), with no icons and no second
+ * route list, and a module's section reaches a theme as one more group.
  */
-import { render, renderHook, screen } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const nav = vi.hoisted(() => ({
@@ -18,15 +19,15 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => nav.search,
 }))
 
-import { filterNavForEdition } from '@/lib/auth-edition'
 import { EXPLORER_HREF } from '@/lib/deliverables/tabs'
-import { STUDIO_MENU_FOOTER, STUDIO_MENU_PRIMARY } from '@/lib/studio-menu'
-import { buildCoreNav } from '../internal/core-nav'
+import { CORE_MENU, MODULE_SECTION, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
+import { resetMenu, showMenu } from '@/lib/menu/store'
 import { isExternalHref, isInternalHref } from '../internal/href'
 import {
   DELIVERABLE_EXPLORER_HREF,
   HostLink,
   resolveActiveNavId,
+  useCoreNav,
   useHostPathname,
   useHostRouter,
   useHostSearchParams,
@@ -59,6 +60,7 @@ afterEach(() => {
   Object.values(nav.router).forEach((fn) => fn.mockClear())
   nav.pathname = '/agents'
   nav.search = new URLSearchParams('tab=blogs')
+  resetMenu()
 })
 
 describe('PRD-261 A-10a — hrefs', () => {
@@ -161,18 +163,23 @@ describe('PRD-261 A-10a — HostLink', () => {
   })
 })
 
-describe('PRD-261 A-10a — the core nav', () => {
-  it("is the Studio menu's items for this edition, in order, for an admin", () => {
-    const coreNav = buildCoreNav({ isAdmin: true, exposure: null, features: { rooms: true } })
-    expect(coreNav.primary.map((item) => item.href)).toEqual(filterNavForEdition(STUDIO_MENU_PRIMARY).map((item) => item.href))
-    expect(coreNav.footer.map((item) => item.id)).toEqual(filterNavForEdition(STUDIO_MENU_FOOTER).map((item) => item.id))
+describe('PRD-261 A-10a, PRD-288 §9.4 — the core nav', () => {
+  it("is the served menu's entries, in order, for an admin", () => {
+    showMenu(CORE_MENU)
+    const coreNav = renderHook(() => useCoreNav()).result.current
+    expect(coreNav.primary.map((item) => item.href)).toEqual([
+      '/chat', '/command-center', '/assignments', '/deliverables',
+      '/agents', '/tools', '/documents', '/marketplace',
+      '/team', '/analytics', '/admin/workspaces',
+    ])
+    expect(coreNav.footer.map((item) => item.id)).toEqual(['docs', 'settings'])
     expect(coreNav.primary[0]).toEqual({ id: 'chat', label: 'Chat', description: 'Your AI workspace', href: '/chat', group: 'OPERATIONS', external: false })
     expect(coreNav.footer.find((item) => item.id === 'docs')).toMatchObject({ external: true, group: null, description: null })
   })
 
-  it('hides admin-only items from a member and items the plan turns off', () => {
-    const exposure = { plan: 'basic', families: {}, marketplace_depth: 0, nav: { team: false } }
-    const coreNav = buildCoreNav({ isAdmin: false, exposure })
+  it('draws only what core serves: a member on a plan without Team sees no admin, Settings or Team item', () => {
+    showMenu(menuWithout(CORE_MENU, ['admin', 'settings', 'team']))
+    const coreNav = renderHook(() => useCoreNav()).result.current
     const ids = [...coreNav.primary, ...coreNav.footer].map((item) => item.id)
     expect(ids).not.toContain('admin')
     expect(ids).not.toContain('settings')
@@ -180,25 +187,37 @@ describe('PRD-261 A-10a — the core nav', () => {
     expect(ids).toContain('analytics')
   })
 
-  it('PRD-289: offers Rooms only while the install has rooms switched on', () => {
-    const on = buildCoreNav({ isAdmin: false, exposure: null, features: { rooms: true } })
-    expect(on.primary.map((item) => item.id).slice(0, 2)).toEqual(['chat', 'rooms'])
-    for (const features of [{ rooms: false }, null, undefined]) {
-      const off = buildCoreNav({ isAdmin: false, exposure: null, features })
-      expect(off.primary.map((item) => item.id)).not.toContain('rooms')
-      expect(off.primary.map((item) => item.id)).toContain('chat')
-    }
+  it("hands a module's entry over with its section's label as its group, after core's", () => {
+    showMenu(menuWithModule(CORE_MENU))
+    const coreNav = renderHook(() => useCoreNav()).result.current
+    expect(coreNav.primary[coreNav.primary.length - 1]).toEqual({
+      id: 'automatos.example', label: 'Example', description: 'A module', href: '/m/automatos/example', group: MODULE_SECTION.label, external: false,
+    })
   })
 
   it('hands out frozen items with no icon', () => {
-    const coreNav = buildCoreNav({ isAdmin: true, exposure: null })
+    showMenu(menuWithModule(CORE_MENU))
+    const coreNav = renderHook(() => useCoreNav()).result.current
+    expect(Object.isFrozen(coreNav)).toBe(true)
     expect(Object.isFrozen(coreNav.primary)).toBe(true)
-    expect(coreNav.primary.every((item) => Object.isFrozen(item) && !('icon' in item))).toBe(true)
+    expect(Object.isFrozen(coreNav.footer)).toBe(true)
+    expect([...coreNav.primary, ...coreNav.footer].every((item) => Object.isFrozen(item) && !('icon' in item))).toBe(true)
+  })
+
+  it('is empty and frozen before a menu is known, then follows the menu when it arrives', () => {
+    const hook = renderHook(() => useCoreNav())
+    expect(hook.result.current).toEqual({ primary: [], footer: [] })
+    expect(Object.isFrozen(hook.result.current.primary)).toBe(true)
+    act(() => showMenu(CORE_MENU))
+    expect(hook.result.current.primary).toHaveLength(11)
   })
 
   it("resolves a path to its nav item with the host's own resolver", () => {
+    expect(resolveActiveNavId('/chat/123')).toBeNull()
+    showMenu(menuWithModule(CORE_MENU))
     expect(resolveActiveNavId('/chat/123')).toBe('chat')
     expect(resolveActiveNavId('/missions/7')).toBe('assign')
+    expect(resolveActiveNavId('/m/automatos/example')).toBe('automatos.example')
     expect(resolveActiveNavId('/nowhere')).toBeNull()
   })
 })

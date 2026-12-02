@@ -763,6 +763,9 @@ class Config:
     # provider keys for background workers (embeddings, system LLM) and the
     # pilot chat fallback. Empty = disabled (legacy credential-store-only).
     PLATFORM_KEY_WORKSPACE_ID: str = os.getenv("PLATFORM_KEY_WORKSPACE_ID", "")
+    # PRD-287 D14: may a workspace use a model key of its own? On by default. Off, keys are kept to the install:
+    # saving a key or switching one on is refused, and a key saved earlier is kept but never used.
+    WORKSPACE_KEYS_ALLOWED: bool = os.getenv("WORKSPACE_KEYS_ALLOWED", "true").lower() in ("true", "1", "yes")
 
     # =============================================================================
     # URLS (Backend, Frontend, API)
@@ -1775,6 +1778,10 @@ class Config:
     # object storage, the search index and Bedrock. No key pair may be set with it:
     # start-up refuses both, then proves the documents bucket (core/storage/workload_identity.py).
     AWS_USE_WORKLOAD_IDENTITY: bool = os.getenv("AWS_USE_WORKLOAD_IDENTITY", "false").lower() in ("true", "1", "yes")
+    # PRD-287 R7 (D22): the two AWS settings above count as a Bedrock key for chat only when this is on.
+    # Off by default: the default compose file sets them to the file store's user. Embeddings and storage ignore it.
+    BEDROCK_USES_ENVIRONMENT_CREDENTIALS: bool = os.getenv(
+        "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", "false").lower() in ("true", "1", "yes")
     # PRD-176 F089: S3 endpoint override for a local S3-compatible object store
     # (MinIO). Empty by default so prod/boto talks to real AWS S3; local compose
     # sets it to the MinIO endpoint so the knowledge flywheel persists outputs
@@ -2083,6 +2090,11 @@ class Config:
     # unless it fetched fewer than this share of the models listed before: a
     # partial answer would otherwise retire the rest of the catalog.
     OPENROUTER_DELIST_MIN_FETCH_RATIO: float = float(os.getenv("OPENROUTER_DELIST_MIN_FETCH_RATIO", "0.9"))
+    # PRD-287 US-103: the daily refresh of the model lists and check of workspaces' keys, and how long
+    # a key's last check holds before the daily check asks again (so at most once a day).
+    MODEL_CATALOG_REFRESH_ENABLED: bool = os.getenv("MODEL_CATALOG_REFRESH_ENABLED", "true").lower() == "true"
+    MODEL_CATALOG_REFRESH_HOUR_UTC: int = int(os.getenv("MODEL_CATALOG_REFRESH_HOUR_UTC", "5"))
+    MODEL_KEY_RECHECK_AFTER_HOURS: int = int(os.getenv("MODEL_KEY_RECHECK_AFTER_HOURS", "20"))
     # F085-A: how many passages the automatic search brings, and the relevance
     # (the retrieval funnel's final score) a passage needs to reach the prompt.
     KNOWLEDGE_PREFETCH_PASSAGES: int = int(os.getenv("KNOWLEDGE_PREFETCH_PASSAGES", "5"))
@@ -2559,6 +2571,12 @@ class Config:
     ROOM_MAX_MENTIONS_PER_MESSAGE: int = int(os.getenv("ROOM_MAX_MENTIONS_PER_MESSAGE", "3"))
     # The room's most recent messages a mentioned agent is given, with their authors (§5.4).
     ROOM_CONTEXT_MESSAGES: int = int(os.getenv("ROOM_CONTEXT_MESSAGES", "20"))
+    # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
+    # the text of its files together (services/module_host/packages.py). 2 MiB by default.
+    MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))
+    # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
+    # (an email address, a page, a sentence). Empty by default: the screen then names no one.
+    MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()
     SPOKEN_MODE_MODEL: str = os.getenv("SPOKEN_MODE_MODEL", "claude-haiku-5-5").strip()
     SPOKEN_MODE_PROVIDER: str = os.getenv("SPOKEN_MODE_PROVIDER", "anthropic").strip().lower()
     # A spoken turn's narration and retraction frames carry the speechified text the client was

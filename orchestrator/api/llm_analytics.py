@@ -21,11 +21,10 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.super_admin import require_super_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
-from core.models.core import LLMUsage, UserApiKey, Agent, RecipeExecution
+from core.models.core import LLMUsage, Agent, RecipeExecution
 from core.llm.model_size import route_row
 from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
-from core.credentials.encryption import get_encryption_service
 from core import editions
 from core.llm.providers import describe_usage_provider
 from api.llm_marketplace import route_capabilities
@@ -870,7 +869,7 @@ def get_cost_projections(
 def _resolve_openrouter_key(workspace_id, db: Session, byok_only: bool = False) -> str:
     """
     Find the OpenRouter API key for a workspace.
-    Priority: BYOK key in user_api_keys → env OPENROUTER_API_KEY.
+    Priority: the workspace's own key as the resolver reads it (key_resolver.own_key) → env OPENROUTER_API_KEY.
     If byok_only=True, only returns workspace BYOK keys (blocks env fallback).
     Raises HTTPException 404 if not found.
 
@@ -885,21 +884,11 @@ def _resolve_openrouter_key(workspace_id, db: Session, byok_only: bool = False) 
         resolved = resolve_provider_key(db, "openrouter", workspace_id=workspace_id)
         if resolved is not None:
             return resolved.api_key
-    row = (
-        db.query(UserApiKey)
-        .filter(
-            UserApiKey.workspace_id == workspace_id,
-            UserApiKey.provider == "openrouter",
-            UserApiKey.is_active.is_(True),
-        )
-        .order_by(UserApiKey.created_at.desc())
-        .first()
-    )
-    if row:
-        try:
-            return get_encryption_service().decrypt(row.encrypted_key)
-        except Exception:
-            logger.warning("Failed to decrypt OpenRouter key id=%s", row.id)
+    from core.llm.key_resolver import own_key
+
+    own = own_key(db, "openrouter", workspace_id)  # the key a call would use: lock, setting and switch hold
+    if own is not None:
+        return own.api_key
 
     if not byok_only:
         env_key = config.OPENROUTER_API_KEY

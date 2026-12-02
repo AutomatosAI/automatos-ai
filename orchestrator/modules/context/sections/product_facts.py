@@ -62,11 +62,13 @@ ORGANISATION_EDITION = (
 # Sync now), in the local edition only and only while the Sync is on: AUTOMATOS_CLOUD_URL=
 # (empty) hides it, so Auto names it only then. PRD-277 US-704: an organisation's install has it too, while its
 # operator has switched the Sync on (ENTERPRISE_CALLS_CLOUD_SYNC) with the URL set.
+# PRD-288 US-106 (D21) added Modules (every module the install knows; a workspace manager switches one
+# on or off), in both editions, after Appearance.
 # Model keys holds the person's own model-provider keys (BYOK), in both editions; "API Keys" used to
 # name it. API keys holds the workspace's own keys, for the widget (public) and a product's backend
 # (server): hosted only, like the Widget SDK it came out of, so it is a hosted tab here.
 SETTINGS_TABS = ("Orchestrator", "Webhooks", "Model keys", "Credentials", "Channels", "Notifications",
-                 "Phones & devices", "Voice", "Socials", "Appearance", "Widget SDK")
+                 "Phones & devices", "Voice", "Socials", "Appearance", "Modules", "Widget SDK")
 LOCAL_LEADING_TABS = ("Profile", "Session mode")
 CLOUD_SYNC_TAB = "Automatos Cloud"
 LOCAL_SETTINGS_TABS = (*LOCAL_LEADING_TABS, CLOUD_SYNC_TAB)

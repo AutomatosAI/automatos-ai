@@ -27,7 +27,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/hooks/use-system-config-api.ts](frontend/hooks/use-system-config-api.ts)
 - [frontend/lib/design-utils.ts](frontend/lib/design-utils.ts)
 - [frontend/lib/glossary.ts](frontend/lib/glossary.ts)
-- [frontend/lib/studio-menu.ts](frontend/lib/studio-menu.ts)
 - [frontend/public/assets/icons/connection-integration-plugin.svg](frontend/public/assets/icons/connection-integration-plugin.svg)
 - [frontend/public/assets/icons/recipe-cooking.svg](frontend/public/assets/icons/recipe-cooking.svg)
 - [frontend/tailwind.config.ts](frontend/tailwind.config.ts)

@@ -11,7 +11,8 @@ secret.
   (b) a key ID with its own secret signs with those two parts, never the chain;
   (c) a key ID with no secret (a workspace's own key, a stored credential) is refused, and
       the server's AWS secret is never put beside a workspace's key;
-  (d) with the setting off, every shape behaves as on main.
+  (d) with the setting off, every shape behaves as on main while ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS``
+      is on; with that switch off, a chat client never falls through to the chain (PRD-287 R7).
 
 botocore's real request pipeline runs and stops just before sending (as in
 ``test_1170_bedrock_converse.py``). The SDK's chain is given a key of its own through the
@@ -233,9 +234,17 @@ def test_on_no_key_and_no_signal_is_refused(monkeypatch):
 
 def test_off_every_client_shape_is_as_on_main(monkeypatch):
     _identity(monkeypatch, False)
+    monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", True)  # PRD-287 R7: the chain counts
     assert _signed_by(_bedrock_config(api_key=OWN_KEY_ID, secret_key=OWN_SECRET)) == OWN_KEY_ID
     assert _signed_by(_bedrock_config(api_key=OWN_KEY_ID)) == ROLE_KEY_ID
     assert _signed_by(_bedrock_config()) == ROLE_KEY_ID
+
+
+@pytest.mark.parametrize("fields", [{}, {"api_key": OWN_KEY_ID}], ids=["no-key", "a-key-id-alone"])
+def test_off_with_environment_credentials_off_a_chat_client_never_reaches_the_chain(monkeypatch, fields):
+    _identity(monkeypatch, False)
+    monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", False)
+    _refused_without_a_client(monkeypatch, _bedrock_config(**fields), "BEDROCK_USES_ENVIRONMENT_CREDENTIALS")
 
 
 def test_off_the_creation_path_builds_bedrock_configs_as_on_main(monkeypatch):

@@ -19,11 +19,11 @@
  *   enterprise → people sign in with the organisation's identity provider (PRD-277): no
  *                Clerk mount; the API's session cookie carries who they are.
  *
- * PRD-233 S7 — this file is also the ONLY place that says which surfaces exist
- * in the hosted edition but not locally (`SAAS_ONLY_ROUTES` below). Nav sources
- * and route pages consult that list through `isRouteAvailableInEdition` /
- * `filterNavForEdition`; in `saas` every helper is the identity, so the running
- * product renders exactly as before.
+ * PRD-233 S7 — this file is also the ONLY place in the browser that says which
+ * surfaces exist in the hosted edition but not locally (`SAAS_ONLY_ROUTES` below).
+ * Route pages consult that list through `isRouteAvailableInEdition`; in `saas` it
+ * is always true. The menus no longer do: core serves the menu already cut to the
+ * edition, role and plan (PRD-288 §9.4, lib/menu).
  */
 import { isEnterprise, resolveEdition, type AuthEdition } from './edition-name'
 
@@ -93,28 +93,4 @@ export function isRouteAvailableInEdition(href: string): boolean {
   const path = routePath(href)
   if (isEnterprise && ENTERPRISE_ROUTES.some((prefix) => isUnderPrefix(path, prefix))) return true
   return !SAAS_ONLY_ROUTES.some((prefix) => isUnderPrefix(path, prefix))
-}
-
-/**
- * The nav items of this edition — a new array holding only the entries whose
- * `href` exists here, in the given order. Identity in `saas`.
- */
-export function filterNavForEdition<T extends { href: string }>(items: readonly T[]): T[] {
-  return items.filter((item) => isRouteAvailableInEdition(item.href))
-}
-
-/**
- * The plan-tier exposure (PRD-222 US-024) as nav gating must honour it here.
- *
- *   saas  → the workspace's exposure, untouched.
- *   local → undefined. There is no plan locally: the entrypoint seeds the local
- *           workspace with `plan = NULL`, and `GET /api/workspaces/current`
- *           derives the `basic` profile from the missing plan
- *           (`exposure_for_plan(plan or "basic")` → nav.analytics = false),
- *           which would hide Analytics on the operator's own instance.
- *           nav-exposure fails open on an unknown exposure, so the only thing
- *           hidden locally is SAAS_ONLY_ROUTES.
- */
-export function navExposureForEdition<T>(exposure: T | null | undefined): T | null | undefined {
-  return isSaaS ? exposure : undefined
 }

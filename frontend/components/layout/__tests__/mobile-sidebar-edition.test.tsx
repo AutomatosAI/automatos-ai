@@ -1,21 +1,36 @@
 /**
- * PRD-233 S7 — edition-aware navigation (MobileSidebar mirror).
+ * PRD-288 §9.4 — the classic phone menu draws the menu core serves, by its short labels.
  *
- * Same contract as the desktop rail: `local` drops the SaaS-only entries by the
- * explicit list (Team) and neutralises the plan-tier exposure (Analytics stays);
- * `saas` renders exactly as today.
+ * Before PRD-288 this file pinned the phone menu's own filters over its own fixed list, in its own
+ * order (PRD-233 S7: Team dropped locally by the edition's list, Analytics kept). Core applies
+ * those rules now, so each case pins the same outcome through a served menu. What changes on the
+ * phone (§9.4): it takes the served order (Studio's), and shows Workspace Admin when the server
+ * sends it. What stays its own: the short labels, each core entry's classic icon and colour, an
+ * admin's own icons, the 48-pixel rows that close the sheet on a tap, and its Docs and Settings
+ * links at the foot (Settings for an admin only).
  */
+import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { Database } from 'lucide-react'
+
+import type { MenuDocument } from '@/lib/menu/types'
+import { CORE_HREFS, CORE_MENU, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 // Dynamic imports transform the whole rail (framer-motion, lucide) on first use;
 // under CI/parallel load that can exceed vitest's 5s default and a timed-out
 // render would leak DOM into the next case. Generous budget + explicit cleanup.
 vi.setConfig({ testTimeout: 30_000 })
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/chat' }))
+const nav = vi.hoisted(() => ({ pathname: '/chat' }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+// One stable object: a fresh one per render would be a new dependency on every render.
+const icons = vi.hoisted(() => ({ data: {} as Record<string, string> }))
 vi.mock('@/hooks/use-system-config-api', () => ({
-  useSystemIcons: () => ({ data: {} }),
+  useSystemIcons: () => icons,
+}))
+vi.mock('@/components/shared', () => ({
+  PremiumIcon: ({ name }: { name: string }) => <span data-testid="premium-icon" data-name={name} />,
 }))
 
 const roleRef = vi.hoisted(() => ({ current: { systemRole: 'super_admin', isAdmin: true } }))
@@ -23,82 +38,104 @@ vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => roleRef.current,
 }))
 
-const workspaceRef = vi.hoisted(() => ({ current: null as any }))
-vi.mock('@/components/workspace-provider', () => ({
-  useWorkspace: () => ({ workspace: workspaceRef.current }),
-}))
-
-const LOCAL_BASIC_EXPOSURE = { plan: 'basic', families: {}, marketplace_depth: 1, nav: { analytics: false, team: false } }
-const BUSINESS_EXPOSURE = { plan: 'business', families: {}, marketplace_depth: 3, nav: { analytics: true, team: true } }
-
-// Today's mobile rail, in order (the saas invariant).
-const SAAS_RAIL = [
-  '/chat', '/assignments', '/deliverables', '/command-center',
-  '/agents', '/tools', '/marketplace', '/documents',
-  '/team', '/analytics',
+const SHORT_LABELS = [
+  'Chat', 'Command Centre', 'Assignments', 'Deliverables',
+  'Agents', 'Tools', 'Knowledge', 'Marketplace',
+  'Team', 'Analytics', 'Workspace Admin',
 ]
 
-async function renderMobile(edition: 'local' | 'saas') {
+type Served = MenuDocument | 'failed'
+
+async function renderMobile(served: Served, edition: 'local' | 'saas' = 'saas', onNavigate: () => void = () => {}) {
   vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
+  const store = await import('@/lib/menu/store')
+  if (served === 'failed') store.markMenuFailed()
+  else store.showMenu(served)
   const { MobileSidebar } = await import('../mobile-sidebar')
-  return render(<MobileSidebar onNavigate={() => {}} />)
+  return render(<MobileSidebar onNavigate={onNavigate} />)
 }
 
 function railHrefs(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('nav a')).map((a) => a.getAttribute('href') ?? '')
 }
 
+/** The first line of each row: the label it shows. */
+function rowLabels(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll('nav a')).map((a) => a.querySelector('p')?.textContent ?? '')
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllEnvs()
   vi.resetModules()
-  workspaceRef.current = null
+  nav.pathname = '/chat'
+  icons.data = {}
   roleRef.current = { systemRole: 'super_admin', isAdmin: true }
 })
 
-describe('MobileSidebar — local edition (PRD-233 S7)', () => {
-  it('hides Team, keeps Analytics under the basic-tier exposure of the plan-less local workspace', async () => {
-    workspaceRef.current = { exposure: LOCAL_BASIC_EXPOSURE }
-    const { container } = await renderMobile('local')
+describe('the classic phone menu draws the served menu', () => {
+  it('takes the served order and shows each entry by its short label, Workspace Admin included', async () => {
+    const { container } = await renderMobile(CORE_MENU)
+    expect(railHrefs(container)).toEqual(CORE_HREFS)
+    expect(rowLabels(container)).toEqual(SHORT_LABELS)
+    expect(screen.queryByText('Knowledge Base')).toBeNull()
+  })
 
-    expect(container.querySelector('a[href="/team"]')).toBeNull()
-    expect(screen.queryByText('Team')).toBeNull()
-    expect(container.querySelector('a[href="/analytics"]')).not.toBeNull()
+  it("draws the local edition's menu as served (no Team, no Workspace Admin), keeping Analytics", async () => {
+    const { container } = await renderMobile(menuWithout(CORE_MENU, ['team', 'admin']), 'local')
+    expect(railHrefs(container)).toEqual(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces'))
     expect(screen.getByText('Analytics')).toBeInTheDocument()
-    expect(screen.getByText('Knowledge')).toBeInTheDocument()
-    expect(screen.getByText('Marketplace')).toBeInTheDocument()
-    expect(railHrefs(container)).toEqual(SAAS_RAIL.filter((h) => h !== '/team'))
+    expect(screen.queryByText('Team')).toBeNull()
   })
 
-  it('keeps Settings (the operator is admin locally)', async () => {
-    const { container } = await renderMobile('local')
+  it('applies no edition, role or plan filter of its own', async () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false }
+    const { container } = await renderMobile(CORE_MENU, 'local')
+    expect(railHrefs(container)).toEqual(CORE_HREFS)
+  })
+
+  it("keeps each core entry's classic icon and colour, and gives a module's entry its short label", async () => {
+    const { container } = await renderMobile(menuWithModule(CORE_MENU))
+    const kb = container.querySelector('nav a[href="/documents"] svg')
+    expect(kb?.innerHTML).toBe(render(<Database />).container.querySelector('svg')?.innerHTML)
+    expect(kb).toHaveClass('w-5', 'h-5', 'text-[hsl(var(--success))]')
+    expect(railHrefs(container)[railHrefs(container).length - 1]).toBe('/m/automatos/example')
+    expect(screen.getByText('Example')).toBeInTheDocument()
+  })
+
+  it('marks an entry active on its sub-pages, and closes the sheet on a tap', async () => {
+    nav.pathname = '/deliverables/explorer'
+    const onNavigate = vi.fn()
+    const { container } = await renderMobile(CORE_MENU, 'saas', onNavigate)
+    const deliverables = container.querySelector('nav a[href="/deliverables"]') as HTMLElement
+    expect(deliverables).toHaveClass('bg-primary/10', 'min-h-[48px]')
+    expect(container.querySelectorAll('nav a.bg-primary\\/10')).toHaveLength(1)
+    fireEvent.click(deliverables)
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps its own Docs link, and Settings for an admin only", async () => {
+    const { container } = await renderMobile(menuWithout(CORE_MENU, ['settings', 'docs']))
+    expect(container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
     expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
-  })
-})
-
-describe('MobileSidebar — saas edition renders exactly as today', () => {
-  it('business: full rail in today\'s order', async () => {
-    workspaceRef.current = { exposure: BUSINESS_EXPOSURE }
-    const { container } = await renderMobile('saas')
-    expect(railHrefs(container)).toEqual(SAAS_RAIL)
-  })
-
-  it('basic: US-024 still hides Team + Analytics', async () => {
-    workspaceRef.current = { exposure: LOCAL_BASIC_EXPOSURE }
-    const { container } = await renderMobile('saas')
-    expect(railHrefs(container)).toEqual(SAAS_RAIL.filter((h) => h !== '/team' && h !== '/analytics'))
-  })
-})
-
-describe('PRD-289 — Rooms needs the install switch (mobile rail)', () => {
-  it('shows Rooms after Chat when rooms are on, and never while they are off', async () => {
-    workspaceRef.current = { exposure: BUSINESS_EXPOSURE, rooms: true }
-    const on = await renderMobile('saas')
-    expect(railHrefs(on.container).slice(0, 2)).toEqual(['/chat', '/rooms'])
     cleanup()
-    vi.resetModules()
-    workspaceRef.current = { exposure: BUSINESS_EXPOSURE, rooms: false }
-    const off = await renderMobile('saas')
-    expect(railHrefs(off.container)).toEqual(SAAS_RAIL)
+    roleRef.current = { systemRole: 'user', isAdmin: false }
+    const member = await renderMobile(CORE_MENU)
+    expect(member.container.querySelector('a[href="/settings"]')).toBeNull()
+    expect(member.container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
+  })
+
+  it("draws an admin's own icon for an entry through its served icon_key", async () => {
+    icons.data = { nav_knowledge: 'knowledge-premium.png' }
+    const { container } = await renderMobile(CORE_MENU)
+    expect(container.querySelector('nav a[href="/documents"] svg')).toBeNull()
+    expect(screen.getAllByTestId('premium-icon').map((el) => el.getAttribute('data-name'))).toEqual(['knowledge-premium.png'])
+  })
+
+  it('says so and offers to try again when no menu could be loaded and none is kept', async () => {
+    const { container } = await renderMobile('failed')
+    expect(railHrefs(container)).toEqual([])
+    expect(screen.getByText('The menu could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toHaveClass('min-h-[48px]')
   })
 })

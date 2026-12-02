@@ -1,8 +1,9 @@
 """PRD-286 Wave 2 (R2, R5): prd286_w2_added_to_disconnected_20261201, the wave's one migration.
 
 * The revision chains onto ``prd277_w6b_phone_sign_in_20261121``; PRD-285 Wave 4's
-  ``prd285_w4_models_per_workspace_20261202`` chains onto it, and PRD-289 Wave 1's
-  ``prd289_w1_rooms_20261202`` onto that is the one head both head pins name
+  ``prd285_w4_models_per_workspace_20261202`` chains onto it, PRD-287 Wave 1's
+  ``prd287_w1_key_state_and_facts_20261202`` onto that, PRD-288 Wave 1's ``prd288_w1_module_host_20261202``
+  onto that, and PRD-289 Wave 1's ``prd289_w1_rooms_20261202`` onto that is the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade is one ``UPDATE``: ``composio_connections`` rows ``added`` become ``disconnected``. It
   deletes nothing and changes no schema; its downgrade is the reverse ``UPDATE``.
@@ -24,7 +25,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd286_w2_added_to_disconnected_20261201", "prd277_w6b_phone_sign_in_20261121"
 CHILD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
-HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on PRD-285 Wave 4's
+HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on PRD-288 Wave 1's, on PRD-287 Wave 1's, which is on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SCHEMA_CHANGES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP|ALTER TABLE|CREATE|INSERT INTO)\b", re.IGNORECASE)
 
@@ -76,8 +77,10 @@ def test_the_revision_chains_onto_wave_6_part_2_and_prd285_w4_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, and PRD-289
-    # Wave 1 prd289_w1_rooms_20261202 onto that, so the one head is PRD-289 Wave 1's.
+    # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, PRD-287 Wave 1
+    # prd287_w1_key_state_and_facts_20261202 onto that, PRD-288 Wave 1 prd288_w1_module_host_20261202
+    # onto that, and PRD-289 Wave 1 prd289_w1_rooms_20261202 onto that, so the one head is PRD-289 Wave 1's
+    # (tests/test_prd289_w1_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}

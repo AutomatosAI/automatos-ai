@@ -253,14 +253,15 @@ def workspace_key(db: Session, workspace: Any, provisioner: Any, *, name: str,
                   allowed_domains: List[str]) -> Optional[Dict[str, Any]]:
     """Mints the workspace a key of ``provisioner``'s type and scopes (``ApiKeyService.create_api_key``, which
     commits). None, minting nothing, when the provisioner reuses a key and the workspace has an active one of
-    that type: the caller keeps the copy it stored."""
+    that type: the caller keeps the copy it stored. A module's key (PRD-288) is never one to reuse: it
+    belongs to its module and ends when the module is switched off."""
     key_type = getattr(provisioner, "key_type", "public")
     if getattr(provisioner, "reuse_existing_key", False):
         from core.models.sdk_api_keys import SdkApiKey
 
         active = (db.query(SdkApiKey)
                   .filter(SdkApiKey.workspace_id == workspace.id, SdkApiKey.key_type == key_type,
-                          SdkApiKey.is_active.is_(True))
+                          SdkApiKey.is_active.is_(True), SdkApiKey.module_id.is_(None))
                   .first())
         if active is not None:
             return None

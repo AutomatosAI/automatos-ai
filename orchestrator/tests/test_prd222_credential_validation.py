@@ -1,7 +1,7 @@
 """PRD-222 W1 (US-006) — credential-validation truth.
 
 Pure tests: no Postgres, no live network. The provider SDK is stubbed into
-``sys.modules`` so ``_validate_provider_key`` exercises its real branches; the
+``sys.modules`` so ``validate_provider_key`` exercises its real branches; the
 ``add_api_key`` handler runs against fake session/encryption/validation so the
 validate-on-save wiring and the is_active persistence are asserted without a
 DB. Real-Postgres + live-provider coverage is CI's job.
@@ -30,7 +30,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import api.user_api_keys as uak
-from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, _validate_provider_key
+from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, validate_provider_key
 
 
 # --------------------------------------------------------------------------- #
@@ -93,7 +93,7 @@ def _ws(*, settings=None):
 
 
 def _install_fake_openai(monkeypatch, *, raises=None):
-    """Stub the ``openai`` SDK so _validate_provider_key hits a controllable call."""
+    """Stub the ``openai`` SDK so validate_provider_key hits a controllable call."""
     mod = types.ModuleType("openai")
 
     class _Models:
@@ -111,13 +111,13 @@ def _install_fake_openai(monkeypatch, *, raises=None):
 
 
 # =========================================================================== #
-# _validate_provider_key — the LIVE call (AC1)
+# validate_provider_key — the LIVE call (AC1)
 # =========================================================================== #
 
 
 def test_validate_supported_key_success(monkeypatch):
     _install_fake_openai(monkeypatch)
-    v = asyncio.run(_validate_provider_key("openai", "sk-fake-000000000000"))
+    v = asyncio.run(validate_provider_key("openai", "sk-fake-000000000000"))
     assert v.valid is True
     assert v.message == "API key is valid"
     assert v.tested_at is not None
@@ -125,7 +125,7 @@ def test_validate_supported_key_success(monkeypatch):
 
 def test_validate_failure_carries_provider_error(monkeypatch):
     _install_fake_openai(monkeypatch, raises="401 Unauthorized: invalid_api_key")
-    v = asyncio.run(_validate_provider_key("openai", "sk-fake-deleted"))
+    v = asyncio.run(validate_provider_key("openai", "sk-fake-deleted"))
     assert v.valid is False
     # The provider's own error text rides through so the UI can render it in-flow.
     assert "401" in v.message and "invalid_api_key" in v.message
@@ -135,14 +135,14 @@ def test_validate_failure_carries_provider_error(monkeypatch):
 def test_validate_unsupported_provider_is_honest():
     # No live check available → valid=True but we NEVER claim a validation we
     # didn't run; the message says so.
-    v = asyncio.run(_validate_provider_key("cohere", "key-fake-0000"))
+    v = asyncio.run(validate_provider_key("cohere", "key-fake-0000"))
     assert v.valid is True
     assert "not available" in v.message.lower()
 
 
 def test_validate_never_raises(monkeypatch):
     _install_fake_openai(monkeypatch, raises="connection reset by peer")
-    v = asyncio.run(_validate_provider_key("openrouter", "sk-or-fake-0000"))
+    v = asyncio.run(validate_provider_key("openrouter", "sk-or-fake-0000"))
     assert v.valid is False and "connection reset" in v.message
 
 
@@ -167,7 +167,7 @@ def _patch_handler(monkeypatch, *, valid, message="API key is valid"):
     async def _stub(provider, key, base_url=None, workspace_id=None):
         return ApiKeyValidation(valid=valid, message=message, tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _stub)
+    monkeypatch.setattr(uak, "validate_provider_key", _stub)
 
 
 def _ctx():

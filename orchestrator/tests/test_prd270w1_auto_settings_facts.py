@@ -32,7 +32,7 @@ def test_a_local_install_with_the_sync_on_names_automatos_cloud_last(install):
     install(True, CLOUD)
     facts = edition_facts()
     assert "Settings has these tabs: Profile, Session mode, Orchestrator," in facts
-    assert "Socials, Appearance, Widget SDK, Automatos Cloud. There is no Billing" in facts
+    assert "Socials, Appearance, Modules, Widget SDK, Automatos Cloud. There is no Billing" in facts
 
 
 @pytest.mark.parametrize("cloud_url", ["", "   "])
@@ -42,7 +42,7 @@ def test_a_local_install_with_the_sync_off_does_not_name_it(install, cloud_url):
     install(True, cloud_url)
     facts = edition_facts()
     assert "Automatos Cloud" not in facts
-    assert "Appearance, Widget SDK. There is no Billing" in facts
+    assert "Appearance, Modules, Widget SDK. There is no Billing" in facts
     # A local install has Model keys but not the hosted-only API keys tab.
     assert "Model keys" in facts and "API keys" not in facts
 

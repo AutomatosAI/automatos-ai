@@ -8,6 +8,7 @@ Keys are encrypted at rest using the platform's EncryptionService.
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
@@ -16,34 +17,35 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import UserApiKey
+from core.models.model_catalog_columns import KEY_NOT_CHECKED
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
-from core.llm.endpoint_check import KeyCheckFailed
-from core.llm.model_policy_install import check_install_provider, current_install_policy
+from core.llm import key_state
+from core.services import catalog_refresh
+from core.llm.key_check import ApiKeyValidation, validate_provider_key
+from core.llm.model_policy_install import byok_override_refusal, check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.own_server_limits import checks_for
+from api.workspace_keys_gate import refuse_when_keys_kept_to_install
 from core.llm.anthropic_workspace import (
-    WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
+    WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint,
 )
-from config import config
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/keys", tags=["API Keys"])
 
 # PRD-236: the registry is the one list of providers (core/llm/providers.py).
 SUPPORTED_PROVIDERS = provider_registry.byok_slugs()
-# A customer's endpoint (Azure's, your own model server's) must answer the key check quickly or the save fails.
-AZURE_CHECK_TIMEOUT_SECONDS = 15.0
-KEY_VALID = "API key is valid"
 KEY_MIN_LENGTH = 8  # every provider whose key is not optional (PRD-285 §5.3)
 # A key this short is masked whole: showing any of it would show most of it.
 MASK_WHOLE_BELOW = KEY_MIN_LENGTH
 MASK_WHOLE = "********"
+KEYS_PERMISSION = "workspace:manage"  # what saving, testing or removing a key needs; reading a refusal's words too
 # PRD-285 §5.3: the install's key for its own model server is OWN_MODEL_API_KEY and nothing else.
 OWN_SERVER_PLATFORM_KEY_REFUSED = (
     "This install's key for its own model server is set with OWN_MODEL_API_KEY, not here."
@@ -76,18 +78,6 @@ class ApiKeyCreate(BaseModel):
         return self
 
 
-class ApiKeyValidation(BaseModel):
-    """Live provider-test result carried on a key save (PRD-222 US-006).
-
-    The badge must never lie: a key is only trusted (``is_active`` / BYOK-enabled)
-    when ``valid`` is True. The save response embeds this so the power-up card
-    (US-013) renders the outcome in-flow, provider error text and all.
-    """
-    valid: bool
-    message: str
-    tested_at: Optional[datetime] = None
-
-
 class ApiKeyOut(BaseModel):
     id: int
     provider: str
@@ -99,6 +89,10 @@ class ApiKeyOut(BaseModel):
     created_at: datetime
     # Populated only on the save response (US-006); None when listing keys.
     validation: Optional[ApiKeyValidation] = None
+    # PRD-287 R4: works | refused | not_checked, when, and the provider's own words for a refused key.
+    check_status: str = KEY_NOT_CHECKED
+    checked_at: Optional[datetime] = None
+    check_message: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -130,7 +124,7 @@ def _mask_key(raw: str) -> str:
 
 
 def _row_to_out(
-    row: UserApiKey, encryption, validation: Optional[ApiKeyValidation] = None
+    row: UserApiKey, encryption, validation: Optional[ApiKeyValidation] = None, with_words: bool = True,
 ) -> ApiKeyOut:
     try:
         raw = encryption.decrypt(row.encrypted_key)
@@ -146,16 +140,7 @@ def _row_to_out(
         usage_count=row.usage_count or 0,
         created_at=row.created_at,
         validation=validation,
-    )
-
-
-def _openai_compatible_models_list(provider: str) -> bool:
-    """True for registry providers validated by a models-list call on the OpenAI SDK."""
-    spec = provider_registry.get_spec(provider)
-    return bool(
-        spec
-        and spec.adapter == provider_registry.ADAPTER_OPENAI_COMPATIBLE
-        and spec.validation == provider_registry.VALIDATION_MODELS_LIST
+        **key_state.state_out(row, with_words=with_words),
     )
 
 
@@ -180,140 +165,6 @@ def _key_workspace(provider: str, raw: Optional[str]) -> Optional[str]:
         return clean_workspace_id(provider, raw)
     except WorkspaceIdRefused as exc:
         raise HTTPException(400, str(exc)) from exc
-
-
-def _check_openai(_provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
-    from openai import OpenAI
-    OpenAI(api_key=raw_key).models.list()
-    return KEY_VALID
-
-
-def _check_anthropic(_provider: str, raw_key: str, _base_url: Optional[str], workspace_id: Optional[str] = None) -> str:
-    """A models-list call, naming the workspace for an organization-level key (9 Oct 2026)."""
-    import anthropic
-    anthropic.Anthropic(api_key=raw_key, default_headers=workspace_headers(workspace_id)).models.list()
-    return KEY_VALID
-
-
-def _check_google(_provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
-    """A models-list call with this key's own client, never a process-wide one (#1169)."""
-    from core.llm.clients.google_client import gemini_client
-
-    with gemini_client(raw_key) as client:
-        client.models.list()
-    return KEY_VALID
-
-
-def _check_openai_compatible(
-    provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None,
-) -> str:
-    """OpenRouter, NVIDIA, DeepSeek: a models-list call against the provider's own base URL (PRD-236 S0.3).
-    A provider whose key carries its own address (your own model server) is asked there instead
-    (``_check_key_address``, PRD-285 §5.3)."""
-    spec = provider_registry.get_spec(provider)
-    if spec.endpoint_placeholder:
-        return _check_key_address(spec, raw_key, base_url)
-    from openai import OpenAI
-    kwargs = {"api_key": raw_key, "base_url": provider_registry.base_url_for(spec.slug)}
-    headers = provider_registry.headers_for(spec.slug)
-    if headers:
-        kwargs["default_headers"] = headers
-    OpenAI(**kwargs).models.list()
-    return KEY_VALID
-
-
-def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
-    """A models-list call at the address saved with the key, else the install's own, with a
-    timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
-    client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
-    alike, held to the check's own limits (``own_server_limits.check_limits``, counted for the workspace
-    the route named with ``checks_for``) and closed when the check ends. A failure raises
-    ``KeyCheckFailed`` with a plain sentence naming the host and the reason; with no address there is
-    nothing to ask."""
-    from core.llm.byok_endpoint import endpoint_client
-    from core.llm.endpoint_check import list_models_at
-    from core.llm.own_server_limits import check_limits
-
-    address = base_url or provider_registry.install_endpoint(spec.slug)
-    if not address:
-        return "Key saved (no address to check it against)"
-    if not base_url:  # the install's own address: the operator's, never pinned
-        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS)
-        return KEY_VALID
-    with endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
-        list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS, http_client)
-    return KEY_VALID
-
-
-def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
-    """A models-list call on the key's own v1 endpoint, pinned on saas (#873).
-
-    An endpoint that answers 404 to the list has accepted the key and simply has no
-    list to give, so the key is saved and the message says it wasn't checked.
-    """
-    endpoint = base_url or config.AZURE_OPENAI_ENDPOINT
-    if not endpoint:
-        return "Key saved (no endpoint to check it against)"
-    from openai import OpenAI
-    from core.llm.byok_endpoint import endpoint_http_client
-    from core.llm.clients.azure_v1 import v1_base_url
-
-    kwargs = {"api_key": raw_key, "base_url": v1_base_url(endpoint), "timeout": AZURE_CHECK_TIMEOUT_SECONDS,
-              "max_retries": 0}
-    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
-    if http_client:
-        kwargs["http_client"] = http_client
-    try:
-        OpenAI(**kwargs).models.list()
-    except Exception as exc:
-        if getattr(exc, "status_code", None) != 404:
-            raise
-        return "Key saved (this endpoint has no models list, so the key was not checked)"
-    return KEY_VALID
-
-
-_LIVE_CHECKS = {"openai": _check_openai, "anthropic": _check_anthropic, "google": _check_google, "azure": _check_azure}
-
-
-def _live_check_for(provider: str):
-    """The provider's live key check, or None when there is none to run."""
-    if provider in _LIVE_CHECKS:
-        return _LIVE_CHECKS[provider]
-    return _check_openai_compatible if _openai_compatible_models_list(provider) else None
-
-
-async def _validate_provider_key(
-    provider: str, raw_key: str, base_url: Optional[str] = None, workspace_id: Optional[str] = None,
-) -> ApiKeyValidation:
-    """Make a real, minimal provider call to prove a BYOK key works (PRD-222 US-006).
-
-    Shared by ``add_api_key`` (validate-on-save — the fix for the 2026-07-29
-    dead-key incident where a provider-deleted key showed a healthy badge) and the
-    manual ``test_api_key`` endpoint, so both speak one truth. A provider we have
-    no live check for returns ``valid=True`` with an honest "not available"
-    message — we never CLAIM a validation we did not run. Never raises: a failed
-    call becomes ``valid=False`` carrying the provider's own error text.
-    ``base_url`` is the key's own endpoint, for a provider that takes one (#873);
-    ``workspace_id`` the Anthropic workspace an organization-level key bills.
-    """
-    provider = (provider or "").lower()
-    tested_at = datetime.utcnow()
-    check = _live_check_for(provider)
-    if check is None:
-        return ApiKeyValidation(
-            valid=True,
-            message="Key saved (live validation not available for this provider)",
-            tested_at=tested_at,
-        )
-    try:
-        # The check is a blocking network call (up to AZURE_CHECK_TIMEOUT_SECONDS at a dead address):
-        # it runs in a worker thread so the event loop keeps serving every other request.
-        message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
-    except KeyCheckFailed as refused:  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
-        return ApiKeyValidation(valid=False, message=str(refused), tested_at=tested_at)
-    except Exception as e:
-        return ApiKeyValidation(valid=False, message=f"Invalid key: {str(e)[:200]}", tested_at=tested_at)
-    return ApiKeyValidation(valid=True, message=message, tested_at=tested_at)
 
 
 def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
@@ -399,6 +250,83 @@ def _enforce_install_provider(provider: str) -> None:
         raise HTTPException(status_code=422, detail=refusal)
 
 
+def _store_checked_key(
+    db: Session, fields: Dict[str, Any], raw_key: str, encryption: Any, validation: ApiKeyValidation,
+) -> UserApiKey:
+    """Save's database work, after its check: the key stored encrypted with its state (PRD-287 R4), "use my
+    key" switched on when it passed, committed. A plain ``def``: the route runs it off the event loop."""
+    row = UserApiKey(
+        **fields,
+        encrypted_key=encryption.encrypt(raw_key),
+        is_active=validation.valid,
+        usage_count=0,
+        last_used_at=validation.tested_at if validation.valid else None,
+        **key_state.on_save(validation, raw_key),
+    )
+    db.add(row)
+    if validation.valid:
+        _enable_proven_key(db, fields["workspace_id"], fields["provider"])
+    db.commit()
+    db.refresh(row)
+    clear_cache()
+    return row
+
+
+@dataclass(frozen=True)
+class _KeyUnderTest:
+    """A saved key Test checks, read before the check: its row, its key and what the check needs."""
+
+    row: Any
+    raw_key: str
+    provider: str
+    base_url: Optional[str]
+    provider_workspace_id: Optional[str]
+    was_active: bool
+
+
+def _read_key_to_test(db: Session, key_id: int, workspace_id: Any) -> _KeyUnderTest:
+    """Test's read before its check: this workspace's row (404 otherwise), refused under an install lock
+    that refuses its provider (422), and its key decrypted. A plain ``def``: run off the event loop."""
+    row = (
+        db.query(UserApiKey)
+        .filter(UserApiKey.id == key_id, UserApiKey.workspace_id == workspace_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "API key not found")
+    _enforce_install_provider(row.provider)
+    raw_key = get_encryption_service().decrypt(row.encrypted_key)
+    return _KeyUnderTest(row=row, raw_key=raw_key, provider=row.provider, base_url=getattr(row, "base_url", None),
+                         provider_workspace_id=getattr(row, "provider_workspace_id", None),
+                         was_active=bool(getattr(row, "is_active", False)))
+
+
+def _record_test(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, workspace_id: Any) -> None:
+    """Test's writes after its check (PRD-287 R4). A key that passes is marked active. Only a key that was
+    NOT active switches "use my key" on, as a passing Save does, and only where switching it on is allowed
+    (``byok_override_refusal``); a key that was already active keeps the switch as the person set it.
+    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop."""
+    if result.valid:
+        key.row.last_used_at = result.tested_at or datetime.utcnow()
+        key.row.is_active = True
+        if not key.was_active:
+            _switch_on_unless_refused(db, workspace_id, key.provider)
+    if key_state.record_test(key.row, result, key.raw_key):  # False only when the key may not be at fault
+        db.commit()
+        clear_cache()
+
+
+def _switch_on_unless_refused(db: Session, workspace_id: Any, provider: str) -> None:
+    """Switch "use my key" on for ``provider`` (``_enable_proven_key``) unless the one rule for switching it
+    on refuses (``model_policy_install.byok_override_refusal``: an install lock, or keys kept to the install)."""
+    refused = byok_override_refusal(provider, True, current_install_policy())
+    if refused:
+        logger.info("A key that passed Test stays switched off for provider=%s: switching it on is refused here",
+                    provider)
+        return
+    _enable_proven_key(db, workspace_id, provider)
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────
 
 @router.post("", response_model=ApiKeyOut, status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -408,6 +336,7 @@ async def add_api_key(
     db: Session = Depends(get_db),
 ):
     """Add a new BYOK API key for the current workspace."""
+    refuse_when_keys_kept_to_install()  # PRD-287 D14
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
@@ -417,37 +346,25 @@ async def add_api_key(
     workspace_id = _key_workspace(provider, body.workspace_id)
     raw_key = _key_to_store(provider, body.api_key, endpoint)
     encryption = get_encryption_service()
-    encrypted = encryption.encrypt(raw_key)
 
     # PRD-222 US-006 — validate BEFORE the key is trusted (the badge must never
-    # lie). user_api_keys has no test_status/tested_at column and this branch
-    # spends the ONE migration elsewhere, so the resolver-visible truth is
-    # persisted where _resolve_api_key filters (is_active) and where the frontend
-    # BYOK badge reads (is_active); tested_at rides on last_used_at. A dead key is
+    # lie). The resolver-visible truth is persisted where _resolve_api_key filters
+    # (is_active) and where the frontend BYOK badge reads (is_active); PRD-287 R4
+    # adds the key's state (check_status, checked_at, check_message). A dead key is
     # stored is_active=False → it never resolves and never wears a "BYOK" badge.
     with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
-        validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
+        validation = await validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
 
-    row = UserApiKey(
-        workspace_id=ctx.workspace_id,
-        provider=provider,
-        encrypted_key=encrypted,
-        base_url=endpoint,
-        provider_workspace_id=workspace_id,
-        key_fingerprint=key_fingerprint(raw_key) if workspace_id else None,
-        display_name=body.display_name or _default_key_name(provider, body.provider),
-        is_active=validation.valid,
-        usage_count=0,
-        last_used_at=validation.tested_at if validation.valid else None,
-    )
-    db.add(row)
-
-    if validation.valid:
-        _enable_proven_key(db, ctx.workspace_id, provider)
-
-    db.commit()
-    db.refresh(row)
-    clear_cache()
+    fields = {
+        "workspace_id": ctx.workspace_id,
+        "provider": provider,
+        "base_url": endpoint,
+        "provider_workspace_id": workspace_id,
+        "key_fingerprint": key_fingerprint(raw_key) if workspace_id else None,
+        "display_name": body.display_name or _default_key_name(provider, body.provider),
+    }
+    # The database work is synchronous: off the event loop (AGENTS.md), the request's context carried.
+    row = await asyncio.to_thread(_store_checked_key, db, fields, raw_key, encryption, validation)
 
     # Nothing from the request body is logged (CodeQL py/clear-text-logging-sensitive-data: the body
     # carries the key): the provider is the registry's own slug, the outcome the branch taken.
@@ -455,6 +372,7 @@ async def add_api_key(
     slug = spec.slug if spec else "unknown"
     if validation.valid:
         logger.info("API key saved for provider=%s workspace=%s (valid, BYOK enabled)", slug, ctx.workspace_id)
+        catalog_refresh.refresh_after_save(provider, ctx.workspace_id)  # PRD-287 R3: its own thread, never waited for
     else:
         logger.info("API key saved for provider=%s workspace=%s (failed validation, BYOK NOT enabled)",
                     slug, ctx.workspace_id)
@@ -477,7 +395,9 @@ def list_api_keys(
         .all()
     )
     encryption = get_encryption_service()
-    return [_row_to_out(r, encryption) for r in rows]
+    # PRD-287 R4: every member sees each key's state; only one who manages keys reads the provider's words.
+    with_words = workspace_permission_granted(db, ctx, KEYS_PERMISSION)
+    return [_row_to_out(r, encryption, with_words=with_words) for r in rows]
 
 
 @router.delete("/{key_id}", status_code=204, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -508,29 +428,18 @@ async def test_api_key(
     db: Session = Depends(get_db),
 ):
     """Test if a BYOK API key is valid by making a minimal API call."""
-    row = (
-        db.query(UserApiKey)
-        .filter(UserApiKey.id == key_id, UserApiKey.workspace_id == ctx.workspace_id)
-        .first()
-    )
-    if not row:
-        raise HTTPException(404, "API key not found")
-    _enforce_install_provider(row.provider)
-
-    encryption = get_encryption_service()
-    raw_key = encryption.decrypt(row.encrypted_key)
+    refuse_when_keys_kept_to_install()  # PRD-287 D14
+    # The database work is synchronous: off the event loop (AGENTS.md), before and after the check.
+    key = await asyncio.to_thread(_read_key_to_test, db, key_id, ctx.workspace_id)
 
     # Reuse the single validate-on-save path (PRD-222 US-006) so the manual test
     # and the save-time check can never diverge.
     with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
-        result = await _validate_provider_key(
-            row.provider, raw_key, getattr(row, "base_url", None),
-            workspace_id=getattr(row, "provider_workspace_id", None),
+        result = await validate_provider_key(
+            key.provider, key.raw_key, key.base_url, workspace_id=key.provider_workspace_id,
         )
-    if result.valid:
-        row.last_used_at = result.tested_at or datetime.utcnow()
-        db.commit()
-    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=row.provider)
+    await asyncio.to_thread(_record_test, db, key, result, ctx.workspace_id)
+    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
 
 
 @router.get("/platform-status")

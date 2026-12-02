@@ -77,3 +77,4 @@ class RequestContext:
     auth_type: str = "anonymous"  # "clerk" | "api_key" | "sdk_key" | "device" | "anonymous"
     api_key_id: Optional[str] = None
     admin_all_workspaces: bool = False  # When True, endpoints should skip workspace filtering
+    module_id: Optional[str] = None  # PRD-288: the module whose key made the request, or None

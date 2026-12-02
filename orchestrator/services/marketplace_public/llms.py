@@ -3,7 +3,7 @@
 Active ``llm_models`` rows, one per route (a serving provider and a model id), in the member LLMs tab's
 default order (``api/llm_marketplace.py`` ``browse_catalog``: most installed, featured, then by name),
 with the id as the last tie. The member answer also says whether THIS workspace installed a route and
-whether it holds a key for its provider (``_get_installed_ids``, ``_get_available_providers``): both are
+whether it can call its provider (``_get_installed_ids``, ``callable_providers``): both are
 a workspace's, so neither is called, and no workspace model, API key or credential is read. The query
 names its columns, so a route's temperatures, plan, external id, sourcing and recommendations are never
 read either.

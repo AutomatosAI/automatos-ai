@@ -57,14 +57,14 @@ script too) and raises with the count and what to do. Otherwise it drops ``chat_
 ``chats.room_kind``, and puts ``check_chat_kind`` back to ``user`` and ``auto``.
 
 Revision ID: prd289_w1_rooms_20261202
-Revises: prd285_w4_models_per_workspace_20261202
+Revises: prd288_w1_module_host_20261202
 Create Date: 2026-12-02
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "prd289_w1_rooms_20261202"
-down_revision = "prd285_w4_models_per_workspace_20261202"
+down_revision = "prd288_w1_module_host_20261202"
 branch_labels = None
 depends_on = None
 

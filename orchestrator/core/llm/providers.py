@@ -118,6 +118,9 @@ class ProviderSpec:
     endpoint_form: str = ENDPOINT_AS_GIVEN  # how a key's saved endpoint is normalised
     # The config.py attribute holding the install's own endpoint, for a provider whose key carries one.
     install_endpoint_key: Optional[str] = None
+    # PRD-287 R7: the config.py switch that must be on for the env key to count for chat calls, for a
+    # provider whose env key other services share (Bedrock's AWS_ACCESS_KEY_ID is also the file store's).
+    env_key_switch: Optional[str] = None
 
     @property
     def chat(self) -> bool:
@@ -213,6 +216,7 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,
         enum_value="aws_bedrock", env_key="AWS_ACCESS_KEY_ID", aliases=("aws_bedrock",),
         docs_url="https://console.aws.amazon.com/bedrock", workload_identity=True, embeddings=True,
+        env_key_switch="BEDROCK_USES_ENVIRONMENT_CREDENTIALS",
     ),
     ProviderSpec(
         slug="grok", label="Grok / xAI", kind=KIND_DIRECT, adapter=ADAPTER_GROK,
@@ -316,6 +320,18 @@ def platform_key_allowed(provider: Optional[str], billing: Optional[bool] = None
     return not (spec.byok_only and billing)
 
 
+# PRD-287 D14: why a workspace's own key is refused while the install keeps keys to itself.
+WORKSPACE_KEYS_REFUSED = (
+    "This install does not allow a workspace's own model keys: its models run on the install's keys."
+)
+
+
+def workspace_keys_allowed() -> bool:
+    """May a workspace use a model key of its own (``WORKSPACE_KEYS_ALLOWED``, PRD-287 D14)? Off, the routes
+    that save a key or switch one on refuse, and the key resolver never reads a workspace's own key."""
+    return bool(config.WORKSPACE_KEYS_ALLOWED)
+
+
 def platform_key_slugs(billing: Optional[bool] = None) -> List[str]:
     return [s.slug for s in _SPECS if platform_key_allowed(s.slug, billing)]
 
@@ -335,6 +351,23 @@ def env_api_key(provider: Optional[str]) -> Optional[str]:
     if spec is None or not spec.env_key:
         return None
     return getattr(config, spec.env_key, None) or None
+
+
+def env_chat_key(provider: Optional[str]) -> Optional[str]:
+    """The env key as the key of a chat call: ``env_api_key``, except for a provider whose env key other
+    services share (``env_key_switch``) while that switch is off. PRD-287 R7 (D22): the default compose
+    file sets ``AWS_ACCESS_KEY_ID`` to the file store's user, which is no Bedrock key. The key resolver's
+    env tier and ``install_lane`` read this, and a settings tier's chat call the same rule
+    (``env_key_counts_for_chat``), so what is offered and what is called agree. Bedrock embeddings and
+    object storage read the env key as before."""
+    return env_api_key(provider) if env_key_counts_for_chat(provider) else None
+
+
+def env_key_counts_for_chat(provider: Optional[str]) -> bool:
+    """False only for a provider whose env key other services share (``env_key_switch``) while that
+    switch is off (PRD-287 R7): its env key is then no key for a chat call."""
+    spec = get_spec(provider)
+    return not (spec is not None and spec.env_key_switch and not getattr(config, spec.env_key_switch, False))
 
 
 def runs_on_workload_identity(provider: Optional[str]) -> bool:
@@ -427,14 +460,28 @@ def install_endpoint(provider: Optional[str]) -> Optional[str]:
     return getattr(config, spec.install_endpoint_key, None) or None
 
 
-def install_can_call(provider: Optional[str]) -> bool:
-    """Can the install itself call this provider, with no workspace's key: an env key, the pod's
-    own role (PRD-278 US-103), or, for a provider whose key is optional, the install's own
-    endpoint (PRD-285 §5.3). Presence only: never the key."""
-    if env_api_key(provider) or runs_on_workload_identity(provider):
-        return True
+# How the install itself calls a provider with no workspace's key and no stored key (``install_lane``),
+# in the order the key resolver tries them (``key_resolver._platform_key``, then ``_role_key``).
+INSTALL_LANE_ENV = "env"                      # the config's env key
+INSTALL_LANE_OWN_ADDRESS = "install_server"   # the install's own model server's address, no key (PRD-285 §5.3)
+INSTALL_LANE_ROLE = "workload_identity"       # the pod's own cloud role (PRD-278 US-103)
+
+
+def install_lane(provider: Optional[str]) -> Optional[str]:
+    """Which of the install's own lanes serves this provider, or None: an env key (``env_chat_key``), then,
+    for a provider whose key is optional, the install's own endpoint (PRD-285 §5.3), then the pod's own
+    role (PRD-278 US-103). Presence only: never the key."""
+    if env_chat_key(provider):
+        return INSTALL_LANE_ENV
     spec = get_spec(provider)
-    return bool(spec and spec.key_optional and install_endpoint(provider))
+    if spec and spec.key_optional and install_endpoint(provider):
+        return INSTALL_LANE_OWN_ADDRESS
+    return INSTALL_LANE_ROLE if runs_on_workload_identity(provider) else None
+
+
+def install_can_call(provider: Optional[str]) -> bool:
+    """Can the install itself call this provider, with no workspace's key (``install_lane``)?"""
+    return install_lane(provider) is not None
 
 
 def _guards_endpoints(guarded: Optional[bool]) -> bool:
@@ -584,9 +631,11 @@ def describe_usage_provider(provider: Optional[str]) -> Dict[str, object]:
 
 def public_registry() -> Dict[str, object]:
     """The registry with the running edition's name, each provider's ``platform_key`` by its billing
-    and its endpoint's example and note by whether it guards a workspace's endpoint."""
+    and its endpoint's example and note by whether it guards a workspace's endpoint, and whether a
+    workspace may add a key of its own (``workspace_keys``, PRD-287 D14)."""
     capabilities = editions.current()
     return {
         "edition": editions.current_name(),
+        "workspace_keys": workspace_keys_allowed(),
         "providers": [to_public_dict(s, capabilities.billing, capabilities.guards_user_endpoints) for s in _SPECS],
     }

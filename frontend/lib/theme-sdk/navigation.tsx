@@ -2,7 +2,8 @@
  * PRD-261 A-10a — SDK area `navigation`: moving around the app without importing `next/*`.
  * `useHostRouter`, `useHostPathname` and `useHostSearchParams` wrap the App Router's own, `HostLink` is the host's
  * `next/link` (an https href opens in a new tab instead), the hrefs are core's own route
- * builders, and `useCoreNav` is the Studio menu after the host's filters.
+ * builders, and `useCoreNav` is the menu core serves (PRD-288 §9.4, lib/menu), already cut to
+ * this caller's edition, role and plan.
  *
  * Every href is checked (internal/href.ts): a path inside the app, or https out of it. A theme
  * that hands the router or a link anything else gets a TypeError, never a navigation.
@@ -11,11 +12,10 @@ import { forwardRef, useMemo, type AnchorHTMLAttributes, type ReactNode } from '
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 
-import { useWorkspaceOptional } from '@/components/workspace-provider'
-import { useSystemRoleOptional } from '@/contexts/role-context'
-import { resolveActiveMenuId } from '@/lib/studio-menu'
+import { resolveActiveEntryId } from '@/lib/menu/active'
+import { getMenuState, useMenuState } from '@/lib/menu/store'
 
-import { buildCoreNav, type CoreNav } from './internal/core-nav'
+import { EMPTY_CORE_NAV, buildCoreNav, type CoreNav } from './internal/core-nav'
 import { assertInternalHref, isExternalHref, isInternalHref } from './internal/href'
 
 export {
@@ -98,16 +98,17 @@ export const HostLink = forwardRef<HTMLAnchorElement, HostLinkProps>(function Ho
   throw new TypeError(`Automatos theme SDK: HostLink cannot link to "${String(href)}".`)
 })
 
-/** The core nav for this caller: the Studio menu after the edition, role and plan filters. */
+/**
+ * The core nav for this caller: the served menu, which core cut to the edition, role and plan.
+ * Empty (and frozen) until a menu is known.
+ */
 export function useCoreNav(): CoreNav {
-  const workspace = useWorkspaceOptional()?.workspace
-  const exposure = workspace?.exposure
-  const roomsOn = workspace?.rooms === true
-  const isAdmin = useSystemRoleOptional()?.isAdmin === true
-  return useMemo(() => buildCoreNav({ isAdmin, exposure, features: { rooms: roomsOn } }), [isAdmin, exposure, roomsOn])
+  const { menu } = useMenuState()
+  return useMemo(() => (menu === null ? EMPTY_CORE_NAV : buildCoreNav(menu)), [menu])
 }
 
-/** The id of the core nav item `pathname` belongs to, or null. */
+/** The id of the core nav item `pathname` belongs to, or null (also before a menu is known). */
 export function resolveActiveNavId(pathname: string): string | null {
-  return resolveActiveMenuId(pathname)
+  const { menu } = getMenuState()
+  return menu === null ? null : resolveActiveEntryId(menu, pathname)
 }

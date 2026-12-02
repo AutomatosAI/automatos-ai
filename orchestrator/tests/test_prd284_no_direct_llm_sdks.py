@@ -36,10 +36,10 @@ SKIPPED_DIRS = frozenset({"__pycache__", ".venv", "venv", "node_modules", ".pyte
 # Exact existing guarded call sites: (relative_path, enclosing_function) -> (count, reason).
 ALLOWLIST: Dict[Tuple[str, str], Tuple[int, str]] = {
     ("api/memory_stats.py", "_consolidated_content"): (1, "Guarded by enforce_install_chat_model('openrouter', config.LLM_MODEL)."),
-    ("api/user_api_keys.py", "_check_openai"): (1, "BYOK live-check; routes enforce _enforce_install_provider."),
-    ("api/user_api_keys.py", "_check_anthropic"): (1, "BYOK live-check; routes enforce _enforce_install_provider."),
-    ("api/user_api_keys.py", "_check_openai_compatible"): (1, "BYOK live-check; routes enforce _enforce_install_provider."),
-    ("api/user_api_keys.py", "_check_azure"): (1, "BYOK live-check; routes enforce _enforce_install_provider."),
+    ("core/llm/key_check.py", "_check_openai"): (1, "BYOK live-check; its callers hold the install lock (_enforce_install_provider)."),
+    ("core/llm/key_check.py", "_check_anthropic"): (1, "BYOK live-check; its callers hold the install lock (_enforce_install_provider)."),
+    ("core/llm/key_check.py", "_check_openai_compatible"): (1, "BYOK live-check; its callers hold the install lock (_enforce_install_provider)."),
+    ("core/llm/key_check.py", "_check_azure"): (1, "BYOK live-check; its callers hold the install lock (_enforce_install_provider)."),
     ("core/services/plugin_security_scanner.py", "llm_security_scan"): (1, "Guarded by check_install_chat_model('anthropic', model)."),
     ("modules/rag/ingestion/multimodal/processors.py", "create_multimodal_processor"): (1, "Guarded by check_install_provider('openai')."),
     ("services/themes/llm_stage.py", "_client_call"): (1, "Guarded by check_install_chat_model('anthropic', ...)."),

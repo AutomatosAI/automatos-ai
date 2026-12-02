@@ -1,7 +1,8 @@
 """PRD-285 Wave 4 (US-402, §5.12): prd285_w4_models_per_workspace_20261202, the story's one migration.
 
-* The revision chains onto ``prd286_w2_added_to_disconnected_20261201``, and PRD-289 Wave 1's
-  ``prd289_w1_rooms_20261202`` chains onto it and is the one head both head pins name
+* The revision chains onto ``prd286_w2_added_to_disconnected_20261201``; PRD-287 Wave 1's
+  ``prd287_w1_key_state_and_facts_20261202`` chains onto it, PRD-288 Wave 1's ``prd288_w1_module_host_20261202`` onto that,
+  and PRD-289 Wave 1's ``prd289_w1_rooms_20261202`` onto that, the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade bounds its wait for the lock (``lock_timeout``, for its transaction only, set back to the
   default as its last statement), takes the lock, refuses in a server-side block while a row on a
@@ -40,7 +41,8 @@ from core.models.core import LLMModel
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd285_w4_models_per_workspace_20261202", "prd286_w2_added_to_disconnected_20261201"
-HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, chained onto this one
+CHILD = "prd287_w1_key_state_and_facts_20261202"  # PRD-287 Wave 1's revision, on this one
+HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on PRD-288 Wave 1's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 RULE = "uq_llm_models_provider_model"
 NEW_RULE = "UNIQUE NULLS NOT DISTINCT (serving_provider, model_id, workspace_id)"
@@ -101,11 +103,14 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd286_w2_and_prd289_w1_chains_onto_it():
+def test_the_revision_chains_onto_prd286_w2_and_prd287_w1_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # PRD-289 Wave 1 chained prd289_w1_rooms_20261202 onto this revision, so the one head is PRD-289 Wave 1's.
+    # PRD-287 Wave 1 chained prd287_w1_key_state_and_facts_20261202 onto this revision, and PRD-288 Wave 1
+    # prd288_w1_module_host_20261202 onto that, and PRD-289 Wave 1 prd289_w1_rooms_20261202 onto that, so
+    # the one head is PRD-289 Wave 1's (tests/test_prd289_w1_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")

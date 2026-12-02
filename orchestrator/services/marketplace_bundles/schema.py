@@ -9,6 +9,11 @@ A package member's ``type`` says which member spec it follows. A Playbook's agen
 agent of the bundle and carries its prompt_template; its document step names none (validate.py
 checks both).
 
+A module's manifest (PRD-288 §9.1) is a bundle of type 'module' on the same envelope. Only its shape is
+checked here; the module host checks its meaning (services/module_host/manifest.py). The Marketplace
+never carries one: the items feed reads FEED_TYPES only, so a catalogue entry of type 'module' is
+skipped as an unknown type is.
+
 Stricter than K8's text, from the US-270-11c reviews: a package's setup objects take only the keys
 the seeds write and the web reads (K8 allowed any key on a pattern, which no allowlist covers); a
 plugin's scan report says only what the scanner says of a plugin it calls safe; a finding's file is
@@ -165,6 +170,35 @@ SCAN_SUMMARY_MAX = 4000
 SCANNED_AT_MAX = 32
 SCANNED_AT_PATTERN = (r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
                       r"(?:Z|[+-][0-9]{2}:[0-9]{2})?$")
+
+# A module's manifest (PRD-288 §9.1), on the unchanged envelope: its id is the body's ``id``, never the
+# envelope's externalId (D12). The shape holds the structure and every cap; the names the module host
+# reads (the id, the module ids it needs, each socket, form, path, permission key and scope) keep only
+# their caps here, and the host checks their grammar, so its refusal can name the name that broke it
+# (services/module_host/manifest.py). The id's cap is the namespace's 20 characters, a dot and the
+# slug's 30; a permission key's is that id, ':' and a name of 32.
+MODULE_TYPE = "module"
+MODULE_SCHEMA = "automatos-module/v1"
+MODULE_ID_MAX = 51
+MODULE_NEEDS_MAX = 20
+MODULE_PARTS_MAX = 50
+MODULE_PERMISSIONS_MAX = 20
+MODULE_PERMISSION_MAX = MODULE_ID_MAX + 1 + 32
+MODULE_SCOPES_MAX = 20
+MODULE_SCOPE_MAX = 64
+MODULE_SOCKET_MAX = 32
+MODULE_FORM_MAX = 16
+MODULE_FILES_MAX = 100
+MODULE_PATH_MAX = 255
+MODULE_SHA256_LENGTH = 64
+MODULE_SHA256_PATTERN = r"^[0-9a-f]{64}$"
+MODULE_CORE_RANGE_MAX = 40
+MODULE_CORE_RANGE_PATTERN = r"^>=(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$"
+# A service part's chart and images (ENT-010): an OCI reference, such as registry/name:tag or
+# name@sha256:digest; no space, no scheme's '//' and no control character.
+MODULE_REFERENCE_MAX = 255
+MODULE_REFERENCE_PATTERN = r"^(?!.*//)[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$"
+MODULE_IMAGES_MAX = 20
 
 # A skill a package names, by its name: any text but a control character.
 SKILL_REF_NAME_PATTERN = r"^[^\x00-\x1f\x7f]{1,255}$"
@@ -390,11 +424,43 @@ PLUGIN_SPEC = obj({
     "scan": SCAN_SPEC,
 })
 
+MODULE_ID_TEXT = text(MODULE_ID_MAX, min_len=1)
+
+MODULE_PART_SPEC = obj({
+    "socket": text(MODULE_SOCKET_MAX, min_len=1),
+    "form": text(MODULE_FORM_MAX, min_len=1),
+    "files": listing(obj({
+        "path": text(MODULE_PATH_MAX, min_len=1),
+        "sha256": text(MODULE_SHA256_LENGTH, pattern=MODULE_SHA256_PATTERN),
+    }), MODULE_FILES_MAX),
+    "chart": text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN),
+    "images": listing(text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN), MODULE_IMAGES_MAX, min_items=1),
+    "needs": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+}, optional=("files", "chart", "images", "needs"))
+
+MODULE_SPEC = obj({
+    "schema": choice((MODULE_SCHEMA,)),
+    "id": MODULE_ID_TEXT,
+    "needs": obj({
+        "core": text(MODULE_CORE_RANGE_MAX, pattern=MODULE_CORE_RANGE_PATTERN),
+        "modules": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+        "optional": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+    }),
+    "parts": listing(MODULE_PART_SPEC, MODULE_PARTS_MAX, min_items=1),
+    "permissions": listing(text(MODULE_PERMISSION_MAX, min_len=1), MODULE_PERMISSIONS_MAX),
+    "scopes": listing(text(MODULE_SCOPE_MAX, min_len=1), MODULE_SCOPES_MAX),
+})
+
 # One spec per bundle type; the types a reader knows are the ones with a spec.
 TYPE_SPECS: Mapping[str, Spec] = MappingProxyType({
     "agent": _envelope("agent", AGENT_SPEC),
     "playbook": _envelope("playbook", PLAYBOOK_SPEC),
     "package": _envelope("package", PACKAGE_SPEC),
     "plugin": _envelope("plugin", PLUGIN_SPEC),
+    MODULE_TYPE: _envelope(MODULE_TYPE, MODULE_SPEC),
 })
 BUNDLE_TYPES: Tuple[str, ...] = tuple(TYPE_SPECS)
+# The types Automatos Cloud's catalogue carries as item entries, which the items feed reads and the Sync
+# fetches and imports (items_feed.py). A module is not one of them: a catalogue entry of type 'module' is
+# skipped as an unknown type is (PRD-288 §9.1).
+FEED_TYPES: Tuple[str, ...] = ("agent", "playbook", "package", "plugin")

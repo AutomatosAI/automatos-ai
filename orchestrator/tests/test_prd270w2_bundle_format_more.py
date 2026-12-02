@@ -60,6 +60,8 @@ K8_FIELDS_HOLDING_A_PART = {
     "plugin.plugin.tokenEstimate": "a count of model tokens, not a credential",
     "ref.templateId": "a reference to a seeded Playbook by its public template id",
     "ref.modelId": "a reference to a model by its public id",
+    "module.module.id": "a module's public name, <namespace>.<slug> (PRD-288 D12), never a row's id",
+    "module.module.parts[].files[].path": "a file's place inside the module's own package, never a path on a host",
 }
 # One target of each reference kind, in a form every field taking that kind accepts.
 TARGETS = {
@@ -145,7 +147,8 @@ def test_the_package_and_plugin_specs_are_k8s():
     assert set(plugin) == {"slug", "longDescription", "author", "license", "contents", "recommendedModels",
                            "tokenEstimate", "scan"}
     assert set(_fields(plugin["contents"])) == {"skills", "commands", "agents", "hooks"}
-    assert schema.BUNDLE_TYPES == ("agent", "playbook", "package", "plugin")
+    assert schema.BUNDLE_TYPES == ("agent", "playbook", "package", "plugin", "module")  # PRD-288: a module's manifest
+    assert schema.FEED_TYPES == ("agent", "playbook", "package", "plugin")  # the catalogue never carries a module
 
 
 def _core_member_types() -> tuple:

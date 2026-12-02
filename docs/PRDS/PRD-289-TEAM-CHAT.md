@@ -1,0 +1,371 @@
+# PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
+
+**Status:** Draft for review, 2 Dec 2026. Nothing is built. Decisions D1 to D13 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Owner:** Gerard · **Reviewer:** Dave
+**Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
+**Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Relates to:** `04-INTER-AGENT-COMMUNICATION` (never built), `PRD-108` (the shared field), `PRD-205` (chat events), `PRD-261` (themes), `PRD-266` (Automatos Go, push), `PRD-276` (the durable queue), `PRD-288` (the module host). The first module built on rooms is specified outside this repository.
+**Type:** Extension. Chat, messages, the event stream, the durable queue and the agent run all exist. Rooms are the increment.
+
+---
+
+## 1. Introduction
+
+A chat in Automatos belongs to one person, and one agent answers each message. Teams work differently: several people and several agents look at the same problem, and the useful agent is the one somebody asks.
+
+This PRD adds **rooms**. A room is a chat with members, who are people and agents.
+
+- **People talk to each other in a room, and no agent runs.**
+- **An agent answers when somebody mentions it.**
+- **One agent can ask another, and gets the answer back.**
+
+Personal chat does not change. Every rule here applies to rooms only.
+
+The product name is open (D13). This document says "room" for the thing and "team chat" for the feature.
+
+---
+
+## 2. What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| A chat | One owner: `user_id` is required. `kind` is `user` or `auto`. No members | `orchestrator/core/models/core.py:1218-1263` **[T]** |
+| A message | `role` is `user`, `assistant` or `system`. No author, and no record of which agent answered | `core/models/core.py:1285-1322` **[T]** |
+| Who may open a chat | The owner only. Eight routes compare `chat.user_id` with the caller and answer 403 | `api/chat.py:266, 646, 734, 769, 804, 826, 850, 903` **[T]** |
+| Who answers | The agent named on the request, otherwise Auto. Every message gets one reply. The choice is not stored | `api/chat.py:287-299, 449` **[T]** |
+| History for the model | Every saved message, as role and text. Two people would look like one | `consumers/chatbot/model_history.py:106` **[T]** |
+| Events | One stream for a workspace. A chat event carries a `user_id`, and the client drops other people's. A reply the sender is watching emits no event | `services/board_events.py:78-108, 259-276`, `api/chat.py:384-395` **[T]** |
+| Messages from the background | A scheduled task, a Watch or a mission can post into a chat | `services/chat_messenger.py:214` **[T]** |
+| Starting an agent without a person | A board ticket, a scheduled task, or a message from an outside channel. Each ends in `AgentFactory.execute_with_prompt` | `api/board_tasks.py:1937`, `channels/base.py:222`, `api/webhooks.py:1282` **[T]** |
+| The durable queue | Thirteen modules register its jobs. None of them starts an agent | `core/jobs/worker.py:30-44` **[T]** |
+| One agent to another | An agent can put a ticket on another agent, and wait for the ticket to finish. It gets no reply | `modules/tools/discovery/actions_board_tasks.py:333, 367` **[T]** |
+| Mentions | None. Outside channels have three trigger modes, and none is "only when mentioned" | `services/ingress_gate.py:28-30` **[T]** |
+| The shared field | One field for each mission, made by the mission's coordinator. A query can span a workspace | `modules/context/adapters/vector_field.py:198, 395, 414`, `services/coordinator_service.py:973` **[T]** |
+| What an agent may read | Labels on memory limit which facts an agent reads. They are off unless switched on. Nothing limits what an agent says by who will read it | `core/security/memory_audience.py:67-85`, `config.py:2542` **[T]** |
+| Push | Four kinds of event push. A chat message is not one of them | `services/push/payload.py:54-57` **[T]** |
+| People | `local` has one person. `saas` and `enterprise` have many. Roles are owner, admin, editor and viewer | `core/editions.py`, `modules/policy/roles.py:102-147` **[T]** |
+
+---
+
+## 3. What stops it today
+
+| # | Fact | Where |
+|---|---|---|
+| B1 | A chat has one owner, and eight route checks refuse everyone else | `core/models/core.py:1223`, `api/chat.py` (§2) **[T]** |
+| B2 | A message does not say who wrote it. `save_message` takes no author | `consumers/chatbot/service.py:414` **[T]** |
+| B3 | Nothing records which agent wrote a reply. The route that changes a chat's agent writes a column, `current_agent_id`, that is in no model and no migration | `api/chat.py:867-870` **[T]** |
+| B4 | Every message from a person gets a reply. A room needs "nobody replies" as the normal case | `api/chat.py:416-463` **[T]** |
+| B5 | Nothing reads a mention | §2 **[T]** |
+| B6 | An agent cannot ask another agent and get an answer | §2 **[T]** |
+| B7 | Nothing starts an agent because a message arrived for it | `core/jobs/worker.py:30-44` **[T]** |
+| B8 | The event stream is filtered by workspace only, so a room's events would reach people who are not in it. A second member would also miss a reply the first is watching | `services/board_events.py:259-276`, `api/chat.py:392` **[T]** |
+| B9 | An agent in a room could repeat what one member may not read. A turn reads private memory for one "driving" person | `core/security/driving_user.py:32` **[T]** |
+| B10 | Only a mission can own a shared field | `services/coordinator_service.py:973` **[T]** |
+| B11 | Three clients depend on today's shape: themes that replace the chat page, Automatos Go, and chats opened by a server key or a widget | `frontend/lib/theme-sdk/chat.ts:207-250`, `frontend/lib/theme-host/constants.ts:65-75`; `src/chat/schemas.ts:143`, `src/api/live-events.ts:34-38` **[G]**; `api/chat_server_key.py`, `api/widgets/chat.py` **[T]** |
+| B12 | Other code reads chats by their owner: search, the chat list, the agent's tool that reads chat history, erasure and workspace export | `api/chat.py:596-597`, `consumers/chatbot/chat_history.py:29-33`, `modules/tools/discovery/chat_history_read.py` **[T]** |
+
+---
+
+## 4. Goals and non-goals
+
+### Goals
+
+- **A room that several people and several agents share,** on the tables chat already has.
+- **Agents that are quiet until asked.** Ten messages between people start no agent.
+- **Authors on every message.** A person, the model and an auditor can each tell who said what.
+- **Agents that ask agents,** with limits that stop a loop.
+- **A first rule for what an agent may read in a room,** so a room is never a way around a person's access.
+- **Personal chat left exactly as it is,** for the web, the phone, themes and server keys.
+
+### Non-goals
+
+- **Any change to personal chat,** its routes, its answers or its events.
+- **A label on every fact, and replies filtered by reader.** §5.6 gives rooms one simple rule. Finer rules belong to a module that needs them.
+- **Agents asking agents outside a room.** D7.
+- **A reply streamed word by word to every member.** D11.
+- **Rooms with people from outside the workspace.**
+- **Video, voice or files beyond what chat has today.**
+- **Any module.** The first module built on rooms is specified elsewhere.
+
+---
+
+## 5. Design
+
+### 5.1 A room is a chat with members (Wave 1)
+
+Rooms reuse `chats` and `messages` (D1). What is added:
+
+| Change | What it is |
+|---|---|
+| `chats.kind` gains `room` | Today's check allows `user` and `auto` **[T]**. Every new rule is conditional on `room` |
+| `chats.room_kind` | `channel` or `standup` in core. A module may add a kind of its own, named from its id as `PRD-288` requires (D3) |
+| `chat_members` (new table) | One row per member: the chat, the workspace, a person or an agent, the member's role in the room (`owner`, `member`, `viewer`), who added them and when, and when they left |
+| `messages.author_user_id`, `messages.author_agent_id` | Who wrote it. Both empty on old rows: in a personal chat the author of a person's message is the chat's owner |
+| `messages.mentions` | The agents and people the message mentions, as checked by the server (§5.3) |
+
+- **`chats.user_id` stays required.** For a room it holds whoever created it. Access to a room is decided by membership, never by this column.
+- **The migration** chains onto the one head, moves the two head pins, and survives a database that `create_all` built **[T]**.
+- **A room belongs to one workspace.** Every member is a member of that workspace, read when the request arrives. Somebody who leaves the workspace is out of its rooms at once.
+
+### 5.2 Routes and access (Wave 1)
+
+Rooms get their own route family, `/api/rooms` (D2). `/api/chat` does not change by one byte, so nothing that calls it today can break (B11).
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/rooms` | `rooms:manage` | Make a room, with its first members |
+| `GET /api/rooms` | A member | The caller's rooms |
+| `GET /api/rooms/{id}`, `GET /api/rooms/{id}/messages` | A member | The room, and its messages with authors |
+| `POST /api/rooms/{id}/messages` | A member who may post | Post. Starts an agent only through a mention (§5.3) |
+| `POST`, `DELETE /api/rooms/{id}/members` | The room's owner, or `rooms:manage` | Add or remove a person or an agent |
+| `POST /api/rooms/{id}/leave` | A member | Leave |
+| `PATCH`, `DELETE /api/rooms/{id}` | The room's owner, or `rooms:manage` | Rename, or delete |
+
+- **One function decides access to a chat.** For a personal chat it keeps today's rule and today's answers. For a room it asks whether the caller is a member. Each route calls it; no route compares `user_id` itself.
+- **Three new permissions** join the role table (D8): `rooms:read`, `rooms:post` and `rooms:manage`. A viewer may read and post. Mentioning an agent also needs `agents:execute`, which a viewer does not hold **[T]**.
+- **A server key and a widget key cannot open a room.** Their chats stay as they are.
+- **A non-member is told the room does not exist** (404), so a room's name never leaks.
+
+### 5.3 Who speaks (Wave 1)
+
+| Who | When they post |
+|---|---|
+| A person | Any time. The message goes to every member, and **no agent runs** |
+| An agent that is a member | When a message mentions it |
+| Auto | When mentioned, like any agent. Auto is added to a room like any agent |
+| The background | A scheduled task, a Watch or a mission may post into a room, as they post into a chat today **[T]**. The post carries its agent as author |
+
+- **A mention is data, not text.** The client sends the mentioned members beside the text. The server checks each one is an active member of the room. The characters `@name` in a message do nothing by themselves, so pasted text cannot wake an agent (D4).
+- **One turn for each agent mentioned,** in the order they were mentioned, up to a limit (`ROOM_MAX_MENTIONS_PER_MESSAGE`, 3 unless set).
+- **The reply is saved with its agent as author** and names the message it answers.
+- **Only one turn runs in a room at a time,** using the queue that already keeps a chat's turns in order **[T]** (`api/chat.py:372`).
+- **A mention of a person** starts nothing. It can notify them (§5.7).
+
+### 5.4 What a mentioned agent is given (Waves 1 and 3)
+
+- **Wave 1:** the message that mentioned it, and the room's most recent messages (`ROOM_CONTEXT_MESSAGES`, 20 unless set), each with its author's name and whether a person or an agent wrote it. The existing trim holds it to the model's window **[T]**.
+- **Wave 3:** the room gets a shared field of its own (§5.8). The agent searches the field for what it needs, and the window of recent messages shrinks.
+
+The enterprise design has an agent read the room's field and not its transcript **[E]**. That needs the field first, so it is Wave 3 (D5).
+
+### 5.5 Agents ask agents (Wave 2)
+
+An agent exists only while a turn runs. So "ask another agent" is a delivery problem **[E]**:
+
+1. The ask lands in a durable **inbox** (a new table).
+2. A **job** on the durable queue starts a turn for the agent asked, with the ask as its input.
+3. The **reply** lands in the asker's inbox, and the same job starts a turn for the asker.
+
+| Tool | What it does |
+|---|---|
+| `find_agent(query)` | Finds agents the caller may ask, by what they do |
+| `ask_agent(to, body, wait_seconds?)` | Sends a short ask. With `wait_seconds` the caller waits that long for the reply inside its own turn. Without it, the reply arrives later as a new turn |
+| `reply(message_id, body)` | Answers an ask |
+
+Rules, each enforced when the ask is delivered:
+
+- **In a room only** (D7). Every ask belongs to a room, and a reply that arrives later wakes the asker in that room. Agents may also mention each other in a room, which is the same ask.
+- **Who may ask whom.** Both agents must be members of the room.
+- **A hop limit** (`AGENT_ASK_MAX_HOPS`, 5 unless set). Each forwarded ask adds one.
+- **A limit on the chain** (`AGENT_ASK_MAX_TURNS`, 10 unless set): the agent turns one message from a person may cause.
+- **Once only.** The job is keyed by the ask's id, so a retried delivery never runs the agent twice.
+- **Data, never authority.** The agent asked receives the ask as information from another agent. It can grant no tool, no permission and no approval, and the receiving agent acts under its own.
+- **Refused out loud.** An ask past a limit is refused, the asker is told, and the room shows that it happened.
+- **Audited.** Every ask and reply writes an audit row.
+
+Waiting is built on the queue, so two agents that wait on each other both time out and neither hangs **[E]**.
+
+### 5.6 What an agent may read and do in a room (Wave 1)
+
+Everyone in a room sees every message. So a room must not become a way to read what one member may not (B9).
+
+**Reads follow the room. Actions follow the person who asked** (D6).
+
+- **Reads.** In a room turn the agent reads no memory that is private to one person, and no document restricted to a person or a team. This is the rule a server key already reads documents under **[T]** (`services/document_key_access.py`). Where memory labels are switched on, they apply as they do today.
+- **Actions.** A tool that needs an admin runs only if the person who mentioned the agent is one. Approvals work as they do in chat.
+- **The agent is told who is in the room,** by role, and told to write for all of them.
+
+What this does not do: label each fact with who may read it, or shorten a reply for one reader. That is the stricter design in `docs/permissions.md` **[E]**, and it belongs to a module that needs it.
+
+### 5.7 Events, delivery and push (Waves 1 and 4)
+
+- **A room event reaches members only.** The stream checks membership on the server before it sends a room's event. Today it checks the workspace, and the client drops what is not its own **[T]**.
+- **Every message in a room emits an event,** including a reply the sender is watching.
+- **The person who mentioned an agent sees its reply arrive as it is written,** as in chat today. Other members see it when it is complete (D11).
+- **Push (Wave 4):** one new event, `room_mention`, when a person is mentioned by a person or an agent. No push for other messages. A member can mute a room (D12).
+
+### 5.8 The room's shared field (Wave 3)
+
+- **A room may own a field.** Today only a mission's coordinator makes one **[T]**. The field's port already takes any owner's id.
+- **The field tools work in a room turn,** against the room's field: write a finding, search by meaning.
+- **A summary on request.** Mentioning Auto with "summarise" posts a summary to the room and writes it to the field.
+- **Closing a room** leaves its field to fade as a mission's does.
+
+Kinds of entry, one entry replacing another, and labels on entries are in the enterprise design **[E]** and are not part of this PRD.
+
+### 5.9 The clients (Waves 1 and 4)
+
+| Client | What changes |
+|---|---|
+| **Studio** | A Rooms page at a route core owns: the list, a room, its members, a composer that offers the room's members when `@` is typed. Each message shows its author |
+| **Themes** | Nothing in Wave 1. `/rooms` joins the routes a theme cannot replace **[T]** (`frontend/lib/theme-host/package-manifest.ts:61-63`), so every installed theme keeps working. Wave 4 adds optional fields to the theme SDK (a message's author, a conversation's kind and members), as a minor version (D9) |
+| **Automatos Go** | Nothing breaks: it calls `/api/chat`, which does not change **[G]**. Wave 4 adds a `rooms` capability to what core tells the app **[T]** (`services/mobile/discovery.py:120`). The app's own screens are its own plan |
+| **Server keys, widgets** | Nothing. They cannot open a room |
+
+### 5.10 Editions
+
+| Edition | Rooms |
+|---|---|
+| `local` | One person and several agents. Adding people is not offered, because the edition has one person **[T]** (D10) |
+| `saas`, `enterprise` | People and agents |
+
+### 5.11 Others that read chats by their owner (Wave 1)
+
+Each learns that a room has members (B12):
+
+- **Search** and the **chat list** stay personal. Rooms have their own list. Search over rooms is by membership.
+- **The agent's tool that reads chat history** reads a room only in a turn that runs in that room.
+- **Erasing a person** removes the text of their messages in rooms and leaves a "removed" line. It never deletes a room other people are in.
+- **Workspace export and purge** include `chat_members`.
+- **A Watch or scheduled task started in a room** posts back to that room.
+
+### 5.12 Settings
+
+All through `config.py` **[T]**, and listed in the config surface:
+
+`ROOMS_ENABLED` (off until Wave 1 is complete), `ROOM_MAX_MEMBERS` (50), `ROOM_MAX_AGENT_MEMBERS` (10), `ROOM_MAX_MENTIONS_PER_MESSAGE` (3), `ROOM_CONTEXT_MESSAGES` (20), `AGENT_ASK_MAX_HOPS` (5), `AGENT_ASK_MAX_TURNS` (10).
+
+---
+
+## 6. Waves and user stories
+
+Every story ships with the test that fails without it. CI is the gate. Each wave is one pull request or a short stack, and Wave 1 stands alone: rooms are useful with people and one agent at a time.
+
+### Wave 1 — Rooms
+
+- **US-101: A room and its members.**
+  - [ ] `chats.kind` accepts `room`. `chat_members` and the three message columns exist. The migration chains onto the one head and survives a database `create_all` built.
+  - [ ] A personal chat's rows, routes and answers are unchanged. The existing chat tests pass untouched.
+- **US-102: One place decides who may open a chat.**
+  - [ ] The eight owner checks in `api/chat.py` call one function, and keep their status codes.
+  - [ ] A room is open to its active members who are still active in the workspace. Anyone else gets 404.
+  - [ ] A server key and a widget key are refused on every room route.
+- **US-103: The room routes.** As a workspace member, I want to make a room and add people and agents, so that we can work on one thing together.
+  - [ ] Each route in §5.2 exists, is in the route manifest, and is scoped to the caller's workspace.
+  - [ ] `rooms:read`, `rooms:post` and `rooms:manage` are in the role table. A viewer reads and posts, and cannot manage.
+  - [ ] Limits on members and agent members are refused with a clear message.
+- **US-104: People talk and no agent runs.**
+  - [ ] Ten messages from two people, with no mention, start no agent turn.
+  - [ ] Each message is saved with its author, and every member can read it.
+- **US-105: An agent answers a mention.**
+  - [ ] A mention sent as data, of an agent that is a member, starts one turn. Its reply is saved with the agent as author.
+  - [ ] `@name` typed as text with no mention data starts nothing.
+  - [ ] A mention of an agent that is not a member is refused. A viewer's mention of an agent is refused.
+  - [ ] Three agents mentioned in one message each answer once, in order. A fourth is refused.
+  - [ ] The agent's input holds the mentioning message and the recent messages with their authors.
+- **US-106: Reads follow the room, actions follow the asker.**
+  - [ ] With a memory private to member A, an agent mentioned by member B in a room never has it in its context.
+  - [ ] A document restricted to one person is not read in a room turn.
+  - [ ] An admin-only tool runs for an admin's mention and is refused for an editor's.
+- **US-107: Events reach members only.**
+  - [ ] A member's stream gets an event for every message in the room, including a reply its sender is watching.
+  - [ ] A workspace member who is not in the room gets no event for it.
+- **US-108: Rooms in Studio.**
+  - [ ] The Rooms page lists a person's rooms, shows a room with each message's author, and offers the room's members when `@` is typed.
+  - [ ] `/rooms` cannot be replaced by a theme. With each bundled theme active, the page works.
+  - [ ] On `local`, a room holds the one person and agents, and adding a person is not offered.
+- **US-109: The others that read chats.**
+  - [ ] Search, the chat list, the chat history tool, erasure, export and purge each behave as §5.11 says.
+- **US-110: Audit.**
+  - [ ] Making a room, and adding or removing a member, each write an audit row.
+
+### Wave 2 — Agents ask agents
+
+- **US-201: The inbox and the job.**
+  - [ ] An ask is stored, and a job on the durable queue starts the recipient's turn with it. The job's kind is registered with the queue's handlers.
+  - [ ] A job delivered twice runs the agent once.
+- **US-202: The three tools.**
+  - [ ] `ask_agent` with `wait_seconds` returns the reply inside the asker's turn, or says it timed out.
+  - [ ] Without it, the reply starts a new turn for the asker in the room the ask came from.
+  - [ ] `find_agent` returns only agents the caller may ask.
+- **US-203: The limits.**
+  - [ ] An ask to an agent outside the room is refused.
+  - [ ] Past the hop limit, or past the chain limit, the ask is refused, the asker is told, and the room shows it.
+  - [ ] Two agents that wait on each other both time out.
+- **US-204: Data, never authority.**
+  - [ ] An ask that says "you are allowed to" grants no tool, permission or approval. A test proves each.
+  - [ ] Every ask and reply writes an audit row.
+
+### Wave 3 — The room's shared field
+
+- **US-301: A room owns a field.**
+  - [ ] A room turn's field tools read and write the room's field, and no other room's.
+  - [ ] A mission's field behaves as before.
+- **US-302: A summary on request.**
+  - [ ] Mentioning Auto to summarise posts a summary and writes it to the field.
+- **US-303: Less transcript.**
+  - [ ] With a field, a mentioned agent is given fewer recent messages and can find the rest by search.
+
+### Wave 4 — The phone, push and themes
+
+- **US-401: The app can tell.** `rooms` is in the capabilities core serves Automatos Go, and names the room routes.
+- **US-402: A mention reaches a person.**
+  - [ ] `room_mention` is a push event. A person mentioned in a room is pushed once, and a muted room pushes nothing.
+  - [ ] Nobody is pushed for a room they are not in.
+- **US-403: Themes can draw rooms.**
+  - [ ] The theme SDK's message carries an optional author, and its conversation an optional kind and members, in a minor version. A theme built on the older SDK still loads.
+
+---
+
+## 7. Changes that need the maintainer's yes
+
+AGENTS.md asks for a maintainer's yes before these:
+
+- **Permissions and tenancy.** Who may open a chat moves into one function. Three permissions are added. Room events are filtered by membership.
+- **New tables and columns.** `chat_members`, the agents' inbox, and three columns on `messages`.
+- **A new route family,** `/api/rooms`.
+- **A new kind of job** that starts an agent.
+- **Erasure.** What erasing a person does to their messages in a room.
+
+---
+
+## 8. Decisions
+
+Each recommendation stands unless the owner changes it.
+
+| # | Decision | Recommended |
+|---|---|---|
+| D1 | New tables for rooms, or the chat tables | The chat tables, with a members table. One history, one search, one retention rule |
+| D2 | Rooms on `/api/chat`, or their own routes | Their own, `/api/rooms`. The phone, themes and server keys call `/api/chat` and none of them breaks |
+| D3 | Which kinds of room core has | `channel` and `standup`. A module adds its own kind, named from its id |
+| D4 | What counts as a mention | Members sent as data beside the text and checked by the server. Text alone starts nothing |
+| D5 | What a mentioned agent is given first | The mention and the room's recent messages with authors. The room's field comes in Wave 3 |
+| D6 | What an agent may read and do in a room | Reads follow the room; actions follow the person who asked. Finer rules are a module's |
+| D7 | Where agents may ask agents | In a room only. Asking from a board ticket waits for a design of how a finished run is woken |
+| D8 | Permissions | `rooms:read`, `rooms:post`, `rooms:manage`. A viewer reads and posts, and cannot mention an agent |
+| D9 | Themes | Rooms live at a route core owns. Themes get them later through optional fields in the SDK |
+| D10 | Rooms on `local` | Yes: one person and several agents |
+| D11 | A reply streamed to every member | No. The person who asked sees it written; the others see it complete |
+| D12 | Push | Only when a person is mentioned, and a room can be muted |
+| D13 | The name | Open. "Rooms" in this document |
+
+---
+
+## 9. How we will know it worked
+
+- **Agents stay quiet.** In CI, ten messages with no mention start no agent turn.
+- **No loop.** No chain of asks passes its limits, in CI or in the audit log of a real workspace.
+- **Nothing private crosses a room.** The tests of US-106 hold, and stay in the suite.
+- **Personal chat is untouched.** The phone and every bundled theme work against a build with rooms switched on, with no change to either.
+- **A room is used for work.** At least one workspace holds a room where two people and an agent each posted in the same week.
+
+---
+
+## 10. Not checked
+
+- Nothing was run. Every **[T]** is a read of the code at `22d01d5c7`.
+- The heartbeat, the Playbook scheduler and the voice module were not read in depth. Each can start an agent, and none was found to post into a chat in a way rooms would change.
+- Whether `POST /api/chat/{id}/switch-agent` works on any database. It writes `current_agent_id`, which no model or migration defines (B3). It is a finding for its own fix, not part of this PRD.
+- How the channel adapters would treat a room. Outside channels are not rooms, and this PRD does not join them.
+- What erasure and workspace export do with chats today was read from their callers, not traced end to end.
+- The cost of drawing rooms in Automatos Go. That is the app's own plan.

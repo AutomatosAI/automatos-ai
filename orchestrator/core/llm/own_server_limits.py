@@ -17,8 +17,9 @@ list: they use small time and size limits of their own (``CHECK_MAX_SECONDS``, `
 counted against the same workspace, and the list shows at most ``MAX_LISTED_MODELS`` models. The key
 check and the Test button name their workspace with :func:`checks_for`.
 
-On ``local`` nothing here applies, the install's own address (``OWN_MODEL_BASE_URL``) is never
-limited, and Azure's pinned calls are held to none of it.
+On ``local`` nothing here applies, and the install's own address (``OWN_MODEL_BASE_URL``) is never
+limited. Azure's pinned model calls are held to none of it; the key check of a key's own Azure endpoint
+is held to the check's limits (``key_check._check_azure``, PRD-287).
 """
 from __future__ import annotations
 

@@ -2,7 +2,8 @@
 
 /**
  * The one-time "API Key Created" dialog: the new secret with a copy button and the warning that
- * it will not be shown again.
+ * it will not be shown again. PRD-288: Settings › Modules shows a module's new key through it, with
+ * its own title and sentence.
  */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,23 +20,36 @@ import { Copy, AlertTriangle, Check } from "lucide-react";
 
 /** How long the copy button shows its tick after a copy. */
 const COPIED_FEEDBACK_MS = 2000;
+const DEFAULT_TITLE = "API Key Created";
+const DEFAULT_DESCRIPTION = "Copy your API key now. It will not be shown again.";
 
 interface CreatedKeyDialogProps {
   /** The new key's secret; the dialog is open while it is set. */
   createdKey: string | null;
   /** Forgets the secret (closes the dialog). */
   onClose: () => void;
+  /** The dialog's title; "API Key Created" when not given. */
+  title?: string;
+  /** The sentence under the title; the API keys one when not given. */
+  description?: string;
 }
 
 /** Shows a just-created key's secret once, with copy-to-clipboard; Done forgets it. */
-export function CreatedKeyDialog({ createdKey, onClose }: CreatedKeyDialogProps) {
+export function CreatedKeyDialog({
+  createdKey,
+  onClose,
+  title = DEFAULT_TITLE,
+  description = DEFAULT_DESCRIPTION,
+}: CreatedKeyDialogProps) {
   const [copied, setCopied] = useState(false);
 
   // ---------------------------------------------------------------------------
   // Copy to clipboard
   // ---------------------------------------------------------------------------
 
+  // A local install opened over plain http on a LAN has no clipboard: the key stays selectable in the field.
   function handleCopy(text: string) {
+    if (!navigator.clipboard) return;
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
@@ -58,11 +72,9 @@ export function CreatedKeyDialog({ createdKey, onClose }: CreatedKeyDialogProps)
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Check className="h-5 w-5 text-success" />
-            API Key Created
+            {title}
           </DialogTitle>
-          <DialogDescription>
-            Copy your API key now. It will not be shown again.
-          </DialogDescription>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">

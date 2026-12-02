@@ -41,7 +41,7 @@ import core.llm.key_resolver as kr
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
-from core.llm import endpoint_check
+from core.llm import endpoint_check, key_check
 from core.llm import own_server_models as own
 from core.llm import providers as registry
 from core.llm.own_server_catalog import sync_own_server_catalog
@@ -79,7 +79,7 @@ def sessions(monkeypatch):
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
     for module in (mp, osm):
-        monkeypatch.setattr(module, "_get_available_providers", lambda _db, _ws: {OWN})
+        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
     return sqlite_sessions()
 
 
@@ -291,12 +291,12 @@ class _KeysDB:
 @pytest.fixture
 def save(monkeypatch):
     async def _valid(*_a, **_k):
-        return uak.ApiKeyValidation(valid=True, message=uak.KEY_VALID, tested_at=datetime.utcnow())
+        return uak.ApiKeyValidation(valid=True, message=key_check.KEY_VALID, tested_at=datetime.utcnow())
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
-    monkeypatch.setattr(uak, "_validate_provider_key", _valid)
+    monkeypatch.setattr(uak, "validate_provider_key", _valid)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
 
@@ -322,10 +322,10 @@ def test_the_key_check_runs_in_a_worker_thread(monkeypatch):
 
     def _check(*_a):
         ran_on.append(threading.get_ident())
-        return uak.KEY_VALID
+        return key_check.KEY_VALID
 
-    monkeypatch.setattr(uak, "_live_check_for", lambda _provider: _check)
-    result = asyncio.run(uak._validate_provider_key(PAID, "sk-or-example"))
+    monkeypatch.setattr(key_check, "live_check_for", lambda _provider: _check)
+    result = asyncio.run(uak.validate_provider_key(PAID, "sk-or-example"))
     assert result.valid is True and ran_on and ran_on[0] != threading.get_ident()
 
 

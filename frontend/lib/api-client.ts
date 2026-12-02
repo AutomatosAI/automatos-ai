@@ -35,6 +35,13 @@ import type {
   SocialPostedResponse,
   SocialVoiceExample,
 } from './socials-results-types'
+import type {
+  ModuleInstallRequestResult,
+  ModuleRow,
+  ModuleSwitchOffResult,
+  ModuleSwitchOnResult,
+} from './modules/types'
+import { moduleOf, modulesOf } from './modules/rows'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
 import { cloudInstallGate } from './marketplace/cloud-install-gate'
@@ -3825,6 +3832,11 @@ class ApiClient {
     return this.request<{ installs: InstalledTheme[] }>('/api/themes/installed')
   }
 
+  /** GET /api/menu (PRD-288 §9.4): the menu for this caller, unchecked; hooks/use-menu.ts checks it. */
+  async getMenu(): Promise<unknown> {
+    return this.request<unknown>('/api/menu')
+  }
+
   /** PUT /api/themes/choice: the member's choice here; answers the active theme it gives (403 when members may not choose). */
   async putThemeChoice(choice: ThemeChoiceValue): Promise<unknown> {
     return this.request<unknown>('/api/themes/choice', { method: 'PUT', body: JSON.stringify({ choice }) })
@@ -4033,6 +4045,41 @@ class ApiClient {
   /** POST /api/admin/themes/revocations/sync/pull: Check now; 502 with the pull's error, 409 with no feed URL. */
   async pullThemeRevocations(): Promise<ThemeRevocationSyncStatus> {
     return this.request<ThemeRevocationSyncStatus>('/api/admin/themes/revocations/sync/pull', { method: 'POST' })
+  }
+
+  // ===== PRD-288 Wave 1: the module host (§9.3; every route is scoped to the caller's workspace) =====
+  /** GET /api/modules: every module the install knows, with its states for this workspace (any member). */
+  async getModules(): Promise<ModuleRow[]> {
+    return modulesOf(await this.request<unknown>('/api/modules'))
+  }
+
+  /** GET /api/modules/{id}: one module (any member); 404 for one the install does not know. */
+  async getModule(moduleId: string): Promise<ModuleRow> {
+    return moduleOf(await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}`))
+  }
+
+  /**
+   * POST /api/modules/{id}/on: switch it on with the scopes the person was shown (manage + step-up). Other
+   * scopes than the manifest's change nothing and the answer says to look again. The key's secret comes once.
+   */
+  async switchModuleOn(moduleId: string, scopes: readonly string[]): Promise<ModuleSwitchOnResult> {
+    return this.request<ModuleSwitchOnResult>(`/api/modules/${encodeURIComponent(moduleId)}/on`, {
+      method: 'POST',
+      body: JSON.stringify({ scopes }),
+    })
+  }
+
+  /** POST /api/modules/{id}/off: switch it off and revoke its key; nothing else is deleted (manage). */
+  async switchModuleOff(moduleId: string): Promise<ModuleSwitchOffResult> {
+    return this.request<ModuleSwitchOffResult>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
+  }
+
+  /** POST /api/modules/{id}/install-request: file one Task for the operator, or answer the one open (manage). */
+  async requestModuleInstall(moduleId: string): Promise<ModuleInstallRequestResult> {
+    return this.request<ModuleInstallRequestResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/install-request`,
+      { method: 'POST' },
+    )
   }
 }
 

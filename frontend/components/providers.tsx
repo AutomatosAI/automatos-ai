@@ -20,6 +20,7 @@ import { ChooseInstallProvider } from './settings/themes/choose-install'
 import { ThemeHostProvider } from './theme-host/theme-host-provider'
 import { ThemeLookRuntime } from './theme-host/theme-look-runtime'
 import { BriefOnOpen } from './proactive/brief-on-open'
+import { MenuLoader } from './layout/menu-loader'
 import { isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
 import { ResumeAfterSignIn } from './auth/resume-after-sign-in'
@@ -151,6 +152,8 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
               </ChooseInstallProvider>
               {/* PRD-268 US-W02: the day's brief, opened once per local date when a signed-in workspace loads. */}
               <BriefOnOpen />
+              {/* PRD-288 §9.4: the menu core serves, loaded once into the store every menu reads. */}
+              <MenuLoader />
               <Toaster position="top-right" richColors closeButton />
               <ResumeAfterSignIn />
             </WorkspaceProvider>

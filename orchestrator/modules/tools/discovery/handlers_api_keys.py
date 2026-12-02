@@ -6,6 +6,8 @@ List and revoke the workspace's SDK API keys (PRD-37) by delegating to
 between the dashboard and Auto. List returns masked prefixes only. There is
 no create handler (F151): a key's full value exists only in its create
 response, so keys are created in Settings, never through the LLM context.
+A module's key is not revoked here: switching its module off revokes it
+(PRD-288 D17), and revoke answers the same sentence the dashboard does.
 
 BYOK provider keys (api/user_api_keys.py) are deliberately NOT exposed as
 tools: adding one requires pasting a raw provider secret into the
@@ -18,6 +20,8 @@ from typing import Any, Dict
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+
+from core.services.api_key_service import ModuleKeyRevokeRefused
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,8 @@ async def revoke_api_key(db: Session, workspace_id: UUID, params: Dict[str, Any]
             return {"success": False, "error": "API key not found in this workspace"}
 
         return {"success": True, "key_id": str(key_uuid), "message": "API key revoked."}
+    except ModuleKeyRevokeRefused as refused:
+        return {"success": False, "error": refused.message}
     except Exception as exc:
         db.rollback()
         logger.error("[api_keys] revoke_api_key failed: %s", exc, exc_info=True)
