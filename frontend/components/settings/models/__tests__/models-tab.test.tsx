@@ -199,6 +199,25 @@ describe('the default model', () => {
     fireEvent.click(reset)
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/workspaces/current/orchestrator', { llm: INSTALL_DEFAULT }), WAIT)
   })
+
+  it('says it follows the install’s default when the read says so, and offers no reset', async () => {
+    setModelsWorld({ autoModel: INSTALL_DEFAULT, follows: true })
+    renderTab()
+    await settled()
+
+    await waitFor(() => expect(screen.getByTestId('model-field')).toHaveAttribute('data-follows', 'true'), WAIT)
+    expect(screen.getByRole('button', { name: RESET_TO_INSTALL })).toBeDisabled()
+  })
+
+  it('the default’s own model, chosen on purpose, does not read as following it', async () => {
+    setModelsWorld({ autoModel: INSTALL_DEFAULT, follows: false })
+    renderTab()
+    await settled()
+    await waitFor(() => expect(screen.getByTestId('model-field')).toHaveAttribute('data-model', INSTALL_DEFAULT.model_id), WAIT)
+
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-follows', 'false')
+    await waitFor(() => expect(screen.getByRole('button', { name: RESET_TO_INSTALL })).not.toBeDisabled(), WAIT)
+  })
 })
 
 describe('All models', () => {

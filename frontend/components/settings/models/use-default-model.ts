@@ -5,18 +5,17 @@
  * separate setting: this reads and saves the same route Auto's settings do, `GET`/`PUT
  * /api/workspaces/current/orchestrator`, whose `llm` block is the Auto row's model.
  *
- * "Follows this install's default" is not sent by the read: the server keeps it as a marker on the Auto row
- * (`core/llm/auto_model_sync`), and a save of the install's default pair keeps the row following it
- * (`workspace_saved_model_config`). So the tab compares the row's pair with the install's default
- * (`GET /api/models/platform-default`), and Reset saves that pair: the same thing Auto's settings' reset does.
- * A save sends only the pair, so Auto's other settings stay as they are.
+ * "Follows this install's default" is the read's own flag (`llm.follows_install_default`, the Auto row's marker,
+ * `core/llm/auto_model_sync`), the one Auto's settings show (`../auto-model-field.tsx`): a workspace that chose
+ * the default's model on purpose does not read as following it. Reset saves the install's default pair
+ * (`GET /api/models/platform-default`), which the server keeps following (`workspace_saved_model_config`): the
+ * same thing Auto's settings' reset does. A save sends only the pair, so Auto's other settings stay as they are.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { MODEL_CATALOG_KEY } from '@/components/models/catalog-query'
 import { apiClient } from '@/lib/api-client'
-import { canonicalProvider } from '@/lib/api/model-policy'
 import { fetchPlatformDefaultRoute } from '@/lib/llm-defaults'
 import type { ModelRoute } from '@/lib/llm-defaults'
 import { DEFAULT_RESET, DEFAULT_SAVED } from './models-copy'
@@ -27,13 +26,7 @@ export const PLATFORM_DEFAULT_KEY = ['platform-default-route'] as const
 
 /** As much of the orchestrator read as this tab uses. */
 export interface OrchestratorLlmRead {
-  llm?: { provider?: string | null; model_id?: string | null } | null
-}
-
-/** True when the two routes name the same model on the same provider. */
-export function sameRoute(stored: ModelRoute | null, installDefault: ModelRoute | null): boolean {
-  if (!stored?.model_id || !installDefault?.model_id) return false
-  return stored.model_id === installDefault.model_id && canonicalProvider(stored.provider) === canonicalProvider(installDefault.provider)
+  llm?: { provider?: string | null; model_id?: string | null; follows_install_default?: boolean } | null
 }
 
 function storedRoute(read: OrchestratorLlmRead | undefined): ModelRoute | null {
@@ -69,7 +62,7 @@ export function useDefaultModel() {
   return {
     route,
     installDefault,
-    follows: sameRoute(route, installDefault),
+    follows: Boolean(config.data?.llm?.follows_install_default),
     loading: config.isLoading,
     failed: config.isError,
     retry: () => void config.refetch(),

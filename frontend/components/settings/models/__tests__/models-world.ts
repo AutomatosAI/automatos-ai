@@ -48,9 +48,12 @@ export const INSTALL_DEPLOYMENT = {
 
 export interface ModelsWorld {
   workspaceKeys: boolean
+  /** Auto's model, and the read's flag for an Auto row still on the install's default. */
+  autoModel: { provider: string; model_id: string }
+  follows: boolean
 }
 
-const START: ModelsWorld = { workspaceKeys: true }
+const START: ModelsWorld = { workspaceKeys: true, autoModel: { provider: 'anthropic', model_id: 'claude-sonnet' }, follows: false }
 let state: ModelsWorld = START
 
 export function setModelsWorld(changes: Partial<ModelsWorld>): void {
@@ -79,7 +82,7 @@ const READS: Readonly<Record<string, () => unknown>> = {
   '/api/models/policy': () => ({
     locked: false, provider: null, allowed_models: [], default_model: null, system_model: null, embedding_model: null,
   }),
-  '/api/workspaces/current/orchestrator': () => ({ llm: { provider: 'anthropic', model_id: 'claude-sonnet' } }),
+  '/api/workspaces/current/orchestrator': () => ({ llm: { ...state.autoModel, follows_install_default: state.follows } }),
   '/api/models/platform-default': () => INSTALL_DEFAULT,
   '/api/marketplace/llm/azure/deployments': () => [DEPLOYMENT],
   '/api/models/azure/deployments': () => [INSTALL_DEPLOYMENT],
