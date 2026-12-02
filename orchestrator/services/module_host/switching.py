@@ -1,0 +1,176 @@
+"""A workspace manager switches a module on or off in their workspace (PRD-288 §4.4, §4.5, §9.3; US-103, US-104).
+
+**On** (``switch_on``), in one transaction under a lock on the workspace's row for the module
+(``locked_choice``: ``SELECT … FOR UPDATE``, the row made first when there is none), so two requests
+can never both mint a key:
+
+* already on: nothing changes and no key is minted;
+* refused with the reason, changing nothing, when the module is not allowed, not present or read-only,
+  when the scopes the person was shown are not exactly the manifest's (it says to look again), or when
+  a module it hard-needs is not on in this workspace (naming both);
+* otherwise the row is marked on, the module's key is minted when its manifest lists scopes
+  (``module_keys.add_module_key``) and an audit row is written. All three commit together.
+
+**Off** (``switch_off``), under the same lock: already off changes nothing; refused, naming both, while a
+module that hard-needs it is on in this workspace; otherwise the row is marked off, every active key of
+the module in this workspace is revoked, and an audit row is written, together. Nothing else is
+deleted: the row stays, and so do the tickets the key filed and the audit rows it left.
+
+Every read and write is scoped to the actor's workspace.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Optional, Sequence
+
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from core.models.module_host import ModulePackage, WorkspaceModule
+from services.module_host.errors import ManifestRefused
+from services.module_host.manifest import Manifest
+from services.module_host.module_keys import MintedKey, add_module_key, revoke_module_keys
+from services.module_host.packages import Actor, audit_row, manifest_of
+from services.module_host.states import ModuleState, state_of
+
+SWITCHED_ON = "module:switched_on"
+SWITCHED_OFF = "module:switched_off"
+
+SCOPES_CHANGED = ("The scopes of {module} have changed since they were shown to you. Look at them again, "
+                  "then switch it on.")
+CANNOT_SWITCH_ON = "{module} can't be switched on. {reason}"
+READ_ONLY_NOW = "{module} is read-only in this workspace, so it can't be switched on. {reason}"
+NEED_NOT_ON = "{module} needs the module {need}, which is not on in this workspace. Switch {need} on first."
+NEEDED_BY = "{needed_by} needs {module}, and it is on in this workspace. Switch {needed_by} off first."
+UNREADABLE = "The stored manifest of {module} no longer reads, so it can't be switched on."
+
+
+class SwitchRefused(Exception):
+    """A switch the host refuses; ``message`` is one sentence for a person. Nothing was changed."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+@dataclass(frozen=True)
+class SwitchedOn:
+    """The module's state after switching it on, and the key minted for it (None when none was)."""
+
+    state: ModuleState
+    key: Optional[MintedKey]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def locked_choice(db: Session, workspace_id: Any, module_id: str, *, create: bool) -> Optional[WorkspaceModule]:
+    """The workspace's row for the module, locked ``FOR UPDATE`` until the transaction ends; made first
+    when ``create`` and there is none (two requests that race make it once). None when absent."""
+    if create:
+        db.execute(pg_insert(WorkspaceModule.__table__)
+                   .values(workspace_id=workspace_id, module_id=module_id)
+                   .on_conflict_do_nothing(index_elements=["workspace_id", "module_id"]))
+    return (db.query(WorkspaceModule)
+            .filter(WorkspaceModule.workspace_id == workspace_id, WorkspaceModule.module_id == module_id)
+            .with_for_update().populate_existing().first())
+
+
+def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: Sequence[str]) -> SwitchedOn:
+    """Switch the module on in the actor's workspace and mint its key (module docstring).
+    ``SwitchRefused`` when it may not be; nothing is changed then."""
+    workspace_id, module_id = actor.workspace_id, package.module_id
+    choice = locked_choice(db, workspace_id, module_id, create=True)
+    state = state_of(db, workspace_id, package)
+    if state is not None and state.on.value:
+        db.commit()  # nothing changed; this ends the transaction and its lock
+        return SwitchedOn(state=_fresh_state(db, workspace_id, package), key=None)
+    refusal = UNREADABLE.format(module=module_id) if state is None else _on_refusal(db, state, shown_scopes)
+    if refusal is not None:
+        db.rollback()
+        raise SwitchRefused(refusal)
+    key = add_module_key(db, workspace_id, state.manifest)
+    choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
+    details = {"version": package.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None}
+    db.add(audit_row(actor, SWITCHED_ON, module_id, details, name=state.manifest.name))
+    db.commit()
+    return SwitchedOn(state=_fresh_state(db, workspace_id, package), key=key)
+
+
+def switch_off(db: Session, actor: Actor, package: ModulePackage) -> ModuleState:
+    """Switch the module off in the actor's workspace and revoke its keys (module docstring).
+    ``SwitchRefused`` while a module that needs it is on; nothing is changed then."""
+    workspace_id, module_id = actor.workspace_id, package.module_id
+    choice = locked_choice(db, workspace_id, module_id, create=False)
+    if choice is None or not choice.is_on:
+        db.commit()  # nothing changed; this ends the transaction and its lock
+        return _fresh_state(db, workspace_id, package)
+    needed_by = _on_and_needing(db, workspace_id, module_id)
+    if needed_by is not None:
+        db.rollback()
+        raise SwitchRefused(NEEDED_BY.format(needed_by=needed_by, module=module_id))
+    revoked = revoke_module_keys(db, workspace_id, module_id)
+    choice.is_on, choice.switched_off_at = False, _now()
+    db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": package.version, "keys_revoked": revoked}))
+    db.commit()
+    return _fresh_state(db, workspace_id, package)
+
+
+def _on_refusal(db: Session, state: ModuleState, shown_scopes: Sequence[str]) -> Optional[str]:
+    """Why the module may not be switched on now, or None."""
+    module_id = state.module_id
+    if not state.allowed.value:
+        return CANNOT_SWITCH_ON.format(module=module_id, reason=state.allowed.reason)
+    if not state.present.value:
+        return CANNOT_SWITCH_ON.format(module=module_id, reason=state.present.reason)
+    if state.read_only:
+        return READ_ONLY_NOW.format(module=module_id, reason=state.read_only_reason)
+    if sorted(shown_scopes) != sorted(state.manifest.scopes):
+        return SCOPES_CHANGED.format(module=module_id)
+    need = _first_need_not_on(db, state.workspace_id, state.manifest)
+    return NEED_NOT_ON.format(module=module_id, need=need) if need is not None else None
+
+
+def _first_need_not_on(db: Session, workspace_id: Any, manifest: Manifest) -> Optional[str]:
+    """The first module ``manifest`` hard-needs that is not on in the workspace, or None."""
+    if not manifest.hard_needs:
+        return None
+    on = {module_id for (module_id,) in db.query(WorkspaceModule.module_id).filter(
+        WorkspaceModule.workspace_id == workspace_id, WorkspaceModule.module_id.in_(manifest.hard_needs),
+        WorkspaceModule.is_on.is_(True))}
+    return next((need for need in manifest.hard_needs if need not in on), None)
+
+
+def _on_and_needing(db: Session, workspace_id: Any, module_id: str) -> Optional[str]:
+    """A module on in the workspace that hard-needs ``module_id``, or None."""
+    on_ids = [other for (other,) in db.query(WorkspaceModule.module_id).filter(
+        WorkspaceModule.workspace_id == workspace_id, WorkspaceModule.is_on.is_(True),
+        WorkspaceModule.module_id != module_id)]
+    if not on_ids:
+        return None
+    packages = db.query(ModulePackage).filter(ModulePackage.module_id.in_(on_ids)).order_by(ModulePackage.module_id)
+    return next((package.module_id for package in packages if module_id in _hard_needs(package)), None)
+
+
+def _hard_needs(package: ModulePackage) -> Sequence[str]:
+    """The package's hard needs; none when its stored manifest no longer reads."""
+    try:
+        return manifest_of(package).hard_needs
+    except ManifestRefused:
+        return ()
+
+
+def _fresh_state(db: Session, workspace_id: Any, package: ModulePackage) -> ModuleState:
+    """The module's state read again, as it now stands."""
+    db.expire_all()
+    state = state_of(db, workspace_id, db.get(ModulePackage, package.module_id) or package)
+    if state is None:
+        raise SwitchRefused(UNREADABLE.format(module=package.module_id))
+    return state
+
+
+__all__ = [
+    "SWITCHED_OFF", "SWITCHED_ON", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off", "switch_on",
+]

@@ -1,5 +1,5 @@
 {
-  "route_count": 1074,
+  "route_count": 1076,
   "routes": [
     {
       "method": "GET",
@@ -2124,6 +2124,14 @@
     {
       "method": "GET",
       "path": "/api/modules/{module_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/off"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/on"
     },
     {
       "method": "DELETE",

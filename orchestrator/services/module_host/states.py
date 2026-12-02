@@ -44,6 +44,7 @@ STATE_WORDS = (NOT_ALLOWED, NOT_PRESENT, READ_ONLY, OFF, ON)
 NEVER_SWITCHED_ON = "No one has switched it on in this workspace."
 SWITCHED_OFF = "A workspace manager switched it off in this workspace."
 NOT_ALLOWED_REASON = "This workspace may not use this module."
+READ_ONLY_REASON = "This workspace may read this module's work now, and not add to it."
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ class ModuleState:
     state: str
     core_version: CoreVersion
     left_out: Tuple[Tuple[Part, str], ...] = ()
+    read_only_reason: Optional[str] = None  # why writes stop, while ``read_only``
 
     @property
     def module_id(self) -> str:
@@ -126,6 +128,7 @@ def _state(db: Session, workspace_id: Any, package: ModulePackage, manifest: Man
         state=state_word(present.value, allowed.value, on.value, read_only),
         core_version=core_satisfies(manifest.core_range, config.AUTOMATOS_VERSION),
         left_out=tuple(left_out_parts(manifest, present_ids)),
+        read_only_reason=(answer.reason or READ_ONLY_REASON) if read_only else None,
     )
 
 
@@ -158,6 +161,6 @@ def _readable(package: ModulePackage) -> Optional[Manifest]:
 
 
 __all__ = [
-    "NEVER_SWITCHED_ON", "NOT_ALLOWED", "NOT_ALLOWED_REASON", "NOT_PRESENT", "OFF", "ON", "READ_ONLY",
+    "NEVER_SWITCHED_ON", "NOT_ALLOWED", "NOT_ALLOWED_REASON", "NOT_PRESENT", "OFF", "ON", "READ_ONLY", "READ_ONLY_REASON",
     "STATE_WORDS", "SWITCHED_OFF", "Flag", "ModuleState", "state_of", "state_word", "states_for_workspace",
 ]

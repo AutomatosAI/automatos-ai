@@ -5,30 +5,45 @@ allowed and on with the reason for each that is false, the state word, and wheth
 it. ``GET /api/modules/{module_id}`` is one module's row; 404 for a module the install does not know.
 
 Any member may read them (``members:read``); a server key holds no workspace role and is refused.
+
+``POST /api/modules/{module_id}/on`` and ``/off`` switch the module on or off in the caller's workspace
+(``services/module_host/switching.py``), for a workspace manager (``workspace:manage``). ``on`` takes
+``{"scopes": [...]}``, the scopes the manager was shown, and also the fresh sign-in check (``STEP_UP``,
+as ``api/api_keys.py`` builds it) because it mints a key; it answers ``{"module": row, "key":
+{id, prefix, secret} | null}``, the secret shown this once. ``off`` answers ``{"module": row}``. A switch
+the host refuses is a 409 carrying the reason; nothing changes then.
 Every read is scoped to the caller's workspace. Plain ``def`` routes: FastAPI runs them in its
 threadpool, off the event loop.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.principal import resolve_user_pk
+from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.module_host.ids import is_module_id
-from services.module_host.packages import package_of
+from services.module_host.packages import Actor, package_of
 from services.module_host.rows import module_row
 from services.module_host.states import ModuleState, state_of, states_for_workspace
+from services.module_host.switching import SwitchRefused, switch_off, switch_on
 from services.module_host.visible import viewer_of
 
 router = APIRouter(prefix="/api/modules", tags=["modules"])
 
 MEMBER = "members:read"
-NOT_FOUND = 404
+MANAGE = "workspace:manage"
+NOT_FOUND, CONFLICT = 404, 409
+# Switching on mints a key: a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes (core/auth/step_up.py).
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 UNKNOWN_MODULE = "This install does not know that module."
 
 
@@ -55,3 +70,38 @@ def read_module(module_id: str, ctx: RequestContext = Depends(get_request_contex
                 db: Session = Depends(get_db)) -> Dict[str, Any]:
     """One module, with its states for this workspace."""
     return module_row(db, ctx, module_state_or_404(db, ctx, module_id))
+
+
+class SwitchOnBody(BaseModel):
+    """The scopes the workspace manager was shown before switching the module on."""
+
+    scopes: List[str]
+
+
+def _actor(db: Session, ctx: RequestContext) -> Actor:
+    return Actor(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx))
+
+
+@router.post("/{module_id}/on", dependencies=[Depends(require_workspace_permission(MANAGE)), Depends(STEP_UP)])
+def switch_module_on(module_id: str, body: SwitchOnBody, ctx: RequestContext = Depends(get_request_context_hybrid),
+                     db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Switch the module on in this workspace and mint its key; 409 with the reason when it may not be."""
+    state = module_state_or_404(db, ctx, module_id)
+    try:
+        switched = switch_on(db, _actor(db, ctx), state.package, body.scopes)
+    except SwitchRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    return {"module": module_row(db, ctx, switched.state),
+            "key": switched.key.as_answer() if switched.key is not None else None}
+
+
+@router.post("/{module_id}/off", dependencies=[Depends(require_workspace_permission(MANAGE))])
+def switch_module_off(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                      db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Switch the module off in this workspace and revoke its key; 409 while a module that needs it is on."""
+    state = module_state_or_404(db, ctx, module_id)
+    try:
+        after = switch_off(db, _actor(db, ctx), state.package)
+    except SwitchRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    return {"module": module_row(db, ctx, after)}
