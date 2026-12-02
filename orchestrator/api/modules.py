@@ -11,7 +11,9 @@ Any member may read them (``members:read``); a server key holds no workspace rol
 ``{"scopes": [...]}``, the scopes the manager was shown, and also the fresh sign-in check (``STEP_UP``,
 as ``api/api_keys.py`` builds it) because it mints a key; it answers ``{"module": row, "key":
 {id, prefix, secret} | null}``, the secret shown this once. ``off`` answers ``{"module": row}``. A switch
-the host refuses is a 409 carrying the reason; nothing changes then.
+the host refuses is a 409 carrying the reason; nothing changes then. ``off`` for a module the install
+holds no readable package for still switches the workspace's row off and revokes its keys, and answers
+``{"module": null}``; it is 404 only when the workspace has no row either.
 
 ``POST /api/modules/{module_id}/install-request`` (``workspace:manage``) files one board ticket asking
 for a module the workspace may use and the install does not have (``services/module_host/
@@ -22,7 +24,7 @@ threadpool, off the event loop.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -40,7 +42,7 @@ from services.module_host.install_request import InstallRequestRefused, request_
 from services.module_host.packages import Actor, package_of
 from services.module_host.rows import module_row
 from services.module_host.states import ModuleState, state_of, states_for_workspace
-from services.module_host.switching import SwitchRefused, switch_off, switch_on
+from services.module_host.switching import SwitchRefused, switch_off, switch_off_without_package, switch_on
 from services.module_host.visible import viewer_of
 
 router = APIRouter(prefix="/api/modules", tags=["modules"])
@@ -53,10 +55,15 @@ STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 UNKNOWN_MODULE = "This install does not know that module."
 
 
+def module_state(db: Session, ctx: RequestContext, module_id: str) -> Optional[ModuleState]:
+    """The module's state for the caller's workspace; None when the install holds no readable package for it."""
+    package = package_of(db, module_id) if is_module_id(module_id) else None
+    return state_of(db, ctx.workspace_id, package) if package is not None else None
+
+
 def module_state_or_404(db: Session, ctx: RequestContext, module_id: str) -> ModuleState:
     """The module's state for the caller's workspace; 404 when the install does not know it."""
-    package = package_of(db, module_id) if is_module_id(module_id) else None
-    state = state_of(db, ctx.workspace_id, package) if package is not None else None
+    state = module_state(db, ctx, module_id)
     if state is None:
         raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE)
     return state
@@ -104,8 +111,13 @@ def switch_module_on(module_id: str, body: SwitchOnBody, ctx: RequestContext = D
 @router.post("/{module_id}/off", dependencies=[Depends(require_workspace_permission(MANAGE))])
 def switch_module_off(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
                       db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Switch the module off in this workspace and revoke its key; 409 while a module that needs it is on."""
-    state = module_state_or_404(db, ctx, module_id)
+    """Switch the module off in this workspace and revoke its key; 409 while a module that needs it is on.
+    With no readable package, the workspace's row is switched off and its keys revoked (``{"module": null}``)."""
+    state = module_state(db, ctx, module_id)
+    if state is None:
+        if not (is_module_id(module_id) and switch_off_without_package(db, _actor(db, ctx), module_id)):
+            raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE)
+        return {"module": None}
     try:
         after = switch_off(db, _actor(db, ctx), state.package)
     except SwitchRefused as refused:

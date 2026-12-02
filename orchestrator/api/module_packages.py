@@ -3,8 +3,9 @@
 ``PUT /api/modules/{module_id}/package`` takes ``{manifest, files, signature, services_confirmed}``
 and stores the module's package, replacing the one there (``services/module_host/packages.py``
 checks it). It answers with the module's row for the caller's workspace. A manifest alone makes the
-module known and not present, so a workspace can ask for it. ``DELETE`` removes the package; every
-workspace's row for the module stays. A refusal is a 422 carrying what to change; nothing changes.
+module known and not present, so a workspace can ask for it. ``DELETE`` removes the package and, in the
+same transaction, switches the module off and revokes its keys in every workspace; every workspace's row
+stays. A refusal is a 422 carrying what to change; nothing changes.
 
 Both are for a system admin (``require_system_admin``), after a fresh sign-in check (``STEP_UP``):
 a package reaches the whole install, not one workspace. A workspace owner or admin whose system role
@@ -82,7 +83,7 @@ def put_module_package(module_id: str, body: PackageBody,
 @router.delete("/{module_id}/package", dependencies=[Depends(require_system_admin), Depends(STEP_UP)])
 def delete_module_package(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Remove the module's package. Every workspace's row for the module stays."""
+    """Remove the module's package, switching it off and revoking its keys in every workspace; the rows stay."""
     _require_admin(ctx)
     if not remove_package(db, module_id, _actor(db, ctx)):
         raise HTTPException(status_code=NOT_FOUND, detail=NO_PACKAGE)

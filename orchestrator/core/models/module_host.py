@@ -6,8 +6,8 @@
   whether the operator has confirmed its services run. Install-wide: it has no workspace.
 * ``WorkspaceModule``: one row for a workspace and a module: switched on or off, who switched it
   and when, and the board ticket of an open install request. It has no foreign key to
-  ``module_packages``: a workspace's row outlives a removed package, so adding the package again
-  finds the workspace's choice where it was left.
+  ``module_packages``: a workspace's row outlives a removed package, switched off (removing a package
+  ends the module in every workspace), so adding the package again finds it off with no key.
 
 ``sdk_api_keys.module_id`` (``core/models/sdk_api_keys.py``) marks a module's key.
 ``alembic/versions/prd288_w1_module_host_20261202.py`` creates all three;

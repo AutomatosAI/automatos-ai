@@ -7,7 +7,8 @@
   know (the refusal names both modules), a file that does not match its sha256, a package over
   ``MODULE_PACKAGE_MAX_BYTES``, and the ``automatos`` namespace without a signature. Each is the host's one
   refusal, ``ManifestRefused``, with a code it lists; and a body that large reaches the route.
-* Removing deletes the package and its audit row is written; every workspace's row for the module stays.
+* Removing deletes the package and its audit row is written; every workspace's row for the module stays,
+  switched off.
 * Presence and its reason: no files, some files, a built-in part, a service part not confirmed; a
   module of data parts with every file is present, and so is one whose service the operator confirmed.
 
@@ -227,7 +228,7 @@ def test_a_body_as_large_as_the_package_limit_reaches_the_route():
 # --------------------------------------------------------------------------- removing
 
 
-def test_removing_deletes_the_package_and_keeps_every_workspaces_row(db, actor):
+def test_removing_deletes_the_package_and_keeps_every_workspaces_row_switched_off(db, actor):
     mid = h.module_id()
     _add(db, actor, h.manifest(mid))
     other = h.workspace(db)
@@ -238,7 +239,8 @@ def test_removing_deletes_the_package_and_keeps_every_workspaces_row(db, actor):
     assert remove_package(db, mid, actor) is True
 
     assert _stored(db, mid) is None
-    assert db.query(WorkspaceModule).filter(WorkspaceModule.module_id == mid).count() == 2
+    rows = db.query(WorkspaceModule).filter(WorkspaceModule.module_id == mid).all()
+    assert len(rows) == 2 and all(not row.is_on and row.switched_off_at is not None for row in rows)
     assert _audits(db, mid) == [packages.PACKAGE_ADDED, packages.PACKAGE_REMOVED]
     assert remove_package(db, mid, actor) is False  # nothing left to remove
 

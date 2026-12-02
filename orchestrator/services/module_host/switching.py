@@ -16,6 +16,11 @@ module that hard-needs it is on in this workspace; otherwise the row is marked o
 the module in this workspace is revoked, and an audit row is written, together. Nothing else is
 deleted: the row stays, and so do the tickets the key filed and the audit rows it left.
 
+**Off with no package** (``switch_off_without_package``): when the install holds no readable package for
+the id and the workspace has a row, the row is switched off and every active key of the module in the
+workspace is revoked, under the same lock, with an audit row. So a key is never left that no one can
+revoke. With no row it changes nothing and says so.
+
 Every read and write is scoped to the actor's workspace.
 """
 from __future__ import annotations
@@ -118,6 +123,24 @@ def switch_off(db: Session, actor: Actor, package: ModulePackage) -> ModuleState
     return _fresh_state(db, workspace_id, package)
 
 
+def switch_off_without_package(db: Session, actor: Actor, module_id: str) -> bool:
+    """Switch off, and revoke the keys of, a module the install holds no readable package for (module
+    docstring). False, changing nothing, when the actor's workspace has no row for it."""
+    workspace_id = actor.workspace_id
+    choice = locked_choice(db, workspace_id, module_id, create=False)
+    if choice is None:
+        db.commit()  # nothing changed; this ends the transaction
+        return False
+    was_on = choice.is_on
+    revoked = revoke_module_keys(db, workspace_id, module_id)
+    if was_on:
+        choice.is_on, choice.switched_off_at = False, _now()
+    if was_on or revoked:
+        db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": None, "keys_revoked": revoked}))
+    db.commit()
+    return True
+
+
 def _on_refusal(db: Session, state: ModuleState, shown_scopes: Sequence[str]) -> Optional[str]:
     """Why the module may not be switched on now, or None."""
     module_id = state.module_id
@@ -172,5 +195,6 @@ def _fresh_state(db: Session, workspace_id: Any, package: ModulePackage) -> Modu
 
 
 __all__ = [
-    "SWITCHED_OFF", "SWITCHED_ON", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off", "switch_on",
+    "SWITCHED_OFF", "SWITCHED_ON", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off",
+    "switch_off_without_package", "switch_on",
 ]

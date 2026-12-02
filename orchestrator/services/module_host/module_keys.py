@@ -12,7 +12,9 @@ workspace (``add_module_key``):
   no active key for a module that is off, and no module on without the key its manifest asks for.
 
 A manifest that lists no scopes gets no key. Switching a module off revokes every active key of that
-module in that workspace (``revoke_module_keys``), in the same transaction as the switch.
+module in that workspace (``revoke_module_keys``), in the same transaction as the switch. Removing a
+module's package revokes every active key of that module in every workspace (``revoke_keys_everywhere``),
+in the same transaction as the removal.
 
 ``module_tag`` is the tag a board ticket filed by a module's key carries (``module:<id>``).
 """
@@ -73,4 +75,15 @@ def revoke_module_keys(db: Session, workspace_id: Any, module_id: str) -> int:
             .update({SdkApiKey.is_active: False}, synchronize_session=False))
 
 
-__all__ = ["MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MintedKey", "add_module_key", "module_tag", "revoke_module_keys"]
+def revoke_keys_everywhere(db: Session, module_id: str) -> int:
+    """Revoke every active key of ``module_id`` in every workspace, in ``db``'s transaction; how many.
+    Only package removal calls it, from the system admin's route."""
+    return (db.query(SdkApiKey)
+            .filter(SdkApiKey.module_id == module_id, SdkApiKey.is_active.is_(True))
+            .update({SdkApiKey.is_active: False}, synchronize_session=False))
+
+
+__all__ = [
+    "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MintedKey", "add_module_key", "module_tag", "revoke_keys_everywhere",
+    "revoke_module_keys",
+]

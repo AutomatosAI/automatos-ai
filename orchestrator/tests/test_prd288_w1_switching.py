@@ -12,6 +12,9 @@
   Already off answers the row. Switching on again mints a new key.
 * A failure after the key is added leaves no key and no module on: they commit together.
 * Each workspace sees only its own switch and keys.
+* Removing a package switches the module off and revokes its keys in every workspace, in the same
+  transaction; adding it again finds it off with no key. ``off`` with no package still switches the
+  workspace's row off and revokes its keys (``{"module": null}``); with no row either it is 404.
 
 Real Postgres, in a transaction rolled back at the end; the request context stands in for the caller.
 """
@@ -37,7 +40,8 @@ from core.workspaces.audit import AuditLog
 from services.module_host import entitlement, states, switching
 from services.module_host.entitlement import Answer, ProviderRegistry
 from services.module_host.module_keys import MODULE_KEY_TYPE
-from services.module_host.packages import Actor, PackageRequest, add_package
+from services.module_host import packages
+from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
 from tests import helpers_prd288_w1_modules as h
 
 MODULES = "/api/modules"
@@ -348,3 +352,47 @@ def test_each_workspace_switches_only_its_own(db, ws, owner, client_for):
     assert _keys(db, other, mid) == [] and _choice(db, other, mid) is None
     assert _off(theirs, mid).status_code == 200
     assert _choice(db, ws, mid).is_on and len(_keys(db, ws, mid, active=True)) == 1
+
+
+# --------------------------------------------------------------------------- the package removed
+
+
+def test_removing_the_package_switches_it_off_and_revokes_its_keys_in_every_workspace(db, ws, owner, client_for):
+    raw = h.manifest(h.module_id())
+    mid = _seed(db, ws, raw).module_id
+    other = h.workspace(db)
+    secrets = [_on(owner, mid).json()["key"]["secret"],
+               _on(client_for(h.member(db, other, "owner")[0]), mid).json()["key"]["secret"]]
+
+    assert remove_package(db, mid, Actor(workspace_id=ws, user_id=None)) is True
+
+    for workspace in (ws, other):
+        choice = _choice(db, workspace, mid)
+        assert choice is not None and not choice.is_on and choice.switched_off_at is not None
+        assert _keys(db, workspace, mid, active=True) == [] and len(_keys(db, workspace, mid)) == 1
+    assert [ApiKeyService.validate_api_key(db, secret) for secret in secrets] == [None, None]
+    (audit,) = _audit(db, ws, mid, packages.PACKAGE_REMOVED)
+    assert (audit.details["workspaces_switched_off"], audit.details["keys_revoked"]) == (2, 2)
+
+    _seed(db, ws, raw)  # the same package, added again
+    assert owner.get(f"{MODULES}/{mid}").json()["state"] == states.OFF
+    assert [ApiKeyService.validate_api_key(db, secret) for secret in secrets] == [None, None]
+
+
+def test_off_with_no_package_switches_the_row_off_and_revokes_its_keys(db, ws, owner):
+    package = _seed(db, ws)
+    mid = package.module_id
+    secret = _on(owner, mid).json()["key"]["secret"]
+    db.delete(package)  # the package row gone while the module is on and its key active
+    db.commit()
+
+    answer = _off(owner, mid)
+
+    assert (answer.status_code, answer.json()) == (200, {"module": None})
+    choice = _choice(db, ws, mid)
+    assert not choice.is_on and choice.switched_off_at is not None
+    assert _keys(db, ws, mid, active=True) == [] and ApiKeyService.validate_api_key(db, secret) is None
+    (audit,) = _audit(db, ws, mid, switching.SWITCHED_OFF)
+    assert audit.details["keys_revoked"] == 1
+    assert _off(owner, mid).status_code == 200  # the row is still there, already off
+    assert _off(owner, h.module_id()).status_code == 404  # no row and no package

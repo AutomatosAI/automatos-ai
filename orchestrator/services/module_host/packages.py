@@ -16,8 +16,13 @@ this order, and stores nothing until every check has passed:
    verifies; any other may be unsigned, and a signature that does not verify is refused.
 
 Every refusal is the host's one refusal, ``ManifestRefused``, with its code and a sentence for the
-operator. Then it stores one row for the module id, replacing the one there. ``remove_package``
-deletes the row and leaves every workspace's ``workspace_modules`` row as it was.
+operator. Then it stores one row for the module id, replacing the one there.
+
+``remove_package`` ends the module everywhere, in one transaction: under a lock on the package's row it
+switches the module off in every workspace that has it on (the rows stay, with the time it was switched
+off), revokes every active key of the module in every workspace (``module_keys.revoke_keys_everywhere``),
+and deletes the package. So no key outlives its module's package, and adding the package again later
+finds every workspace off with no key. Only the system-admin route reaches it.
 
 Both write an ``audit_logs`` row in the caller's workspace, in the same transaction as the change.
 ``AuditService.log`` is not used: it commits on its own and swallows a failure, so a package could
@@ -28,17 +33,19 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, FrozenSet, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from config import config
-from core.models.module_host import ModulePackage
+from core.models.module_host import ModulePackage, WorkspaceModule
 from core.workspaces.audit import AuditLog
 from services.module_host.core_version import check_core_version
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, check_files, parse_manifest
+from services.module_host.module_keys import revoke_keys_everywhere
 from services.module_host.needs import check_hard_needs
 from services.module_host.signature import check_signature
 
@@ -114,15 +121,30 @@ def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePac
 
 
 def remove_package(db: Session, module_id: str, actor: Actor) -> bool:
-    """Delete the module's package; False when the install holds none. Workspaces' rows stay."""
-    package = package_of(db, module_id)
+    """Delete the module's package and end the module in every workspace (module docstring), in one
+    transaction; False when the install holds none. Every workspace's row stays, switched off."""
+    package = (db.query(ModulePackage).filter(ModulePackage.module_id == module_id)
+               .with_for_update().populate_existing().first())
     if package is None:
         return False
-    db.add(audit_row(actor, PACKAGE_REMOVED, module_id, {"version": package.version}))
+    switched_off = switch_off_everywhere(db, module_id)
+    revoked = revoke_keys_everywhere(db, module_id)
+    details = {"version": package.version, "workspaces_switched_off": switched_off, "keys_revoked": revoked}
+    db.add(audit_row(actor, PACKAGE_REMOVED, module_id, details))
     db.delete(package)
     db.commit()
-    logger.info("[module-host] package %s %s removed", module_id, package.version)
+    logger.info("[module-host] package %s %s removed; off in %s workspaces, %s keys revoked",
+                module_id, details["version"], switched_off, revoked)
     return True
+
+
+def switch_off_everywhere(db: Session, module_id: str) -> int:
+    """Switch ``module_id`` off in every workspace that has it on, in ``db``'s transaction (the caller
+    commits); the rows stay, with the time it was switched off. How many. Only package removal calls it."""
+    return (db.query(WorkspaceModule)
+            .filter(WorkspaceModule.module_id == module_id, WorkspaceModule.is_on.is_(True))
+            .update({WorkspaceModule.is_on: False, WorkspaceModule.switched_off_at: datetime.now(timezone.utc)},
+                    synchronize_session=False))
 
 
 def package_size(manifest: Mapping[str, Any], files: Mapping[str, str]) -> int:
@@ -178,5 +200,5 @@ def audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, A
 __all__ = [
     "AUDIT_RESOURCE", "PACKAGE_ADDED", "PACKAGE_REMOVED", "PACKAGE_REPLACED", "Actor", "PackageRequest",
     "add_package", "audit_row", "known_ids", "known_packages", "manifest_of", "package_of", "package_size",
-    "remove_package",
+    "remove_package", "switch_off_everywhere",
 ]

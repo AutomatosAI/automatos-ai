@@ -164,8 +164,14 @@ def test_a_module_no_longer_present_refuses_its_key(db, ws, module):
         module_key_gate.NOT_PRESENT.format(module=module.id, reason="").strip())
 
 
-def test_a_module_whose_package_was_removed_refuses_its_key(db, ws, module):
+def test_removing_the_package_revokes_the_key_so_its_next_request_is_refused(db, ws, module):
     remove_package(db, module.id, Actor(workspace_id=ws, user_id=None))
+    assert _refused(db, module.secret, "GET").status_code == 401
+
+
+def test_a_key_whose_module_the_install_no_longer_holds_is_refused(db, ws, module):
+    db.delete(module.package)  # the package row gone, the key still active
+    db.commit()
     refused = _refused(db, module.secret, "GET")
     assert (refused.status_code, refused.detail) == (403, module_key_gate.UNKNOWN.format(module=module.id))
 
