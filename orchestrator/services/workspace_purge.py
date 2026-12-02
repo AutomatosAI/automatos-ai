@@ -465,8 +465,8 @@ def _delete_key_service_users(db: Session, user_ids: list[int], result: "PurgeRe
 def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
     """Deletes the person's ``users`` row (their personal chats go with it, by cascade). PRD-289 (§5.11)
     first, in the same transaction: their words in rooms become a "removed" line, mentions of them and
-    their memberships go, and a room they created passes to another member or, when they were its only
-    person, is deleted (``services.rooms.erasure``). Without it the row's cascade would delete every room
+    their memberships go, a room they created passes to another member or, when they were its only
+    person, is deleted, and a room left with people but no owner gets one (``services.rooms.erasure``). Without it the row's cascade would delete every room
     they created, other people's words with it, and keep the words they wrote in other people's rooms."""
     from services.rooms.erasure import erase_person_from_rooms
 

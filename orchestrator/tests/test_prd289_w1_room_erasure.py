@@ -14,9 +14,13 @@ transaction. Proven here:
 * a room they created with another active person passes to that person: a room owner first, else the
   longest-standing member; a room where they were the only person (or every other person left) is
   deleted;
+* the routes' rule for leaving holds: in a room they were in, with people left and no room owner among
+  those still active in the workspace, the longest-standing of them becomes its owner, in the same
+  transaction; with an owner left, nobody is promoted; a person no longer active in the workspace is
+  never promoted;
 * their personal chats are untouched by the step (the ``users`` row's cascade takes them, as today);
 * end to end, a purge that deletes its owner's row leaves their room in another workspace standing,
-  handed over, with the removed line; without the step the row's cascade would delete that room.
+  handed over, its one other person now its room owner, with the removed line; without the step the row's cascade would delete that room.
 
 Real Postgres. Not run locally: CI is the first run.
 """
@@ -30,7 +34,9 @@ import pytest
 from sqlalchemy import text
 
 from core.models.core import Chat
-from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP
+from core.models.rooms import (
+    CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP,
+)
 from services.rooms import members
 from services.rooms.erasure import MESSAGE_PART_REMOVED, erase_person_from_rooms
 from services.rooms.messages import save_room_message
@@ -65,6 +71,20 @@ def _owner_of(db, chat_id):
     return db.execute(text("SELECT user_id FROM chats WHERE id = :id"), {"id": chat_id}).scalar()
 
 
+def _role_of(db, chat_id, user_id):
+    return members.person_membership(db, chat_id, user_id).role
+
+
+def _active_in(db, workspace, user_id, active=True):
+    db.execute(text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                    "VALUES (CAST(:w AS uuid), :u, 'member', :a)"), {"w": str(workspace), "u": user_id, "a": active})
+
+
+def _no_longer_active_in(db, workspace, user_id):
+    db.execute(text("UPDATE workspace_members SET is_active = false WHERE workspace_id = CAST(:w AS uuid) "
+                    "AND user_id = :u"), {"w": str(workspace), "u": user_id})
+
+
 @pytest.fixture
 def world(db_session, seed_workspace):
     """Ana (to be erased) made a room with Ben and Cy and an agent, a solo room, a room everyone else
@@ -72,6 +92,8 @@ def world(db_session, seed_workspace):
     db = db_session
     workspace = uuid.UUID(seed_workspace())
     ana, ben, cy = _person(db), _person(db), _person(db)
+    for person in (ana, ben, cy):
+        _active_in(db, workspace, person)
     agent = db.execute(text("INSERT INTO agents (name, agent_type, workspace_id, status, configuration) "
                             "VALUES ('Scout', 'custom', CAST(:w AS uuid), 'active', CAST('{}' AS jsonb)) RETURNING id"),
                        {"w": str(workspace)}).scalar_one()
@@ -143,12 +165,44 @@ def test_her_rooms_pass_to_an_owner_or_go_when_she_was_their_only_person(world):
     assert members.is_active_agent(world.db, world.shared.id, world.agent)
 
 
-def test_without_an_owner_the_longest_standing_person_inherits(world):
+def test_with_a_room_owner_left_nobody_is_promoted(world):
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    assert _role_of(world.db, world.shared.id, world.cy) == MEMBER_ROLE_MEMBER
+    assert _role_of(world.db, world.shared.id, world.ben) == MEMBER_ROLE_OWNER
+    assert erased.owners_promoted == 0
+
+
+def test_without_an_owner_the_longest_standing_person_inherits_and_becomes_its_owner(world):
     members.mark_left(world.db, world.shared.id, user_id=world.ben)
+
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    assert _owner_of(world.db, world.shared.id) == world.cy
+    assert _role_of(world.db, world.shared.id, world.cy) == MEMBER_ROLE_OWNER
+    assert erased.owners_promoted == 1
+
+
+def test_a_room_she_owned_but_did_not_create_gets_an_owner(world):
+    room = _room(world.db, world.workspace, world.ben)
+    members.add_member(world.db, room, user_id=world.ana, role=MEMBER_ROLE_OWNER)
+    members.add_member(world.db, room, user_id=world.ben)
 
     erase_person_from_rooms(world.db, world.ana)
 
-    assert _owner_of(world.db, world.shared.id) == world.cy
+    assert _role_of(world.db, room.id, world.ben) == MEMBER_ROLE_OWNER
+    assert _owner_of(world.db, room.id) == world.ben
+
+
+def test_a_person_no_longer_active_in_the_workspace_is_never_promoted(world):
+    members.mark_left(world.db, world.shared.id, user_id=world.ben)
+    _no_longer_active_in(world.db, world.workspace, world.cy)
+
+    erased = erase_person_from_rooms(world.db, world.ana)
+
+    assert _role_of(world.db, world.shared.id, world.cy) == MEMBER_ROLE_MEMBER
+    assert erased.owners_promoted == 0
+    assert _owner_of(world.db, world.shared.id) == world.cy   # still the room's one person: it stays, theirs
 
 
 def test_her_memberships_go_and_her_personal_chat_is_left_to_the_cascade(world):
@@ -223,7 +277,9 @@ def test_a_purge_that_deletes_its_owner_leaves_their_room_elsewhere_standing(new
     room, message = str(uuid.uuid4()), str(uuid.uuid4())
     _run(new_session, "INSERT INTO chats (id, user_id, workspace_id, title, kind, room_kind) VALUES "
          "(CAST(:id AS uuid), :u, CAST(:w AS uuid), 'ops', 'room', 'channel')", id=room, u=ana, w=other)
-    for person, role in ((ana, MEMBER_ROLE_OWNER), (ben, "member")):
+    _run(new_session, "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES "
+         "(CAST(:w AS uuid), :u, 'member', true)", w=other, u=ben)
+    for person, role in ((ana, MEMBER_ROLE_OWNER), (ben, MEMBER_ROLE_MEMBER)):
         _run(new_session, "INSERT INTO chat_members (id, chat_id, workspace_id, user_id, role) VALUES "
              "(CAST(:id AS uuid), CAST(:c AS uuid), CAST(:w AS uuid), :u, :r)",
              id=str(uuid.uuid4()), c=room, w=other, u=person, r=role)
@@ -236,11 +292,15 @@ def test_a_purge_that_deletes_its_owner_leaves_their_room_elsewhere_standing(new
         assert result.skipped_reason is None and result.rows_deleted.get("users") == 1
         assert _run(new_session, "SELECT count(*) AS n FROM users WHERE id = :u", u=ana).n == 0
         assert _run(new_session, "SELECT user_id FROM chats WHERE id = CAST(:c AS uuid)", c=room).user_id == ben
+        promoted = _run(new_session, "SELECT role FROM chat_members WHERE chat_id = CAST(:c AS uuid) AND user_id = :u",
+                        c=room, u=ben)
+        assert promoted.role == MEMBER_ROLE_OWNER   # she was its one owner: Ben is its owner now
         said = _run(new_session, "SELECT parts, author_user_id FROM messages WHERE id = CAST(:m AS uuid)", m=message)
         assert (said.parts, said.author_user_id) == (REMOVED, None)
     finally:
         s = new_session.sweep()
         s.execute(text("DELETE FROM chats WHERE workspace_id = CAST(:w AS uuid)"), {"w": other})
+        s.execute(text("DELETE FROM workspace_members WHERE workspace_id = CAST(:w AS uuid)"), {"w": other})
         s.execute(text("DELETE FROM workspaces WHERE id = ANY(CAST(:ws AS uuid[]))"), {"ws": [gone, other]})
         s.execute(text("DELETE FROM users WHERE id = ANY(:u)"), {"u": [ana, ben]})
         s.commit()
