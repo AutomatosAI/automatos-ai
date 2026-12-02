@@ -338,6 +338,7 @@ def test_the_operator_workspaces_key_is_never_sent_to_the_installs_own_server(op
 def test_a_key_for_your_own_server_saved_without_a_name_is_named_after_the_provider(monkeypatch):
     import api.user_api_keys as uak
     from api.user_api_keys import ApiKeyCreate, ApiKeyValidation
+    from core.llm.key_check import KEY_VALID
 
     assert uak._default_key_name(OWN, OWN) == "Your own model server"
     assert uak._default_key_name(PAID, PAID) == "My Openrouter Key"
@@ -346,9 +347,9 @@ def test_a_key_for_your_own_server_saved_without_a_name_is_named_after_the_provi
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
 
     async def _valid(provider, key, base_url=None, workspace_id=None):
-        return ApiKeyValidation(valid=True, message=uak.KEY_VALID, tested_at=datetime.utcnow())
+        return ApiKeyValidation(valid=True, message=KEY_VALID, tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _valid)
+    monkeypatch.setattr(uak, "validate_provider_key", _valid)
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))

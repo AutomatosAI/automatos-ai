@@ -43,6 +43,9 @@ class _NoKeyRows:
     def order_by(self, *a):
         return self
 
+    def get(self, *a):  # the workspace the own-key read looks up (key_resolver.own_key_row)
+        return None
+
     def first(self):
         return None
 

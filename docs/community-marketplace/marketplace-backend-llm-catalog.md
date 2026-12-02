@@ -180,8 +180,8 @@ graph TD
     RouterLLM -- "Query LLMModel, WorkspaceModel" --> DB_LLMModel
     RouterLLM -- "Query OpenRouterModelCache" --> DB_OpenRouterCache
     RouterLLM -- "Check available providers" --> RouterLLM
-    RouterLLM -- "Uses _get_available_providers" --> DB_UserApiKey
-    RouterLLM -- "Uses _get_available_providers" --> ServiceLLM
+    RouterLLM -- "Uses callable_providers" --> DB_UserApiKey
+    RouterLLM -- "Uses callable_providers" --> ServiceLLM
 
     FE -- "POST /api/marketplace/llm/models/{id}/install" --> RouterLLM
     RouterLLM -- "Check/Create LLMModel" --> DB_LLMModel

@@ -20,6 +20,11 @@ PRD-278 US-103: with ``AWS_USE_WORKLOAD_IDENTITY`` on, the default chain is the 
 own role, and a client uses it only when ``config.workload_identity`` says the key resolver
 answered with that role. A key ID without its secret, or no key at all, is then refused:
 it never falls through to the install's credentials.
+
+PRD-287 R7 (D22): with the role off, a CHAT client (``chat=True``) falls through to the default
+chain only while ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` is on (``providers.env_key_counts_for_chat``):
+off, the environment's AWS credentials (the default compose file's file store user) never sign a
+chat call. The embedding client keeps the default chain whatever that setting says.
 """
 
 import logging
@@ -53,6 +58,13 @@ _KEY_WITHOUT_SECRET = (
     "AWS Bedrock credentials not configured: an access key ID was given without its secret "
     "access key. Save the key with its secret, or use a Bedrock API key."
 )
+_ENVIRONMENT_NOT_FOR_CHAT = (
+    "AWS Bedrock credentials not configured: this install does not let chat use the server's own AWS "
+    "credentials. Save a Bedrock key, or have the administrator turn on "
+    "BEDROCK_USES_ENVIRONMENT_CREDENTIALS or AWS_USE_WORKLOAD_IDENTITY."
+)
+# The registry slug whose env-key switch decides whether a chat call may use the environment's chain.
+_BEDROCK_SLUG = "bedrock"
 
 
 class _StaticToken:
@@ -68,13 +80,15 @@ class _StaticToken:
 
 
 def runtime_client(api_key: Optional[str], secret_key: Optional[str], region: Optional[str],
-                   use_role: bool = False, extra: Optional[Any] = None) -> Any:
+                   use_role: bool = False, extra: Optional[Any] = None, chat: bool = False) -> Any:
     """A ``bedrock-runtime`` client for these credentials (see the module docstring).
 
     ``use_role``: the key resolver answered with the install's own role (PRD-278), the only
     case in which, with ``AWS_USE_WORKLOAD_IDENTITY`` on, the default chain is used.
     ``extra``: a botocore ``Config`` merged over this one's (the embedding provider's time
     limits and retries, PRD-278 US-501); None keeps the chat client's own.
+    ``chat``: a chat client, which reaches the default chain without the role only while
+    ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` is on (PRD-287 R7). The embedding client leaves it off.
     """
     import botocore.session
 
@@ -89,9 +103,20 @@ def runtime_client(api_key: Optional[str], secret_key: Optional[str], region: Op
     if api_key and secret_key:
         return boto3.client("bedrock-runtime", aws_access_key_id=api_key, aws_secret_access_key=secret_key,
                             config=config)
-    if not app_config.AWS_USE_WORKLOAD_IDENTITY or (use_role and not api_key):
+    on_role = use_role and not api_key
+    if not app_config.AWS_USE_WORKLOAD_IDENTITY or on_role:
+        if chat and not on_role:
+            _refuse_environment_chain_for_chat()
         return boto3.client("bedrock-runtime", config=config)
     raise ValueError(_KEY_WITHOUT_SECRET if api_key else _NOT_CONFIGURED)
+
+
+def _refuse_environment_chain_for_chat() -> None:
+    """Raise unless the environment's AWS credentials count for a chat call (PRD-287 R7, D22)."""
+    from core.llm.providers import env_key_counts_for_chat  # imported here: providers imports this package
+
+    if not env_key_counts_for_chat(_BEDROCK_SLUG):
+        raise ValueError(_ENVIRONMENT_NOT_FOR_CHAT)
 
 
 def model_not_served(text: str) -> bool:
@@ -123,7 +148,7 @@ class BedrockProvider(BaseLLMProvider):
             raise ImportError("boto3 package not installed. Run: pip install boto3")
         self.model_id = self.config.model
         self.client = runtime_client(self.config.api_key, self.config.secret_key, self.config.base_url,
-                                     use_role=self.config.workload_identity)
+                                     use_role=self.config.workload_identity, chat=True)
         logger.info(f"Initialized AWS Bedrock (Converse) client with model: {self.model_id}")
 
     def _request(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]]) -> Dict[str, Any]:

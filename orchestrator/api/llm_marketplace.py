@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -33,6 +34,8 @@ from core.models.openrouter_cache import OpenRouterModelCache
 from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
+from core.services.model_facts import facts_out
+from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm", tags=["LLM Marketplace"])
@@ -77,9 +80,13 @@ class LLMModelOut(BaseModel):
     requires_plan: Optional[str]
     install_count: int = 0
     is_installed: bool = False         # THIS route, in this workspace
-    key_available: bool = True         # the workspace can call this route today
+    key_available: bool = True         # callable for this workspace now (services.provider_access, PRD-287 R1)
     terms_note: Optional[str] = None
     rate_limit_note: Optional[str] = None
+    # PRD-287 US-104: what the model takes in, and whether it answers in JSON or reasons; None: not known
+    input_modalities: Optional[List[str]] = None
+    supports_json_mode: Optional[bool] = None
+    supports_reasoning: Optional[bool] = None
 
     class Config:
         from_attributes = True
@@ -203,6 +210,7 @@ def _model_to_out(
         key_available=(available_providers is None) or (m.serving_provider in available_providers),
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
+        **facts_out(m),
     )
 
 
@@ -299,64 +307,6 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
     db.flush()
     logger.info(f"Auto-created OpenRouter route from cache: {model_id}")
     return m
-
-
-def _get_available_providers(db: Session, workspace_id) -> set:
-    """Serving providers the workspace can call today (a key resolves for them).
-
-    Checks: 1) BYOK keys (UserApiKey), 2) the credential store (platform keys),
-    3) the operator's env keys where a platform key is allowed in this edition
-    (the local edition's .env), or the pod's own role for Bedrock with
-    AWS_USE_WORKLOAD_IDENTITY on (PRD-278 US-103), or the install's own model server's
-    address, which needs no key (PRD-285). Never the key values — presence only.
-    """
-    available = _byok_providers(db, workspace_id)
-    available = available | _stored_platform_providers(available)
-    return available | {
-        provider for provider in registry.platform_key_slugs()
-        if provider not in available and registry.install_can_call(provider)
-    }
-
-
-def _byok_providers(db: Session, workspace_id) -> set:
-    """1) Providers with an active BYOK key in the workspace; none without a workspace."""
-    if not workspace_id:
-        return set()
-    try:
-        from core.models.core import UserApiKey
-        rows = (
-            db.query(UserApiKey.provider)
-            .filter(UserApiKey.workspace_id == workspace_id, UserApiKey.is_active == True)
-            .distinct()
-            .all()
-        )
-    except Exception:  # noqa: BLE001 - the table may not exist yet: no BYOK providers, as before
-        return set()
-    return {row[0] for row in rows}
-
-
-def _stored_platform_providers(found: set) -> set:
-    """2) Platform-key providers not in ``found`` with a key in the credential store."""
-    try:
-        from core.credentials.resolver import get_credential_resolver
-        resolver = get_credential_resolver()
-    except Exception:  # noqa: BLE001 - no credential store: no stored keys, as before
-        return set()
-    return {
-        provider for provider in registry.platform_key_slugs()
-        if provider not in found and _has_stored_key(resolver, provider)
-    }
-
-
-def _has_stored_key(resolver, provider: str) -> bool:
-    """Does the credential store hold an api_key for ``provider`` under either of its names?"""
-    for variation in (f"{provider}_api", provider):
-        try:
-            if resolver.get_credential_field(variation, "api_key"):
-                return True
-        except Exception:  # noqa: BLE001 - a missing credential is the next name's turn, as before
-            continue
-    return False
 
 
 def _get_installed_ids(db: Session, workspace_id) -> set:
@@ -475,7 +425,7 @@ def browse_catalog(
 
 
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     labels = {
         slug: (registry.get_spec(slug).label if registry.get_spec(slug) else slug.title())
         for slug in provider_counts
@@ -516,7 +466,7 @@ def browse_models(
     )
     models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return [_model_to_out(m, installed, available) for m in models]
 
 
@@ -544,7 +494,7 @@ def get_installed_models(
         .order_by(LLMModel.serving_provider, LLMModel.display_name)
         .all()
     )
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return [_model_to_out(m, installed_ids, available) for m in models]
 
 
@@ -582,7 +532,7 @@ def get_model_detail(
     if not m:
         raise HTTPException(404, f"Model not found: {model_id}")
     installed = _get_installed_ids(db, ctx.workspace_id)
-    return _model_to_out(m, installed, _get_available_providers(db, ctx.workspace_id))
+    return _model_to_out(m, installed, callable_providers(db, ctx.workspace_id))
 
 
 @router.post("/models/{model_id:path}/install", response_model=InstallResult, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -680,7 +630,7 @@ def compare_models(
         raise HTTPException(404, "No models found")
 
     installed = _get_installed_ids(db, ctx.workspace_id)
-    available = _get_available_providers(db, ctx.workspace_id)
+    available = callable_providers(db, ctx.workspace_id)
     return CompareOut(models=[_model_to_out(m, installed, available) for m in models])
 
 
@@ -720,7 +670,8 @@ def sync_status(db: Session = Depends(get_db)):
     return {"last_synced": ProviderCatalogSync(db).last_synced(), "syncable": list(SYNCABLE_PROVIDERS)}
 
 
-@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage")),
+                                               Depends(require_system_admin)])  # PRD-287: install-wide
 def sync_provider(
     provider: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

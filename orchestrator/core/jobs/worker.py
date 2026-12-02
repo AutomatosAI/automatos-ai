@@ -37,6 +37,7 @@ HANDLER_MODULES = (
     "services.memory_jobs",  # the eight memory jobs (Wave 2c)
     "services.edge_builder_scheduler",  # graph.edge_builder (Wave 2c)
     "services.composio_sync_scheduler",  # composio.action_sync (Wave 2c)
+    "services.model_catalog_scheduler",  # models.catalog_refresh (PRD-287 US-103)
     "jobs.promote_field_memory",  # memory.field_promotion (Wave 2c)
     "services.proactive.retention",  # proactive.runs_prune (Wave 2c)
     "services.workspace_move.jobs",  # workspace_move.export_sweep (Wave 2c)

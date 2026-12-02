@@ -23,13 +23,13 @@ is, and running it twice changes nothing. It writes no row and changes no existi
 downgrade drops the index, the column and both tables.
 
 Revision ID: prd288_w1_module_host_20261202
-Revises: prd285_w4_models_per_workspace_20261202
+Revises: prd287_w1_key_state_and_facts_20261202
 Create Date: 2026-12-02
 """
 from alembic import op
 
 revision = "prd288_w1_module_host_20261202"
-down_revision = "prd285_w4_models_per_workspace_20261202"
+down_revision = "prd287_w1_key_state_and_facts_20261202"
 branch_labels = None
 depends_on = None
 

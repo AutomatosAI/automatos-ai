@@ -356,8 +356,16 @@ def byok_override_refusal(provider: str, enabled: bool, policy: Optional[Any]) -
     The one rule for both doors (``PUT /api/workspaces/current/byok-preferences`` and Auto's
     ``platform_update_workspace_settings``): under any install lock (``policy``, Bedrock or the install's
     own model server) switching one on is refused; switching one off is always allowed, so a workspace
-    can clear an override saved before the lock. Unlocked (``policy`` None), nothing is refused."""
-    if not enabled or policy is None:
+    can clear an override saved before the lock. Unlocked (``policy`` None), nothing is refused, unless the
+    install keeps keys to itself (``WORKSPACE_KEYS_ALLOWED`` off, PRD-287 D14): then switching one on is
+    refused with ``WORKSPACE_KEYS_REFUSED``, locked or not."""
+    from core.llm.providers import WORKSPACE_KEYS_REFUSED, workspace_keys_allowed
+
+    if not enabled:
+        return None
+    if not workspace_keys_allowed():
+        return WORKSPACE_KEYS_REFUSED
+    if policy is None:
         return None
     locked = getattr(policy, "provider", None) or "configured"
     return BYOK_OVERRIDE_REFUSED.format(provider=provider, locked=locked)

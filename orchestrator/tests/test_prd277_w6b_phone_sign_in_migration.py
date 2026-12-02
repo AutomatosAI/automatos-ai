@@ -2,8 +2,7 @@
 
 * The revision chains onto ``prd277_w4b_step_up_20261120``; PRD-286 Wave 2's
   ``prd286_w2_added_to_disconnected_20261201`` chains onto it, and PRD-285 Wave 4's
-  ``prd285_w4_models_per_workspace_20261202`` onto that, and PRD-288 Wave 1's
-  ``prd288_w1_module_host_20261202`` onto that is the one head both head pins name.
+  ``prd285_w4_models_per_workspace_20261202`` onto that is the one head both head pins name.
 * Its upgrade widens ``ck_mobile_devices_kind`` to allow ``oidc`` and lets an ``oidc`` row hold a code and token
   hash (``ck_mobile_devices_clerk_holds_no_token``), each dropped only if it exists, added back ``NOT VALID`` and
   then validated; it adds four nullable columns to ``mobile_devices`` and four to ``oidc_pending_sign_ins``,
@@ -35,7 +34,7 @@ VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w6b_phone_sign_in_20261121", "prd277_w4b_step_up_20261120"
 # PRD-286 Wave 2 (R2, R5) chains its one migration onto this revision: composio_connections 'added' rows.
 MOVE = "prd286_w2_added_to_disconnected_20261201"
-HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on PRD-285 Wave 4's
+HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on PRD-287 Wave 1's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("mobile_devices", "oidc_pending_sign_ins")
 DEVICE_COLUMNS = {"sign_in_challenge": 43, "sign_in_install_id": 128, "sign_in_app_link": 16,
@@ -91,9 +90,8 @@ def test_the_revision_chains_onto_wave_4_part_2_and_prd286_w2_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-286 Wave 2 chained prd286_w2_added_to_disconnected_20261201 onto this revision, and PRD-285
-    # Wave 4 prd285_w4_models_per_workspace_20261202 onto that, and PRD-288 Wave 1
-    # prd288_w1_module_host_20261202 onto that, so the one head is PRD-288 Wave 1's
-    # (tests/test_prd288_w1_migration.py pins it).
+    # Wave 4 prd285_w4_models_per_workspace_20261202 onto that, so the one head is PRD-285 Wave 4's
+    # (tests/test_prd285_w4_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [MOVE]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}

@@ -1,6 +1,6 @@
 """PRD-288 Wave 1 (§9.2): prd288_w1_module_host_20261202, the wave's one migration.
 
-* The revision chains onto ``prd285_w4_models_per_workspace_20261202`` and is the one head; both head
+* The revision chains onto ``prd287_w1_key_state_and_facts_20261202`` and is the one head; both head
   pins name it (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s
   chain).
 * Its upgrade creates ``module_packages`` and ``workspace_modules`` and adds ``sdk_api_keys.module_id``
@@ -30,7 +30,7 @@ from core.models.sdk_api_keys import SdkApiKey
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd288_w1_module_host_20261202", "prd285_w4_models_per_workspace_20261202"
+REVISION, PARENT = "prd288_w1_module_host_20261202", "prd287_w1_key_state_and_facts_20261202"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_packages", "workspace_modules")
 KEY_INDEX = "ix_sdk_api_keys_module_id"
@@ -84,7 +84,7 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd285_w4_and_is_the_one_head():
+def test_the_revision_chains_onto_prd287_w1_and_is_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]

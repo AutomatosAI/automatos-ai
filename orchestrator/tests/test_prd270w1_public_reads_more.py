@@ -298,7 +298,7 @@ def test_nothing_of_a_workspace_changes_an_answer(shop, monkeypatch):
     def never(*args, **kwargs):
         raise AssertionError("a public read asked for a workspace's state")
 
-    for name in ("_get_installed_ids", "_get_available_providers"):
+    for name in ("_get_installed_ids", "callable_providers"):
         monkeypatch.setattr(llm_marketplace, name, never)
     for name in ("get_entity_by_workspace", "get_entity_connections"):
         monkeypatch.setattr(EntityManager, name, never)
