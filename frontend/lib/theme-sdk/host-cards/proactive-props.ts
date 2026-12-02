@@ -7,6 +7,10 @@
  * reaches Start's and Hide's request paths, must be a suggestion's. A value of the wrong kind throws a TypeError
  * naming the card and the prop, and the theme's error boundary reports it. What a card hands back to a theme (a row,
  * Start's answer, a calibration answer) is a frozen copy, never the host's own object.
+ *
+ * SDK 1.6.0: ReplyExtras' props (reply-extras.tsx). Its `skip`, and replyWordsAreInExtras', is a list whose names it
+ * knows are kept and whose other entries are ignored, so a theme naming a kind a later host adds still loads here; a
+ * `skip` that is no list throws.
  */
 import type { ReactNode } from 'react'
 
@@ -21,6 +25,7 @@ import type {
 } from '@/lib/proactive/types'
 import { briefOf, readinessOf, recordOf, suggestionOf, textOf } from '@/lib/proactive/wire'
 
+import type { HostChatMessage } from '../chat'
 import type {
   Brief,
   BriefRow,
@@ -110,7 +115,26 @@ export interface ReplyChipsProps {
   readonly className?: string
 }
 
+/** A kind of card a reply can carry beyond its words. New kinds may be added in a later 1.x. */
+export type ReplyExtraKind = 'brief' | 'suggestion' | 'connect_app' | 'calibration' | 'follow_up' | 'reply_chips'
+
+export interface ReplyExtrasProps {
+  /** A message the chat area handed out (useChatController's `messages`). Any other value draws nothing. */
+  readonly message: HostChatMessage
+  /** The kinds this theme draws itself, which the host then leaves out. Default: none. An unknown name is ignored. */
+  readonly skip?: readonly ReplyExtraKind[]
+  /**
+   * Sends one of the reply's chips as the person's message. Chips are drawn only when this is given; a theme gives it on
+   * the conversation's newest message only. The calibration card's Something's off goes through it too, and is
+   * disabled without it. Returning false (the controller's `send` refused: a turn is running) gives the chips back.
+   */
+  readonly onReply?: (reply: string) => void
+  readonly className?: string
+}
+
 const SDK_PREFIX = 'Automatos theme SDK: '
+const REPLY_EXTRA_KINDS: readonly ReplyExtraKind[] = ['brief', 'suggestion', 'connect_app', 'calibration', 'follow_up', 'reply_chips']
+const NOTHING_SKIPPED: ReadonlySet<ReplyExtraKind> = new Set()
 const VARIANTS: readonly SuggestionCardVariant[] = ['card', 'pinned']
 const RETRIES: readonly Retry[] = ['rerun_mission', 'replan_mission', 'retry_ticket']
 const SOURCE_TYPES: readonly HostCalibrationSource['type'][] = ['deliverable', 'conversation', 'document', 'skill']
@@ -228,4 +252,12 @@ export function requiredHandler<F extends (...args: never[]) => unknown>(value: 
   const handler = handlerOf(value, card, prop)
   if (handler === undefined) throw rejected(card, `${prop} to be a function`)
   return handler
+}
+
+/** The kinds ReplyExtras leaves out: the known names in `skip`, the others ignored; throws when `skip` is no list. */
+export function checkedSkip(value: unknown, card: string): ReadonlySet<ReplyExtraKind> {
+  if (value === undefined) return NOTHING_SKIPPED
+  if (!Array.isArray(value)) throw rejected(card, `skip to be a list of ${REPLY_EXTRA_KINDS.join(', ')}`)
+  const items: readonly unknown[] = value
+  return new Set(REPLY_EXTRA_KINDS.filter((kind) => items.includes(kind)))
 }
