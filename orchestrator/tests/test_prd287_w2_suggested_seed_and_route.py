@@ -2,8 +2,8 @@
 
 * The seed (``core/seeds/seed_suggested_models.py``, through ``core.llm.suggested_models.seed_one``) marks
   the model this release names where its provider has no suggested model, keeps an admin's choice that is
-  still active, and replaces one that is no longer active. It marks only a row the catalogue holds. Each name it carries is one the repository already named
-  as that provider's starter or default model. The boot leader runs it after the lock's catalogue section.
+  still active, and replaces one that is no longer active. It marks only a row the catalogue holds, and moves a mark an earlier release set. Each name it
+  carries is one the PRD's D18 row names. The boot leader runs it after the lock's catalogue section.
 * ``PUT`` and ``DELETE /api/models/suggested/{provider}`` are for a system admin only: a workspace owner who
   is not one is refused. ``DELETE`` answers the model suggested after it (the release's, or none). A refusal answers with its status and a plain sentence; the body is validated.
 * A model row the catalogue sends carries ``is_suggested`` beside ``is_default``.
@@ -12,7 +12,6 @@ Real Postgres (CI) for the seed's rows; the routes run on a test client with the
 """
 from __future__ import annotations
 
-import importlib.util
 import inspect
 import json
 import uuid
@@ -24,12 +23,11 @@ import pytest
 from sqlalchemy import text
 
 from core.llm import suggested_models as suggested
-from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, VERIFIER_FALLBACK_MODEL
 from core.models.core import LLMModel
 from core.seeds import seed_suggested_models as seed
 
 ORCH = Path(__file__).resolve().parents[1]
-FIRST_CATALOGUE_SEED = ORCH / "alembic" / "versions" / "20260214_seed_llm_models.py"
+PRD = ORCH.parent / "docs" / "PRDS" / "PRD-287-MODELS-IN-ONE-PLACE.md"
 PATH = "/api/models/suggested/{provider}"
 
 
@@ -111,23 +109,55 @@ def test_the_seed_counts_each_providers_outcome(db_session, monkeypatch):
 
 # ── where the release's names come from ─────────────────────────────────────
 
+D18_NAMES = {
+    "anthropic": "claude-sonnet-5-5",
+    "openai": "gpt-6.2-sol",
+    "google": "gemini-4-hydrogen",
+    "deepseek": "deepseek-v4.1-flash",
+    "grok": "grok-4.7",
+    "openrouter": "anthropic/claude-sonnet-5.5",
+    "nvidia": "nvidia/nemotron-3-ultra-550b-a55b",
+}
 
-def _first_catalogue_defaults() -> set:
-    """The starters the first catalogue seed marked ``is_default``, as (provider, model id)."""
-    spec = importlib.util.spec_from_file_location(f"first_seed_{uuid.uuid4().hex[:8]}", FIRST_CATALOGUE_SEED)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return {(m["provider"], m["model_id"]) for m in module.MODELS if m["is_default"]}
 
-
-def test_every_name_the_release_carries_is_one_the_repository_already_named():
+def test_every_name_the_release_carries_is_one_the_owner_named_in_d18():
     named = dict(suggested.RELEASE_SUGGESTED_MODELS)
     assert len(named) == len(suggested.RELEASE_SUGGESTED_MODELS), "one name for each provider"
-    assert named[DEFAULT_LLM_PROVIDER] == DEFAULT_LLM_MODEL  # the platform's default route
-    assert named["openrouter"] == VERIFIER_FALLBACK_MODEL  # the default the install sends through OpenRouter
-    starters = {(p, m) for p, m in suggested.RELEASE_SUGGESTED_MODELS if p in ("openai", "google")}
-    assert starters == {pair for pair in _first_catalogue_defaults() if pair[0] in ("openai", "google")}
-    assert len(starters) == 2
+    assert named == D18_NAMES
+    (d18_row,) = [line for line in PRD.read_text(encoding="utf-8").splitlines() if line.startswith("| D18 |")]
+    for model_id in named.values():
+        assert f"`{model_id}`" in d18_row, f"the PRD's D18 row names {model_id}"
+    assert suggested.EARLIER_RELEASE_NAMES == {}, "no release before this one named any"
+
+
+def test_a_later_release_moves_the_mark_an_earlier_release_set(db_session, monkeypatch):
+    _unmark(db_session, "openai")
+    earlier, named = _row(db_session, "openai", _name()), _row(db_session, "openai", _name())
+    suggested.mark_suggested(db_session, earlier)
+    monkeypatch.setattr(suggested, "EARLIER_RELEASE_NAMES", {"openai": (earlier.model_id,)})
+
+    assert suggested.seed_one(db_session, "openai", named.model_id) == suggested.SET
+    assert _marked(db_session, "openai") == [named.model_id]
+
+
+def test_an_earlier_releases_mark_stays_until_the_new_name_is_in_the_catalogue(db_session, monkeypatch):
+    _unmark(db_session, "openai")
+    earlier = _row(db_session, "openai", _name())
+    suggested.mark_suggested(db_session, earlier)
+    monkeypatch.setattr(suggested, "EARLIER_RELEASE_NAMES", {"openai": (earlier.model_id,)})
+
+    assert suggested.seed_one(db_session, "openai", _name()) == suggested.KEPT
+    assert _marked(db_session, "openai") == [earlier.model_id]
+
+
+def test_an_admins_choice_is_kept_whatever_earlier_releases_named(db_session, monkeypatch):
+    _unmark(db_session, "openai")
+    admins, named = _row(db_session, "openai", _name()), _row(db_session, "openai", _name())
+    suggested.mark_suggested(db_session, admins)
+    monkeypatch.setattr(suggested, "EARLIER_RELEASE_NAMES", {"openai": (_name(),)})
+
+    assert suggested.seed_one(db_session, "openai", named.model_id) == suggested.KEPT
+    assert _marked(db_session, "openai") == [admins.model_id]
 
 
 def test_every_provider_the_release_names_is_a_chat_provider():
