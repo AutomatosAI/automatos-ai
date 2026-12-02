@@ -27,7 +27,7 @@ import logging
 import posixpath
 from typing import Any, Dict, List, Optional
 
-from core.security.end_user_turn import KEYS_OWN, on_a_keys_own_turn
+from core.security.end_user_turn import stores_no_memory, why_nothing_is_kept
 
 logger = logging.getLogger(__name__)
 
@@ -231,9 +231,10 @@ class DurableMemoryStoreBackend(MemoryStore):
         return None
 
     async def put_text(self, workspace_id: Any, path: str, text: str) -> None:
-        # PRD-274 §5.5: a server key's own turn keeps no memory, so it drops no prior entry either.
-        if on_a_keys_own_turn():
-            raise MemoryNotKept(KEYS_OWN)
+        # PRD-274 §5.5: a server key's own turn keeps no memory, so it drops no prior entry either; nor does a
+        # turn in a room (PRD-289 §5.6).
+        if stores_no_memory():
+            raise MemoryNotKept(why_nothing_is_kept())
         # Overwrite semantics: drop any prior entry at this path first.
         await self.delete(workspace_id, path)
         result = await self._svc().store_long_term(

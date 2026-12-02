@@ -141,6 +141,7 @@ from modules.tools.discovery.confirmation_gate import asks_at_the_confirmation_g
 from modules.tools.discovery.check_in_lane import carries_the_check_in, reads_only_in_a_check_in  # PRD-268 US-C02b/C03b
 from modules.tools.discovery.session_ticket import carries_the_session_ticket  # PRD-255 US-012
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
+from modules.tools.discovery.room_reads import kept_to_the_room, read_as_the_room  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
@@ -767,6 +768,7 @@ class PlatformActionExecutor:
 
         return Cleared(action_def, full_autonomy, approved_via_grant_id, human_directed)
 
+    @kept_to_the_room  # PRD-289 §5.6: in a room's turn, memory writes and one person's own things are refused
     @answers_the_question_first  # F381 (night 11): a how-to question changes no agent, tool, task or setting
     @follows_the_owner  # F241/F280/F281/F289 (night 8): a call in the owner's chat follows their words
     @carries_the_session_ticket  # PRD-255 US-012: the session's ticket, server-side, to the tools that write there
@@ -1013,7 +1015,8 @@ class PlatformActionExecutor:
         params = self._attributed(action_name, params, caller_context)
         params = _carried_from_the_chat(action_name, params, caller_context)
         params = _kept_with_the_memory(action_name, params, caller_context)
-        return self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(
         self, action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]],

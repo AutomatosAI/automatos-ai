@@ -46,17 +46,21 @@ OWNER_ASKED = "the owner asked to see it first"
 def owner_words(db: Session, workspace_id: UUID, chat_id: Optional[UUID], *,
                 limit: int = OWNER_WORDS_LOOKBACK) -> List[str]:
     """The owner's latest ``limit`` messages in ``chat_id``, newest first. Read in a
-    savepoint: a refused read must not abort the transaction the ticket is filed in."""
+    savepoint: a refused read must not abort the transaction the ticket is filed in.
+    In a room (PRD-289), the asker's own messages, in that room's turn only
+    (``room_reads.the_askers_words``)."""
     if chat_id is None:
         return []
     from core.models.core import Message
     from modules.memory.thread_checkpoint import extract_message_text
+    from modules.tools.discovery.room_reads import the_askers_words
 
     try:
         with db.begin_nested():
             rows = (
                 db.query(Message.parts)
-                .filter(Message.chat_id == chat_id, Message.workspace_id == workspace_id, Message.role == OWNER_ROLE)
+                .filter(Message.chat_id == chat_id, Message.workspace_id == workspace_id, Message.role == OWNER_ROLE,
+                        *the_askers_words(chat_id))  # PRD-289 §5.6: in a room, the asker's words only
                 .order_by(Message.created_at.desc())
                 .limit(limit)
                 .all()
