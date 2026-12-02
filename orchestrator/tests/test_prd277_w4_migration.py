@@ -4,7 +4,8 @@
   ``prd277_w4b_step_up_20261120`` (one more column on this table) chains onto it; Wave 6 part 2's
   ``prd277_w6b_phone_sign_in_20261121`` (four more) chains onto that, PRD-286 Wave 2's
   ``prd286_w2_added_to_disconnected_20261201`` onto that, and PRD-285 Wave 4's
-  ``prd285_w4_models_per_workspace_20261202`` onto that is the head.
+  ``prd285_w4_models_per_workspace_20261202`` onto that, and the spend cap's ``product_spend_cap_20261113``
+  onto that is the head.
 * Its upgrade creates ``oidc_pending_sign_ins``, its unique state-hash index, its expiry index and
   its per-address index, each only when missing, writing no row and touching no other table; its downgrade drops exactly
   the table.
@@ -51,7 +52,7 @@ PART_2 = "prd277_w4b_step_up_20261120"
 PART_2_COLUMNS = ("step_up_session_id",)
 # Wave 6 part 2 (US-603) adds four more: what a phone's start asked for.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, two after PHONE_SIGN_IN
+HEAD = "product_spend_cap_20261113"  # the spend cap's revision, on PRD-285 Wave 4's
 PHONE_COLUMNS = ("phone_app_link", "phone_code_challenge", "phone_install_id", "phone_platform")
 TABLE = "oidc_pending_sign_ins"
 COLUMNS = ("id", "state_hash", "nonce_hash", "binding_hash", "client_hash", "code_verifier", "return_to", "created_at",
@@ -109,7 +110,7 @@ def test_the_revision_chains_onto_wave_3_and_part_2_chains_onto_it():
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-277 Wave 4 part 2 chained prd277_w4b_step_up_20261120 onto this revision, and Wave 6 part 2
     # chained prd277_w6b_phone_sign_in_20261121 onto that, and PRD-286 Wave 2 its one migration onto
-    # that, and PRD-285 Wave 4 its one onto that, so the one head is HEAD
+    # that, and PRD-285 Wave 4 its one onto that, and the spend cap onto that, so the one head is HEAD
     # (tests/test_prd285_w4_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [PART_2]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}

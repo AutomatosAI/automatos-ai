@@ -470,7 +470,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # Wave 2's revision — a model name once per workspace on llm_models; the guard follows it.
     per_workspace = (versions / "prd285_w4_models_per_workspace_20261202.py").read_text()
     assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in per_workspace
-    assert 'EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"' in guard
+    # The spend cap chains onto PRD-285 Wave 4's revision and is the head the guard follows.
+    capped = (versions / "product_spend_cap_20261113.py").read_text()
+    assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in capped
+    assert 'EXPECTED_HEAD = "product_spend_cap_20261113"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

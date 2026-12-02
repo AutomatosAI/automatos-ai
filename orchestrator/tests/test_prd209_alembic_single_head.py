@@ -208,7 +208,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto
 # prd286_w2_added_to_disconnected_20261201 — uq_llm_models_provider_model becomes unique on
 # (serving_provider, model_id, workspace_id) NULLS NOT DISTINCT: a model name once per workspace.
-EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"
+# 2026-12-02 (Automatos for products, spend cap): product_spend_cap_20261113 chains onto
+# prd285_w4_models_per_workspace_20261202 — products.workspace_monthly_credit_cap (a new nullable column) and
+# product_workspace_spend (a new table).
+EXPECTED_HEAD = "product_spend_cap_20261113"
 
 
 def _literal(node: ast.AST):

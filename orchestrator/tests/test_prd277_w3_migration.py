@@ -46,7 +46,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w3_sessions_20261120", "prd277_w2_identities_20261120"
 WAVE_4 = "prd277_w4_oidc_sign_ins_20261120"
-HEAD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, four after WAVE_4
+HEAD = "product_spend_cap_20261113"  # the spend cap's revision, on PRD-285 Wave 4's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLE = "auth_sessions"
 COLUMNS = ("id", "user_id", "token_hash", "created_at", "last_seen_at", "idle_expires_at",
@@ -106,7 +106,7 @@ def test_the_revision_chains_onto_wave_2_and_wave_4_chains_onto_it():
     # PRD-277 Wave 4 chained prd277_w4_oidc_sign_ins_20261120 onto this revision, and its second
     # part prd277_w4b_step_up_20261120 onto that, and Wave 6 part 2 prd277_w6b_phone_sign_in_20261121
     # onto that, and PRD-286 Wave 2 prd286_w2_added_to_disconnected_20261201 onto that, and PRD-285
-    # Wave 4 prd285_w4_models_per_workspace_20261202 onto that, so the one head is HEAD and the head
+    # Wave 4 prd285_w4_models_per_workspace_20261202 onto that, and the spend cap onto that, so the one head is HEAD and the head
     # guard names this revision in its history (tests/test_prd285_w4_migration.py pins that head).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [WAVE_4]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
