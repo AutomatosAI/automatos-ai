@@ -2571,6 +2571,8 @@ class Config:
     ROOM_MAX_MENTIONS_PER_MESSAGE: int = int(os.getenv("ROOM_MAX_MENTIONS_PER_MESSAGE", "3"))
     # The room's most recent messages a mentioned agent is given, with their authors (§5.4).
     ROOM_CONTEXT_MESSAGES: int = int(os.getenv("ROOM_CONTEXT_MESSAGES", "20"))
+    # The most active scheduled tasks one room holds, set by its agents in its live turns (PRD-289 §5.11).
+    ROOM_MAX_SCHEDULED_TASKS: int = int(os.getenv("ROOM_MAX_SCHEDULED_TASKS", "10"))
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))

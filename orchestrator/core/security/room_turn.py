@@ -20,6 +20,12 @@ The mark is a context variable, as ``core.security.surface`` is: concurrent turn
 and the tasks a turn starts inherit it. It is set by the room's turn producer (``services.rooms.turns``)
 for one agent's turn at a time, and by the resume of an approval raised in a room
 (``services.rooms.approvals``).
+
+**A later run** (``later``): work set from a room's live turn that runs afterwards under the room's rule, a
+scheduled task's run (``services.rooms.schedules``), carries the mark with ``later`` set. Every rule above reads
+it the same way; what differs is that a later run sets no schedule and cancels none
+(``modules.tools.discovery.room_reads``), and never waits for a person: nobody is there to answer a card
+(``modules.tools.execution.tool_grants``, ``modules.policy.gate``).
 """
 from __future__ import annotations
 
@@ -32,13 +38,18 @@ from typing import Iterator, Optional
 @dataclass(frozen=True)
 class RoomTurn:
     """A turn in room ``room_id`` of ``workspace_id``, asked for by the person ``asker_id``, answered by
-    ``agent_id``."""
+    ``agent_id``; ``later`` when it is work set from a live turn that runs afterwards, not the live turn."""
 
     room_id: str
     workspace_id: str
     asker_id: int
     agent_id: Optional[int] = None
+    later: bool = False
 
+
+# What a later run answers where a call would wait for a person's yes: nobody is there to give it.
+NO_ONE_TO_ASK = "That needs a yes from a person. Ask me in the room."
+NO_ONE_TO_ASK_REASON = "it needs a person's yes, and nobody is there to give it in work that runs later"
 
 _room_turn: ContextVar[Optional[RoomTurn]] = ContextVar("room_turn", default=None)
 
@@ -51,6 +62,12 @@ def current_room_turn() -> Optional[RoomTurn]:
 def in_a_room_turn() -> bool:
     """Whether the current turn runs in a room."""
     return _room_turn.get() is not None
+
+
+def in_a_later_room_run() -> bool:
+    """Whether the current run is a room's later run (set from a live turn, run afterwards)."""
+    turn = _room_turn.get()
+    return turn is not None and turn.later
 
 
 @contextmanager
@@ -66,4 +83,4 @@ def room_turn(turn: Optional[RoomTurn]) -> Iterator[None]:
             pass
 
 
-__all__ = ["RoomTurn", "current_room_turn", "in_a_room_turn", "room_turn"]
+__all__ = ["NO_ONE_TO_ASK", "NO_ONE_TO_ASK_REASON", "RoomTurn", "current_room_turn", "in_a_later_room_run", "in_a_room_turn", "room_turn"]

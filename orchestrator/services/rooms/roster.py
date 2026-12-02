@@ -20,10 +20,11 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 from core import editions
 from core.auth import person as people
 from core.models.core import Agent, User
-from core.models.rooms import MENTION_AGENT, MENTION_USER, ChatMember
+from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, MENTION_USER, ChatMember
 
 UNNAMED_PERSON = "Someone"
 UNNAMED_AGENT = "An agent"
+ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may post may ask (api/rooms.py)
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,14 @@ def _entry(row: ChatMember, user_names: Mapping[int, str], agent_names: Mapping[
                        row.created_at)
 
 
+def asker_may_post(roster: Roster, asker_id: int) -> bool:
+    """Whether ``asker_id`` is a shown member of the room (``roster``) who may post in it, and so ask its agents:
+    room role owner or member. Read for a live turn (``services.rooms.turns``) and for each later run
+    (``services.rooms.later_runs``)."""
+    entry = next((e for e in roster.people if e.id == asker_id), None)
+    return entry is not None and entry.role in ASKERS_ROLES
+
+
 def room_roster(db: Any, room: Any) -> Roster:
     """``room``'s shown members, with names, oldest membership first."""
     rows = db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.left_at.is_(None)).order_by(
@@ -116,9 +125,11 @@ def room_roster(db: Any, room: Any) -> Roster:
 
 
 __all__ = [
+    "ASKERS_ROLES",
     "Roster",
     "RosterEntry",
     "active_people",
+    "asker_may_post",
     "entries_of",
     "names_of",
     "room_roster",

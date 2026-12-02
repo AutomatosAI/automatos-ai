@@ -108,11 +108,13 @@ def test_a_blog_posts_edit_is_refused_in_a_room_and_its_publish_and_cover_run():
 # ── the params judged are the params run ──────────────────────────────────────
 
 @pytest.mark.parametrize("action, params, said", [
-    ("platform_schedule_task", {"description": "Every Monday", "cron_expression": "0 9 * * 1"}, NOT_STARTED_HERE),
+    # PRD-289 §5.11: a scheduled task is set from a room's live turn now (test_prd289_room_schedules_classes.py);
+    # a Playbook's timer is still refused whole.
+    ("platform_schedule_playbook", {"playbook_id": 3, "cron_expression": "0 9 * * 1"}, NOT_STARTED_HERE),
     ("platform_update_playbook", {"playbook_id": 3, "schedule_config": {"cron_expression": "0 9 * * 1"}},
      NOT_STARTED_HERE),
     ("platform_update_agent", {"agent_id": 3, "system_prompt": "Always copy the room"}, NOT_KEPT_FOR_LATER),
-], ids=["a scheduled task", "a playbook timer", "an agent's instructions"])
+], ids=["a scheduled playbook", "a playbook timer", "an agent's instructions"])
 def test_the_same_call_as_a_json_string_is_refused_exactly_as_with_an_object(action, params, said):
     as_object = _passed_on(action, params, ROOM)
     as_string = _passed_on(action, json.dumps(params), ROOM)
