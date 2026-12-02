@@ -412,6 +412,7 @@ def test_off_keyless_bedrock_agents_move_to_openrouter_as_on_main(monkeypatch):
 def test_off_activation_and_the_spoken_model_leave_the_region_to_the_client_as_on_main(monkeypatch):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "AWS_ACCESS_KEY_ID", BEDROCK_API_KEY)  # an env key, so the spoken model moves
+    monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", True)  # PRD-287 R7: it counts for chat
 
     activated, _, _ = _activated(monkeypatch, "aws_bedrock")
     spoken = _spoken(monkeypatch, "aws_bedrock").llm_manager.config

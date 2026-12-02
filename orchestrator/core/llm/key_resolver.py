@@ -9,7 +9,8 @@ The agent factory and the card now both use this resolver, in the calls' own ord
 1. the workspace's BYOK key, when its override is on;
 2. the operator workspace's key;
 3. the credential store;
-4. the config's env key; for a provider whose key is optional (your own model server, PRD-285),
+4. the config's env key (Bedrock's only with ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` on, PRD-287 R7);
+   for a provider whose key is optional (your own model server, PRD-285),
    the install's own address with no key, which resolves to the no-key placeholder;
 5. the pod's own cloud role, for a provider whose client can sign with it (Bedrock),
    when ``AWS_USE_WORKLOAD_IDENTITY`` is on (PRD-278 US-103). It resolves with no key
@@ -292,8 +293,9 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
 
 def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     """The operator workspace's key (never for kind ``own``: ``get_platform_workspace_key``), then
-    the credential store's (``_stored_key``), then the env's."""
-    from core.llm.providers import env_api_key
+    the credential store's (``_stored_key``), then the env's (``env_chat_key``: Bedrock's only with
+    ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` on, PRD-287 R7)."""
+    from core.llm.providers import env_chat_key
     from core.llm.workspace_keys import get_platform_workspace_key
 
     ws_key = get_platform_workspace_key(provider_name)
@@ -303,7 +305,7 @@ def _platform_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
     stored = _stored_key(provider_name, agent_name)
     if stored is not None:
         return stored
-    key = env_api_key(provider_name)
+    key = env_chat_key(provider_name)
     if key:
         logger.info("Using config API key for %s for %s", provider_name, agent_name)
         return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)

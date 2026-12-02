@@ -1775,6 +1775,10 @@ class Config:
     # object storage, the search index and Bedrock. No key pair may be set with it:
     # start-up refuses both, then proves the documents bucket (core/storage/workload_identity.py).
     AWS_USE_WORKLOAD_IDENTITY: bool = os.getenv("AWS_USE_WORKLOAD_IDENTITY", "false").lower() in ("true", "1", "yes")
+    # PRD-287 R7 (D22): the two AWS settings above count as a Bedrock key for chat only when this is on.
+    # Off by default: the default compose file sets them to the file store's user. Embeddings and storage ignore it.
+    BEDROCK_USES_ENVIRONMENT_CREDENTIALS: bool = os.getenv(
+        "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", "false").lower() in ("true", "1", "yes")
     # PRD-176 F089: S3 endpoint override for a local S3-compatible object store
     # (MinIO). Empty by default so prod/boto talks to real AWS S3; local compose
     # sets it to the MinIO endpoint so the knowledge flywheel persists outputs

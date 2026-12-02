@@ -118,6 +118,9 @@ class ProviderSpec:
     endpoint_form: str = ENDPOINT_AS_GIVEN  # how a key's saved endpoint is normalised
     # The config.py attribute holding the install's own endpoint, for a provider whose key carries one.
     install_endpoint_key: Optional[str] = None
+    # PRD-287 R7: the config.py switch that must be on for the env key to count for chat calls, for a
+    # provider whose env key other services share (Bedrock's AWS_ACCESS_KEY_ID is also the file store's).
+    env_key_switch: Optional[str] = None
 
     @property
     def chat(self) -> bool:
@@ -213,6 +216,7 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,
         enum_value="aws_bedrock", env_key="AWS_ACCESS_KEY_ID", aliases=("aws_bedrock",),
         docs_url="https://console.aws.amazon.com/bedrock", workload_identity=True, embeddings=True,
+        env_key_switch="BEDROCK_USES_ENVIRONMENT_CREDENTIALS",
     ),
     ProviderSpec(
         slug="grok", label="Grok / xAI", kind=KIND_DIRECT, adapter=ADAPTER_GROK,
@@ -337,6 +341,23 @@ def env_api_key(provider: Optional[str]) -> Optional[str]:
     return getattr(config, spec.env_key, None) or None
 
 
+def env_chat_key(provider: Optional[str]) -> Optional[str]:
+    """The env key as the key of a chat call: ``env_api_key``, except for a provider whose env key other
+    services share (``env_key_switch``) while that switch is off. PRD-287 R7 (D22): the default compose
+    file sets ``AWS_ACCESS_KEY_ID`` to the file store's user, which is no Bedrock key. The key resolver's
+    env tier and ``install_lane`` read this, and a settings tier's chat call the same rule
+    (``env_key_counts_for_chat``), so what is offered and what is called agree. Bedrock embeddings and
+    object storage read the env key as before."""
+    return env_api_key(provider) if env_key_counts_for_chat(provider) else None
+
+
+def env_key_counts_for_chat(provider: Optional[str]) -> bool:
+    """False only for a provider whose env key other services share (``env_key_switch``) while that
+    switch is off (PRD-287 R7): its env key is then no key for a chat call."""
+    spec = get_spec(provider)
+    return not (spec is not None and spec.env_key_switch and not getattr(config, spec.env_key_switch, False))
+
+
 def runs_on_workload_identity(provider: Optional[str]) -> bool:
     """True when this provider's calls are signed by the pod's own cloud role, with no key.
 
@@ -435,10 +456,10 @@ INSTALL_LANE_ROLE = "workload_identity"       # the pod's own cloud role (PRD-27
 
 
 def install_lane(provider: Optional[str]) -> Optional[str]:
-    """Which of the install's own lanes serves this provider, or None: an env key, then, for a provider
-    whose key is optional, the install's own endpoint (PRD-285 §5.3), then the pod's own role (PRD-278
-    US-103). Presence only: never the key."""
-    if env_api_key(provider):
+    """Which of the install's own lanes serves this provider, or None: an env key (``env_chat_key``), then,
+    for a provider whose key is optional, the install's own endpoint (PRD-285 §5.3), then the pod's own
+    role (PRD-278 US-103). Presence only: never the key."""
+    if env_chat_key(provider):
         return INSTALL_LANE_ENV
     spec = get_spec(provider)
     if spec and spec.key_optional and install_endpoint(provider):

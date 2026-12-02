@@ -28,7 +28,7 @@ from .clients.bedrock_client import BedrockProvider, DEFAULT_REGION as BEDROCK_D
 from .clients.grok_client import GrokProvider
 from .clients.openai_compatible_client import OpenAICompatibleProvider
 from .providers import (get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, base_url_for,
-                        ADAPTER_OPENAI_COMPATIBLE, KIND_OWN)
+                        ADAPTER_OPENAI_COMPATIBLE, KIND_OWN, env_key_counts_for_chat)
 from .byok_endpoint import with_key_endpoint
 from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
@@ -470,18 +470,18 @@ def _credential_fields(provider: LLMProvider, cred_data: Dict[str, Any]) -> _Cre
     return _CredentialFields()
 
 
-def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields) -> _CredentialFields:
+def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields, for_chat: bool = False) -> _CredentialFields:
     """``fields`` with the operator workspace's key over a drifted credential-store copy (the
     stored platform slot held a provider-side-deleted key for months while every background
     LLM call 401'd, 2026-07-30), then the env key when there is still none (PRD-236: the
-    registry knows each provider's config attribute). HuggingFace has no env key: a missing
-    credential is an error."""
+    registry knows each provider's config attribute; ``for_chat``: only where it counts for chat, PRD-287
+    R7). HuggingFace has no env key: a missing credential is an error."""
     from core.llm.workspace_keys import get_platform_workspace_key
 
     ws_key = get_platform_workspace_key(provider.value)
     if ws_key:
         fields = _CredentialFields(api_key=ws_key)
-    if not fields.api_key and provider != LLMProvider.HUGGINGFACE:
+    if not fields.api_key and provider != LLMProvider.HUGGINGFACE and (env_key_counts_for_chat(provider.value) or not for_chat):
         fields = replace(fields, api_key=env_api_key(provider.value))
     if not fields.api_key and provider == LLMProvider.HUGGINGFACE:
         raise ValueError(
@@ -491,10 +491,10 @@ def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields) -> _Cr
     return fields
 
 
-def settings_credential_fields(provider: LLMProvider, service_name: str) -> _CredentialFields:
-    """The credentials a settings tier's calls to ``provider`` use: the stored credential's
-    fields, then the operator workspace's key and the env key (``_with_platform_keys``). The
-    Bedrock embedding provider reads its credentials here too, as chat does (PRD-278 US-501).
+def settings_credential_fields(provider: LLMProvider, service_name: str, for_chat: bool = False) -> _CredentialFields:
+    """The credentials a settings tier's calls to ``provider`` use: the stored credential's fields, then the
+    operator workspace's key and the env key (``_with_platform_keys``; a chat call passes ``for_chat``). The
+    Bedrock embedding provider reads its credentials here too, with ``for_chat`` off (PRD-278 US-501).
 
     Your own model server (kind ``own``, PRD-285 §5.3), locked or not, reads no stored credential and
     no ``credential_name_*`` mapping: a stored address would send ``OWN_MODEL_API_KEY`` to a server the
@@ -503,7 +503,7 @@ def settings_credential_fields(provider: LLMProvider, service_name: str) -> _Cre
     if getattr(get_spec(provider.value), "kind", None) == KIND_OWN:
         return _CredentialFields(api_key=env_api_key(provider.value), base_url=base_url_for(provider.value))
     cred_data = get_credential_data(provider.value, service_name=service_name)
-    return _with_platform_keys(provider, _credential_fields(provider, cred_data))
+    return _with_platform_keys(provider, _credential_fields(provider, cred_data), for_chat)
 
 
 class LLMManager:
@@ -617,7 +617,7 @@ class LLMManager:
         temperature = float(get_system_setting(category, "temperature", "0.7"))
         max_tokens = int(get_system_setting(category, "max_tokens", "2000"))
 
-        fields = settings_credential_fields(provider, service_name)
+        fields = settings_credential_fields(provider, service_name, for_chat=True)
         return LLMConfig(
             provider=provider,
             model=model,
