@@ -61,13 +61,9 @@ class LLMModel(Base):
     """
     __tablename__ = 'llm_models'
     __table_args__ = (
-        # PRD-236 W1: one row per ROUTE — the same vendor id may be served by
-        # several providers ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA).
-        # PRD-285 W4 (§5.12): and per workspace — one row per name with no workspace
-        # (the install's), one per name and workspace (a workspace's own_server model).
-        # NULLS NOT DISTINCT keeps two rows with no workspace a clash. The upserts name it.
-        UniqueConstraint('serving_provider', 'model_id', 'workspace_id', name='uq_llm_models_provider_model',
-                         postgresql_nulls_not_distinct=True),
+        # PRD-236 W1: one row per ROUTE ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA). PRD-285 W4 (§5.12):
+        # and per workspace; NULLS NOT DISTINCT keeps two install rows (no workspace) of one name a clash.
+        UniqueConstraint('serving_provider', 'model_id', 'workspace_id', name='uq_llm_models_provider_model', postgresql_nulls_not_distinct=True),
     )
 
     id = Column(Integer, primary_key=True)
