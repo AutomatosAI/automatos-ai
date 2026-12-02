@@ -39,7 +39,7 @@ vi.mock('@/contexts/role-context', () => ({
 }))
 
 const SHORT_LABELS = [
-  'Chat', 'Command Center', 'Assignments', 'Deliverables',
+  'Chat', 'Command Centre', 'Assignments', 'Deliverables',
   'Agents', 'Tools', 'Knowledge', 'Marketplace',
   'Team', 'Analytics', 'Workspace Admin',
 ]
