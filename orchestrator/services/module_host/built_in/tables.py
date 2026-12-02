@@ -71,7 +71,8 @@ _RELATIONS = text(
 class TableChain:
     """A built-in module's own tables: its metadata, the folder of its revisions and its version table.
 
-    Built only by ``checked_chain``, so every chain has passed the naming rule."""
+    Build it with ``checked_chain`` (the registry's ``add_tables`` does); ``upgrade_chains`` checks every chain it is
+    given again, so one built by hand cannot skip the naming rule."""
 
     module_id: str
     metadata: MetaData
