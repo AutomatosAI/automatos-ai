@@ -267,6 +267,17 @@ def test_where_the_install_keeps_keys_to_itself_no_reason_asks_the_workspace_to_
         assert "add one" not in words.lower() and "your own key" not in words.lower(), reason
 
 
+@pytest.mark.parametrize("slug, alias", [("bedrock", "aws_bedrock"), ("azure", "azure_openai"), ("grok", "xai")])
+def test_a_call_by_an_alias_finds_the_key_the_answer_counts_by_its_slug(world, slug, alias):
+    _own_key(world, slug, switch=True)
+
+    access = provider_access.workspace_provider_access(world.db, world.workspace)
+    resolved = resolve_provider_key(world.db, alias, workspace_id=world.workspace, agent_name="parity")
+
+    assert (access[slug].is_callable, access[slug].lane) == (True, provider_access.LANE_OWN_KEY)
+    assert carries_calls(resolved) and resolved.is_byok, f"{alias} finds the key saved under {slug}"
+
+
 def test_where_a_workspace_may_add_a_key_the_reasons_say_so(monkeypatch):
     monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
 

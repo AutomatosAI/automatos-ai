@@ -303,12 +303,17 @@ def test_on_a_workspaces_own_key_saved_as_bedrock_pays_for_an_agent_stored_as_aw
         assert _signed_with(llm_config) == (WORKSPACE_API_KEY, INSTALL_REGION)
 
 
-def test_off_a_workspaces_own_key_is_looked_up_under_the_stored_name_only_as_on_main(monkeypatch):
+def test_off_a_workspaces_own_key_saved_as_bedrock_is_found_for_a_call_named_aws_bedrock(monkeypatch):
+    """PRD-287 R1: whatever the setting, the resolver looks a workspace's key up by its slug first, the
+    name it is saved under and the one the callable rule counts (``services.provider_access``). Before, with
+    the setting off, it looked only under the alias and missed the key the popup said was callable."""
     _identity(monkeypatch, False)
     asked = _own_key_saved_under(monkeypatch, "bedrock")
 
-    assert key_resolver.resolve_provider_key(MagicMock(), "aws_bedrock", workspace_id=WORKSPACE) is None
-    assert asked == ["aws_bedrock"]
+    resolved = key_resolver.resolve_provider_key(MagicMock(), "aws_bedrock", workspace_id=WORKSPACE)
+
+    assert (resolved.api_key, resolved.is_byok) == (WORKSPACE_API_KEY, True)
+    assert asked == ["bedrock"], "found under the slug, first"
 
 
 def test_on_an_inference_profile_arn_stays_on_bedrock_on_every_path(monkeypatch):

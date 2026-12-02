@@ -121,15 +121,17 @@ def _stays_with_the_workspaces_choice(provider_name: str, agent_name: str) -> bo
 
 
 def _own_key_names(provider_name: str) -> tuple:
-    """The names the workspace's own key is looked up under: the stored name; with
-    ``AWS_USE_WORKLOAD_IDENTITY`` on and a provider the install's role signs for (Bedrock),
-    its canonical slug first, the one a workspace's key is saved under (PRD-278 US-105)."""
-    from core.llm.providers import normalize_slug, runs_on_workload_identity
+    """The names the workspace's own key is looked up under: the registry's canonical slug first, the
+    one a workspace's key and its switch are saved under (``api/user_api_keys``), then the given name
+    when it differs (an alias an agent was stored with, such as ``aws_bedrock``). So the resolver finds
+    the key ``services.provider_access`` counts, by slug, whatever name the caller passes (PRD-278
+    US-105, PRD-287 R1)."""
+    from core.llm.providers import normalize_slug
 
-    if not runs_on_workload_identity(provider_name):
-        return (provider_name,)
     slug = normalize_slug(provider_name)
-    return (slug,) if slug == provider_name else (slug, provider_name)
+    if not slug or slug == provider_name:
+        return (provider_name,)
+    return (slug, provider_name)
 
 
 def _own_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKey, OwnKeyLookupFailed, None]:
