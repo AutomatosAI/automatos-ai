@@ -51,6 +51,8 @@ def _recent_chat_context(db: Session, workspace_id: UUID, chat_id: Any = None,
     Parts→text extraction mirrors handlers_search. Best-effort: any failure
     yields no context rather than blocking mission creation.
     """
+    from sqlalchemy import exists
+
     from core.models.core import Chat, Message
     from core.models.rooms import CHAT_KIND_ROOM
 
@@ -59,7 +61,7 @@ def _recent_chat_context(db: Session, workspace_id: UUID, chat_id: Any = None,
         if chat_id:
             q = q.filter(Message.chat_id == chat_id)
         else:
-            q = q.join(Chat, Chat.id == Message.chat_id).filter(Chat.kind != CHAT_KIND_ROOM)
+            q = q.filter(~exists().where(Chat.id == Message.chat_id, Chat.kind == CHAT_KIND_ROOM))
         rows = q.order_by(Message.created_at.desc()).limit(limit).all()
     except Exception as exc:
         logger.warning("[Missions] could not load chat context: %s", exc)

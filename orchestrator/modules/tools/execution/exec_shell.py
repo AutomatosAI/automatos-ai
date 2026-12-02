@@ -55,8 +55,8 @@ def _response_body(resp: Any) -> Any:
     return resp.text[:50_000]
 
 
-@runs_off_the_room  # PRD-289 §5.6: in a room's turn no request is sent
 @marks_an_agent_request  # PRD-264 EUAI-07: the platform's email routes know an agent asked
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no request is sent (inside the marker, which only sets a header)
 async def execute_http_request(
     executor,
     tool_name: str,

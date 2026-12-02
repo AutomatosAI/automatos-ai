@@ -41,7 +41,7 @@ from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import executed_summary, failed_summary, said_in_the_chat
-from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, in_its_room, runs_in_its_room
+from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker, runs_in_its_room
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -325,7 +325,7 @@ def deny_approval(
     return {"grant": grant.to_dict()}
 
 
-@router.post("/{grant_id}/revoke", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
+@router.post("/{grant_id}/revoke", dependencies=[Depends(revoked_by_its_asker)])  # PRD-289: a room card's asker, under the admin gate
 def revoke_approval(
     grant_id: int,
     ctx: RequestContext = Depends(require_workspace_admin),

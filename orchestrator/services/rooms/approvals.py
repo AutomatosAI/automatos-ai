@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Opt
 
 from fastapi import Depends, HTTPException, status
 
-from core.auth.workspace_admin import require_workspace_answerer
+from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer
 from core.database.database import get_db
 from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM
@@ -107,10 +107,9 @@ def may_answer(db: Any, grant: Any, person_id: Optional[int]) -> bool:
     return asker is not None and person_id == asker and person_membership(db, room.id, asker) is not None
 
 
-def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_answerer),
-                          db: Any = Depends(get_db)) -> None:
-    """A dependency for the routes that answer a card: 403 for anyone but a room card's asker. A card not
-    found is the route's own 404."""
+def _refused_to_all_but_its_asker(db: Any, ctx: Any, grant_id: int) -> None:
+    """403 for anyone but a room card's asker (``may_answer``); a card raised elsewhere, or not found (the
+    route's own 404), passes."""
     from core.models.approval_grants import ApprovalGrant
 
     grant = db.query(ApprovalGrant).filter(ApprovalGrant.id == grant_id,
@@ -119,6 +118,20 @@ def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_an
         return
     if not may_answer(db, grant, caller_person_id(db, ctx)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ONLY_THE_ASKER)
+
+
+def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_answerer),
+                          db: Any = Depends(get_db)) -> None:
+    """A dependency for the routes that answer a card (grant, deny, answer), built on the answerer gate those
+    routes carry: 403 for anyone but a room card's asker."""
+    _refused_to_all_but_its_asker(db, ctx, grant_id)
+
+
+def revoked_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_admin),
+                         db: Any = Depends(get_db)) -> None:
+    """The same rule for ``/revoke``, built on the admin gate that route carries, so it stays gated by
+    ``require_workspace_admin`` alone: 403 for anyone but a room card's asker."""
+    _refused_to_all_but_its_asker(db, ctx, grant_id)
 
 
 # What the card list shows a room's card to anyone but its asker: that a card exists, and no more.
@@ -190,5 +203,5 @@ def runs_in_its_room(resume: Callable[..., Awaitable[None]]) -> Callable[..., Aw
 
 
 __all__ = ["ONLY_THE_ASKER", "ROOM_CARD_TITLE", "SHOWN_TO_OTHERS", "answered_by_its_asker", "as_the_caller_sees_them",
-           "asker_of", "in_its_room", "kept_from_the_caller", "may_answer", "open_outside_rooms", "room_of", "rooms_of",
-           "runs_in_its_room", "seen_in_full"]
+           "asker_of", "in_its_room", "kept_from_the_caller", "may_answer", "open_outside_rooms", "revoked_by_its_asker",
+           "room_of", "rooms_of", "runs_in_its_room", "seen_in_full"]
