@@ -12,7 +12,7 @@ from modules.tools.discovery.mission_approval_rule import names_the_approval_pol
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
 from modules.tools.discovery.plan_edits import reads_the_plan_edits
-from services.chat_messenger import strip_caller_narration_origin
+from services.chat_messenger import ORIGIN_AGENT_KEY, strip_caller_narration_origin
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,20 @@ def _actor(params: Dict[str, Any]) -> str:
     or on the local edition their email (``_created_by``, injected by the
     executor, F166) when available, else the agent."""
     return str(params.get("_created_by") or params.get("_agent_id") or "agent")
+
+
+def _narration_origin(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Where a mission launched in a chat turn narrates (PRD-227): ``origin_chat_id``, the server-injected
+    ``_origin_chat_id``; and PRD-289, the agent it narrates as, the server-minted ``_agent_id`` of the turn
+    (``ORIGIN_AGENT_KEY``), so a room it was launched in hears it from a member. {} with no origin."""
+    from modules.tools.discovery.handlers_watches import _origin_chat_id
+
+    origin = _origin_chat_id(params)
+    if not origin:
+        return {}
+    agent = params.get("_agent_id")
+    named = {ORIGIN_AGENT_KEY: int(agent)} if str(agent or "").isdigit() else {}
+    return {"origin_chat_id": str(origin), **named}
 
 
 def _recent_chat_context(db: Session, workspace_id: UUID, chat_id: Any = None,
@@ -171,9 +185,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # re-checks that the target chat is owned by the run's creator at delivery.
     from modules.tools.discovery.handlers_watches import _origin_chat_id
     _origin = _origin_chat_id(params)
-    config = strip_caller_narration_origin(params.get("config"))
-    if _origin:
-        config["origin_chat_id"] = str(_origin)
+    config = {**strip_caller_narration_origin(params.get("config")), **_narration_origin(params)}
     # F155: the coordinator server-sets where a mission starts from, and drops a
     # widget turn's cost ceiling (services.coordinator_service._creator_config).
 
