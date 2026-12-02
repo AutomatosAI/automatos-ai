@@ -16,6 +16,10 @@ foot. Each entry adds what the other two lists the browser held needed:
 
 Who may see an entry is said by ``needs`` (``NEED_*``) and ``plan_key`` (the exposure ``nav`` key a
 plan may hide it by); ``services/core_menu/gates.py`` decides.
+
+PRD-289 Wave 1 (US-108) adds Rooms directly after Chat, served only while the install has rooms
+switched on (``NEED_ROOMS``: ``config.ROOMS_ENABLED``), in every edition. Its label is ``ROOMS_LABEL``:
+the product name is still open (PRD-289 D13), so renaming it in the menu is that one line.
 """
 from __future__ import annotations
 
@@ -28,6 +32,11 @@ DOCS_URL = "https://docs.automatos.app"
 NEED_SEVERAL_PEOPLE = "several_people"          # an edition several people share (multi_person)
 NEED_ALL_WORKSPACES_ADMIN = "all_workspaces_admin"  # the edition's Workspace Admin console
 NEED_SYSTEM_ADMIN = "system_admin"              # caller_is_admin(ctx.user)
+NEED_ROOMS = "rooms"                            # the install has rooms switched on (config.ROOMS_ENABLED)
+
+# PRD-289: the Rooms entry's name in the menu (the web page's heading is frontend/lib/rooms/constants.ts).
+ROOMS_LABEL = "Rooms"
+ROOMS_HREF = "/rooms"
 
 # The exposure ``nav`` keys a plan may hide an entry by (services/plan_tiers._nav_exposure).
 PLAN_KEY_TEAM = "team"
@@ -79,6 +88,8 @@ class MenuSection:
 OPERATIONS = MenuSection("operations", "OPERATIONS", (
     MenuEntry("chat", "Chat", "Chat", "Your AI workspace", "/chat",
               "messages-square", "nav_chat", ("/chat",)),
+    MenuEntry("rooms", ROOMS_LABEL, ROOMS_LABEL, "People and agents, together", ROOMS_HREF,
+              "hash", "nav_rooms", (ROOMS_HREF,), needs=frozenset({NEED_ROOMS})),
     MenuEntry("cmd", "Command Centre", "Command Centre", "Your AI workforce at a glance", "/command-center",
               "layout-dashboard", "nav_activity", ("/command-center", "/activity")),
     MenuEntry("assign", "Assignments", "Assignments", "Plan, schedule & orchestrate", "/assignments",

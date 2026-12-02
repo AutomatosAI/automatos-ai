@@ -8,6 +8,8 @@ role gates in ``lib/studio-menu.ts``), with the same results:
 * Workspace Admin needs the edition's all-workspaces console (``all_workspaces_admin``, the hosted
   edition's alone) and a system admin (``caller_is_admin``).
 * Settings needs a system admin.
+* Rooms (PRD-289) needs the install to have rooms switched on (``config.ROOMS_ENABLED``), in every
+  edition: while they are off, every ``/api/rooms`` route answers 404, so the menu does not offer it.
 
 A plan hides an entry only when its exposure's ``nav`` says ``false`` for the entry's key; a key
 it does not mention hides nothing. The local and enterprise exposure profiles are unrestricted, so
@@ -22,12 +24,14 @@ from typing import Any, Callable, FrozenSet, Mapping
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core import editions
 from core.auth.dependencies import RequestContext
 from core.auth.roles import caller_is_admin
 from core.models.workspaces import Workspace
 from services.core_menu.entries import (
     NEED_ALL_WORKSPACES_ADMIN,
+    NEED_ROOMS,
     NEED_SEVERAL_PEOPLE,
     NEED_SYSTEM_ADMIN,
     MenuEntry,
@@ -47,12 +51,14 @@ class MenuAccess:
     several_people: bool
     all_workspaces_admin: bool
     hidden_by_plan: FrozenSet[str]
+    rooms: bool
 
 
 _NEED_CHECKS: Mapping[str, Callable[[MenuAccess], bool]] = MappingProxyType({
     NEED_SEVERAL_PEOPLE: lambda access: access.several_people,
     NEED_ALL_WORKSPACES_ADMIN: lambda access: access.all_workspaces_admin,
     NEED_SYSTEM_ADMIN: lambda access: access.system_admin,
+    NEED_ROOMS: lambda access: access.rooms,
 })
 
 
@@ -76,6 +82,7 @@ def menu_access(db: Session, ctx: RequestContext) -> MenuAccess:
         several_people=capabilities.multi_person,
         all_workspaces_admin=capabilities.all_workspaces_admin,
         hidden_by_plan=hidden_nav_keys(exposure_for_workspace(workspace)),
+        rooms=bool(config.ROOMS_ENABLED),
     )
 
 
