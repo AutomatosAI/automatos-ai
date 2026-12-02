@@ -76,7 +76,9 @@ PUBLISHABLE_KEY = "pk_live_" + base64.b64encode(f"{CLERK_HOST}$".encode()).decod
 # The names §4.1 gives capabilities; a build lists the ones it implements.
 KNOWN_CAPABILITIES = {"push", "spoken_mode", "voice_live", "mobile_theme", "report_content", "digest", "digest_now",
                       "tts", "brief", "suggestions", "readiness", "suggestion_push", "approval_view", "calibration",
-                      "turn_timing", "spoken_unit_ends", "tts_first_clause"}
+                      "turn_timing", "spoken_unit_ends", "tts_first_clause",
+                      # PRD-288 D22: this install serves a menu and modules.
+                      "menu", "modules"}
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE", "DSN")
 PUBLIC_KEY_SETTING = "CLERK_PUBLISHABLE_KEY"
 

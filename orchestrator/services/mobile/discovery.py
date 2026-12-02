@@ -117,13 +117,19 @@ def first_clause_enabled() -> bool:
 # ends the text so far has ended; listed only while SPOKEN_MODE_UNIT_ENDS is true.
 # tts_first_clause: the phone may ask for the first clause of a long first sentence as its own
 # speech request; listed only with VOICE_TTS_URL and while VOICE_TTS_FIRST_CLAUSE is true.
+# menu: core serves the menu (PRD-288 US-105, §9.4): core's entries, then a section for each module
+# the caller may see. modules: the modules this install knows, with their states for the caller's
+# workspace (US-101). Both are listed in every edition; which modules an install has is told only
+# to a signed-in member, through those routes, never here (D22).
 CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "approval_view": ("GET", "/api/v1/approval-grants/{grant_id}/view"),
     "brief": ("POST", "/api/proactive/brief/open"),
     "calibration": ("POST", "/api/auto/calibration"),
     "digest": ("GET", "/api/notification-preferences"),
     "digest_now": ("POST", "/api/v1/mobile/digest/now"),
+    "menu": ("GET", "/api/menu"),
     "mobile_theme": ("GET", "/api/themes/mobile/{install_id}"),
+    "modules": ("GET", "/api/modules"),
     "push": ("POST", "/api/v1/mobile/devices"),
     "readiness": ("GET", "/api/readiness"),
     # PRD-266 §4.8 US-016a: "Report this" on an AI reply; the app offers it only when this is listed.
