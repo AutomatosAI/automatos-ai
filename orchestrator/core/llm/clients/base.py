@@ -213,6 +213,10 @@ class LLMResponse:
     # PRD-238 S1: the model's deliberation, separated from the answer — never
     # part of ``content``. None for models without a reasoning channel.
     reasoning: Optional[str] = None
+    # Opaque provider-native reasoning blocks (e.g. Bedrock Converse reasoningContent
+    # with redactedContent or reasoningText+signature) to replay verbatim in assistant
+    # turns during multi-turn tool loops.
+    reasoning_blocks: Optional[List[Dict[str, Any]]] = None
     # PRD-238 S2: True when the text/reasoning were already delivered live to
     # an ``on_delta`` callback, so the caller must not emit them a second time.
     streamed: bool = False

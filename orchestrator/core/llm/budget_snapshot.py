@@ -166,8 +166,21 @@ def stored_budget(purpose: str) -> Optional[int]:
     return current().budgets.get(purpose)
 
 
+def _bedrock_model_facts(model: str) -> Optional[ModelFacts]:
+    """Thinking facts from the static Bedrock catalog for direct or profile Bedrock IDs."""
+    from core.llm.bedrock_catalog import resolve_bedrock_model_metadata
+
+    meta = resolve_bedrock_model_metadata(model)
+    if meta.supports_reasoning:
+        return ModelFacts(thinks=True, ceiling=meta.max_output_tokens or None)
+    return None
+
+
 def model_facts(model: Optional[str]) -> ModelFacts:
     """What the catalogue says about ``model``; a model it doesn't list does not think."""
     if not model:
         return NOT_THINKING
-    return current().models.get(model, NOT_THINKING)
+    cached = current().models.get(model)
+    if cached is not None:
+        return cached
+    return _bedrock_model_facts(model) or NOT_THINKING

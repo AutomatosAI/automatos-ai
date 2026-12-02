@@ -50,6 +50,12 @@ def chat_kwargs(
     older ``max_tokens``. Sampling parameters go out only when ``sampling`` is
     true. ``stop`` goes out whenever the config sets it.
     """
+    if any(isinstance(m, dict) and "reasoning_blocks" in m for m in messages):
+        messages = [
+            {k: v for k, v in m.items() if k != "reasoning_blocks"}
+            if isinstance(m, dict) and "reasoning_blocks" in m else m
+            for m in messages
+        ]
     token_key = COMPLETION_TOKENS if completion_tokens else LEGACY_MAX_TOKENS
     kwargs: Dict[str, Any] = {
         "model": config.model,

@@ -64,6 +64,7 @@ class BedrockModelMetadata:
     supports_functions: bool = True
     supports_vision: bool = False
     supports_streaming: bool = True
+    supports_reasoning: bool = False
     category: str = "general"
     recommended_for: Tuple[str, ...] = ("general_purpose",)
     description: str = ""
@@ -144,16 +145,17 @@ _CATALOG_ENTRIES: Dict[str, BedrockModelMetadata] = {
         display_name="Amazon Ergo 1.0 (Bedrock)",
         model_family="ergo",
         context_window=1_000_000,
-        max_output_tokens=128_000,
+        max_output_tokens=131_072,
         input_cost_per_1k_tokens=0.001,
         output_cost_per_1k_tokens=0.003,
         supports_functions=True,
         supports_vision=False,
+        supports_reasoning=True,
         category="premium",
         recommended_for=("coding", "complex_reasoning", "agent_coordination"),
         description=(
             "Amazon Ergo 1.0 frontier reasoning model on AWS Bedrock with 1M context, "
-            "128K output, and tool use."
+            "131K output, and tool use."
         ),
     ),
     # Amazon Titan family
