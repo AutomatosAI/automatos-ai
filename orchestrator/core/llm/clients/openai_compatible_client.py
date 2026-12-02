@@ -92,6 +92,8 @@ def usage_dict(usage: Any) -> Dict[str, Any]:
     return out
 
 DEFAULT_TIMEOUT_SECONDS = 180.0
+# A call to a workspace's own model server on a guarded edition is tried once (PRD-285 §5.12).
+WORKSPACE_SERVER_RETRIES = 0
 
 
 class ProviderRateLimitError(ValueError):
@@ -333,6 +335,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         pinned = pinned_kwargs(self.config.endpoint_from_key, timeout, limits=self._own_limits())
         self._workspace_server_call = bool(pinned) and self.spec.kind == registry.KIND_OWN
         client_kwargs: Dict[str, Any] = {"api_key": api_key, "base_url": base_url, "timeout": timeout, **pinned}
+        if self._workspace_server_call:
+            client_kwargs["max_retries"] = WORKSPACE_SERVER_RETRIES  # tried once: see _own_limits
         headers = registry.headers_for(self.spec.slug)
         if headers:
             client_kwargs["default_headers"] = headers
@@ -350,7 +354,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         """The limits a call to a workspace's own model server is held to on a guarded edition (PRD-285
         §5.12, ``own_server_limits``); None for any other provider. Every request to an address a
         workspace saved goes through the pinned client (``byok_endpoint.pinned_kwargs``), streamed or not,
-        with the call's own timeout; the install's address and any provider's fixed one keep the SDK's."""
+        with the call's own timeout; the install's address and any provider's fixed one keep the SDK's.
+
+        A call to a workspace's own server on a guarded edition is tried once: its client is built with no
+        retries (``WORKSPACE_SERVER_RETRIES``), so a refused address, a reached limit or a server that does
+        not answer is one attempt."""
         if self.spec.kind != registry.KIND_OWN:
             return None
         from core.llm.own_server_limits import workspace_call_limits
@@ -365,23 +373,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         from core.llm.own_server_limits import call_pool
 
         return call_pool()
-
-    def _refuse_a_refused_address(self, tools_sent: bool) -> None:
-        """Before each call to a workspace's own model server on a guarded edition, look its address up
-        once: one the guard refuses is never sent, and the person reads why (``ADDRESS_REFUSED``). A
-        refusal never succeeds on a retry, so it is raised here, not left to the SDK's retries; the pin
-        in the transport still checks the address again at connect. Runs off the event loop."""
-        if not self._workspace_server_call:
-            return
-        from core.llm.byok_endpoint import endpoint_refusal
-        from core.security.pinned_http import AddressRefused
-
-        refusal = endpoint_refusal(self.config.base_url)
-        if refusal is None:
-            return
-        logger.warning("Not calling a workspace's own model server: %s", refusal)
-        refused = AddressRefused(refusal)
-        raise (self._own_server_error(refused, tools_sent) or refused) from refused
 
     def _api_key(self) -> Optional[str]:
         """The key the client sends: the config's own; else the install's env key, but never to an
@@ -531,7 +522,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         try:
             def _call():
                 kwargs = self._request_kwargs(messages, tools)
-                self._refuse_a_refused_address(bool(kwargs.get("tools")))
 
                 try:
                     return self.client.chat.completions.create(**kwargs)
@@ -725,9 +715,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def _open_stream(self, kwargs: Dict[str, Any]) -> Any:
         """Open a streamed call. A server that refuses ``stream_options`` is asked once more without it.
         The first call's refusals are typed as before; the second call's failure is your own server's
-        plain sentence too (PRD-285 US-105), and any other provider's is left as it was. A workspace's own
-        server's address the guard refuses is never sent (``_refuse_a_refused_address``)."""
-        self._refuse_a_refused_address(bool(kwargs.get("tools")))
+        plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
         try:
             return self.client.chat.completions.create(**kwargs)
         except Exception as exc:
@@ -747,7 +735,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         """Generate a response (synchronous)."""
         self._require_client()
         try:
-            self._refuse_a_refused_address(tools_sent=False)
             try:
                 response = self.client.chat.completions.create(**self._base_kwargs(messages))
             except Exception as exc:

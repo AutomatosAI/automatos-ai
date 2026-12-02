@@ -1,8 +1,8 @@
 """PRD-285 US-401 (§5.6, §5.12): how a call to a workspace's own model server behaves on a shared install.
 
-- **A refused address is said once.** Before each model call to a workspace's own server on a guarded
-  edition, its address is looked up once; one the guard refuses is never sent, and the SDK never tries it
-  again. A real failure to connect to a public address keeps the SDK's own retries.
+- **A call is tried once.** A model call to a workspace's own server on a guarded edition is built with
+  no retries: an address the guard refuses is looked up once and never sent, and a public server that
+  does not answer is tried once.
 - **One helper** (``byok_endpoint.pinned_kwargs``) hands the pinned client to Azure's client and to this
   provider's; Azure's gets no call limits.
 - **The short calls close their client**: the key check, the Test button and the models list.
@@ -107,13 +107,12 @@ def _workspace_call(address: str = ADDRESS) -> LLMConfig:
                      endpoint_from_key=True)
 
 
-# ── a refused address is said once, and never retried by the SDK ───────────
+# ── a call is tried once ────────────────────────────────────────────────────
 
 
-def test_a_refused_address_is_looked_up_once_and_nothing_is_sent_with_the_sdks_own_retries(guarded, lookups,
-                                                                                           server):
-    provider = OpenAICompatibleProvider(_workspace_call())   # the real SDK, its default retries kept
-    assert provider.client._client.max_retries > 0
+def test_a_refused_address_is_looked_up_once_and_nothing_is_sent(guarded, lookups, server):
+    provider = OpenAICompatibleProvider(_workspace_call())   # the real SDK, as _initialize_client builds it
+    assert provider.client._client.max_retries == 0
     lookups.point(PRIVATE_IP)
     lookups.names.clear()
 
@@ -128,7 +127,7 @@ def test_a_refused_address_is_looked_up_once_and_nothing_is_sent_with_the_sdks_o
         lookups.names.clear()
 
 
-def test_a_public_server_that_does_not_answer_keeps_the_sdks_retries(guarded, lookups, server):
+def test_a_public_server_that_does_not_answer_is_tried_once(guarded, lookups, server):
     def _refused():
         raise httpx.ConnectError("connection refused")
 
@@ -139,7 +138,7 @@ def test_a_public_server_that_does_not_answer_keeps_the_sdks_retries(guarded, lo
         provider.generate_response_sync(MESSAGES)
 
     assert failed.value.reason == own_server_errors.CANNOT_CONNECT
-    assert len(server.sent) == provider.client._client.max_retries + 1
+    assert len(server.sent) == 1 and lookups.names == [NAME]
 
 
 # ── one helper hands the pinned client to both providers ────────────────────

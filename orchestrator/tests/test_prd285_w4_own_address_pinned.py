@@ -111,8 +111,9 @@ def server(monkeypatch):
 
 @pytest.fixture
 def no_retries(monkeypatch):
-    """The real SDK with the client's own arguments (the pinned ``http_client`` included), no retries."""
-    monkeypatch.setattr(oc, "OpenAI", lambda **kwargs: openai.OpenAI(**kwargs, max_retries=0))
+    """The real SDK with the client's own arguments (the pinned ``http_client`` included), no retries; the
+    client's own ``max_retries``, where it gives one, is kept."""
+    monkeypatch.setattr(oc, "OpenAI", lambda **kwargs: openai.OpenAI(**{"max_retries": 0, **kwargs}))
 
 
 def _workspace_call(key=WORKSPACE_KEY, address=ADDRESS) -> LLMConfig:
@@ -186,7 +187,7 @@ def test_the_client_for_a_workspaces_address_is_built_on_the_pinned_transport(mo
 
 def test_every_request_of_the_client_goes_through_that_one_pinned_client(monkeypatch, guarded):
     # The web-search wrapper (F264) and the streamed path use the one SDK client built above.
-    monkeypatch.setattr(oc, "OpenAI", lambda **kwargs: openai.OpenAI(**kwargs, max_retries=0))
+    monkeypatch.setattr(oc, "OpenAI", lambda **kwargs: openai.OpenAI(**{"max_retries": 0, **kwargs}))
     provider = OpenAICompatibleProvider(_workspace_call())
     assert isinstance(provider.client._client._client._transport, PinnedTransport)
 
