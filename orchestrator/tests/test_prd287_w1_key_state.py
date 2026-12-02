@@ -212,9 +212,10 @@ def test_save_keeps_a_refused_keys_words_without_the_key(routes):
 
 
 def _saved_row(**state):
-    values = {"check_status": KEY_REFUSED, "checked_at": datetime(2026, 11, 1), "check_message": "Invalid key: old"}
+    values = {"check_status": KEY_REFUSED, "checked_at": datetime(2026, 11, 1), "check_message": "Invalid key: old",
+              "is_active": False}
     return SimpleNamespace(id=1, provider=PROVIDER, encrypted_key=RAW_KEY, base_url=None, provider_workspace_id=None,
-                           is_active=False, last_used_at=None, **{**values, **state})
+                           last_used_at=None, **{**values, **state})
 
 
 def _test(answer, validation, row):
