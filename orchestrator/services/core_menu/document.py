@@ -5,9 +5,14 @@ caller may see (``gates``), a group with none left not sent; then one section fo
 caller may see (``services.module_host.visible.visible_modules``), in the order given. Then
 ``footer``: Docs, and Settings for a system admin.
 
-A module's section in Wave 1 holds one entry, the module's own page (D23). Its icon is the
-module's when that is a plain lower-case icon name, and ``box`` otherwise, so a manifest cannot
-send the browser or the phone anything but a name.
+A module's section holds one entry for each of its pages whose ``menu`` is true, in the manifest's
+order (§10.4): its id ``<module id>/<page id>``, the page's label, no description, the page's href
+(``ids.page_href``) and ``match`` that href alone. The browser's resolver lets the longest match
+win (``frontend/lib/menu/active.ts``), so the module's own page is active on every path under it
+that no other entry of the section claims. A module with no such page keeps the one entry it has
+had since Wave 1, its own page (D23). Every entry's icon is the module's when that is a plain
+lower-case icon name, and ``box`` otherwise, so a manifest cannot send the browser or the phone
+anything but a name.
 """
 from __future__ import annotations
 
@@ -19,10 +24,14 @@ from sqlalchemy.orm import Session
 from core.auth.dependencies import RequestContext
 from services.core_menu.entries import CORE_SECTIONS, FOOTER, MenuSection
 from services.core_menu.gates import MenuAccess, entry_visible, menu_access
+from services.module_host.ids import page_href
+from services.module_host.manifest import Page
 from services.module_host.visible import VisibleModule, visible_modules
 
 MENU_SCHEMA = "automatos-menu/v1"
 DEFAULT_MODULE_ICON = "box"
+# A page's entry id is ``<module id>/<page id>``: a page id holds no '/', so no two entries share one.
+PAGE_ENTRY_SEPARATOR = "/"
 # A plain icon name: a lower-case letter, then lower-case letters, digits or hyphens.
 PLAIN_ICON_NAME = re.compile(r"[a-z][a-z0-9-]*")
 
@@ -42,9 +51,9 @@ def module_icon(icon: Optional[str]) -> str:
     return DEFAULT_MODULE_ICON
 
 
-def module_section(module: VisibleModule) -> Dict[str, Any]:
-    """A visible module's section: its name in upper case, and one entry, its own page (D23)."""
-    entry = {
+def _own_entry(module: VisibleModule) -> Dict[str, Any]:
+    """The module's own page, the one entry of a module with no page in the menu (D23)."""
+    return {
         "id": module.id,
         "label": module.name,
         "short_label": module.name,
@@ -55,12 +64,40 @@ def module_section(module: VisibleModule) -> Dict[str, Any]:
         "external": False,
         "match": [module.href],
     }
+
+
+def _page_entry(module: VisibleModule, page: Page) -> Dict[str, Any]:
+    """One of the module's built-in pages, as its menu entry (§10.4)."""
+    href = page_href(module.id, page.path)
+    return {
+        "id": f"{module.id}{PAGE_ENTRY_SEPARATOR}{page.id}",
+        "label": page.label,
+        "short_label": page.label,
+        "description": None,
+        "href": href,
+        "icon": module_icon(module.icon),
+        "icon_key": None,
+        "external": False,
+        "match": [href],
+    }
+
+
+def module_entries(module: VisibleModule) -> List[Dict[str, Any]]:
+    """A module's entries: one for each page whose ``menu`` is true, in order; else its own page alone."""
+    in_menu = [page for page in module.pages if page.menu]
+    if not in_menu:
+        return [_own_entry(module)]
+    return [_page_entry(module, page) for page in in_menu]
+
+
+def module_section(module: VisibleModule) -> Dict[str, Any]:
+    """A visible module's section: its name in upper case, and its entries (``module_entries``)."""
     return {
         "id": module.id,
         "label": module.name.upper(),
         "module": {"id": module.id, "name": module.name, "version": module.version,
                    "read_only": module.read_only},
-        "entries": [entry],
+        "entries": module_entries(module),
     }
 
 

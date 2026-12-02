@@ -376,5 +376,6 @@ def files_complete(manifest: Manifest, files: Mapping[str, str]) -> bool:
 
 __all__ = [
     "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "SCREENS_SOCKET",
-    "SOCKETS", "SOCKET_FORMS", "check_files", "files_complete", "is_relative_path", "manifest_digest", "manifest_document", "parse_manifest",
+    "SOCKETS", "SOCKET_FORMS", "check_files", "files_complete", "is_relative_path", "manifest_digest",
+    "manifest_document", "parse_manifest",
 ]
