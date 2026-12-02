@@ -541,6 +541,19 @@ def _validate_profile_region(model_id: str, aws_region: str) -> None:
             return
 
 
+def profile_prefix_for_region(aws_region: Optional[str]) -> Optional[str]:
+    """The geographic inference-profile prefix whose regions include ``aws_region`` (PRD-287 US-203): the
+    first in ``_PROFILE_REGION_PREFIXES`` that names it, so the broad ``apac.`` before ``au.`` and ``jp.``.
+    None for a region no geography names; ``global.`` is never chosen for a region."""
+    region = (aws_region or "").strip().lower()
+    if not region:
+        return None
+    for prefix, regions in _PROFILE_REGION_PREFIXES.items():
+        if regions is not None and region.startswith(regions):
+            return prefix
+    return None
+
+
 def _validate_aws_credentials_and_region(env: Mapping[str, Any]) -> str:
     if not _is_true(env.get("AWS_USE_WORKLOAD_IDENTITY")):
         _fail(
@@ -715,6 +728,7 @@ __all__ = [
     "is_bedrock_embedding_model",
     "parse_allowed_models",
     "policy_from_values",
+    "profile_prefix_for_region",
     "unlocked_policy_dict",
     "validate_default_and_system",
     "validate_install_model_settings",
