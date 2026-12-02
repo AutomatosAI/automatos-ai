@@ -206,7 +206,14 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
   - When a system admin presses **Update list** on the Models tab.
   - A refresh that fails, or comes back empty, changes no model's state.
 - **R11. The facts the popup filters on are kept.** `llm_models` gains what a model accepts (`input_modalities`) and whether it does JSON output and reasoning (`supports_json_mode`, `supports_reasoning`). The projection copies them from OpenRouter's cache, and a borrowed entry brings them along. A row with no source keeps them empty, never guessed. One migration for the wave, `prd287_w1_key_state_and_facts_20261202`; the next refresh fills the facts, and nothing is backfilled.
-- **R12. One suggested model for each provider (D18).** Automatos names it in each release, and a system admin can change it. It is the one editorial mark the popup carries, and the model Auto moves to in §4.6. **[I]** It reuses `llm_models.is_default`, renamed `is_suggested`, with at most one per provider. A refresh never overwrites it, as today (`provider_catalog_sync.py:317-347`).
+- **R12. One suggested model for each provider (D18).** Automatos names it in each release, and a system admin can change it. It is the one editorial mark the popup carries, and the model Auto moves to in §4.6. A refresh never overwrites it, as today (`provider_catalog_sync.py:317-347`).
+  - As built in Wave 2: a new column, `llm_models.is_suggested` (not null, false by default), in the migration `prd287_w2_suggested_model_20261202`. `is_default` is not renamed and keeps every reader it has. Two reasons:
+    - The entrypoint migrates the shared database before the new release serves, while the release before it still serves (Railway's new container on its own boot; the Helm migration Job before the new pods start). That release's `LLMModel` maps `is_default` and selects it in every model read, so a rename would break it for the length of the rollout.
+    - `services/workspace_model_seeding.py` picks a new workspace's models by `is_default`. It is deleted in Wave 4 (US-404); until then it reads `is_default` as before.
+  - At most one per provider is a database rule: the partial unique index `uq_llm_models_one_suggested_per_provider` on `serving_provider` over the marked rows. "Provider" is the serving provider, so a model served by Anthropic and by OpenRouter counts once in each. Every writer unmarks the provider's other row and flushes before it marks the new one, and a change that still meets the index (two at the same moment) is rolled back whole.
+  - Only an active row of the install (no workspace) can be suggested. `core/llm/suggested_models.py` holds the rule; a system admin sets it with `PUT /api/models/suggested/{provider}` (body `{"model_id": ...}`) and clears it with `DELETE` on the same path. Both need the system role. The path sits beside `/api/models/platform-default` and `/api/models/policy`, which stay when the Marketplace routes go (§4.5). The model rows the Marketplace read returns carry `is_suggested` until then.
+  - Under an install lock the lock's default model is its provider's suggested model, and the lock's sync (`bedrock_catalog.py`, `own_server_lock.py`) keeps it so; the two routes refuse a change while a lock is on (409).
+  - Each release names one for a provider that has none, or whose suggested model is no longer active; an admin's choice that is still active is kept. An admin's clear holds until the next release, whose seed names the release's model again. The seed is `core/seeds/seed_suggested_models.py`, run once per release in the leader's seed stage. The names come from the repo's own data: Anthropic `claude-haiku-5-5` (`core/llm/defaults.py`), OpenAI `gpt-4o-mini` and Google `gemini-2.0-flash` (the starting list's defaults, migration `20260214_seed_llm_models`), OpenRouter `openai/gpt-4o-mini` (the verifier's fallback in `core/llm/defaults.py`, also the web search default). A name not in the install's catalogue yet is skipped and the seed says so. NVIDIA, DeepSeek, Grok / xAI, HuggingFace and Azure have no suggested model from the release; Bedrock and a model server have one only under a lock.
 - **Named models for Azure** use the routes `PRD-285` added for a model server, widened to every provider whose model names are the customer's own (`names_as_given`). `PRD-285` Wave 4 merged on 2 Dec 2026, so the wait D24 asked for is over: a named deployment belongs to the workspace that named it, and two workspaces may use the same name. This PRD adds no migration for it.
 
 ### 4.3 The read the popup uses (Wave 3)
@@ -386,7 +393,8 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] An owner or admin adds, edits and removes a deployment; a deployment in use by an agent cannot be removed, and the answer names the agents.
   - [ ] An agent saved on a named deployment calls Azure with that name.
 - **US-205: One suggested model for each provider** (R12).
-  - [ ] At most one per provider; a refresh never changes it; a system admin can.
+  - [x] At most one per provider; a refresh never changes it; a system admin can.
+  - Built in Wave 2 as R12 describes: a new column beside `is_default`, not a rename. The seed marks a name only where the install's catalogue holds it, so on a fresh install a provider whose list has not refreshed yet has none until the next release's seed.
 
 ### Wave 3 — The popup and the Models tab (the swap lands together)
 
@@ -468,7 +476,7 @@ Every story ships with the test that fails without it. CI is the gate.
 
 Approving this PRD is that yes; each pull request links here.
 
-1. **Migrations.** New columns on `llm_models` (R11) and on `user_api_keys` (R4); `is_default` renamed `is_suggested` (R12); four columns dropped in Wave 5. No row of `workspace_models` is changed or deleted.
+1. **Migrations.** New columns on `llm_models` (R11) and on `user_api_keys` (R4); a new column `is_suggested` on `llm_models` with a one-per-provider index, beside `is_default`, which is not renamed because the release before still reads it while the next one migrates (R12); four columns dropped in Wave 5. No row of `workspace_models` is changed or deleted.
 2. **Public API routes removed:** the nine routes under `/api/marketplace/llm`, the five under `/api/openrouter`, seven under `/api/models`, and three under `/api/agents`, all listed in §4.5; and the public read `llms`.
 3. **Permissions:** a catalogue refresh needs the system role, as the tools refresh does. The limit is new and needs `workspace:manage`. Nothing is loosened.
 4. **Auto's tools removed:** `platform_list_workspace_models` and `platform_install_model`.
