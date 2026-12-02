@@ -1,6 +1,6 @@
 # PRD-286: Tools in one place — the app catalogue moves to Tools & Integrations
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D5 are settled (§7); D4 and D5 added Wave 5. All five waves were merged on 2 Dec 2026, with Auto's skill at v2.3.9. Still open: Automatos Go's half of the expiry alert (US-505), the four "seen in a browser on a local install" checks, and the connect card in themes that draw their own chat page. The boxes in §5 are not ticked one by one.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 286 is the next free number (`PRD-285` is in review).
 **Labels:** **[T]** read in code at `0d1eab968`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Line numbers in §2 are those of `0d1eab968`, before Wave 1 moved code.
@@ -200,7 +200,7 @@ One component replaces the three copies in the create modal, the configuration m
 | `platform_list_connected_apps` | Answers the connected apps and `needs_connecting` with agent names. Its note no longer mentions `added`. (Wave 2, with R7.) |
 | `platform_connect_app` (new, write) | Takes `app_name`. Answers "connected" for an app that needs no sign-in or is connected already; otherwise a sign-in link that lasts 10 minutes. Refused with a plain message when the person is not an owner or admin. Web chat draws the existing connect card under the reply, from a typed reply part (`connect_app@1`) that never carries the link. A chat page a theme draws itself, Automatos Go and channels do not draw the card: there the link is in Auto's own words. |
 | `platform_disconnect_app` (new, destructive) | Takes `app_name`. Goes through the approval destructive actions already use, then does R5. |
-| `platform_assign_tool_to_agent` | May assign an app that is not connected. Its answer says so, and the skill tells Auto to offer the connection in the same reply. |
+| `platform_assign_tool_to_agent` | May assign an app that is not connected. Its answer says so, and the skill tells Auto to offer the connection in the same reply. It is made under the catalogue's name for the app. Web chat draws the connect card from this answer too, for an app the catalogue holds, so the card does not depend on Auto making the second call. |
 
 Both new actions follow the three-file tool pattern in `orchestrator/modules/tools/README.md` and call the same service the routes call.
 

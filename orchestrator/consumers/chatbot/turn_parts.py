@@ -10,9 +10,11 @@ parts are built once the tool loop has ended:
   succeeded this turn, called directly or as ``platform_execute``'s action, and was not cancelled
   later in it. It is read from the turn's tracker: the row's id and its UTC time, never its reason;
 * ``{type: 'connect_app@1', app_name, display_name}``: one for each app a ``platform_connect_app``
-  of the turn answered ``sign_in_needed`` for (PRD-286 Wave 4), once per app. Never its sign-in
-  link: the web chat's connect card starts its own sign-in, as the Connect button does. An app
-  already connected, or a refused call, gets none.
+  of the turn answered ``sign_in_needed`` for (PRD-286 Wave 4), or a
+  ``platform_assign_tool_to_agent`` assigned while the workspace had not connected it (an app the
+  catalogue holds, under the catalogue's name, so both calls name it alike), once per
+  app. Never a sign-in link: the web chat's connect card starts its own sign-in, as the Connect
+  button does. An app already connected, or a refused call, gets none.
 
 They are message parts, never ``Message.source``, which is NULL for every in-turn message (K12).
 The receipts decorators carry them (``consumers/chatbot/receipts.py``):
@@ -39,7 +41,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 
-from modules.tools.execution.call_effects import CONNECT_APP, SIGN_IN_NEEDED  # stdlib only: the seam stays light
+from modules.tools.execution.call_effects import (  # stdlib only: the seam stays light
+    APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
+)
 from modules.tools.execution.params_text import json_container
 from modules.tools.execution.reply_chips_turn import (
     OFFER_REPLIES, REPLY_CHIPS, action_answer, brief_in, called_action,
@@ -116,14 +120,24 @@ def _named(value: Any) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _asks_a_sign_in(action: str, answer: Dict[str, Any]) -> bool:
+    """Whether the call left an app waiting on a sign-in: a connect that answered with one, or an
+    assignment of an app the workspace has not connected. The assignment's answer carries a
+    ``display_name`` only for an app the catalogue holds; one it does not hold cannot be connected."""
+    if action == CONNECT_APP:
+        return answer.get("status") == SIGN_IN_NEEDED
+    return action == ASSIGN_APP and answer.get("connected") is False and _named(answer.get("display_name")) is not None
+
+
 def connect_app_part(action: Any, result: Any) -> Optional[Part]:
-    """The ``connect_app@1`` part of one call the tracker recorded: a ``platform_connect_app`` whose
-    answer is a sign-in (``status`` ``sign_in_needed``), naming the app and its display name. None for
-    any other call, a refused one, an app connected already, and an answer that names no app."""
-    if str(action).strip() != CONNECT_APP:
-        return None
+    """The ``connect_app@1`` part of one call the tracker recorded, naming the app and its display
+    name: a ``platform_connect_app`` whose answer is a sign-in (``status`` ``sign_in_needed``), or a
+    ``platform_assign_tool_to_agent`` that assigned an app the workspace has not connected
+    (``connected`` False, an app the catalogue holds), so the card never waits on Auto making the
+    second call. None for any other call, a refused one, an app connected already, and an answer
+    that names no app."""
     answer = action_answer(result)
-    if answer is None or answer.get("status") != SIGN_IN_NEEDED:
+    if answer is None or not _asks_a_sign_in(str(action).strip(), answer):
         return None
     app = _named(answer.get("app_name"))
     if app is None:
@@ -132,9 +146,20 @@ def connect_app_part(action: Any, result: Any) -> Optional[Part]:
     return {"type": CONNECT_APP_PART, "app_name": app.upper(), "display_name": _named(answer.get("display_name")) or app}
 
 
+def _connected_outright(outcomes: Sequence[Any]) -> FrozenSet[str]:
+    """The apps a ``platform_connect_app`` of the turn connected with no sign-in, upper-cased."""
+    answers = [action_answer(result) for action, _params, result in outcomes if str(action).strip() == CONNECT_APP]
+    return frozenset(app.upper() for app in (_named(answer.get("app_name")) for answer in answers
+                                             if answer is not None and answer.get("status") == APP_CONNECTED) if app)
+
+
 def _connect_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
-    """One ``connect_app@1`` part per app the turn's connects answered with a sign-in, in the order first asked."""
-    cards = [part for part in (connect_app_part(action, result) for action, _params, result in outcomes) if part]
+    """One ``connect_app@1`` part per app the turn left waiting on a sign-in, in the order first asked:
+    from a connect's sign-in answer, or from an assignment of an app that is not connected, unless a
+    connect of the same turn then connected that app outright (it needed no sign-in)."""
+    done = _connected_outright(outcomes)
+    asked = [(str(action).strip(), connect_app_part(action, result)) for action, _params, result in outcomes]
+    cards = [part for action, part in asked if part and not (action == ASSIGN_APP and part["app_name"] in done)]
     apps = dict.fromkeys(part["app_name"] for part in cards)   # each app once, in the order first asked
     return tuple(next(part for part in cards if part["app_name"] == app) for app in apps)
 

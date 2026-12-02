@@ -34,6 +34,9 @@ class _Query:
     def filter(self, *a, **k):
         return self
 
+    def order_by(self, *a):   # the catalogue read for the app's display name
+        return self
+
     def first(self):
         return self.found
 
@@ -42,8 +45,11 @@ class _Db:
     def __init__(self, existing=None):
         self.existing, self.added = existing, []
 
-    def query(self, *a):
-        return _Query(self.existing)
+    def query(self, model, *a):
+        from core.models.composio_cache import ComposioAppCache
+
+        # The catalogue read (the app's own name, before anything is written) finds no entry here.
+        return _Query(None if model is ComposioAppCache else self.existing)
 
     def add(self, obj):
         self.added.append(obj)

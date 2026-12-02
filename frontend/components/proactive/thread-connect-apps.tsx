@@ -2,7 +2,8 @@
 
 /**
  * PRD-286 W4 — the inline connect card under Auto's reply, for each app it asked the person to connect
- * (`platform_connect_app` answered with a sign-in: the reply's live `connectApps`, else its saved `connect_app@1`
+ * (`platform_connect_app` answered with a sign-in, or it gave an agent an app that is not connected: the reply's
+ * live `connectApps`, else its saved `connect_app@1`
  * parts, lib/chat/turn-parts.ts). The card is the onboarding one (components/onboarding/connect-app-card.tsx): it
  * starts the sign-in through the shared hook, shows connecting, connected and failed, offers Connect to an owner or
  * admin only, and shows an app connected already (say, before a reload) as connected.

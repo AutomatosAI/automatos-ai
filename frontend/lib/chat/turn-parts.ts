@@ -12,7 +12,8 @@
  * parts only (./message-text.ts), so neither says the chips. Nothing here mutates what it reads.
  *
  * PRD-286 W4: `{type: 'connect_app@1', app_name, display_name}`, one for each app Auto asked the person to connect
- * (`platform_connect_app` answered with a sign-in), comes the same way and goes on the reply as `connectApps`; the
+ * (`platform_connect_app` answered with a sign-in, or it gave an agent an app that is not connected), comes the same
+ * way and goes on the reply as `connectApps`; the
  * reply draws the inline connect card for each. The app's name goes into the connect route's path, so only a name of
  * letters, digits, `_` and `-` is read; each app counts once.
  */
