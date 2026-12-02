@@ -25,7 +25,7 @@ the model, may hold no control character.
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -87,7 +87,7 @@ def _workspace(ctx: RequestContext) -> UUID:
     return workspace
 
 
-def _cleaned(value: Optional[str], required: str) -> str:
+def cleaned_or_422(value: Optional[str], required: str) -> str:
     """``value`` stripped; 422 when empty, or when it holds a control character (``name_refusal``)."""
     cleaned = (value or "").strip()
     if not cleaned:
@@ -118,7 +118,7 @@ def _require_room(db: Session, workspace: UUID) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, azure.TOO_MANY)
 
 
-def _shown_or_422(display_name: Optional[str], model_id: str) -> str:
+def shown_or_422(display_name: Optional[str], model_id: str) -> str:
     """The name a deployment is shown by (``shown_name``); 422 when it holds a control character."""
     refused = own.name_refusal(display_name or "")
     if refused:
@@ -138,11 +138,40 @@ def _named_row_or_404(db: Session, model_row_id: int, workspace: UUID) -> Any:
     return row
 
 
-def _sized_or_422(entry: Any, context_window: Optional[int], max_output_tokens: Optional[int]) -> dict:
+def sized_or_422(entry: Any, context_window: Optional[int], max_output_tokens: Optional[int]) -> dict:
+    """The size of a deployment (``azure.deployment_size``); 422 when a typed size is refused."""
     size, refused = azure.deployment_size(entry, context_window, max_output_tokens)
     if refused:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, refused)
     return size
+
+
+def added_values(db: Session, body: AzureDeploymentCreate, model_id: str, base_model: str) -> Dict[str, Any]:
+    """The columns a new deployment takes from ``body`` (a workspace's, or the install's, PRD-287 US-307): its
+    shown name, and the size and facts borrowed from the model it runs. 422 for a shown name or size refused."""
+    shown = shown_or_422(body.display_name, model_id)
+    entry = azure.catalogue_entry(db, base_model)
+    size = sized_or_422(entry, body.context_window, body.max_output_tokens)
+    return azure.deployment_values(base_model, entry, size, shown)
+
+
+def apply_changes(db: Session, row: Any, body: AzureDeploymentChanges) -> None:
+    """Write ``body``'s changes to a deployment's ``row`` (a workspace's, or the install's): which model it
+    runs (its facts borrowed again), its size where the catalogue states none, its shown name. Never its
+    name (422). Not committed."""
+    if body.model_id is not None and body.model_id.strip() != row.model_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, own.NAME_FIXED)
+    base_model = cleaned_or_422(body.base_model if body.base_model is not None else row.model_family,
+                                azure.BASE_MODEL_REQUIRED)
+    given = {name: getattr(body, name) for name in ("context_window", "max_output_tokens")
+             if name in body.model_fields_set}
+    entry = azure.catalogue_entry(db, base_model)
+    size = sized_or_422(entry, *azure.size_inputs_for_change(row, base_model, given))
+    shown = row.display_name
+    if "display_name" in body.model_fields_set:
+        shown = shown_or_422(body.display_name, row.model_id)
+    for column, value in azure.deployment_values(base_model, entry, size, shown).items():
+        setattr(row, column, value)
 
 
 @router.get("/deployments", response_model=List[LLMModelOut],
@@ -170,18 +199,15 @@ def add_deployment(
     """Name a deployment: active, this workspace's, installed for it, its facts borrowed. A name this
     workspace already named is a 409; another workspace's deployment of the same name is no clash."""
     workspace = _workspace(ctx)
-    model_id = _cleaned(body.model_id, azure.NAME_REQUIRED)
-    base_model = _cleaned(body.base_model, azure.BASE_MODEL_REQUIRED)
+    model_id = cleaned_or_422(body.model_id, azure.NAME_REQUIRED)
+    base_model = cleaned_or_422(body.base_model, azure.BASE_MODEL_REQUIRED)
     _enforce_marketplace_model_policy(azure.AZURE, model_id)  # PRD-284's install lock
     _require_own_key(db, workspace)
     taken = own.name_taken_sentence(db, model_id, workspace, azure.AZURE)
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, taken)
     _require_room(db, workspace)
-    shown = _shown_or_422(body.display_name, model_id)
-    entry = azure.catalogue_entry(db, base_model)
-    size = _sized_or_422(entry, body.context_window, body.max_output_tokens)
-    values = azure.deployment_values(base_model, entry, size, shown)
+    values = added_values(db, body, model_id, base_model)
     try:
         row = own.add_row(db, workspace, azure.new_deployment_fields(model_id, values, workspace))
         db.commit()
@@ -207,19 +233,7 @@ def change_deployment(
     workspace = _workspace(ctx)
     _require_own_key(db, workspace)
     row = _named_row_or_404(db, model_row_id, workspace)
-    if body.model_id is not None and body.model_id.strip() != row.model_id:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, own.NAME_FIXED)
-    base_model = _cleaned(body.base_model if body.base_model is not None else row.model_family,
-                          azure.BASE_MODEL_REQUIRED)
-    given = {name: getattr(body, name) for name in ("context_window", "max_output_tokens")
-             if name in body.model_fields_set}
-    entry = azure.catalogue_entry(db, base_model)
-    size = _sized_or_422(entry, *azure.size_inputs_for_change(row, base_model, given))
-    shown = row.display_name
-    if "display_name" in body.model_fields_set:
-        shown = _shown_or_422(body.display_name, row.model_id)
-    for column, value in azure.deployment_values(base_model, entry, size, shown).items():
-        setattr(row, column, value)
+    apply_changes(db, row, body)
     db.commit()
     own.forget_deployment(workspace, azure.AZURE, row.model_id)  # its window may have changed
     return _row_out(db, row, workspace)
@@ -247,4 +261,5 @@ def remove_deployment(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-__all__ = ["AzureDeploymentChanges", "AzureDeploymentCreate", "router"]
+__all__ = ["AzureDeploymentChanges", "AzureDeploymentCreate", "added_values", "apply_changes", "cleaned_or_422",
+           "router", "shown_or_422", "sized_or_422"]
