@@ -32,23 +32,35 @@ export function AnalyticsOverview({ days }: OverviewProps) {
   const [channelStats, setChannelStats] = useState<any>({})
 
   useEffect(() => {
+    if (!isSuperAdmin) return
+    let cancelled = false
     import('@/lib/api-client').then(({ apiClient }) => {
-      if (isSuperAdmin) {
-        apiClient.request('/api/heartbeat/analytics')
-          .then((data: any) => {
-            setHeartbeatStats({
-              total_heartbeats: data.today?.total_heartbeats || 0,
-              total_tokens: data.today?.total_tokens || 0,
-              successes: data.today?.successes || 0,
-              errors: data.today?.errors || 0,
-              recent_events: data.recent_events || [],
-            })
+      if (cancelled) return
+      apiClient.request('/api/heartbeat/analytics')
+        .then((data: any) => {
+          if (cancelled) return
+          setHeartbeatStats({
+            total_heartbeats: data.today?.total_heartbeats || 0,
+            total_tokens: data.today?.total_tokens || 0,
+            successes: data.today?.successes || 0,
+            errors: data.today?.errors || 0,
+            recent_events: data.recent_events || [],
           })
-          .catch((err: any) => console.warn('[Analytics] Heartbeat fetch failed:', err?.message || err))
-      }
+        })
+        .catch((err: any) => console.warn('[Analytics] Heartbeat fetch failed:', err?.message || err))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isSuperAdmin])
 
+  useEffect(() => {
+    let cancelled = false
+    import('@/lib/api-client').then(({ apiClient }) => {
+      if (cancelled) return
       apiClient.request('/api/channels/analytics')
         .then((data: any) => {
+          if (cancelled) return
           // Merge today_by_source (routing_decisions) + channel_connections total messages
           // Normalize keys to lowercase for matching
           const merged: Record<string, number> = {}
@@ -66,7 +78,10 @@ export function AnalyticsOverview({ days }: OverviewProps) {
         })
         .catch((err: any) => console.warn('[Analytics] Channel fetch failed:', err?.message || err))
     })
-  }, [days, isSuperAdmin])
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const summaryCards = [
     {

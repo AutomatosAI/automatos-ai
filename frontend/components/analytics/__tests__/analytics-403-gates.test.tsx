@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const roleRef = vi.hoisted(() => ({
@@ -47,7 +47,10 @@ vi.mock('@/components/activity/widgets/self-learning-health-widget', () => ({ Se
 
 import { AnalyticsOverview } from '@/components/analytics/analytics-overview'
 import { AnalyticsAdmin } from '@/components/analytics/analytics-admin'
+import { AnalyticsOpenRouterCredits } from '@/components/analytics/analytics-openrouter-credits'
 import { CommandCentreDashboard } from '@/components/activity/widgets/command-centre-dashboard'
+import { AgentPerformanceWidget } from '@/components/activity/widgets/agent-performance-widget'
+import { PlaybookMetricsWidget } from '@/components/activity/widgets/playbook-metrics-widget'
 
 function wrap(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -78,6 +81,62 @@ describe('AnalyticsOverview heartbeat super_admin gate', () => {
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/heartbeat/analytics'))
     expect(screen.getByText(/Heartbeat Activity/i)).toBeTruthy()
   })
+
+  it('does not re-fetch /api/channels/analytics when isSuperAdmin resolves from false to true', async () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: true }
+    requestMock.mockResolvedValue({})
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <AnalyticsOverview days={30} />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/channels/analytics'))
+    expect(requestMock).not.toHaveBeenCalledWith('/api/heartbeat/analytics')
+
+    roleRef.current = { systemRole: 'super_admin', isAdmin: true, isSuperAdmin: true, isLoading: false }
+    rerender(
+      <QueryClientProvider client={client}>
+        <AnalyticsOverview days={30} />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/heartbeat/analytics'))
+    const channelCalls = requestMock.mock.calls.filter(([path]) => path === '/api/channels/analytics')
+    expect(channelCalls).toHaveLength(1)
+  })
+})
+
+describe('AnalyticsOpenRouterCredits Sync Activity super_admin gate', () => {
+  const mockOpenRouterResponses = () => {
+    requestMock.mockImplementation(async (path: string) => {
+      if (path === '/api/analytics/llm/openrouter/credits') {
+        return { total_credits: 50, total_usage: 10 }
+      }
+      if (path === '/api/analytics/llm/openrouter/key-info') {
+        return { limit: 50, limit_remaining: 40, usage_daily: 1, usage_weekly: 5, usage_monthly: 10, is_free_tier: false, rate_limit: {} }
+      }
+      return {}
+    })
+  }
+
+  it('hides the Sync Activity button for non-super-admins', async () => {
+    roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
+    mockOpenRouterResponses()
+    wrap(<AnalyticsOpenRouterCredits />)
+
+    await waitFor(() => expect(screen.getByText('Remaining Balance')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Sync Activity/i })).toBeNull()
+  })
+
+  it('shows the Sync Activity button for super_admin', async () => {
+    roleRef.current = { systemRole: 'super_admin', isAdmin: true, isSuperAdmin: true, isLoading: false }
+    mockOpenRouterResponses()
+    wrap(<AnalyticsOpenRouterCredits />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sync Activity/i })).toBeTruthy())
+  })
 })
 
 describe('AnalyticsAdmin defense-in-depth super_admin gate', () => {
@@ -90,7 +149,7 @@ describe('AnalyticsAdmin defense-in-depth super_admin gate', () => {
 })
 
 describe('CommandCentreDashboard KPI workspace-admin gate', () => {
-  it('hides KPI widgets and does not poll /api/kpi/* for plain workspace editors/viewers', () => {
+  it('hides KPI widgets from grid and Customize popover and does not poll /api/kpi/* for plain workspace editors/viewers', () => {
     roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
     wsRef.current = { workspace: { id: 'ws-1', role: 'editor' } }
     wrap(<CommandCentreDashboard period="1d" />)
@@ -98,6 +157,13 @@ describe('CommandCentreDashboard KPI workspace-admin gate', () => {
     expect(screen.getByText('NeedsYou')).toBeTruthy()
     expect(screen.queryByText(/Cost Tracker/i)).toBeNull()
     expect(requestMock).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Customize/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Widgets/i }))
+    expect(screen.getByText('Show / Hide Widgets')).toBeTruthy()
+    expect(screen.queryByText('Cost Tracker')).toBeNull()
+    expect(screen.queryByText('Agent Performance')).toBeNull()
+    expect(screen.queryByText('Playbook Metrics')).toBeNull()
   })
 
   it('renders Cost Tracker and fetches /api/kpi/cost-tracker for workspace owners/admins', async () => {
@@ -108,5 +174,17 @@ describe('CommandCentreDashboard KPI workspace-admin gate', () => {
 
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/kpi/cost-tracker?period=1d'))
     expect(screen.getByText(/Cost Tracker/i)).toBeTruthy()
+  })
+
+  it('AgentPerformanceWidget and PlaybookMetricsWidget with enabled=false do not fetch or show a stuck spinner', () => {
+    const perf = wrap(<AgentPerformanceWidget period="1d" enabled={false} />)
+    expect(perf.container.querySelector('.animate-spin')).toBeNull()
+    expect(screen.getByText('No agent activity')).toBeTruthy()
+    perf.unmount()
+
+    const pb = wrap(<PlaybookMetricsWidget period="1d" enabled={false} />)
+    expect(pb.container.querySelector('.animate-spin')).toBeNull()
+    expect(screen.getByText('No playbook runs yet')).toBeTruthy()
+    expect(requestMock).not.toHaveBeenCalled()
   })
 })

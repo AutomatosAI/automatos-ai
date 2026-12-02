@@ -1,9 +1,10 @@
 """PRD-143 S7 — obs routers batch 2 locked to the super admin.
 
 Router-wide ``require_super_admin`` (core/auth/super_admin.py, S5) on:
-api/llm_analytics.py (BOTH routers: router + admin_router),
+api/llm_analytics.py (``admin_router``; workspace ``router`` rides ``require_workspace_admin``),
 api/statistics.py, api/composio_analytics.py, api/database_analytics.py,
-api/execution_history.py, api/kpi_api.py, api/reports.py.
+api/execution_history.py, api/reports.py.
+api/kpi_api.py rides ``require_workspace_admin`` (all 5 workspace-scoped GETs; pinned below).
 
 api/memory_stats.py is NO LONGER router-wide locked: PRD-77's Memory Explorer is
 a per-workspace USER feature, so its reads (/browse, /health, /stats/*, /layers)
