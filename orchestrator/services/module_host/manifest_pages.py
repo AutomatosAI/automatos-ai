@@ -9,13 +9,17 @@ the field and the name that broke the rule, as ``manifest.py`` does for the rest
 * the path is the page's place under the module's own page ``/m/<namespace>/<slug>``: empty for that page itself, or
   one to four segments of lower-case letters, digits and hyphens joined by ``/``, with no leading or trailing
   ``/``; and it is once in the manifest;
-* the label is not empty (nor only spaces).
+* the label shows something: at least one letter, digit, punctuation mark or symbol (Unicode categories L, N, P
+  and S), so a label of spaces or of zero-width characters is refused; and it holds no control character
+  (category Cc). A format character (category Cf, such as a zero-width joiner) is kept: some languages need one
+  inside a word.
 
 Pure checks: no database, nothing stored.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional, Sequence, Set, Tuple
 
@@ -27,6 +31,9 @@ PAGE_SEGMENT_GRAMMAR = r"[a-z0-9-]+"
 PAGE_SEGMENTS_MAX = 4
 PAGE_PATH_SEPARATOR = "/"
 _PAGE_ID = re.compile(PAGE_ID_GRAMMAR)
+# The Unicode categories a label must show at least one character of: letters, numbers, punctuation, symbols.
+VISIBLE_CATEGORY_STARTS = ("L", "N", "P", "S")
+CONTROL_CATEGORY = "Cc"
 _PAGE_PATH = re.compile(
     rf"(?:{PAGE_SEGMENT_GRAMMAR}(?:{PAGE_PATH_SEPARATOR}{PAGE_SEGMENT_GRAMMAR}){{0,{PAGE_SEGMENTS_MAX - 1}}})?"
 )
@@ -42,7 +49,10 @@ NOT_A_PAGE_PATH = (
     "{field} {value} is not a page's path: empty for the module's own page, or one to four segments of lower-case "
     "letters, digits and hyphens joined by '/', with no '/' at either end."
 )
-EMPTY_LABEL = "{field} of page {value} is empty: a page's label is 1 to 60 characters."
+EMPTY_LABEL = ("{field} of page {value} is empty or shows nothing: a page's label is 1 to 60 characters, at least "
+               "one of them a letter, digit, punctuation mark or symbol.")
+CONTROL_IN_LABEL = ("{field} of page {value} holds a control character: a page's label is plain text a person can "
+                    "read.")
 PAGE_TWICE = "{field} {value} is another page's {what} too: each page's {what} appears once in a manifest."
 
 
@@ -70,13 +80,16 @@ def checked_pages(listed: Sequence[Mapping[str, Any]], where: str, *, takes_page
 
 
 def _checked_page(page: Mapping[str, Any], where: str) -> Page:
-    """One page: its id's grammar, its path's grammar, a label that is not empty."""
+    """One page: its id's grammar, its path's grammar, a label that shows something and holds no control
+    character."""
     page_id, path, label = page["id"], page["path"], page["label"]
     if _PAGE_ID.fullmatch(page_id) is None:
         raise ManifestRefused("part", NOT_A_PAGE_ID.format(field=f"{where}.id", value=shown(page_id)))
     if _PAGE_PATH.fullmatch(path) is None:
         raise ManifestRefused("path", NOT_A_PAGE_PATH.format(field=f"{where}.path", value=shown(path)))
-    if not label.strip():
+    if any(unicodedata.category(char) == CONTROL_CATEGORY for char in label):
+        raise ManifestRefused("part", CONTROL_IN_LABEL.format(field=f"{where}.label", value=shown(page_id)))
+    if not any(unicodedata.category(char).startswith(VISIBLE_CATEGORY_STARTS) for char in label):
         raise ManifestRefused("part", EMPTY_LABEL.format(field=f"{where}.label", value=shown(page_id)))
     return Page(id=page_id, path=path, label=label, menu=page["menu"])
 

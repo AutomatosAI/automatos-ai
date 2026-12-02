@@ -4,7 +4,8 @@
   ``<module id>/<page id>``, the page's label (and short label), no description, the page's href, the module's icon,
   no ``icon_key``, not external, and ``match`` the href alone.
 * A module whose pages are none of them in the menu keeps the one entry it had in Wave 1, and so does a data-only
-  module: that section equals the literal ``test_prd288_w1_menu`` holds.
+  module: that section equals the literal ``test_prd288_w1_menu`` holds. A module whose own page (the empty path)
+  is not in the menu and another page is gets exactly one entry, for the other page.
 * The served ``match`` lists, read as ``frontend/lib/menu/active.ts`` reads them (a prefix covers itself and the paths
   under it at a ``/``; the longest match wins), make the module's own page active on its own path and on any path
   under it that no other page claims, and a page under it active on its own path and below.
@@ -130,6 +131,14 @@ def test_a_module_whose_pages_are_none_in_the_menu_keeps_its_one_entry(monkeypat
     hidden = tuple(Page(page.id, page.path, page.label, False) for page in (OVERVIEW, INCIDENTS, TEAM))
     module = _module("automatos.example", "Example", pages=hidden)
     assert _section(_menu(monkeypatch, module), "automatos.example") == WAVE_1_SECTION
+
+
+def test_a_module_whose_own_page_is_not_in_the_menu_gets_an_entry_for_its_other_page_only(monkeypatch):
+    own_hidden = Page(OVERVIEW.id, OVERVIEW.path, OVERVIEW.label, False)
+    module = _module("acme.desk", "Desk", pages=(own_hidden, INCIDENTS))
+    entries = _section(_menu(monkeypatch, module), "acme.desk")["entries"]
+    assert [entry["id"] for entry in entries] == ["acme.desk/incidents"]
+    assert entries[0]["href"] == "/m/acme/desk/incidents"
 
 
 def test_a_data_only_modules_section_is_unchanged_from_wave_1(monkeypatch):

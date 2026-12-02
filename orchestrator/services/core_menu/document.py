@@ -8,8 +8,10 @@ caller may see (``services.module_host.visible.visible_modules``), in the order 
 A module's section holds one entry for each of its pages whose ``menu`` is true, in the manifest's
 order (§10.4): its id ``<module id>/<page id>``, the page's label, no description, the page's href
 (``ids.page_href``) and ``match`` that href alone. The browser's resolver lets the longest match
-win (``frontend/lib/menu/active.ts``), so the module's own page is active on every path under it
-that no other entry of the section claims. A module with no such page keeps the one entry it has
+win (``frontend/lib/menu/active.ts``), so, when the module's own page (the one with the empty path)
+has an entry, it is active on every path under it that no other entry of the section claims; when
+its ``menu`` is false it has no entry, and a path under it no other entry claims has no active
+entry of the section. A module with no page in the menu keeps the one entry it has
 had since Wave 1, its own page (D23). Every entry's icon is the module's when that is a plain
 lower-case icon name, and ``box`` otherwise, so a manifest cannot send the browser or the phone
 anything but a name.

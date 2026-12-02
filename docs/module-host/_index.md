@@ -91,7 +91,7 @@ A manifest is `module.json`, on the Marketplace's bundle envelope with the type 
 }
 ```
 
-- **The id** is `<namespace>.<slug>`. The namespace is a lower-case letter, then up to 19 letters or digits. The slug is a lower-case letter, then up to 29 letters, digits or hyphens, and does not end in a hyphen.
+- **The id** is `<namespace>.<slug>`. The namespace is a lower-case letter, then up to 19 letters or digits. The slug is a lower-case letter, then up to 29 letters, digits or hyphens; it does not end in a hyphen and never has two in a row.
 - **Everything a module adds is named from its id.** Its page is `/m/<namespace>/<slug>`. Each permission key is `<id>:<name>`. A name outside the id is refused, and the refusal says which name.
 - **A part** fills one socket and has one form: `data`, `service` or `built-in`. A data part lists its files, each with the sha256 of its text. A service part names its chart and its images.
 - **`needs.modules`** are modules this one cannot work without. The install must know them before it takes this package, and each must be on in a workspace before this one is switched on there.
@@ -192,11 +192,16 @@ def register(host):
 
 - **The loader runs once, while the app starts,** and then closes. A package that cannot be loaded stops the app from starting, with the package named.
 - **Everything is named from the module's id.** A name outside it, the same thing registered twice, and anything registered after the loader closed are each refused.
-- **Routes** are served only under `/api/m/<namespace>/<slug>/`, and answer only while the module is present, allowed and on in the caller's workspace: 404 otherwise. While the module is read-only, reads answer and writes are refused. Each route names the permission key it needs with `host.permission("read")`; a route with none stops the app from starting. A server key reaches no built-in route.
-- **Pages.** A built-in `screens` part of the manifest lists its pages, each `{id, path, label, menu}`. The page at `/m/<namespace>/<slug>/<path>` draws the screen the build ships for that id, inside whichever theme is active. A page whose `menu` is true has an entry in the module's section of the menu. Screens are compiled in through one file, `frontend/lib/modules/built-in-pages.ts`, which is committed empty and written again before a build from a `frontend/ee/<name>/pages.ts` file when one exists.
-- **Tables.** A module's tables are on metadata of their own, named `m_<namespace>__<slug>__<name>`, with their own migration folder and their own version table, `m_<namespace>__<slug>__version`. The step of a deploy that runs core's migrations runs each loaded module's chain after them. Core's own migrations and their one head are untouched.
+- **Routes** are served only under `/api/m/<namespace>/<slug>/`, and answer only while the module is present, allowed and on in the caller's workspace: 404 otherwise. While the module is read-only, reads answer and writes are refused. A server key reaches no built-in route, and a route answers for one workspace at a time.
+- **Each route names the permission key it needs** with `host.permission("read")`. These stop the app from starting: a route with no key, a route that changes something (any method but GET or HEAD) and names only the `read` key, and a route that declares OPTIONS.
+- **Pages.** A built-in `screens` part of the manifest lists its pages, each `{id, path, label, menu}`. The page at `/m/<namespace>/<slug>/<path>` draws the screen the build ships for that id, inside whichever theme is active. A page whose `menu` is true has an entry in the module's section of the menu. The pages of a part that is left out have no entry and do not draw. Screens are compiled in through one file, `frontend/lib/modules/built-in-pages.ts`, which is committed empty and written again before a build from a `frontend/ee/<name>/pages.ts` file when one exists.
+- **Tables.** A module's tables are on metadata of their own, named `m_<namespace>__<slug>__<name>`, with their own migration folder and their own version table, `m_<namespace>__<slug>__version`. The step of a deploy that runs core's migrations runs each loaded module's chain after them, one chain at a time across the install. Core's own migrations and their one head are untouched.
 - **Present.** A module with a built-in part is present when its package is loaded on this install and every page its manifest names is one the build registered.
 - **Allowed.** Open core's default allows only a module made of data parts. A module with built-in parts is allowed by the hosted plan that lists it, or by the code that answers the question on an enterprise install, which registers its answer through `services.module_host.entitlement.register_provider` from its own `register`.
+
+**Built-in code is trusted code.** It runs inside the app with the app's own rights: its process, its settings and its database. The checks above (the prefix, the gates, the table names) catch mistakes; they are not a sandbox, and a module's migration can do anything core's own can. Only load a package you would let change core. A screen is a file anyone can fetch, so it holds no secret: everything it shows comes through the module's gated routes.
+
+**Where the setting goes.** Set `BUILT_IN_MODULES` where the app and the migration step both read it: under `config:` in the Helm chart's values (the API pods and the migration Job both get it), or in `envs/api.local` with Docker Compose.
 
 Core is tested without built-in code: nothing loads it unless the setting names it, a test fails when a file of core imports the built-in folder, and the jobs that test core delete that folder first.
 

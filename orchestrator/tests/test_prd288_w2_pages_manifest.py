@@ -9,7 +9,8 @@ Pure checks, no database. Pinned:
 * every meaning rule refuses with its code and a sentence naming the field and the name that broke it: a built-in
   screens part with no page, pages on any other part, the id's grammar, an id twice in the manifest, the path's
   grammar (empty, or one to four segments of lower-case letters, digits and hyphens, no '/' at either end), a path
-  twice in the manifest, an empty label;
+  twice in the manifest, a label that is empty or shows nothing (spaces, zero-width characters), a label with a
+  control character; a label in another script, with a format character inside a word, is read;
 * the digest still covers the whole document, so it covers the pages, and the manifest cache serves them.
 """
 from __future__ import annotations
@@ -117,6 +118,10 @@ MEANING_REFUSALS: Dict[str, Tuple[Callable[[Dict[str, Any]], None], str, Tuple[s
     # the label
     "an empty label": (_page_set(1, "label", ""), "part", (f"{PAGE}[1].label", '"incidents"', "empty")),
     "a label of spaces": (_page_set(2, "label", "   "), "part", (f"{PAGE}[2].label", '"team"', "empty")),
+    "a label of zero-width spaces": (_page_set(1, "label", "\u200b\u200b"), "part",
+                                     (f"{PAGE}[1].label", '"incidents"', "shows nothing")),
+    "a label with a bell": (_page_set(2, "label", "Team\x07"), "part",
+                            (f"{PAGE}[2].label", '"team"', "holds a control character")),
 }
 
 
@@ -169,6 +174,18 @@ def test_pages_read_back_as_page_tuples_in_the_manifests_order():
     assert manifest.parts[0].pages == ()
     assert manifest.pages == expected + (Page("audit", "incidents/audit/by-day/x-1", "Audit", True),)
     assert parse_manifest(h.manifest(h.module_id())).pages == ()
+
+
+# A Persian word with a zero-width non-joiner (category Cf) inside it.
+WITH_A_FORMAT_CHARACTER = "\u0646\u0645\u0627\u06cc\u200c\u06a9\u0644\u06cc"
+
+
+@pytest.mark.parametrize("label", ["Open incidents", "\u6982\u8981", WITH_A_FORMAT_CHARACTER],
+                         ids=["plain", "another-script", "a-format-character-inside-a-word"])
+def test_a_label_that_shows_something_is_read(label):
+    document = _document()
+    document["module"]["parts"][BUILT_IN]["pages"][1]["label"] = label
+    assert parse_manifest(document).pages[1].label == label
 
 
 def test_the_widest_names_the_grammar_allows_are_read():
