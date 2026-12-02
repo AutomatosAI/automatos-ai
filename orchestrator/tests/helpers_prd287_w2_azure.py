@@ -23,6 +23,7 @@ from core.database.database import get_db
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
 from core.models.openrouter_cache import OpenRouterModelCache
 from core.models.workspaces import Workspace
+from services import provider_access
 from tests.helpers_prd285_w1_own_server import add_workspace, keys_read_as_stored, permitted_context, sqlite_engine
 
 AZURE = "azure"
@@ -61,6 +62,10 @@ def azure_callable(monkeypatch, is_callable: bool = True) -> None:
     callable_now = {AZURE} if is_callable else set()
     for module in (azure_api, mp):
         monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: callable_now)
+    # PRD-287 US-301: an agent's model save asks the callable rule itself; the install's stores hold nothing
+    # here (the credential table is not built), so a workspace's own Azure key is what opens Azure.
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
 
 
 def give_own_azure_key(db: Any, workspace_id: Any, *, switched_on: bool = True, provider: str = AZURE) -> None:

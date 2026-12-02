@@ -15,7 +15,7 @@ chat read instead, and the two drifted (alembic ``auto_soul_one_source_20261107`
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -100,6 +100,16 @@ def sync_auto_configuration(auto_agent: Agent, payload: Dict[str, Any]) -> None:
 
     auto_agent.configuration = {**(auto_agent.configuration or {}), **fields}
     flag_modified(auto_agent, "configuration")
+
+
+def auto_row(db: Session, workspace_id: Any) -> Optional[Agent]:
+    """The workspace's own Auto row, or None when it has not been seeded yet; never seeds one."""
+    return (
+        db.query(Agent)
+        .filter(Agent.slug == AUTO_SLUG.format(workspace_id=workspace_id), Agent.is_system_agent.is_(True),
+                Agent.workspace_id == workspace_id)
+        .first()
+    )
 
 
 def is_workspace_auto(agent: Any) -> bool:

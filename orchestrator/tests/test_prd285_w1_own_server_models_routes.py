@@ -31,6 +31,7 @@ from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.models.core import LLMModel, WorkspaceModel
+from services import provider_access
 from tests.helpers_prd285_w1_own_server import (
     OWN,
     SAVED,
@@ -56,10 +57,15 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
     for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
         monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    # PRD-287 US-301: an agent's model save asks the callable rule itself; the install's stores hold nothing
+    # here (the credential table is not built), so a workspace's own server is what it can call.
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
     return sqlite_sessions()
 
 

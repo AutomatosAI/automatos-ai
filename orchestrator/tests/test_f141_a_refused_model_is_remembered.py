@@ -391,9 +391,14 @@ def test_update_agent_to_a_catalog_model_drops_the_stamp(db, seed_workspace):
     assert beancounter.model_config == {"provider": "openrouter", "model_id": LIVE}
 
 
-def test_the_model_tabs_save_drops_it_too(db, seed_workspace):
+def test_the_model_tabs_save_drops_it_too(db, seed_workspace, monkeypatch):
     from api.agent_endpoints import update_agent_model_config
+    from config import config
 
+    # PRD-287 US-301: the save refuses a change to a model the workspace cannot call; the install's
+    # (made-up) OpenRouter key lets it call the new one.
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "or-k1")
     ws = UUID(seed_workspace())
     _route(db, LIVE)
     beancounter = _agent(db, ws, "BEANCOUNTER", {"provider": "anthropic", "model_id": DEAD, "unavailable": _stamped()})

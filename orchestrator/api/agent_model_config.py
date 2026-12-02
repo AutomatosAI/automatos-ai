@@ -44,6 +44,19 @@ def _refuse_a_model_the_policy_bars(db: Session, workspace_id: Any, agent: Agent
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Model rejected: {_reason}")
 
 
+def _refuse_a_change_to_a_model_not_callable(db: Session, workspace_id: Any, agent: Agent, model: Any,
+                                             requested_provider: Any) -> None:
+    """PRD-287 US-301: a CHANGE to a model this workspace cannot call is refused with the no-key sentence
+    (``services.model_choice.change_refusal``). A save that keeps the agent's model is never refused for
+    want of a key, so its other settings can still be saved."""
+    from services.model_choice import change_refusal, current_route
+
+    sentence = change_refusal(db, workspace_id, model, current=current_route(getattr(agent, "model_config", None)),
+                              requested_provider=requested_provider)
+    if sentence:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=sentence)
+
+
 def _unknown_model_sentence(db: Session, workspace_id: Any, model_id: str, provider: Any) -> str:
     """Why a model with no catalogue row is refused. PRD-285: on your own model server, that it has not
     been added to the server that serves this workspace, and where to add it. PRD-287 US-204: on Azure,
@@ -89,7 +102,8 @@ def checked_model_config(db: Session, workspace_id: Any, agent: Agent, model_con
     (19 Oct 2026). Any marketplace model, including one only in the OpenRouter
     cache, can be assigned (``_get_or_create_from_cache``); a model on your own model
     server only through its row for the server that serves this workspace (PRD-285,
-    ``route_for_workspace``)."""
+    ``route_for_workspace``). A change to a model this workspace cannot call is refused
+    (PRD-287 US-301); keeping the agent's model never is."""
     model_id = model_config.get("model_id")
     if not model_id:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -103,6 +117,7 @@ def checked_model_config(db: Session, workspace_id: Any, agent: Agent, model_con
                             detail=_unknown_model_sentence(db, workspace_id, model_id, model_config.get("provider")))
     _refuse_a_deprecated_route(model, model_id)
     _refuse_a_model_the_policy_bars(db, workspace_id, agent, model, model_id)
+    _refuse_a_change_to_a_model_not_callable(db, workspace_id, agent, model, model_config.get("provider"))
     # PRD-236 W1: the stored provider is the ROUTE that serves the row (openrouter /
     # nvidia / openai …), never the vendor: the factory routes to it as tagged.
     return without_refusal({**model_config, "provider": model.serving_provider})
