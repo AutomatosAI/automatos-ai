@@ -846,9 +846,8 @@ class LLMManager:
                                       model=getattr(getattr(self, "config", None), "model", "unknown"))
 
     def _remember_refusal(self, exc: Exception) -> None:
-        """F141: the provider refused this model for good (the typed error says so):
-        record it for the route and for the agent that asked, whatever lane the
-        call came from (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
+        """F141: a refusal for good is recorded for the route (on the install's key) and the agent that
+        asked (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
         if getattr(exc, "definitive", False) is not True:
             return key_refusals.note_failed_call(self, exc)  # checks a refused workspace key once more
         try:
@@ -860,6 +859,7 @@ class LLMManager:
                 provider=exc.provider,
                 model=exc.model,
                 said=exc.said,
+                own_key=bool(self._tracking_ctx.get("is_byok")),
             )
         except Exception:  # noqa: BLE001 — never mask the refusal itself
             logger.warning("[model-refusal] not recorded", exc_info=True)
