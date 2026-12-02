@@ -4,7 +4,7 @@
  * and a signed-out visitor alike. Which public read each tab draws is here too, for the visitor's
  * item detail and shared links (public/public-deep-link.tsx) and a link's share card (US-270-10).
  */
-import { BookOpen, Bot, Cpu, Palette, Puzzle, Store } from 'lucide-react'
+import { BookOpen, Bot, Palette, Puzzle, Store } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import type { PublicMarketplaceType } from '@/lib/marketplace/public-items'
@@ -17,7 +17,6 @@ export const TAB_ICONS: Record<string, LucideIcon> = {
   packages: Store,
   agents: Bot,
   recipes: BookOpen,
-  llms: Cpu,
   capabilities: Puzzle,
   [THEMES_TAB_VALUE]: Palette,
 }
@@ -29,7 +28,6 @@ export const CATEGORY_TABS = [
   { value: 'packages', label: 'Packages' },
   { value: 'agents', label: 'Agents' },
   { value: 'recipes', label: 'Playbooks' },
-  { value: 'llms', label: 'LLMs' },
   { value: 'capabilities', label: 'Capabilities' },
 ]
 
@@ -53,7 +51,6 @@ export const PUBLIC_ITEM_TABS: readonly PublicItemTab[] = [
   { tab: 'packages', type: 'packages' },
   { tab: 'agents', type: 'agents' },
   { tab: 'recipes', type: 'playbooks' },
-  { tab: 'llms', type: 'llms' },
 ]
 /** The Capabilities sub-tabs, with their labels, and the public read each draws. */
 export const PUBLIC_CAPABILITY_TABS: readonly (PublicItemTab & { readonly label: string })[] = [

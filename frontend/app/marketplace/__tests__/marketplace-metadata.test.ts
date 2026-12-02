@@ -182,11 +182,11 @@ describe('any other link shows its item with the Automatos logo', () => {
   })
 
   it('describes an item that has no description by its name', async () => {
-    answering({ [pageUrl('llms')]: ok(publicAnswer('llms', [publicEntry({ key: 'gpt', name: 'GPT', description: null })])) })
+    answering({ [pageUrl('skills')]: ok(publicAnswer('skills', [publicEntry({ key: 'pdf', name: 'PDF', description: null })])) })
 
-    const metadata = await metadataFor({ tab: 'llms', item: 'gpt' })
+    const metadata = await metadataFor({ tab: 'skills', item: 'pdf' })
 
-    expect(metadata.description).toBe('GPT on the Automatos Marketplace.')
+    expect(metadata.description).toBe('PDF on the Automatos Marketplace.')
   })
 })
 

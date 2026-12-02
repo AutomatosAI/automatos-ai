@@ -4,7 +4,7 @@
  *
  * - the header's counts, the Featured hero and rail, and Popular in place of "Recommended for You";
  * - every tab renders its real member cards from the public reads, read-only;
- * - every add (an agent's, a Playbook's, an LLM route's, a plugin's, a skill's, a featured item's,
+ * - every add (an agent's, a Playbook's, a plugin's, a skill's, a featured item's,
  *   a package's and a theme's) goes to sign-in carrying the item's link, and
  *   nothing is installed;
  * - nothing workspace-scoped shows, and every request is a public read: the apiClient double answers
@@ -65,7 +65,7 @@ import { ADD_TO_WORKSPACE, INSTALLED_BADGE, INSTALLED_HEADING, UPDATE_BADGE } fr
 import { PUBLISH_THEME } from '../../themes/publish-theme'
 import { POPULAR_TITLE, VISITOR_LEDE } from '../copy'
 import { MarketplacePage } from '../marketplace-page'
-import { LLM_KEY, PLUGIN_ID, PUBLIC_REQUEST, publicAnswerFor } from './one-page-fixtures'
+import { PLUGIN_ID, PUBLIC_REQUEST, publicAnswerFor } from './one-page-fixtures'
 
 const ADD = 'Add to Workspace'
 const MEMBER_ONLY = [
@@ -164,6 +164,13 @@ describe('the page signed out (one page for everyone)', () => {
     expect(screen.queryByRole('tab', { name: /applications/i })).not.toBeInTheDocument()
   })
 
+  it('draws no LLMs tab for a visitor (PRD-287 D4: models live on Settings → Models)', () => {
+    renderPage()
+
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('tab', { name: /llms?/i })).not.toBeInTheDocument()
+  })
+
   it('opens on the Themes storefront from the catalogue; its Add goes to sign-in carrying the theme', async () => {
     renderPage()
 
@@ -191,7 +198,6 @@ describe('every tab renders its real cards from the public reads, and every add 
   it.each([
     [['Agents'], ['Research Assistant', 'by Automatos'], ['installs'], 'agents', '7'],
     [['Playbooks'], ['Weekly report', 'Reporting'], ['Steps', 'installs'], 'recipes', '12'],
-    [['LLMs'], ['Claude Opus', 'claude-opus', '200K', '1 models'], ['Max Output', 'Cost / 1M tokens', 'Added'], 'llms', LLM_KEY],
     [['Capabilities', 'Plugins'], ['Code review', 'v1.2.0', '1 Available'], ['Enabled', 'On'], 'plugins', PLUGIN_ID],
     [['Capabilities', 'Skills'], ['PDF', 'v1.0.0', '1 Available'], ['Enabled', 'Added'], 'skills', 'pdf'],
   ])('%s', async (tabs, shows, hides, tab, key) => {
@@ -234,24 +240,18 @@ describe('every tab renders its real cards from the public reads, and every add 
     expect(within(dialog).getByText('Finds, reads and summarises sources.')).toBeInTheDocument()
   })
 
-  it('an LLM route’s card opens the public detail with its public facts', async () => {
-    renderPage()
-    chooseTab('LLMs')
-
-    fireEvent.click(await screen.findByText('Claude Opus'))
-    const dialog = await screen.findByTestId('visitor-item-detail')
-    expect(within(dialog).getByText('200,000')).toBeInTheDocument()
-    expect(within(dialog).getByText('reasoning · excellent')).toBeInTheDocument()
-  })
 })
 
 describe('a shared link, signed out', () => {
-  it('?tab=llms&item=<route> opens that route’s public detail', async () => {
-    nav.params = new URLSearchParams(`tab=llms&item=${LLM_KEY}`)
+  // PRD-287 D4: the server page sends an old LLMs link to Settings → Models before this renders
+  // (retired-llms-link.test.ts); the page itself reads no LLMs and opens no detail for one.
+  it('?tab=llms&item=<route> opens no detail and reads no LLMs', async () => {
+    nav.params = new URLSearchParams('tab=llms&item=anthropic:claude-opus')
     renderPage()
 
-    const dialog = await screen.findByTestId('visitor-item-detail')
-    expect(within(dialog).getByText('Claude Opus')).toBeInTheDocument()
+    expect(await screen.findByTestId('storefront-hero')).toBeInTheDocument()
+    expect(screen.queryByTestId('visitor-item-detail')).not.toBeInTheDocument()
+    expect(requestedUrls().filter((url) => url.includes('llms'))).toEqual([])
   })
 
   it('?tab=agents&item=<id> opens the agent’s item dialog', async () => {

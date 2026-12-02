@@ -27,8 +27,8 @@ import {
 export const ownServerAvailableKey = (workspaceId: string | null) =>
   ['own-server-models-available', workspaceId] as const
 
-/** The installed-model queries an add, a change or a remove makes stale (as llm-model-card does). */
-const INSTALLED_MODEL_KEYS = [['workspace-models'], ['installed-model-ids'], ['marketplaceLlmModels']] as const
+/** The installed-model queries an add, a change or a remove makes stale. */
+const INSTALLED_MODEL_KEYS = [['workspace-models']] as const
 
 /**
  * What the workspace's own server lists; a refusal is not retried. Only the open dialog's panel

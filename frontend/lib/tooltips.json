@@ -428,7 +428,7 @@
   "marketplace": {
     "page": {
       "title": "Community Marketplace",
-      "description": "Discover and install agents, recipes, tools, LLMs, and capability packages."
+      "description": "Discover and install agents, recipes, tools and capability packages."
     },
     "stats": {
       "total_items": {
@@ -452,16 +452,6 @@
       "install": {
         "text": "Install this agent into your workspace. It comes pre-configured with a tuned prompt, model recommendation, and skill set.",
         "docLink": "/marketplace/agents"
-      }
-    },
-    "llms": {
-      "pricing": {
-        "text": "Cost per million tokens (input/output). Actual costs depend on usage — track them in Analytics → LLM & Costs.",
-        "docLink": "/analytics/llm-costs"
-      },
-      "context_window": {
-        "text": "Maximum token capacity for a single request. Larger windows handle more context but cost more.",
-        "docLink": "/marketplace/llms"
       }
     },
     "capabilities": {
