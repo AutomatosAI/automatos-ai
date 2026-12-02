@@ -23,6 +23,7 @@ import {
   NOT_REVIEWED,
   OPEN_MODULES_SETTINGS,
   PAGE_EYEBROW,
+  PAGE_NOT_HERE,
   PAGE_NOT_YET,
   PAGE_PARTS,
   READ_ONLY_WORKS,
@@ -32,6 +33,7 @@ import {
   UNKNOWN_MODULE_HINT,
   notVisibleReasons,
 } from '@/lib/modules/labels'
+import { builtInPagesOf } from '@/lib/modules/module-pages'
 import type { ModuleRow } from '@/lib/modules/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
@@ -45,8 +47,8 @@ function SettingsLink() {
   )
 }
 
-/** Why the caller can't use the module, and where it is switched on. */
-function CannotUse({ row }: { row: ModuleRow }) {
+/** Why the caller can't use the module, and where it is switched on. A built-in page says it too. */
+export function CannotUse({ row }: { row: ModuleRow }) {
   return (
     <Card data-testid="module-cannot-use">
       <CardHeader>
@@ -64,7 +66,26 @@ function CannotUse({ row }: { row: ModuleRow }) {
   )
 }
 
-function ModuleFacts({ row }: { row: ModuleRow }) {
+/** The module's pages, by label, in the manifest's order, for an address no page names. */
+function PageLinks({ row }: { row: ModuleRow }) {
+  return (
+    <div className="space-y-2" data-testid="module-page-links">
+      <p className="text-sm text-muted-foreground">{PAGE_NOT_HERE}</p>
+      <ul className="space-y-1 text-sm">
+        {builtInPagesOf(row).map((page) => (
+          <li key={page.id}>
+            <Link href={page.href} className="font-medium text-foreground underline">
+              {page.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function ModuleFacts({ row, path }: { row: ModuleRow; path: string }) {
+  const hasPages = path !== '' && builtInPagesOf(row).length > 0
   return (
     <Card data-testid="module-facts">
       <CardHeader>
@@ -79,7 +100,7 @@ function ModuleFacts({ row }: { row: ModuleRow }) {
       </CardHeader>
       <CardContent className="space-y-3">
         {row.state === 'read_only' && <p className="text-sm text-muted-foreground">{READ_ONLY_WORKS}</p>}
-        <p className="text-sm text-muted-foreground">{PAGE_NOT_YET}</p>
+        {hasPages ? <PageLinks row={row} /> : <p className="text-sm text-muted-foreground">{PAGE_NOT_YET}</p>}
         <p className="text-sm font-medium text-foreground">{PAGE_PARTS}</p>
         <ModulePartsList parts={row.parts} />
       </CardContent>
@@ -87,7 +108,8 @@ function ModuleFacts({ row }: { row: ModuleRow }) {
   )
 }
 
-export function ModulePlainPage({ moduleId }: { moduleId: string }) {
+/** `path` is the rest of the address after the module's own: '' for the module's own page. */
+export function ModulePlainPage({ moduleId, path = '' }: { moduleId: string; path?: string }) {
   const query = useModule(moduleId)
 
   if (query.isLoading) return <LoadingState variant="page" label="Loading module…" />
@@ -103,7 +125,7 @@ export function ModulePlainPage({ moduleId }: { moduleId: string }) {
     <div className="space-y-6">
       <PageHeader eyebrow={PAGE_EYEBROW} title={row.name} titleAccent="" subtitle={row.description} />
       {!row.visible && <CannotUse row={row} />}
-      <ModuleFacts row={row} />
+      <ModuleFacts row={row} path={path} />
     </div>
   )
 }

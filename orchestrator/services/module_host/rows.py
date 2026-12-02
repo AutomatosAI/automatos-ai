@@ -8,8 +8,9 @@
 * ``state`` and the three states, each ``{value, reason}``, ``read_only`` and ``visible`` (for this
   caller, D16);
 * ``core_version``: the range it needs, and whether this build's version could be compared (D14);
-* ``needs``, ``parts`` (each with ``left_out_for``: the optional module it waits for, or null),
-  ``permissions`` and ``scopes``;
+* ``needs``, ``parts`` (each with its ``pages``, §10.4: ``{id, path, label, menu, href}`` for each page a
+  built-in screens part lists, ``href`` from ``ids.page_href``, and an empty list on every other part; and
+  ``left_out_for``: the optional module it waits for, or null), ``permissions`` and ``scopes``;
 * ``key``: ``{id, prefix, scopes_match}`` while the module is on and has an active key in this
   workspace, told only to a caller who holds ``workspace:manage``; ``scopes_match`` is false once
   an upgrade changed the manifest's scopes, because a minted key is never widened;
@@ -27,7 +28,8 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.core import BoardTask
 from core.models.sdk_api_keys import SdkApiKey
-from services.module_host.ids import page_path
+from services.module_host.ids import page_href, page_path
+from services.module_host.manifest import Part
 from services.module_host.states import ModuleState
 from services.module_host.visible import Viewer, is_visible, viewer_of
 from services.ticket_numbers import ticket_number
@@ -95,12 +97,21 @@ def _card(state: ModuleState) -> Dict[str, Any]:
 
 
 def _parts(state: ModuleState) -> List[Dict[str, Any]]:
+    module_id = state.manifest.id
     return [{"socket": part.socket, "form": part.form, "files": [listed.path for listed in part.files],
-             "left_out_for": _waits_for(state, part)} for part in state.manifest.parts]
+             "pages": part_pages(module_id, part), "left_out_for": _waits_for(state, part)}
+            for part in state.manifest.parts]
+
+
+def part_pages(module_id: str, part: Part) -> List[Dict[str, Any]]:
+    """A part's pages as its row shows them (§10.4): ``{id, path, label, menu, href}`` each, in the manifest's order;
+    an empty list on a part with none."""
+    return [{"id": page.id, "path": page.path, "label": page.label, "menu": page.menu,
+             "href": page_href(module_id, page.path)} for page in part.pages]
 
 
 def _waits_for(state: ModuleState, part: Any) -> Optional[str]:
     return next((absent for left, absent in state.left_out if left is part or left == part), None)
 
 
-__all__ = ["ENDED_TICKET_STATUSES", "install_request", "module_key", "module_row"]
+__all__ = ["ENDED_TICKET_STATUSES", "install_request", "module_key", "module_row", "part_pages"]

@@ -154,8 +154,9 @@ def test_the_row_is_the_shape_section_9_3_shows(db, ws):
         "on": {"value": False, "reason": states.NEVER_SWITCHED_ON}, "read_only": False, "visible": False,
         "core_version": {"needs": h.CORE_RANGE, "known": False},
         "needs": {"modules": [], "optional": [absent]},
-        "parts": [{"socket": "records", "form": "data", "files": ["records.json"], "left_out_for": None},
-                  {"socket": "screens", "form": "data", "files": ["screens.json"], "left_out_for": absent}],
+        "parts": [{"socket": "records", "form": "data", "files": ["records.json"], "pages": [], "left_out_for": None},
+                  {"socket": "screens", "form": "data", "files": ["screens.json"], "pages": [],
+                   "left_out_for": absent}],
         "permissions": [f"{mid}:read", f"{mid}:manage"], "scopes": ["tasks:write"],
         "key": None, "install_request": None, "contact": None,
     }

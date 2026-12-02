@@ -28,6 +28,8 @@ name: browser-e2e
 # kit's CLI reads (frontend/app/automatos-host.json). Theme voice added the host's voice and AI label code
 # (lib/voice, components/voice, lib/ai-label, components/ai-label): Play 1.2.0's message box holds core's voice
 # button, and the Play specs check it and the host's AI label (and its copy in the host's own layer).
+# PRD-288 Wave 2 added the module host and the menu core serves (the module page, lib/menu, lib/modules, the
+# modules components, the module and menu routes and services): the @smoke reload spec and the @modules spec read them.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -84,6 +86,7 @@ on:
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
       - "frontend/app/automatos-host.json/**"
+      - "frontend/app/m/**"
       - "frontend/components/providers.tsx"
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
@@ -91,10 +94,14 @@ on:
       - "frontend/components/settings/themes/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
+      - "frontend/components/modules/**"
+      - "frontend/components/settings/modules/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
       - "frontend/lib/theme-sdk/**"
+      - "frontend/lib/menu/**"
+      - "frontend/lib/modules/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -120,7 +127,12 @@ on:
       - "orchestrator/api/themes_*.py"
       - "orchestrator/api/marketplace_themes*.py"
       - "orchestrator/api/admin_themes.py"
+      - "orchestrator/api/modules.py"
+      - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
+      - "orchestrator/services/module_host/**"
+      - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
       - "orchestrator/alembic/versions/prd261_*.py"
@@ -151,6 +163,7 @@ on:
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
       - "frontend/app/automatos-host.json/**"
+      - "frontend/app/m/**"
       - "frontend/components/providers.tsx"
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
@@ -158,10 +171,14 @@ on:
       - "frontend/components/settings/themes/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
+      - "frontend/components/modules/**"
+      - "frontend/components/settings/modules/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
       - "frontend/lib/theme-sdk/**"
+      - "frontend/lib/menu/**"
+      - "frontend/lib/modules/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -187,7 +204,12 @@ on:
       - "orchestrator/api/themes_*.py"
       - "orchestrator/api/marketplace_themes*.py"
       - "orchestrator/api/admin_themes.py"
+      - "orchestrator/api/modules.py"
+      - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
+      - "orchestrator/services/module_host/**"
+      - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
       - "orchestrator/alembic/versions/prd261_*.py"
@@ -501,6 +523,18 @@ jobs:
           RECORD_DIR: records
         run: npx playwright test --grep "@smoke|@off|@host|@record" --project=chromium --project=webkit --project=firefox
 
+      # PRD-288 Wave 2: a module switched on in the lane's workspace has its section in the menu and its own
+      # page (specs/module-page.spec.ts). It adds a module's package to the lane's one backend and switches it
+      # on, which changes the menu every other spec's tab reads, so it runs after the specs above, one test at
+      # a time on one browser, with its own output folders. It runs when the specs above failed too.
+      - name: Run the module page spec
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        working-directory: e2e/browser
+        env:
+          E2E_APP_URL: http://localhost:3000
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-modules
+        run: npx playwright test --grep "@modules" --project=chromium --workers=1 --output=test-results-modules
+
       # PRD-261 B-03h: the kit, for its CLI, at the ref the package job packs from, installed as the
       # package job installs it (npm at the kit's version, its lockfile, no install scripts); nothing
       # is built here. After the specs above, so a kit checkout or install that fails (a registry
@@ -605,6 +639,8 @@ jobs:
             e2e/browser/test-results-installed
             e2e/browser/playwright-report-package
             e2e/browser/test-results-package
+            e2e/browser/playwright-report-modules
+            e2e/browser/test-results-modules
           retention-days: 7
           if-no-files-found: ignore
 

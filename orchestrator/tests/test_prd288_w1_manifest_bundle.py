@@ -73,7 +73,8 @@ def test_the_bundle_registry_takes_the_module_type_on_the_unchanged_envelope():
     body = schema.TYPE_SPECS["module"]["fields"]["module"]["fields"]
     assert set(body) == {"schema", "id", "needs", "parts", "permissions", "scopes"}
     part = body["parts"]["items"]
-    assert set(part["fields"]) == {"socket", "form", "files", "chart", "images", "needs"}
+    assert set(part["fields"]) == {"socket", "form", "files", "chart", "images", "needs", "pages"}  # pages: §10.4
+    assert set(part["fields"]["pages"]["items"]["fields"]) == {"id", "path", "label", "menu"}
     assert part["required"] == {"socket", "form"}
 
 
