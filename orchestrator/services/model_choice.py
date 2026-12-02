@@ -1,0 +1,226 @@
+"""Can this workspace choose this model, for this purpose, and when not, why (PRD-287 §4.3, US-301).
+
+The model catalogue (``GET /api/marketplace/llm/catalog``) judges every model it returns, and the two model
+saves (``PUT /api/agents/{id}/model-config``, ``PUT /api/workspaces/current/orchestrator``) judge the one
+they store, by the same rules. Each rule is the one a save already enforces, called through its own
+function, so its sentence is the save's:
+
+1. the install lock (``model_policy_install.check_install_chat_model``, PRD-284);
+2. the workspace's own row of the model (``model_policy.workspace_row_refusal``, PRD-223): a quarantine,
+   and for Auto's seat a role list that leaves the seat out;
+3. for Auto's seat, the platform's quarantine and strict allowlist (``model_policy.orchestrator_list_refusal``);
+4. the callable rule (``services.provider_access``, R1): no key, no credits, own key only, locked.
+
+The first rule that bars a model is its ``not_choosable_reason``. ``BARS`` holds them in that order, so a
+later rule (the owner's limit, Wave 4) is one more function in the tuple.
+
+Tool calling (D6) does not bar a model: for Auto and an agent, a model that does not do it, or whose
+tool calling is not known (NULL), carries a ``note`` and stays choosable. The catalogue leaves such models
+out unless asked (``services.model_catalog_read``).
+
+Every rule here is judged from what the request read once (``ChoiceRules``): no query per model.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+from sqlalchemy.orm import Session
+
+from core.llm import providers as registry
+from core.llm.model_policy import orchestrator_list_refusal, orchestrator_lists, workspace_row_refusal
+from core.llm.model_policy_install import InstallModelPolicy, check_install_chat_model
+from core.llm.no_key import no_key_sentence, provider_label
+from services import provider_access
+from services.provider_access import (
+    REASON_LOCKED,
+    REASON_NO_KEY,
+    REASON_OWN_KEY_ONLY,
+    ProviderAccess,
+    reason_message,
+)
+
+# What a model is chosen for (``purpose``): Auto's seat, an agent, or a list to read (Settings → Models).
+PURPOSE_AUTO = "auto"
+PURPOSE_AGENT = "agent"
+PURPOSE_LIST = "list"
+PURPOSES: Tuple[str, ...] = (PURPOSE_AUTO, PURPOSE_AGENT, PURPOSE_LIST)
+# The purposes a model is chosen to use tools for (D6).
+TOOL_PURPOSES = frozenset({PURPOSE_AUTO, PURPOSE_AGENT})
+
+# Why a model shown for Auto or an agent may not use its tools (D6). It does not bar choosing it.
+NOTE_NO_TOOL_CALLING = "no_tool_calling"
+NOTE_TOOL_CALLING_NOT_KNOWN = "tool_calling_not_known"
+NOTE_MESSAGES: Dict[str, str] = {
+    NOTE_NO_TOOL_CALLING: "This model does not do tool calling, so it cannot use an agent's tools.",
+    NOTE_TOOL_CALLING_NOT_KNOWN: "Whether this model does tool calling is not known, so it may not use an agent's tools.",
+}
+
+# The model_config keys that name a model's route.
+CONFIG_PROVIDER = "provider"
+CONFIG_MODEL_ID = "model_id"
+
+Route = Tuple[Optional[str], Optional[str]]  # (provider, model_id)
+
+
+@dataclass(frozen=True)
+class Reason:
+    """A stable code, and the plain sentence a screen shows."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class ChoiceRules:
+    """What one request judges every model by, each read once."""
+
+    purpose: str
+    access: Mapping[str, ProviderAccess]
+    workspace_rows: Mapping[int, Any] = field(default_factory=dict)   # llm_models.id → the workspace's row
+    auto_lists: Optional[Tuple[List[str], List[str]]] = None          # (quarantine, allowlist), Auto's seat only
+    lock: Optional[InstallModelPolicy] = None
+
+
+@dataclass(frozen=True)
+class ModelChoice:
+    """One model, as this workspace may choose it for the purpose asked."""
+
+    is_callable: bool
+    who_pays: Optional[str] = None
+    not_choosable_reason: Optional[Reason] = None
+    note: Optional[Reason] = None
+
+    @property
+    def choosable(self) -> bool:
+        """True unless a rule bars it; a ``note`` never does."""
+        return self.not_choosable_reason is None
+
+
+def auto_lists_for(purpose: str) -> Optional[Tuple[List[str], List[str]]]:
+    """The platform's orchestrator lists, read once, when the purpose is Auto's seat; else None."""
+    return orchestrator_lists() if purpose == PURPOSE_AUTO else None
+
+
+def _as_reason(refusal: Optional[Tuple[str, str]]) -> Optional[Reason]:
+    return None if refusal is None else Reason(code=refusal[0], message=refusal[1])
+
+
+def _install_lock(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    allowed, sentence = check_install_chat_model(model.serving_provider, model.model_id, policy=rules.lock)
+    return None if allowed else Reason(code=REASON_LOCKED, message=sentence)
+
+
+def _workspace_row(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    row = rules.workspace_rows.get(model.id)
+    if row is None:
+        return None
+    return _as_reason(workspace_row_refusal(row, model.model_id, orchestrator_seat=rules.purpose == PURPOSE_AUTO))
+
+
+def _auto_lists(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    if rules.auto_lists is None:
+        return None
+    quarantined, allowlist = rules.auto_lists
+    return _as_reason(orchestrator_list_refusal(model.model_id, quarantined, allowlist))
+
+
+def _provider(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    access = rules.access.get(model.serving_provider)
+    if access is not None and access.is_callable:
+        return None
+    code = _closed_code(access)
+    return Reason(code=code, message=reason_message(code))
+
+
+def _closed_code(access: Optional[ProviderAccess]) -> str:
+    """The access answer's reason, or ``no_key`` for a provider it does not answer for."""
+    return access.reason if access is not None and access.reason else REASON_NO_KEY
+
+
+# The rules that bar a model, in the order the saves apply them.
+BARS: Tuple[Callable[[Any, ChoiceRules], Optional[Reason]], ...] = (
+    _install_lock, _workspace_row, _auto_lists, _provider,
+)
+
+
+def not_choosable_reason(model: Any, rules: ChoiceRules) -> Optional[Reason]:
+    """The first rule in ``BARS`` that bars ``model``, or None when it can be chosen."""
+    for bar in BARS:
+        reason = bar(model, rules)
+        if reason is not None:
+            return reason
+    return None
+
+
+def tool_calling_note(model: Any, purpose: str) -> Optional[Reason]:
+    """For Auto and an agent, why the model may not use its tools (D6): it does not do tool calling, or
+    whether it does is not known (NULL is treated as not doing it). None for a list, or a model that does."""
+    if purpose not in TOOL_PURPOSES or model.supports_functions:
+        return None
+    code = NOTE_TOOL_CALLING_NOT_KNOWN if model.supports_functions is None else NOTE_NO_TOOL_CALLING
+    return Reason(code=code, message=NOTE_MESSAGES[code])
+
+
+def judge(model: Any, rules: ChoiceRules) -> ModelChoice:
+    """``model`` as this workspace may choose it: callable, who pays, the reason it cannot be chosen, its note."""
+    access = rules.access.get(model.serving_provider)
+    is_callable = access is not None and access.is_callable
+    return ModelChoice(
+        is_callable=is_callable,
+        who_pays=access.pays if is_callable else None,
+        not_choosable_reason=not_choosable_reason(model, rules),
+        note=tool_calling_note(model, rules.purpose),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The two model saves: a change to a model this workspace cannot call is refused
+# ---------------------------------------------------------------------------
+
+
+def current_route(model_config: Optional[Mapping[str, Any]]) -> Route:
+    """(provider, model_id) of a stored model_config; (None, None) when it names none."""
+    config = model_config if isinstance(model_config, Mapping) else {}
+    return config.get(CONFIG_PROVIDER), config.get(CONFIG_MODEL_ID)
+
+
+def keeps_current(model: Any, current: Route, requested_provider: Optional[str]) -> bool:
+    """Does a save of ``model`` keep the model it holds now? The same id, on the route it serves from or
+    under the provider the form sent back (a stored provider the save normalises is the same model)."""
+    provider, model_id = current
+    if not model_id or model_id != model.model_id:
+        return False
+    stored = registry.normalize_slug(provider) or provider
+    sent = registry.normalize_slug(requested_provider) or requested_provider
+    return stored in {model.serving_provider, sent}
+
+
+def refusal_sentence(model: Any, access: Optional[ProviderAccess]) -> str:
+    """Why a change to ``model`` is refused: the no-key sentence (``core.llm.no_key``) where a key of the
+    workspace's own would open it, else the access answer's own sentence, named for the model."""
+    code = _closed_code(access)
+    if code in (REASON_NO_KEY, REASON_OWN_KEY_ONLY) and registry.workspace_keys_allowed():
+        return no_key_sentence(model.serving_provider, model.model_id)
+    return f"{provider_label(model.serving_provider)} {model.model_id}: {reason_message(code)}"
+
+
+def change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,
+                   requested_provider: Optional[str]) -> Optional[str]:
+    """The sentence a save refuses a CHANGE to ``model`` with when this workspace cannot call its provider,
+    or None. A save that keeps the current model is never refused for want of a key, so its other settings
+    can still be saved; it reads nothing."""
+    if keeps_current(model, current, requested_provider):
+        return None
+    access = provider_access.workspace_provider_access(db, workspace_id).get(model.serving_provider)
+    if access is not None and access.is_callable:
+        return None
+    return refusal_sentence(model, access)
+
+
+__all__ = [
+    "BARS", "CONFIG_MODEL_ID", "CONFIG_PROVIDER", "NOTE_MESSAGES", "NOTE_NO_TOOL_CALLING",
+    "NOTE_TOOL_CALLING_NOT_KNOWN", "PURPOSES", "PURPOSE_AGENT", "PURPOSE_AUTO", "PURPOSE_LIST", "TOOL_PURPOSES",
+    "ChoiceRules", "ModelChoice", "Reason", "auto_lists_for", "change_refusal", "current_route", "judge",
+    "keeps_current", "not_choosable_reason", "refusal_sentence", "tool_calling_note",
+]

@@ -16,7 +16,8 @@ their seeded rows.
 """
 
 import logging
-from typing import List, Optional, Dict, Any, Tuple
+from dataclasses import asdict
+from typing import Annotated, List, Literal, Optional, Dict, Any, Tuple
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,6 +36,8 @@ from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
 from core.services.model_facts import facts_out
+from services import model_catalog_read as catalog_read
+from services.model_choice import PURPOSE_LIST, PURPOSES, ModelChoice
 from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,12 @@ _PRICE_TIER_MID_PER_1K = 0.003
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
+
+class ReasonOut(BaseModel):
+    """A stable code and the plain sentence a screen shows (PRD-287 US-301)."""
+    code: str
+    message: str
+
 
 class LLMModelOut(BaseModel):
     id: int
@@ -88,9 +97,28 @@ class LLMModelOut(BaseModel):
     input_modalities: Optional[List[str]] = None
     supports_json_mode: Optional[bool] = None
     supports_reasoning: Optional[bool] = None
+    # PRD-287 US-301: can this workspace call it now, and who pays (None while it cannot). On the
+    # catalogue only: can it be chosen for the purpose asked, why not, and a note that does not bar it (D6).
+    callable: bool = False
+    who_pays: Optional[str] = None
+    choosable: Optional[bool] = None
+    not_choosable_reason: Optional[ReasonOut] = None
+    note: Optional[ReasonOut] = None
 
     class Config:
         from_attributes = True
+
+
+class ProviderGroupOut(BaseModel):
+    """One chat provider as this workspace can call it (PRD-287 US-301): a closed group is drawn from this."""
+    provider: str
+    label: str
+    callable: bool
+    who_pays: Optional[str] = None
+    reason: Optional[ReasonOut] = None
+    key_state: Optional[str] = None    # the workspace's own key: works | refused | not_checked; None: no key
+    model_count: int
+    models_a_key_would_add: int
 
 
 class CatalogOut(BaseModel):
@@ -101,6 +129,7 @@ class CatalogOut(BaseModel):
     vendors: Dict[str, int]            # vendor → count (within the provider filter)
     last_synced: Dict[str, Optional[str]]
     syncable: List[str]
+    provider_groups: Optional[List[ProviderGroupOut]] = None  # PRD-287 US-301; None under the install lock
 
 
 class CompareOut(BaseModel):
@@ -162,12 +191,25 @@ def route_capabilities(m: LLMModel) -> Dict[str, Any]:
     return {}
 
 
+def _choice_out(choice: Optional[ModelChoice], callable_now: bool) -> Dict[str, Any]:
+    """The PRD-287 US-301 fields: from the catalogue's judgement, else callable only, as ``key_available``."""
+    if choice is None:
+        return {"callable": callable_now}
+    return {
+        "callable": choice.is_callable, "who_pays": choice.who_pays, "choosable": choice.choosable,
+        "not_choosable_reason": asdict(choice.not_choosable_reason) if choice.not_choosable_reason else None,
+        "note": asdict(choice.note) if choice.note else None,
+    }
+
+
 def _model_to_out(
     m: LLMModel,
     installed_row_ids: set = None,
     available_providers: set = None,
+    choice: Optional[ModelChoice] = None,
 ) -> LLMModelOut:
     spec = registry.get_spec(m.serving_provider)
+    callable_now = (available_providers is None) or (m.serving_provider in available_providers)
     label = spec.label if spec else (m.serving_provider or "").title()
     in_cost, out_cost, is_free = route_price(m)
     # A row with no catalogue price shows its list price when core/llm/list_prices holds the model
@@ -209,10 +251,11 @@ def _model_to_out(
         requires_plan=m.requires_plan,
         install_count=m.install_count or 0,
         is_installed=m.id in (installed_row_ids or set()),
-        key_available=(available_providers is None) or (m.serving_provider in available_providers),
+        key_available=callable_now,
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
         **facts_out(m),
+        **_choice_out(choice, callable_now),
     )
 
 
@@ -395,6 +438,26 @@ def _browse_catalog_counts(db, provider, listed):
     return provider_counts, vendor_counts
 
 
+# PRD-287 US-301: the catalogue's new parameters, each a closed set (an unknown value is a 422).
+Purpose = Literal[PURPOSES]
+Accepts = Literal[catalog_read.ACCEPTS]
+Ability = Literal[catalog_read.ABILITIES]
+WhoPays = Literal[catalog_read.WHO_PAYS]
+
+
+def _provider_labels(provider_counts: Dict[str, int]) -> Dict[str, str]:
+    return {slug: (registry.get_spec(slug).label if registry.get_spec(slug) else slug.title())
+            for slug in provider_counts}
+
+
+def _provider_groups_out(groups: Optional[List[catalog_read.ProviderGroup]]) -> Optional[List[ProviderGroupOut]]:
+    if groups is None:
+        return None
+    return [ProviderGroupOut(callable=group.is_callable,
+                             **{key: value for key, value in asdict(group).items() if key != "is_callable"})
+            for group in groups]
+
+
 @router.get("/catalog", response_model=CatalogOut)
 def browse_catalog(
     provider: Optional[str] = Query(None, description="Serving provider slug (openrouter, nvidia, openai…)"),
@@ -412,37 +475,41 @@ def browse_catalog(
     offset: int = Query(0, ge=0),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
+    purpose: Annotated[Purpose, Query(description="auto | agent | list: what the model is chosen for")] = PURPOSE_LIST,
+    callable_only: Annotated[bool, Query(description="Only models this workspace can call now")] = False,
+    accepts: Annotated[Optional[Accepts], Query(description="An input the model accepts")] = None,
+    can: Annotated[Optional[Ability], Query(description="tools | vision | json | reasoning")] = None,
+    who_pays: Annotated[Optional[WhoPays], Query(description="own_key | credits | install_key | free | own_server")] = None,
+    include_no_tools: Annotated[bool, Query(description="For auto and agent: show models without tool calling")] = False,
 ):
-    """The per-route catalogue: one card per (serving provider, model)."""
+    """The per-route catalogue: one card per (serving provider, model). PRD-287 US-301: each model says whether
+    this workspace can call it, who pays, and why it cannot be chosen for ``purpose``; ``provider_groups``
+    lists every chat provider as this workspace can call it (``services.model_catalog_read``)."""
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    listed = own_server.listed_clause(db, ctx.workspace_id)  # PRD-285: never another workspace's own row
-    base = db.query(LLMModel).filter(LLMModel.status == "active", listed)
-    query = _apply_filters(
-        base, provider=provider, vendor=vendor, category=category, price_tier=price_tier,
+    choice = catalog_read.CatalogChoice(purpose=purpose, callable_only=callable_only, accepts=accepts, can=can,
+                                        who_pays=who_pays, include_no_tools=include_no_tools)
+    read = catalog_read.prepare(db, ctx.workspace_id, choice)  # PRD-285: never another workspace's own row
+    query = catalog_read.narrowed(_apply_filters(
+        db.query(LLMModel).filter(LLMModel.status == "active", read.listed),
+        provider=provider, vendor=vendor, category=category, price_tier=price_tier,
         min_context=min_context, max_cost=max_cost, capability=capability,
         supports_tools=supports_tools, supports_vision=supports_vision, search=search,
-    )
+    ), read)
     total = query.count()
     models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
-
-    provider_counts, vendor_counts = _browse_catalog_counts(db, provider, listed)
-
-
-    installed = _get_installed_ids(db, ctx.workspace_id)
-    available = callable_providers(db, ctx.workspace_id)
-    labels = {
-        slug: (registry.get_spec(slug).label if registry.get_spec(slug) else slug.title())
-        for slug in provider_counts
-    }
+    provider_counts, vendor_counts = _browse_catalog_counts(db, provider, read.listed)
+    choices, installed = catalog_read.judged(db, ctx.workspace_id, read, models)
     return CatalogOut(
-        models=[_model_to_out(m, installed, available) for m in models],
+        models=[_model_to_out(m, installed, read.callable_slugs, choices[m.id]) for m in models],
         total=total,
         providers=provider_counts,
-        provider_labels=labels,
+        provider_labels=_provider_labels(provider_counts),
         vendors=vendor_counts,
         last_synced=ProviderCatalogSync(db).last_synced(),
         syncable=list(SYNCABLE_PROVIDERS),
+        provider_groups=_provider_groups_out(
+            catalog_read.provider_groups(db, ctx.workspace_id, read, provider_counts)),
     )
 
 
