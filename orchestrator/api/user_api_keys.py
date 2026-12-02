@@ -56,6 +56,8 @@ OWN_SERVER_PLATFORM_KEY_REFUSED = (
 GENERIC_CREDENTIAL_TYPE = "generic_api"
 INSTALL_KEY_NOT_SAVED = "The key could not be saved. Try again."
 INSTALL_KEYS_UNREADABLE = "The install's keys could not be read just now. Try again."
+NOT_AN_INSTALL_KEY_PROVIDER = "There is no provider of that name with an install key."
+NO_INSTALL_KEY = "The install holds no stored key for that provider."
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
@@ -498,6 +500,15 @@ def _set_platform_key_provider(body: "PlatformKeyCreate") -> str:
     return provider
 
 
+def _install_key_provider(provider: str) -> str:
+    """The registry's slug for ``provider``, whose install key the route removes; 404 when the registry
+    holds no such provider, or holds it as your own model server (whose key is ``OWN_MODEL_API_KEY``)."""
+    spec = provider_registry.get_spec(provider)
+    if spec is None or spec.kind == provider_registry.KIND_OWN:
+        raise HTTPException(404, NOT_AN_INSTALL_KEY_PROVIDER)
+    return spec.slug
+
+
 def _install_workspace() -> Any:
     """The install's own workspace, where its stored keys are kept (``install_credentials``), or a 409
     that names ``PLATFORM_KEY_WORKSPACE_ID`` when the install has none."""
@@ -594,20 +605,22 @@ def remove_platform_key(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Remove (deactivate) the install's stored key for a provider, from the install's own workspace,
-    whichever workspace the admin is working in. A system admin's (``require_system_admin``). 404 when the
-    install's workspace holds none; 409 when the install has no workspace of its own."""
-    provider = provider.lower()
+    """Remove (deactivate) the install's stored key for a provider: every credential the install's lane
+    could read for it (``install_credentials.install_key_rows``: each of its install-key names, in the
+    install's own workspace or with no workspace), whichever workspace the admin is working in. A system
+    admin's (``require_system_admin``). The provider is the registry's, by its slug; 404 for a provider the
+    registry does not hold, or when the install holds no key for it; 409 when the install has no workspace
+    of its own. The answer says how many credentials were removed."""
+    slug = _install_key_provider(provider)
     workspace_id = _install_workspace()
-    cred = _install_credential_row(db, install_credentials.saved_credential_name(provider), workspace_id)
-    if not cred:
-        raise HTTPException(404, f"No platform key found for {provider}")
-
-    cred.is_active = False
-    cred.updated_at = datetime.utcnow()
+    rows = install_credentials.install_key_rows(db, slug, workspace_id)
+    if not rows:
+        raise HTTPException(404, NO_INSTALL_KEY)
+    now = datetime.utcnow()
+    for row in rows:
+        row.is_active = False
+        row.updated_at = now
     db.commit()
     install_credentials.forget()
-
-    spec = provider_registry.get_spec(provider)
-    logger.info("The install's key removed for provider=%s", spec.slug if spec else "unknown")
-    return {"status": "removed", "provider": provider}
+    logger.info("The install's key removed for provider=%s (%d credential(s))", slug, len(rows))
+    return {"status": "removed", "provider": slug, "removed": len(rows)}

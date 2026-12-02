@@ -8,7 +8,9 @@ one person runs for themself, the default workspace (``DEFAULT_WORKSPACE_ID``):
 - ``PUT /api/keys/platform`` and ``DELETE /api/keys/platform/{provider}`` are a system admin's
   (``require_system_admin``); the local edition's operator is one. They write and remove the key in the
   install's own workspace, whichever workspace the admin is in, and refuse with a sentence naming
-  ``PLATFORM_KEY_WORKSPACE_ID`` when the install has no workspace of its own.
+  ``PLATFORM_KEY_WORKSPACE_ID`` when the install has no workspace of its own. Removing a provider's key
+  removes every credential the lane reads for it (each install-key name, in the install's workspace or with
+  no workspace) and nothing else; a name the registry does not hold as a provider is refused.
 - The key resolver's stored tier, the settings tiers' lookup (``get_credential_data``), the access answer
   and ``GET /api/keys/platform-status`` read only a credential in the install's workspace or with no
   workspace; a credential of the same name in another workspace is not the install's. The presence readers
@@ -223,7 +225,8 @@ def test_a_system_admin_in_another_workspace_keeps_the_key_in_the_install_s_work
 
     removed = client.delete(f"/api/keys/platform/{PROVIDER}")
 
-    assert removed.status_code == 200 and removed.json() == {"status": "removed", "provider": PROVIDER}
+    assert removed.status_code == 200
+    assert removed.json() == {"status": "removed", "provider": PROVIDER, "removed": 1}
     assert _rows(install) == [(SAVED_NAME, install.install_ws, False)]
     assert _lane_key() is None
 
@@ -247,6 +250,66 @@ def test_removing_leaves_another_workspace_s_credential_of_the_name_as_it_is(ins
 
     assert response.status_code == 404
     assert _rows(install) == [(SAVED_NAME, install.other_ws, True)]
+
+
+# ---------------------------------------------------------------------------
+# Removing the install's key removes all the lane reads for it
+# ---------------------------------------------------------------------------
+
+
+def _status_says_configured(world) -> bool:
+    member = _client(world, _context(world.other_ws, "user"))
+    return member.get("/api/keys/platform-status").json()["platform_keys"][PROVIDER]["configured"]
+
+
+def _remove(world, provider: str = PROVIDER):
+    return _client(world, _context(world.other_ws, "admin")).delete(f"/api/keys/platform/{provider}")
+
+
+@pytest.mark.parametrize("name", install_credentials.install_key_names(PROVIDER))
+def test_removing_the_install_s_key_removes_it_under_each_of_its_names(install, name):
+    _credential(install, install.install_ws, INSTALL_KEY, name=name)
+    assert _lane_key() == INSTALL_KEY and _status_says_configured(install)
+
+    response = _remove(install)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "removed", "provider": PROVIDER, "removed": 1}
+    assert _rows(install) == [(name, install.install_ws, False)]
+    assert _lane_key() is None and not _status_says_configured(install)
+
+
+def test_removing_the_install_s_key_removes_every_name_it_is_kept_under_at_once(install):
+    _credential(install, install.install_ws, INSTALL_KEY, name="development_openai_api")
+    _credential(install, install.install_ws, NEW_KEY, name=SAVED_NAME)
+
+    response = _remove(install, "OpenAI")  # the registry's slug, whatever the case
+
+    assert response.json() == {"status": "removed", "provider": PROVIDER, "removed": 2}
+    assert [active for _name, _ws, active in _rows(install)] == [False, False]
+    assert _lane_key() is None and not _status_says_configured(install)
+
+
+def test_removing_the_install_s_key_removes_a_row_with_no_workspace(install):
+    _credential(install, None, NO_WORKSPACE_KEY)
+    _credential(install, install.other_ws, ELSEWHERE_KEY)
+
+    response = _remove(install)
+
+    assert response.json() == {"status": "removed", "provider": PROVIDER, "removed": 1}
+    assert _rows(install) == [(SAVED_NAME, None, False), (SAVED_NAME, install.other_ws, True)]
+    assert _lane_key() is None and not _status_says_configured(install)
+
+
+def test_removing_refuses_a_name_that_is_not_a_provider_and_touches_nothing(install):
+    _credential(install, install.install_ws, INSTALL_KEY, name="github_api")
+    _credential(install, install.install_ws, INSTALL_KEY, name="github")
+
+    response = _remove(install, "github")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == user_api_keys.NOT_AN_INSTALL_KEY_PROVIDER
+    assert _rows(install) == [("github_api", install.install_ws, True), ("github", install.install_ws, True)]
 
 
 def test_with_no_install_workspace_saving_and_removing_are_refused_with_the_setting_named(install, monkeypatch):

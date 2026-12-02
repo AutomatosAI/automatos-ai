@@ -114,6 +114,17 @@ def _install_rows(workspace_id: Optional[uuid.UUID]) -> Any:
     return or_(Credential.workspace_id == workspace_id, Credential.workspace_id.is_(None))
 
 
+def install_key_rows(db: Session, provider: str, workspace_id: Optional[uuid.UUID]) -> List[Credential]:
+    """Every active credential of the install's own (in ``workspace_id`` or with no workspace) under any of
+    ``install_key_names(provider)``, expired or not, oldest first: all the lane could read for ``provider``,
+    which a removal removes."""
+    return (db.query(Credential)
+            .filter(Credential.name.in_(install_key_names(provider)), Credential.is_active.is_(True),
+                    _install_rows(workspace_id))
+            .order_by(Credential.id)
+            .all())
+
+
 def _rows_elsewhere(workspace_id: Optional[uuid.UUID]) -> Any:
     """Rows of some workspace other than the install's."""
     if workspace_id is None:
@@ -293,7 +304,7 @@ def warn_of_keys_kept_elsewhere() -> None:
 
 __all__ = [
     "CACHE_SECONDS", "CREDENTIAL_NAME_FORMS", "NO_INSTALL_WORKSPACE", "SAVED_NAME_FORM", "forget",
-    "install_credential_data", "install_credential_data_of_type", "install_key", "install_key_names",
+    "install_credential_data", "install_credential_data_of_type", "install_key", "install_key_names", "install_key_rows",
     "install_workspace_id", "keys_kept_elsewhere", "providers_with_install_key", "saved_credential_name",
     "warn_of_keys_kept_elsewhere",
 ]
