@@ -70,21 +70,41 @@ async function expectModulePage(page: Page, lane: LaneModule, watch: PageWatch):
   expect(watch.pageErrors).toEqual([])
 }
 
-/** Switches the module off and removes its package; the removal runs even when switching off failed. */
-async function cleanUp(request: APIRequestContext, lane: LaneModule): Promise<void> {
-  try {
-    await switchModuleOff(request, lane)
-  } finally {
-    await removeModulePackage(request, lane)
+/** The text of a caught value, for the test's output. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Switches the module off and removes its package. Both calls always run; the errors they threw are
+ * returned, not thrown, so the caller decides whether they fail the test.
+ */
+async function cleanUp(request: APIRequestContext, lane: LaneModule): Promise<string[]> {
+  const problems: string[] = []
+  for (const step of [switchModuleOff, removeModulePackage]) {
+    try {
+      await step(request, lane)
+    } catch (error) {
+      problems.push(messageOf(error))
+    }
   }
+  return problems
+}
+
+/** After a failed body a clean-up error goes to the test's output so the real failure stays the one reported; after a passing body it fails the test. */
+async function finishCleanUp(request: APIRequestContext, lane: LaneModule, bodyPassed: boolean): Promise<void> {
+  const problems = await cleanUp(request, lane)
+  if (problems.length === 0) return
+  if (bodyPassed) throw new Error(`Clean-up failed: ${problems.join('; ')}`)
+  for (const problem of problems) test.info().annotations.push({ type: 'cleanup-failed', description: problem })
 }
 
 test('a module switched on has its section in the menu and its own page', { tag: '@modules' }, async ({ page, request }) => {
   const watch = watchPage(page)
   const lane = newLaneModule()
-  const added = await addModulePackage(request, lane)
+  let bodyPassed = false
   try {
-    expectAddedOff(added)
+    expectAddedOff(await addModulePackage(request, lane))
     await switchModuleOn(request, lane)
     await chooseCoreStyle(page, STUDIO_STYLE, APP_URL)
 
@@ -102,8 +122,9 @@ test('a module switched on has its section in the menu and its own page', { tag:
     await page.reload()
     await servedMenu(await again)
     await expectModulePage(page, lane, watch)
+    bodyPassed = true
   } finally {
-    await cleanUp(request, lane)
+    await finishCleanUp(request, lane, bodyPassed)
   }
 
   // Gone after a reload: the server no longer serves the section, the browser keeps the menu it served

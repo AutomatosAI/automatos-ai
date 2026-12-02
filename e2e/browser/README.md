@@ -26,7 +26,7 @@ It is separate from the Python scenario runner in `e2e/` (`e2e/run.py`), which i
    core, and Play lives only in the Design Kit.
 6. Runs the `@modules` spec in a step of its own, right after the main run: it adds a throwaway
    module to the lane's one backend, switches it on, and removes it again (PRD-288).
-6. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
+7. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
    frontend server logs as `browser-e2e-report` (kept 7 days).
 
 ## Play from the Design Kit (PRD-261 A-17a)

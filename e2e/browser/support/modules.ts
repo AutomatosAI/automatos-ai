@@ -27,7 +27,7 @@ const MODULES_URL = `${BACKEND_URL}/api/modules`
 
 /** Not `automatos` (ids.py RESERVED_NAMESPACES), and no hyphen (NAMESPACE_GRAMMAR). */
 export const LANE_NAMESPACE = 'browserlane'
-/** A slug is a lower-case letter, then letters, digits or hyphens (ids.py SLUG_GRAMMAR). */
+/** A slug is a lower-case letter, then letters, digits or hyphens, never two hyphens in a row (ids.py SLUG_GRAMMAR); `m-` plus hex holds one hyphen. */
 const SLUG_PREFIX = 'm-'
 const UNIQUE_BYTES = 6
 /** The bundle envelope's externalId: 32 hex characters (schema.py EXTERNAL_ID_PATTERN). */
