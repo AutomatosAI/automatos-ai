@@ -34,7 +34,8 @@ exactly as before.
 from __future__ import annotations
 
 import threading
-from typing import Dict, Iterator, Optional, Type, TypeVar
+from collections import deque
+from typing import Deque, Dict, Iterator, Optional, Type, TypeVar
 
 import httpcore
 import httpx
@@ -71,16 +72,39 @@ class AddressRefused(httpx.ConnectError):
     """The pin refused the request's address before connecting: not https, or a host the guard refuses."""
 
 
+def _one_fewer(counts: Dict[str, int], key: str) -> Dict[str, int]:
+    """``counts`` with one slot fewer for ``key`` (a new dict; a key with none left is dropped)."""
+    left = counts.get(key, 0) - 1
+    rest = {name: count for name, count in counts.items() if name != key}
+    return {**rest, key: left} if left > 0 else rest
+
+
 class _InFlight:
-    """The calls in flight for each key (a workspace, or an address), taken and given back under one lock."""
+    """The calls in flight for each key (a workspace, or an address), taken and given back under one lock.
+
+    A slot whose answer was collected without being closed comes back through ``give_back_later``, which
+    never takes the lock: a finalizer can run on a thread that already holds it. Those slots are settled,
+    under the lock, the next time the counts are read or changed.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._counts: Dict[str, int] = {}
+        self._dropped: Deque[str] = deque()
+
+    def _settle(self) -> None:
+        """Give back every slot ``give_back_later`` left. Called with the lock held."""
+        while self._dropped:
+            try:
+                key = self._dropped.popleft()
+            except IndexError:  # another finalizer cannot empty it, but an empty deque is simply done
+                return
+            self._counts = _one_fewer(self._counts, key)
 
     def take(self, key: str, most: int) -> bool:
         """Take a slot for ``key`` when fewer than ``most`` are taken; never waits."""
         with self._lock:
+            self._settle()
             taken = self._counts.get(key, 0)
             if taken >= most:
                 return False
@@ -90,13 +114,18 @@ class _InFlight:
     def give_back(self, key: str) -> None:
         """Give back one slot for ``key``."""
         with self._lock:
-            left = self._counts.get(key, 0) - 1
-            rest = {name: count for name, count in self._counts.items() if name != key}
-            self._counts = {**rest, key: left} if left > 0 else rest
+            self._settle()
+            self._counts = _one_fewer(self._counts, key)
+
+    def give_back_later(self, key: str) -> None:
+        """Leave one slot for ``key`` to be given back at the next read or change. Takes no lock (an
+        append to a deque is atomic), so it is safe to call from a finalizer."""
+        self._dropped.append(key)
 
     def taken(self, key: str) -> int:
         """How many slots ``key`` holds now."""
         with self._lock:
+            self._settle()
             return self._counts.get(key, 0)
 
 
@@ -128,6 +157,7 @@ class _LimitedStream(httpx.SyncByteStream):
         self._limits = limits
         self._deadline = deadline
         self._key = key
+        self._slots = IN_FLIGHT  # held here so the finalizer never reads a module global
         self._closed = False
 
     def __iter__(self) -> Iterator[bytes]:
@@ -158,7 +188,16 @@ class _LimitedStream(httpx.SyncByteStream):
         try:
             self._inner.close()
         finally:
-            IN_FLIGHT.give_back(self._key)
+            self._slots.give_back(self._key)
+
+    def __del__(self) -> None:
+        # A net under close(): an answer dropped without being read or closed still gives its slot back,
+        # so a workspace's count of calls in flight can never stay high after its calls are gone. A
+        # finalizer can run on a thread that holds a lock, so it takes none and closes nothing: it only
+        # leaves the slot to be settled (``_InFlight.give_back_later``).
+        if not getattr(self, "_closed", True):
+            self._closed = True
+            self._slots.give_back_later(self._key)
 
 
 def _deadline_pool() -> httpcore.ConnectionPool:
