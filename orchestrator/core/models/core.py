@@ -27,6 +27,7 @@ from core.playbook_steps import steps_in_order
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
+from core.models.rooms import RoomChatColumns, RoomMessageColumns, room_chat_table_args, room_message_table_args
 
 # Define PriorityLevel locally to avoid circular imports
 class PriorityLevel(str, Enum):
@@ -1215,7 +1216,7 @@ class WebSocketMessage(BaseModel):
 # PRD-27: CHAT MODELS
 # ===================================================================
 
-class Chat(Base):
+class Chat(RoomChatColumns, Base):  # PRD-289 W1: chats.room_kind; 'room' is a kind (core.models.rooms)
     """Chat session with user (PRD-27)"""
     __tablename__ = 'chats'
 
@@ -1250,7 +1251,7 @@ class Chat(Base):
 
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'public')", name='check_chat_visibility'),
-        CheckConstraint("kind IN ('user', 'auto')", name='check_chat_kind'),
+        *room_chat_table_args(),  # check_chat_kind ('user', 'auto', 'room') and ck_chats_room_kind
         Index('ix_chats_workspace_user', 'workspace_id', 'user_id'),
         Index('ix_chats_workspace_end_user', 'workspace_id', 'end_user_id',
               postgresql_where=text("end_user_id IS NOT NULL")),
@@ -1282,7 +1283,7 @@ class PinnedDocument(Base):
     )
 
 
-class Message(Base):
+class Message(RoomMessageColumns, Base):  # PRD-289 W1: a room message's author, mentions, reply_to
     """Individual message within a chat (PRD-27)"""
     __tablename__ = 'messages'
     
@@ -1317,7 +1318,7 @@ class Message(Base):
     votes = relationship("Vote", back_populates="message", cascade="all, delete-orphan")
     
     __table_args__ = (
-        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'),
+        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'), *room_message_table_args(),
         {'extend_existing': True}
     )
 

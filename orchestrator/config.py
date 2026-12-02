@@ -2549,6 +2549,16 @@ class Config:
     # installs with the credential that holds the partner's base URL and key (modules/tools/partner).
     # Off by default: until it is on, no pack installs, none is offered to an agent and none runs.
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
+    # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
+    # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
+    ROOMS_ENABLED: bool = os.getenv("ROOMS_ENABLED", "false").strip().lower() == "true"
+    # The most active members a room holds, people and agents together; of them, the most agents.
+    ROOM_MAX_MEMBERS: int = int(os.getenv("ROOM_MAX_MEMBERS", "50"))
+    ROOM_MAX_AGENT_MEMBERS: int = int(os.getenv("ROOM_MAX_AGENT_MEMBERS", "10"))
+    # The agents one room message may mention; each gets one turn, in the order mentioned (§5.3).
+    ROOM_MAX_MENTIONS_PER_MESSAGE: int = int(os.getenv("ROOM_MAX_MENTIONS_PER_MESSAGE", "3"))
+    # The room's most recent messages a mentioned agent is given, with their authors (§5.4).
+    ROOM_CONTEXT_MESSAGES: int = int(os.getenv("ROOM_CONTEXT_MESSAGES", "20"))
     SPOKEN_MODE_MODEL: str = os.getenv("SPOKEN_MODE_MODEL", "claude-haiku-5-5").strip()
     SPOKEN_MODE_PROVIDER: str = os.getenv("SPOKEN_MODE_PROVIDER", "anthropic").strip().lower()
     # A spoken turn's narration and retraction frames carry the speechified text the client was

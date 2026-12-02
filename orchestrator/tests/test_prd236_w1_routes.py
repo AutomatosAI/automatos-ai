@@ -470,7 +470,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # Wave 2's revision — a model name once per workspace on llm_models; the guard follows it.
     per_workspace = (versions / "prd285_w4_models_per_workspace_20261202.py").read_text()
     assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in per_workspace
-    assert 'EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"' in guard
+    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-285 Wave 4's
+    # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
+    rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
+    assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in rooms
+    assert 'EXPECTED_HEAD = "prd289_w1_rooms_20261202"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

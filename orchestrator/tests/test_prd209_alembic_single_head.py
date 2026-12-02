@@ -208,7 +208,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto
 # prd286_w2_added_to_disconnected_20261201 — uq_llm_models_provider_model becomes unique on
 # (serving_provider, model_id, workspace_id) NULLS NOT DISTINCT: a model name once per workspace.
-EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"
+# 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto
+# prd285_w4_models_per_workspace_20261202 — rooms: chats.kind allows 'room', chats.room_kind, the
+# chat_members table, and four nullable columns on messages (authors, mentions, reply_to).
+EXPECTED_HEAD = "prd289_w1_rooms_20261202"
 
 
 def _literal(node: ast.AST):

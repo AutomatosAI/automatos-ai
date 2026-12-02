@@ -1,0 +1,312 @@
+"""PRD-289 Wave 1 (US-101, §5.1): prd289_w1_rooms_20261202, the wave's one migration.
+
+* The revision chains onto ``prd285_w4_models_per_workspace_20261202`` and sits under the one head: it is
+  the head, or an ancestor of it (another revision may chain onto it later; then only this file's
+  ``PARENT`` and the head pins move). Both head pins name it in their history.
+* Its upgrade bounds its wait for locks (``lock_timeout``, for its transaction only, set back to the
+  default as its last statement); widens ``check_chat_kind`` to allow ``room`` and adds
+  ``ck_chats_room_kind``, each dropped if it exists, added ``NOT VALID`` and validated; adds
+  ``chats.room_kind`` and the four ``messages`` columns ``IF NOT EXISTS``, each foreign key only when
+  missing; creates ``chat_members`` and its four indexes ``IF NOT EXISTS``. It writes no row.
+* Its downgrade refuses in a server-side block, changing nothing, while a room exists; otherwise it
+  puts the schema back.
+* The models declare what the upgrade adds, so a database ``create_all`` built is already there.
+* On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s
+  schema changes nothing and leaves ``lock_timeout`` at its default; from the schema before the wave
+  (made by the downgrade) the upgrade builds it all, and a personal chat and its message are kept as
+  they were; a room stops the downgrade.
+"""
+from __future__ import annotations
+
+import ast
+import importlib.util
+import re
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.schema import CreateTable
+
+import core.models  # noqa: F401  (registers every table on Base)
+from core.models.core import Chat, Message
+from core.models.rooms import ChatMember
+
+ORCH = Path(__file__).resolve().parents[1]
+VERSIONS = ORCH / "alembic" / "versions"
+REVISION, PARENT = "prd289_w1_rooms_20261202", "prd285_w4_models_per_workspace_20261202"
+MIGRATION = VERSIONS / f"{REVISION}.py"
+ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
+SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
+DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
+WIDER = "CHECK (kind IN ('user', 'auto', 'room'))"
+NARROWER = "CHECK (kind IN ('user', 'auto'))"
+ROOM_KIND_RULE = "CHECK ((kind = 'room') = (room_kind IS NOT NULL))"
+NEW_MESSAGE_COLUMNS = ("author_user_id", "author_agent_id", "mentions", "reply_to_message_id")
+MEMBER_INDEXES = ("uq_chat_members_active_person", "uq_chat_members_active_agent", "ix_chat_members_chat",
+                  "ix_chat_members_person_rooms")
+FOREIGN_KEYS = ("fk_messages_author_user", "fk_messages_author_agent", "fk_messages_reply_to")
+
+
+def _assigned() -> dict:
+    found = {}
+    for node in ast.parse(MIGRATION.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            try:
+                found[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                continue
+    return found
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(f"{MIGRATION.stem}_{uuid.uuid4().hex[:8]}", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _statements(step: str) -> list:
+    """What ``step`` sends, through an ``op`` with no connection, as in offline mode."""
+    module = _module()
+    statements: list = []
+    module.op = SimpleNamespace(execute=statements.append)
+    getattr(module, step)()
+    return statements
+
+
+def _parents(down) -> list:
+    return list(down) if isinstance(down, (list, tuple)) else [down] if down else []
+
+
+def _revisions() -> dict:
+    revisions = {}
+    for path in VERSIONS.glob("*.py"):
+        values = {}
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                if node.targets[0].id in ("revision", "down_revision"):
+                    values[node.targets[0].id] = ast.literal_eval(node.value)
+        if isinstance(values.get("revision"), str):
+            revisions[values["revision"]] = values.get("down_revision")
+    return revisions
+
+
+def _ancestors(revisions: dict, revision: str) -> set:
+    seen, todo = set(), [revision]
+    while todo:
+        for parent in _parents(revisions.get(todo.pop())):
+            if parent not in seen:
+                seen.add(parent)
+                todo.append(parent)
+    return seen
+
+
+# --------------------------------------------------------------------------- the file
+
+
+def test_the_revision_chains_onto_prd285_w4_and_sits_under_the_one_head():
+    assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
+    revisions = _revisions()
+    assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
+    assert len(heads) == 1
+    (head,) = heads
+    assert head == REVISION or REVISION in _ancestors(revisions, head)
+    single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{head}"' in single_head
+    chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
+    assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
+    assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
+
+
+def test_the_docstring_says_why_there_is_a_fourth_message_column():
+    doc = MIGRATION.read_text(encoding="utf-8")
+    assert "reply_to_message_id" in doc and "the fourth is the wave's own" in doc
+    assert "messages.source" in doc
+
+
+def test_the_upgrade_bounds_its_wait_swaps_the_checks_and_writes_no_row():
+    statements = _statements("upgrade")
+    assert statements[0] == SET_TIMEOUT and statements[-1] == DEFAULT_TIMEOUT
+    swap = [
+        "ALTER TABLE chats DROP CONSTRAINT IF EXISTS check_chat_kind;",
+        f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {WIDER} NOT VALID;",
+        "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;",
+        "ALTER TABLE chats DROP CONSTRAINT IF EXISTS ck_chats_room_kind;",
+        f"ALTER TABLE chats ADD CONSTRAINT ck_chats_room_kind {ROOM_KIND_RULE} NOT VALID;",
+        "ALTER TABLE chats VALIDATE CONSTRAINT ck_chats_room_kind;",
+    ]
+    start = statements.index(swap[0])
+    assert statements[start:start + len(swap)] == swap
+    assert statements.index("ALTER TABLE chats ADD COLUMN IF NOT EXISTS room_kind VARCHAR(64);") < start
+    assert not [s for s in statements if ROW_WRITES.search(s)]
+    assert _module().LOCK_TIMEOUT == "10s"
+
+
+def test_the_upgrade_adds_every_piece_only_when_missing():
+    statements = _statements("upgrade")
+    for column in NEW_MESSAGE_COLUMNS:
+        assert [s for s in statements if s.startswith(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {column} ")]
+    for name in FOREIGN_KEYS:
+        (added,) = [s for s in statements if f"ADD CONSTRAINT {name} " in s]
+        assert f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}')" in added
+        assert "ON DELETE SET NULL NOT VALID" in added
+    assert [s for s in statements if s.startswith("CREATE TABLE IF NOT EXISTS chat_members (")]
+    for index in MEMBER_INDEXES + ("ix_messages_reply_to",):
+        assert [s for s in statements if f"INDEX IF NOT EXISTS {index} ON " in s], index
+
+
+def test_the_downgrade_refuses_in_the_database_while_a_room_exists():
+    statements = _statements("downgrade")  # no connection asked for: the check is SQL, as offline needs
+    assert statements[0] == SET_TIMEOUT and statements[-1] == DEFAULT_TIMEOUT
+    check = statements[1]
+    assert check.startswith("DO $$") and "FROM chats WHERE kind = 'room'" in check
+    assert "' || rooms || ' room(s) exist" in check and "Nothing was changed" in check
+    assert statements[-3:-1] == [f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {NARROWER} NOT VALID;",
+                                 "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;"]
+
+
+def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
+    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter."""
+    for statement in _statements("upgrade") + _statements("downgrade"):
+        assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
+
+
+def test_the_models_declare_what_the_upgrade_adds():
+    chats = str(CreateTable(Chat.__table__).compile(dialect=postgresql.dialect()))
+    assert "CONSTRAINT check_chat_kind CHECK (kind IN ('user', 'auto', 'room'))" in chats
+    assert "CONSTRAINT ck_chats_room_kind CHECK ((kind = 'room') = (room_kind IS NOT NULL))" in chats
+    assert "room_kind VARCHAR(64)" in chats
+    messages = str(CreateTable(Message.__table__).compile(dialect=postgresql.dialect()))
+    for name in FOREIGN_KEYS:
+        assert f"CONSTRAINT {name} FOREIGN KEY" in messages and "ON DELETE SET NULL" in messages
+    assert {"mentions", *NEW_MESSAGE_COLUMNS} <= set(Message.__table__.columns.keys())
+    assert all(Message.__table__.columns[c].nullable for c in NEW_MESSAGE_COLUMNS)
+    members = str(CreateTable(ChatMember.__table__).compile(dialect=postgresql.dialect()))
+    assert "CONSTRAINT ck_chat_members_one_member CHECK ((user_id IS NULL) <> (agent_id IS NULL))" in members
+    assert "CONSTRAINT ck_chat_members_role CHECK (role IN ('owner', 'member', 'viewer'))" in members
+    assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES)
+    assert "ix_messages_reply_to" in {index.name for index in Message.__table__.indexes}
+
+
+# --------------------------------------------------------------------------- Postgres (CI)
+
+
+@pytest.fixture
+def pg(db_session, seed_workspace):
+    """The schema ``create_all`` built, a workspace and a person; rolled back with ``db_session``."""
+    db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
+    db_session.execute(text("DELETE FROM chats WHERE kind = 'room'"))  # none of another test's, in this transaction
+    tag = uuid.uuid4().hex[:10]
+    user_id = db_session.execute(text(
+        "INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
+        {"u": f"prd289-mig-{tag}", "e": f"prd289-mig-{tag}@example.invalid"}).scalar_one()
+    return SimpleNamespace(db=db_session, workspace=seed_workspace(), user_id=user_id)
+
+
+def _run(db, step: str) -> None:
+    module = _module()
+    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
+    getattr(module, step)()
+
+
+def _check(db, name: str):
+    return db.execute(text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = :n"),
+                      {"n": name}).scalar()
+
+
+def _columns(db, table: str) -> set:
+    return set(db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"),
+                          {"t": table}).scalars().all())
+
+
+def _indexes(db, table: str) -> set:
+    return set(db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename = :t"), {"t": table}).scalars().all())
+
+
+def _chat(db, workspace, user_id, kind="user", room_kind=None) -> str:
+    return str(db.execute(text(
+        "INSERT INTO chats (id, user_id, workspace_id, title, visibility, kind, room_kind) "
+        "VALUES (gen_random_uuid(), :u, CAST(:w AS uuid), :t, 'private', :k, :rk) RETURNING id"),
+        {"u": user_id, "w": workspace, "t": f"prd289-{uuid.uuid4().hex[:8]}", "k": kind, "rk": room_kind}).scalar_one())
+
+
+def _allows_rooms(db) -> bool:
+    """Postgres writes an IN list back as ``= ANY (ARRAY[...])``, so the check is read by its values."""
+    rule = _check(db, "check_chat_kind")
+    return all(f"'{kind}'" in rule for kind in ("user", "auto", "room"))
+
+
+def _assert_the_wave_is_there(db) -> None:
+    assert _allows_rooms(db)
+    assert "room_kind IS NOT NULL" in _check(db, "ck_chats_room_kind")
+    assert "room_kind" in _columns(db, "chats")
+    assert set(NEW_MESSAGE_COLUMNS) <= _columns(db, "messages")
+    assert {name for name in FOREIGN_KEYS if _check(db, name)} == set(FOREIGN_KEYS)
+    assert "ix_messages_reply_to" in _indexes(db, "messages")
+    assert set(MEMBER_INDEXES) <= _indexes(db, "chat_members")
+
+
+def test_over_create_all_the_upgrade_twice_changes_nothing_and_resets_lock_timeout(pg):
+    _assert_the_wave_is_there(pg.db)
+
+    _run(pg.db, "upgrade")
+    _run(pg.db, "upgrade")
+
+    _assert_the_wave_is_there(pg.db)
+    setting, default = pg.db.execute(text("SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
+    assert setting == default
+
+
+def test_from_the_schema_before_the_wave_the_upgrade_builds_it_and_keeps_personal_rows(pg):
+    chat_id = _chat(pg.db, pg.workspace, pg.user_id)
+    message_id = pg.db.execute(text(
+        "INSERT INTO messages (id, chat_id, workspace_id, role, parts) "
+        "VALUES (gen_random_uuid(), CAST(:c AS uuid), CAST(:w AS uuid), 'user', CAST(:p AS jsonb)) RETURNING id"),
+        {"c": chat_id, "w": pg.workspace, "p": '[{"type": "text", "text": "hello"}]'}).scalar_one()
+
+    _run(pg.db, "downgrade")  # the schema before the wave
+    assert not _allows_rooms(pg.db) and "'auto'" in _check(pg.db, "check_chat_kind")
+    assert _check(pg.db, "ck_chats_room_kind") is None
+    assert pg.db.execute(text("SELECT to_regclass('chat_members')")).scalar() is None
+    assert not set(NEW_MESSAGE_COLUMNS) & _columns(pg.db, "messages")
+
+    _run(pg.db, "upgrade")
+
+    _assert_the_wave_is_there(pg.db)
+    row = pg.db.execute(text(
+        "SELECT m.role, m.parts, m.author_user_id, m.author_agent_id, m.mentions, m.reply_to_message_id, "
+        "c.kind, c.room_kind FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.id = :m"),
+        {"m": message_id}).one()
+    assert (row.role, row.parts, row.kind) == ("user", [{"type": "text", "text": "hello"}], "user")
+    assert (row.author_user_id, row.author_agent_id, row.mentions, row.reply_to_message_id, row.room_kind) == (
+        None, None, None, None, None)
+    room = _chat(pg.db, pg.workspace, pg.user_id, kind="room", room_kind="channel")
+    assert room
+
+
+def test_a_room_stops_the_downgrade_and_nothing_changes(pg):
+    _chat(pg.db, pg.workspace, pg.user_id, kind="room", room_kind="standup")
+
+    with pytest.raises(DBAPIError, match=r"1 room\(s\) exist"):
+        with pg.db.begin_nested():
+            _run(pg.db, "downgrade")
+
+    _assert_the_wave_is_there(pg.db)
+
+
+def test_after_the_downgrade_a_room_is_refused_again(pg):
+    _run(pg.db, "downgrade")
+
+    with pytest.raises(IntegrityError, match="check_chat_kind"):
+        with pg.db.begin_nested():
+            pg.db.execute(text(
+                "INSERT INTO chats (id, user_id, workspace_id, title, visibility, kind) "
+                "VALUES (gen_random_uuid(), :u, CAST(:w AS uuid), 'r', 'private', 'room')"),
+                {"u": pg.user_id, "w": pg.workspace})
+    _run(pg.db, "upgrade")
+    _assert_the_wave_is_there(pg.db)
