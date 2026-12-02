@@ -1,7 +1,9 @@
 """PRD-287 Wave 1 (US-103, R3 and R9): the model lists refresh themselves.
 
 * A Save that passes hands a provider with a list (``SYNCABLE_PROVIDERS``) to a refresh on a thread of
-  its own: the Save neither waits for it nor fails because of it, and nothing else is refreshed.
+  its own: the Save neither waits for it nor fails because of it, and nothing else is refreshed. The
+  refresh runs only when the provider's last completed sync, as its record says, is older than
+  ``SAVE_REFRESH_INTERVAL``; the daily refresh is never held to it.
 * The daily job (``models.catalog_refresh``) refreshes every syncable provider the install can call,
   then checks each workspace key not checked for ``MODEL_KEY_RECHECK_AFTER_HOURS``. It is a scheduled
   service with its own switch and hour, and its handler module is loaded by the worker.
@@ -112,6 +114,7 @@ def test_the_save_never_waits_for_the_refresh(save, monkeypatch):
         return "completed"
 
     monkeypatch.setattr(catalog_refresh, "refresh_catalog", _slow)
+    monkeypatch.setattr(catalog_refresh, "refreshed_lately", lambda _provider: False)  # no sync on record
     try:
         out = save.run("nvidia")  # returns while the refresh is still running
         assert out.is_active is True and started.wait(5)
@@ -140,6 +143,70 @@ def test_a_failed_refresh_is_logged_and_answered_never_raised(monkeypatch, caplo
     monkeypatch.setattr("core.services.provider_catalog_sync.ProviderCatalogSync", _Failing)
     assert catalog_refresh.refresh_catalog("nvidia") == catalog_refresh.FAILED
     assert "could not be refreshed" in caplog.text
+
+
+# ── a Save refreshes a list at most once in SAVE_REFRESH_INTERVAL ──────────
+
+
+@pytest.fixture
+def last_sync(monkeypatch):
+    """The provider's last completed sync, as its record says (``ProviderCatalogSync.last_synced``), and
+    the syncs that ran; no database."""
+    from datetime import timezone
+
+    record, synced = {"at": None}, []
+
+    def _last_synced(_self):
+        at = record["at"]
+        return {provider: at.isoformat() if at else None for provider in SYNCABLE_PROVIDERS}
+
+    def _sync(_self, provider, api_key=None, workspace_id=None):
+        synced.append((provider, workspace_id))
+        return {"status": "completed"}
+
+    monkeypatch.setattr(ProviderCatalogSync, "last_synced", _last_synced)
+    monkeypatch.setattr(ProviderCatalogSync, "sync", _sync)
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: SimpleNamespace(close=lambda: None))
+    now = datetime.now(timezone.utc)
+    return SimpleNamespace(record=record, synced=synced, now=now)
+
+
+def test_a_second_save_inside_the_interval_starts_no_sync(last_sync):
+    last_sync.record["at"] = last_sync.now - catalog_refresh.SAVE_REFRESH_INTERVAL + timedelta(minutes=1)
+
+    assert catalog_refresh.refresh_after_save("openrouter", "ws-1").result(timeout=5) == catalog_refresh.FRESH
+    assert last_sync.synced == []
+
+
+def test_a_save_after_the_interval_starts_a_sync(last_sync):
+    last_sync.record["at"] = last_sync.now - catalog_refresh.SAVE_REFRESH_INTERVAL - timedelta(minutes=1)
+
+    assert catalog_refresh.refresh_after_save("openrouter", "ws-1").result(timeout=5) == "completed"
+    assert last_sync.synced == [("openrouter", "ws-1")]
+
+
+def test_a_save_with_no_sync_on_record_starts_one(last_sync):
+    assert catalog_refresh.refresh_after_save("nvidia", "ws-1").result(timeout=5) == "completed"
+    assert last_sync.synced == [("nvidia", "ws-1")]
+
+
+def test_a_record_that_cannot_be_read_starts_no_sync_from_a_save(last_sync, monkeypatch):
+    def _unreadable(_self):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(ProviderCatalogSync, "last_synced", _unreadable)
+    assert catalog_refresh.refresh_after_save("nvidia", "ws-1").result(timeout=5) == catalog_refresh.FRESH
+    assert last_sync.synced == []
+
+
+def test_the_daily_refresh_ignores_the_interval(last_sync, monkeypatch):
+    last_sync.record["at"] = last_sync.now  # every list refreshed just now
+    monkeypatch.setattr(catalog_refresh, "install_can_refresh", lambda _provider: True)
+
+    outcomes = catalog_refresh.refresh_install_catalogs()
+
+    assert outcomes == {provider: "completed" for provider in SYNCABLE_PROVIDERS}
+    assert last_sync.synced == [(provider, None) for provider in SYNCABLE_PROVIDERS]
 
 
 # ── the daily refresh ───────────────────────────────────────────────────────

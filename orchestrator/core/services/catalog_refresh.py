@@ -8,10 +8,14 @@ Sync:
   thread of its own, in its own session, so the Save never waits for it and never fails because of it.
   The refresh reads the list the way that provider's Sync does: Anthropic's with the key the workspace's
   calls use (its own, just saved), so it retires nothing (R9); OpenRouter's and NVIDIA's public lists.
-  One refresh per provider runs at a time.
+  One refresh per provider runs at a time, and a Save starts one only when that provider's last completed
+  sync is older than ``SAVE_REFRESH_INTERVAL``: the time is read from the sync's own record in the
+  database (``ProviderCatalogSync.last_synced``, as ``GET /api/marketplace/llm/sync/status`` reads it), so
+  it holds across processes, and it is read on the refresh's thread, so the Save never waits for it. A
+  person who saves a key again and again cannot keep a provider's full fetch running.
 * **The daily job** (``services.model_catalog_scheduler``), which refreshes every syncable provider
   the install can call (``refresh_install_catalogs``): one the install has a key for of its own, never
-  a workspace's.
+  a workspace's. It, and a system admin's Sync button, are never held to ``SAVE_REFRESH_INTERVAL``.
 
 A sync that fails is recorded as a failed job by the sync itself, and logged here; it is never raised
 into a Save. An unreachable, failing or empty answer changes no model's state (the syncs' own guards).
@@ -21,6 +25,7 @@ from __future__ import annotations
 import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Set
 
 logger = logging.getLogger(__name__)
@@ -28,6 +33,9 @@ logger = logging.getLogger(__name__)
 REFRESH_THREADS = 1
 SKIPPED = "skipped"
 FAILED = "failed"
+# A Save's refresh did not run: the provider's list was refreshed less than SAVE_REFRESH_INTERVAL ago.
+FRESH = "fresh"
+SAVE_REFRESH_INTERVAL = timedelta(minutes=10)
 
 _lock = threading.Lock()
 _in_flight: Set[str] = set()
@@ -61,10 +69,34 @@ def _submit(provider: str, workspace_id: Any) -> Optional[Future]:
 
 def _guarded_refresh(provider: str, workspace_id: Any) -> str:
     try:
+        if refreshed_lately(provider):
+            logger.info("[catalog-refresh] the %s list was refreshed less than %s ago: a Save does not refresh it",
+                        provider, SAVE_REFRESH_INTERVAL)
+            return FRESH
         return refresh_catalog(provider, workspace_id)
     finally:
         with _lock:
             _in_flight.discard(provider)
+
+
+def refreshed_lately(provider: str, now: Optional[datetime] = None) -> bool:
+    """Did ``provider``'s last completed sync end less than ``SAVE_REFRESH_INTERVAL`` ago? Read from the
+    sync's own record, in a session of its own. When that cannot be read, True: the Save's refresh waits
+    for the daily one, and the failure is logged."""
+    from core.database.database import SessionLocal
+    from core.services.provider_catalog_sync import ProviderCatalogSync
+
+    db = SessionLocal()
+    try:
+        last = ProviderCatalogSync(db).last_synced().get(provider)
+    except Exception:  # noqa: BLE001 — logged; no refresh is started on a record that cannot be read
+        logger.exception("[catalog-refresh] when the %s list was last refreshed could not be read", provider)
+        return True
+    finally:
+        db.close()
+    if not last:
+        return False
+    return (now or datetime.now(timezone.utc)) - datetime.fromisoformat(last) < SAVE_REFRESH_INTERVAL
 
 
 def refresh_catalog(provider: str, workspace_id: Any = None) -> str:
@@ -115,5 +147,5 @@ def refresh_install_catalogs() -> Dict[str, str]:
     return outcomes
 
 
-__all__ = ["FAILED", "SKIPPED", "install_can_refresh", "refresh_after_save", "refresh_catalog",
-           "refresh_install_catalogs"]
+__all__ = ["FAILED", "FRESH", "SAVE_REFRESH_INTERVAL", "SKIPPED", "install_can_refresh", "refresh_after_save",
+           "refresh_catalog", "refresh_install_catalogs", "refreshed_lately"]
