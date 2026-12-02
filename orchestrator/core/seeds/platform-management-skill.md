@@ -709,26 +709,26 @@ The marketplace exists to save time — browse, find something close, install it
 - Installs the agent's LLM model to the workspace
 - Enables the agent's skills for the workspace
 - Assigns all declared tools (Composio apps) to the cloned agent
-- Warns about any apps that are not connected (Gmail, Slack, etc.)
+- Warns about every assigned app that signs in with OAuth (Gmail, Slack, etc.), whether or not the workspace has already connected it
 
 **Installing a marketplace playbook automatically:**
 - Clones all recommended agents from the marketplace
 - Cascades each agent's dependencies (model, skills, tools)
 - Remaps playbook steps to point to the newly cloned agents
-- Warns about required apps that are not connected
+- Warns about the OAuth apps its tools need, the same way
 
-**The only step left is connecting apps.** If an app like GMAIL or SLACK is auto-assigned and not connected, someone must still sign in to it. Offer `platform_connect_app` in the same reply (§3c), or point the person to **Tools & Integrations**, where it is listed under **Needs connecting**. Always tell the user which apps need connecting.
+**The only step left is connecting apps.** If an app like GMAIL or SLACK is auto-assigned and not connected, someone must still sign in to it. The install's warnings name every OAuth app, connected or not, so read `platform_list_connected_apps` (§3b) to see which really need connecting. For each, offer `platform_connect_app` in the same reply (§3c), or point the person to **Tools & Integrations**, where it is listed under **Needs connecting**. Always tell the user which apps need connecting.
 
 **The install response includes:**
 - `cloned_items` — what was cloned (agent, recipe)
 - `installed_dependencies` — what was auto-installed (models, skills, tools with status)
-- `warnings` — what the user needs to do manually (apps to connect)
+- `warnings` — the assigned apps that sign in with OAuth (some may be connected already)
 
 ### After Installing — What to Tell the User
 
 After a cascading install, report clearly:
 1. What was installed (agents, models, skills, tools)
-2. Which apps still need connecting
+2. Which apps still need connecting (from `platform_list_connected_apps`, not from the warnings alone)
 3. Offer to connect each one with `platform_connect_app`, or direct them to Tools & Integrations
 
 Example: "Installed Sales Prospector with model llama-3.3-70b-instruct, skills pattern_recognition and Data Analysis, and tools HUBSPOT, LINKEDIN, GMAIL. ⚠️ HubSpot, LinkedIn and Gmail are not connected yet: I can start each sign-in here, or you can connect them on Tools & Integrations."
@@ -833,7 +833,7 @@ Returns platform tools (platform_*), the apps of the catalogue (Composio integra
 ```
 Answers two lists:
 - `connected_apps`: the apps connected for the whole workspace (Slack, Gmail, GitHub, Jira, etc.). Only these work.
-- `needs_connecting`: apps an agent has assigned that the workspace has not connected, each with the agents that need it and a `reason`. `agents` means it was never connected, or was disconnected. `expired` means it was connected and its sign-in has ended (§3d).
+- `needs_connecting`: apps that need a sign-in, each with the agents that need it and a `reason`. `agents`: an agent in use has it assigned and the workspace has no live connection (never connected, disconnected, or a sign-in started and not finished). `expired`: it was connected and its sign-in has ended (§3d); listed even when no agent has it.
 
 An agent with GMAIL assigned and no Gmail connection fails every Gmail call. Read this list before you say an app is connected.
 
@@ -846,7 +846,7 @@ An app is connected once, for the whole workspace. There is nothing to install a
 - **Needs connecting**: apps agents have that are not connected, and apps whose sign-in expired. Shown only when there are any.
 - **All apps**: the whole catalogue. Search it, filter by category, press **Connect**.
 
-Clicking a card opens the app's details; a connected app's details has **Disconnect**. An agent's **Tools** tab has **Search apps to connect**, so a person can connect an app while building the agent, without leaving the form. Only a workspace owner or admin connects or disconnects; anyone else sees **Ask an owner or admin to connect**.
+Clicking a card opens the app's details; for an owner or admin, a connected app's details has **Disconnect**. An agent's **Tools** tab has **Search apps to connect**, so a person can connect an app while building the agent, without leaving the form. Only a workspace owner or admin connects or disconnects; anyone else sees **Ask an owner or admin to connect** (on a connected app, **Ask an owner or admin to change or disconnect it**).
 
 **Where you do it.**
 ```json
@@ -859,9 +859,10 @@ Clicking a card opens the app's details; a connected app's details has **Disconn
 ```json
 { "tool": "platform_disconnect_app", "params": { "app_name": "SLACK" } }
 ```
-- Disconnects the app for the whole workspace: its accounts are removed and its triggers switched off. The person approves on a card first. Connecting it again means signing in again.
-- Agents that have the app assigned keep it and cannot use it until it is connected again. The answer names them: tell the person.
-- For an app that is not connected, the answer says so and nothing changed. Don't say you disconnected it.
+- Disconnects the app for the whole workspace: its accounts are removed and its triggers switched off. In chat, the person approves on a card first. Connecting it again means signing in again.
+- Agents that have the app assigned keep it and cannot use it until it is connected again. The answer names the ones in use: tell the person.
+- An app whose sign-in expired, or was started and never finished, is disconnected the same way, card included.
+- If the workspace holds nothing for the app (never connected, or already disconnected), the action fails with a message saying so: no card, nothing changed. Don't say you disconnected it.
 
 Both are for a workspace owner or admin. For anyone else they are refused and nothing starts: tell the person to ask an owner or admin.
 
@@ -870,8 +871,8 @@ Both are for a workspace owner or admin. For anyone else they are refused and no
 ### 3d. When a Sign-in Expires
 
 A sign-in can end without anyone pressing Disconnect: the provider revokes it, or its token stops renewing. The platform notices (the provider says so, an agent's call fails, or a daily check finds it) and marks the app **Sign-in expired**:
-- It leaves **Your apps** and is listed under **Needs connecting** with **Reconnect**. The agent's Tools tab marks it too.
-- The workspace gets one notification per expiry: a bell entry that opens the app on Tools & Integrations, and a push to the phones of owners, admins and editors.
+- It leaves **Your apps** and is listed under **Needs connecting** with **Reconnect**. An agent that has the app shows it marked the same way in its Tools tab.
+- The workspace gets one notification per expiry: a bell entry that opens the app on Tools & Integrations, and a push to the phones of owners, admins and editors who have those notifications on.
 - `platform_list_connected_apps` lists it under `needs_connecting` with `reason: "expired"`.
 - An agent whose call reaches it is told the sign-in has expired. The agent cannot fix that itself.
 
@@ -1914,7 +1915,7 @@ No tool of yours installs a theme or switches these features on: name the place 
 
 - **Hosted:** anyone can browse `/marketplace` signed out, every tab read-only. Apps are not there: the app catalogue is on Tools & Integrations, for people who are signed in. **Add to my workspace** sends them to sign in or sign up, then back to that item; nothing installs until they click Add.
 - **Local edition:** **Sync with Automatos Cloud** (in the Marketplace header, or **Settings → Automatos Cloud → Sync now**) brings Automatos Cloud's reviewed, signed themes into the local Marketplace, marked **From Automatos Cloud**. An owner or admin presses it; it needs no account and sends nothing about the workspace. It is pull only and themes only: a local install can't submit to Automatos Cloud yet.
-- **Not the same button as Sync on Tools & Integrations.** That one reloads the app catalogue. Only the install's system admins see it: Automatos staff on the hosted edition, the operator on a local install. A workspace owner or admin never needs it to connect an app.
+- **Not the same button as Sync on Tools & Integrations.** That one reloads the app catalogue. Only the install's system admins see it; on a local install that is the operator. A workspace owner or admin never needs it to connect an app.
 
 ### 20c. The Brief, Suggestions and Follow-ups
 
