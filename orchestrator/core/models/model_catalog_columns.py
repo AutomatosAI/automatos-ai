@@ -11,12 +11,17 @@
   the OpenRouter cache (``core.services.model_facts``): ``input_modalities`` (a JSON list, such as
   ``["text", "image"]``), ``supports_json_mode`` and ``supports_reasoning``. A row with no source keeps
   them empty (NULL): not known, which is not "no".
+* :class:`LLMModelSuggestedColumns` (R12, US-205): ``is_suggested`` marks a provider's one suggested model,
+  the model Automatos names for that provider in each release and a system admin can change
+  (``core.llm.suggested_models``). :func:`one_suggested_per_provider` is the database's half of "at most
+  one for each provider": a unique index on ``serving_provider`` over the marked rows only.
 
-The revision ``prd287_w1_key_state_and_facts_20261202`` adds them with ``IF NOT EXISTS``.
+The revision ``prd287_w1_key_state_and_facts_20261202`` adds the first two with ``IF NOT EXISTS``;
+``prd287_w2_suggested_model_20261202`` adds ``is_suggested`` and its index the same way.
 """
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Column, DateTime, String
+from sqlalchemy import Boolean, Column, DateTime, Index, String, false, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 KEY_WORKS = "works"
@@ -45,7 +50,31 @@ class LLMModelFactsColumns:
     supports_reasoning = Column(Boolean, nullable=True)
 
 
+# The index that holds a serving provider to one suggested model (R12). The migration creates it by name.
+ONE_SUGGESTED_INDEX = "uq_llm_models_one_suggested_per_provider"
+_SUGGESTED_ROWS = "is_suggested"  # the index's predicate: only the marked rows are held to one per provider
+
+
+class LLMModelSuggestedColumns:
+    """Declarative mixin: whether this row is its serving provider's suggested model (PRD-287 R12).
+
+    Not null and false by default at the database, so a row any writer inserts without naming it, a
+    catalogue refresh's included, is never suggested."""
+
+    is_suggested = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+def one_suggested_per_provider() -> Index:
+    """A new partial unique index on ``serving_provider`` over the rows marked ``is_suggested``: at most
+    one suggested model for each serving provider, whatever writes the row. SQLite, which some tests build
+    the table on, gets the same predicate, so the index never holds unmarked rows to one per provider."""
+    predicate = text(_SUGGESTED_ROWS)
+    return Index(ONE_SUGGESTED_INDEX, "serving_provider", unique=True,
+                 postgresql_where=predicate, sqlite_where=predicate)
+
+
 __all__ = [
     "CHECK_MESSAGE_LENGTH", "CHECK_STATUS_LENGTH", "KEY_NOT_CHECKED", "KEY_REFUSED", "KEY_STATES", "KEY_WORKS",
-    "LLMModelFactsColumns", "UserApiKeyCheckColumns",
+    "LLMModelFactsColumns", "LLMModelSuggestedColumns", "ONE_SUGGESTED_INDEX", "UserApiKeyCheckColumns",
+    "one_suggested_per_provider",
 ]

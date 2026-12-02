@@ -26,7 +26,7 @@ from core.playbook_steps import steps_in_order
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
-from core.models.model_catalog_columns import LLMModelFactsColumns, UserApiKeyCheckColumns
+from core.models.model_catalog_columns import LLMModelFactsColumns, LLMModelSuggestedColumns, UserApiKeyCheckColumns, one_suggested_per_provider
 
 # Define PriorityLevel locally to avoid circular imports
 class PriorityLevel(str, Enum):
@@ -54,7 +54,7 @@ workflow_agents = Table('workflow_agents', Base.metadata,
 # LLM MODEL REGISTRY (PRD-15: Multi-Model Configuration)
 # ===================================================================
 
-class LLMModel(LLMModelFactsColumns, Base):  # PRD-287 US-104: the model's facts
+class LLMModel(LLMModelFactsColumns, LLMModelSuggestedColumns, Base):  # PRD-287: facts (US-104), suggested (US-205)
     """
     Registry of available LLM models from different providers.
     Stores model metadata, capabilities, costs, and recommended use cases.
@@ -64,6 +64,7 @@ class LLMModel(LLMModelFactsColumns, Base):  # PRD-287 US-104: the model's facts
         # PRD-236 W1: one row per ROUTE ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA). PRD-285 W4 (§5.12):
         # and per workspace; NULLS NOT DISTINCT keeps two install rows (no workspace) of one name a clash.
         UniqueConstraint('serving_provider', 'model_id', 'workspace_id', name='uq_llm_models_provider_model', postgresql_nulls_not_distinct=True),
+        one_suggested_per_provider(),  # PRD-287 R12: at most one suggested model for each serving provider
     )
 
     id = Column(Integer, primary_key=True)
