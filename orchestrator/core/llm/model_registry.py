@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 from core.models import LLMModel
 
-OWN_SERVER = "own_server"  # PRD-285: your own model server (core.llm.own_server_models.OWN_SERVER)
 
 logger = logging.getLogger(__name__)
 
@@ -182,13 +181,15 @@ class ModelRegistry:
         Returns:
             ModelInfo if found, None otherwise
         """
-        from core.llm.providers import normalize_slug
+        from core.llm.model_size import not_own_server_clause
+        from core.llm.providers import model_is_deployment_name, normalize_slug
 
         route = normalize_slug(provider) if provider else None
         # PRD-285 §5.4: on your own model server only the row for the server that serves the
-        # caller's workspace, never another provider's row or a row found by name alone.
-        if route == OWN_SERVER:
-            return self._own_server_model(model_id, active_only)
+        # caller's workspace, never another provider's row or a row found by name alone; on Azure only
+        # the deployment the caller's workspace named (PRD-287 US-204).
+        if model_is_deployment_name(route):
+            return self._named_model(model_id, route)
         # PRD-236 W1: a vendor id may exist once per serving provider; prefer
         # the caller's route, then OpenRouter's row, then any row.
         q = self.db.query(LLMModel).filter(LLMModel.model_id == model_id)
@@ -198,8 +199,9 @@ class ModelRegistry:
         if route:
             model = q.filter(LLMModel.serving_provider == route).first()
         if model is None:
-            # PRD-285 §5.4: a name alone never selects a row on your own model server (it is one server's)
-            q = q.filter(LLMModel.serving_provider != OWN_SERVER)
+            # PRD-285 §5.4: a name alone never selects a row on your own model server (it is one server's),
+            # nor a deployment a workspace named (PRD-287 US-204)
+            q = q.filter(not_own_server_clause())
             model = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
         
         if model:
@@ -218,15 +220,16 @@ class ModelRegistry:
             return install_rows_clause()
         return listed_clause(self.db, self.workspace_id)
 
-    def _own_server_model(self, model_id: str, active_only: bool) -> Optional[ModelInfo]:
-        """The ``own_server`` row for the server that serves the caller's workspace, else None.
+    def _named_model(self, model_id: str, route: str) -> Optional[ModelInfo]:
+        """The caller's workspace's row on a provider whose model names are the customer's own: on
+        ``own_server`` the row for the server that serves it, on Azure the deployment it named; else None.
 
-        ``own_server_row`` reads active rows only, so ``active_only=False`` changes nothing here."""
-        from core.llm.own_server_models import own_server_row
+        ``named_row`` reads active rows only, so ``active_only`` changes nothing here."""
+        from core.llm.own_server_models import named_row
 
-        row = own_server_row(self.db, model_id, self.workspace_id)
+        row = named_row(self.db, model_id, self.workspace_id, route)
         if row is None:
-            self.logger.warning(f"Model not found on own_server: {model_id}")
+            self.logger.warning(f"Model not found on {route}: {model_id}")
             return None
         return self._model_to_info(row)
 

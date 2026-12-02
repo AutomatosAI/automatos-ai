@@ -141,7 +141,8 @@ def test_the_llm_manager_records_a_refusal_for_good_with_the_agent_that_asked(mo
         manager.provider = _refusing(definitive)
         with pytest.raises(ProviderModelUnavailableError):
             asyncio.run(LLMManager.generate_response(manager, [{"role": "user", "content": "How many subscribers?"}]))
-    assert recorded == [{"agent_id": 302, "provider": "openrouter", "model": DEAD, "said": BEANCOUNTERS_400}]
+    assert recorded == [{"agent_id": 302, "provider": "openrouter", "model": DEAD, "said": BEANCOUNTERS_400,
+                         "own_key": False}]  # PRD-287 R9: on the install's key
 
 
 # ── the record, on the real schema ──────────────────────────────────────────

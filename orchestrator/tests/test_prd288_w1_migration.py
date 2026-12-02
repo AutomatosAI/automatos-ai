@@ -31,6 +31,7 @@ from core.models.sdk_api_keys import SdkApiKey
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd288_w1_module_host_20261202", "prd287_w1_key_state_and_facts_20261202"
+HEAD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_packages", "workspace_modules")
 KEY_INDEX = "ix_sdk_api_keys_module_id"
@@ -84,14 +85,17 @@ def _revisions() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd287_w1_and_is_the_one_head():
+def test_the_revision_chains_onto_prd287_w1_and_prd287_w2_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {REVISION}
+    # PRD-287 Wave 2 chained prd287_w2_suggested_model_20261202 onto this revision, so the one head is
+    # PRD-287 Wave 2's (tests/test_prd287_w2_suggested_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")

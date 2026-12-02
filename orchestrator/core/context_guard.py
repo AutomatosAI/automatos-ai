@@ -242,7 +242,7 @@ _OWN_KEY_SEPARATOR = "\x00"  # never in a model name, so a server's key never me
 
 
 def get_context_window(model_name: str, db_session=None, *, provider: Any = None, workspace_id: Any = None,
-                       serving: Any = FROM_THE_KEY) -> int:
+                       serving: Any = FROM_THE_KEY, own_key: Optional[bool] = None) -> int:
     """
     Look up the context window for a model from the model registry DB.
 
@@ -250,8 +250,11 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
 
     PRD-285 §5.4: on ``own_server`` (``provider``) the window is the ``context_window`` of the row
     for the server that receives the call: ``serving`` (a workspace, or None for the install's), or
-    when not given the server ``workspace_id``'s key sends to. Any other provider, or none, reads by
-    name as before, and that read never answers with an ``own_server`` row.
+    when not given the server ``workspace_id``'s key sends to. On Azure the window of the deployment
+    ``workspace_id`` named, for a call on its own key (``own_key``: the call's ``is_byok``, else as the
+    resolver would pick), when it states one (``core.llm.deployment_window``, PRD-287 US-204). Any
+    other provider, or none, reads by name as before, and that read never answers with an
+    ``own_server`` row or a workspace's deployment.
 
     F105: the registry's answer (the window, or the default for a model it does not
     hold) is kept per model for ``CONTEXT_WINDOW_CACHE_TTL_SECONDS`` in a bounded LRU
@@ -264,6 +267,12 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
 
     if db_session and provider is not None and _names_own_server(provider):
         return _own_server_context_window(db_session, model_name, workspace_id, serving)
+
+    from core.llm.deployment_window import deployment_window
+
+    named = deployment_window(db_session, model_name, provider, workspace_id, own_key)
+    if named:
+        return named
 
     if db_session:
         kept = _kept_context_window(model_name)

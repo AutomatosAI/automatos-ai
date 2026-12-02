@@ -12,12 +12,17 @@ upserts every allowed model into ``llm_models`` (``serving_provider="bedrock"``,
 workspace when present, and deactivates all non-allowed rows so Settings pickers,
 agent saves, and ``turn_cost_ceiling_usd`` work out of the box.
 
+On an install with no lock, the catalogue refresh reads Bedrock's own model list (PRD-287 US-203,
+``core.services.bedrock_list_sync``) and takes from this table only the facts of an id it matches
+(:func:`table_metadata`): never the defaults for an unlisted id.
+
 Stays free of heavy LLM-stack imports at module load time so seeders and
 ``fingerprint.py`` stay fast.
 """
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -424,23 +429,57 @@ def _fallback_metadata(base_id: str) -> BedrockModelMetadata:
     )
 
 
+def _table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a base id (no profile prefix): exact, else the longest key it starts with."""
+    base_lower = base_id.lower()
+    matched = BEDROCK_CATALOG.get(base_lower)
+    if matched is not None:
+        return matched
+    for prefix, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(prefix):
+            return meta
+    return None
+
+
+def _named_for_geography(meta: BedrockModelMetadata, geo: Optional[str]) -> BedrockModelMetadata:
+    """``meta`` with its name carrying a profile's geography (``(Bedrock EU)``); unchanged with none."""
+    if not geo:
+        return meta
+    region_tag = _REGION_LABELS.get(geo, geo.upper())
+    return replace(meta, display_name=meta.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})"))
+
+
+# What may follow a table key in an id Bedrock lists for that same model: a date, a version, a revision,
+# each optional, in this order (``-20250929``, ``-v1``, ``:0``).
+_LISTED_SUFFIX = re.compile(r"(?:-\d{8})?(?:-v\d+)?(?::\d+)?")
+
+
+def _listed_table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a listed base id: the longest key the id equals, or equals followed by only a
+    date, a version or a revision suffix (``_LISTED_SUFFIX``)."""
+    base_lower = base_id.lower()
+    for key, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(key) and _LISTED_SUFFIX.fullmatch(base_lower[len(key):]):
+            return meta
+    return None
+
+
+def table_metadata(model_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's facts for a listed ``model_id``, named for its profile's geography; None when the table
+    does not match it. After ``strip_profile_prefix``, an id matches a key when it equals the key, or equals
+    the key followed by only a date, a version or a revision suffix (``anthropic.claude-sonnet-4-5`` matches
+    ``anthropic.claude-sonnet-4-5-20250929-v1:0``; ``anthropic.claude-opus-4`` does not match
+    ``anthropic.claude-opus-4-7-20991231-v1:0``). Never the defaults of an unlisted id (PRD-287 US-203: the
+    refresh of Bedrock's own list stores no guessed fact)."""
+    geo, base_id = strip_profile_prefix(model_id)
+    matched = _listed_table_entry(base_id)
+    return None if matched is None else _named_for_geography(matched, geo)
+
+
 def resolve_bedrock_model_metadata(model_id: str) -> BedrockModelMetadata:
     """Resolve metadata and pricing for a direct Bedrock ID or inference profile."""
     geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
-    if matched is None:
-        matched = _fallback_metadata(base_id)
-    if geo:
-        region_tag = _REGION_LABELS.get(geo, geo.upper())
-        name = matched.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})")
-        return replace(matched, display_name=name)
-    return matched
+    return _named_for_geography(_table_entry(base_id) or _fallback_metadata(base_id), geo)
 
 
 def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -448,13 +487,7 @@ def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]
     if not model_id:
         return None
     _geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
+    matched = _table_entry(base_id)
     if matched is None:
         return None
     return matched.input_cost_per_1k_tokens, matched.output_cost_per_1k_tokens
@@ -503,6 +536,9 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
         for attr, val in fields.items():
             setattr(row, attr, val)
         db.flush()
+    from core.llm.suggested_models import keep_in_step_with_lock
+
+    keep_in_step_with_lock(db, row, is_default)  # PRD-287 R12: the lock's default is Bedrock's suggested model
     return row
 
 
@@ -587,6 +623,7 @@ def sync_locked_bedrock_catalog(
         if model_row.id not in allowed_db_ids:
             model_row.status = INACTIVE_STATUS
             model_row.is_default = False
+            model_row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             deactivated_models += 1
 
     ws_installed, ws_deactivated = _sync_default_workspace_models(db, default_workspace_id, allowed_rows)
@@ -618,5 +655,6 @@ __all__ = [
     "bedrock_model_rates",
     "resolve_bedrock_model_metadata",
     "strip_profile_prefix",
+    "table_metadata",
     "sync_locked_bedrock_catalog",
 ]

@@ -747,7 +747,7 @@ jobs:
           docker run --rm -i --entrypoint python "${IMAGE}@${DIGEST}" - < scripts/ci/image_site_packages.py
 
       # PRD-262 US-021: pybuild keeps botocore's models for the services we call (s3,
-      # s3vectors, bedrock-runtime, sts, sso, sso-oidc) and its top-level files. In the
+      # s3vectors, bedrock-runtime, bedrock, sts, sso, sso-oidc) and its top-level files. In the
       # same image, boto3 builds a client for each kept service, the s3 one presigns a
       # GET, and any other service is unknown (scripts/ci/image_botocore.py). Same
       # conditions as the step above; test.yml's prod-image-parity runs it on the

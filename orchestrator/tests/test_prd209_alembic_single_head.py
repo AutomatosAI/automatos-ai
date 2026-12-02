@@ -214,7 +214,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto
 # prd287_w1_key_state_and_facts_20261202 — module_packages and workspace_modules (new tables) and
 # sdk_api_keys.module_id (a new nullable column): the modules an install knows, each workspace's choice.
-EXPECTED_HEAD = "prd288_w1_module_host_20261202"
+# 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto
+# prd288_w1_module_host_20261202 — llm_models.is_suggested (not null, false by default) and its partial
+# unique index: at most one suggested model for each serving provider. No row is written.
+EXPECTED_HEAD = "prd287_w2_suggested_model_20261202"
 
 
 def _literal(node: ast.AST):

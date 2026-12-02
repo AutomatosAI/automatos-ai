@@ -6,16 +6,19 @@ Sync:
 * **A Save that passes.** ``POST /api/keys`` hands a key that passed its check here
   (``refresh_after_save``). A provider with a list to refresh (``SYNCABLE_PROVIDERS``) is refreshed on a
   thread of its own, in its own session, so the Save never waits for it and never fails because of it.
-  The refresh reads the list the way that provider's Sync does: Anthropic's with the key the workspace's
-  calls use (its own, just saved), so it retires nothing (R9); OpenRouter's and NVIDIA's public lists.
+  The refresh reads the list the way that provider's Sync does: Anthropic's, OpenAI's, Google's,
+  DeepSeek's and xAI's with the key the workspace's calls use (its own, just saved), so it retires nothing
+  (R9); OpenRouter's and NVIDIA's public lists; Bedrock's own list with the install's own AWS
+  credentials, never the workspace's key (skipped where the install has none it may use).
   One refresh per provider runs at a time, and a Save starts one only when that provider's last completed
   sync is older than ``SAVE_REFRESH_INTERVAL``: the time is read from the sync's own record in the
   database (``ProviderCatalogSync.last_synced``, as ``GET /api/marketplace/llm/sync/status`` reads it), so
   it holds across processes, and it is read on the refresh's thread, so the Save never waits for it. A
   person who saves a key again and again cannot keep a provider's full fetch running.
 * **The daily job** (``services.model_catalog_scheduler``), which refreshes every syncable provider
-  the install can call (``refresh_install_catalogs``): one the install has a key for of its own, never
-  a workspace's. It, and a system admin's Sync button, are never held to ``SAVE_REFRESH_INTERVAL``.
+  the install can call (``refresh_install_catalogs``): one the install has a key for of its own, or for
+  Bedrock the pod's own role, never a workspace's. It, and a system admin's Sync button, are never held
+  to ``SAVE_REFRESH_INTERVAL``.
 
 A sync that fails is recorded as a failed job by the sync itself, and logged here; it is never raised
 into a Save. An unreachable, failing or empty answer changes no model's state (the syncs' own guards).
@@ -69,14 +72,23 @@ def _registry_name(provider: str) -> str:
 
 
 def _submit(provider: str, workspace_id: Any) -> Optional[Future]:
+    """Hand ``provider``'s refresh to the pool, marked in flight until it ends. When it cannot be handed
+    over, the mark is taken back and the error reaches the caller (``refresh_after_save`` logs it), so a
+    later Save can still start one."""
     global _executor
     with _lock:
         if provider in _in_flight:
             return None
         _in_flight.add(provider)
-        if _executor is None:
-            _executor = ThreadPoolExecutor(max_workers=REFRESH_THREADS, thread_name_prefix="catalog-refresh")
-        return _executor.submit(_guarded_refresh, provider, workspace_id)
+        handed = None
+        try:
+            if _executor is None:
+                _executor = ThreadPoolExecutor(max_workers=REFRESH_THREADS, thread_name_prefix="catalog-refresh")
+            handed = _executor.submit(_guarded_refresh, provider, workspace_id)
+            return handed
+        finally:
+            if handed is None:
+                _in_flight.discard(provider)
 
 
 def _guarded_refresh(provider: str, workspace_id: Any) -> str:
@@ -129,14 +141,14 @@ def refresh_catalog(provider: str, workspace_id: Any = None) -> str:
 
 
 def install_can_refresh(provider: str) -> bool:
-    """The install has a key of its own for ``provider`` (never a workspace's): presence only."""
+    """The install can call ``provider`` itself (never with a workspace's key): a key of its own, or, for
+    Bedrock, the pod's own role (``key_resolver.carries_calls``, PRD-287 US-203). Presence only."""
     from core.database.database import SessionLocal
-    from core.llm.key_resolver import resolve_provider_key
+    from core.llm.key_resolver import carries_calls, resolve_provider_key
 
     db = SessionLocal()
     try:
-        resolved = resolve_provider_key(db, provider, agent_name="model catalogue refresh")
-        return bool(resolved is not None and resolved.api_key)
+        return carries_calls(resolve_provider_key(db, provider, agent_name="model catalogue refresh"))
     finally:
         db.close()
 

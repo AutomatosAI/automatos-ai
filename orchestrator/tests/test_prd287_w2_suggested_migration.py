@@ -1,0 +1,227 @@
+"""PRD-287 Wave 2 (US-205, R12): prd287_w2_suggested_model_20261202, the suggested model's migration.
+
+* The revision chains onto ``prd288_w1_module_host_20261202`` (PRD-288 Wave 1's) and is the one head both head pins
+  name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
+* ``llm_models`` gains ``is_suggested`` (not null, false by default) with ``ADD COLUMN IF NOT EXISTS`` and
+  the partial unique index ``uq_llm_models_one_suggested_per_provider`` on ``serving_provider`` over the
+  marked rows with ``CREATE UNIQUE INDEX IF NOT EXISTS``: what the model declares, so a database
+  ``create_all`` built is already there. ``is_default`` is not touched, and no row is written.
+* The upgrade bounds its wait for a lock and sets it back to the default as its last statement. The
+  downgrade drops only the index and the column, with ``IF EXISTS``.
+* On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s table,
+  the index refusing a second suggested model of one provider and allowing one for each provider, and the
+  downgrade then the upgrade again.
+"""
+from __future__ import annotations
+
+import ast
+import importlib.util
+import re
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateIndex, CreateTable
+
+import core.models  # noqa: F401  (registers every table on Base)
+from core.models.core import LLMModel
+
+ORCH = Path(__file__).resolve().parents[1]
+VERSIONS = ORCH / "alembic" / "versions"
+REVISION, PARENT = "prd287_w2_suggested_model_20261202", "prd288_w1_module_host_20261202"
+MIGRATION = VERSIONS / f"{REVISION}.py"
+INDEX = "uq_llm_models_one_suggested_per_provider"
+SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
+DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
+ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP TABLE|RENAME|INSERT INTO|UPDATE)\b", re.IGNORECASE)
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(f"{MIGRATION.stem}_{uuid.uuid4().hex[:8]}", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _statements(step: str) -> list:
+    """What ``step`` sends, through an ``op`` with no connection, as in offline mode."""
+    module = _module()
+    statements: list = []
+    module.op = SimpleNamespace(execute=statements.append)
+    getattr(module, step)()
+    return statements
+
+
+def _parents(down) -> list:
+    return list(down) if isinstance(down, (list, tuple)) else [down] if down else []
+
+
+def _revisions() -> dict:
+    revisions = {}
+    for path in VERSIONS.glob("*.py"):
+        values = {}
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                if node.targets[0].id in ("revision", "down_revision"):
+                    values[node.targets[0].id] = ast.literal_eval(node.value)
+        if isinstance(values.get("revision"), str):
+            revisions[values["revision"]] = values.get("down_revision")
+    return revisions
+
+
+# --------------------------------------------------------------------------- the file
+
+
+def test_the_revision_chains_onto_prd288_w1_and_is_the_one_head_both_pins_name():
+    module = _module()
+    assert (module.revision, module.down_revision) == (REVISION, PARENT)
+    revisions = _revisions()
+    assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
+    assert heads == {REVISION}
+    single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
+    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
+    assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
+    assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
+
+
+def test_the_upgrade_bounds_its_wait_and_adds_the_column_and_the_index_if_missing():
+    assert _statements("upgrade") == [
+        SET_TIMEOUT,
+        "ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS is_suggested BOOLEAN NOT NULL DEFAULT false;",
+        f"CREATE UNIQUE INDEX IF NOT EXISTS {INDEX} ON llm_models (serving_provider) WHERE is_suggested;",
+        DEFAULT_TIMEOUT,
+    ]
+
+
+def test_the_upgrade_writes_no_row_and_leaves_is_default_alone():
+    statements = _statements("upgrade")
+    assert not [s for s in statements if ROW_WRITES.search(s)]
+    assert not [s for s in statements if "is_default" in s]
+
+
+def test_the_downgrade_drops_only_the_index_and_the_column_it_added():
+    assert _statements("downgrade") == [
+        f"DROP INDEX IF EXISTS {INDEX};",
+        "ALTER TABLE llm_models DROP COLUMN IF EXISTS is_suggested;",
+    ]
+
+
+def test_the_model_declares_what_the_upgrade_adds():
+    ddl = str(CreateTable(LLMModel.__table__).compile(dialect=postgresql.dialect()))
+    assert "is_suggested BOOLEAN DEFAULT false NOT NULL" in ddl
+    assert "is_default BOOLEAN" in ddl  # kept as it was
+    index = next(index for index in LLMModel.__table__.indexes if index.name == INDEX)
+    created = " ".join(str(CreateIndex(index).compile(dialect=postgresql.dialect())).split())
+    assert created.startswith(f"CREATE UNIQUE INDEX {INDEX} ON llm_models (serving_provider)")
+    assert created.endswith("WHERE is_suggested")
+
+
+def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
+    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter, ``%`` is doubled."""
+    for statement in _statements("upgrade") + _statements("downgrade"):
+        assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
+
+
+# --------------------------------------------------------------------------- Postgres (CI)
+
+
+@pytest.fixture
+def pg(db_session):
+    """The table ``create_all`` built; rolled back with ``db_session``."""
+    db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
+    return SimpleNamespace(db=db_session, name=f"prd287-w2-{uuid.uuid4().hex[:10]}")
+
+
+def _run(db, step: str) -> None:
+    module = _module()
+    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
+    getattr(module, step)()
+
+
+def _row(db, provider: str, model_id: str, suggested: bool = False) -> None:
+    db.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens, status, is_suggested) VALUES (:p, :p, :m, :m, 1000, 100, 'active', :s)"),
+        {"p": provider, "m": model_id, "s": suggested})
+
+
+def _unmark(db, *providers: str) -> None:
+    """Whatever the test database already marks for these providers, unmarked inside the test's transaction."""
+    for provider in providers:
+        db.execute(text("UPDATE llm_models SET is_suggested = false WHERE serving_provider = :p"), {"p": provider})
+
+
+def _columns(db) -> set:
+    return set(db.execute(text("SELECT column_name FROM information_schema.columns "
+                               "WHERE table_schema = 'public' AND table_name = 'llm_models'")).scalars())
+
+
+def _index(db):
+    return db.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"), {"n": INDEX}).scalar_one_or_none()
+
+
+def test_over_create_all_the_upgrade_twice_keeps_the_column_the_index_and_every_row(pg):
+    rows = pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one()
+    assert "is_suggested" in _columns(pg.db) and _index(pg.db) is not None  # create_all built both
+
+    _run(pg.db, "upgrade")
+    _run(pg.db, "upgrade")
+
+    assert "WHERE is_suggested" in _index(pg.db) and "UNIQUE" in _index(pg.db)
+    assert pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one() == rows
+
+
+def test_a_row_written_without_the_column_is_not_suggested(pg):
+    """A writer that does not name the column (the release before this one, while both serve) gets false."""
+    pg.db.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens) VALUES ('openai', 'openai', :m, :m, 1000, 100)"), {"m": pg.name})
+    assert pg.db.execute(text("SELECT is_suggested FROM llm_models WHERE model_id = :m"),
+                         {"m": pg.name}).scalar_one() is False
+
+
+def test_the_index_holds_each_provider_to_one_suggested_model(pg):
+    from sqlalchemy.exc import IntegrityError
+
+    _unmark(pg.db, "openai", "openrouter")
+    _row(pg.db, "openai", f"{pg.name}-a", suggested=True)
+    _row(pg.db, "openai", f"{pg.name}-b")  # not marked: any number of these
+    _row(pg.db, "openai", f"{pg.name}-c")
+    _row(pg.db, "openrouter", f"{pg.name}-a", suggested=True)  # the same name on another provider: its own
+
+    with pytest.raises(IntegrityError, match=INDEX):
+        with pg.db.begin_nested():
+            pg.db.execute(text("UPDATE llm_models SET is_suggested = true WHERE model_id = :m"),
+                          {"m": f"{pg.name}-b"})
+
+    marked = pg.db.execute(text(
+        "SELECT serving_provider, model_id FROM llm_models WHERE is_suggested AND model_id LIKE :n "
+        "ORDER BY serving_provider"), {"n": f"{pg.name}-%"}).all()
+    assert [tuple(row) for row in marked] == [("openai", f"{pg.name}-a"), ("openrouter", f"{pg.name}-a")]
+
+
+def test_after_the_upgrade_lock_timeout_is_back_to_its_default(pg):
+    _run(pg.db, "upgrade")
+    setting, default = pg.db.execute(text(
+        "SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
+    assert setting == default
+
+
+def test_the_downgrade_drops_the_index_and_the_column_and_the_upgrade_puts_them_back(pg):
+    _row(pg.db, "openai", pg.name)
+    rows = pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one()
+
+    _run(pg.db, "downgrade")
+    assert "is_suggested" not in _columns(pg.db) and _index(pg.db) is None
+    assert "is_default" in _columns(pg.db)
+
+    _run(pg.db, "upgrade")
+    assert "is_suggested" in _columns(pg.db) and _index(pg.db) is not None
+    assert pg.db.execute(text("SELECT is_suggested FROM llm_models WHERE model_id = :m"),
+                         {"m": pg.name}).scalar_one() is False
+    assert pg.db.execute(text("SELECT count(*) FROM llm_models")).scalar_one() == rows

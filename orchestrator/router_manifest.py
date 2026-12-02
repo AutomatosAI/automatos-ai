@@ -176,6 +176,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # (PUT/DELETE /api/modules/{module_id}/package): a system admin, after a fresh sign-in check.
     RouterSpec("api.module_packages"),
     RouterSpec("api.menu"),  # PRD-288 US-105 -- GET /api/menu: the one menu, any member
+    # PRD-287 US-204 -- a workspace's named Azure OpenAI deployments: list, name, change, remove
+    # (/api/marketplace/llm/azure/deployments*), owners and admins, the caller's workspace only.
+    RouterSpec("api.azure_deployments"),
 )
 
 
