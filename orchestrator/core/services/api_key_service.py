@@ -243,7 +243,9 @@ class ApiKeyService:
 
         The key must belong to the given *workspace_id* (workspace-scoped
         security).  Returns ``True`` on success, ``False`` if the key was
-        not found or does not belong to the workspace.
+        not found or does not belong to the workspace. A module's key is
+        refused (``ModuleKeyRevokeRefused``): switching its module off revokes
+        it, so a module is never left on without its key (PRD-288 D17).
         """
         record: Optional[SdkApiKey] = (
             db.query(SdkApiKey)
@@ -256,6 +258,8 @@ class ApiKeyService:
 
         if record is None:
             return False
+        if record.module_id:
+            raise ModuleKeyRevokeRefused(record.module_id)
 
         record.is_active = False
         db.commit()
@@ -274,6 +278,7 @@ class ApiKeyService:
 
         Keys are returned with only the ``key_prefix`` (first 8 chars)
         for display — the full key is never stored or returned here.
+        ``module_id`` names the module a key belongs to (PRD-288), or is None.
         """
         records = (
             db.query(SdkApiKey)
@@ -292,6 +297,7 @@ class ApiKeyService:
                 "default_agent_id": r.default_agent_id,
                 "team": getattr(r, "team", None),
                 "is_active": r.is_active,
+                "module_id": r.module_id,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "expires_at": r.expires_at.isoformat() if r.expires_at else None,
                 "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,

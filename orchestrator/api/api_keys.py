@@ -21,7 +21,7 @@ from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
-from core.services.api_key_service import ApiKeyService
+from core.services.api_key_service import ApiKeyService, ModuleKeyRevokeRefused
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -118,6 +118,8 @@ class ApiKeyCreateResponse(BaseModel):
 
 
 class ApiKeyListItem(BaseModel):
+    """One key as the list shows it: masked, with the module it belongs to (PRD-288), if any."""
+
     id: str
     name: str
     key_prefix: str = Field(..., description="Masked key prefix")
@@ -133,6 +135,7 @@ class ApiKeyListItem(BaseModel):
     created_at: Optional[datetime] = None
     last_used_at: Optional[datetime] = None
     is_active: Optional[bool] = None
+    module_id: Optional[str] = Field(None, description="The module this key belongs to (PRD-288), or null")
 
 
 class RevokeResponse(BaseModel):
@@ -214,16 +217,15 @@ def revoke_api_key(
     key_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
-    """Revoke (deactivate) an SDK API key."""
+) -> RevokeResponse:
+    """Revoke (deactivate) an SDK API key. A module's key is 409: switching its module off revokes it."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    revoked = ApiKeyService.revoke_api_key(
-        db=db,
-        key_id=key_id,
-        workspace_id=ctx.workspace_id,
-    )
+    try:
+        revoked = ApiKeyService.revoke_api_key(db=db, key_id=key_id, workspace_id=ctx.workspace_id)
+    except ModuleKeyRevokeRefused as refused:  # PRD-288 D17: switching the module off revokes it
+        raise HTTPException(409, refused.message) from None
     if not revoked:
         raise HTTPException(404, "API key not found")
 
