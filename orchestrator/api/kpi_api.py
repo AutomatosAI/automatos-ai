@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.super_admin import require_super_admin
+from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models import Agent
 from core.models.core import LLMUsage, BoardTask, RecipeExecution, WorkflowTemplate
@@ -25,11 +25,17 @@ from core.models.orchestration_enums import StateType
 
 logger = logging.getLogger(__name__)
 
-# PRD-143 S7: observability tier — router-wide super-admin lock (fail-closed).
+# PRD-143 S7 locked this router to super-admin; every endpoint here is a
+# read-only GET filtered by ctx.workspace_id (Command Centre dashboard widgets,
+# incl. the default-visible Cost Tracker). Relax to require_workspace_admin
+# (matching api/analytics_real.py ws_router and api/llm_analytics.py router) so
+# workspace owners/admins across Clerk, Enterprise OIDC session, and paired
+# device lanes read their own workspace's KPIs while plain members and API-key
+# principals remain 403. Super-admins pass unconditionally.
 router = APIRouter(
     prefix="/api/kpi",
     tags=["kpi"],
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_workspace_admin)],
 )
 
 PERIOD_DAYS = {"1d": 1, "7d": 7, "30d": 30, "90d": 90}

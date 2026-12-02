@@ -2,7 +2,8 @@
 
 /**
  * PRD-286 W4 — the inline connect card under Auto's reply, for each app it asked the person to connect
- * (`platform_connect_app` answered with a sign-in: the reply's live `connectApps`, else its saved `connect_app@1`
+ * (`platform_connect_app` answered with a sign-in, or it gave an agent an app that is not connected: the reply's
+ * live `connectApps`, else its saved `connect_app@1`
  * parts, lib/chat/turn-parts.ts). The card is the onboarding one (components/onboarding/connect-app-card.tsx): it
  * starts the sign-in through the shared hook, shows connecting, connected and failed, offers Connect to an owner or
  * admin only, and shows an app connected already (say, before a reload) as connected.
@@ -24,6 +25,8 @@ const NONE: ReadonlySet<string> = new Set()
 
 export interface ThreadConnectAppsProps {
   readonly apps: readonly TurnConnectApp[]
+  /** The wrapper's class: by default Studio's, lined up with the message's bubble (a theme's ReplyExtras passes its own). */
+  readonly className?: string
 }
 
 /** The apps whose sign-in expired, upper-cased; read only when there are cards to draw. */
@@ -33,11 +36,11 @@ function useExpiredApps(enabled: boolean): ReadonlySet<string> {
 }
 
 /** A connect card for each app the reply asked for, lined up with its bubble; nothing when it asked for none. */
-export function ThreadConnectApps({ apps }: ThreadConnectAppsProps) {
+export function ThreadConnectApps({ apps, className = ALIGNED_CLASS }: ThreadConnectAppsProps) {
   const expired = useExpiredApps(apps.length > 0)
   if (apps.length === 0) return null
   return (
-    <div className={ALIGNED_CLASS} data-testid="thread-connect-apps">
+    <div className={className} data-testid="thread-connect-apps">
       {apps.map((app) => (
         <ConnectAppCard
           key={app.appName}

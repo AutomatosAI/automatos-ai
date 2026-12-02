@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), setClerkTokenGetter: vi.fn() }))
 const nav = vi.hoisted(() => ({ pathname: '/chat' }))
+const toastMock = vi.hoisted(() => ({ info: vi.fn() }))
 
 vi.mock('@/lib/edition-name', () => ({ isEnterprise: true, resolveEdition: () => 'enterprise' }))
 vi.mock('@clerk/nextjs', () => ({
@@ -24,6 +25,7 @@ vi.mock('@clerk/nextjs', () => ({
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { ...api, getBaseUrl: () => '' } }))
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+vi.mock('sonner', () => ({ toast: toastMock }))
 
 import { EnterpriseSessionProvider } from '@/components/enterprise/enterprise-session-provider'
 import { SessionEndedDialog } from '@/components/enterprise/session-ended-dialog'
@@ -31,8 +33,15 @@ import { RoleProvider, useSystemRole } from '@/contexts/role-context'
 import { reportUnauthorized } from '@/lib/api-unauthorized'
 import { SIGN_IN_START_PATH, safeEndSessionAddress, type WhoAmI } from '@/lib/enterprise/auth-api'
 import { DRAFT_STORAGE_KEY, keepChatDraft, setDraftOwner, useKeptChatDraft } from '@/lib/enterprise/kept-chat-draft'
-import { SESSION_ENDED_BODY, SESSION_ENDED_REASONS, SESSION_ENDED_TITLE, SIGN_IN_AGAIN } from '@/lib/enterprise/messages'
+import {
+  SESSION_ENDED_BODY,
+  SESSION_ENDED_REASONS,
+  SESSION_ENDED_TITLE,
+  SIGN_IN_AGAIN,
+  STEP_UP_CONFIRMED_TOAST,
+} from '@/lib/enterprise/messages'
 import { signOutOfEnterprise } from '@/lib/enterprise/session-context'
+import { STEP_UP_RETURN_STORAGE_KEY, STEP_UP_RETURN_TTL_MS, markStepUpPending } from '@/lib/enterprise/step-up'
 import { pageGateOf, signInPageFor, useSessionState } from '@/lib/enterprise/use-session-state'
 
 const WS_A = '00000000-0000-0000-0000-00000000000a'
@@ -158,16 +167,45 @@ describe('the session and the app', () => {
     expect(window.fetch).toBe(original)
     window.fetch = before
   })
+
+  it('shows a confirmation toast once when returning signed in after an OIDC step-up redirect', async () => {
+    markStepUpPending(window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin'))
+    render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).toHaveBeenCalledTimes(1)
+    expect(toastMock.info).toHaveBeenCalledWith(STEP_UP_CONFIRMED_TOAST)
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
+
+  it('does not toast when the step-up marker has expired or on /sign-in after a refusal', async () => {
+    markStepUpPending(window.sessionStorage, Date.now() - STEP_UP_RETURN_TTL_MS - 1000)
+    api.get.mockResolvedValue(who('admin'))
+    const view = render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+    view.unmount()
+
+    nav.pathname = '/sign-in'
+    markStepUpPending(window.sessionStorage, Date.now())
+    render(<EnterpriseSessionProvider><p>sign in page</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('sign in page')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
 })
 
 describe('signing out', () => {
-  it('removes the kept draft', async () => {
+  it('removes the kept draft and any pending step-up marker', async () => {
     keepChatDraft('half a question', window.sessionStorage, Date.now(), '7')
+    markStepUpPending(window.sessionStorage, Date.now())
     api.post.mockResolvedValue(null)
     const navigate = vi.fn()
     void signOutOfEnterprise(navigate)
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sign-in'))
     expect(window.sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
   })
 
   it.each([

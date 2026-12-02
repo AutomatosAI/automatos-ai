@@ -25,6 +25,7 @@ type SystemRole = 'super_admin' | 'admin' | 'user'
 interface RoleContextType {
     systemRole: SystemRole
     isAdmin: boolean
+    isSuperAdmin: boolean
     isLoading: boolean
 }
 
@@ -85,6 +86,9 @@ export function RoleProvider({ children }: { children: ReactNode }) {
             // super_admin ⊇ admin — mirrors the backend hierarchy
             // (modules/policy/roles.py role_satisfies).
             isAdmin: systemRole === 'admin' || systemRole === 'super_admin',
+            // Strict super_admin check — mirrors require_super_admin (core/auth/super_admin.py)
+            // for cross-workspace platform-wide analytics surfaces.
+            isSuperAdmin: systemRole === 'super_admin',
             isLoading: isEnterprise ? enterprise?.status !== 'signed-in' : !isLoaded
         }}>
             {children}

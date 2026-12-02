@@ -19,12 +19,14 @@
       "MissionSuggestionCard",
       "ReadinessList",
       "ReplyChips",
+      "ReplyExtras",
       "StatusLabel",
       "SuggestionCard",
       "TaskCard",
       "ToolApproval",
       "TrialExhaustedBanner",
-      "WithdrawOfferCard"
+      "WithdrawOfferCard",
+      "replyWordsAreInExtras"
     ],
     "chat": [
       "liveReceiptsOf",

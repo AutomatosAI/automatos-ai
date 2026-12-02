@@ -108,6 +108,13 @@ def _shown(app: str, cached: Optional[Any]) -> str:
     return str(named).strip() if named and str(named).strip() else app.replace("_", " ").title()
 
 
+def named_in_catalogue(db: Session, app: str) -> Tuple[str, Optional[str]]:
+    """The app as the catalogue names it and its display name ('GOOGLE DRIVE' is GOOGLEDRIVE, shown as
+    Google Drive); ``(app, None)`` when the catalogue holds no such app. One read."""
+    cached = _catalogue_entry(db, app) if app else None
+    return (str(cached.app_name).upper(), _shown(app, cached)) if cached is not None else (app, None)
+
+
 def _integrations_on() -> bool:
     from core.composio.client import composio_available
 

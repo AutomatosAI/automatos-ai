@@ -415,6 +415,9 @@ class _Query:
     def filter(self, *a, **k):
         return self
 
+    def order_by(self, *a):   # the catalogue read for the app's display name
+        return self
+
     def first(self):
         return None
 
