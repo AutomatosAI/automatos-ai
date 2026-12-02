@@ -57,10 +57,13 @@ export const PAGE_SOURCES: Readonly<Record<string, readonly string[]>> = Object.
   '/command-center': ['app/command-center/page.tsx', 'components/command-center/command-center-shell.tsx'],
   '/': ['app/page.tsx'],
 })
-/** PRD §4.4: pages that are always the host's. PRD-264 EUAI-10: /verify, the public AI-content check. */
+/**
+ * PRD §4.4: pages that are always the host's. PRD-264 EUAI-10: /verify, the public AI-content check. PRD-289 D9:
+ * /rooms, team chat, which no installed theme replaces.
+ */
 export const HOST_OWNED_ROUTES: readonly string[] = [
   '/sign-in', '/sign-up', '/auth', '/sso-callback', '/reset-password', '/accept-invitation', '/settings', '/team',
-  '/admin', '/marketplace', '/looks', '/safe-mode', '/x', '/api', '/dev', '/verify',
+  '/admin', '/marketplace', '/looks', '/safe-mode', '/x', '/api', '/dev', '/verify', '/rooms',
 ]
 
 export const MANIFEST_ERROR_CODES: readonly string[] = [
