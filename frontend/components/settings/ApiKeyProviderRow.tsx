@@ -7,7 +7,7 @@
  * never resolves, but it still appears here — marked Inactive, with Test
  * still reachable — instead of looking like no key was ever saved.
  */
-import { Loader2, TestTube, Trash2 } from 'lucide-react'
+import { Loader2, RefreshCw, TestTube, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -18,7 +18,7 @@ import { OWN_SERVER_PROVIDER } from './own-server/own-server-types'
 
 type ActiveSource = 'byok' | 'platform' | 'managed' | 'none'
 
-interface ApiKeyProviderRowProps {
+export interface ApiKeyProviderRowProps {
   provider: ProviderOption
   keys: ApiKeyOut[]
   byokOn: boolean
@@ -29,6 +29,8 @@ interface ApiKeyProviderRowProps {
   onToggleByok: (enabled: boolean) => void
   onTest: (id: number) => void
   onDelete: (key: ApiKeyOut) => void
+  /** Settings → Models' Replace (PRD-287 §4.5): offered only when given. */
+  onReplace?: () => void
 }
 
 const SOURCE_BADGE: Record<ActiveSource, { label: string; className: string }> = {
@@ -70,6 +72,7 @@ export function ApiKeyProviderRow({
   onToggleByok,
   onTest,
   onDelete,
+  onReplace,
 }: ApiKeyProviderRowProps) {
   const key = keys[0]
   const hasKey = !!key
@@ -139,6 +142,11 @@ export function ApiKeyProviderRow({
                 <TestTube className="h-3.5 w-3.5" />
               )}
             </Button>
+            {onReplace && (
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onReplace} title="Replace key">
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

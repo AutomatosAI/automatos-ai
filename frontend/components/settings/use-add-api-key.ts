@@ -11,6 +11,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import { MODEL_CATALOG_KEY } from '@/components/models/catalog-query'
 import { apiClient } from '@/lib/api-client'
 import type { AddKeyPayload, ApiKeyOut } from './api-keys-types'
 import { WHERE_CALLS_GO_KEY } from './use-where-calls-go'
@@ -25,6 +26,7 @@ export function useAddApiKey(onSaved: (saved: ApiKeyOut) => void) {
       queryClient.invalidateQueries({ queryKey: ['api-keys'] })
       queryClient.invalidateQueries({ queryKey: ['byok-preferences'] })
       queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
+      queryClient.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })  // PRD-287: the Models tab's counts
       if (saved.validation && !saved.validation.valid) {
         // Stored inactive: never claim success for a key that failed. The form stays open so the
         // person can see the error and fix the key.

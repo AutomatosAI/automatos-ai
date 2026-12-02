@@ -28,7 +28,7 @@ import {
   workspaceIdPlaceholder,
 } from '@/hooks/use-provider-registry'
 import { ApiKeyField, DisplayNameField, ProviderKeyFields, ProviderSelect } from './api-key-fields'
-import type { ApiKeyOut, ProviderOption } from './api-keys-types'
+import type { AddKeyPayload, ApiKeyOut, ProviderOption } from './api-keys-types'
 import { useAddApiKey } from './use-add-api-key'
 
 export interface ApiKeyFormProps {
@@ -41,11 +41,17 @@ export interface ApiKeyFormProps {
   /** A key was saved and did not fail its check. */
   onSaved: (saved: ApiKeyOut) => void
   onCancel: () => void
+  /**
+   * Settings → Models' Replace (PRD-287 §4.5): the filled-in key goes here instead of being saved as a new
+   * key, with what the submit button says and whether it is busy. `onSaved` is then not called by the form.
+   */
+  submit?: { onKey: (payload: AddKeyPayload) => void; label: string; busy: boolean }
 }
 
 const NO_PROVIDERS: ProviderOption[] = []
+const ADD_KEY_LABEL = 'Add Key'
 
-export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, onSaved, onCancel }: ApiKeyFormProps) {
+export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, onSaved, onCancel, submit }: ApiKeyFormProps) {
   const ids = useId()
   const registry = useProviderRegistry()
   const [chosenProvider, setProvider] = useState('')
@@ -71,8 +77,11 @@ export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, on
     }
     const base_url = endpointHint && endpoint.trim() ? endpoint.trim() : undefined
     const workspace_id = workspaceHint && workspaceId.trim() ? workspaceId.trim() : undefined
-    addKey.mutate({ provider, api_key: apiKey, display_name: displayName, base_url, workspace_id })
+    const payload: AddKeyPayload = { provider, api_key: apiKey, display_name: displayName, base_url, workspace_id }
+    if (submit) submit.onKey(payload)
+    else addKey.mutate(payload)
   }
+  const busy = submit ? submit.busy : addKey.isLoading
 
   return (
     <form onSubmit={handleSubmit}>
@@ -107,9 +116,9 @@ export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, on
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={addKey.isLoading}>
-          {addKey.isLoading && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-          Add Key
+        <Button type="submit" disabled={busy}>
+          {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+          {submit?.label ?? ADD_KEY_LABEL}
         </Button>
       </DialogFooter>
     </form>

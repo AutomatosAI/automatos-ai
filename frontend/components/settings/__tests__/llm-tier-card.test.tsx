@@ -378,7 +378,7 @@ describe('OrchestratorLLMSection — locked-mode UX (US-302)', () => {
 })
 
 describe('ApiKeysSettingsTab — locked-mode BYOK UX (US-302)', () => {
-  it('shows locked notice, filters providers to locked provider, and disables Add API Key', async () => {
+  it('shows locked notice, filters providers to locked provider, and offers no Add key (PRD-287: one per provider)', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === MODEL_POLICY_PATH) return LOCKED_BEDROCK_POLICY
       if (path === '/api/keys') return []
@@ -398,8 +398,8 @@ describe('ApiKeysSettingsTab — locked-mode BYOK UX (US-302)', () => {
       expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     })
 
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
     expect(screen.getByText('AWS Bedrock')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
     expect(screen.queryByText('OpenAI')).toBeNull()
   })
 })

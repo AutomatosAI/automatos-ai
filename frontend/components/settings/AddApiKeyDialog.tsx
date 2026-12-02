@@ -29,28 +29,47 @@ import type { ProviderOption } from './api-keys-types'
 interface AddApiKeyDialogProps {
   providers: ProviderOption[]
   disabled?: boolean
+  /**
+   * One provider's "Add key" (Settings → Models, PRD-287 §4.5): the key is for this provider, so no provider
+   * select is drawn, and the button is a small outline one named for the provider.
+   */
+  forProvider?: ProviderOption
+  /** The trigger's text when `forProvider` is set. */
+  triggerLabel?: string
 }
 
-export function AddApiKeyDialog({ providers, disabled = false }: AddApiKeyDialogProps) {
+const ADD_API_KEY = 'Add API Key'
+
+export function AddApiKeyDialog({ providers, disabled = false, forProvider, triggerLabel }: AddApiKeyDialogProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
+  const title = forProvider ? `Add a key for ${forProvider.label}` : ADD_API_KEY
 
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       <DialogTrigger asChild>
-        <Button disabled={disabled}>
-          <Plus className="h-4 w-4 mr-2" />
-          Add API Key
-        </Button>
+        {forProvider ? (
+          <Button type="button" variant="outline" size="sm" className="rounded-full" disabled={disabled} aria-label={title}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            {triggerLabel ?? ADD_API_KEY}
+          </Button>
+        ) : (
+          <Button disabled={disabled}>
+            <Plus className="h-4 w-4 mr-2" />
+            {ADD_API_KEY}
+          </Button>
+        )}
       </DialogTrigger>
 
       <DialogContent className="sm:max-w-md">
         <ApiKeyForm
           providers={providers}
+          fixedProvider={forProvider?.value}
           header={
             <DialogHeader>
-              <DialogTitle>Add API Key</DialogTitle>
+              <DialogTitle>{title}</DialogTitle>
               <DialogDescription>
-                Select a provider and paste your key. It will be encrypted before storage.
+                {forProvider ? 'Paste your key.' : 'Select a provider and paste your key.'} It will be encrypted
+                before storage.
               </DialogDescription>
             </DialogHeader>
           }

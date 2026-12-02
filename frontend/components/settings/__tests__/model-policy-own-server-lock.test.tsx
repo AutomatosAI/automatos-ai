@@ -4,7 +4,8 @@
  * - the policy client keeps `provider_label` and `host`, and a Bedrock answer keeps PRD-284's shape;
  * - the locked notice names "Your own model server", with the host when it is sent and without it
  *   when it is null, and a Bedrock lock's notice reads exactly as before;
- * - nobody can add a model key (Model keys and Platform API Keys), and the own-server "Models"
+ * - nobody can add or replace a model key (Settings → Models' providers, PRD-287, and Platform API
+ *   Keys), and the own-server "Models"
  *   button is not offered under the lock;
  * - the tier card and Auto's settings draw the closed model field (PRD-287 US-303), whose read
  *   offers only the lock's models; the card still saves the lock's provider, and the embeddings
@@ -233,7 +234,7 @@ describe('the policy client under a lock on your own model server', () => {
   })
 })
 
-describe('Model keys under a lock on your own model server', () => {
+describe('Settings → Models providers under a lock on your own model server', () => {
   it('names the server and its host, offers no add, and no Models button on the server row', async () => {
     api.get.mockImplementation(answer(LOCKED_OWN_SERVER_POLICY))
     render(withQueryClient(<ApiKeysSettingsTab />))
@@ -242,7 +243,9 @@ describe('Model keys under a lock on your own model server', () => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(OWN_SERVER_NOTICE)
     })
     await waitFor(() => expect(screen.getByTestId('key-none-own_server')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
+    // PRD-287 §4.5: Add key and Replace are each provider's own; under the lock neither is offered.
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
+    expect(screen.queryByTitle('Replace key')).toBeNull()
     expect(screen.queryByText('OpenAI')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Models' })).toBeNull()
   })
@@ -265,7 +268,8 @@ describe('Model keys under a lock on your own model server', () => {
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(MODEL_POLICY_LOCKED_NOTICE)
     })
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
+    await waitFor(() => expect(screen.getByTestId('provider-block')).toHaveAttribute('data-provider', 'bedrock'))
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
   })
 })
 

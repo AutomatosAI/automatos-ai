@@ -1,136 +1,132 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Key, Loader2, XCircle, Shield } from 'lucide-react'
-import { apiClient } from '@/lib/api-client'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+/**
+ * Settings → Models, section 4: **Providers** (PRD-287 §4.5; the Model keys tab of PRD-54 before it).
+ *
+ * One block for each provider a workspace may hold a key for (`models/provider-block.tsx`): its key state,
+ * who pays and how many models from the catalogue's providers block, then the key row it always had (the
+ * saved key masked, "use my key", Test, Delete) with Add key and Replace. Where the install keeps keys to
+ * itself (D14) no key is added or replaced and the card says so; under an install lock only the locked
+ * provider is listed and no key is saved. "Where model calls go" follows (PRD-285 US-203).
+ *
+ * The Models tab passes what it read once for the page; rendered alone the card still lists the keys.
+ */
+import { useState } from 'react'
+import { Key, Loader2, XCircle } from 'lucide-react'
+
+import type { ProviderGroupInfo } from '@/components/models/model-types'
 import { Button } from '@/components/ui/button'
-import { providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
-import { useModelPolicy } from '@/hooks/use-model-policy'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { canonicalProvider } from '@/lib/api/model-policy'
-import { AddApiKeyDialog } from './AddApiKeyDialog'
-import { ApiKeyProviderRow } from './ApiKeyProviderRow'
+import type { ApiKeyOut } from './api-keys-types'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
-import { WhereCallsGoCard } from './WhereCallsGoCard'
+import { KEYS_KEPT_BY_INSTALL, PROVIDERS_DESCRIPTION, PROVIDERS_TITLE } from './models/models-copy'
+import { ProviderBlock } from './models/provider-block'
+import { ReplaceKeyDialog } from './models/replace-key-dialog'
+import type { ReplaceTarget } from './models/replace-key-dialog'
 import { useApiKeysMutations } from './use-api-keys-mutations'
-import type { ApiKeyOut, ByokPreferences, PlatformKeyStatus } from './api-keys-types'
+import { keysOf, useProviderKeys } from './use-provider-keys'
+import { WhereCallsGoCard } from './WhereCallsGoCard'
 
-export function ApiKeysSettingsTab() {
-  const queryClient = useQueryClient()
-  const [deleteTarget, setDeleteTarget] = useState<ApiKeyOut | null>(null)
-  const { deleteKeyMutation, testKeyMutation, saveByokMutation, testingKeyId } = useApiKeysMutations()
-  const policy = useModelPolicy()
+export interface ApiKeysSettingsTabProps {
+  /** The catalogue's providers block (null under the install lock, or not read). */
+  groups?: readonly ProviderGroupInfo[] | null
+  /** Providers whose list a system admin can refresh. */
+  syncable?: readonly string[]
+  /** Provider slugs whose list is being refreshed now. */
+  syncing?: readonly string[]
+  onSync?: (provider: string, label: string) => void
+  /** An owner or admin of the workspace: Add key and Replace. */
+  canManage?: boolean
+  /** The workspace's role is known (false while it loads). */
+  roleKnown?: boolean
+  isSystemAdmin?: boolean
+}
 
-  // PRD-236 / PRD-284 US-302: the provider list is the backend registry, filtered
-  // to the locked provider when an install-wide model lock is active.
-  const registry = useProviderRegistry()
-  const PROVIDERS = useMemo(() => {
-    const all = providersForByok(registry).map((p) => ({ value: p.slug, label: p.label }))
-    if (policy.locked && policy.provider) {
-      return all.filter((p) => canonicalProvider(p.value) === policy.provider)
-    }
-    return all
-  }, [registry, policy.locked, policy.provider])
+const NONE: readonly string[] = []
 
-  const {
-    data: keys = [],
-    isLoading,
-    isError,
-  } = useQuery<ApiKeyOut[]>({
-    queryKey: ['api-keys'],
-    queryFn: () => apiClient.get<ApiKeyOut[]>('/api/keys'),
-  })
+function groupFor(groups: readonly ProviderGroupInfo[] | null, slug: string): ProviderGroupInfo | null {
+  return groups?.find((group) => canonicalProvider(group.provider) === canonicalProvider(slug)) ?? null
+}
 
-  const { data: platformStatus } = useQuery<PlatformKeyStatus>({
-    queryKey: ['platform-key-status'],
-    queryFn: () => apiClient.get<PlatformKeyStatus>('/api/keys/platform-status'),
-  })
-
-  const { data: byokPrefs } = useQuery<ByokPreferences>({
-    queryKey: ['byok-preferences'],
-    queryFn: () => apiClient.get<ByokPreferences>('/api/workspaces/current/byok-preferences'),
-  })
-
-  const byokOverrides = byokPrefs?.byok_overrides ?? {}
-  const platformKeys = platformStatus?.platform_keys ?? {}
-
-  function handleDelete(id: number) {
-    deleteKeyMutation.mutate(id, { onSuccess: () => setDeleteTarget(null) })
+function KeysLoadState({ isError, onRetry }: { isError: boolean; onRetry: () => void }) {
+  if (!isError) {
+    return (
+      <div className="flex items-center justify-center py-10">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        <span className="ml-2 text-sm text-muted-foreground">Loading keys...</span>
+      </div>
+    )
   }
+  return (
+    <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
+      <XCircle className="h-6 w-6 mb-2 text-destructive" />
+      <p className="text-sm">Failed to load model keys.</p>
+      <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  )
+}
+
+export function ApiKeysSettingsTab(props: ApiKeysSettingsTabProps) {
+  const { groups = null, syncable = NONE, syncing = NONE, onSync, canManage = true, roleKnown = true } = props
+  const { isSystemAdmin = false } = props
+  const data = useProviderKeys()
+  const [deleteTarget, setDeleteTarget] = useState<ApiKeyOut | null>(null)
+  const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
+  const { deleteKeyMutation, testKeyMutation, saveByokMutation, testingKeyId } = useApiKeysMutations()
+  const { policy } = data
+  const access = { canManage, roleKnown, keysKept: data.keysKept, locked: policy.locked, isSystemAdmin }
 
   return (
     <div className="space-y-6">
-      <Card className="glass-card border-border/40">
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="rounded-lg bg-primary/10 p-2">
-                <Shield className="h-5 w-5 text-primary" />
-              </div>
-              <div>
-                <CardTitle className="text-xl">Model keys</CardTitle>
-                <CardDescription className="mt-1">
-                  Manage your personal (BYOK) model-provider keys. Toggle per-provider
-                  to control which key is used for chat and agent execution.
-                </CardDescription>
-              </div>
-            </div>
-            <AddApiKeyDialog providers={PROVIDERS} disabled={policy.locked} />
-          </div>
-          <ModelPolicyNotice locked={policy.locked} policy={policy} className="mt-4" />
-        </CardHeader>
-      </Card>
-
-      <Card className="glass-card border-border/40">
+      <Card className="glass-card border-border/40" data-testid="providers-card">
         <CardHeader className="pb-3">
           <div className="flex items-center gap-2">
             <Key className="h-4 w-4 text-muted-foreground" />
-            <CardTitle className="text-base">Your model keys</CardTitle>
+            <CardTitle className="text-base">{PROVIDERS_TITLE}</CardTitle>
           </div>
-          <CardDescription className="text-xs">
-            Add your own keys per provider. Toggle to override platform keys.
-          </CardDescription>
+          <CardDescription className="text-xs">{PROVIDERS_DESCRIPTION}</CardDescription>
+          <ModelPolicyNotice locked={policy.locked} policy={policy} className="mt-4" />
+          {data.keysKept && <p className="text-sm text-muted-foreground" data-testid="keys-kept-by-install">{KEYS_KEPT_BY_INSTALL}</p>}
         </CardHeader>
         <CardContent className="pt-0">
-          {isLoading ? (
-            <div className="flex items-center justify-center py-10">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              <span className="ml-2 text-sm text-muted-foreground">Loading keys...</span>
-            </div>
-          ) : isError ? (
-            <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
-              <XCircle className="h-6 w-6 mb-2 text-destructive" />
-              <p className="text-sm">Failed to load model keys.</p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={() => queryClient.invalidateQueries({ queryKey: ['api-keys'] })}
-              >
-                Retry
-              </Button>
-            </div>
+          {data.isLoading || data.isError ? (
+            <KeysLoadState isError={data.isError} onRetry={data.retry} />
           ) : (
-            <div className="space-y-2">
-              {PROVIDERS.map((p) => (
-                <ApiKeyProviderRow
-                  key={p.value}
-                  provider={p}
-                  keys={keys.filter((k) => canonicalProvider(k.provider) === canonicalProvider(p.value))}
-                  byokOn={byokOverrides[p.value] ?? false}
-                  hasPlatformKey={platformKeys[p.value]?.configured ?? false}
-                  testingKeyId={testingKeyId}
-                  locked={policy.locked}
-                  lockedProvider={policy.provider}
-                  // Only the switched override: the backend merges it, and under a lock a stale
-                  // override still on for another provider must not get this one refused (422).
-                  onToggleByok={(enabled) => saveByokMutation.mutate({ [p.value]: enabled })}
-                  onTest={(id) => testKeyMutation.mutate(id)}
-                  onDelete={setDeleteTarget}
-                />
-              ))}
+            <div className="space-y-3">
+              {data.providers.map((p) => {
+                const keys = keysOf(data.keys, p.value)
+                return (
+                  <ProviderBlock
+                    key={p.value}
+                    row={{
+                      provider: p,
+                      keys,
+                      byokOn: data.byokOverrides[p.value] ?? false,
+                      hasPlatformKey: data.platformKeys[p.value]?.configured ?? false,
+                      testingKeyId,
+                      // Keys kept to the install: Test and switching on are refused there too (D14).
+                      locked: policy.locked || data.keysKept,
+                      lockedProvider: policy.provider,
+                      // Only the switched override: the backend merges it, and under a lock a stale
+                      // override still on for another provider must not get this one refused (422).
+                      onToggleByok: (enabled) => saveByokMutation.mutate({ [p.value]: enabled }),
+                      onTest: (id) => testKeyMutation.mutate(id),
+                      onDelete: setDeleteTarget,
+                    }}
+                    group={groupFor(groups, p.value)}
+                    access={access}
+                    addressLabel={data.addressLabel(p.value)}
+                    syncable={syncable.includes(p.value)}
+                    syncing={syncing.includes(p.value)}
+                    onSync={() => onSync?.(p.value, p.label)}
+                    onReplace={() => setReplaceTarget({ provider: p, keys })}
+                  />
+                )
+              })}
             </div>
           )}
         </CardContent>
@@ -140,10 +136,11 @@ export function ApiKeysSettingsTab() {
 
       <DeleteApiKeyDialog
         target={deleteTarget}
-        isPending={deleteKeyMutation.isPending}
+        isPending={deleteKeyMutation.isLoading}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDelete}
+        onConfirm={(id) => deleteKeyMutation.mutate(id, { onSuccess: () => setDeleteTarget(null) })}
       />
+      <ReplaceKeyDialog target={replaceTarget} onClose={() => setReplaceTarget(null)} />
     </div>
   )
 }

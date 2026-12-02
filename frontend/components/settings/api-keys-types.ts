@@ -25,6 +25,11 @@ export interface ApiKeyOut {
   usage_count: number
   created_at: string
   validation: ApiKeyValidation | null
+  /**
+   * The key's own endpoint (Azure's resource URL) or address (your own model server), sent only to a person
+   * who manages keys (PRD-287 §4.5); absent or null otherwise.
+   */
+  base_url?: string | null
 }
 
 export interface AddKeyPayload {
