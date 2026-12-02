@@ -85,6 +85,7 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
           allowAgents={abilities.canMentionAgents}
           self={self}
           sending={send.sending}
+          canStop={send.canStop}
           onSend={send.send}
           onStop={send.stop}
         />

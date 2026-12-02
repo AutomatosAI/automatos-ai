@@ -5,8 +5,9 @@
  * mentions agents, each agent's reply shows as it is written (lib/rooms/post-message.ts). When the post ends, the newest
  * messages are asked again (`onSettled`) and only then are the pending ones dropped, so the saved rows replace them
  * with no gap and no duplicate (lib/rooms/pending.ts). A refusal removes the pending message and answers the backend's
- * sentence, so the composer can put the draft back. Stop asks the server to cancel the reply
- * (`POST /api/rooms/{id}/cancel`); the stream then ends as it does in chat.
+ * sentence, so the composer can put the draft back. Stop asks the server to cancel the replies
+ * to that message (`POST /api/rooms/{id}/cancel` with its id, known once the post names it); the stream then ends as it
+ * does in chat.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cancelRoomTurn } from '@/lib/rooms/api'
@@ -28,6 +29,8 @@ export interface RoomSendHandle {
   readonly own: PendingOwn | null
   readonly turns: readonly RoomTurn[]
   readonly sending: boolean
+  /** The saved message's id of the stream in progress is known, so Stop can name it. */
+  readonly canStop: boolean
   readonly send: (input: PostRoomMessageInput) => Promise<SendResult>
   /** Null when the server took the stop; else its sentence. */
   readonly stop: () => Promise<string | null>
@@ -85,14 +88,16 @@ export function useRoomSend(roomId: string, onSettled: () => Promise<void>, held
     return resultOf(outcome)
   }, [roomId])
 
+  const streamingId = sending ? own?.savedId ?? null : null
   const stop = useCallback(async (): Promise<string | null> => {
+    if (!streamingId) return null
     try {
-      await cancelRoomTurn(roomId)
+      await cancelRoomTurn(roomId, streamingId)
       return null
     } catch (failure) {
       return roomErrorMessage(failure, STOP_FAILED)
     }
-  }, [roomId])
+  }, [roomId, streamingId])
 
-  return { own, turns, sending, send, stop }
+  return { own, turns, sending, canStop: streamingId !== null, send, stop }
 }

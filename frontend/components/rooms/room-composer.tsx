@@ -4,7 +4,7 @@
  * PRD-289 Wave 1 (US-108, D4, D11) — the room's composer: text only. `@` offers the room's members (agents only to
  * someone who may run them); picking one writes the name and records the member, and the mentions sent are the ones
  * still in the text. Enter sends, Shift+Enter starts a new line; in the `@` list the arrows move, Enter or Tab picks,
- * Escape closes. While a reply is being written, Stop asks the server to cancel it. A send that fails puts the draft
+ * Escape closes. While a reply is being written, Stop asks the server to cancel it; it is shown disabled until the saved message's id is known. A send that fails puts the draft
  * back and shows the backend's sentence.
  */
 import { useRef, type KeyboardEvent } from 'react'
@@ -27,6 +27,8 @@ export interface RoomComposerProps {
   readonly allowAgents: boolean
   readonly self: MentionRef | null
   readonly sending: boolean
+  /** The id of the message being answered is known, so Stop can name it. */
+  readonly canStop: boolean
   readonly onSend: (input: PostRoomMessageInput) => Promise<SendResult>
   readonly onStop: () => Promise<string | null>
 }
@@ -53,7 +55,7 @@ function listKey(event: KeyboardEvent<HTMLTextAreaElement>, mention: MentionDraf
   }
 }
 
-export function RoomComposer({ members, allowAgents, self, sending, onSend, onStop }: RoomComposerProps) {
+export function RoomComposer({ members, allowAgents, self, sending, canStop, onSend, onStop }: RoomComposerProps) {
   const box = useRef<HTMLTextAreaElement>(null)
   const mention = useMentionDraft({ members, agents: allowAgents, self })
   const latest = useRef(mention.draft)
@@ -128,7 +130,7 @@ export function RoomComposer({ members, allowAgents, self, sending, onSend, onSt
         onBlur={mention.close}
       />
       {sending ? (
-        <Button type="button" variant="outline" size="icon" aria-label="Stop the reply" onClick={() => void stop()}>
+        <Button type="button" variant="outline" size="icon" aria-label="Stop the reply" disabled={!canStop} onClick={() => void stop()}>
           <Square aria-hidden className="h-4 w-4" />
         </Button>
       ) : (

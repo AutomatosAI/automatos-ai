@@ -10,7 +10,8 @@ import type { RoomPostOutcome } from '@/lib/rooms/post-message'
 
 const postRoomMessage = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/rooms/post-message', () => ({ postRoomMessage }))
-vi.mock('@/lib/rooms/api', () => ({ cancelRoomTurn: vi.fn() }))
+const cancelRoomTurn = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/rooms/api', () => ({ cancelRoomTurn }))
 
 import { useRoomSend } from '../use-room-send'
 
@@ -60,5 +61,62 @@ describe('useRoomSend', () => {
     })
     expect(hook.result.current.own).toMatchObject({ text: 'hello @Auto', savedId: null, heldIds: ['m-0'] })
     expect(hook.result.current.sending).toBe(true)
+  })
+
+  describe('Stop', () => {
+    /** A send that stays open; `onPosted` is the handlers' callback the post reads the saved id with. */
+    function openStream() {
+      let finish: (outcome: RoomPostOutcome) => void = () => undefined
+      let posted: (id: string) => void = () => undefined
+      postRoomMessage.mockImplementationOnce((_room, _input, handlers) => {
+        posted = handlers.onPosted
+        return new Promise<RoomPostOutcome>((resolve) => {
+          finish = resolve
+        })
+      })
+      const hook = renderHook(() => useRoomSend('room-1', async () => undefined, HELD))
+      act(() => {
+        void hook.result.current.send(INPUT)
+      })
+      return { hook, posted: (id: string) => act(() => posted(id)), finish: (o: RoomPostOutcome) => act(async () => finish(o)) }
+    }
+
+    it('cannot stop before the saved id is known, then names it in the cancel body', async () => {
+      cancelRoomTurn.mockResolvedValueOnce({ cancelled: true })
+      const { hook, posted } = openStream()
+      expect(hook.result.current.canStop).toBe(false)
+      await act(async () => {
+        expect(await hook.result.current.stop()).toBeNull()
+      })
+      expect(cancelRoomTurn).not.toHaveBeenCalled()
+      posted('m-9')
+      expect(hook.result.current.canStop).toBe(true)
+      await act(async () => {
+        expect(await hook.result.current.stop()).toBeNull()
+      })
+      expect(cancelRoomTurn).toHaveBeenCalledWith('room-1', 'm-9')
+    })
+
+    it('forgets the id when the stream ends', async () => {
+      const { hook, posted, finish } = openStream()
+      posted('m-9')
+      expect(hook.result.current.canStop).toBe(true)
+      await finish({ kind: 'streamed', messageId: 'm-9', error: null })
+      expect(hook.result.current.canStop).toBe(false)
+      expect(hook.result.current.own).toBeNull()
+    })
+
+    it('answers the server sentence when Stop is refused, and the stream keeps running', async () => {
+      cancelRoomTurn.mockRejectedValueOnce({ status: 403, body: { detail: 'Only the author or the room’s owner can stop this.' } })
+      const { hook, posted } = openStream()
+      posted('m-9')
+      let sentence: string | null = null
+      await act(async () => {
+        sentence = await hook.result.current.stop()
+      })
+      expect(sentence).toBe('Only the author or the room’s owner can stop this.')
+      expect(hook.result.current.sending).toBe(true)
+      expect(hook.result.current.canStop).toBe(true)
+    })
   })
 })

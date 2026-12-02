@@ -29,7 +29,7 @@ afterEach(() => {
 function setup(over: Partial<RoomComposerProps> = {}) {
   const onSend = vi.fn(async () => ({ sent: true, error: null }))
   const onStop = vi.fn(async () => null)
-  render(<RoomComposer members={MEMBERS} allowAgents self={SELF} sending={false} onSend={onSend} onStop={onStop} {...over} />)
+  render(<RoomComposer members={MEMBERS} allowAgents self={SELF} sending={false} canStop onSend={onSend} onStop={onStop} {...over} />)
   const box = screen.getByLabelText(COMPOSER_LABEL) as HTMLTextAreaElement
   const type = (text: string) => fireEvent.change(box, { target: { value: text } })
   const key = (name: string, extra: Record<string, unknown> = {}) => fireEvent.keyDown(box, { key: name, ...extra })
@@ -110,5 +110,21 @@ describe('RoomComposer — sending', () => {
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Stop the reply' }))
     await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows Stop disabled, not hidden, until the saved message is known', () => {
+    const { onStop } = setup({ sending: true, canStop: false })
+    const button = screen.getByRole('button', { name: 'Stop the reply' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(onStop).not.toHaveBeenCalled()
+  })
+
+  it('shows the server sentence when Stop is refused', async () => {
+    const onStop = vi.fn(async () => 'Only the author or the room’s owner can stop this.')
+    setup({ sending: true, onStop })
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the reply' }))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Only the author or the room’s owner can stop this.'))
+    expect(onStop).toHaveBeenCalledTimes(1)
   })
 })

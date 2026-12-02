@@ -73,7 +73,7 @@ export async function searchRooms(words: string): Promise<readonly RoomSearchRes
   return answer?.results ?? []
 }
 
-/** Stop the agent answering in this room (the turns lane's route; the answer is chat's cancel's). */
-export function cancelRoomTurn(roomId: string): Promise<{ cancelled: boolean }> {
-  return apiClient.post<{ cancelled: boolean }>(`${roomPath(roomId)}/cancel`)
+/** Stop the replies to one saved message of the person's own (the turns lane's route; the answer is chat's cancel's). */
+export function cancelRoomTurn(roomId: string, messageId: string): Promise<{ cancelled: boolean }> {
+  return apiClient.post<{ cancelled: boolean }>(`${roomPath(roomId)}/cancel`, { messageId })
 }
