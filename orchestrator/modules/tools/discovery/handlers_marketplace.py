@@ -602,8 +602,8 @@ async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any])
     from core.llm import own_server_models as own_server
 
     if model_is_deployment_name(route):
-        # PRD-285, PRD-287 US-204: only this workspace's row (its own server's, or the Azure deployment it
-        # named), never another workspace's, never the cache
+        # PRD-285, PRD-287 US-204, US-307: only this workspace's row (its own server's, or the Azure deployment
+        # it named, else the install's of that name), never another workspace's, never the cache
         llm = own_server.named_row(db, model_id, workspace_id, route)
         if not llm:
             return {"success": False, "error": own_server.not_named_sentence(db, model_id, workspace_id, route)}

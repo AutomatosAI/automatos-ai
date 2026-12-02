@@ -1,5 +1,5 @@
 {
-  "route_count": 1095,
+  "route_count": 1099,
   "routes": [
     {
       "method": "GET",
@@ -2096,6 +2096,22 @@
     {
       "method": "GET",
       "path": "/api/models/"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/models/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/models/azure/deployments/{model_row_id}"
     },
     {
       "method": "GET",

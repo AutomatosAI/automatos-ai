@@ -24,6 +24,9 @@ sized or priced by it (:func:`workspace_rows_clause`, :func:`named_row`). The ad
 rules below take the provider; Azure's own fields live in ``core/llm/azure_deployments.py``. A call to
 a deployment a workspace named on Azure runs only on that workspace's own key
 (:func:`refuse_a_model_not_added`): its row describes the workspace's own resource, not the install's.
+A deployment a system admin names on the install's own Azure (PRD-287 US-307, D29) is a row with no
+workspace, every workspace's to choose (:func:`named_row`); its own insert is :func:`insert_row`, and
+its rules are in ``core/llm/install_azure_deployments.py``.
 """
 from __future__ import annotations
 
@@ -175,16 +178,24 @@ def named_row(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]
     customer's own (``names_as_given``), or None; always None on any other provider.
 
     On ``own_server`` the row for the server that serves the workspace (:func:`own_server_row`). On any
-    other such provider (Azure, PRD-287 US-204) the name is a deployment the workspace named itself: its
-    own active row, never another workspace's and never one with no workspace.
+    other such provider (Azure) the deployment the workspace named itself (its own active row, PRD-287
+    US-204), else the install's active row of that name (no workspace: a deployment a system admin named
+    on the install's own Azure for every workspace, US-307, D29); never another workspace's. With no
+    workspace, only the install's row. The workspace's own deployment of a name comes first and stays
+    its own: a call to it off the workspace's own key is refused (:func:`refuse_a_model_not_added`),
+    never served by the install's row of that name.
     """
     slug = normalize_slug(provider)
     if slug == OWN_SERVER:
         return own_server_row(db, model_id, workspace_id)
-    workspace = as_uuid(workspace_id)
-    if workspace is None or not model_is_deployment_name(slug):
+    if not model_is_deployment_name(slug):
         return None
-    return row_for_call(db, model_id, workspace, slug)
+    workspace = as_uuid(workspace_id)
+    if workspace is not None:
+        named = row_for_call(db, model_id, workspace, slug)
+        if named is not None:
+            return named
+    return row_for_call(db, model_id, None, slug)
 
 
 def on_own_key(db: Any, workspace_id: Any, provider: str, own_key: Optional[bool] = None) -> bool:
@@ -267,15 +278,37 @@ def workspace_rows_clause(workspace_id: Any):
     return or_(LLMModel.workspace_id.is_(None), LLMModel.workspace_id == workspace)
 
 
+def not_shadowed_clause(workspace_id: Any):
+    """Every row but an install's row (no workspace) of a name this workspace named itself on the same
+    provider, active: the workspace's own deployment of a name is the one it chooses and calls
+    (:func:`named_row`, PRD-287 US-307), so the install's of that name is not listed beside it."""
+    from sqlalchemy import or_, select, true
+    from sqlalchemy.orm import aliased
+
+    from core.models.core import LLMModel
+
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
+        return true()
+    its_own = aliased(LLMModel)
+    named_here = (select(its_own.id)
+                  .where(its_own.serving_provider == LLMModel.serving_provider, its_own.model_id == LLMModel.model_id,
+                         its_own.workspace_id == workspace, its_own.status == ACTIVE)
+                  .exists())
+    return or_(LLMModel.workspace_id.isnot(None), ~named_here)
+
+
 def listed_clause(db: Any, workspace_id: Any):
     """The rows a workspace may list: every row not on ``own_server`` that is the install's or its own
-    (:func:`workspace_rows_clause`), and the ``own_server`` rows of the server that serves it. With its
+    (:func:`workspace_rows_clause`), less an install's row its own deployment of the name stands in for
+    (:func:`not_shadowed_clause`), and the ``own_server`` rows of the server that serves it. With its
     key unreadable, no ``own_server`` row."""
     from sqlalchemy import and_, or_
 
     from core.models.core import LLMModel
 
-    others = and_(LLMModel.serving_provider != OWN_SERVER, workspace_rows_clause(workspace_id))
+    others = and_(LLMModel.serving_provider != OWN_SERVER, workspace_rows_clause(workspace_id),
+                  not_shadowed_clause(workspace_id))
     try:
         serving = serving_workspace(db, workspace_id)
     except ServingServerUnknown:
@@ -567,16 +600,28 @@ def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
     return _insert(db, owned)
 
 
-def _insert(db: Any, fields: Dict[str, Any]) -> Any:
+def insert_row(db: Any, fields: Dict[str, Any]) -> Any:
+    """A new ``llm_models`` row of ``fields`` exactly as given, installed for nobody. Flushed, not committed.
+
+    The one insert of a named row: a workspace's add (:func:`add_row`, which then installs it for the
+    workspace) and a deployment named on the install's own Azure (``core/llm/install_azure_deployments.py``,
+    ``fields``' ``workspace_id`` None) both make it."""
     from sqlalchemy import null
 
-    from core.models.core import LLMModel, WorkspaceModel
+    from core.models.core import LLMModel
 
     # A fact given as None is stored empty. Handed a plain None, the ORM writes the column's default
     # instead (False for an ability), and "not known" would be stored as "no".
     row = LLMModel(**{column: null() if value is None else value for column, value in fields.items()})
     db.add(row)
     db.flush()
+    return row
+
+
+def _insert(db: Any, fields: Dict[str, Any]) -> Any:
+    from core.models.core import WorkspaceModel
+
+    row = insert_row(db, fields)
     db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True, source="marketplace"))
     row.install_count = 1
     db.flush()
@@ -625,10 +670,11 @@ def agents_using(db: Any, workspace_id: Any, model_id: str, provider: str = OWN_
 
     agents = (db.query(Agent.name, Agent.model_config).filter(Agent.workspace_id == as_uuid(workspace_id))
               .order_by(Agent.name).all())
-    return [name for name, model_config in agents if _names_this_model(model_config, model_id, provider)]
+    return [name for name, model_config in agents if names_this_model(model_config, model_id, provider)]
 
 
-def _names_this_model(model_config: Any, model_id: str, provider: str) -> bool:
+def names_this_model(model_config: Any, model_id: str, provider: str) -> bool:
+    """Is an agent's stored ``model_config`` the model ``model_id`` on ``provider`` (an alias of it counts)?"""
     if not isinstance(model_config, dict):
         return False
     return (model_config.get("model_id") == model_id
@@ -647,8 +693,9 @@ __all__ = [
     "NAMED_CHECK_FAILED", "NOT_NAMED", "NOT_ON_OWN_KEY", "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
     "default_max_output_tokens", "deployment_row", "forget", "forget_deployment", "in_use_sentence",
-    "install_rows_clause", "listed_clause",
-    "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "not_added_sentence",
+    "insert_row", "install_rows_clause", "listed_clause",
+    "missing_row_sentence", "name_refusal", "name_taken_sentence", "named_row", "names_this_model",
+    "not_added_sentence", "not_shadowed_clause",
     "not_named_sentence", "on_own_key", "own_server_row",
     "refuse_a_model_not_added", "reported_context_window", "row_fields", "row_for_call", "rows_for_server",
     "serving_for_call",

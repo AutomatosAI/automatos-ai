@@ -123,9 +123,10 @@ def deployment_values(base_model: str, entry: Optional[OpenRouterModelCache], si
     return {"model_family": base_model, "display_name": display_name, **size, **borrowed(entry)}
 
 
-def new_deployment_fields(model_id: str, values: Dict[str, Any], workspace_id: UUID) -> Dict[str, Any]:
+def new_deployment_fields(model_id: str, values: Dict[str, Any], workspace_id: Optional[UUID]) -> Dict[str, Any]:
     """Every column of a new deployment row: on the ``azure`` route, the deployment's name as Azure has
-    it, active, ``sourcing`` the registry kind, this workspace's."""
+    it, active, ``sourcing`` the registry kind, this workspace's; with no workspace, the install's (a
+    deployment a system admin names on the install's own Azure, ``core/llm/install_azure_deployments.py``)."""
     spec = registry.get_spec(AZURE)
     return {
         "provider": AZURE,

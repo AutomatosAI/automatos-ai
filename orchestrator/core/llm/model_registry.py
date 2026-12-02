@@ -222,7 +222,8 @@ class ModelRegistry:
 
     def _named_model(self, model_id: str, route: str) -> Optional[ModelInfo]:
         """The caller's workspace's row on a provider whose model names are the customer's own: on
-        ``own_server`` the row for the server that serves it, on Azure the deployment it named; else None.
+        ``own_server`` the row for the server that serves it, on Azure the deployment it named, else the
+        install's of that name (PRD-287 US-307); else None.
 
         ``named_row`` reads active rows only, so ``active_only`` changes nothing here."""
         from core.llm.own_server_models import named_row

@@ -179,6 +179,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-287 US-204 -- a workspace's named Azure OpenAI deployments: list, name, change, remove
     # (/api/marketplace/llm/azure/deployments*), owners and admins, the caller's workspace only.
     RouterSpec("api.azure_deployments"),
+    # PRD-287 US-307 -- deployments on the install's own Azure OpenAI, every workspace's to choose: list,
+    # name, change, remove (/api/models/azure/deployments*), a system admin only.
+    RouterSpec("api.install_azure_deployments"),
 )
 
 
