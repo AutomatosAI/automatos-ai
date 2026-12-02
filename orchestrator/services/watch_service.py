@@ -53,6 +53,7 @@ from core.models.watch_enums import (
     WatchStatus,
 )
 from services.orchestration_state import ConflictError, InvalidTransitionError
+from services.rooms.watch_runs import said_in_its_room
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ def _ticket_number(db: Session, workspace_id: Any, target_id: Any) -> Optional[s
     return ticket_number(db, task) if task is not None else None
 
 
+@said_in_its_room  # PRD-289 §5.11: a room's Watch is re-checked and reports under the room's mark
 def _say_cancelled_in_chat(
     db: Session, watch: Any, target_type: str, target_id: str, summary: Optional[str]
 ) -> None:

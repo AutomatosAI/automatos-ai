@@ -54,6 +54,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import RecipeExecution, WorkflowTemplate
 from core.services.approval_policy import ApprovalDecision, evaluate_approval
+from services.rooms.watch_runs import no_rerun_in_a_later_run
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +253,7 @@ async def _notify_approval_pending(
 # ---------------------------------------------------------------------------
 
 
+@no_rerun_in_a_later_run  # PRD-289 §5.11: a room's later run starts no work
 async def request_rerun(
     db: Session,
     *,

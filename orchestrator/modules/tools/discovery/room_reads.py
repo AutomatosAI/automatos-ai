@@ -26,9 +26,9 @@ and the platform executor reads the mark, never a parameter the model can write:
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
   ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person; in a room's
   later run, no call is handed one.
-* **Work set from the room's live turn** (``STARTED_FROM_A_LIVE_TURN``): a scheduled task set or cancelled for
-  the room runs in the live turn, as the room allows (``room_schedules``), and is refused in a later run, which
-  starts no more work.
+* **Work set from the room's live turn** (``STARTED_FROM_A_LIVE_TURN``): a scheduled task, or a report-only Watch
+  on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
+  ``room_watches``), and is refused in a later run, which starts no more work.
 * **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
   no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
@@ -131,7 +131,9 @@ KEPT_OUT_OF_A_ROOM = frozenset({
 # room's rule and posts back into it (``core.security.room_turn``'s ``later``), and its cancelling. What such a call
 # may set, and which of it a room may cancel, the server decides from the mark (``room_schedules``). A later run
 # sets and cancels none: no chains.
-STARTED_FROM_A_LIVE_TURN = frozenset({"platform_schedule_task", "platform_cancel_scheduled_task"})
+STARTED_FROM_A_LIVE_TURN = frozenset({"platform_schedule_task", "platform_cancel_scheduled_task",
+                                      # a report-only Watch on a board ticket (``room_watches``)
+                                      "platform_create_watch", "platform_cancel_watch"})
 # Refused: the graph's communities (their titles and summaries describe documents a room may not read).
 NOT_READ_IN_A_ROOM = frozenset({"platform_graph_communities"})
 # Refused: reads whose answer can cross the room's rule: the workspace's chats (the activity feed; a Mission's
@@ -143,7 +145,7 @@ READS_ACROSS_THE_ROOM = frozenset({
 })
 # Refused: work that runs later, or as another agent's run or a job, outside this turn and the room's rule.
 STARTS_WORK_ELSEWHERE = frozenset({
-    "platform_create_watch", "platform_create_mission", "platform_execute_playbook",
+    "platform_create_mission", "platform_execute_playbook",
     "platform_schedule_playbook", "platform_create_task",
     # a ticket handed to, moved for, re-opened for or filed for an agent starts that agent's run
     "platform_assign_task", "platform_update_task", "platform_update_task_status", "platform_notify_owner",
@@ -172,8 +174,7 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_field_inject", "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
-    # autonomy dial, power mode, channels, workspace, system and reporting settings; a schedule, Mission or
-    # Watch stopped
+    # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",
     "platform_create_template", "platform_update_template", "platform_connect_app", "platform_disconnect_app",
     "platform_install_plugin", "platform_install_skill", "platform_install_model", "platform_uninstall_plugin",
@@ -182,7 +183,7 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_unassign_tool_from_agent", "platform_set_autonomy_level", "platform_set_power_mode",
     "platform_stop_channel", "platform_update_workspace_settings", "platform_update_system_setting",
     "platform_update_auto_reporting_prefs", "platform_pause_mission",
-    "platform_cancel_mission", "platform_cancel_watch",
+    "platform_cancel_mission",
     # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives)
     "platform_delete_agent", "platform_revoke_api_key",
 })

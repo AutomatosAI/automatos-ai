@@ -12,8 +12,8 @@ mark and never from a model parameter, what such a call may set:
   ``config.ROOM_MAX_SCHEDULED_TASKS`` active in the room; one audit row (``room:schedule_set``), never its words.
 * **Cancelling** (``cancelled_in_its_room``): only a task set in this room. Any other id answers as one that does
   not exist, and is answered so before any gate or card (``kept_to_this_rooms_work``, from
-  ``room_reads.kept_to_the_room``), so no card names another chat's task. One audit row
-  (``room:schedule_cancelled``).
+  ``room_reads.kept_to_the_room``, which keeps a Watch's cancel to the room's own the same way:
+  ``room_watches``), so no card names another chat's task. One audit row (``room:schedule_cancelled``).
 
 When an audit row cannot be written, the change is undone and the call says it was not saved. Outside a room's
 live turn every call runs exactly as before.
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from starlette.concurrency import run_in_threadpool
 
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 SCHEDULE = "platform_schedule_task"
 CANCEL = "platform_cancel_scheduled_task"
+CANCEL_WATCH = "platform_cancel_watch"
 CHAT = "chat"
 CANCELLED = "cancelled"
 NOT_FOUND = "Task {task_id} not found"
@@ -69,17 +70,30 @@ def not_found(task_id: Any) -> Dict[str, Any]:
     return {"success": False, "error": NOT_FOUND.format(task_id=task_id)}
 
 
-async def kept_to_this_rooms_work(executor: Any, action_name: str, params: Any) -> Optional[Dict[str, Any]]:
-    """In a room's live turn, a cancel of a task not set in this room is answered as not found, before any gate
-    or card; None for every other call, and outside a room's live turn."""
-    turn = live_room()
-    if action_name != CANCEL or turn is None or not isinstance(params, dict):
-        return None
-    from services.rooms.schedules import this_rooms_task
+def _this_rooms(action_name: str) -> Optional[Tuple[Callable[..., Any], str, Callable[[Any], Dict[str, Any]]]]:
+    """For a cancel of work set from a room: how this room's own is read, the id it names, the answer for any
+    other; None for every other call."""
+    if action_name == CANCEL:
+        from services.rooms.schedules import this_rooms_task
 
-    status = await run_in_threadpool(this_rooms_task, executor.db, executor.workspace_id, turn.room_id,
-                                     params.get("task_id"))
-    return None if status is not None else not_found(params.get("task_id"))
+        return this_rooms_task, "task_id", not_found
+    if action_name == CANCEL_WATCH:
+        from modules.tools.discovery.room_watches import watch_not_found
+        from services.rooms.watches import this_rooms_watch
+
+        return this_rooms_watch, "watch_id", watch_not_found
+    return None
+
+
+async def kept_to_this_rooms_work(executor: Any, action_name: str, params: Any) -> Optional[Dict[str, Any]]:
+    """In a room's live turn, a cancel of a scheduled task or a Watch not set in this room is answered as not
+    found, before any gate or card; None for every other call, and outside a room's live turn."""
+    turn, reads = live_room(), _this_rooms(action_name)
+    if reads is None or turn is None or not isinstance(params, dict):
+        return None
+    this_rooms, key, not_this_rooms = reads
+    found = await run_in_threadpool(this_rooms, executor.db, executor.workspace_id, turn.room_id, params.get(key))
+    return None if found is not None else not_this_rooms(params.get(key))
 
 
 def why_not_here(db: Any, workspace_id: Any, turn: RoomTurn, params: Dict[str, Any]) -> Optional[str]:
