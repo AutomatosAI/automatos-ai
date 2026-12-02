@@ -21,7 +21,6 @@ and ``BUILT_IN_GATE_ATTR`` (the module's id), which the mount checks on every ro
 """
 from __future__ import annotations
 
-import logging
 from typing import Any, Callable, Optional
 
 from fastapi import Depends, HTTPException, Request, status
@@ -38,8 +37,6 @@ from services.module_host.ids import KEY_SEPARATOR
 from services.module_host.packages import package_of
 from services.module_host.states import ModuleState, state_of
 from services.module_host.visible import SERVER_KEY_LANE, caller_role
-
-logger = logging.getLogger(__name__)
 
 # Stamped on every permission gate a host makes, valued with its module's id: the mount finds it on each route.
 BUILT_IN_GATE_ATTR = "_built_in_module_permission"
