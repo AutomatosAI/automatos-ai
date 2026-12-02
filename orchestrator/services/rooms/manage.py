@@ -14,7 +14,7 @@ pass a limit.
   in the same transaction (``_hand_over``). A room with no people left, or only viewers, stays, with
   its agents; only ``rooms:manage`` can manage it then.
 * ``rename_room`` / ``delete_room``: deleting removes the room's messages and memberships with it (the
-  foreign keys cascade).
+  foreign keys cascade), and cancels the scheduled tasks set in it in the same transaction.
 
 Who may do each is the routes' check (``services.rooms.access``); what a member is shown as is
 ``services.rooms.roster``.
@@ -37,6 +37,7 @@ from services.rooms.audit import (
 from services.rooms.eligibility import JoinRefused, check_limits, check_member
 from services.rooms.members import MemberRefused, add_member, mark_left
 from services.rooms.roster import shown_rows
+from services.rooms.schedules import cancel_the_rooms_tasks
 
 LISTED_TWICE = "A member is listed twice."
 
@@ -186,8 +187,10 @@ def rename_room(db: Any, room: Any, *, actor_id: Optional[int], title: str) -> C
 
 
 def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
-    """``room`` deleted, with its messages and memberships (the foreign keys cascade); committed."""
+    """``room`` deleted, with its messages and memberships (the foreign keys cascade), and the work set from it
+    that would run later cancelled (``services.rooms.schedules``); committed together."""
     notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
+    cancel_the_rooms_tasks(db, room)
     db.query(Chat).filter(Chat.id == room.id, Chat.kind == CHAT_KIND_ROOM).delete(synchronize_session=False)
     commit_audited(db, room, actor_user_id=actor_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})
 

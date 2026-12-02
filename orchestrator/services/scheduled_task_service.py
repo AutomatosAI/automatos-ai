@@ -478,6 +478,10 @@ class ScheduledTaskService:
             # Board delivery: the ticket goes on the board, the dispatcher runs it.
             ScheduledTaskService._file_board_task(db, task, task_id)
             return
+        from services.rooms.schedules import is_a_rooms_task, runs_in_its_room
+        if is_a_rooms_task(db, task):  # PRD-289 §5.11: re-checked, then run and posted under the room's mark
+            await runs_in_its_room(db, task, task_id, ScheduledTaskService._trigger_agent_chat)
+            return
         # Trigger agent chat via internal API. PRD-252 R4: a schedule's id never
         # follows a '#', which now means a ticket's number.
         await ScheduledTaskService._trigger_agent_chat(
