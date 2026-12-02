@@ -35,11 +35,16 @@ describe('PRD-288 §10.4 — building the map from the pages files', () => {
     ['a module id with no slug', source('automatos', ['overview']), 'automatos'],
     ['a module id with a capital', source('Automatos.example', ['overview']), 'Automatos.example'],
     ['a slug ending in a hyphen', source('automatos.example-', ['overview']), 'automatos.example-'],
+    ['a slug with two hyphens in a row', source('acme.a--b', ['overview']), 'acme.a--b'],
     ['a page id with a slash', source('automatos.example', ['a/b']), 'a/b'],
     ['a page id starting with a digit', source('automatos.example', ['1st']), '1st'],
     ['a page id of 33 characters', source('automatos.example', [`a${'b'.repeat(32)}`]), 'abbb'],
   ])('refuses %s, naming it', (_label, bad, named) => {
     expect(() => builtInPageMap([bad])).toThrow(named)
+  })
+
+  it('takes a slug with a single hyphen', () => {
+    expect([...builtInPageMap([source('acme.a-b', ['overview'])]).keys()]).toEqual(['acme.a-b/overview'])
   })
 
   it('refuses a page that is not a lazy import, and a pages file with no PAGES', () => {

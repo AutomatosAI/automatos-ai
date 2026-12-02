@@ -13,7 +13,7 @@
  * module-plain-page.test.tsx.
  */
 import type { ReactNode } from 'react'
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -166,6 +166,28 @@ describe('a built-in screen that throws', () => {
     expect(screen.getByTestId('page-title')).toHaveTextContent('Incidents')
     expect(screen.getByTestId('main-layout')).toBeInTheDocument()
     expect(error).toHaveBeenCalledWith('[theme-host]', 'page', expect.any(Error))
+  })
+})
+
+describe('a built-in screen whose code failed to load', () => {
+  it('imports it again on "Try again" and then draws the screen', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const load = vi
+      .fn<() => Promise<{ default: () => unknown }>>()
+      .mockRejectedValueOnce(new Error('Loading chunk failed'))
+      .mockResolvedValue({ default: OverviewScreen })
+    registry.loaders.set(`${MODULE_ID}/overview`, load)
+    api.getModule.mockResolvedValue(rowWithPages())
+    renderAt()
+
+    expect(await screen.findByTestId(PAGE_ERROR_TEST_ID)).toHaveTextContent(PAGE_ERROR_TEXT)
+    expect(load).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByTestId('screen-overview')).toBeInTheDocument()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId(PAGE_ERROR_TEST_ID)).toBeNull()
   })
 })
 

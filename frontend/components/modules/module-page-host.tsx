@@ -17,6 +17,6 @@ import { builtInPageAt } from '@/lib/modules/module-pages'
 export function ModulePageHost({ moduleId, path }: { moduleId: string; path: string }) {
   const { data: row } = useModule(moduleId)
   const page = row ? builtInPageAt(row, path) : null
-  if (!row || page === null) return <ModulePlainPage moduleId={moduleId} />
+  if (!row || page === null) return <ModulePlainPage moduleId={moduleId} path={path} />
   return <BuiltInPage row={row} page={page} />
 }

@@ -54,6 +54,31 @@ describe('PRD-288 §10.4 — the built-in page at a path', () => {
   })
 })
 
+describe('PRD-288 §10.4 — the pages of a part that is left out', () => {
+  const leftOut: ModulePart = { ...PARTS_WITH_PAGES[1], left_out_for: 'acme.maps' }
+
+  it('are not listed, and no path finds them', () => {
+    const row = moduleRow({ parts: [PARTS_WITH_PAGES[0], leftOut] })
+    expect(builtInPagesOf(row)).toEqual([])
+    expect(builtInPageAt(row, '')).toBeNull()
+    expect(builtInPageAt(row, 'incidents')).toBeNull()
+  })
+
+  it('leave the pages of a part that is in as they were', () => {
+    const other: ModulePart = { ...PARTS_WITH_PAGES[1], socket: 'more', pages: [{ id: 'extra', path: 'extra', label: 'Extra', menu: false, href: '/m/automatos/example/extra' }] }
+    const row = moduleRow({ parts: [leftOut, other] })
+    expect(builtInPagesOf(row).map((page) => page.id)).toEqual(['extra'])
+    expect(builtInPageAt(row, 'extra')?.id).toBe('extra')
+    expect(builtInPageAt(row, 'incidents')).toBeNull()
+    expect(builtInPagesOf(rowWithPages())).toEqual(EXAMPLE_PAGES)
+  })
+
+  it('are read as in when an older server sends no left_out_for', () => {
+    const noField = { ...PARTS_WITH_PAGES[1], left_out_for: undefined } as unknown as ModulePart
+    expect(builtInPagesOf(moduleRow({ parts: [noField] }))).toEqual(EXAMPLE_PAGES)
+  })
+})
+
 describe("PRD-288 §10.4 — the menu core serves for a module's pages", () => {
   const menu = menuWithModule(CORE_MENU, MODULE_PAGES_SECTION)
 

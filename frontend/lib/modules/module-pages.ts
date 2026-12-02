@@ -3,10 +3,12 @@
  *
  * The rest of the address after the module's own (`[[...rest]]`) is the page's `path`: '' for the
  * module's own page. Only a built-in part's pages count: a part of another form has none, and a
- * row from a server older than Wave 2 sends no `pages` at all, which reads as none. A path no
- * built-in page names opens the host's own page, as it did before Wave 2.
+ * row from a server older than Wave 2 sends no `pages` at all, which reads as none. A part that is
+ * left out (`left_out_for` names a module that is absent) has no pages: the server's menu gives them
+ * no entry, and the browser does not draw them. A path no built-in page names opens the host's own
+ * page, as it did before Wave 2.
  */
-import type { ModulePartPage, ModuleRow } from './types'
+import type { ModulePart, ModulePartPage, ModuleRow } from './types'
 
 const BUILT_IN = 'built-in'
 
@@ -22,10 +24,15 @@ function isPage(value: unknown): value is ModulePartPage {
   return typeof page.id === 'string' && typeof page.path === 'string' && typeof page.label === 'string'
 }
 
-/** Every page the row's built-in parts name, in the manifest's order. */
+/** A part is left out while the module it waits for is absent; read defensively, an absent field is in. */
+function isLeftOut(part: ModulePart): boolean {
+  return part.left_out_for !== null && part.left_out_for !== undefined
+}
+
+/** Every page the row's built-in parts that are in name, in the manifest's order. */
 export function builtInPagesOf(row: Pick<ModuleRow, 'parts'>): readonly ModulePartPage[] {
   return row.parts.flatMap((part) =>
-    part.form === BUILT_IN && Array.isArray(part.pages) ? part.pages.filter(isPage) : [],
+    part.form === BUILT_IN && !isLeftOut(part) && Array.isArray(part.pages) ? part.pages.filter(isPage) : [],
   )
 }
 

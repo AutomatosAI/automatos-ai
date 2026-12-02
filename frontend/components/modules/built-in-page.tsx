@@ -37,21 +37,38 @@ type LazyScreen = LazyExoticComponent<ComponentType>
  */
 const LAZY_SCREENS = new WeakMap<BuiltInScreenLoader, LazyScreen>()
 
-function lazyScreen(load: BuiltInScreenLoader): LazyScreen {
+/**
+ * A rejected lazy component stays rejected (React caches it), so a screen whose code failed to load
+ * (an old tab after a deploy) could never be drawn again. The loader the lazy is made from drops its
+ * entry when the load fails, so the next draw makes a fresh lazy and imports again.
+ */
+export function lazyScreen(load: BuiltInScreenLoader): LazyScreen {
   const known = LAZY_SCREENS.get(load)
   if (known !== undefined) return known
-  const made = lazy(load)
+  const made: LazyScreen = lazy(() =>
+    load().catch((error: unknown) => {
+      if (LAZY_SCREENS.get(load) === made) LAZY_SCREENS.delete(load)
+      throw error
+    }),
+  )
   LAZY_SCREENS.set(load, made)
   return made
 }
 
-function BuiltInScreen({ load }: { load: BuiltInScreenLoader }) {
+/** The lazy is looked up here, inside the boundary, so "Try again" draws this again and finds a fresh one. */
+function ScreenBody({ load }: { load: BuiltInScreenLoader }) {
   const Screen = lazyScreen(load)
   return (
+    <Suspense fallback={<LoadingState variant="page" label={LOADING_PAGE} />}>
+      <Screen />
+    </Suspense>
+  )
+}
+
+function BuiltInScreen({ load }: { load: BuiltInScreenLoader }) {
+  return (
     <PageBoundary>
-      <Suspense fallback={<LoadingState variant="page" label={LOADING_PAGE} />}>
-        <Screen />
-      </Suspense>
+      <ScreenBody load={load} />
     </PageBoundary>
   )
 }

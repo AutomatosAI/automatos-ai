@@ -23,8 +23,8 @@ export interface BuiltInPagesSource {
 
 /** §9.1: a lower-case letter, then up to 19 letters or digits. */
 const NAMESPACE = '[a-z][a-z0-9]{0,19}'
-/** §9.1: a lower-case letter, then up to 29 letters, digits or hyphens, not ending in a hyphen. */
-const SLUG = '[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?'
+/** §9.1: a lower-case letter, then up to 29 letters, digits or hyphens, not ending in a hyphen and never two hyphens in a row. */
+const SLUG = '(?![a-z0-9-]*--)[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?'
 export const MODULE_ID_PATTERN = new RegExp(`^${NAMESPACE}\\.${SLUG}$`)
 /** §10.4: a lower-case letter, then up to 31 letters, digits or hyphens. */
 export const PAGE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
