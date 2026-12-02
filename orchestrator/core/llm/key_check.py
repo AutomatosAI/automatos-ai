@@ -15,18 +15,33 @@ import asyncio
 from datetime import datetime
 from typing import Any, Callable, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from config import config
 from core.llm import providers as provider_registry
 from core.llm.anthropic_workspace import workspace_headers
-from core.llm.endpoint_check import KeyCheckFailed
+from core.llm.endpoint_check import KEY_REFUSED_STATUSES, KeyCheckFailed
 
 # A customer's endpoint (Azure's, your own model server's) must answer the key check quickly or the save fails.
 AZURE_CHECK_TIMEOUT_SECONDS = 15.0
 KEY_VALID = "API key is valid"
-NO_LIVE_CHECK = "Key saved (live validation not available for this provider)"
 INVALID_KEY_CHARS = 200
+
+# Why a check failed (PRD-287 R4), which decides the state it may write (``core.llm.key_state``):
+FAILED_KEY = "key"  # the provider refused the key itself (HTTP 401 or 403)
+FAILED_CHECK = "check"  # a plain sentence that says the key may not be at fault (``KeyCheckFailed``)
+FAILED_ERROR = "error"  # any other error: the SDK's words, with no status that refuses the key
+
+
+class NotChecked(str):
+    """A message that saves a key without checking it: no live check, no address or endpoint to ask,
+    or an endpoint with no models list. It reads as the plain sentence it is."""
+
+
+NO_LIVE_CHECK = NotChecked("Key saved (live validation not available for this provider)")
+NO_ADDRESS = NotChecked("Key saved (no address to check it against)")
+NO_ENDPOINT = NotChecked("Key saved (no endpoint to check it against)")
+NO_MODELS_LIST = NotChecked("Key saved (this endpoint has no models list, so the key was not checked)")
 
 KeyCheck = Callable[[str, str, Optional[str], Optional[str]], str]
 
@@ -37,10 +52,36 @@ class ApiKeyValidation(BaseModel):
     The badge must never lie: a key is only trusted (``is_active`` / BYOK-enabled)
     when ``valid`` is True. The save response embeds this so the power-up card
     (US-013) renders the outcome in-flow, provider error text and all.
+
+    PRD-287 R4: ``checked`` is False when nothing was asked (``NotChecked``), and ``failure`` says why a
+    check failed (``FAILED_KEY``, ``FAILED_CHECK``, ``FAILED_ERROR``). Both stay on the server: the state
+    they decide is the key's own (``ApiKeyOut.check_status``).
     """
     valid: bool
     message: str
     tested_at: Optional[datetime] = None
+    checked: bool = Field(default=True, exclude=True)
+    failure: Optional[str] = Field(default=None, exclude=True)
+
+
+def refusal_status(exc: BaseException) -> Optional[int]:
+    """The HTTP status (401 or 403) with which the provider refused the key, read from the SDK error's
+    typed ``status_code`` on ``exc`` or the error it was raised from; None for any other failure."""
+    for link in (exc, exc.__cause__):
+        status = getattr(link, "status_code", None)
+        if isinstance(status, int) and status in KEY_REFUSED_STATUSES:
+            return status
+    return None
+
+
+def _failed(exc: Exception, tested_at: datetime) -> ApiKeyValidation:
+    """``valid=False`` in the provider's words, saying whether the key itself was refused."""
+    refused = refusal_status(exc) is not None
+    if isinstance(exc, KeyCheckFailed):  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
+        return ApiKeyValidation(valid=False, message=str(exc), tested_at=tested_at,
+                                failure=FAILED_KEY if refused else FAILED_CHECK)
+    return ApiKeyValidation(valid=False, message=f"Invalid key: {str(exc)[:INVALID_KEY_CHARS]}", tested_at=tested_at,
+                            failure=FAILED_KEY if refused else FAILED_ERROR)
 
 
 def _openai_compatible_models_list(provider: str) -> bool:
@@ -107,7 +148,7 @@ def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
 
     address = base_url or provider_registry.install_endpoint(spec.slug)
     if not address:
-        return "Key saved (no address to check it against)"
+        return NO_ADDRESS
     if not base_url:  # the install's own address: the operator's, never pinned
         list_models_at(address, raw_key, AZURE_CHECK_TIMEOUT_SECONDS)
         return KEY_VALID
@@ -124,7 +165,7 @@ def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspa
     """
     endpoint = base_url or config.AZURE_OPENAI_ENDPOINT
     if not endpoint:
-        return "Key saved (no endpoint to check it against)"
+        return NO_ENDPOINT
     from openai import OpenAI
     from core.llm.byok_endpoint import endpoint_http_client
     from core.llm.clients.azure_v1 import v1_base_url
@@ -139,7 +180,7 @@ def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspa
     except Exception as exc:  # noqa: BLE001 — re-raised unless the endpoint answered 404
         if getattr(exc, "status_code", None) != 404:
             raise
-        return "Key saved (this endpoint has no models list, so the key was not checked)"
+        return NO_MODELS_LIST
     return KEY_VALID
 
 
@@ -171,19 +212,18 @@ async def validate_provider_key(
     tested_at = datetime.utcnow()
     check = live_check_for(provider)
     if check is None:
-        return ApiKeyValidation(valid=True, message=NO_LIVE_CHECK, tested_at=tested_at)
+        return ApiKeyValidation(valid=True, message=NO_LIVE_CHECK, tested_at=tested_at, checked=False)
     try:
         # The check is a blocking network call (up to AZURE_CHECK_TIMEOUT_SECONDS at a dead address):
         # it runs in a worker thread so the event loop keeps serving every other request.
         message = await asyncio.to_thread(check, provider, raw_key, base_url, workspace_id)
-    except KeyCheckFailed as refused:  # PRD-285 §5.3: already a plain sentence; the key may not be at fault
-        return ApiKeyValidation(valid=False, message=str(refused), tested_at=tested_at)
     except Exception as e:  # noqa: BLE001 — a failed check is the answer: valid=False, in the provider's words
-        return ApiKeyValidation(valid=False, message=f"Invalid key: {str(e)[:INVALID_KEY_CHARS]}", tested_at=tested_at)
-    return ApiKeyValidation(valid=True, message=message, tested_at=tested_at)
+        return _failed(e, tested_at)
+    return ApiKeyValidation(valid=True, message=message, tested_at=tested_at,
+                            checked=not isinstance(message, NotChecked))
 
 
 __all__ = [
-    "AZURE_CHECK_TIMEOUT_SECONDS", "ApiKeyValidation", "KEY_VALID", "NO_LIVE_CHECK", "live_check_for",
-    "validate_provider_key",
+    "AZURE_CHECK_TIMEOUT_SECONDS", "ApiKeyValidation", "FAILED_CHECK", "FAILED_ERROR", "FAILED_KEY", "KEY_VALID",
+    "NO_LIVE_CHECK", "NotChecked", "live_check_for", "refusal_status", "validate_provider_key",
 ]

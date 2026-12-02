@@ -1,4 +1,3 @@
-
 """
 Database Models for Automatos AI System
 =======================================
@@ -27,6 +26,7 @@ from core.playbook_steps import steps_in_order
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
+from core.models.model_catalog_columns import UserApiKeyCheckColumns
 
 # Define PriorityLevel locally to avoid circular imports
 class PriorityLevel(str, Enum):
@@ -155,7 +155,7 @@ class WorkspaceModel(Base):
     )
 
 
-class UserApiKey(Base):
+class UserApiKey(UserApiKeyCheckColumns, Base):  # PRD-287 R4: the key's state
     """BYOK (Bring Your Own Key) — user-provided API keys per workspace."""
     __tablename__ = 'user_api_keys'
 

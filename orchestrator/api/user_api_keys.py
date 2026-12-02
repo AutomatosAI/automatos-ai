@@ -20,9 +20,11 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import UserApiKey
+from core.models.model_catalog_columns import KEY_NOT_CHECKED
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
+from core.llm import key_state
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
@@ -84,6 +86,10 @@ class ApiKeyOut(BaseModel):
     created_at: datetime
     # Populated only on the save response (US-006); None when listing keys.
     validation: Optional[ApiKeyValidation] = None
+    # PRD-287 R4: works | refused | not_checked, when, and the provider's own words for a refused key.
+    check_status: str = KEY_NOT_CHECKED
+    checked_at: Optional[datetime] = None
+    check_message: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -131,6 +137,7 @@ def _row_to_out(
         usage_count=row.usage_count or 0,
         created_at=row.created_at,
         validation=validation,
+        **key_state.state_out(row),
     )
 
 
@@ -262,10 +269,9 @@ async def add_api_key(
     encrypted = encryption.encrypt(raw_key)
 
     # PRD-222 US-006 — validate BEFORE the key is trusted (the badge must never
-    # lie). user_api_keys has no test_status/tested_at column and this branch
-    # spends the ONE migration elsewhere, so the resolver-visible truth is
-    # persisted where _resolve_api_key filters (is_active) and where the frontend
-    # BYOK badge reads (is_active); tested_at rides on last_used_at. A dead key is
+    # lie). The resolver-visible truth is persisted where _resolve_api_key filters
+    # (is_active) and where the frontend BYOK badge reads (is_active); PRD-287 R4
+    # adds the key's state (check_status, checked_at, check_message). A dead key is
     # stored is_active=False → it never resolves and never wears a "BYOK" badge.
     with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
         validation = await validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
@@ -281,6 +287,7 @@ async def add_api_key(
         is_active=validation.valid,
         usage_count=0,
         last_used_at=validation.tested_at if validation.valid else None,
+        **key_state.on_save(validation, raw_key),
     )
     db.add(row)
 
@@ -372,7 +379,11 @@ async def test_api_key(
         )
     if result.valid:
         row.last_used_at = result.tested_at or datetime.utcnow()
+        row.is_active = True  # PRD-287 R4: a key that passes Test is switched back on, as a passing Save
+        _enable_proven_key(db, ctx.workspace_id, row.provider)
+    if key_state.record_test(row, result, raw_key):  # False only when the key may not be at fault
         db.commit()
+        clear_cache()
     return ApiKeyTestResult(valid=result.valid, message=result.message, provider=row.provider)
 
 

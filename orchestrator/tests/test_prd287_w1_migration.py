@@ -1,0 +1,202 @@
+"""PRD-287 Wave 1: prd287_w1_key_state_and_facts_20261202, the lists lane's one migration.
+
+* The revision chains onto ``prd285_w4_models_per_workspace_20261202`` and is the one head both head pins
+  name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
+* US-102: ``user_api_keys`` gains ``check_status``, ``checked_at`` and ``check_message`` with
+  ``ADD COLUMN IF NOT EXISTS``, what the model declares, so a database ``create_all`` built is already there.
+  Existing keys get the state their columns tell: an active key with ``last_used_at`` works (checked
+  then), an inactive key is refused (checked when it was saved), any other key stays ``not_checked``. The
+  backfill only touches a row nobody has given a state, so a second run changes nothing.
+* The upgrade bounds its wait for a lock and sets it back to the default as its last statement. The
+  downgrade drops only the columns the revision added, with ``IF EXISTS``.
+* On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s
+  table, the backfill's states, a state the code wrote is kept, and the downgrade then the upgrade again.
+"""
+from __future__ import annotations
+
+import ast
+import importlib.util
+import re
+import uuid
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
+
+import core.models  # noqa: F401  (registers every table on Base)
+from core.models.core import UserApiKey
+
+ORCH = Path(__file__).resolve().parents[1]
+VERSIONS = ORCH / "alembic" / "versions"
+REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
+MIGRATION = VERSIONS / f"{REVISION}.py"
+SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
+DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
+KEY_COLUMNS = ("check_status", "checked_at", "check_message")
+DESTRUCTIVE = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP TABLE|RENAME|INSERT INTO)\b", re.IGNORECASE)
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(f"{MIGRATION.stem}_{uuid.uuid4().hex[:8]}", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _statements(step: str) -> list:
+    """What ``step`` sends, through an ``op`` with no connection, as in offline mode."""
+    module = _module()
+    statements: list = []
+    module.op = SimpleNamespace(execute=statements.append)
+    getattr(module, step)()
+    return statements
+
+
+def _parents(down) -> list:
+    return list(down) if isinstance(down, (list, tuple)) else [down] if down else []
+
+
+def _revisions() -> dict:
+    revisions = {}
+    for path in VERSIONS.glob("*.py"):
+        values = {}
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                if node.targets[0].id in ("revision", "down_revision"):
+                    values[node.targets[0].id] = ast.literal_eval(node.value)
+        if isinstance(values.get("revision"), str):
+            revisions[values["revision"]] = values.get("down_revision")
+    return revisions
+
+
+# --------------------------------------------------------------------------- the file
+
+
+def test_the_revision_chains_onto_prd285_w4_and_is_the_one_head_both_pins_name():
+    module = _module()
+    assert (module.revision, module.down_revision) == (REVISION, PARENT)
+    revisions = _revisions()
+    assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
+    assert heads == {REVISION}
+    single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
+    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
+    assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
+    assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
+
+
+def test_the_upgrade_bounds_its_wait_adds_the_key_columns_if_missing_and_backfills_untouched_rows():
+    statements = _statements("upgrade")
+    assert statements[0] == SET_TIMEOUT and statements[-1] == DEFAULT_TIMEOUT
+    added = [s for s in statements if s.startswith("ALTER TABLE user_api_keys ADD COLUMN IF NOT EXISTS")]
+    assert [s.split()[8] for s in added] == list(KEY_COLUMNS)
+    backfill = [s for s in statements if s.startswith("UPDATE user_api_keys")]
+    assert len(backfill) == 2
+    assert all("check_status = 'not_checked' AND checked_at IS NULL" in s for s in backfill)
+    assert not [s for s in statements if DESTRUCTIVE.search(s)]
+
+
+def test_the_downgrade_drops_only_the_key_columns_it_added():
+    assert _statements("downgrade") == [
+        f"ALTER TABLE user_api_keys DROP COLUMN IF EXISTS {column};" for column in reversed(KEY_COLUMNS)
+    ]
+
+
+def test_the_model_declares_what_the_upgrade_adds():
+    ddl = str(CreateTable(UserApiKey.__table__).compile(dialect=postgresql.dialect()))
+    assert "check_status VARCHAR(20) DEFAULT 'not_checked' NOT NULL" in ddl
+    assert "checked_at TIMESTAMP WITHOUT TIME ZONE" in ddl
+    assert "check_message VARCHAR(300)" in ddl
+
+
+def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
+    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter, ``%`` is doubled."""
+    for statement in _statements("upgrade") + _statements("downgrade"):
+        assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
+
+
+# --------------------------------------------------------------------------- Postgres (CI)
+
+
+@pytest.fixture
+def pg(db_session, seed_workspace):
+    """The table ``create_all`` built and one workspace; rolled back with ``db_session``."""
+    db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
+    return SimpleNamespace(db=db_session, workspace=seed_workspace())
+
+
+def _run(db, step: str) -> None:
+    module = _module()
+    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
+    getattr(module, step)()
+
+
+def _key(db, workspace_id, *, active, used=None, created=datetime(2026, 1, 5), state=None) -> int:
+    """A key row as an older revision left it (no state), or with ``state`` the code wrote."""
+    status, checked_at = state or ("not_checked", None)
+    return db.execute(text(
+        "INSERT INTO user_api_keys (workspace_id, provider, encrypted_key, is_active, last_used_at, created_at, "
+        "check_status, checked_at) VALUES (CAST(:ws AS uuid), 'openai', 'stored', :active, :used, :created, "
+        ":status, :checked_at) RETURNING id"),
+        {"ws": workspace_id, "active": active, "used": used, "created": created, "status": status,
+         "checked_at": checked_at}).scalar_one()
+
+
+def _state(db, key_id: int) -> tuple:
+    return tuple(db.execute(text("SELECT check_status, checked_at, check_message FROM user_api_keys WHERE id = :id"),
+                            {"id": key_id}).one())
+
+
+def _columns(db) -> set:
+    return set(db.execute(text("SELECT column_name FROM information_schema.columns "
+                               "WHERE table_name = 'user_api_keys'")).scalars())
+
+
+def test_over_create_all_the_upgrade_gives_existing_keys_the_state_their_columns_tell(pg):
+    used = datetime(2026, 11, 20, 9, 30)
+    works = _key(pg.db, pg.workspace, active=True, used=used)
+    refused = _key(pg.db, pg.workspace, active=False)
+    unknown = _key(pg.db, pg.workspace, active=True)
+
+    _run(pg.db, "upgrade")
+
+    assert _state(pg.db, works) == ("works", used, None)
+    assert _state(pg.db, refused) == ("refused", datetime(2026, 1, 5), None)
+    assert _state(pg.db, unknown) == ("not_checked", None, None)
+
+
+def test_the_upgrade_twice_changes_nothing_and_keeps_a_state_the_code_wrote(pg):
+    written = datetime(2026, 12, 2, 8)
+    kept = _key(pg.db, pg.workspace, active=False, state=("works", written))
+    works = _key(pg.db, pg.workspace, active=True, used=datetime(2026, 11, 1))
+
+    _run(pg.db, "upgrade")
+    first = (_state(pg.db, kept), _state(pg.db, works))
+    _run(pg.db, "upgrade")
+
+    assert (_state(pg.db, kept), _state(pg.db, works)) == first
+    assert _state(pg.db, kept) == ("works", written, None)
+
+
+def test_after_the_upgrade_lock_timeout_is_back_to_its_default(pg):
+    _run(pg.db, "upgrade")
+    setting, default = pg.db.execute(text(
+        "SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
+    assert setting == default
+
+
+def test_the_downgrade_drops_the_key_columns_and_the_upgrade_puts_them_back(pg):
+    key_id = _key(pg.db, pg.workspace, active=True, used=datetime(2026, 11, 1))
+
+    _run(pg.db, "downgrade")
+    assert not set(KEY_COLUMNS) & _columns(pg.db)
+    assert pg.db.execute(text("SELECT is_active FROM user_api_keys WHERE id = :id"), {"id": key_id}).scalar_one()
+
+    _run(pg.db, "upgrade")
+    assert set(KEY_COLUMNS) <= _columns(pg.db)
+    assert _state(pg.db, key_id)[0] == "works"

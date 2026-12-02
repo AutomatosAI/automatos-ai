@@ -34,7 +34,7 @@ from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
 from .list_prices import list_rates
 
-from core.llm import failover, last_call, output_budget, own_server_errors, tool_use, usage_status
+from core.llm import failover, key_refusals, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 
@@ -848,9 +848,9 @@ class LLMManager:
     def _remember_refusal(self, exc: Exception) -> None:
         """F141: the provider refused this model for good (the typed error says so):
         record it for the route and for the agent that asked, whatever lane the
-        call came from (core.llm.model_refusals)."""
+        call came from (core.llm.model_refusals); any other failure, perhaps of the key (PRD-287 R4: key_refusals)."""
         if getattr(exc, "definitive", False) is not True:
-            return
+            return key_refusals.note_failed_call(self, exc)  # checks a refused workspace key once more
         try:
             from .model_refusals import record_model_refusal
             from .usage_context import current_usage_scope
