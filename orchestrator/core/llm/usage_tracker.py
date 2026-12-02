@@ -185,8 +185,8 @@ def _own_server_price(provider: Optional[str]) -> Optional[Dict[str, Any]]:
 
 def _route_row(db, model_id: str, route: Optional[str], workspace_id: Any, own_key: Optional[bool] = None) -> Any:
     """The catalogue row of the route that served ``model_id``, or None. On a provider whose model names
-    are the customer's own (Azure) only the calling workspace's deployment, for a call on its own key,
-    never another workspace's row of the same name (PRD-287 US-204)."""
+    are the customer's own (Azure) the calling workspace's deployment for a call on its own key, then the
+    install's row of that name, never another workspace's row (``deployment_row``, PRD-287 US-204)."""
     from core.llm.own_server_models import deployment_row
     from core.llm.providers import model_is_deployment_name
     from core.models.core import LLMModel

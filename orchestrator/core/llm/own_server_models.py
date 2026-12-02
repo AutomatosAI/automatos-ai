@@ -203,15 +203,22 @@ def deployment_row(db: Any, model_id: str, workspace_id: Any, provider: Optional
     """The row a call for ``model_id`` on a provider whose names are the customer's own, other than
     ``own_server`` (Azure), is sized and priced by, or None (any other provider, or no such row).
 
-    The deployment ``workspace_id`` named, and only for a call on the workspace's own key
-    (:func:`on_own_key`): the row describes the workspace's own resource, so a call on the install's key
-    is never sized or priced by it."""
+    In order: the deployment ``workspace_id`` named, only for a call on the workspace's own key
+    (:func:`on_own_key`: the row describes the workspace's own resource, so a call on the install's key
+    is never sized or priced by it); then the install's row of that name on the provider (no workspace:
+    seeded, or kept from before named deployments); else None, and the reader reads by name as before."""
+    from core.models.core import LLMModel
+
     slug = normalize_slug(provider)
     if slug == OWN_SERVER or not model_is_deployment_name(slug):
         return None
-    if as_uuid(workspace_id) is None or not on_own_key(db, workspace_id, slug, own_key):
-        return None
-    return named_row(db, model_id, workspace_id, slug)
+    if as_uuid(workspace_id) is not None and on_own_key(db, workspace_id, slug, own_key):
+        named = named_row(db, model_id, workspace_id, slug)
+        if named is not None:
+            return named
+    return (db.query(LLMModel)
+            .filter(LLMModel.serving_provider == slug, LLMModel.model_id == model_id, install_rows_clause())
+            .first())
 
 
 def not_named_sentence(db: Any, model_id: str, workspace_id: Any, provider: Optional[str]) -> Optional[str]:

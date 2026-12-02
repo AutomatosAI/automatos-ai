@@ -7,8 +7,8 @@ the install's, with another window. Here:
 
 - :func:`sizing_row` is the row a reader sizes by: for ``own_server`` the row for the server that
   receives the call (``own_server_models.own_server_row``), for Azure the deployment the workspace
-  named for a call on its own key (``own_server_models.deployment_row``, PRD-287 US-204), for any
-  other provider, or none, the row
+  named for a call on its own key, then the install's row of that name (``own_server_models.deployment_row``,
+  PRD-287 US-204), for any other provider, or none, the row
   by name as before, never an ``own_server`` row and never a row a workspace named.
 - :func:`route_of` reads what a built ``LLMManager`` already knows (model, provider, workspace, the
   server its key sends to, the output budget of its next call) without a lookup.
@@ -60,7 +60,8 @@ def sizing_row(db: Any, model_id: str, provider: Any = None, workspace_id: Any =
     On ``own_server`` the row for the server that receives a call from ``workspace_id`` (None when
     the model has no row there, or the workspace's key cannot be read). On Azure the deployment
     ``workspace_id`` named, for a call on its own key (``own_key``: the call's ``is_byok``, or when not
-    known as the resolver would pick), else a read by name as before (PRD-287 US-204). Otherwise the
+    known as the resolver would pick), then the install's row of that name on Azure, else a read by name
+    as before (PRD-287 US-204). Otherwise the
     first row with this name that is not on ``own_server`` and that no workspace named: today's read by
     name, which never answers with one server's model or another workspace's deployment.
     """
@@ -78,7 +79,7 @@ def route_row(db: Any, model_id: str, provider: Any = None, workspace_id: Any = 
               own_key: Optional[bool] = None) -> Any:
     """The row for ``model_id`` on ``provider``'s route, else a row by name that is not on
     ``own_server``. On ``own_server`` only the row for the server that serves ``workspace_id``; on Azure
-    only the deployment ``workspace_id`` named, for a call on its own key (``sizing_row``)."""
+    the deployment ``workspace_id`` named for a call on its own key, then the install's (``sizing_row``)."""
     slug = provider_slug(provider)
     if slug == OWN_SERVER:
         return own_server_row(db, model_id, workspace_id)

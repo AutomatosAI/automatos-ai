@@ -9,7 +9,9 @@ workspace's own key, whatever the guard before the call did:
 - the sizes (``model_size.sizing_row`` and ``route_row``) and the context guard's window
   (``get_context_window``, which a built manager's route asks with its ``is_byok``);
 - where a reader is not told, the resolver's first tier answers (the workspace's own Azure key, its
-  switch on: ``own_server_models.on_own_key``).
+  switch on: ``own_server_models.on_own_key``);
+- after the workspace's own deployment comes the install's Azure row of that name (no workspace), then
+  the read by name as before; another provider's rows are read as before.
 
 In-memory SQLite over the real tables (``helpers_prd287_w2_azure``); no network.
 """
@@ -27,6 +29,7 @@ from core.llm import usage_tracker
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
 from core.llm.model_size import route_of, route_row, sizing_row
+from tests.helpers_prd285_w1_own_server import add_priced_model
 from tests.helpers_prd287_w2_azure import (
     AZURE,
     DEPLOYMENTS,
@@ -140,3 +143,69 @@ def test_a_reader_not_told_reads_the_deployment_while_the_workspaces_own_key_is_
 def test_another_provider_is_read_as_before(db, named):
     assert own.deployment_row(db, "gpt-4o", named, "openai", own_key=True) is None
     assert own.on_own_key(db, None, AZURE) is False
+
+
+# ── the install's own Azure rows ───────────────────────────────────────────
+
+
+INSTALL_PER_1K = 0.001
+
+
+def _install_row(db):
+    """An Azure row that belongs to the install (no workspace: seeded, or kept from before)."""
+    return add_priced_model(db, NAME, provider=AZURE, per_1k=INSTALL_PER_1K)
+
+
+def _is_the_installs(row) -> bool:
+    return row is not None and row.workspace_id is None and row.serving_provider == AZURE
+
+
+def test_a_call_on_the_installs_key_is_sized_and_priced_by_the_installs_row(db, named):
+    _install_row(db)
+
+    assert _is_the_installs(sizing_row(db, NAME, AZURE, named, own_key=False))
+    assert _is_the_installs(route_row(db, NAME, AZURE, named, own_key=False))
+    price = usage_tracker.resolve_price(db, NAME, AZURE, named, own_key=False)
+    assert (price["source"], price["input_per_1k"]) == ("route", pytest.approx(INSTALL_PER_1K))
+
+
+def test_a_call_with_no_workspace_is_sized_and_priced_by_the_installs_row(db, named):
+    _install_row(db)
+
+    assert _is_the_installs(sizing_row(db, NAME, AZURE, None))
+    assert usage_tracker.resolve_price(db, NAME, AZURE, None)["input_per_1k"] == pytest.approx(INSTALL_PER_1K)
+
+
+def test_on_its_own_key_the_workspaces_deployment_comes_before_the_installs_row(db, named):
+    _install_row(db)
+
+    assert _deployments_window(sizing_row(db, NAME, AZURE, named, own_key=True))
+    price = usage_tracker.resolve_price(db, NAME, AZURE, named, own_key=True)
+    assert price["input_per_1k"] == pytest.approx(PRICE_PER_1K)
+
+
+def test_on_its_own_key_with_no_deployment_of_the_name_the_installs_row_answers(db):
+    _install_row(db)
+    workspace = add_azure_workspace(db, name="Named nothing")
+
+    assert _is_the_installs(sizing_row(db, NAME, AZURE, workspace, own_key=True))
+    assert usage_tracker.resolve_price(db, NAME, AZURE, workspace, own_key=True)["source"] == "route"
+
+
+def test_with_no_azure_row_of_the_name_the_read_by_name_answers_as_before(db, named):
+    add_priced_model(db, NAME, provider="openrouter", per_1k=0.02)
+
+    row = sizing_row(db, NAME, AZURE, named, own_key=False)
+    assert (row.serving_provider, row.workspace_id) == ("openrouter", None)
+    price = usage_tracker.resolve_price(db, NAME, AZURE, named, own_key=False)
+    assert (price["source"], price["input_per_1k"]) == ("model", pytest.approx(0.02))
+
+
+def test_another_providers_route_row_is_read_as_before(db, named):
+    add_priced_model(db, "gpt-4o", provider="openai", per_1k=0.003)
+    _install_row(db)
+
+    row = route_row(db, "gpt-4o", "openai", named, own_key=True)
+    assert (row.serving_provider, row.model_id) == ("openai", "gpt-4o")
+    price = usage_tracker.resolve_price(db, "gpt-4o", "openai", named, own_key=True)
+    assert (price["source"], price["input_per_1k"]) == ("route", pytest.approx(0.003))
