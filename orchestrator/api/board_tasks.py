@@ -47,6 +47,7 @@ from services.board_task_view import board_dict, enrich_with_agents
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
 from services.board_events import board_event_stream, notify_board_event
+from services.rooms.delivery import room_listener  # PRD-289 W1: a room's events reach its members only
 from services.board_cancel import UNCANCELLABLE
 from services.board_drag_rules import (  # PRD-252 R6
     NO_AGENT_NO_PROGRESS,  # noqa: F401 — Auto's status tool and #1094's tests read it from here
@@ -379,10 +380,10 @@ async def stream_board_events(
     (Q42): the shared hybrid auth is untouched and no write scope is introduced.
     """
     workspace_id = str(ctx.workspace_id)
-
+    listener = await room_listener(ctx)  # who listens, once, off the loop; never the request's session
     return StreamingResponse(
         board_event_stream(
-            workspace_id, heartbeat_seconds=config.BOARD_SSE_HEARTBEAT_SECONDS
+            workspace_id, heartbeat_seconds=config.BOARD_SSE_HEARTBEAT_SECONDS, listening_as=listener,
         ),
         media_type="text/event-stream",
         headers={

@@ -1,11 +1,16 @@
-"""PRD-289 Wave 1 (§5.7): a room's event on the workspace's stream, and the stream that sends none yet.
+"""PRD-289 Wave 1 (§5.7): a room's event on the workspace's stream, sent to the room's members only.
 
 * ``notify_room_event`` fires ``pg_notify`` on the board channel, in a savepoint, with the payload
   ``{workspace_id, chat_id, message_id, event: "room_changed"}`` and no ``user_id``; a NOTIFY that fails
   never reaches the caller.
-* ``frame_for_payload`` drops every ``room_changed`` event, the caller's own workspace's included:
-  a room's event is for its members, and the stream does not check membership yet (fail closed).
+* ``frame_for_payload`` frames a ``room_changed`` event only when the stream's predicate says its
+  listener receives that room's event (US-107; the membership read behind the predicate is
+  ``services.rooms.delivery``, proven in ``test_prd289_w1_room_event_delivery.py``). With no
+  predicate it sends none (fail closed), and another workspace's room event is never sent.
   ``chat_changed``, ``suggestion_changed`` and the board refresh are forwarded as before.
+
+The foundation's test that the stream dropped every room event was written to be replaced by this
+rule, and is: what the primitive sends now reaches a member, and nobody else.
 
 No database: the session is mocked, and the stream's routing is the pure ``frame_for_payload``.
 """
@@ -52,19 +57,25 @@ def test_a_failed_notify_never_reaches_the_caller(caplog):
     assert "pg_notify failed for room room-1" in caplog.text
 
 
-def test_the_stream_drops_a_room_event_even_for_its_own_workspace():
+def test_with_no_predicate_the_stream_sends_no_room_event_and_never_another_workspaces():
     ws = str(uuid.uuid4())
     payload = json.dumps({"workspace_id": ws, "chat_id": "room-1", "message_id": "m-1", "event": ROOM_CHANGED})
-    assert frame_for_payload(payload, ws) is None
-    assert frame_for_payload(payload, str(uuid.uuid4())) is None
+    assert frame_for_payload(payload, ws) is None  # fail closed: nobody said this listener is a member
+    assert frame_for_payload(payload, str(uuid.uuid4()), lambda _chat: True) is None
 
 
-def test_what_the_primitive_sends_is_what_the_stream_drops():
+def test_what_the_primitive_sends_reaches_a_member_and_nobody_else():
     db = MagicMock()
-    ws = str(uuid.uuid4())
-    notify_room_event(db, workspace_id=ws, chat_id=uuid.uuid4(), message_id=uuid.uuid4())
+    ws, chat, message = str(uuid.uuid4()), uuid.uuid4(), uuid.uuid4()
+    notify_room_event(db, workspace_id=ws, chat_id=chat, message_id=message)
     (_, params), _ = db.execute.call_args
-    assert frame_for_payload(params["payload"], ws) is None
+
+    frame = frame_for_payload(params["payload"], ws, lambda asked: asked == str(chat))
+
+    assert frame.startswith("event: room_changed\n")
+    assert json.loads(frame.split("data: ", 1)[1]) == {
+        "workspace_id": ws, "chat_id": str(chat), "message_id": str(message), "event": ROOM_CHANGED}
+    assert frame_for_payload(params["payload"], ws, lambda _chat: False) is None
 
 
 def test_the_other_events_are_forwarded_as_before():
