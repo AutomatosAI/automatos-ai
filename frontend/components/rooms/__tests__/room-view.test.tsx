@@ -1,0 +1,100 @@
+/**
+ * PRD-289 Wave 1 (US-108) — the open room: a room viewer reads but gets no composer; a member writes; the owner
+ * (or a workspace manager) gets Rename and Delete; a room that is gone says so; another person's mention being
+ * answered (`turnInFlight`) shows a line, but not while this person is the one streaming.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import React from 'react'
+import type { Room } from '@/lib/rooms/types'
+
+const state = vi.hoisted(() => ({
+  room: null as unknown,
+  error: null as unknown,
+  sending: false,
+}))
+
+vi.mock('@/hooks/use-open-room', () => ({
+  useOpenRoom: () => ({
+    detail: { data: state.room, error: state.error, isInitialLoading: false, refetch: vi.fn() },
+    messages: { messages: [], hasMore: false, nextBefore: null, loaded: true, error: null, loadingEarlier: false, reloadLatest: vi.fn(), loadEarlier: vi.fn() },
+    send: { own: null, turns: [], sending: state.sending, send: vi.fn(), stop: vi.fn() },
+    changed: vi.fn(),
+  }),
+}))
+vi.mock('@/hooks/use-profile', () => ({ useProfile: () => ({ data: { id: 5, name: 'Rita', email: 'rita@example.test' } }) }))
+vi.mock('@/lib/auth-edition', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/auth-edition')>()), isLocal: false }))
+
+import { AGENT_ANSWERING } from '../room-message-list'
+import { COMPOSER_LABEL } from '../room-composer'
+import { READ_ONLY, ROOM_GONE_TITLE, RoomView } from '../room-view'
+
+function room(myRole: string | null, extra: Partial<Room> = {}): Room {
+  return {
+    id: 'r1',
+    title: 'Launch',
+    roomKind: 'channel',
+    createdAt: null,
+    updatedAt: null,
+    myRole,
+    memberCount: 2,
+    peopleCount: 1,
+    agentCount: 1,
+    members: [
+      { type: 'user', id: 5, name: 'Rita', role: myRole ?? 'member', addedAt: null },
+      { type: 'agent', id: 7, name: 'Auto', role: 'member', addedAt: null },
+    ],
+    ...extra,
+  }
+}
+
+function show(workspaceRole = 'editor') {
+  render(<RoomView roomId="r1" workspaceId="w1" workspaceRole={workspaceRole} onBack={vi.fn()} onGone={vi.fn()} />)
+}
+
+afterEach(() => {
+  cleanup()
+  Object.assign(state, { room: null, error: null, sending: false })
+})
+
+describe('RoomView', () => {
+  it('gives a room viewer no composer', () => {
+    state.room = room('viewer')
+    show()
+    expect(screen.queryByLabelText(COMPOSER_LABEL)).toBeNull()
+    expect(screen.getByText(READ_ONLY)).toBeTruthy()
+  })
+
+  it('gives a member the composer, and no room actions', () => {
+    state.room = room('member')
+    show()
+    expect(screen.getByLabelText(COMPOSER_LABEL)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Room actions' })).toBeNull()
+  })
+
+  it('gives the room’s owner, or a workspace admin, the room actions', () => {
+    state.room = room('owner')
+    show()
+    expect(screen.getByRole('button', { name: 'Room actions' })).toBeTruthy()
+    cleanup()
+    state.room = room('member')
+    show('admin')
+    expect(screen.getByRole('button', { name: 'Room actions' })).toBeTruthy()
+  })
+
+  it('says a room is gone when the read answers 404', () => {
+    state.error = Object.assign(new Error('HTTP 404'), { status: 404, body: { detail: 'Room not found' } })
+    show()
+    expect(screen.getByText(ROOM_GONE_TITLE)).toBeTruthy()
+  })
+
+  it('shows that an agent is answering, unless this person is the one streaming', () => {
+    state.room = room('member', { turnInFlight: true })
+    show()
+    expect(screen.getByText(AGENT_ANSWERING)).toBeTruthy()
+    cleanup()
+    state.sending = true
+    show()
+    expect(screen.queryByText(AGENT_ANSWERING)).toBeNull()
+  })
+})
