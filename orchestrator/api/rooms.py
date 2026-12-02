@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from api.rooms_common import CREATE_ROOMS, POST_IN_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
 from api.rooms_models import CreateRoomRequest, PostMessageRequest
-from api.rooms_turns import checked_agents, stop_turns, turn_in_flight, turn_plan, turns_stream
+from api.rooms_turns import MESSAGE_ID_HEADER, checked_agents, stop_turns, turn_in_flight, turn_plan, turns_stream
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
@@ -56,6 +56,9 @@ MESSAGES_PAGE_MAX = 100
 NO_WORDS = "Search for at least one word."
 # A room's viewers read; its owners and members post (PRD-289 §5.2).
 POSTING_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})
+# The headers a browser on another origin must read (``main.py`` exposes them through CORS): a post's stream
+# names the person's saved message by ``MESSAGE_ID_HEADER``.
+ROOM_HEADERS = (MESSAGE_ID_HEADER,)
 VIEWERS_READ = "A viewer in this room can read it but not post."
 
 
@@ -109,7 +112,8 @@ def get_room(
 ) -> Dict[str, Any]:
     """The room, its members, the caller's room role, and whether an agent's turn runs in it now."""
     opened = room_for_member(db, ctx, room_id)
-    return {**reads.room_detail(db, opened.room, opened.member.role), "turnInFlight": turn_in_flight(str(opened.room.id))}
+    detail = reads.room_detail(db, opened.room, opened.member.role)
+    return {**detail, "turnInFlight": turn_in_flight(str(opened.room.id))}
 
 
 @router.get("/{room_id}/messages")
