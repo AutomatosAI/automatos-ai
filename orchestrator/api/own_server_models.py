@@ -185,7 +185,7 @@ def add_model(
     try:
         row = own.add_row(db, workspace_id, fields)
         db.commit()
-    except IntegrityError as clash:  # another add of the same name landed first
+    except IntegrityError as clash:  # another add of this name to this workspace landed first
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT,
                             own.name_taken_sentence(db, model_id, workspace_id) or own.NO_SERVER) from clash

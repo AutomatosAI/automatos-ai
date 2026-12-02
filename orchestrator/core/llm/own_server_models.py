@@ -3,7 +3,9 @@
 A model on your own model server is an ``llm_models`` row with ``serving_provider="own_server"``.
 A row with a workspace describes that workspace's own server (added through the routes in
 ``api/own_server_models.py``); a row with no workspace describes the install's server (seeded from
-``OWN_MODEL_MODELS`` by ``core/llm/own_server_catalog.py``).
+``OWN_MODEL_MODELS`` by ``core/llm/own_server_catalog.py``). A name is once per server (§5.12): the
+install's list holds it once and each workspace once, so two workspaces, and the install, may each
+have a model of one name with a size of its own.
 
 **A call uses the row for the server that receives it.** A workspace whose own key carries an
 address sends its calls there, so only that workspace's row counts; any other call goes to the
@@ -48,6 +50,7 @@ KEY_UNREADABLE = "Your model server's key could not be read. Save it again in Se
 CHECK_FAILED = "The models on your own model server could not be checked just now. Try again."
 NOT_YOURS = "That model is not on your own model server."
 NAME_FIXED = "A model's name can't be changed. Remove it and add it again under the new name."
+ALREADY_ADDED = "{model_id} is already added."
 NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
@@ -329,20 +332,19 @@ def added_names(db: Any, workspace_id: Any) -> set:
 
 
 def name_taken_sentence(db: Any, model_id: str, workspace_id: Any) -> Optional[str]:
-    """Why ``model_id`` cannot be added on ``own_server`` (one row per name until Wave 4), or None."""
+    """Why ``model_id`` cannot be added to this workspace's own server, or None: the workspace has
+    already added a model of that name. A model of the same name in another workspace, or in the
+    install's list, describes another server and is no clash (PRD-285 §5.12)."""
     from core.models.core import LLMModel
 
-    holder = (db.query(LLMModel)
-              .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.model_id == model_id).first())
-    if holder is None:
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
         return None
-    if holder.workspace_id is None:
-        return (f"{model_id} is already in this install's list of models on its own server "
-                "(OWN_MODEL_MODELS). For now a model name can be used only once on an install.")
-    if as_uuid(holder.workspace_id) == as_uuid(workspace_id):
-        return f"{model_id} is already added."
-    return (f"Another workspace on this install already has a model called {model_id}. "
-            "For now a model name can be used only once on an install.")
+    held = (db.query(LLMModel.id)
+            .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.model_id == model_id,
+                    LLMModel.workspace_id == workspace)
+            .first())
+    return ALREADY_ADDED.format(model_id=model_id) if held is not None else None
 
 
 def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, supports_functions: bool,
@@ -423,7 +425,7 @@ def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
 
 
 __all__ = [
-    "ACTIVE", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
+    "ACTIVE", "ALREADY_ADDED", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
     "NOT_YOURS", "NO_SERVER", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
