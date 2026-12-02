@@ -109,6 +109,9 @@ class ApiKeyOut(BaseModel):
     check_status: str = KEY_NOT_CHECKED
     checked_at: Optional[datetime] = None
     check_message: Optional[str] = None
+    # PRD-287 §4.5: the endpoint or address saved with the key (Azure, your own model server), for the
+    # people who manage keys only; None for everyone else and for a provider that takes none.
+    base_url: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -156,6 +159,7 @@ def _row_to_out(
         usage_count=row.usage_count or 0,
         created_at=row.created_at,
         validation=validation,
+        base_url=getattr(row, "base_url", None) if with_words else None,
         **key_state.state_out(row, with_words=with_words),
     )
 
