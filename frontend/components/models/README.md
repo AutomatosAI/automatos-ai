@@ -1,0 +1,89 @@
+# Models: the closed field, the popup and the several-at-once form
+
+PRD-287 §4.4 (US-302). One component replaces every model picker in the app. It reads one route,
+`GET /api/marketplace/llm/catalog` (§4.3), through `apiClient`; search, filters and paging run on the
+server, sixty models at a time.
+
+## Using it on a screen
+
+The field takes the pair every model save stores today, and hands back the same pair, so a screen
+swaps its dropdown for the field without changing its save.
+
+```tsx
+import { ModelField } from '@/components/models/model-field'
+
+<Label>AI Model</Label>
+<ModelField
+  label="AI Model"
+  purpose="agent"                      // 'auto' for Auto's seat, 'list' to read
+  value={{ model_id: config.model_id, provider: config.provider }}
+  onChange={(modelId, servingProvider) => {
+    update('model_id', modelId)
+    update('provider', servingProvider)
+  }}
+/>
+```
+
+Optional props, for what only the screen knows:
+
+| Prop | When |
+|---|---|
+| `followsInstallDefault` | Auto has no model of its own and follows the install's default. |
+| `runningThroughLabel` | The model runs by fallback through another provider (R6): that provider's label. |
+| `setByInstall` | The install chose the model: the field is not changeable and says so. |
+| `disabled` | The person may not change it (a viewer). |
+
+The several-at-once form (the owner's limit list, the allowed-model lists, the cost comparison):
+
+```tsx
+import { ModelMultiPicker } from '@/components/models/model-multi-picker'
+
+<ModelMultiPicker
+  label="Models to compare"
+  purpose="list"
+  max={4}
+  value={routes}                       // { model_id, provider }[]
+  onChange={setRoutes}
+/>
+```
+
+Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the workspace's role).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `model-types.ts` | The read's types (mirrors `LLMModelOut`, `ProviderGroupOut`, `CatalogOut`), the route pair, the filters. Reason and note codes are an open set. |
+| `catalog-query.ts` | The route, the page size (60), the query key prefix `MODEL_CATALOG_KEY`, the request's parameters. |
+| `use-model-catalog.ts` | The popup's read: one purpose, a term, the filters, pages of sixty and more on request. |
+| `use-current-model.ts` | The field's read: the stored model by name on its provider; found, missing (retired or outside the lock), loading, failed. |
+| `use-key-permission.ts` | May this person add a key: `yes` (owner or admin), `no`, `unknown` while loading, `install` where the install keeps keys to itself (`workspace_keys`, D14). |
+| `group-models.ts` | The models grouped by serving provider: callable first, closed last, the suggested model first in its group. |
+| `model-facts.ts` | A model's facts, worded (D7): size, price, what it accepts, what it can do. |
+| `model-copy.ts` | Every label and sentence. Who pays in R5's words. Where the server sends a sentence, the screens show it. |
+| `field-view.ts` | What the field says: name, serving provider, who pays, and its state. |
+| `model-field.tsx` | The closed field: a labelled button that opens the popup. |
+| `model-popup.tsx` | The popup: a band when the model in use cannot run, then the list. |
+| `use-model-browser.ts` | The list's state: search (debounced), filters, "Show models without tool calling", open groups, the view. |
+| `model-browser.tsx` | Switches between the list, a model's details and the key form. |
+| `model-list.tsx` | Search, filters, count, groups, "Show more", footer; the arrow keys walk the rows. |
+| `catalog-filters.tsx` | The filter pills: accepts, can, who pays, only what can run now. |
+| `provider-group.tsx` | One provider's group; its header toggles it and announces its state. |
+| `closed-group.tsx` | A provider with no working key: the server's reason, what a key would add, Add a key or the ask line. |
+| `model-row.tsx` | One model: pick button (popup) or tick box (several-at-once), suggested mark, note, reason, Details. |
+| `model-details.tsx` | A model's details, facts only. |
+| `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |
+| `model-multi-picker.tsx` | The several-at-once form. |
+| `pick-mode.ts` | One or many; what is picked; the arrow-key walk. |
+
+The key form is `components/settings/api-key-form.tsx` (with `api-key-fields.tsx` and
+`use-add-api-key.ts`), shared with Settings' Add API Key dialog.
+
+Tests are in `__tests__/`, over an apiClient double that answers the routes in their wire shapes
+(`catalog-world.ts`).
+
+## Not here yet
+
+- "The workspace is limited" in the footer: the read does not say so until the limit (Wave 4).
+- The field does not work out on its own that a model runs by fallback: the screen passes
+  `runningThroughLabel` once Wave 4's read of agents that cannot run says which provider serves it.

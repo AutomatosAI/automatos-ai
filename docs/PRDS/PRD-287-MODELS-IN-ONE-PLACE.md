@@ -456,9 +456,10 @@ Every story ships with the test that fails without it. CI is the gate.
   - [x] The two model saves refuse a change to a model that is not callable; a save that keeps the agent's model passes, whatever its key's state.
   - Built additively (§4.3's as-built note): removing `is_installed` and `install_count` is left for the screens' pull request.
 - **US-302: The popup and the closed field** (§4.4), built from the design handoff.
-  - [ ] Search and filters run on the server; a model outside the first sixty is found by name.
-  - [ ] An owner or admin adds a key inside the popup and carries on; an editor sees the ask line and no button.
+  - [x] Search and filters run on the server; a model outside the first sixty is found by name.
+  - [x] An owner or admin adds a key inside the popup and carries on; an editor sees the ask line and no button.
   - [ ] Seen in a browser on a local install, with screenshots in the pull request.
+  - As built (no design round, owner's decision of 2 Dec 2026: the app's own components): `frontend/components/models/` (its README says how a screen uses the field). The key form moved out of Settings' Add API Key dialog into `components/settings/api-key-form.tsx`, which both draw. The registry type reads `workspace_keys` (D14): where the install keeps keys to itself nobody is offered a key or told to ask. Not yet drawn: "the workspace is limited" (the read says so from Wave 4), and a fallback is named only when the screen passes its provider (Wave 4's read). Nothing was run: the tests run in CI.
 - **US-303: In place everywhere.**
   - [ ] The three agent screens, Auto's settings and the two install-default cards draw the closed field; each of the three agent files is shorter than before.
   - [ ] An id that is not in the catalogue can no longer be saved as an install default.
