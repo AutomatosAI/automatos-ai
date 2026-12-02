@@ -5,7 +5,8 @@ and stores the module's package, replacing the one there (``services/module_host
 checks it). It answers with the module's row for the caller's workspace. A manifest alone makes the
 module known and not present, so a workspace can ask for it. ``DELETE`` removes the package and, in the
 same transaction, switches the module off and revokes its keys in every workspace; every workspace's row
-stays. A refusal is a 422 carrying what to change; nothing changes.
+stays. A refusal is a 422 carrying what to change; nothing changes. A second request adding the same
+new module at the same moment is a 409 with a sentence; nothing is stored.
 
 Both are for a system admin (``require_system_admin``), after a fresh sign-in check (``STEP_UP``):
 a package reaches the whole install, not one workspace. A workspace owner or admin whose system role
@@ -29,7 +30,7 @@ from core.auth.step_up import require_step_up
 from core.auth.super_admin import SYSTEM_ADMIN_ONLY, require_system_admin
 from core.database.database import get_db
 from services.module_host.errors import ManifestRefused
-from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
+from services.module_host.packages import Actor, PackageConflict, PackageRequest, add_package, remove_package
 from services.module_host.rows import module_row
 from services.module_host.states import state_of
 
@@ -38,7 +39,7 @@ router = APIRouter(prefix="/api/modules", tags=["modules"])
 # A package changes the whole install: a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes in the
 # hosted and enterprise editions (core/auth/step_up.py; the local edition passes), after the admin gate.
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
-NOT_FOUND, UNPROCESSABLE = 404, 422
+NOT_FOUND, CONFLICT, UNPROCESSABLE = 404, 409, 422
 NO_PACKAGE = "This install holds no package for that module."
 NO_WORKSPACE = "This request names no workspace to record the change in."
 
@@ -68,7 +69,8 @@ def _actor(db: Session, ctx: RequestContext) -> Actor:
 def put_module_package(module_id: str, body: PackageBody,
                        ctx: RequestContext = Depends(get_request_context_hybrid),
                        db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Add or replace the module's package; the module's row for this workspace. 422 says what to change."""
+    """Add or replace the module's package; the module's row for this workspace. 422 says what to change;
+    409 when another request added the same new module at the same moment."""
     _require_admin(ctx)
     request = PackageRequest(module_id=module_id, manifest=body.manifest, files=body.files,
                              signature=body.signature, services_confirmed=body.services_confirmed)
@@ -76,6 +78,8 @@ def put_module_package(module_id: str, body: PackageBody,
         package = add_package(db, request, _actor(db, ctx))
     except ManifestRefused as refused:
         raise HTTPException(status_code=UNPROCESSABLE, detail=refused.message) from None
+    except PackageConflict as conflict:
+        raise HTTPException(status_code=CONFLICT, detail=conflict.message) from None
     state = state_of(db, ctx.workspace_id, package)
     return module_row(db, ctx, state) if state is not None else {"id": package.module_id}
 

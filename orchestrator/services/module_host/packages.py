@@ -16,7 +16,9 @@ this order, and stores nothing until every check has passed:
    verifies; any other may be unsigned, and a signature that does not verify is refused.
 
 Every refusal is the host's one refusal, ``ManifestRefused``, with its code and a sentence for the
-operator. Then it stores one row for the module id, replacing the one there.
+operator. Then it stores one row for the module id, replacing the one there. Two requests adding the
+same new module at once can both find no row; the second one's insert meets the first's row, and it is
+``PackageConflict`` with a sentence (the route's 409), storing nothing.
 
 ``remove_package`` ends the module everywhere, in one transaction: under a lock on the package's row it
 switches the module off in every workspace that has it on (the rows stay, with the time it was switched
@@ -42,6 +44,7 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, FrozenSet, Mapping, Optional, Tuple
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import config
@@ -65,8 +68,19 @@ ACTOR_PERSON = "user"
 TEXT_ENCODING = "utf-8"
 
 ANOTHER_MODULES_PATH = "The manifest names the module {module}; add it at /api/modules/{module_id}/package."
+ADDED_AT_ONCE = ("{module} was added by another request at the same moment, so this package was not stored. "
+                 "Look at the module again, then send this package again to replace it.")
+UNIQUE_VIOLATION = "23505"  # Postgres's SQLSTATE for a row a unique index refuses
 TOO_LARGE = ("The package holds {size} bytes, and this install takes at most {limit} "
              "(MODULE_PACKAGE_MAX_BYTES).")
+
+
+class PackageConflict(Exception):
+    """Another request added the same new module at the same moment; nothing was stored. The route's 409."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -200,10 +214,28 @@ def _store(db: Session, manifest: Manifest, request: PackageRequest, files: Mapp
     details = {"version": manifest.version, "files": len(files), "signed_key_id": key_id,
                "services_confirmed": package.services_confirmed}
     db.add(audit_row(actor, action, manifest.id, details, name=manifest.name))
-    db.commit()
+    _commit_stored(db, action, manifest.id)
     db.refresh(package)
     logger.info("[module-host] package %s %s stored (%s)", manifest.id, manifest.version, action)
     return package
+
+
+def _commit_stored(db: Session, action: str, module_id: str) -> None:
+    """Commit the stored package; a new module another request added first is ``PackageConflict``."""
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if action != PACKAGE_ADDED or not _unique_violation(error):
+            raise
+        logger.warning("[module-host] package %s was added by two requests at once; the second is refused", module_id)
+        raise PackageConflict(ADDED_AT_ONCE.format(module=module_id)) from None
+
+
+def _unique_violation(error: IntegrityError) -> bool:
+    """Whether a unique index refused the write (psycopg2's ``pgcode``, psycopg's ``sqlstate``)."""
+    orig = error.orig
+    return (getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)) == UNIQUE_VIOLATION
 
 
 def audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, Any],
@@ -216,7 +248,8 @@ def audit_row(actor: Actor, action: str, module_id: str, details: Mapping[str, A
 
 
 __all__ = [
-    "AUDIT_RESOURCE", "PACKAGE_ADDED", "PACKAGE_REMOVED", "PACKAGE_REPLACED", "Actor", "PackageRequest",
+    "ADDED_AT_ONCE", "AUDIT_RESOURCE", "PACKAGE_ADDED", "PACKAGE_REMOVED", "PACKAGE_REPLACED", "Actor",
+    "PackageConflict", "PackageRequest",
     "add_package", "audit_row", "known_ids", "known_packages", "locked_package", "manifest_of", "package_of",
     "package_size",
     "remove_package", "switch_off_everywhere",

@@ -6,7 +6,8 @@
   adds, replaces and removes a package; a workspace owner, admin or editor whose system role is
   ``user`` is 403, as is a server key; the gate runs before the fresh sign-in check, which refuses a
   system admin without one in the hosted edition. A path id other than the manifest's, a manifest that
-  does not read, and a body of the wrong shape are 422; nothing is stored.
+  does not read, and a body of the wrong shape are 422; nothing is stored. Two requests adding the same
+  new module at the same moment: the second is a 409 with a sentence, and the first's package stays.
 * All four are plain ``def``, mounted from ``router_manifest.py`` and in ``reports/route-manifest.json``.
 
 Real Postgres, in a transaction rolled back at the end; the request context stands in for the caller.
@@ -31,7 +32,7 @@ from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.models.module_host import WorkspaceModule
 from router_manifest import MANIFEST_ROUTERS, RouterSpec
-from services.module_host import entitlement, states
+from services.module_host import entitlement, packages, states
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.packages import Actor, PackageRequest, add_package, package_of
 from tests import helpers_prd288_w1_modules as h
@@ -260,3 +261,17 @@ def test_a_manifest_that_does_not_read_is_422_with_its_message(db, ws, client_fo
 def test_a_body_without_a_manifest_is_422(db, ws, client_for):
     answer = client_for(_admin(db, ws)).put(_package_url(h.module_id()), json={"files": {}})
     assert answer.status_code == 422
+
+
+def test_a_second_request_adding_the_same_new_module_at_the_same_moment_is_409(db, ws, client_for, monkeypatch):
+    client = client_for(_admin(db, ws))
+    mid = h.module_id()
+    assert client.put(_package_url(mid), json=_body(h.manifest(mid))).status_code == 200
+    db.expunge_all()  # the second request's session never saw the first's row
+    monkeypatch.setattr(packages, "locked_package", lambda session, module_id, share: None)  # nor found it
+
+    answer = client.put(_package_url(mid), json=_body(h.manifest(mid, version="0.2.0")))
+
+    assert (answer.status_code, answer.json()["detail"]) == (409, packages.ADDED_AT_ONCE.format(module=mid))
+    db.expire_all()
+    assert package_of(db, mid).version == "0.1.0"
