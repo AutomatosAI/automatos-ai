@@ -6,7 +6,7 @@
  * mount or poll `/api/admin/analytics/dashboard` for them.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const roleRef = vi.hoisted(() => ({
@@ -60,22 +60,40 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/admin/analytics/dashboard?period=30d'))
   })
 
-  it('AnalyticsPage hides the Admin tab and switcher for an Enterprise install admin and never calls /api/admin/analytics/dashboard', () => {
+  it('AnalyticsPage hides Admin, Tools & Integrations tabs and switcher for an Enterprise install admin and never calls /api/admin/analytics/dashboard', () => {
     roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
     wrap(<AnalyticsPage />)
     expect(screen.getByText('OverviewBody')).toBeTruthy()
     expect(screen.queryByRole('tab', { name: /Admin/i })).toBeNull()
+    expect(screen.queryByRole('tab', { name: /Tools & Integrations/i })).toBeNull()
     expect(requestMock).not.toHaveBeenCalled()
   })
 
-  it('AnalyticsPage shows the Admin tab and workspace switcher for a super_admin', async () => {
+  it('AnalyticsPage shows Admin, Tools & Integrations tabs and switcher for a super_admin, and falls back to overview if super_admin is lost', async () => {
     roleRef.current = { systemRole: 'super_admin', isAdmin: true, isSuperAdmin: true, isLoading: false }
     requestMock.mockResolvedValue({
       overview: { total_cost: 0, total_tokens: 0, total_requests: 0, total_workspaces: 1, daily_average: 0, projected_monthly: 0 },
       workspaces: [],
     })
-    wrap(<AnalyticsPage />)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <AnalyticsPage />
+      </QueryClientProvider>,
+    )
+    const toolsTab = screen.getByRole('tab', { name: /Tools & Integrations/i })
     expect(screen.getByRole('tab', { name: /Admin/i })).toBeTruthy()
+    expect(toolsTab).toBeTruthy()
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/admin/analytics/dashboard?period=30d'))
+
+    fireEvent.click(toolsTab)
+    roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
+    rerender(
+      <QueryClientProvider client={client}>
+        <AnalyticsPage />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('tab', { name: /Tools & Integrations/i })).toBeNull()
+    expect(screen.getByText('OverviewBody')).toBeTruthy()
   })
 })

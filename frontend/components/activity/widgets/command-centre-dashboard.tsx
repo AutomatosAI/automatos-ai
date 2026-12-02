@@ -8,6 +8,8 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { useSystemRoleOptional } from '@/contexts/role-context'
 import { ScheduleWidget } from './schedule-widget'
 import { NeedsYouWidget } from './needs-you-widget'
 import { ActivityWidget } from './activity-widget'
@@ -63,6 +65,8 @@ const WIDGET_REGISTRY: WidgetDef[] = [
 const ALL_IDS = WIDGET_REGISTRY.map((w) => w.id)
 const DEFAULT_ORDER = ALL_IDS
 const DEFAULT_HIDDEN: string[] = WIDGET_REGISTRY.filter((w) => !w.defaultVisible).map((w) => w.id)
+// /api/kpi/* requires require_workspace_admin (owner/admin of this workspace, or super_admin).
+const KPI_WIDGET_IDS = new Set(['cost-tracker', 'agent-performance', 'playbook-metrics'])
 
 // ── Persistence ─────────────────────────────────────────────
 
@@ -100,12 +104,13 @@ function saveState(state: DashboardState) {
 interface WidgetBodyProps {
   widgetId: string
   period: string
+  kpiEnabled: boolean
   onViewAllActivity?: () => void
   onViewCalendar?: () => void
 }
 
 /** One widget by its registry id. Needs you has no period (F246). */
-function WidgetBody({ widgetId, period, onViewAllActivity, onViewCalendar }: WidgetBodyProps) {
+function WidgetBody({ widgetId, period, kpiEnabled, onViewAllActivity, onViewCalendar }: WidgetBodyProps) {
   switch (widgetId) {
     case 'needs-you':
       return <NeedsYouWidget />
@@ -118,11 +123,11 @@ function WidgetBody({ widgetId, period, onViewAllActivity, onViewCalendar }: Wid
     case 'agent-reports':
       return <AgentReportsWidget />
     case 'cost-tracker':
-      return <CostTrackerWidget period={period} />
+      return <CostTrackerWidget period={period} enabled={kpiEnabled} />
     case 'agent-performance':
-      return <AgentPerformanceWidget period={period} />
+      return <AgentPerformanceWidget period={period} enabled={kpiEnabled} />
     case 'playbook-metrics':
-      return <PlaybookMetricsWidget period={period} />
+      return <PlaybookMetricsWidget period={period} enabled={kpiEnabled} />
     case 'self-learning':
       return <SelfLearningHealthWidget />
     default:
@@ -132,6 +137,7 @@ function WidgetBody({ widgetId, period, onViewAllActivity, onViewCalendar }: Wid
 
 interface CustomizeControlsProps {
   isCustomizing: boolean
+  availableWidgets: WidgetDef[]
   visibleCount: number
   hiddenWidgets: string[]
   onToggleWidget: (widgetId: string) => void
@@ -141,7 +147,7 @@ interface CustomizeControlsProps {
 
 /** Customize, and while customising: the widget picker and Reset. */
 function CustomizeControls({
-  isCustomizing, visibleCount, hiddenWidgets, onToggleWidget, onReset, onToggleCustomize,
+  isCustomizing, availableWidgets, visibleCount, hiddenWidgets, onToggleWidget, onReset, onToggleCustomize,
 }: CustomizeControlsProps) {
   return (
     <div className="flex items-center justify-end gap-2">
@@ -152,7 +158,7 @@ function CustomizeControls({
             <PopoverTrigger asChild>
               <Button variant="ghost" size="sm" className="text-xs h-7">
                 <Eye className="w-3 h-3 mr-1" />
-                Widgets ({visibleCount}/{WIDGET_REGISTRY.length})
+                Widgets ({visibleCount}/{availableWidgets.length})
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-64 p-2">
@@ -160,7 +166,7 @@ function CustomizeControls({
                 Show / Hide Widgets
               </p>
               <div className="space-y-0.5 mt-1 max-h-[320px] overflow-y-auto">
-                {WIDGET_REGISTRY.map((w) => {
+                {availableWidgets.map((w) => {
                   const isHidden = hiddenWidgets.includes(w.id)
                   return (
                     <button
@@ -253,7 +259,35 @@ interface CommandCentreDashboardProps {
   onViewCalendar?: () => void
 }
 
+function useCanViewWorkspaceKpi(): boolean {
+  const roleContext = useSystemRoleOptional()
+  const workspaceContext = useWorkspaceOptional()
+  const workspaceRole = workspaceContext?.workspace?.role ?? null
+  return roleContext?.isSuperAdmin === true || workspaceRole === 'owner' || workspaceRole === 'admin'
+}
+
+function mergeSavedDashboardState(saved: DashboardState): {
+  order: string[]
+  hidden: string[]
+  sizes: Record<string, WidgetSize> | null
+} {
+  const knownIds = new Set(saved.order)
+  const newIds = ALL_IDS.filter((id) => !knownIds.has(id))
+  const order = [...saved.order.filter((id) => ALL_IDS.includes(id)), ...newIds]
+  const hidden = saved.hidden.filter((id) => ALL_IDS.includes(id))
+  if (!saved.sizes) return { order, hidden, sizes: null }
+  const sizes: Record<string, WidgetSize> = {}
+  for (const [id, size] of Object.entries(saved.sizes)) {
+    if (ALL_IDS.includes(id) && (size === 'third' || size === 'half' || size === 'two-thirds' || size === 'full')) {
+      sizes[id] = size
+    }
+  }
+  return { order, hidden, sizes }
+}
+
 export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalendar }: CommandCentreDashboardProps) {
+  const canViewKpi = useCanViewWorkspaceKpi()
+
   const [widgetOrder, setWidgetOrder] = useState<string[]>(DEFAULT_ORDER)
   const [hiddenWidgets, setHiddenWidgets] = useState<string[]>(DEFAULT_HIDDEN)
   const [sizeOverrides, setSizeOverrides] = useState<Record<string, WidgetSize>>({})
@@ -263,24 +297,11 @@ export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalend
   // Load saved state, merging in any new widgets that didn't exist before
   useEffect(() => {
     const saved = loadState()
-    if (saved) {
-      // Merge: keep saved order, append any new registry widgets at the end
-      const knownIds = new Set(saved.order)
-      const newIds = ALL_IDS.filter((id) => !knownIds.has(id))
-      const mergedOrder = [...saved.order.filter((id) => ALL_IDS.includes(id)), ...newIds]
-      setWidgetOrder(mergedOrder)
-      setHiddenWidgets(saved.hidden.filter((id) => ALL_IDS.includes(id)))
-      if (saved.sizes) {
-        // Drop any sizes for widgets no longer in the registry
-        const cleaned: Record<string, WidgetSize> = {}
-        for (const [id, size] of Object.entries(saved.sizes)) {
-          if (ALL_IDS.includes(id) && (size === 'third' || size === 'half' || size === 'two-thirds' || size === 'full')) {
-            cleaned[id] = size
-          }
-        }
-        setSizeOverrides(cleaned)
-      }
-    }
+    if (!saved) return
+    const merged = mergeSavedDashboardState(saved)
+    setWidgetOrder(merged.order)
+    setHiddenWidgets(merged.hidden)
+    if (merged.sizes) setSizeOverrides(merged.sizes)
   }, [])
 
   const persist = useCallback(
@@ -369,16 +390,23 @@ export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalend
     return map
   }, [])
 
+  // Widgets available to this role (hide /api/kpi/* widgets for non-admin members)
+  const availableWidgets = useMemo(
+    () => (canViewKpi ? WIDGET_REGISTRY : WIDGET_REGISTRY.filter((w) => !KPI_WIDGET_IDS.has(w.id))),
+    [canViewKpi],
+  )
+
   // Visible widgets in order
   const visibleWidgets = useMemo(
-    () => widgetOrder.filter((id) => !hiddenWidgets.includes(id)),
-    [widgetOrder, hiddenWidgets],
+    () => widgetOrder.filter((id) => !hiddenWidgets.includes(id) && (canViewKpi || !KPI_WIDGET_IDS.has(id))),
+    [widgetOrder, hiddenWidgets, canViewKpi],
   )
 
   return (
     <div className="space-y-3">
       <CustomizeControls
         isCustomizing={isCustomizing}
+        availableWidgets={availableWidgets}
         visibleCount={visibleWidgets.length}
         hiddenWidgets={hiddenWidgets}
         onToggleWidget={toggleWidget}
@@ -412,6 +440,7 @@ export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalend
               <WidgetBody
                 widgetId={widgetId}
                 period={period}
+                kpiEnabled={canViewKpi}
                 onViewAllActivity={onViewAllActivity}
                 onViewCalendar={onViewCalendar}
               />

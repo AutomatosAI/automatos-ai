@@ -11,6 +11,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useSystemRole } from '@/contexts/role-context'
 import { useOpenRouterCredits, useOpenRouterKeyInfo, useTriggerOpenRouterSync } from '@/hooks/use-unified-analytics'
 
 function formatCurrency(n: number): string {
@@ -31,6 +32,7 @@ function getUsageTextColor(percentage: number): string {
 }
 
 export function AnalyticsOpenRouterCredits() {
+  const { isSuperAdmin } = useSystemRole()
   const { data: credits, isLoading: creditsLoading } = useOpenRouterCredits()
   const { data: keyInfo, isLoading: keyInfoLoading } = useOpenRouterKeyInfo()
   const syncMutation = useTriggerOpenRouterSync()
@@ -77,15 +79,17 @@ export function AnalyticsOpenRouterCredits() {
             <CreditCard className="w-5 h-5 text-[hsl(var(--agent))]" />
             OpenRouter Credits
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => syncMutation.mutate()}
-            disabled={syncMutation.isLoading}
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${syncMutation.isLoading ? 'animate-spin' : ''}`} />
-            {syncMutation.isLoading ? 'Syncing...' : 'Sync Activity'}
-          </Button>
+          {isSuperAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isLoading}
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${syncMutation.isLoading ? 'animate-spin' : ''}`} />
+              {syncMutation.isLoading ? 'Syncing...' : 'Sync Activity'}
+            </Button>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">

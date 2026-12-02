@@ -40,7 +40,7 @@ import { GovernanceTab } from '@/components/command-center/governance-tab'
 import { useQuestions } from '@/hooks/use-approval-grants'
 import { useActivityStats } from '@/hooks/use-activity-api'
 import {
-  useActivationMetrics,
+  useWorkspaceActivation,
   useMissionSuccessRate,
   useErrorsBySubsystem,
   useWidgetEngagement,
@@ -160,16 +160,15 @@ export function ActivityPage() {
     { label: 'Needs Attention', value: liveStats?.needs_attention ?? 0, icon: AlertTriangle, iconColor: 'text-destructive' },
   ]
 
-  // PRD-142 Wave 0 (US-007) — "Is it working?" platform vitals over the real
-  // measurement endpoints. Per-primitive health (US-006) has no honest data
-  // source yet and renders as an explicit placeholder, not a fake green.
-  const { data: activation } = useActivationMetrics()
+  // PRD-142 Wave 0 (US-007) — "Is it working?" workspace vitals over the real
+  // measurement endpoints (ws_router, matching is-it-working-strip.tsx). Per-primitive
+  // health (US-006) has no honest data source yet and renders as an explicit placeholder.
+  const { data: activation } = useWorkspaceActivation()
   const { data: mission } = useMissionSuccessRate()
   const { data: errors } = useErrorsBySubsystem('24h')
   const { data: widget } = useWidgetEngagement('7d')
 
-  const totalWs = activation?.total_workspaces ?? 0
-  const activationPct = totalWs > 0 ? Math.round((activation?.rate ?? 0) * 100) : 0
+  const completedMissions = activation?.completed_missions ?? 0
 
   const missionTotal = mission?.total_executions ?? 0
   const missionPct = missionTotal > 0 ? Math.round(mission?.value ?? 0) : 0
@@ -185,8 +184,8 @@ export function ActivityPage() {
   const vitals: StatItem[] = [
     {
       label: 'Activation',
-      value: totalWs > 0 ? `${activationPct}%` : '—',
-      change: totalWs > 0 ? `${activation?.activated ?? 0}/${totalWs} workspaces` : 'No workspaces yet',
+      value: completedMissions > 0 ? completedMissions : '—',
+      change: activation?.activated ? 'Reached first value' : 'Awaiting first value',
       icon: Zap,
       iconColor: 'text-primary',
     },

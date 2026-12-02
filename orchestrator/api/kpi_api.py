@@ -2,8 +2,8 @@
 KPI API — Command Centre Dashboard Widgets
 ============================================
 
-4 endpoints returning pre-aggregated KPI data for frontend widgets.
-All workspace-scoped via hybrid auth.
+5 endpoints returning pre-aggregated KPI data for frontend widgets.
+All workspace-scoped via hybrid auth and gated by require_workspace_admin.
 """
 
 import logging

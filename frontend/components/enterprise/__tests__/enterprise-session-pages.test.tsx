@@ -12,6 +12,7 @@
  *   - The provider puts the session fetch over `window.fetch` and takes it off when it unmounts.
  *   - Sign-out removes the kept draft, and goes only to a plain `https:` end-session address.
  */
+import type { ReactNode } from 'react'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,16 +41,28 @@ import {
   SIGN_IN_AGAIN,
   STEP_UP_CONFIRMED_TOAST,
 } from '@/lib/enterprise/messages'
-import { signOutOfEnterprise } from '@/lib/enterprise/session-context'
-import { STEP_UP_RETURN_STORAGE_KEY, STEP_UP_RETURN_TTL_MS, markStepUpPending } from '@/lib/enterprise/step-up'
+import { EnterpriseSessionContext, signOutOfEnterprise, type EnterpriseSession } from '@/lib/enterprise/session-context'
+import {
+  STEP_UP_RETURN_STORAGE_KEY,
+  STEP_UP_RETURN_TTL_MS,
+  markStepUpPending,
+  useEnterpriseStepUp,
+} from '@/lib/enterprise/step-up'
 import { pageGateOf, signInPageFor, useSessionState } from '@/lib/enterprise/use-session-state'
 
 const WS_A = '00000000-0000-0000-0000-00000000000a'
 
-function who(role: WhoAmI['person']['system_role'] = 'user'): WhoAmI {
+const AUTH_TIME_BEFORE = '2026-12-02T11:00:00+00:00'
+const AUTH_TIME_AFTER = '2026-12-02T11:05:00+00:00'
+
+function who(
+  role: WhoAmI['person']['system_role'] = 'user',
+  overrides?: { id?: number; authTime?: string | number | null },
+): WhoAmI {
   return {
     edition: 'enterprise',
-    person: { id: 7, email: 'ada@example.test', name: 'Ada Example', system_role: role },
+    person: { id: overrides?.id ?? 7, email: 'ada@example.test', name: 'Ada Example', system_role: role },
+    session: { auth_time: overrides?.authTime ?? AUTH_TIME_BEFORE },
     workspaces: [{ id: WS_A, name: 'Research', role: 'editor' }],
     in_no_workspace: false,
     default_workspace_id: null,
@@ -168,9 +181,9 @@ describe('the session and the app', () => {
     window.fetch = before
   })
 
-  it('shows a confirmation toast once when returning signed in after an OIDC step-up redirect', async () => {
-    markStepUpPending(window.sessionStorage, Date.now())
-    api.get.mockResolvedValue(who('admin'))
+  it('shows a confirmation toast once when the same person returns with an advanced auth_time', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_AFTER }))
     render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('the app')).toBeTruthy()
     expect(toastMock.info).toHaveBeenCalledTimes(1)
@@ -178,9 +191,31 @@ describe('the session and the app', () => {
     expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
   })
 
+  it('does not toast and clears the marker on Back/Cancel when auth_time did not advance', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_BEFORE }))
+    render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
+
+  it('does not toast and clears the marker when a different user signs in', async () => {
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+    api.get.mockResolvedValue(who('admin', { id: 8, authTime: AUTH_TIME_AFTER }))
+    render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
+    expect(await screen.findByText('the app')).toBeTruthy()
+    expect(toastMock.info).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+  })
+
   it('does not toast when the step-up marker has expired or on /sign-in after a refusal', async () => {
-    markStepUpPending(window.sessionStorage, Date.now() - STEP_UP_RETURN_TTL_MS - 1000)
-    api.get.mockResolvedValue(who('admin'))
+    markStepUpPending(
+      { ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE },
+      window.sessionStorage,
+      Date.now() - STEP_UP_RETURN_TTL_MS - 1000,
+    )
+    api.get.mockResolvedValue(who('admin', { id: 7, authTime: AUTH_TIME_AFTER }))
     const view = render(<EnterpriseSessionProvider><p>the app</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('the app')).toBeTruthy()
     expect(toastMock.info).not.toHaveBeenCalled()
@@ -188,7 +223,7 @@ describe('the session and the app', () => {
     view.unmount()
 
     nav.pathname = '/sign-in'
-    markStepUpPending(window.sessionStorage, Date.now())
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
     render(<EnterpriseSessionProvider><p>sign in page</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('sign in page')).toBeTruthy()
     expect(toastMock.info).not.toHaveBeenCalled()
@@ -199,7 +234,7 @@ describe('the session and the app', () => {
 describe('signing out', () => {
   it('removes the kept draft and any pending step-up marker', async () => {
     keepChatDraft('half a question', window.sessionStorage, Date.now(), '7')
-    markStepUpPending(window.sessionStorage, Date.now())
+    markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
     api.post.mockResolvedValue(null)
     const navigate = vi.fn()
     void signOutOfEnterprise(navigate)
@@ -232,5 +267,103 @@ describe('signing out', () => {
     expect(safeEndSessionAddress('https://idp.example.test/logout?state=x')).toBe('https://idp.example.test/logout?state=x')
     expect(safeEndSessionAddress('HTTPS://IdP.Example.Test/logout')).toBe('https://idp.example.test/logout')
     expect(safeEndSessionAddress(42)).toBeNull()
+  })
+})
+
+describe('useEnterpriseStepUp hook wiring', () => {
+  const stepUpRefusal = () =>
+    Object.assign(new Error('Confirm it is you'), {
+      status: 403,
+      body: {
+        code: 'step_up_required',
+        detail: 'Confirm it is you',
+        step_up: { start: `${SIGN_IN_START_PATH}?step_up=1`, max_age_minutes: 10 },
+      },
+    })
+
+  function stubLocationAssign() {
+    const original = window.location
+    const assign = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { pathname: '/team', search: '?tab=people', assign },
+    })
+    return {
+      assign,
+      restore: () => Object.defineProperty(window, 'location', { configurable: true, value: original }),
+    }
+  }
+
+  it('stores { ownerId, beforeAuthTime, expiresAt } and redirects on 403 step_up_required', async () => {
+    const loc = stubLocationAssign()
+    try {
+      const current = who('admin', { id: 7, authTime: AUTH_TIME_BEFORE })
+      const sessionValue: EnterpriseSession = {
+        status: 'signed-in',
+        who: current,
+        workspaceId: WS_A,
+        signOut: vi.fn(),
+      }
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <EnterpriseSessionContext.Provider value={sessionValue}>{children}</EnterpriseSessionContext.Provider>
+      )
+      const action = vi.fn().mockRejectedValue(stepUpRefusal())
+      const { result } = renderHook(() => useEnterpriseStepUp(action), { wrapper })
+
+      void result.current()
+      await waitFor(() => expect(loc.assign).toHaveBeenCalledTimes(1))
+
+      const stored = JSON.parse(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY) ?? '{}')
+      expect(stored.ownerId).toBe('7')
+      expect(stored.beforeAuthTime).toBe(Date.parse(AUTH_TIME_BEFORE))
+      expect(typeof stored.expiresAt).toBe('number')
+      const target = new URL(loc.assign.mock.calls[0][0], 'https://automatos.example.test')
+      expect(target.pathname).toBe(SIGN_IN_START_PATH)
+      expect(target.searchParams.get('step_up')).toBe('1')
+      expect(target.searchParams.get('return_to')).toBe('/team?tab=people')
+    } finally {
+      loc.restore()
+    }
+  })
+
+  it('fails closed and clears any stale marker when who or session.auth_time is missing', async () => {
+    const loc = stubLocationAssign()
+    try {
+      markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+      const noWhoSession: EnterpriseSession = {
+        status: 'loading',
+        who: null,
+        workspaceId: null,
+        signOut: vi.fn(),
+      }
+      const wrapperNoWho = ({ children }: { children: ReactNode }) => (
+        <EnterpriseSessionContext.Provider value={noWhoSession}>{children}</EnterpriseSessionContext.Provider>
+      )
+      const action1 = vi.fn().mockRejectedValue(stepUpRefusal())
+      const first = renderHook(() => useEnterpriseStepUp(action1), { wrapper: wrapperNoWho })
+      void first.result.current()
+      await waitFor(() => expect(loc.assign).toHaveBeenCalledTimes(1))
+      expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+      first.unmount()
+
+      markStepUpPending({ ownerId: 7, beforeAuthTime: AUTH_TIME_BEFORE }, window.sessionStorage, Date.now())
+      const missingAuthTime: WhoAmI = { ...who('admin', { id: 7 }), session: { auth_time: null } }
+      const noAuthTimeSession: EnterpriseSession = {
+        status: 'signed-in',
+        who: missingAuthTime,
+        workspaceId: WS_A,
+        signOut: vi.fn(),
+      }
+      const wrapperNoAuthTime = ({ children }: { children: ReactNode }) => (
+        <EnterpriseSessionContext.Provider value={noAuthTimeSession}>{children}</EnterpriseSessionContext.Provider>
+      )
+      const action2 = vi.fn().mockRejectedValue(stepUpRefusal())
+      const second = renderHook(() => useEnterpriseStepUp(action2), { wrapper: wrapperNoAuthTime })
+      void second.result.current()
+      await waitFor(() => expect(loc.assign).toHaveBeenCalledTimes(2))
+      expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+    } finally {
+      loc.restore()
+    }
   })
 })

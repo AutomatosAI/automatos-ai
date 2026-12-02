@@ -52,29 +52,35 @@ export const kpiQueryKeys = {
 
 // ============= HOOKS =============
 
-export function useCostTracker(period: string = '30d') {
+export function useCostTracker(period: string = '30d', options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true
   return useQuery<CostTrackerData>({
     queryKey: kpiQueryKeys.costTracker(period),
     queryFn: () => apiClient.request<CostTrackerData>(`/api/kpi/cost-tracker?period=${period}`),
+    enabled,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: enabled ? 60_000 : false,
   })
 }
 
-export function useAgentPerformance(period: string = '30d') {
+export function useAgentPerformance(period: string = '30d', options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true
   return useQuery<AgentPerformanceData>({
     queryKey: kpiQueryKeys.agentPerformance(period),
     queryFn: () => apiClient.request<AgentPerformanceData>(`/api/kpi/agent-performance?period=${period}`),
+    enabled,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: enabled ? 60_000 : false,
   })
 }
 
-export function usePlaybookMetrics(period: string = '30d') {
+export function usePlaybookMetrics(period: string = '30d', options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true
   return useQuery<PlaybookMetricsData>({
     queryKey: kpiQueryKeys.playbookMetrics(period),
     queryFn: () => apiClient.request<PlaybookMetricsData>(`/api/kpi/playbook-metrics?period=${period}`),
+    enabled,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: enabled ? 60_000 : false,
   })
 }

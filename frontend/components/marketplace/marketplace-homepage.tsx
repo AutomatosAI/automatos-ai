@@ -272,9 +272,8 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
 
 export function MarketplaceHomepage() {
   const { workspaceId } = useWorkspace()
-  const { isAdmin, systemRole } = useSystemRole()
   // AdminWorkspaceSwitcher reads /api/admin/analytics/dashboard (strictly super_admin-only).
-  const isSuperAdmin = systemRole === 'super_admin'
+  const { isAdmin, isSuperAdmin } = useSystemRole()
   // Signed out on SaaS: the public reads, the visitor's tabs and words (PRD-270 §5.7, one page).
   const { signedIn, source } = useMarketplaceAccess()
   const tabs = useMarketplaceTabs()
