@@ -3,22 +3,19 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import {
-  STUDIO_MENU_PRIMARY,
-  STUDIO_MENU_FOOTER,
-  resolveActiveMenuId,
-  type StudioMenuGroup,
-} from '@/lib/studio-menu';
-import { useWorkspaceOptional } from '@/components/workspace-provider';
-import { useSystemRoleOptional } from '@/contexts/role-context';
-import { isNavItemVisible } from '@/lib/nav-exposure';
-import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition';
+import { resolveActiveEntryId } from '@/lib/menu/active';
+import { menuIcon } from '@/lib/menu/icons';
+import { useMenuState } from '@/lib/menu/store';
+import type { MenuEntry, MenuSection } from '@/lib/menu/types';
+import { StudioMenuUnavailable } from './menu-unavailable';
 
 /**
  * StudioSidebar — SIDE-B (labelled rail, 232px) per CD's shell delivery.
  *
- * 13 menu items in 3 groups (OPERATIONS / WORKFORCE / WORKSPACE) +
- * workspace switcher + footer (Docs external + Settings) + mini-stats foot.
+ * PRD-288 §9.4: the menu core serves (lib/menu), drawn as served — one group per section, headed
+ * by its label (a module's section is one more group, after core's), then the footer (Docs
+ * external + Settings). Core already applied the edition, role and plan rules. Workspace switcher
+ * above the menu.
  *
  * Supports collapse to 56px icon-rail via `collapsed` + `onToggle`. State is
  * owned by MainLayout (persisted to localStorage).
@@ -26,8 +23,6 @@ import { filterNavForEdition, navExposureForEdition } from '@/lib/auth-edition';
  * Renders under `.studio` scope only (gated by MainLayout). Wire workspace
  * data + sign-out handlers in via props when integrating with Clerk.
  */
-
-const GROUP_ORDER: StudioMenuGroup[] = ['OPERATIONS', 'WORKFORCE', 'WORKSPACE'];
 
 export interface StudioSidebarProps {
   workspaceName?: string;
@@ -37,6 +32,90 @@ export interface StudioSidebarProps {
   collapsed?: boolean;
   /** Toggle handler. If absent, the toggle button is hidden. */
   onToggle?: () => void;
+}
+
+interface StudioNavGroupProps {
+  section: MenuSection;
+  collapsed: boolean;
+  activeId: string | null;
+  alerts: Record<string, string | number>;
+}
+
+/** One served section: its heading (a rule when collapsed), then its entries. */
+function StudioNavGroup({ section, collapsed, activeId, alerts }: StudioNavGroupProps) {
+  return (
+    <div>
+      {!collapsed && <div className="sh-group">{section.label}</div>}
+      {collapsed && <div className="sh-group-rule" aria-hidden />}
+      {section.entries.map((m) => {
+        const Icon = menuIcon(m.icon);
+        const isActive = activeId === m.id;
+        const alert = alerts[m.id];
+        return (
+          <Link
+            key={m.id}
+            href={m.href}
+            className={`sh-item${isActive ? ' active' : ''}`}
+            aria-current={isActive ? 'page' : undefined}
+            title={collapsed ? m.label : m.description ?? undefined}
+          >
+            <Icon className="sh-ic" strokeWidth={1.6} />
+            {!collapsed && <span>{m.label}</span>}
+            {!collapsed && alert != null && (
+              <span
+                className={`sh-ct${typeof alert === 'string' && alert === '!' ? ' alert' : ''}`}
+              >
+                {alert}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One footer entry: Docs opens in a new tab with the external-link mark; Settings is a menu item. */
+function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed: boolean; isActive: boolean }) {
+  const Icon = menuIcon(m.icon);
+  const title = collapsed ? m.label : m.description ?? undefined;
+  if (m.external) {
+    return (
+      <a
+        href={m.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="sh-item"
+        title={title}
+      >
+        <Icon className="sh-ic" strokeWidth={1.6} />
+        {!collapsed && (
+          <>
+            <span>{m.label}</span>
+            <ExternalLink
+              style={{
+                width: 11,
+                height: 11,
+                color: 'hsl(var(--muted-foreground))',
+                marginLeft: 'auto',
+              }}
+            />
+          </>
+        )}
+      </a>
+    );
+  }
+  return (
+    <Link
+      href={m.href}
+      className={`sh-item${isActive ? ' active' : ''}`}
+      aria-current={isActive ? 'page' : undefined}
+      title={title}
+    >
+      <Icon className="sh-ic" strokeWidth={1.6} />
+      {!collapsed && <span>{m.label}</span>}
+    </Link>
+  );
 }
 
 // NOTE: Multi-workspace switching is OOS for the Studio rebrand (one
@@ -50,20 +129,9 @@ export function StudioSidebar({
   onToggle,
 }: StudioSidebarProps) {
   const pathname = usePathname();
-  const activeId = pathname ? resolveActiveMenuId(pathname) : null;
+  const { status, menu } = useMenuState();
+  const activeId = pathname && menu ? resolveActiveEntryId(menu, pathname) : null;
   const mark = workspaceMark ?? workspaceName.slice(0, 1).toUpperCase();
-  // US-024: plan-tier exposure gating for the studio rail (hidden ≠ deleted).
-  // Optional context — the studio shell can render in isolation (fails open).
-  // In local there is no plan: the seam reports exposure as unknown (fail-open).
-  const exposure = navExposureForEdition(useWorkspaceOptional()?.workspace?.exposure);
-  // PRD-233 S7: SaaS-only entries (Team, Workspace Admin) are absent in local —
-  // the seam's explicit list, applied once per menu; not the operator's role.
-  // PRD-244 W0: the same system-role gate as the classic rail. Unknown (no
-  // provider) is not an admin — admin-only items are hidden, never guessed in.
-  const isAdmin = useSystemRoleOptional()?.isAdmin ?? false;
-  const roleAllows = (item: { requiredRole?: 'admin' }) => !item.requiredRole || isAdmin;
-  const primaryMenu = filterNavForEdition(STUDIO_MENU_PRIMARY).filter(roleAllows);
-  const footerMenu = filterNavForEdition(STUDIO_MENU_FOOTER).filter(roleAllows);
 
   return (
     <aside
@@ -110,85 +178,19 @@ export function StudioSidebar({
         )}
       </div>
 
-      {/* Primary menu — grouped */}
+      {/* Primary menu — the served sections, grouped */}
       <nav style={{ flex: 1, overflow: 'hidden auto' }} aria-label="Main">
-        {GROUP_ORDER.map((group) => (
-          <div key={group}>
-            {!collapsed && <div className="sh-group">{group}</div>}
-            {collapsed && <div className="sh-group-rule" aria-hidden />}
-            {primaryMenu.filter((m) => m.group === group && isNavItemVisible(m.requiredExposure, exposure)).map((m) => {
-              const Icon = m.icon;
-              const isActive = activeId === m.id;
-              const alert = alerts[m.id];
-              return (
-                <Link
-                  key={m.id}
-                  href={m.href}
-                  className={`sh-item${isActive ? ' active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined}
-                  title={collapsed ? m.label : m.desc}
-                >
-                  <Icon className="sh-ic" strokeWidth={1.6} />
-                  {!collapsed && <span>{m.label}</span>}
-                  {!collapsed && alert != null && (
-                    <span
-                      className={`sh-ct${typeof alert === 'string' && alert === '!' ? ' alert' : ''}`}
-                    >
-                      {alert}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
+        {menu?.sections.map((section) => (
+          <StudioNavGroup key={section.id} section={section} collapsed={collapsed} activeId={activeId} alerts={alerts} />
         ))}
+        {status === 'failed' && <StudioMenuUnavailable collapsed={collapsed} />}
       </nav>
 
-      {/* Footer — Docs external + Settings */}
+      {/* Footer — the served footer (Docs external + Settings) */}
       <div className="sh-footer">
-        {footerMenu.map((m) => {
-          const Icon = m.icon;
-          const isActive = activeId === m.id;
-          if (m.external) {
-            return (
-              <a
-                key={m.id}
-                href={m.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sh-item"
-                title={collapsed ? m.label : m.desc}
-              >
-                <Icon className="sh-ic" strokeWidth={1.6} />
-                {!collapsed && (
-                  <>
-                    <span>{m.label}</span>
-                    <ExternalLink
-                      style={{
-                        width: 11,
-                        height: 11,
-                        color: 'hsl(var(--muted-foreground))',
-                        marginLeft: 'auto',
-                      }}
-                    />
-                  </>
-                )}
-              </a>
-            );
-          }
-          return (
-            <Link
-              key={m.id}
-              href={m.href}
-              className={`sh-item${isActive ? ' active' : ''}`}
-              aria-current={isActive ? 'page' : undefined}
-              title={collapsed ? m.label : m.desc}
-            >
-              <Icon className="sh-ic" strokeWidth={1.6} />
-              {!collapsed && <span>{m.label}</span>}
-            </Link>
-          );
-        })}
+        {menu?.footer.map((m) => (
+          <StudioFooterItem key={m.id} m={m} collapsed={collapsed} isActive={activeId === m.id} />
+        ))}
         {/* PRD-180 S2 (F038): removed the fabricated mini-stats block
             (tick 5s / $/dec $0.0027 / cache 68%). Those numbers were hardcoded
             literals, not real telemetry — a lie in the chrome corrodes trust in
