@@ -187,7 +187,11 @@ describe('Request install', () => {
     ])
     fireEvent.click(within(row).getByRole('button', { name: REQUEST_INSTALL }))
 
-    expect(await screen.findByText('Install requested: Task #0042.')).toBeInTheDocument()
+    // The answer's sentence shows first; the reloaded row then draws the same sentence itself.
+    await waitFor(() => expect(screen.getByText('Install requested: Task #0042.')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByTestId('module-install-request')).toHaveTextContent('Install requested: Task #0042.'),
+    )
     expect(api.requestModuleInstall).toHaveBeenCalledTimes(1)
     expect(api.requestModuleInstall).toHaveBeenCalledWith(MODULE_ID)
     expect(screen.queryByRole('button', { name: REQUEST_INSTALL })).toBeNull()
