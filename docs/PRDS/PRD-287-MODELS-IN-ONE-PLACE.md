@@ -570,7 +570,8 @@ Every story ships with the test that fails without it. CI is the gate.
   - The refusal is a credit stop of its own code, `model_unpriced`: "<model> has no published price, so it cannot be paid with credits. Use a key of your own for <Provider>." (where the install keeps keys to itself: "This install's administrator sets the keys.").
   - The answer, priced or not, is kept for 30 seconds in each process (`PRICE_ANSWER_TTL_SECONDS`), so a refresh that brings a price lets the model run within 30 seconds. A failed read refuses the call ("could not be checked just now") and is not kept.
 - **US-410: The daily key check reaches every key** (D30).
-  - [ ] A key the check could not reach records when it was tried, and the next run takes the longest untried first.
+  - [x] A key the check could not reach records when it was tried, and the next run takes the longest untried first.
+  - As built: `user_api_keys.check_tried_at` (nullable, naive UTC), added by `prd287_w4_key_tried_at_20261203` on `prd289_w1_rooms_20261202`. The daily run (`core/llm/key_daily_check.py`) marks each key it reaches tried, in a write committed before its check starts, whatever the check concludes; it takes the keys never tried first, then the longest untried, then the longest unchecked, and a key tried since the cut-off (`MODEL_KEY_RECHECK_AFTER_HOURS`) is not due. A check that concludes still writes `check_status` and `checked_at` as before.
 - **US-406: The owner is told once** (D11).
   - [ ] A key that goes from `works` to `refused`, and a model in use that is retired, each send one notification; a second detection sends none.
   - [ ] A failure to notify leaves the state as saved and is logged.
