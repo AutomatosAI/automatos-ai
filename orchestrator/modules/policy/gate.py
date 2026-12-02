@@ -41,6 +41,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from core.security.room_turn import in_a_room_turn
 from modules.policy import budget as _budget
 from modules.policy import policy_document as _policy_doc
 from modules.policy import pricing as _pricing
@@ -139,7 +140,8 @@ class PolicyGate:
         ctx = call.caller_context
         # Full autonomy: Auto runs as admin (the existing dial). Kept here so the
         # gate matches platform_executor's admin path when the flag is on.
-        if self._full_autonomy(call.workspace_id):
+        # PRD-289 §5.6: in a room's turn the dial makes no one an admin.
+        if self._dial_applies(call.workspace_id):
             return Verdict.allow("full-autonomy: agent runs as admin")
 
         if ctx is not None:
@@ -228,8 +230,9 @@ class PolicyGate:
 
         # Full autonomy short-circuits the ask routing (auto dial). The
         # destructive backstop + super-admin gate are unaffected (they ran
-        # above / run downstream in platform_executor).
-        if self._full_autonomy(call.workspace_id):
+        # above / run downstream in platform_executor). PRD-289 §5.6: in a
+        # room's turn the dial skips no card: it is raised, for the asker.
+        if self._dial_applies(call.workspace_id):
             return Verdict.allow("full-autonomy: act without asking")
 
         permission_level = getattr(action_def, "permission_level", None)
@@ -277,6 +280,10 @@ class PolicyGate:
         ``ToolCall.is_composio`` hint, which takes precedence in ``check()``."""
         name = (tool_name or "")
         return name.startswith("composio_") or name == "composio_execute"
+
+    def _dial_applies(self, workspace_id: Any) -> bool:
+        """Whether the full-autonomy dial is on for this call: never in a room's turn (PRD-289 §5.6)."""
+        return not in_a_room_turn() and self._full_autonomy(workspace_id)
 
     def _full_autonomy(self, workspace_id: Any) -> bool:
         try:

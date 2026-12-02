@@ -93,6 +93,18 @@ def test_each_allowed_action_is_passed_on_in_a_room(action):
     assert _passed_on(action, {"name": "Launch"}, ROOM) == ({"success": True}, [{"name": "Launch"}])
 
 
+def test_a_blog_posts_edit_is_refused_in_a_room_and_its_publish_and_cover_run():
+    """An edit writes the post's words to its file on the volume, which is closed in a room: it would report
+    success and the post would keep its old text. A new post keeps its words on its row, and a cover is kept in
+    the image store: both complete in a room."""
+    edit = {"post_id": "5d1c2f9e-0000-4000-8000-00000000000b", "content": "We open on Tuesday."}
+    answer, reached = _passed_on("platform_update_blog_post", edit, ROOM)
+
+    assert (answer["success"], answer["error"], reached) == (False, NOT_ON_THE_WORKSPACE, [])
+    for action in ("platform_publish_blog_post", "platform_generate_cover_image"):
+        assert _passed_on(action, {"title": "Launch"}, ROOM) == ({"success": True}, [{"title": "Launch"}])
+
+
 # ── the params judged are the params run ──────────────────────────────────────
 
 @pytest.mark.parametrize("action, params, said", [

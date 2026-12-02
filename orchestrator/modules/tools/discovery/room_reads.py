@@ -82,9 +82,10 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_list_members", "platform_invite_member", "platform_set_member_role", "platform_remove_member",
     "platform_list_system_settings", "platform_list_api_keys",
     "platform_get_auto_reporting_prefs",
-    # one-off writes done now: a document, a notification, reply chips, a blog post (published now), its cover
+    # one-off writes done now: a document, a notification, reply chips, a blog post (published now: with the
+    # volume closed its words are kept on the post's row, which the post reads), its cover (kept in the image store)
     "platform_upload_document", "platform_delete_document", "platform_send_notification",
-    "platform_offer_replies", "platform_publish_blog_post", "platform_update_blog_post",
+    "platform_offer_replies", "platform_publish_blog_post",
     "platform_generate_cover_image", "platform_list_blog_posts", "platform_get_blog_post",
     "platform_link_report_to_task",
     # the web, connected data, intake status
@@ -175,11 +176,13 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_delete_agent", "platform_revoke_api_key",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
-# read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there.
+# read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there,
+# a blog post's edit (its words are its file on the volume: in a room the file is not written and the post keeps
+# its old text).
 # The workspace tools themselves are refused where every route to them meets (``kept_off_the_workspace``), and
 # the volume's client refuses every call in a room (``core.workspace_client.kept_from_a_room``).
 RUNS_ON_THE_WORKSPACE = frozenset({"platform_run_skill_script", "platform_render_preview", "platform_submit_report",
-                                   "platform_acknowledge_report"})
+                                   "platform_acknowledge_report", "platform_update_blog_post"})
 PERSON_PARAMS = ("_driving_user_id", "_driving_super_admin", "_user_id")
 NOT_IN_A_ROOM = ("That can't be done in a room: a room keeps no memory, and one person's own memories, rules, "
                  "brief, follow-ups and recent work are not read in front of everyone. Nothing ran. Ask in a "

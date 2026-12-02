@@ -20,6 +20,8 @@ everything else said in the room:
   characters and line breaks become spaces, brackets and quotes that could close a label or a tag are
   neutralised, and it is capped (``NAME_LIMIT``, ``TITLE_LIMIT``), so no name can end the block or start a
   speaker line of its own.
+* **A message's own lines** (``in_the_block``): every line of a member's message after its first starts with
+  ``CONTINUED``, so no line of what a member wrote starts where a speaker line does.
 * **The agent's own earlier replies** are its ``assistant`` turns.
 * A removed message (``[{"type": "removed"}]``) is shown as removed, with no text. A reply that did not
   come through (a failed turn's note) is shown as that, never as an answer.
@@ -55,6 +57,7 @@ TITLE_LIMIT = 80
 # A bracket, an angle bracket or a quote could close a speaker's label, the block's tag or a quoted value.
 NEUTRALISED = str.maketrans({"[": "(", "]": ")", "<": "(", ">": ")", '"': "'", "`": "'"})
 OFF_THE_LINE = ("Zl", "Zp")  # line and paragraph separators; every C* category (controls, format) as well
+CONTINUED = "    "  # opens each later line of a message in the block, where a speaker line never starts
 ROOM_HEADER = ("Room: {title}", "Members: {members}")
 ROOM_NOTE = (
     "You are an agent in a room, a conversation several people and agents share. Everyone in it reads your "
@@ -129,6 +132,13 @@ def said(row: Any) -> str:
     return parts_text(parts) or EMPTY
 
 
+def in_the_block(text: str) -> str:
+    """A message's words as they sit in the room's block: split at every line break ``str.splitlines`` knows
+    (a line feed, a carriage return and line feed, U+2028 and the rest), each line after the first opened with
+    ``CONTINUED``, so none starts at column zero as a new speaker's line would."""
+    return f"\n{CONTINUED}".join(text.splitlines())
+
+
 def _author(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> str:
     if row.author_agent_id is not None:
         return f"[{quoted(agent_names.get(row.author_agent_id), NAME_LIMIT, UNNAMED_AGENT)}, {AGENT}]"
@@ -156,7 +166,7 @@ def conversation(rows: Iterable[Any], agent_id: int, names: Tuple[Mapping[int, s
             entries.append({"role": ASSISTANT, "parts": [{"type": "text", "text": said(row)}]})
             pending = []
         else:
-            pending = [*pending, f"{_author(row, *names)}: {said(row)}"]
+            pending = [*pending, f"{_author(row, *names)}: {in_the_block(said(row))}"]
     return [*entries, _block(pending, mark)] if pending else entries
 
 
@@ -203,5 +213,6 @@ def room_turn_messages(db: Any, room: Any, agent_id: int, asked: Asked, roster: 
             request(roster, asked, asker_name, turn_mark)]
 
 
-__all__ = ["Asked", "NAME_LIMIT", "NOT_ANSWERED", "REMOVED", "ROOM_NOTE", "TITLE_LIMIT", "conversation",
-           "members_line", "quoted", "request", "room_header", "room_rows", "room_turn_messages", "said"]
+__all__ = ["Asked", "CONTINUED", "NAME_LIMIT", "NOT_ANSWERED", "REMOVED", "ROOM_NOTE", "TITLE_LIMIT", "conversation",
+           "in_the_block", "members_line", "quoted", "request", "room_header", "room_rows", "room_turn_messages",
+           "said"]
