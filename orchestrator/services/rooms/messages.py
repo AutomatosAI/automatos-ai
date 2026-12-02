@@ -87,6 +87,18 @@ def _replied_to(db: Any, room: Any, reply_to_message_id: Any) -> Optional[uuid.U
     return wanted
 
 
+def agents_chat_service(db: Any, room: Any, *, author_agent_id: int, reply_to_message_id: Any) -> ChatService:
+    """A ``ChatService`` whose saves in ``room`` are its agent's: every message added through it carries
+    ``author_agent_id`` and the message it answers, in the same INSERT (PRD-289 US-105). A turn's reply and
+    its failure note are saved through it, with the service's own arguments (the reply's id, its trace).
+    ``RoomMessageRefused`` for a chat that is not a room, or a message answered that is not in it."""
+    if getattr(room, "kind", None) != CHAT_KIND_ROOM:
+        raise RoomMessageRefused(NOT_A_ROOM)
+    fields = {"author_user_id": None, "author_agent_id": int(author_agent_id), "mentions": None,
+              "reply_to_message_id": _replied_to(db, room, reply_to_message_id)}
+    return ChatService(_Authored(db, fields))
+
+
 def save_room_message(db: Any, room: Any, parts: Sequence[Mapping[str, Any]], *,
                       author_user_id: Optional[int] = None, author_agent_id: Optional[int] = None,
                       mentions: Optional[Sequence[Any]] = None, reply_to_message_id: Any = None,
@@ -123,6 +135,7 @@ __all__ = [
     "ONE_AUTHOR",
     "PERSONS_ROLE",
     "RoomMessageRefused",
+    "agents_chat_service",
     "checked_mentions",
     "save_room_message",
 ]

@@ -6,17 +6,23 @@ checks its shape (``services.rooms.messages.checked_mentions``), and refuses (``
 mention of anyone who is not a shown member of the room now (an active membership; for a person, still
 active in the workspace: ``services.rooms.roster``). Each member is kept once, in the order first given.
 
-Nothing here starts an agent. The turns lane (US-105) extends this check for a mention of an agent: who
-may mention one (``agents:execute``), and how many one message may (``ROOM_MAX_MENTIONS_PER_MESSAGE``).
+Nothing here starts an agent. A mention of an agent (US-105) is checked further by ``agents_to_answer``:
+how many one message may mention (``ROOM_MAX_MENTIONS_PER_MESSAGE``), and that each can answer now. Who
+may mention one (``agents:execute``) is the route's check (``api.rooms_turns``).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from config import config
+from core.models.rooms import MENTION_AGENT
+from services.rooms.eligibility import JoinRefused, check_agent
 from services.rooms.messages import checked_mentions
 from services.rooms.roster import Roster, room_roster
 
 NOT_A_MEMBER = "Only a member of this room can be mentioned."
+TOO_MANY_AGENTS = "A message can mention at most {limit} agents."
+CANNOT_ANSWER = "An agent you mentioned can't answer now: it is not active, or it runs as a session."
 
 
 class MentionRefused(ValueError):
@@ -41,4 +47,26 @@ def room_mentions(db: Any, room: Any, mentions: Optional[Sequence[Any]], *,
     return kept
 
 
-__all__ = ["MentionRefused", "NOT_A_MEMBER", "room_mentions"]
+def mentioned_agents(mentions: Optional[Sequence[Mapping[str, Any]]]) -> List[int]:
+    """The agents among checked mentions (``room_mentions``' answer), in the order mentioned."""
+    return [int(mention["id"]) for mention in mentions or () if mention.get("type") == MENTION_AGENT]
+
+
+def agents_to_answer(db: Any, room: Any, mentions: Optional[Sequence[Mapping[str, Any]]]) -> List[int]:
+    """The agents that answer a message with these checked mentions, in the order mentioned (PRD-289
+    US-105). ``MentionRefused`` for more than ``ROOM_MAX_MENTIONS_PER_MESSAGE`` agents (the extra one is
+    refused, never dropped), or an agent that cannot answer now: not an active agent of the room's
+    workspace, or a session agent. Membership is ``room_mentions``' check, made first."""
+    agents = mentioned_agents(mentions)
+    if len(agents) > config.ROOM_MAX_MENTIONS_PER_MESSAGE:
+        raise MentionRefused(TOO_MANY_AGENTS.format(limit=config.ROOM_MAX_MENTIONS_PER_MESSAGE))
+    for agent_id in agents:
+        try:
+            check_agent(db, room.workspace_id, agent_id)
+        except JoinRefused:
+            raise MentionRefused(CANNOT_ANSWER) from None
+    return agents
+
+
+__all__ = ["CANNOT_ANSWER", "MentionRefused", "NOT_A_MEMBER", "TOO_MANY_AGENTS", "agents_to_answer",
+           "mentioned_agents", "room_mentions"]

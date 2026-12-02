@@ -102,12 +102,24 @@ def test_parts_are_saved_as_sent(world):
 # --------------------------------------------------------------------------- mentions
 
 
-def test_a_mention_of_members_is_saved_once_each_in_order(world):
+def test_a_mention_of_members_is_saved_once_each_in_order(world, monkeypatch):
+    # PRD-289 US-105: a mention of an agent answers with its turns' stream; the turns are not this test's.
+    async def _no_turns(plan, progress):
+        return
+        yield  # an async generator that yields nothing
+
+    async def _nothing_after(**_ended):
+        return None
+
+    monkeypatch.setattr("api.rooms_turns.produce", _no_turns)
+    monkeypatch.setattr("api.rooms_turns.after_the_turns", lambda plan, progress: _nothing_after)
     mentions = [{"type": "user", "id": world.vic.pk}, {"type": "agent", "id": world.scout},
                 {"type": "user", "id": world.vic.pk}]
 
-    posted = _post(world, "ed", content="over to you", mentions=mentions).json()
+    answer = _post(world, "ed", content="over to you", mentions=mentions)
+    posted = _messages(world)[-1]
 
+    assert answer.headers["X-Room-Message-Id"] == posted["id"]
     assert posted["mentions"] == [{"type": "user", "id": world.vic.pk}, {"type": "agent", "id": world.scout}]
     assert count(world.db, "SELECT count(*) FROM messages WHERE chat_id = :c AND mentions IS NOT NULL",
                  c=world.room.id) == 1

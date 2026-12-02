@@ -1,5 +1,5 @@
 {
-  "route_count": 1080,
+  "route_count": 1081,
   "routes": [
     {
       "method": "GET",
@@ -2396,6 +2396,10 @@
     {
       "method": "PATCH",
       "path": "/api/rooms/{room_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/cancel"
     },
     {
       "method": "POST",

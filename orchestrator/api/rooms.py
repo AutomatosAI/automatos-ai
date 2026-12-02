@@ -11,7 +11,8 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``GET /api/rooms/search?q=`` | ``rooms:read`` | messages over the caller's rooms only |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
-| ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); no agent runs |
+| ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``) |
+| ``POST /api/rooms/{room_id}/cancel`` | ``rooms:post`` + room owner or member | stop the room's turns |
 
 Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hybrid context and scoped to
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from api.rooms_common import CREATE_ROOMS, POST_IN_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
 from api.rooms_models import CreateRoomRequest, PostMessageRequest
+from api.rooms_turns import checked_agents, stop_turns, turn_in_flight, turn_plan, turns_stream
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
@@ -105,9 +107,9 @@ def get_room(
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """The room, its members and the caller's room role."""
+    """The room, its members, the caller's room role, and whether an agent's turn runs in it now."""
     opened = room_for_member(db, ctx, room_id)
-    return reads.room_detail(db, opened.room, opened.member.role)
+    return {**reads.room_detail(db, opened.room, opened.member.role), "turnInFlight": turn_in_flight(str(opened.room.id))}
 
 
 @router.get("/{room_id}/messages")
@@ -126,27 +128,49 @@ def get_room_messages(
         raise refusal(refused) from None
 
 
-@router.post("/{room_id}/messages", status_code=status.HTTP_201_CREATED)
+def _poster(db: Session, ctx: RequestContext, room_id: str) -> Any:
+    """The room, opened for a member who may post in it; 403 for a room viewer."""
+    opened = room_for_member(db, ctx, room_id)
+    if opened.member.role not in POSTING_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=VIEWERS_READ)
+    return opened
+
+
+@router.post("/{room_id}/messages", status_code=status.HTTP_201_CREATED, response_model=None)
 def post_room_message(
     room_id: str,
     body: PostMessageRequest,
     ctx: RequestContext = Depends(require_workspace_permission(POST_IN_ROOMS)),
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """Post in the room as the caller; the saved message (201). A room viewer may not post (403); a mention
-    of a non-member is refused (422) and nothing is saved. No agent runs here, whatever the text or the
-    mentions say."""
-    opened = room_for_member(db, ctx, room_id)
-    if opened.member.role not in POSTING_ROLES:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=VIEWERS_READ)
+) -> Any:
+    """Post in the room as the caller. With no agent mentioned: the saved message (201). With agents
+    mentioned (as data): their turns, as a stream (``api/rooms_turns.py``). A room viewer may not post
+    (403); a mention of a non-member, of more agents than allowed or of one that can't answer is refused
+    (422), and of any agent by a caller who may not run agents (403): nothing is saved."""
+    opened = _poster(db, ctx, room_id)
     try:
         mentions = room_mentions(db, opened.room, body.mention_list())
+        agents = checked_agents(db, ctx, opened.room, mentions)
         saved = save_room_message(db, opened.room, body.message_parts(), author_user_id=opened.member.user_id,
                                   mentions=mentions, reply_to_message_id=body.replyTo)
     except (MentionRefused, RoomMessageRefused) as refused:
         raise refusal(refused) from None
     notify_room_event(db, workspace_id=opened.room.workspace_id, chat_id=opened.room.id, message_id=saved.id)
     db.commit()
-    # PRD-289 US-105 (the turns lane): a turn for each agent in ``mentions`` starts here, after the message
-    # and its event are committed and before the answer.
-    return reads.one_message(db, saved)
+    if not agents:
+        return reads.one_message(db, saved)
+    plan = turn_plan(db, ctx, opened.room, saved, opened.member.user_id, agents)
+    db.rollback()  # the turns open their own session; this one's transaction ends here (api/chat.py F105)
+    return turns_stream(plan)
+
+
+@router.post("/{room_id}/cancel")
+def cancel_room_turn(
+    room_id: str,
+    ctx: RequestContext = Depends(require_workspace_permission(POST_IN_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Stop: the agents' turns running for the room, and those still to run in the same post, stop, each
+    leaving its note. Who may post may stop; a viewer may not (403)."""
+    opened = _poster(db, ctx, room_id)
+    return {"cancelled": stop_turns(str(opened.room.id))}
