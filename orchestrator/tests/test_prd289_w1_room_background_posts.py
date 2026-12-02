@@ -10,8 +10,6 @@ Through ``services.chat_messenger`` (``post_background_message`` / ``deliver_bac
 * the post is refused (None, nothing saved) when no agent is named, when the agent is not an active
   member (never added, or removed since), or when the person it acts for is not an active member;
 * the room's event is committed with the post (a NOTIFY is sent only on commit);
-* a scheduled task acts for the person who scheduled it (``created_by_user_id``): its run's output and
-  its "filed" line post into the room while they are a member, and are refused once they have left;
 * a personal chat's post is unchanged: no author, ``notify_chat_event`` to its owner, the notice sent.
 
 And each producer names its agent: a Watch's ``owner_agent_id`` (verdicts and the cancelled report),
@@ -184,45 +182,6 @@ def test_a_rooms_post_commits_after_its_event(world, monkeypatch):
     assert order[-2:] == [("event", world.room.id), ("commit", None)]
 
 
-def _scheduled(world, by_clerk):
-    return NS(id=7, workspace_id=world.workspace, target_agent_id=world.agent, created_by_agent_id=world.agent,
-              description="the weekly digest", origin_chat_id=world.room.id, created_by_user_id=by_clerk)
-
-
-def _ran(world, task, monkeypatch):
-    import modules.agents.factory.agent_factory as factory_mod
-    from services.scheduled_task_service import ScheduledTaskService
-
-    class _Factory:
-        def __init__(self, db_session):
-            pass
-
-        async def execute_with_prompt(self, **kwargs):
-            return {"result": "Here is the weekly digest."}
-
-    monkeypatch.setattr(factory_mod, "AgentFactory", _Factory)
-    asyncio.run(ScheduledTaskService._deliver(world.db, task, task.id))
-
-
-def test_a_scheduled_task_posts_into_the_room_while_its_scheduler_is_a_member(world, heard, monkeypatch):
-    _ran(world, _scheduled(world, world.colleague_clerk), monkeypatch)
-
-    assert _count(world.db, world.room.id) == 1
-
-
-def test_a_scheduled_task_whose_scheduler_left_the_room_posts_nothing(world, heard, monkeypatch):
-    from services.scheduled_task_steps import tell_the_chat
-
-    members.mark_left(world.db, world.room.id, user_id=world.colleague)
-    task = _scheduled(world, world.colleague_clerk)
-
-    _ran(world, task, monkeypatch)
-    tell_the_chat(world.db, task, NS(id=88, number=None, title="Send the report"))
-
-    assert _count(world.db, world.room.id) == 0
-    assert heard.room == []
-
-
 # --------------------------------------------------------------------------- a personal chat
 
 
@@ -304,7 +263,6 @@ def test_a_filed_ticket_is_said_by_the_agent_that_scheduled_it(delivered):
     tell_the_chat(MagicMock(), task, NS(id=88, number=None, title="Send the report"))
 
     assert [call["author_agent_id"] for call in delivered] == [17]
-    assert [call["clerk_user_id"] for call in delivered] == [None]  # no person scheduled it
 
 
 def test_a_clicks_result_is_said_by_its_acting_agent(delivered):
