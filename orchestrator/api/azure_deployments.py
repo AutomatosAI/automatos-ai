@@ -18,7 +18,9 @@ the own-key lane of PRD-287 R1): the deployment's name and the model it runs are
 the install's Azure is never named here. Under an install lock the lock decides, as for your own model
 server's routes. The rules of the rows (one name per workspace, another workspace's row never reached,
 the agents that use one) are your own model server's, in ``core/llm/own_server_models.py``. Every
-refusal carries one plain sentence in ``detail``. Azure's own list of deployments is never read.
+refusal carries one plain sentence in ``detail``. Azure's own list of deployments is never read. A
+workspace names at most ``MAX_DEPLOYMENTS_PER_WORKSPACE`` deployments, and a shown name, like the name and
+the model, may hold no control character.
 """
 from __future__ import annotations
 
@@ -108,6 +110,22 @@ def _require_own_key(db: Session, workspace: UUID) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, azure.no_own_key_sentence())
 
 
+def _require_room(db: Session, workspace: UUID) -> None:
+    """409 once this workspace has named ``MAX_DEPLOYMENTS_PER_WORKSPACE`` deployments."""
+    named = (db.query(LLMModel)
+             .filter(LLMModel.serving_provider == azure.AZURE, LLMModel.workspace_id == workspace).count())
+    if named >= azure.MAX_DEPLOYMENTS_PER_WORKSPACE:
+        raise HTTPException(status.HTTP_409_CONFLICT, azure.TOO_MANY)
+
+
+def _shown_or_422(display_name: Optional[str], model_id: str) -> str:
+    """The name a deployment is shown by (``shown_name``); 422 when it holds a control character."""
+    refused = own.name_refusal(display_name or "")
+    if refused:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, refused)
+    return azure.shown_name(display_name, model_id)
+
+
 def _row_out(db: Session, row: Any, workspace: UUID) -> LLMModelOut:
     """The row as ``GET /api/marketplace/llm/installed`` sends it."""
     return _model_to_out(row, _get_installed_ids(db, workspace), callable_providers(db, workspace))
@@ -159,9 +177,11 @@ def add_deployment(
     taken = own.name_taken_sentence(db, model_id, workspace, azure.AZURE)
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, taken)
+    _require_room(db, workspace)
+    shown = _shown_or_422(body.display_name, model_id)
     entry = azure.catalogue_entry(db, base_model)
     size = _sized_or_422(entry, body.context_window, body.max_output_tokens)
-    values = azure.deployment_values(base_model, entry, size, azure.shown_name(body.display_name, model_id))
+    values = azure.deployment_values(base_model, entry, size, shown)
     try:
         row = own.add_row(db, workspace, azure.new_deployment_fields(model_id, values, workspace))
         db.commit()
@@ -197,7 +217,7 @@ def change_deployment(
     size = _sized_or_422(entry, *azure.size_inputs_for_change(row, base_model, given))
     shown = row.display_name
     if "display_name" in body.model_fields_set:
-        shown = azure.shown_name(body.display_name, row.model_id)
+        shown = _shown_or_422(body.display_name, row.model_id)
     for column, value in azure.deployment_values(base_model, entry, size, shown).items():
         setattr(row, column, value)
     db.commit()

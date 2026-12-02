@@ -283,3 +283,36 @@ def test_the_routes_are_in_the_route_manifest_and_mounted():
         assert {"method": method, "path": path} in manifest["routes"]
     assert manifest["route_count"] == len(manifest["routes"])
     assert RouterSpec("api.azure_deployments") in MANIFEST_ROUTERS
+
+
+# ── limits ─────────────────────────────────────────────────────────────────
+
+
+def test_a_shown_name_with_a_control_character_is_refused_on_add_and_on_change(sessions, db):
+    client = client_for(sessions, add_azure_workspace(db))
+    added = _name(client, display_name="Team\nchat")
+    assert (added.status_code, added.json()["detail"]) == (422, own.NAME_HAS_CONTROL_CHARACTERS)
+    assert deployments_named(db, NAME) == []
+
+    row_id = _name(client, display_name="Team").json()["id"]
+    changed = client.patch(f"{DEPLOYMENTS}/{row_id}", json={"display_name": "Team\x07"})
+    assert (changed.status_code, changed.json()["detail"]) == (422, own.NAME_HAS_CONTROL_CHARACTERS)
+    assert [row.display_name for row in deployments_named(db, NAME)] == ["Team"]
+
+
+def test_a_workspace_names_no_more_than_the_most_it_may(monkeypatch, sessions, db):
+    monkeypatch.setattr(azure, "MAX_DEPLOYMENTS_PER_WORKSPACE", 2)
+    workspace = add_azure_workspace(db)
+    client = client_for(sessions, workspace)
+    first = _name(client, "first").json()["id"]
+    assert _name(client, "second").status_code == 201
+
+    refused = _name(client, "third")
+
+    assert (refused.status_code, refused.json()["detail"]) == (409, azure.TOO_MANY)
+    assert deployments_named(db, "third") == []
+    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 2
+    assert client_for(sessions, add_azure_workspace(db, name="Other")).post(
+        DEPLOYMENTS, json={"model_id": "third", "base_model": "gpt-4o"}).status_code == 201  # per workspace
+    assert client.delete(f"{DEPLOYMENTS}/{first}").status_code == 204
+    assert _name(client, "third").status_code == 201

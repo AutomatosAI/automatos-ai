@@ -52,6 +52,12 @@ NOT_KNOWN: Dict[str, Any] = {
 
 NOT_NAMED_HERE = "That deployment is not one this workspace named."
 NAME_REQUIRED = "Give the deployment's name as Azure shows it."
+# The most deployments one workspace may name: each is a catalogue row and an install row of its own. Far
+# above the deployments one Azure resource is used with in practice, and under the most models the "models
+# on your server" list shows (``own_server_limits.MAX_LISTED_MODELS``, 500).
+MAX_DEPLOYMENTS_PER_WORKSPACE = 200
+TOO_MANY = (f"This workspace has named {MAX_DEPLOYMENTS_PER_WORKSPACE} deployments, the most it may. "
+            "Remove one it no longer uses first.")
 BASE_MODEL_REQUIRED = "Say which model this deployment runs, for example gpt-4o."
 # A deployment is named only on the workspace's own Azure key: its name and its model are the resource owner's.
 NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Model keys, with Use my key on, first."
@@ -156,7 +162,8 @@ def shown_name(display_name: Optional[str], model_id: str) -> str:
 
 
 __all__ = [
-    "AZURE", "BASE_MODEL_REQUIRED", "EMPTY_SIZE", "MAX_BASE_MODEL_LENGTH", "NAME_REQUIRED", "NOT_KNOWN",
+    "AZURE", "BASE_MODEL_REQUIRED", "EMPTY_SIZE", "MAX_BASE_MODEL_LENGTH", "MAX_DEPLOYMENTS_PER_WORKSPACE",
+    "NAME_REQUIRED", "NOT_KNOWN", "TOO_MANY",
     "NOT_NAMED_HERE", "NO_OWN_KEY", "NO_OWN_KEY_KEYS_KEPT_TO_INSTALL", "borrowed", "catalogue_entry",
     "deployment_size", "deployment_values", "new_deployment_fields", "no_own_key_sentence", "shown_name",
     "size_inputs_for_change", "twin_ids", "typed_size",
