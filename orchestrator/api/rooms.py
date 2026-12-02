@@ -11,6 +11,7 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``GET /api/rooms/search?q=`` | ``rooms:read`` | messages over the caller's rooms only |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
+| ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); no agent runs |
 
 Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hybrid context and scoped to
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
@@ -26,16 +27,19 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from api.rooms_common import CREATE_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
-from api.rooms_models import CreateRoomRequest
+from api.rooms_common import CREATE_ROOMS, POST_IN_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
+from api.rooms_models import CreateRoomRequest, PostMessageRequest
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.models.rooms import MEMBER_ROLE_OWNER
+from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
+from services.board_events import notify_room_event
 from services.rooms import manage, reads
 from services.rooms.access import room_for_member
 from services.rooms.eligibility import JoinRefused
 from services.rooms.members import MemberRefused
+from services.rooms.mentions import MentionRefused, room_mentions
+from services.rooms.messages import RoomMessageRefused, save_room_message
 
 router = APIRouter(prefix="/api/rooms", tags=["Rooms"], dependencies=[Depends(rooms_enabled)])
 
@@ -47,6 +51,9 @@ SEARCH_WORDS_MAX = 200
 MESSAGES_PAGE_DEFAULT = 50
 MESSAGES_PAGE_MAX = 100
 NO_WORDS = "Search for at least one word."
+# A room's viewers read; its owners and members post (PRD-289 §5.2).
+POSTING_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})
+VIEWERS_READ = "A viewer in this room can read it but not post."
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -116,3 +123,29 @@ def get_room_messages(
         return reads.messages_page(db, opened.room, before=before, limit=limit)
     except reads.CursorRefused as refused:
         raise refusal(refused) from None
+
+
+@router.post("/{room_id}/messages", status_code=status.HTTP_201_CREATED)
+def post_room_message(
+    room_id: str,
+    body: PostMessageRequest,
+    ctx: RequestContext = Depends(require_workspace_permission(POST_IN_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Post in the room as the caller; the saved message (201). A room viewer may not post (403); a mention
+    of a non-member is refused (422) and nothing is saved. No agent runs here, whatever the text or the
+    mentions say."""
+    opened = room_for_member(db, ctx, room_id)
+    if opened.member.role not in POSTING_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=VIEWERS_READ)
+    try:
+        mentions = room_mentions(db, opened.room, body.mention_list())
+        saved = save_room_message(db, opened.room, body.message_parts(), author_user_id=opened.member.user_id,
+                                  mentions=mentions, reply_to_message_id=body.replyTo)
+    except (MentionRefused, RoomMessageRefused) as refused:
+        raise refusal(refused) from None
+    notify_room_event(db, workspace_id=opened.room.workspace_id, chat_id=opened.room.id, message_id=saved.id)
+    db.commit()
+    # PRD-289 US-105 (the turns lane): a turn for each agent in ``mentions`` starts here, after the message
+    # and its event are committed and before the answer.
+    return reads.one_message(db, saved)

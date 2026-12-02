@@ -8,6 +8,7 @@
 - ``eligibility``: who may join a room, and the member limits.
 - ``manage``: making a room, adding and removing members, leaving, renaming, deleting (``/api/rooms``).
 - ``reads``, ``views``: what the room routes read, and the shapes they answer.
+- ``mentions``: who a room message may mention (members only; a mention is data, never text).
 
 A room's event on the workspace's stream is ``services.board_events.notify_room_event``.
 

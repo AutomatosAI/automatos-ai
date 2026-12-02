@@ -49,6 +49,7 @@ ROUTES = {
     "search": lambda c, w: c.get("/api/rooms/search", params={"q": "hello"}),
     "get": lambda c, w: c.get(f"/api/rooms/{w.room.id}"),
     "messages": lambda c, w: c.get(f"/api/rooms/{w.room.id}/messages"),
+    "post": lambda c, w: c.post(f"/api/rooms/{w.room.id}/messages", json={"content": "hello"}),
     "add": lambda c, w: c.post(f"/api/rooms/{w.room.id}/members", json={"type": "agent", "id": _fresh_agent(w)}),
     "remove": lambda c, w: c.delete(f"/api/rooms/{w.room.id}/members", params={"type": "agent", "id": w.scout}),
     "leave": lambda c, w: c.post(f"/api/rooms/{w.room.id}/leave"),
@@ -66,6 +67,8 @@ EXPECTED = {
     "search": OPEN_TO_ALL,
     "get": MEMBERS_ONLY,
     "messages": MEMBERS_ONLY,
+    # A room viewer reads and does not post, whatever their workspace role.
+    "post": {**MEMBERS_ONLY, "ed": 201, "vic": 201, "watcher": 403},
     "add": {**MANAGERS, "ed": 201, "boss": 201},
     "remove": MANAGERS,
     "leave": MEMBERS_ONLY,

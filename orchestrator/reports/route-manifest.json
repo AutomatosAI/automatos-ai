@@ -1,5 +1,5 @@
 {
-  "route_count": 1079,
+  "route_count": 1080,
   "routes": [
     {
       "method": "GET",
@@ -2411,6 +2411,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/rooms/{room_id}/messages"
+    },
+    {
+      "method": "POST",
       "path": "/api/rooms/{room_id}/messages"
     },
     {

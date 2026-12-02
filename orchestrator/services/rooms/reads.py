@@ -116,6 +116,12 @@ def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict
     }
 
 
+def one_message(db: Any, row: Any) -> Dict[str, Any]:
+    """One room message, in the shape ``messages_page`` answers each."""
+    user_names, agent_names = names_of(db, *author_ids([row]))
+    return message_view(row, user_names, agent_names)
+
+
 def _like(words: str) -> str:
     escaped = words.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
     return f"%{escaped}%"
@@ -140,6 +146,7 @@ __all__ = [
     "CursorRefused",
     "NOT_IN_THIS_ROOM",
     "messages_page",
+    "one_message",
     "room_detail",
     "rooms_of",
     "search_messages",
