@@ -31,6 +31,9 @@ DISCONNECTED = "disconnected"  # PRD-286 R2, R5: an ended sign-in and a Disconne
 COMPOSIO_CONNECTED = "ACTIVE"
 COMPOSIO_ENDED = frozenset({"EXPIRED", "FAILED", "INACTIVE"})
 NO_SIGN_IN_SCHEME = "NO_AUTH"  # the one auth scheme of an app that needs no sign-in (e.g. composio_search)
+# How long a Composio sign-in link works: an attempt not finished in time ends EXPIRED ("Authorization
+# was started but not completed within 10 minutes", the docstring above). Auto tells the person (PRD-286 §4.6).
+SIGN_IN_LINK_MINUTES = 10
 
 
 class Settled(NamedTuple):

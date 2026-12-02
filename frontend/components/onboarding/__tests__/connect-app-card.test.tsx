@@ -22,11 +22,24 @@ vi.mock('@/hooks/use-composio-api', () => ({
   useInitiateConnection: () => ({ mutateAsync: initiateMock }),
   useConnectedApps: () => useConnectedAppsMock(),
 }))
+// PRD-286 W4: who may connect, as the Tools page reads it (an owner unless a case says otherwise).
+const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspace: () => ({ workspace: ws.loading ? null : { role: ws.role }, isLoading: ws.loading }),
+}))
 
+import { ASK_TO_CONNECT } from '@/components/tools/copy'
 import { ConnectAppCard } from '../connect-app-card'
 
+/** The list as useConnectedApps answers once it has loaded: its rows, no error. */
 function setConnections(rows: Array<{ app_name: string; status: string }>) {
-  useConnectedAppsMock.mockReturnValue({ data: rows, refetch: refetchMock })
+  useConnectedAppsMock.mockReturnValue({ data: rows, isError: false, isInitialLoading: false, refetch: refetchMock })
+}
+
+/** The list before it has answered: no data and no error. `isInitialLoading` is true while it fetches and false while
+ * the query waits on sign-in (disabled): the card reads neither, so both hold Connect back. */
+function setListUnanswered(isInitialLoading: boolean) {
+  useConnectedAppsMock.mockReturnValue({ data: undefined, isError: false, isInitialLoading, refetch: refetchMock })
 }
 
 /** Dispatch the callback page's COMPOSIO_CONNECTED message (same-origin). */
@@ -50,6 +63,8 @@ describe('ConnectAppCard (US-019)', () => {
     refetchMock.mockResolvedValue({ data: [] })
     useConnectedAppsMock.mockReset()
     setConnections([])
+    ws.role = 'owner'
+    ws.loading = false
     // jsdom's window.open is a no-op; return a fake, still-open popup.
     openSpy = vi.spyOn(window, 'open').mockReturnValue({ closed: false } as unknown as Window)
   })
@@ -190,5 +205,75 @@ describe('ConnectAppCard (US-019)', () => {
 
     await waitFor(() => expect(onConnected).toHaveBeenCalledWith('GMAIL'))
     expect(onConnected).toHaveBeenCalledTimes(1)
+  })
+
+  describe('who may connect (PRD-286 W4, the Tools page\'s permission)', () => {
+    it('an editor reads who can connect, and gets no button: the connect route would refuse them', () => {
+      ws.role = 'editor'
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+      expect(screen.queryByTestId('connect-app-button')).toBeNull()
+      expect(screen.getByTestId('ask-to-connect')).toHaveTextContent(ASK_TO_CONNECT)
+      expect(screen.getByTestId('connect-app-card')).not.toHaveTextContent(/connect it right here/i)
+    })
+
+    it('while the role is not known, neither the button nor the ask line shows', () => {
+      ws.loading = true
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+      expect(screen.queryByTestId('connect-app-button')).toBeNull()
+      expect(screen.queryByTestId('ask-to-connect')).toBeNull()
+      expect(screen.getByTestId('connect-pending')).toBeInTheDocument()
+    })
+
+    it('an owner or admin gets the button', () => {
+      ws.role = 'admin'
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+      expect(screen.getByTestId('connect-app-button')).toHaveTextContent(/connect gmail/i)
+      expect(screen.queryByTestId('ask-to-connect')).toBeNull()
+    })
+
+    it('an editor still sees an app connected already as connected', () => {
+      ws.role = 'editor'
+      setConnections([{ app_name: 'GMAIL', status: 'active' }])
+      render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+      expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected')
+      expect(screen.queryByTestId('ask-to-connect')).toBeNull()
+    })
+  })
+
+  it('offers no Connect until the connection list has answered, so a connected app never offers it first', () => {
+    setListUnanswered(true)
+    const { rerender } = render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    expect(screen.queryByTestId('connect-app-button')).toBeNull()
+    expect(screen.getByTestId('connect-pending')).toBeInTheDocument()
+
+    setConnections([{ app_name: 'GMAIL', status: 'active' }])
+    rerender(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+    expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected')
+    expect(screen.queryByTestId('connect-app-button')).toBeNull()
+  })
+
+  it('offers no Connect while the list waits on sign-in (a disabled query: not loading, no data)', () => {
+    setListUnanswered(false)
+    const { rerender } = render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    expect(screen.queryByTestId('connect-app-button')).toBeNull()
+    expect(screen.getByTestId('connect-pending')).toBeInTheDocument()
+
+    setConnections([])
+    rerender(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+    expect(screen.getByTestId('connect-app-button')).toHaveTextContent(/connect gmail/i)
+  })
+
+  it('a list that failed does not hold Connect back', () => {
+    useConnectedAppsMock.mockReturnValue({ data: undefined, isError: true, isInitialLoading: false, refetch: refetchMock })
+    render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    expect(screen.getByTestId('connect-app-button')).toHaveTextContent(/connect gmail/i)
+    expect(screen.queryByTestId('connect-pending')).toBeNull()
   })
 })

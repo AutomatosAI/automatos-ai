@@ -114,6 +114,13 @@ GIVEN_AGAIN = "given_again"
 # P256-FIX-N17-4 (F447): a store the owner's words do not hold is kept as a memory, never their
 # standing rule (memory_write.rule_answer: ``standing_rule`` False with a ``rule_note``).
 NOT_A_STANDING_RULE = "not_a_standing_rule"
+# PRD-286 Wave 4 (US-401): platform_connect_app and its answer's ``status`` when the app needs a
+# sign-in. Defined here once (stdlib only, so the handler, the receipts, the claim rules and the
+# turn's parts all import it): a link was handed over and nothing is connected yet, so the call
+# backs no "connected" (claims_backed) and its receipt says so (receipts).
+CONNECT_APP = "platform_connect_app"
+SIGN_IN_NEEDED = "sign_in_needed"
+SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
 
 
 def answers_in(result: Any) -> List[Dict[str, Any]]:
@@ -162,10 +169,18 @@ def result_effects(result: Any) -> Tuple[str, ...]:
     return effects
 
 
+def _sign_in_effects(action: str, result: Any) -> Tuple[str, ...]:
+    """A ``platform_connect_app`` whose answer is a sign-in link (PRD-286 Wave 4): ``SIGN_IN_NEEDED``;
+    () for any other call, whatever its answer's ``status`` says."""
+    if str(action).strip() != CONNECT_APP:
+        return ()
+    return (SIGN_IN_NEEDED,) if any(answer.get("status") == SIGN_IN_NEEDED for answer in answers_in(result)) else ()
+
+
 def done_effects(action: str, params: Any, result: Any) -> Tuple[str, ...]:
     """What a call that ran did: its params' effects (less a status its answer says was
     ignored, FX-013) and its answer's."""
-    said = result_effects(result)
+    said = result_effects(result) + _sign_in_effects(action, result)
     if STATUS_IGNORED_SAID in said and isinstance(params, dict):
         params = {key: value for key, value in params.items() if key != "status"}
     return call_effects(action, params) + said
@@ -189,6 +204,6 @@ def call_params(tool_name: str, tool_args: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in tool_args.items() if k not in ("action", "name", "params")}
 
 
-__all__ = ["DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID",
-           "SENT_BACK_SAID", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
+__all__ = ["CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID",
+           "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
            "call_params", "done_effects", "refused_effects", "result_effects", "what_it_said"]

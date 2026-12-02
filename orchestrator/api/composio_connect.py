@@ -1,6 +1,6 @@
-"""Connect an app to a workspace (PRD-286 R3, R4): the one path Connect takes.
+"""Connect an app to a workspace (PRD-286 R3, R4), and disconnect it (R5): the one path each takes.
 
-``POST /api/composio/connect/{app_name}`` calls ``connect_workspace_app``:
+``POST /api/composio/connect/{app_name}`` and Auto's ``platform_connect_app`` call ``connect_workspace_app``:
 
 - Composio not configured: 400 with the same reason ``/sync`` gives.
 - An app that needs no sign-in is active at once.
@@ -10,6 +10,10 @@
 - Otherwise a Composio hosted sign-in link is made and the row is left ``pending`` with
   no account id, in one write. A Connect that cannot start (Composio failed, or answered
   no sign-in link) writes nothing and answers 503 naming the app; the detail goes to the log.
+
+``DELETE /api/composio/connections/{app_name}`` and Auto's ``platform_disconnect_app`` call
+``disconnect_workspace_app`` (PRD-286 Wave 4 moved it here from the route). It says what it did, and
+an app that was not connected is a 404 in plain words, never "disconnected".
 """
 from __future__ import annotations
 
@@ -23,11 +27,13 @@ from api.composio_connection_state import connected_at_composio, record_first_in
 from config import config
 from core.composio.client import ComposioClient, composio_available, composio_unavailable_reason, get_composio_client
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import activate_no_sign_in
+from core.composio.app_triggers import switch_off_after_disconnect
+from core.composio.pending_connections import DISCONNECTED, activate_no_sign_in
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_FRONTEND_URL = "http://localhost:3000"  # the sign-in window's callback page when FRONTEND_URL is unset
+NOT_CONNECTED = "{app} is not connected to this workspace, so nothing was disconnected."
 
 
 def _answer(app: str, redirect_url: str = "", auth_config_id: Optional[str] = None,
@@ -103,3 +109,46 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
         logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
         return _answer(app)
     return _start_sign_in(client, entity_manager, entity, app, choice)
+
+
+def holds_app(entity_manager: EntityManager, entity: Dict[str, Any], app: str) -> bool:
+    """True when the workspace has a row for the app that is not ``disconnected``: a connected
+    row, or one waiting on a sign-in (``pending``). ``app`` is upper-case, as the rows hold it."""
+    return any(row["app_name"] == app and row["status"] != DISCONNECTED
+               for row in entity_manager.get_entity_connections(entity["id"]))
+
+
+def _nothing_to_disconnect(app: str) -> HTTPException:
+    """The app was not connected and Composio held no account: nothing was changed (PRD-286 W4)."""
+    return HTTPException(status_code=404, detail=NOT_CONNECTED.format(app=app))
+
+
+def disconnect_workspace_app(db: Session, workspace_id: Any, app_name: str, client: Any) -> Dict[str, Any]:
+    """Disconnect the app for the workspace (PRD-286 R5): every account the workspace holds for it
+    is removed at Composio, then the row is set ``disconnected`` with no account id (never deleted:
+    R6), then its trigger subscriptions are switched off (best effort: the accounts are gone
+    already). Answers ``{"status": "disconnected", "app_name", "accounts_removed", "was_connected"}``:
+    what it did, the accounts Composio removed and whether the workspace held the app (the route
+    answers only the first two). When the workspace held no row for the app and Composio held no
+    account, nothing was connected: a 404 in plain words, nothing written and nothing switched off.
+    When Composio cannot remove the accounts nothing changes and it is a 503 naming the app, the
+    detail in the log. Agent assignments, action switches and cloud sync records are untouched.
+    ``client`` is the Composio client the caller holds."""
+    app = app_name.upper()
+    entity_manager = EntityManager(db)
+    entity = entity_manager.get_entity_by_workspace(workspace_id)
+    if not entity:
+        raise _nothing_to_disconnect(app)
+    was_connected = holds_app(entity_manager, entity, app)
+    try:
+        removed = client.disconnect_app(entity["composio_entity_id"], app)
+    except Exception as exc:
+        logger.exception("[DISCONNECT] Composio could not remove the accounts for %s", app)
+        raise HTTPException(status_code=503, detail=f"{app} was not disconnected. Please try again.") from exc
+    if not was_connected and not removed:
+        logger.info("[DISCONNECT] %s was not connected; nothing to disconnect", app)
+        raise _nothing_to_disconnect(app)
+    entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=DISCONNECTED, connection_id=None)
+    switch_off_after_disconnect(db, client, entity["id"], app)
+    logger.info("[DISCONNECT] %s disconnected (%d Composio account(s) removed)", app, removed)
+    return {"status": "disconnected", "app_name": app, "accounts_removed": removed, "was_connected": was_connected}

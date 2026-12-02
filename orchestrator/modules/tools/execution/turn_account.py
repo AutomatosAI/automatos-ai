@@ -47,7 +47,8 @@ _PAST = {"create": "made", "update": "changed", "delete": "deleted", "cancel": "
          "unassign": "taken off", "approve": "approved", "reject": "sent back", "schedule": "scheduled",
          "execute": "started", "run": "started", "trigger": "started", "send": "sent", "submit": "submitted",
          "install": "installed", "pause": "paused", "resume": "resumed", "store": "saved", "upload": "uploaded",
-         "add": "added", "remove": "removed", "publish": "published", "set": "set", "configure": "set up"}
+         "add": "added", "remove": "removed", "publish": "published", "set": "set", "configure": "set up",
+         "connect": "connected", "disconnect": "disconnected"}  # PRD-286 Wave 4: an app connected or disconnected
 _NOUNS = {"task": "card", "tasks": "cards", "recipe": "playbook"}
 # A message is only passed on when it is plain words: no names of calls, no ids.
 _INTERNAL = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|platform|\b[0-9a-f]{8}-[0-9a-f]{4}-|exec-[0-9a-f]{6}", re.I)

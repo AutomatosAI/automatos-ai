@@ -27,7 +27,8 @@ CONNECTED_APPS_NOTE = (
     "connected_apps are the apps connected for the whole workspace. needs_connecting are apps that "
     "agents have assigned and switched on but the workspace has not connected, each with the agents "
     "that need it: those agents cannot use it until the owner or an admin connects it on Tools & "
-    "Integrations. assigned_to_agents counts the agents that have the app assigned and switched on. "
+    "Integrations, or you connect it with platform_connect_app (app_name). assigned_to_agents counts the "
+    "agents that have the app assigned and switched on. "
     "An agent with no apps assigned can use every connected app through composio_execute; an agent "
     "with apps assigned can use only the connected apps assigned and switched on for it."
 )

@@ -187,14 +187,11 @@ from modules.tools.discovery.handlers_autonomy import (
     set_autonomy_level as handle_set_autonomy_level,
 )
 from modules.tools.discovery.handlers_assignments import (
-    assign_tool_to_agent,
-    assign_skill_to_agent,
-    assign_plugin_to_agent,
-    configure_agent_heartbeat,
+    assign_tool_to_agent, assign_skill_to_agent, assign_plugin_to_agent, configure_agent_heartbeat,
 )
-from modules.tools.discovery.handlers_activity import (
-    get_activity_feed,
-)
+from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
+from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
+from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_field import (
     field_query,
     field_inject,
@@ -712,9 +709,7 @@ class PlatformActionExecutor:
                         # F151: machine-readable, so a lane (HARNESS) can hold the
                         # change for an owner's or admin's approval.
                         "required_role": "owner_or_admin",
-                        "error": (
-                            f"Action '{action_name}' requires workspace admin or owner role."
-                        ),
+                        "error": admin_refusal(action_name),  # PRD-286 W4: some say who to ask
                     }
 
             # 2026-08-06 (Gerard): a destructive/write action INSTRUCTED by a
@@ -1429,6 +1424,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_get_agent_heartbeat": get_agent_heartbeat,
     "platform_unassign_skill_from_agent": unassign_skill_from_agent,
     "platform_unassign_tool_from_agent": unassign_tool_from_agent,
+    "platform_connect_app": connect_app,  # PRD-286 Wave 4: Auto connects an app as Connect does
+    "platform_disconnect_app": disconnect_app,  # PRD-286 Wave 4: and disconnects one, after the click
     # Owner escalation channel
     "platform_notify_owner": notify_owner,
     # Full-autonomy dial (per-workspace setting)
