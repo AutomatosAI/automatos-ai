@@ -11,7 +11,7 @@ What is pinned here (PRD-236 §Design):
   Bearer key and NO attribution headers, keeps OpenRouter's headers, and turns
   a 429 into ``ProviderRateLimitError`` carrying the spec's note (S0.2);
 - the BYOK list, the workspace allowlist and the marketplace probe list are
-  the registry, and ``_validate_provider_key`` live-tests NVIDIA (S0.3);
+  the registry, and ``validate_provider_key`` live-tests NVIDIA (S0.3);
 - routing keeps a vendor-prefixed id on a provider that hosts them, the
   legacy mismatch rules are unchanged, and a byok_only provider never
   resolves from the platform tiers in saas (S0.4);
@@ -243,9 +243,9 @@ def test_the_provider_lists_read_the_registry():
 
 
 def test_validate_provider_key_live_tests_nvidia_against_its_base_url(fake_openai):
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
-    result = asyncio.run(_validate_provider_key("nvidia", "nvapi-test-key"))
+    result = asyncio.run(validate_provider_key("nvidia", "nvapi-test-key"))
     assert result.valid is True and result.message == "API key is valid"
     kwargs = fake_openai.created[-1]
     assert kwargs["base_url"] == "https://integrate.api.nvidia.com/v1"
@@ -254,21 +254,21 @@ def test_validate_provider_key_live_tests_nvidia_against_its_base_url(fake_opena
 
 
 def test_validate_provider_key_reports_a_rejected_nvidia_key(fake_openai):
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
     class _Rejecting(fake_openai):
         def __init__(self, **kwargs):
             raise RuntimeError("401 Unauthorized: invalid api key")
 
     sys.modules["openai"].OpenAI = _Rejecting
-    result = asyncio.run(_validate_provider_key("nvidia", "nvapi-bad"))
+    result = asyncio.run(validate_provider_key("nvidia", "nvapi-bad"))
     assert result.valid is False and "401" in result.message
 
 
 def test_validate_provider_key_still_reports_no_live_check_for_key_only_providers():
-    from api.user_api_keys import _validate_provider_key
+    from api.user_api_keys import validate_provider_key
 
-    result = asyncio.run(_validate_provider_key("cohere", "co-key-123456"))
+    result = asyncio.run(validate_provider_key("cohere", "co-key-123456"))
     assert result.valid is True and "not available" in result.message
 
 

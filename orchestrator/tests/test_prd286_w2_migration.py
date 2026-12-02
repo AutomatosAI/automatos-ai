@@ -22,7 +22,8 @@ from tests.test_prd286_w1_connected_means_connected import engine  # noqa: F401 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd286_w2_added_to_disconnected_20261201", "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
+CHILD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
+HEAD = "prd287_w1_key_state_and_facts_20261202"  # PRD-287 Wave 1's revision, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SCHEMA_CHANGES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP|ALTER TABLE|CREATE|INSERT INTO)\b", re.IGNORECASE)
 
@@ -76,7 +77,7 @@ def test_the_revision_chains_onto_wave_6_part_2_and_prd285_w4_chains_onto_it():
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, so the one
     # head is PRD-285 Wave 4's (tests/test_prd285_w4_migration.py pins it).
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")

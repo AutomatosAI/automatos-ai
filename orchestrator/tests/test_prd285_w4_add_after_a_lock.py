@@ -81,7 +81,7 @@ def world(monkeypatch):
     forget_every_check(monkeypatch)
     monkeypatch.setattr(cg, "_context_windows", type(cg._context_windows)())
     for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
-        monkeypatch.setattr(module, "_get_available_providers", lambda _db, _ws: {OWN})
+        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
     sessions = sqlite_sessions()
     monkeypatch.setattr(own, "_open_session", sessions)  # the no-row-no-run check reads this database
     db = sessions()

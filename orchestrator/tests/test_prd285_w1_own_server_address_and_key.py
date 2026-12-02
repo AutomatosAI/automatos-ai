@@ -38,10 +38,11 @@ from pydantic import ValidationError
 import api.user_api_keys as uak
 import core.llm.byok_endpoint as be
 import core.llm.key_resolver as kr
-from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, _validate_provider_key
+from api.user_api_keys import ApiKeyCreate, ApiKeyValidation, validate_provider_key
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
+from core.llm import key_check
 from core.llm import providers as registry
 from core.llm.clients import openai_compatible_client as oc
 from core.llm.clients.base import LLMConfig, LLMProvider
@@ -148,9 +149,9 @@ def save(monkeypatch):
 
     async def _check(provider, key, base_url=None, workspace_id=None):
         asked.append({"provider": provider, "key": key, "base_url": base_url})
-        return ApiKeyValidation(valid=True, message=uak.KEY_VALID, tested_at=datetime.utcnow())
+        return ApiKeyValidation(valid=True, message=key_check.KEY_VALID, tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _check)
+    monkeypatch.setattr(uak, "validate_provider_key", _check)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
     return asked
@@ -306,25 +307,25 @@ def test_the_check_calls_the_saved_address_not_the_installs(monkeypatch, edition
     install_server(INSTALL_ADDRESS, INSTALL_KEY)
     calls = _server_at(monkeypatch, SAVED)
 
-    result = asyncio.run(_validate_provider_key(OWN, registry.NO_KEY_PLACEHOLDER, SAVED))
+    result = asyncio.run(validate_provider_key(OWN, registry.NO_KEY_PLACEHOLDER, SAVED))
 
-    assert result.valid is True and result.message == uak.KEY_VALID
+    assert result.valid is True and result.message == key_check.KEY_VALID
     assert [c["base_url"] for c in calls] == [SAVED]
     assert calls[0]["api_key"] == registry.NO_KEY_PLACEHOLDER
-    assert calls[0]["max_retries"] == 0 and calls[0]["timeout"] == uak.AZURE_CHECK_TIMEOUT_SECONDS
+    assert calls[0]["max_retries"] == 0 and calls[0]["timeout"] == key_check.AZURE_CHECK_TIMEOUT_SECONDS
 
 
 def test_with_no_saved_address_the_check_asks_the_installs_server(monkeypatch, edition, install_server):
     edition("local")
     install_server(INSTALL_ADDRESS)
     calls = _server_at(monkeypatch, INSTALL_ADDRESS)
-    assert asyncio.run(_validate_provider_key(OWN, WORKSPACE_KEY)).valid is True
+    assert asyncio.run(validate_provider_key(OWN, WORKSPACE_KEY)).valid is True
     assert [c["base_url"] for c in calls] == [INSTALL_ADDRESS]
 
 
 def test_with_no_address_anywhere_the_check_claims_nothing(monkeypatch, install_server):
     calls = _server_at(monkeypatch, SAVED)
-    result = asyncio.run(_validate_provider_key(OWN, WORKSPACE_KEY))
+    result = asyncio.run(validate_provider_key(OWN, WORKSPACE_KEY))
     assert result.valid is True and "no address" in result.message and calls == []
 
 
@@ -337,7 +338,7 @@ def test_with_no_address_anywhere_the_check_claims_nothing(monkeypatch, install_
 def test_a_failed_check_is_a_plain_sentence_naming_the_host(monkeypatch, edition, install_server, server, expected):
     edition("local")
     _server_at(monkeypatch, server["address"], refuse=server.get("refuse"), answer=server.get("answer"))
-    result = asyncio.run(_validate_provider_key(OWN, WORKSPACE_KEY, SAVED))
+    result = asyncio.run(validate_provider_key(OWN, WORKSPACE_KEY, SAVED))
     assert result.valid is False and result.message == expected
     assert not result.message.startswith("Invalid key") and "/v1" not in result.message
 

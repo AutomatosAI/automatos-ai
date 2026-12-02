@@ -90,7 +90,7 @@ sequenceDiagram
 `GET /api/marketplace/llm/models`
 Lists available LLMs. It checks for available providers based on the workspace's configured API keys (BYOK or Credential Store). [orchestrator/api/llm_marketplace.py:212-225]()
 
-- **Provider Detection**: Uses `_get_available_providers` to only show models the user can actually run. [orchestrator/api/llm_marketplace.py:146-160]()
+- **Provider Detection**: Each model's `key_available` is the callable rule (`callable_providers` in `orchestrator/services/provider_access.py`, PRD-287 R1): the workspace's own key while its "use my key" switch is on, else one of the install's keys, which on the hosted edition count only while the workspace's credits can pay. It follows the key resolver the calls use.
 - **Installation Status**: Per-request check via `_get_installed_ids` to show "Installed" badges in UI. [orchestrator/api/llm_marketplace.py:199-207]()
 
 ### Marketplace Plugins

@@ -437,7 +437,12 @@ or `DEEPSEEK_API_KEY` in `.env` — or add a key later in the UI under
 **Settings → Model keys**, which lists every provider in the registry (OpenAI,
 Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure OpenAI, AWS Bedrock,
 Grok / xAI, Cohere, HuggingFace), validates a key live on save, and stores it
-encrypted in your local database. Models are installed *per route* in
+encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+are not a Bedrock chat key by default, because the default compose file sets them
+to the file store's user: an install that runs Bedrock chat on environment
+credentials sets `BEDROCK_USES_ENVIRONMENT_CREDENTIALS=true` in `envs/api.local`
+(compose does not pass this one from `.env` to the backend) and restarts the
+backend. Models are installed *per route* in
 **Marketplace → LLMs** (one tab per provider): the same model served by NVIDIA
 and by OpenRouter is two cards with two prices, and an installed model is bound
 to the route you chose — the runtime never reroutes a free route to a paid one.
