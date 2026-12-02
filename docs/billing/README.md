@@ -48,6 +48,7 @@ Related:
 - These cost nothing: calls on the customer's own keys, free models (NVIDIA), Claude Code / CLI subscription sessions, the local edition, our own server voice reading Auto's replies aloud, and the listening (the browser or phone does it).
 - **Our own workspaces never pay.** A workspace whose owner's email is in `BILLING_FREE_OWNER_EMAILS` runs on an allowance on any plan, like Enterprise: its calls are recorded, but never charged or paused.
 - Background platform work (routing, memory, retrieval, checks) is **absorbed**. We record it as overhead for margin review, but never charge the customer for it.
+- **A refused own key never moves to credits.** When a provider refuses the customer's own key and "use my key" is on for it, the workspace's calls to that provider stop, with a message that names the key and says to replace it or switch "use my key" off to run on credits (PRD-287 D26).
 
 **Where credits sit:** three buckets, spent in this order.
 1. **Trial:** 500 credits, once per person, granted with their first workspace. Trial credits pay for AI on any plan, including Own keys. Scheduled background work never spends them.

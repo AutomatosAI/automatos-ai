@@ -34,7 +34,9 @@ from services.credits.ledger import BUCKET_TRIAL, SPEND_ORDER, Balance, read_bal
 logger = logging.getLogger(__name__)
 
 CREDITS_EXHAUSTED_CODE = "credits_exhausted"
-CREDIT_STOP_CODES = frozenset({CREDITS_EXHAUSTED_CODE})
+# PRD-287 D26: a call stopped because the workspace's own key for its provider was refused (where it bills).
+KEY_REFUSED_CODE = "key_refused"
+CREDIT_STOP_CODES = frozenset({CREDITS_EXHAUSTED_CODE, KEY_REFUSED_CODE})
 
 FUNDED_BY_OWN_KEY = "own_key"
 FUNDED_BY_CREDITS = "credits"
@@ -66,9 +68,25 @@ class CreditsExhaustedError(Exception):
         super().__init__(self.message)
 
 
+class OwnKeyRefusedError(CreditsExhaustedError):
+    """Where the edition bills, a call to a provider whose own key the provider refused, with "use my key"
+    on for it, stops (PRD-287 D26): moving it to the install's key would spend credits the owner chose not
+    to spend. The message names the key by its display name, never the key, and gives both ways out.
+
+    A credit stop of its own code (``KEY_REFUSED_CODE``): it ends the work like one, is never retried, and
+    the agent factory hands it to the caller instead of a generic activation failure."""
+
+    error_code = KEY_REFUSED_CODE
+
+    def __init__(self, message: str, *, provider: str) -> None:
+        super().__init__(message)
+        self.provider = provider
+
+
 def is_credit_stop(exc: BaseException) -> bool:
-    """True for a credit stop (work paused for want of credits): it ends the work
-    with its own code and is never retried, compacted or folded into a reply."""
+    """True for a credit stop (work paused for want of credits, or stopped where credits would otherwise
+    pay: ``OwnKeyRefusedError``): it ends the work with its own code and is never retried, compacted or
+    folded into a reply."""
     return getattr(exc, "error_code", None) in CREDIT_STOP_CODES
 
 
