@@ -1,10 +1,10 @@
-# PRD-287: The module host — modules and their parts in one Studio, and team chat
+# PRD-288: The module host — modules and their parts in one Studio
 
-**Status:** Draft for review, 2 Dec 2026. Nothing is built. It specifies core's share of the module design of 2 Dec 2026. That design's recommendations stand unless Gerard changes them; the decisions here (§7) follow them.
+**Status:** Draft for review, 2 Dec 2026. Nothing is built. It specifies core's share of the module design of 2 Dec 2026. Gerard accepted that design's recommendations on 2 Dec 2026, and they stand until he changes them; the decisions here (§7) follow them.
 **Owner:** Dave · **Reviewer:** Gerard
-**Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 287 is the next free number. Also read: `automatos-enterprise` `main @ b77ce28` (ENT-005, ENT-010, `docs/war-room.md`, `docs/messaging.md`).
+**Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 288 is the next free number: 287 is "Models in one place". Also read: `automatos-enterprise` `main @ b77ce28` (ENT-005, ENT-010, `docs/war-room.md`, `docs/messaging.md`).
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
-**Relates to:** `PRD-150` (provider registry, not built), `PRD-155` (router manifest), `PRD-204` (Watches), `PRD-261` (themes and the theme host), `PRD-270` (Marketplace bundles), `PRD-274` (server keys), `PRD-277` (editions). In `automatos-enterprise`: ENT-005 (sockets), ENT-010 (module images and charts), ENT-013 (the module standard and the install tooling).
+**Relates to:** `PRD-150` (provider registry, not built), `PRD-155` (router manifest), `PRD-204` (Watches), `PRD-261` (themes and the theme host), `PRD-270` (Marketplace bundles), `PRD-274` (server keys), `PRD-277` (editions), `PRD-289` (team chat). In `automatos-enterprise`: ENT-005 (sockets), ENT-010 (module images and charts), ENT-013 (the module standard and the install tooling).
 
 ---
 
@@ -30,9 +30,8 @@ Core has no list of modules, no way to ask whether a workspace may use one, and 
 - **Only a theme can add a page**, under `/x/...`, and only while it is the active theme **[T]**.
 - **The browser cannot ask what an install has.** The edition is fixed when the frontend image is built **[T]**.
 - **A module has nowhere to keep its own records** inside the platform.
-- **There are no team rooms.** Chat belongs to one person **[T]**, and the War Room is a room where people and agents work together.
 
-This PRD builds the module host, the two new sockets, the loader for built-in parts, and team chat. All of it is open core.
+This PRD builds the module host, the two new sockets and the loader for built-in parts. All of it is open core. Team chat, which the first real module is built on, is PRD-289.
 
 ---
 
@@ -49,7 +48,6 @@ This PRD builds the module host, the two new sockets, the loader for built-in pa
 | Reserved publishers | Themes already hold a reserved publisher id that only our signature may use. | `orchestrator/api/themes_import.py` **[T]** |
 | Marketplace bundles | Member types are agent, tool, skill, plugin, Playbook and LLM. There is no module type. | `orchestrator/services/marketplace_bundles/schema.py:123` **[T]** |
 | Plans | The hosted service sets what a workspace may use from its plan. | `orchestrator/config.py` (`PLAN_TIERS`), `services/plan_tiers.py` **[T]** |
-| Chat | A chat belongs to one user. No conversation has several people and agents in it, and agents do not ask each other. | `core/models/core.py` (`chats`, `messages`) **[T]** |
 | Install | A module's service is switched on in `versions.yaml` (ENT-010). The install tooling cannot yet take a new module; ENT-013 fixes that. | **[E]** |
 
 ---
@@ -63,12 +61,12 @@ This PRD builds the module host, the two new sockets, the loader for built-in pa
 - **Two kinds of module page.** Described pages are data, drawn natively in Studio and on the phone. Built-in pages are compiled into Studio.
 - **One record.** A module keeps its data in core, as module records. Core does audit, retention, export and erasure once, for every module.
 - **Built-in code through one loader**, and core proved to build, start and pass its tests without it.
-- **Team chat:** rooms with people and agents in them, and agents that can ask each other.
 
 ### Non-goals
 
 - **Licensing.** On an enterprise install, the answer to "may this workspace use this module?" comes from code outside this PRD. Core's own answer is in §4.1.
 - **Any module.** The War Room and the rest are specified elsewhere.
+- **Team chat.** Rooms with people and agents in them, and agents that ask each other, are PRD-289.
 - **The install tooling** that reads a manifest (ENT-013).
 - **Page code loaded from a package at run time.** It would put reviewed-only code into a person's session at a regulated customer, and it gives the phone nothing. It stays a later option.
 - **Building every shared-service gap ahead of need.** §4.8 lists them. Each one is built by the first module that needs it.
@@ -192,6 +190,7 @@ One screen lists every module the install knows, with its state and one action:
 - **Studio's sidebar, the classic rail and the phone-width menu** all read it, replacing their three fixed lists.
 - **Every theme** gets module entries without a change, because themes draw their menu through `useCoreNav()` **[T]**.
 - **Automatos Go** draws the same list natively.
+- **An entry always opens a page.** Built-in pages arrive in Wave 2 and described pages in Wave 3. Until a module has one, the host draws its own plain page for the entry: the module's name, its version, its state and what is switched on **[I]**.
 
 ### 4.7 Module pages, module records and built-in code (Waves 2 and 3)
 
@@ -207,7 +206,7 @@ One screen lists every module the install knows, with its state and one action:
 - **Module pages are its first use.** We write them ourselves, so nothing depends on a model composing a good page. Their data is already in core, read when the page opens, so they need no feeds and no schedule. Core's permission keys decide what a viewer sees. Dashboards that people describe come second, on a catalogue and renderers that are already proved.
 - **A module page needs more than tiles:** a list with filters, one record, a form, a timeline, buttons that run the module's named actions, and moving from a list to one record.
 - **The limit.** A described page has components, data and named actions, and nothing scripted. It must not grow into a page builder with logic. Anything more is a built-in page.
-- **The document format** is settled before Wave 3 starts **[?]**. If it is an outside format, its gaps count against it: no React Native renderer, and no chart component in Automatos Go today. *Recommended:* settle it once, for module pages and described dashboards together, before Wave 3. If an outside format is chosen, its React Native renderer and a chart component in Automatos Go are stories in Wave 3, so module pages do not wait on someone else's renderer.
+- **The document format** is settled once, for module pages and described dashboards together, before Wave 3 starts. If an outside format is chosen, its gaps become stories in Wave 3: a React Native renderer, and a chart component in Automatos Go, which has none today. Module pages do not wait on someone else's renderer.
 
 **A customer may change a module's page, never its data rules:**
 
@@ -215,7 +214,7 @@ One screen lists every module the install knows, with its state and one action:
 - **People change a page by hand or by asking Auto.** Auto can place only what is in the catalogue, so an edit cannot break the page.
 - **The view only.** Record types, permission keys and actions stay the module's. A changed page shows a viewer only what that viewer's keys allow.
 - **An upgrade never overwrites a workspace's version.** It says a newer default exists, and offers a comparison. There is always a way back to the default.
-- **A module can lock a page,** for example an evidence view an auditor relies on. A locked page cannot be changed by a workspace. *Recommended* **[?]**: a page that shows records named in the module's evidence map is locked by default, and a module unlocks it only by saying so, so that no module forgets.
+- **A module can lock a page.** A locked page cannot be changed by a workspace. A page that shows records named in the module's evidence map is locked by default, and a module unlocks it only by saying so, so that no module forgets.
 - **On an enterprise install, a changed page that others will see** is compared with its last version and approved before it is shown.
 
 **Module records** (Wave 3):
@@ -253,23 +252,15 @@ A module may assume open core (Auto, agents, the board, Playbooks, missions, the
 
 **Each gap is built by the first module that needs it,** as a story in that module's own spec. None is built ahead.
 
-### 4.9 Team chat (Wave 4)
+### 4.9 Team chat
 
-The room itself is a change to core's own chat, so it is open core, not a module. The War Room is built on it.
-
-- **A room is a chat with members,** people and agents, and a kind (`incident`, `standup` or `channel`). It extends `chats` and `messages` with a members table **[I]**.
-- **Who speaks.** People post at any time. Auto, as the room's watchkeeper, opens it, assigns work and posts summaries. Any other agent posts only when @mentioned, by a person, by Auto or by another agent **[E]**.
-- **What a mentioned agent reads:** the message that mentioned it and the room's brain scope, not the whole transcript.
-- **Clearance follows the least-privileged member.** Everyone in a room sees every message, so an agent writes for the member with the least access.
-- **Agents ask agents.** Any agent may ask another it is allowed to ask, through a durable inbox that wakes the recipient, with a hop limit, a budget per thread and an allow-list (`docs/messaging.md` **[E]**). A message from another agent is data, never an instruction with authority.
-- **Tenancy.** A room belongs to one workspace. Every member must belong to it, and every query is scoped to it.
-- **Where it shows.** Studio's chat lists a person's rooms. Automatos Go shows a room and posts to it.
+The room itself is a change to core's own chat, so it is open core and not a module. It has its own PRD, PRD-289, and is built alongside this one.
 
 ---
 
 ## 5. User stories and waves
 
-Every story ships with the test that fails without it. CI is the gate. Wave 1 is the smallest working host, proved with a throwaway module switched on and off. Wave 4 can be built alongside Waves 2 and 3. *Recommended* **[?]**: start it with Wave 1. It does not depend on the host, and it is the first module's longest single piece.
+Every story ships with the test that fails without it. CI is the gate. Wave 1 is the smallest working host, proved with a throwaway module switched on and off. Team chat (PRD-289) does not depend on the host, and is built alongside these waves.
 
 ### Wave 1 — The smallest working host
 
@@ -292,6 +283,7 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
   - [ ] Studio's sidebar, the classic rail and the phone-width menu read the served menu; the three fixed lists are deleted.
   - [ ] A theme that uses `useCoreNav()` shows a module's entries with no change to the theme.
   - [ ] Automatos Go draws the same list.
+  - [ ] A module's entry whose page is not built yet opens the host's own plain page, which names the module, its version and its state.
 - **US-106: The Modules screen.** As a workspace manager, I want to see every module and switch on the ones we may use, so that I need not ask anyone for a switch.
   - [ ] Each state shows its one action, as in §4.5. "Request install" files one ticket for the operator, with the exact change, and asking twice files no second ticket.
   - [ ] Switching off keeps every record. Switched on again, the module shows them all.
@@ -329,31 +321,14 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
   - [ ] A locked page cannot be changed by a workspace.
   - [ ] On an enterprise install, a changed page that others will see is compared with its last version and approved before it is shown.
 
-### Wave 4 — Team chat
-
-- **US-401: Rooms with people and agents.**
-  - [ ] A room has members and a kind, and every member belongs to its workspace.
-  - [ ] People post at any time, and every member sees every message.
-  - [ ] The migration chains onto the one head and survives a database that `create_all` built.
-- **US-402: Agents speak when asked.**
-  - [ ] An agent other than the watchkeeper replies only when @mentioned. A test sends ten messages without a mention and gets no agent reply.
-  - [ ] A mentioned agent receives the message and the room's scope, not the transcript.
-  - [ ] With a viewer in the room, no agent post holds a field that viewer may not read.
-- **US-403: Agents ask agents.**
-  - [ ] An agent asks another it is allowed to ask, and the reply wakes the asker.
-  - [ ] Past the hop limit, or past the thread's budget, the ask is refused and the watchkeeper is told.
-  - [ ] A peer's message never grants a tool, a permission or an approval.
-- **US-404: Rooms in Studio and on the phone.**
-  - [ ] Studio's chat lists a person's rooms. Automatos Go shows a room and posts to it.
-
 ---
 
 ## 6. Changes that need the maintainer's yes
 
 AGENTS.md asks for a maintainer's yes before these:
 
-- **Permissions.** Permission keys per module, the module key and its new scopes, room membership and clearance.
-- **New tables.** Module records, the store of page documents, rooms and their members, the agents' inbox.
+- **Permissions.** Permission keys per module, the module key and its new scopes.
+- **New tables.** Module records, and the store of page documents.
 - **A new route family:** `/api/modules`, `/api/m/<namespace>/<slug>/` and the records routes.
 - **A new Marketplace type:** `module`.
 
@@ -361,9 +336,9 @@ AGENTS.md asks for a maintainer's yes before these:
 
 ## 7. Decisions
 
-These follow the module design of 2 Dec 2026, whose recommendations stand unless Gerard changes them.
+These follow the module design of 2 Dec 2026. Gerard accepted its recommendations on 2 Dec 2026, and they stand until he changes them.
 
-| # | Decision | As designed |
+| # | Decision | Decided |
 |---|---|---|
 | D1 | Words | A module is what a customer switches on. A part fills a socket. ENT-005's sockets keep their rules |
 | D2 | Screens | The menu is data served by core. Module pages are described or built-in. Page code loaded at run time is left for later |
@@ -372,9 +347,10 @@ These follow the module design of 2 Dec 2026, whose recommendations stand unless
 | D5 | Adding from inside the product | Immediate when present. Otherwise a ticket for the operator. The product never changes the cluster |
 | D6 | Naming | Everything a module adds is named from its id. A module adds and never replaces |
 | D7 | Shared-service gaps | Each is built by the first module that needs it |
-| D8 | Team chat | Rooms and agents asking agents are open core, a change to core's own chat |
+| D8 | Team chat | Open core, a change to core's own chat. Its own PRD (PRD-289), built alongside this one |
 | D9 | Described pages and described dashboards | One build: one catalogue, one store of page documents, two renderers. Module pages are its first use; dashboards people describe come second |
-| D10 | May a customer change a module's pages? | Yes, the view only, never the data rules. An upgrade never overwrites a workspace's version, and a module can lock a page |
+| D10 | May a customer change a module's pages? | Yes, the view only, never the data rules. An upgrade never overwrites a workspace's version, and a module can lock a page. A page that shows a module's evidence is locked by default |
+| D11 | The page document format | Settled once, for module pages and described dashboards together, before Wave 3. An outside format's missing renderers become Wave 3 stories |
 
 ---
 
@@ -383,4 +359,3 @@ These follow the module design of 2 Dec 2026, whose recommendations stand unless
 - **A module needs no change to the host.** The first real module adds its parts without changing the menu, the Modules screen or the loader. If it needs a change, the host was missing something, and this PRD is updated.
 - **One menu everywhere.** Studio, the classic rail, the phone-width menu, every theme and Automatos Go show the same module entries.
 - **Core runs alone.** The CI job that removes built-in code stays green.
-- **Rooms are used outside incidents.** At least one workspace runs a standup in a room.
