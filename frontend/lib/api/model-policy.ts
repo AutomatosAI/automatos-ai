@@ -42,6 +42,10 @@ export interface ModelPolicy {
   default_model: string | null
   system_model: string | null
   embedding_model: string | null
+  /** PRD-285 §5.9: sent only by a lock on the install's own model server ("Your own model server"). */
+  provider_label?: string | null
+  /** PRD-285 §5.9: the server's scheme, host and port; null for a caller who may not read it. */
+  host?: string | null
 }
 
 export interface ModelPolicyFetchResult {
@@ -72,6 +76,16 @@ function stringList(value: unknown): string[] {
     .filter((entry) => entry.length > 0)
 }
 
+/**
+ * PRD-285 §5.9: the label and host a lock on the install's own model server sends. A Bedrock lock
+ * sends neither, so its parsed policy keeps PRD-284's shape exactly (no extra keys).
+ */
+function ownServerFields(raw: Record<string, unknown>): Pick<ModelPolicy, 'provider_label' | 'host'> {
+  const label = optionalString(raw.provider_label)
+  if (!label) return {}
+  return { provider_label: label, host: optionalString(raw.host) }
+}
+
 function parseModelPolicy(raw: Record<string, unknown>): ModelPolicy {
   if (raw.locked !== true) return UNLOCKED_MODEL_POLICY
   const normalizedProvider = canonicalProvider(optionalString(raw.provider))
@@ -82,7 +96,23 @@ function parseModelPolicy(raw: Record<string, unknown>): ModelPolicy {
     default_model: optionalString(raw.default_model),
     system_model: optionalString(raw.system_model),
     embedding_model: optionalString(raw.embedding_model),
+    ...ownServerFields(raw),
   }
+}
+
+/**
+ * The locked provider as the notice names it: "Your own model server", with " at <host>" when the
+ * host is sent (PRD-285 US-303). Null when the lock sends no label (a Bedrock lock) or when unlocked.
+ */
+export function lockedProviderName(policy: ModelPolicy): string | null {
+  if (!policy.locked || !policy.provider_label) return null
+  return policy.host ? `${policy.provider_label} at ${policy.host}` : policy.provider_label
+}
+
+/** The locked notice's sentence: PRD-284's, followed by the provider's name when the lock sends one. */
+export function modelPolicyNoticeText(policy?: ModelPolicy): string {
+  const name = policy ? lockedProviderName(policy) : null
+  return name ? `${MODEL_POLICY_LOCKED_NOTICE}: ${name}` : MODEL_POLICY_LOCKED_NOTICE
 }
 
 /**

@@ -1,0 +1,362 @@
+suite: Enterprise install-wide lock on your own model server (PRD-285 US-302)
+# Made-up values of the right shape: example.com is reserved for examples, and the model server's
+# address is a plain in-cluster example. Both the API Deployment and the migration Job include
+# automatos.apiEnv, so a test with no template asserts against both. The refusals are in
+# enterprise_own_server_refusals_test.yaml.
+templates:
+  - templates/api-deployment.yaml
+  - templates/migrate-job.yaml
+release:
+  name: demo
+  namespace: automatos
+set:
+  existingSecret: automatos-secrets
+  edition:
+    authEdition: enterprise
+    enterprise:
+      publicUrl: https://automatos.example.com
+      clientIpHeader: X-Real-IP
+      oidc:
+        issuer: https://id.example.com/realms/automatos
+        clientId: automatos
+  database:
+    sslmode: verify-full
+    caConfigMap: database-ca
+tests:
+  # ── a locked install ─────────────────────────────────────────────────────────
+  - it: renders every setting of the lock, the two-model list as exact JSON, in the API and the migration Job
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: own_server
+            default: gemma-4-26b-it
+            ownServer:
+              address: http://model-server.models.svc:8000/v1
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+                  maxOutputTokens: 4096
+                  tools: true
+                  vision: false
+                - id: gpt-oss-20b
+                  contextWindow: 131072
+              embedding:
+                model: nomic-embed-text
+                dimension: 768
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER, value: own_server}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "gemma-4-26b-it,gpt-oss-20b"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: gemma-4-26b-it}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: gemma-4-26b-it}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL, value: nomic-embed-text}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER, value: own_server}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_MODEL, value: nomic-embed-text}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS, value: "768"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: S3_VECTORS_DIMENSION, value: "768"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FIELD_EMBEDDING_DIM, value: "768"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL, value: "http://model-server.models.svc:8000/v1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_MODELS
+            value: '[{"context_window":32767,"max_output_tokens":4096,"model_id":"gemma-4-26b-it","supports_functions":true,"supports_vision":false},{"context_window":131072,"model_id":"gpt-oss-20b"}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_DIMENSION, value: "768"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_BASE_URL}
+          any: true
+
+  - it: needs no AWS setting, and gives the embedding address, a lone model as default and an explicit system model
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: own_server
+            system: llama-3.3-70b
+            ownServer:
+              address: https://models.example.com/v1
+              models:
+                - id: llama-3.3-70b
+                  contextWindow: 65536
+                  tools: false
+              embedding:
+                address: http://embedder.models.svc:8080/v1
+                model: bge-m3
+                dimension: 1024
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: llama-3.3-70b}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_DEFAULT_MODEL, value: llama-3.3-70b}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_SYSTEM_MODEL, value: llama-3.3-70b}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL, value: "https://models.example.com/v1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_MODELS
+            value: '[{"context_window":65536,"model_id":"llama-3.3-70b","supports_functions":false}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_BASE_URL, value: "http://embedder.models.svc:8080/v1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_DIMENSION, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_MODEL, value: bge-m3}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AWS_USE_WORKLOAD_IDENTITY}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AWS_REGION}
+          any: true
+
+  # ── the server's keys: optional keys of the Secret, locked or not ───────────
+  - it: reads both keys from the Secret as optional keys on a locked install, in the API and the migration Job
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: own_server
+            ownServer:
+              address: http://model-server.models.svc:8000/v1
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+              embedding:
+                model: nomic-embed-text
+                dimension: 768
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_API_KEY
+                optional: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_EMBEDDING_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_EMBEDDING_API_KEY
+                optional: true
+
+  - it: reads both keys from the Secret as optional keys on an unlocked enterprise install
+    template: templates/api-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_API_KEY
+                optional: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_EMBEDDING_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_EMBEDDING_API_KEY
+                optional: true
+
+  - it: reads both keys from the Secret as optional keys in the local edition
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        authEdition: local
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_API_KEY
+                optional: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OWN_MODEL_EMBEDDING_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: OWN_MODEL_EMBEDDING_API_KEY
+                optional: true
+
+  # ── an install that is not locked, and a Bedrock lock, as before ────────────
+  - it: renders neither lock's settings on an unlocked install, and none of the server's own settings
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_MODELS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_BASE_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_DIMENSION}
+          any: true
+
+  - it: still takes OWN_MODEL_BASE_URL and OWN_MODEL_MODELS from config on an unlocked install
+    template: templates/api-deployment.yaml
+    set:
+      config:
+        OWN_MODEL_BASE_URL: http://model-server.models.svc:8000/v1
+        OWN_MODEL_MODELS: '[{"model_id":"gemma-4-26b-it","context_window":32767}]'
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL, value: "http://model-server.models.svc:8000/v1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_MODELS, value: '[{"model_id":"gemma-4-26b-it","context_window":32767}]'}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+
+  - it: renders a Bedrock lock as before, with none of your own server's settings
+    set:
+      edition:
+        enterprise:
+          models:
+            provider: bedrock
+            chat:
+              foundationModels:
+                - amazon.nova-lite-v1:0
+            embedding: amazon.titan-embed-text-v2:0
+      config:
+        AWS_USE_WORKLOAD_IDENTITY: "true"
+        AWS_REGION: eu-north-1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_ALLOWED_MODELS, value: "amazon.nova-lite-v1:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_EMBEDDING_MODEL, value: "amazon.titan-embed-text-v2:0"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: EMBEDDING_PROVIDER, value: bedrock}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VECTOR_STORE_DIMENSIONS, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: S3_VECTORS_DIMENSION, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FIELD_EMBEDDING_DIM, value: "1024"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AWS_USE_WORKLOAD_IDENTITY, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AWS_REGION, value: eu-north-1}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_MODELS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_BASE_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_EMBEDDING_DIMENSION}
+          any: true
+
+  - it: ignores ownServer in the local edition
+    template: templates/api-deployment.yaml
+    set:
+      edition:
+        authEdition: local
+        enterprise:
+          models:
+            provider: own_server
+            ownServer:
+              address: http://model-server.models.svc:8000/v1
+              models:
+                - id: gemma-4-26b-it
+                  contextWindow: 32767
+              embedding:
+                model: nomic-embed-text
+                dimension: 768
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_LLM_PROVIDER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OWN_MODEL_BASE_URL}
+          any: true

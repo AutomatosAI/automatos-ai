@@ -406,11 +406,16 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
 
         if key == "byok_overrides":
             # Same semantics as PUT /api/workspaces/current/byok-preferences:
-            # merge, provider-whitelisted, booleans only.
+            # merge, provider-whitelisted, booleans only; under an install lock none is switched on.
             from api.workspaces import _ALLOWED_PROVIDERS
+            from core.llm.model_policy_install import byok_overrides_refusal, current_install_policy
 
             if not isinstance(value, dict):
                 return {"success": False, "error": "byok_overrides value must be an object of provider -> bool"}
+            refused = byok_overrides_refusal({p: on for p, on in value.items() if p in _ALLOWED_PROVIDERS},
+                                             current_install_policy())
+            if refused:
+                return {"success": False, "error": refused}
             overrides = dict(settings.get("byok_overrides", {}))
             ignored = [p for p in value if p not in _ALLOWED_PROVIDERS]
             for provider, enabled in value.items():

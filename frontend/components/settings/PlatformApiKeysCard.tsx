@@ -128,7 +128,7 @@ export function PlatformApiKeysCard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-0 space-y-3">
-          <ModelPolicyNotice locked={policy.locked} />
+          <ModelPolicyNotice locked={policy.locked} policy={policy} />
           <div className="grid gap-2">
             {PROVIDERS.map((p) => {
               const configured = platformKeys[p.value]?.configured ?? false

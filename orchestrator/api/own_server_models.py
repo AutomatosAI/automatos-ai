@@ -34,7 +34,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.llm import endpoint_check, key_resolver
+from core.llm import endpoint_check, key_resolver, own_server_lock
 from core.llm import own_server_models as own
 from core.llm.byok_endpoint import endpoint_http_client, workspace_key_refusal
 from core.llm.providers import NO_KEY_PLACEHOLDER
@@ -73,6 +73,11 @@ class OwnServerModelChanges(BaseModel):
 
 
 def _workspace(ctx: RequestContext) -> Any:
+    """The calling workspace; 400 without one. Under an install lock on its own model server (PRD-285
+    §5.9) every route answers 422 first: the install's list (``OWN_MODEL_MODELS``) is the only list."""
+    refused = own_server_lock.models_routes_refusal()
+    if refused:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, refused)
     if not ctx.workspace_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, WORKSPACE_REQUIRED)
     return ctx.workspace_id

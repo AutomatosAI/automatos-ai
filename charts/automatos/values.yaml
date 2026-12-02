@@ -30,6 +30,10 @@ fullnameOverride: ""
 #   QDRANT_API_KEY             required while qdrant.enabled is true, and not read
 #                              otherwise: the memory store requires it on every
 #                              request, and the API sends it. Not empty
+#   OWN_MODEL_API_KEY          optional; the key of your own model server, sent to its
+#                              address only (edition.enterprise.models.ownServer, or
+#                              OWN_MODEL_BASE_URL in config). A server with no key needs none
+#   OWN_MODEL_EMBEDDING_API_KEY optional; the key of an embedding server at another address
 existingSecret: ""
 
 edition:
@@ -128,7 +132,7 @@ edition:
     # Set provider to "bedrock" to lock the install to AWS Bedrock via workload identity
     # (config.AWS_USE_WORKLOAD_IDENTITY: "true" and config.AWS_REGION required). Mirrors
     # automatos-enterprise's workload_roles.models structure.
-    #   provider               "" (unlocked) or "bedrock" (ENTERPRISE_LLM_PROVIDER)
+    #   provider               "" (unlocked), "bedrock" or "own_server" (ENTERPRISE_LLM_PROVIDER)
     #   chat.foundationModels  direct Bedrock chat model IDs (e.g. amazon.nova-lite-v1:0)
     #   chat.inferenceProfiles geographic inference profile IDs (us., eu., apac., au., jp., global.)
     #   default                required when chat has >1 entry; defaults to the sole entry when 1
@@ -137,6 +141,36 @@ edition:
     #                          also derives EMBEDDING_PROVIDER, EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS,
     #                          S3_VECTORS_DIMENSION and FIELD_EMBEDDING_DIM
     # Embedding model IDs are refused in chat. Set these here, never in config.
+    # Set provider to "own_server" to lock the install to your own model server (PRD-285 US-302):
+    # chat and embedding stay empty, the allowed models are ownServer.models' ids, default and
+    # system name one of them, and the embedding model is ownServer.embedding.model.
+    #   ownServer.address            required (OWN_MODEL_BASE_URL), http or https, with /v1 where
+    #                                the server needs it
+    #   ownServer.models             at least one (OWN_MODEL_MODELS, ENTERPRISE_ALLOWED_MODELS):
+    #                                id and contextWindow required; maxOutputTokens, tools and
+    #                                vision optional (the API's defaults: a quarter of
+    #                                contextWindow up to 4096, true, false). Numbers unquoted
+    #   ownServer.embedding.address  empty: the chat address (OWN_MODEL_EMBEDDING_BASE_URL)
+    #   ownServer.embedding.model    required (ENTERPRISE_EMBEDDING_MODEL, EMBEDDING_MODEL)
+    #   ownServer.embedding.dimension required: the size of its vectors, never guessed
+    #                                (OWN_MODEL_EMBEDDING_DIMENSION, VECTOR_STORE_DIMENSIONS,
+    #                                S3_VECTORS_DIMENSION, FIELD_EMBEDDING_DIM)
+    # The server's keys go in the Secret (OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY). Every
+    # ownServer value stays empty unless provider is "own_server": an install that is not locked
+    # names its own server with OWN_MODEL_BASE_URL and OWN_MODEL_MODELS in config instead.
+    # Example:
+    #   provider: own_server
+    #   ownServer:
+    #     address: http://model-server.models.svc:8000/v1
+    #     models:
+    #       - id: gemma-4-26b-it
+    #         contextWindow: 32767
+    #         maxOutputTokens: 4096
+    #         tools: true
+    #         vision: false
+    #     embedding:
+    #       model: nomic-embed-text
+    #       dimension: 768
     models:
       provider: ""
       chat:
@@ -145,6 +179,13 @@ edition:
       default: ""
       system: ""
       embedding: ""
+      ownServer:
+        address: ""
+        models: []
+        embedding:
+          address: ""
+          model: ""
+          dimension: 0
 
 # Extra non-secret settings for the API and the migration Job: any name config.py
 # reads. The chart already sets the edition, the worker URL and the workspace path, and
@@ -152,14 +193,18 @@ edition:
 # Secret), on DOCUMENT_UPLOAD_DIR and DOCUMENT_STORAGE_DIR while api.data is on (and,
 # while it is off under api.readOnlyRootFilesystem, on either outside the API's scratch
 # volumes), on HOME under api.readOnlyRootFilesystem (the chart sets it), on
-# DATABASE_SSLMODE and DATABASE_SSLROOTCERT (set `database` below), on OIDC_CLIENT_SECRET
-# (it goes in the Secret), and in the enterprise edition on each setting
-# edition.enterprise sets (including ENTERPRISE_LLM_PROVIDER, ENTERPRISE_ALLOWED_MODELS,
-# ENTERPRISE_DEFAULT_MODEL, ENTERPRISE_SYSTEM_MODEL and ENTERPRISE_EMBEDDING_MODEL, plus
-# LLM_PROVIDER, LLM_MODEL, EMBEDDING_PROVIDER, EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS,
-# S3_VECTORS_DIMENSION, FIELD_EMBEDDING_DIM and AWS_BEARER_TOKEN_BEDROCK when
-# edition.enterprise.models.provider is set) and on SESSION_COOKIE_NAME and
-# SESSION_CSRF_HEADER, which the enterprise web image fixes when it is built.
+# DATABASE_SSLMODE and DATABASE_SSLROOTCERT (set `database` below), on OIDC_CLIENT_SECRET,
+# OWN_MODEL_API_KEY and OWN_MODEL_EMBEDDING_API_KEY (they go in the Secret), and in the
+# enterprise edition on each setting edition.enterprise sets (including ENTERPRISE_LLM_PROVIDER,
+# ENTERPRISE_ALLOWED_MODELS, ENTERPRISE_DEFAULT_MODEL, ENTERPRISE_SYSTEM_MODEL and
+# ENTERPRISE_EMBEDDING_MODEL, plus LLM_PROVIDER, LLM_MODEL, EMBEDDING_PROVIDER,
+# EMBEDDING_MODEL, VECTOR_STORE_DIMENSIONS, S3_VECTORS_DIMENSION, FIELD_EMBEDDING_DIM and
+# AWS_BEARER_TOKEN_BEDROCK when edition.enterprise.models.provider is "bedrock", and
+# OWN_MODEL_BASE_URL, OWN_MODEL_MODELS, OWN_MODEL_EMBEDDING_BASE_URL and
+# OWN_MODEL_EMBEDDING_DIMENSION in place of AWS_BEARER_TOKEN_BEDROCK when it is "own_server")
+# and on SESSION_COOKIE_NAME and SESSION_CSRF_HEADER, which the enterprise web image fixes
+# when it is built. Unlocked, your own model server goes here: OWN_MODEL_BASE_URL and
+# OWN_MODEL_MODELS (one JSON list on one line).
 # Quote LOCAL_REMOTE_ACCESS: YAML reads a bare `off` as false, which the API refuses.
 config:
   ENVIRONMENT: production

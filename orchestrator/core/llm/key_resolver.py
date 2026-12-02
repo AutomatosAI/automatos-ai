@@ -21,6 +21,10 @@ A provider whose calls are never sent elsewhere (your own model server, PRD-285 
 resolves from 2-5 after the workspace's own key could not be read: the install's key would send
 the call to a server the workspace did not choose.
 
+Under an install model lock (PRD-284) only the lock's provider resolves, to the one key the lock
+allows (``_LOCKED_KEYS``): Bedrock's to the install's own role, your own model server's (PRD-285
+§5.9) to ``OWN_MODEL_API_KEY`` or the no-key placeholder. A workspace's own key is never read.
+
 A provider that is BYO-key only in this edition never resolves from 2-5 (PRD-236).
 ``own_keys_only`` (PRD-265) stops at 1: a workspace whose credits can't pay for the
 platform's keys runs on its own keys or not at all.
@@ -64,10 +68,9 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
     from core.llm.model_policy_install import current_install_policy
 
     policy = current_install_policy()
-    if policy is not None and policy.provider == "bedrock":
-        if not policy.allows_provider(provider_name):
-            return None
-        return _role_key(provider_name, agent_name, own_key_lookup_failed=False)
+    locked_key = _LOCKED_KEYS.get(policy.provider) if policy is not None else None
+    if locked_key is not None:
+        return locked_key(provider_name, agent_name) if policy.allows_provider(provider_name) else None
     own_key_lookup_failed = False
     if workspace_id:
         byok = _own_key(db, provider_name, workspace_id)
@@ -292,6 +295,33 @@ def _keyless_install_server(provider_name: str, agent_name: str) -> Optional[Res
         return None
     logger.info("Using the install's own %s with no key for %s", spec.label, agent_name)
     return ResolvedKey(api_key=NO_KEY_PLACEHOLDER, source="env", is_byok=False, provider=provider_name)
+
+
+def _install_server_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-285 §5.9: under a lock on the install's own model server, the install's key for it
+    (``OWN_MODEL_API_KEY``), else the no-key placeholder when the install names the server's address and
+    no key (``_keyless_install_server``). Never a workspace's key, the operator workspace's or the
+    credential store's: each could send the call to a server the install did not name."""
+    from core.llm.providers import env_api_key
+
+    key = env_api_key(provider_name)
+    if key:
+        logger.info("Using the install's own model server key for %s (install model lock)", agent_name)
+        return ResolvedKey(api_key=key, source="env", is_byok=False, provider=provider_name)
+    return _keyless_install_server(provider_name, agent_name)
+
+
+def _bedrock_role_key(provider_name: str, agent_name: str) -> Optional[ResolvedKey]:
+    """PRD-284: under a Bedrock lock, the install's own role, and nothing else."""
+    return _role_key(provider_name, agent_name, own_key_lookup_failed=False)
+
+
+# The one key each install lock answers with (``resolve_provider_key``), by the lock's provider, for
+# the provider it allows; any other provider resolves to no key.
+_LOCKED_KEYS = {
+    "bedrock": _bedrock_role_key,
+    "own_server": _install_server_key,
+}
 
 
 def _credential(resolver: Any, name: str) -> Optional[str]:

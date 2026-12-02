@@ -3068,7 +3068,8 @@ class Config:
 
         Reads ``AWS_REGION``, ``AWS_BEARER_TOKEN_BEDROCK``, and dimension vars directly
         from ``os.environ`` so ``config.py``'s built-in defaults never mask unset or
-        explicitly configured values.
+        explicitly configured values. A lock on the install's own model server (PRD-285 §5.9)
+        reads its address, its list of models and its declared embedding size.
         """
         from core.llm.model_policy_install import (
             DIMENSION_ENV_NAMES,
@@ -3085,6 +3086,9 @@ class Config:
         env["EMBEDDING_MODEL"] = self.EMBEDDING_MODEL or os.environ.get("EMBEDDING_MODEL") or ""
         for dim_name in DIMENSION_ENV_NAMES:
             env[dim_name] = os.environ.get(dim_name) or str(getattr(self, dim_name))
+        env["OWN_MODEL_BASE_URL"] = self.OWN_MODEL_BASE_URL
+        env["OWN_MODEL_MODELS"] = self.OWN_MODEL_MODELS
+        env["OWN_MODEL_EMBEDDING_DIMENSION"] = self.OWN_MODEL_EMBEDDING_DIMENSION
         return env
 
     def validate(self) -> bool:

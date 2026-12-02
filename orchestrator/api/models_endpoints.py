@@ -88,11 +88,19 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
     embedding_model}`` with no secrets. Protected with ``agents:read`` (same as
     ``/platform-default``) and declared BEFORE ``/{model_id}`` so ``/policy``
     never falls into model lookup.
+
+    PRD-285 §5.9: a lock on the install's own model server answers the same shape with the provider
+    ``own_server``, plus ``provider_label`` and ``host`` (the server's scheme, host and port), the
+    host only for a caller who may read the install's settings (``may_see_install_host``: the local
+    edition, or a system admin), else null. A Bedrock lock's answer is unchanged.
     """
     from core.llm.model_policy_install import current_install_policy, unlocked_policy_dict
+    from core.llm.own_server_lock import policy_extras
 
     policy = current_install_policy()
-    return policy.to_public_dict() if policy is not None else unlocked_policy_dict()
+    if policy is None:
+        return unlocked_policy_dict()
+    return {**policy.to_public_dict(), **policy_extras(policy, lambda: may_see_install_host(ctx))}
 
 
 WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."

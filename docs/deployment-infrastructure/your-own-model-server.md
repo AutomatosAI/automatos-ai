@@ -268,7 +268,73 @@ Embeddings on your own server cost 0. Their token counts are still recorded.
 
 The in-process embedder `huggingface_local` needs the `sentence-transformers` library, which the published image does not include. Where the library is missing, Settings does not offer it, and choosing it by a setting gives a message that says so. To run an embedder you host, use `own_server`.
 
-On a chart install, set these through the chart's free-form `config` map, as for `OWN_MODEL_BASE_URL`. Do not put `OWN_MODEL_EMBEDDING_API_KEY` there: it would be plain text in the pod spec.
+On a chart install, see [On a Helm chart](#on-a-helm-chart).
+
+## Lock an enterprise install to your own server
+
+An `enterprise` install can be locked to its own model server. Under the lock, the model calls listed below go to that server or are refused, and no workspace can add a key for any provider.
+
+Set these on the API service (the Helm chart does it for you, see the next section):
+
+| Setting | What it holds |
+|---|---|
+| `ENTERPRISE_LLM_PROVIDER` | `own_server` |
+| `OWN_MODEL_BASE_URL` | The server's address. |
+| `OWN_MODEL_MODELS` | The models on the server, as above. |
+| `ENTERPRISE_ALLOWED_MODELS` | The model names agents may use, separated by commas. Each must be in `OWN_MODEL_MODELS`, written exactly the same. |
+| `ENTERPRISE_DEFAULT_MODEL` | The model Auto and new agents start on. Required when more than one model is allowed. |
+| `ENTERPRISE_SYSTEM_MODEL` | Optional: the model for background work. It must be an allowed model. |
+| `ENTERPRISE_EMBEDDING_MODEL` | The embedding model on your server. Required: a lock that leaves embeddings on another provider is not a lock. |
+| `OWN_MODEL_EMBEDDING_DIMENSION` | The size of that model's vectors. It must agree with the stores in use. |
+| `OWN_MODEL_API_KEY`, `OWN_MODEL_EMBEDDING_BASE_URL`, `OWN_MODEL_EMBEDDING_API_KEY` | Optional, as described above. |
+
+The API refuses to start when one of these is missing or does not fit the others, and the message names the setting.
+
+What the lock does:
+
+- An agent, Auto, memory distilling, the decision engine and spoken turns run on the allowed models on your server. A model that is not allowed is refused when it is saved and when it is called.
+- Saving a model key is refused for every provider, and the **Models** window is closed: the install's list is the only list.
+- Blog cover images are refused, because a chat server does not make images. Rerank is off.
+- "Where model calls go" in Settings shows each part on your own server, or refused.
+
+The lock covers the calls the API makes to a chat model or an embedding model. Services with a provider key of their own, such as the workspace worker and voice, are set up apart from it: on a locked install, leave their keys out of the Secret.
+
+One provider can be locked at a time: Amazon Bedrock or your own server.
+
+## On a Helm chart
+
+The chart reads both keys from the Secret that `existingSecret` names, as optional keys, in every edition, locked or not: `OWN_MODEL_API_KEY` for the server, and `OWN_MODEL_EMBEDDING_API_KEY` for an embedding server at another address. Leave out a key your server does not need. The chart refuses either key in `config`, where it would be plain text in the pod spec.
+
+**An install that is not locked** sets the server through the chart's free-form `config` map: `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS` as one JSON list on one line, and, for embeddings, the settings in [Embeddings on your own server](#embeddings-on-your-own-server).
+
+**An `enterprise` install locked to your own server** names it under `edition.enterprise.models` instead:
+
+```yaml
+edition:
+  authEdition: enterprise
+  enterprise:
+    models:
+      provider: own_server
+      default: gemma-4-26b-it        # required with more than one model
+      ownServer:
+        address: http://model-server.models.svc:8000/v1
+        models:
+          - id: gemma-4-26b-it
+            contextWindow: 32767
+            maxOutputTokens: 4096   # optional
+            tools: true             # optional
+            vision: false           # optional
+          - id: gpt-oss-20b
+            contextWindow: 131072
+        embedding:
+          address: ""               # empty: the chat address
+          model: nomic-embed-text
+          dimension: 768
+```
+
+The chart turns this into `OWN_MODEL_BASE_URL`, `OWN_MODEL_MODELS`, `OWN_MODEL_EMBEDDING_BASE_URL` (when the embedding address is set), `OWN_MODEL_EMBEDDING_DIMENSION`, `EMBEDDING_PROVIDER=own_server` and `EMBEDDING_MODEL`, the lock's `ENTERPRISE_*` settings with the models' ids as the allowed models, and the declared size into `VECTOR_STORE_DIMENSIONS`, `S3_VECTORS_DIMENSION` and `FIELD_EMBEDDING_DIM`. Write the numbers and `true` or `false` without quotes. Rendering stops, with a message that names the value, on a missing address, model list, model id, `contextWindow`, embedding model or size, on a `default` or `system` that is not one of the ids, and on any of these settings also set in `config`. The chart's README lists every refusal.
+
+The chart adds no network rule of its own. If your cluster limits where the API's pods may connect, allow the model server's address and port, and the embedding server's.
 
 ## What Automatos records
 
@@ -299,6 +365,4 @@ If your install must not send text to any other provider, set each of these to a
 
 This page does not cover these, because they are not built:
 
-- Locking an `enterprise` install to your own server. The install lock accepts Amazon Bedrock only.
-- Helm chart values for your own server. On a chart install, set `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` through the chart's free-form `config` map. The chart does not yet pass a model server's key from the Secret, so a server that needs a key is not covered on a chart install. Do not put the key in `config`: it would be plain text in the pod spec.
 - A workspace's own server on the hosted edition, and on `enterprise` in Settings.

@@ -159,14 +159,14 @@ def route_kind(d: Dials, policy: Any = None) -> str:
     - ``ROUTE_REFUSED``: any other route under a lock (the engine idles);
     - ``ROUTE_CLIENT``: the TypeSafe client (``typesafe``, ``openrouter``).
 
-    Under a lock, Bedrock keeps the manager route it had (its model is checked against the lock),
-    and your own model server takes it only when the lock is its own.
+    Under a lock the manager route is the lock's own provider's alone (its model is checked against
+    the lock): Bedrock under a Bedrock lock, your own model server under a lock on it (PRD-285 §5.9).
     """
     if d.provider == PROVIDER_LLM:
         return ROUTE_SYSTEM_LLM
     if policy is None:
         return ROUTE_MANAGER if d.provider in MANAGER_PROVIDERS else ROUTE_CLIENT
-    if d.provider == PROVIDER_BEDROCK or policy.allows_provider(d.provider):
+    if policy.allows_provider(d.provider):
         return ROUTE_MANAGER
     return ROUTE_REFUSED
 

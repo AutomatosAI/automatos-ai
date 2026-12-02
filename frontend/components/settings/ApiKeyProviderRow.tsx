@@ -38,6 +38,14 @@ const SOURCE_BADGE: Record<ActiveSource, { label: string; className: string }> =
   none: { label: 'No key available', className: 'opacity-50' },
 }
 
+/** PRD-285 US-303: a lock on the install's own model server runs on the install's own key, not a workload identity. */
+const OWN_SERVER_MANAGED_LABEL = "Managed by install policy (the install's own key)"
+
+function badgeFor(source: ActiveSource, providerValue: string): { label: string; className: string } {
+  const badge = SOURCE_BADGE[source]
+  return source === 'managed' && providerValue === OWN_SERVER_PROVIDER ? { ...badge, label: OWN_SERVER_MANAGED_LABEL } : badge
+}
+
 /** Only an active (validation-passed) key can ever be the one in use. */
 function activeSourceFor(
   hasActiveUserKey: boolean,
@@ -70,7 +78,7 @@ export function ApiKeyProviderRow({
     locked && lockedProvider && canonicalProvider(provider.value) === canonicalProvider(lockedProvider),
   )
   const activeSource = activeSourceFor(hasActiveUserKey, byokOn, hasPlatformKey, isManagedByPolicy)
-  const badge = SOURCE_BADGE[activeSource]
+  const badge = badgeFor(activeSource, provider.value)
   const testing = hasKey && testingKeyId === key.id
   // Under lock, prevent enabling BYOK overrides while still letting admins switch off stale overrides.
   const toggleDisabled = !hasKey || (locked && !byokOn)
@@ -106,7 +114,8 @@ export function ApiKeyProviderRow({
                 No key
               </span>
             )}
-            {provider.value === OWN_SERVER_PROVIDER && <OwnServerModelsDialog />}
+            {/* PRD-285 US-303: under a lock the install's list is the only list (the routes answer 422). */}
+            {provider.value === OWN_SERVER_PROVIDER && !locked && <OwnServerModelsDialog />}
             {!key.is_active && (
               <Badge
                 variant="outline"

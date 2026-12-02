@@ -126,6 +126,39 @@ describe('ModelSelector', () => {
   })
 })
 
+describe('ModelSelector under a lock on your own model server (PRD-285 US-303)', () => {
+  const OWN_SERVER_LOCK = {
+    locked: true,
+    provider: 'own_server',
+    allowed_models: ['llama-3.3-70b-instruct'],
+    default_model: 'llama-3.3-70b-instruct',
+    system_model: 'llama-3.3-70b-instruct',
+    embedding_model: 'nomic-embed-text',
+    provider_label: 'Your own model server',
+    host: 'http://10.0.0.5:8000',
+  }
+
+  it('names the server and its host, and serves an allowed model from it', () => {
+    hook.useModelPolicy.mockReturnValue(OWN_SERVER_LOCK)
+    hook.useWorkspaceModels.mockReturnValue({ data: [], isLoading: false, error: null })
+    render(<ModelSelector value="llama-3.3-70b-instruct" provider="own_server" onChange={vi.fn()} />)
+
+    expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(
+      `${MODEL_POLICY_LOCKED_NOTICE}: Your own model server at http://10.0.0.5:8000`,
+    )
+    expect(screen.queryByTestId('model-unavailable')).toBeNull()
+    expect(screen.getByText(/served by/)).toHaveTextContent('served by Your own model server')
+  })
+
+  it('flags a saved model the lock does not allow', () => {
+    hook.useModelPolicy.mockReturnValue(OWN_SERVER_LOCK)
+    hook.useWorkspaceModels.mockReturnValue({ data: models, isLoading: false, error: null })
+    render(<ModelSelector value="anthropic/claude-opus-4.6" provider="openrouter" onChange={vi.fn()} />)
+
+    expect(screen.getByTestId('model-unavailable')).toHaveTextContent('Model disallowed by install policy')
+  })
+})
+
 describe('ModelSelector: a model that cannot use tools (PRD-285 §5.7)', () => {
   const ownServerNoTools = row({
     id: 3001,

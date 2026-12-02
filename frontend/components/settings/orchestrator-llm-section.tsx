@@ -154,7 +154,7 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <CardContent className="space-y-6">
-            <ModelPolicyNotice locked={modelOptions.policy.locked} />
+            <ModelPolicyNotice locked={modelOptions.policy.locked} policy={modelOptions.policy} />
             <LLMProviderModelFields
               orchConfig={orchConfig}
               modelOptions={modelOptions}
@@ -248,7 +248,8 @@ function LLMProviderModelFields({ orchConfig, modelOptions, onLLMChange, onLLMPa
               {providerOptions.map((p) => (
                 <SelectItem key={p.slug} value={p.slug}>
                   {p.label}
-                  {p.free ? ' (free tier)' : ''}
+                  {/* PRD-285 US-303: your own model server costs nothing per call, but it is no "free tier". */}
+                  {p.free && p.kind !== 'own' ? ' (free tier)' : ''}
                 </SelectItem>
               ))}
               {!policy.locked && <SelectItem value="local">Local Model</SelectItem>}

@@ -27,7 +27,8 @@ from .clients.huggingface_client import HuggingFaceProvider
 from .clients.bedrock_client import BedrockProvider, DEFAULT_REGION as BEDROCK_DEFAULT_REGION
 from .clients.grok_client import GrokProvider
 from .clients.openai_compatible_client import OpenAICompatibleProvider
-from .providers import get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, ADAPTER_OPENAI_COMPATIBLE
+from .providers import (get_spec, env_api_key, runs_on_workload_identity, stored_provider_enum, base_url_for,
+                        ADAPTER_OPENAI_COMPATIBLE, KIND_OWN)
 from .byok_endpoint import with_key_endpoint
 from .vendor_fit import fitted, keyless_via_openrouter
 from .key_resolver import with_workload_identity
@@ -493,7 +494,14 @@ def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields) -> _Cr
 def settings_credential_fields(provider: LLMProvider, service_name: str) -> _CredentialFields:
     """The credentials a settings tier's calls to ``provider`` use: the stored credential's
     fields, then the operator workspace's key and the env key (``_with_platform_keys``). The
-    Bedrock embedding provider reads its credentials here too, as chat does (PRD-278 US-501)."""
+    Bedrock embedding provider reads its credentials here too, as chat does (PRD-278 US-501).
+
+    Your own model server (kind ``own``, PRD-285 §5.3), locked or not, reads no stored credential and
+    no ``credential_name_*`` mapping: a stored address would send ``OWN_MODEL_API_KEY`` to a server the
+    install did not name. Its key is ``OWN_MODEL_API_KEY`` (the client sends the no-key placeholder
+    without one) and its address ``OWN_MODEL_BASE_URL``, as the resolver's path has it."""
+    if getattr(get_spec(provider.value), "kind", None) == KIND_OWN:
+        return _CredentialFields(api_key=env_api_key(provider.value), base_url=base_url_for(provider.value))
     cred_data = get_credential_data(provider.value, service_name=service_name)
     return _with_platform_keys(provider, _credential_fields(provider, cred_data))
 
