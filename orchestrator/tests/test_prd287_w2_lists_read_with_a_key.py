@@ -322,6 +322,25 @@ def test_an_empty_list_or_one_with_no_chat_model_retires_nothing(catalog, monkey
     assert _row(catalog, "openai", "gpt-287-gone")["status"] == "active"
 
 
+def test_the_installs_key_never_retires_a_workspaces_row(catalog, monkeypatch, seed_workspace):
+    workspace = seed_workspace()
+    _route(catalog, "openai", "gpt-287-gone")
+    catalog.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens, status, workspace_id) VALUES ('openai', 'openai', 'gpt-287-gone', 'Its own', 0, 0, "
+        "'active', CAST(:w AS uuid))"), {"w": workspace})
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=False)
+
+    ProviderCatalogSync(catalog).sync("openai")
+
+    assert _row(catalog, "openai", "gpt-287-gone")["status"] == "deprecated"
+    owned = catalog.execute(text("SELECT status FROM llm_models WHERE serving_provider = 'openai' "
+                                 "AND model_id = 'gpt-287-gone' AND workspace_id = CAST(:w AS uuid)"),
+                            {"w": workspace}).scalar_one()
+    assert owned == "active"
+
+
 # ── R10: a failed read changes nothing and never carries the key ────────────
 
 

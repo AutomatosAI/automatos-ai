@@ -276,23 +276,21 @@ class ProviderCatalogSync:
             logger.error("[CatalogSync] NVIDIA sync failed: %s", exc)
             raise
 
-    def _deprecate_unlisted(self, serving_provider: str, kept: List[str], install_rows_only: bool = False) -> int:
-        """Active routes of ``serving_provider`` missing from ``kept`` are marked deprecated. An empty
-        ``kept`` (an empty answer, or one with no chat model) deprecates nothing (PRD-287 R9).
-        ``install_rows_only``: a route that belongs to a workspace is never touched (Bedrock's list,
-        PRD-287 US-203)."""
+    def _deprecate_unlisted(self, serving_provider: str, kept: List[str]) -> int:
+        """Active routes of the install (no workspace) served by ``serving_provider`` and missing from
+        ``kept`` are marked deprecated. A route that belongs to a workspace is never touched: a list says
+        nothing about what a workspace named for itself. An empty ``kept`` (an empty answer, or one with no
+        chat model) deprecates nothing (PRD-287 R9)."""
         if not kept:
             return 0
-        unlisted = [
-            LLMModel.serving_provider == serving_provider,
-            LLMModel.status == "active",
-            ~LLMModel.model_id.in_(kept),
-        ]
-        if install_rows_only:
-            unlisted = [*unlisted, LLMModel.workspace_id.is_(None)]
         deprecated = (
             self.db.query(LLMModel)
-            .filter(*unlisted)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active",
+                ~LLMModel.model_id.in_(kept),
+            )
             .update({"status": "deprecated"}, synchronize_session=False)
         )
         return int(deprecated or 0)

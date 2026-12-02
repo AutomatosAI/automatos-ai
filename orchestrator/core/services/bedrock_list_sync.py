@@ -109,7 +109,7 @@ def sync_bedrock_list(catalog: Any, region: str, now: datetime) -> Dict[str, Any
         values, insert_only = bedrock_route_values(model, now)
         catalog._upsert_route(BEDROCK, model.model_id, values, insert_only=insert_only)
         kept.append(model.model_id)
-    deprecated = catalog._deprecate_unlisted(BEDROCK, kept, install_rows_only=True)
+    deprecated = catalog._deprecate_unlisted(BEDROCK, kept)
     return {"provider": BEDROCK, "status": "completed", "models_synced": len(kept), "listed": len(listed),
             "deprecated": int(deprecated or 0), "region": region}
 

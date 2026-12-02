@@ -160,14 +160,16 @@ def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[s
 
 
 def _deprecate_unlisted(db: Session, kept: List[str]) -> int:
-    """Active Anthropic routes the API no longer lists stop being offered,
-    unless the route is an alias of a listed id (Anthropic still answers it)."""
+    """Active Anthropic routes of the install the API no longer lists stop being offered,
+    unless the route is an alias of a listed id (Anthropic still answers it). A route
+    that belongs to a workspace is never touched (PRD-287)."""
     if not kept:
         return 0
     unlisted = (
         db.query(LLMModel.model_id)
         .filter(
             LLMModel.serving_provider == PROVIDER,
+            LLMModel.workspace_id.is_(None),
             LLMModel.status == "active",
             ~LLMModel.model_id.in_(kept),
         )
@@ -178,7 +180,8 @@ def _deprecate_unlisted(db: Session, kept: List[str]) -> int:
         return 0
     deprecated = (
         db.query(LLMModel)
-        .filter(LLMModel.serving_provider == PROVIDER, LLMModel.model_id.in_(retired))
+        .filter(LLMModel.serving_provider == PROVIDER, LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active", LLMModel.model_id.in_(retired))
         .update({"status": "deprecated"}, synchronize_session=False)
     )
     return int(deprecated or 0)
