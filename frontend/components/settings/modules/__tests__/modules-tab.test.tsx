@@ -229,6 +229,7 @@ describe('Switch off', () => {
     const dialog = await screen.findByTestId('module-switch-off-dialog')
     expect(within(dialog).getByText('Its menu entry goes away and its key stops working.')).toBeInTheDocument()
     expect(within(dialog).getByText(SWITCH_OFF_NOTHING_DELETED)).toBeInTheDocument()
+    expect(within(dialog).getByText(/makes a new key/)).toBeInTheDocument()
     expect(api.switchModuleOff).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: SWITCH_OFF_CONFIRM }))
 

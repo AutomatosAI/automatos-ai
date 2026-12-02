@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import {
   NOT_READY_HERE,
   ROLE_HAS_NO_ACCESS,
+  SWITCH_OFF_NOTHING_DELETED,
   falseReasons,
   installRequestedSentence,
   moduleIdOf,
@@ -65,6 +66,10 @@ describe('the rules behind the words (labels.ts, parts.ts)', () => {
     expect(notVisibleReasons(moduleRow({ on: { value: true, reason: null }, visible: false }))).toEqual([
       ROLE_HAS_NO_ACCESS,
     ])
+  })
+
+  it('says switching off deletes nothing and that switching on again makes a new key', () => {
+    expect(SWITCH_OFF_NOTHING_DELETED).toBe('Nothing is deleted. Switching it on again makes a new key.')
   })
 
   it('flags a key whose scopes no longer match the manifest only', () => {

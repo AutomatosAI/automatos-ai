@@ -59,7 +59,7 @@ export const SWITCHED_ON = 'Module switched on.'
 
 // ===== Switch off =====
 export const SWITCH_OFF_CONFIRM = 'Switch off'
-export const SWITCH_OFF_NOTHING_DELETED = 'Nothing is deleted: switch it on again to bring it back.'
+export const SWITCH_OFF_NOTHING_DELETED = 'Nothing is deleted. Switching it on again makes a new key.'
 export const SWITCHED_OFF = 'Module switched off.'
 
 // ===== The plain page =====
