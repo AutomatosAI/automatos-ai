@@ -13,8 +13,9 @@
  * - Every write refreshes the modules and the menu (`['menu']`, the prefix the menu is fetched
  *   under), because switching a module on or off adds or removes its menu entry.
  * - A refusal shows the server's sentence (`themeErrorMessage`). One that means the row on screen is
- *   out of date (404 gone, 409 moved on, 422 the scopes shown are no longer the manifest's) also
- *   reloads the rows, so the next try starts from what the server holds.
+ *   out of date (404 gone; 409, which is every refusal of switching, among them the scopes shown no
+ *   longer being the manifest's) also reloads the rows, so the next try starts from what the server
+ *   holds. A 422 is only a malformed body: its text is not a sentence and nothing is reloaded.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -40,8 +41,9 @@ export const moduleQueryKeys = {
 export const MENU_QUERY_KEY = ['menu'] as const
 
 const NOT_FOUND = 404
+const CONFLICT = 409
 /** Refusals that mean the row on screen is out of date: reload it, then show the server's words. */
-const STALE_STATUSES: ReadonlySet<number> = new Set([NOT_FOUND, 409, 422])
+const STALE_STATUSES: ReadonlySet<number> = new Set([NOT_FOUND, CONFLICT])
 /** How many times a failed read of one module is tried again; never for a 404 (an unknown module). */
 const MODULE_READ_RETRIES = 2
 

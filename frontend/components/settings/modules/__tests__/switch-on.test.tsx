@@ -149,9 +149,9 @@ describe('what the key may do, shown first', () => {
 })
 
 describe('a refusal', () => {
-  it.each([409, 422])("%s after the scopes changed: the server's sentence, the row reloaded, the dialog closed", async (status) => {
+  it("a 409 after the scopes changed: the server's sentence, the row reloaded, the dialog closed", async () => {
     const sentence = 'This module’s scopes changed since you looked. Look again before you switch it on.'
-    api.switchModuleOn.mockRejectedValue(refusal(status, sentence))
+    api.switchModuleOn.mockRejectedValue(refusal(409, sentence))
     const dialog = await openSwitchOn()
     confirm(dialog)
 
@@ -159,6 +159,16 @@ describe('a refusal', () => {
     await waitFor(() => expect(api.getModules).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByTestId('module-switch-on-dialog')).toBeNull())
     expect(screen.queryByDisplayValue(SECRET)).toBeNull()
+  })
+
+  it('a 422 is a malformed body, not a stale row: its text is shown and the rows are not reloaded', async () => {
+    api.switchModuleOn.mockRejectedValue(refusal(422, 'body.scopes: field required'))
+    const dialog = await openSwitchOn()
+    confirm(dialog)
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(api.getModules).toHaveBeenCalledTimes(1)
   })
 
   it('reopened after the reload, it shows and sends the new scopes', async () => {
