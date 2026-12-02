@@ -115,6 +115,8 @@ The signature travels beside the manifest:
 
 It is an Ed25519 signature over the canonical JSON of `{form, id, version, digest}`, where the digest is the sha256 of the manifest's canonical bytes. The digest covers every file, because the manifest lists each file's sha256.
 
+A signing key that is revoked after a package was added stops counting. The module's row then says "Not reviewed", and a module in the `automatos` namespace is no longer present: it is hidden and its key is refused.
+
 ## Adding a module (the operator)
 
 A package is the manifest and the text of the files it lists. A system admin adds it, after a fresh sign-in check:
@@ -134,7 +136,7 @@ PUT /api/modules/example.orders/package
 - **A manifest with no files** makes the module known and not present. Workspaces then see it and can ask for it.
 - **`services_confirmed`** says the operator has installed the module's services. Automatos never changes the cluster itself.
 - Sending a package again replaces the one the install holds.
-- `DELETE /api/modules/example.orders/package` removes it. Every workspace's own row for the module stays.
+- `DELETE /api/modules/example.orders/package` removes it. In every workspace the module is switched off and its key is revoked. Each workspace's own row for the module stays.
 - A package may hold up to `MODULE_PACKAGE_MAX_BYTES` (2 MiB unless set).
 
 ## The module key
@@ -145,7 +147,7 @@ Switching a module on mints one server key for that module in that workspace, wh
 - It is refused when its module is not present, allowed and on in that workspace. While the module is read-only, it can read and cannot write.
 - Each write it makes leaves an audit row that names the module. A board ticket it files is tagged `module:<id>`.
 - Switching the module off revokes it. It cannot be revoked from the API keys screen.
-- After an upgrade changes the manifest's scopes, the key keeps the scopes it was minted with, and the module's row says to switch it off and on again.
+- A minted key is never widened. After an upgrade changes the manifest's scopes, the key keeps the scopes it was minted with, and the module's row says to switch it off and on again. A key that holds a scope the manifest no longer lists is refused until then.
 
 ## Routes
 
