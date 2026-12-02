@@ -5,16 +5,18 @@
 * ``room_detail``: a room with its shown members (``services.rooms.roster``).
 * ``messages_page``: a room's messages, oldest first within a page, paged back by a ``before`` cursor.
 * ``search_messages``: messages that contain the words, over the rooms the caller is an active member of
-  in this workspace, and no others (§5.11: search over rooms is by membership).
+  in this workspace, and no others (§5.11: search over rooms is by membership), from the last ``days``
+  (``SEARCH_DAYS_DEFAULT``, at most ``SEARCH_DAYS_MAX``, as the personal search's window).
 
 Each answers the shapes in ``services.rooms.views``.
 """
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, or_, text
+from sqlalchemy import select, text, true, tuple_
 from sqlalchemy.orm import load_only
 
 from core.models.core import Chat, Message
@@ -27,19 +29,23 @@ from services.rooms.views import (
 
 NOT_IN_THIS_ROOM = "That message is not in this room."
 LIKE_ESCAPE = "\\"
+SEARCH_DAYS_DEFAULT = 30
+SEARCH_DAYS_MAX = 365
 
 _MESSAGE_COLUMNS = (Message.id, Message.chat_id, Message.role, Message.parts, Message.attachments, Message.source,
                     Message.created_at, Message.author_user_id, Message.author_agent_id, Message.mentions,
                     Message.reply_to_message_id)
 
-# Messages in this workspace's rooms that the person is an active member of, whose text holds :pattern.
+# Messages since :since in this workspace's rooms that the person is an active member of, whose text holds
+# :pattern. The CASE keeps a ``parts`` that is no array from ever reaching ``jsonb_array_elements``.
 _SEARCH_SQL = text(
     "SELECT m.id, m.chat_id, m.parts, m.author_user_id, m.author_agent_id, m.created_at, c.title AS room_title "
     "FROM messages m "
     "JOIN chats c ON c.id = m.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
     "JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
-    "WHERE jsonb_typeof(m.parts) = 'array' AND EXISTS ("
+    "WHERE m.created_at >= :since AND CASE WHEN jsonb_typeof(m.parts) = 'array' THEN EXISTS ("
     "  SELECT 1 FROM jsonb_array_elements(m.parts) AS p WHERE p->>'text' ILIKE :pattern ESCAPE '\\') "
+    "ELSE false END "
     "ORDER BY m.created_at DESC, m.id DESC LIMIT :lim"
 )
 
@@ -53,12 +59,15 @@ def _uuid(value: Any) -> uuid.UUID:
 
 
 def _latest_messages(db: Any, room_ids: List[Any]) -> Dict[Any, Any]:
-    """Each room's latest message (one read)."""
+    """Each room's latest message, in one read that reads one message per room (a LATERAL ``LIMIT 1``)."""
     if not room_ids:
         return {}
-    rows = db.query(Message.chat_id, Message.id, Message.parts, Message.author_user_id, Message.author_agent_id,
-                    Message.created_at).filter(Message.chat_id.in_(room_ids)).order_by(
-        Message.chat_id, Message.created_at.desc(), Message.id.desc()).distinct(Message.chat_id).all()
+    latest = select(Message.id, Message.parts, Message.author_user_id, Message.author_agent_id,
+                    Message.created_at).where(Message.chat_id == Chat.id).order_by(
+        Message.created_at.desc(), Message.id.desc()).limit(1).correlate(Chat).lateral("latest")
+    rows = db.execute(select(Chat.id.label("chat_id"), latest.c.id, latest.c.parts, latest.c.author_user_id,
+                             latest.c.author_agent_id, latest.c.created_at).select_from(Chat).join(latest, true())
+                      .where(Chat.id.in_(room_ids))).all()
     return {row.chat_id: row for row in rows}
 
 
@@ -103,8 +112,7 @@ def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict
     query = db.query(Message).options(load_only(*_MESSAGE_COLUMNS)).filter(Message.chat_id == room.id)
     if before is not None:
         anchor = _anchor(db, room, before)
-        query = query.filter(or_(Message.created_at < anchor.created_at,
-                                 and_(Message.created_at == anchor.created_at, Message.id < anchor.id)))
+        query = query.filter(tuple_(Message.created_at, Message.id) < tuple_(anchor.created_at, anchor.id))
     rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1).all()
     page = list(reversed(rows[:limit]))
     user_names, agent_names = names_of(db, *author_ids(page))
@@ -127,10 +135,13 @@ def _like(words: str) -> str:
     return f"%{escaped}%"
 
 
-def search_messages(db: Any, workspace_id: Any, user_id: int, words: str, limit: int) -> Dict[str, Any]:
+def search_messages(db: Any, workspace_id: Any, user_id: int, words: str, limit: int,
+                    days: int = SEARCH_DAYS_DEFAULT) -> Dict[str, Any]:
     """Up to ``limit`` messages, newest first, whose text holds ``words``, from the rooms of this workspace
-    the person is an active member of."""
-    rows = db.execute(_SEARCH_SQL, {"kind": CHAT_KIND_ROOM, "ws": str(workspace_id), "me": user_id,
+    the person is an active member of, written in the last ``days`` (at most ``SEARCH_DAYS_MAX``).
+    ``messages.created_at`` is naive UTC (``ChatService.save_message``), so the window is too."""
+    since = datetime.utcnow() - timedelta(days=min(days, SEARCH_DAYS_MAX))
+    rows = db.execute(_SEARCH_SQL, {"kind": CHAT_KIND_ROOM, "ws": str(workspace_id), "me": user_id, "since": since,
                                     "pattern": _like(words), "lim": limit}).fetchall()
     user_names, agent_names = names_of(db, *author_ids(rows))
     results = [
@@ -145,6 +156,8 @@ def search_messages(db: Any, workspace_id: Any, user_id: int, words: str, limit:
 __all__ = [
     "CursorRefused",
     "NOT_IN_THIS_ROOM",
+    "SEARCH_DAYS_DEFAULT",
+    "SEARCH_DAYS_MAX",
     "messages_page",
     "one_message",
     "room_detail",

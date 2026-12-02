@@ -8,26 +8,31 @@
 * **Make a room**: the maker is its owner, its first members are written, and a refused member or a room
   past a limit writes nothing (all or nothing).
 * **The list**: the caller's rooms only, most recent activity first, with the counts of members still
-  active in the workspace and the latest message.
+  active in the workspace and the latest message (the newest of several).
 * **A room and its messages**: members with names and room roles, the caller's role; messages oldest
-  first within a page, paged back by ``before``, with authors (null when there is none).
-* **Search**: over the rooms the caller is an active member of, and no others.
+  first within a page, paged back by ``before``, with authors (null when there is none); messages that
+  share one ``created_at`` are paged by id, none twice and none skipped.
+* **Search**: over the rooms the caller is an active member of, and no others; from the last 30 days
+  unless ``days`` says otherwise (at most 365); a message whose ``parts`` is no array is passed over.
 
 Real Postgres, the real routers and permission gate (``tests/helpers_prd289_rooms.py``).
 """
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import text
 
 from api.rooms_common import PEOPLE_ONLY, the_person
 from config import config
 from consumers.chatbot.service import ChatService
 from core.models.rooms import MEMBER_ROLE_OWNER
 from core.security.surface import WIDGET, turn_surface
-from services.rooms import eligibility
+from services.rooms import eligibility, reads
 from services.rooms.access import ROOM_NOT_FOUND
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_rooms import (  # noqa: F401 - fixtures used by name
@@ -172,6 +177,7 @@ def test_a_malformed_room_is_refused(world, body):
 
 def test_the_list_is_the_callers_rooms_with_counts_and_the_latest_message(world):
     newer = as_(world, "ed").post("/api/rooms", json={"title": "Newer"}).json()
+    save_room_message(world.db, world.room, [{"type": "text", "text": "first words"}], author_user_id=world.ed.pk)
     save_room_message(world.db, world.room, HELLO, author_user_id=world.vic.pk)  # the older room is now the latest
     settle(world.db)
 
@@ -239,6 +245,24 @@ def test_a_cursor_from_another_room_is_refused(world):
         assert answer.status_code == 422, before
 
 
+def test_messages_that_share_one_time_are_paged_by_id_none_twice_none_skipped(world):
+    saved = [save_room_message(world.db, world.room, [{"type": "text", "text": f"t{n}"}], author_user_id=world.ed.pk)
+             for n in range(5)]
+    world.db.execute(text("UPDATE messages SET created_at = :t WHERE chat_id = :c"),
+                     {"t": datetime(2026, 1, 1, 12, 0), "c": world.room.id})
+    settle(world.db)
+    c, pages, before = as_(world, "vic"), [], None
+    for _ in range(3):
+        page = c.get(f"/api/rooms/{world.room.id}/messages",
+                     params={"limit": 2, **({"before": before} if before else {})}).json()
+        pages.append([m["id"] for m in page["messages"]])
+        before = page["nextBefore"]
+
+    every = sorted(str(m.id) for m in saved)
+    assert [i for page in reversed(pages) for i in page] == every  # by id, oldest page first
+    assert before is None
+
+
 @pytest.mark.parametrize("limit", [0, 101])
 def test_a_page_is_bounded(world, limit):
     assert as_(world, "ed").get(f"/api/rooms/{world.room.id}/messages", params={"limit": limit}).status_code == 422
@@ -262,6 +286,36 @@ def test_search_reaches_the_callers_rooms_only(world):
     assert found["results"][0]["author"]["id"] == world.vic.pk
     as_(world, "vic").post(f"/api/rooms/{world.room.id}/leave")
     assert as_(world, "vic").get("/api/rooms/search", params={"q": "budget"}).json()["results"] == []
+
+
+def _said_days_ago(world, words, days):
+    said = save_room_message(world.db, world.room, [{"type": "text", "text": words}], author_user_id=world.vic.pk)
+    world.db.execute(text("UPDATE messages SET created_at = :t WHERE id = :id"),
+                     {"t": datetime.utcnow() - timedelta(days=days), "id": said.id})
+    return str(said.id)
+
+
+def _found(world, words, **window):
+    return [r["messageId"] for r in reads.search_messages(world.db, world.home, world.ed.pk, words, 20, **window)["results"]]
+
+
+def test_search_looks_back_thirty_days_unless_told_and_never_past_a_year(world):
+    recent, older, ancient = (_said_days_ago(world, "quarterly figures", days) for days in (2, 45, 400))
+
+    assert _found(world, "quarterly") == [recent]
+    assert _found(world, "quarterly", days=60) == [recent, older]
+    assert _found(world, "quarterly", days=1000) == [recent, older]  # capped at SEARCH_DAYS_MAX
+    assert (reads.SEARCH_DAYS_DEFAULT, reads.SEARCH_DAYS_MAX) == (30, 365)
+    assert ancient
+
+
+def test_search_passes_over_a_message_whose_parts_is_no_array(world):
+    odd = save_room_message(world.db, world.room, [{"type": "text", "text": "budget odd"}], author_user_id=world.vic.pk)
+    world.db.execute(text("UPDATE messages SET parts = CAST(:p AS jsonb) WHERE id = :id"),
+                     {"p": json.dumps({"text": "budget as an object"}), "id": odd.id})
+    plain = save_room_message(world.db, world.room, [{"type": "text", "text": "budget plain"}], author_user_id=world.vic.pk)
+
+    assert _found(world, "budget") == [str(plain.id)]
 
 
 def test_search_treats_wildcards_as_text_and_needs_words(world):
