@@ -3,6 +3,8 @@
 A scheduled task, a Watch or a Mission posts into a chat through ``services.chat_messenger``. When the
 chat it posts back to is a room, the post goes through here instead of the personal path:
 
+* **only a run that carries THIS room's mark posts into it** (``core.security.room_turn``): work run
+  outside a room turn read under the ordinary rules, so what it made never reaches a room, whatever chat id it was given;
 * it is saved through ``services.rooms.messages.save_room_message`` with the producing agent as its
   author (``author_agent_id``, role ``assistant``) and the same ``source`` provenance a chat post carries;
 * the agent must be an ACTIVE member of the room when it posts; a post with no agent, or by an agent
@@ -23,18 +25,24 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.security.room_turn import current_room_turn
 from services.rooms.members import is_active_agent, is_active_person
 from services.rooms.messages import save_room_message
 
 logger = logging.getLogger(__name__)
 
+NOT_THIS_ROOMS_RUN = "the run that made it carries no mark of this room"
 NO_AGENT = "no agent is named as its author"
 AGENT_NOT_A_MEMBER = "its agent is not an active member of the room"
 PERSON_NOT_A_MEMBER = "the person it acts for is not an active member of the room"
 
 
 def refusal(db: Any, room: Any, author_agent_id: Optional[int], person_id: Optional[int]) -> Optional[str]:
-    """Why a background post into ``room`` is refused, or None when it may be saved."""
+    """Why a background post into ``room`` is refused, or None when it may be saved. First, the run that
+    made it must carry ``room``'s mark (``current_room_turn``): no mark, or another room's, is refused."""
+    turn = current_room_turn()
+    if turn is None or str(turn.room_id) != str(room.id):
+        return NOT_THIS_ROOMS_RUN
     if author_agent_id is None:
         return NO_AGENT
     if not is_active_agent(db, room.id, int(author_agent_id)):
@@ -74,6 +82,7 @@ def is_room_post(message: Any) -> bool:
 
 __all__ = [
     "AGENT_NOT_A_MEMBER",
+    "NOT_THIS_ROOMS_RUN",
     "NO_AGENT",
     "PERSON_NOT_A_MEMBER",
     "is_room_post",

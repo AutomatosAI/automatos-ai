@@ -3,6 +3,9 @@ into a room as it posts into a chat, as its agent.
 
 Through ``services.chat_messenger`` (``post_background_message`` / ``deliver_background_message``):
 
+* a post reaches a room only from a run that carries THAT room's mark (``core.security.room_turn``):
+  with no mark, or another room's, it is refused (None, nothing saved, no event, no Auto thread made);
+  every room post below that is meant to land is made under the room's own mark (``_marked``);
 * a post into a room is saved by ``save_room_message`` with the agent as author (``author_agent_id``,
   role ``assistant``) and the same ``source`` provenance a chat post carries; the room's event is
   ``notify_room_event`` and never ``notify_chat_event``; no ``auto_message`` notice is sent;
@@ -10,7 +13,8 @@ Through ``services.chat_messenger`` (``post_background_message`` / ``deliver_bac
 * the post is refused (None, nothing saved) when no agent is named, when the agent is not an active
   member (never added, or removed since), or when the person it acts for is not an active member;
 * the room's event is committed with the post (a NOTIFY is sent only on commit);
-* a personal chat's post is unchanged: no author, ``notify_chat_event`` to its owner, the notice sent.
+* a personal chat's post is unchanged, with or without a room's mark: no author, ``notify_chat_event``
+  to its owner, the notice sent.
 
 And each producer names its agent: a Watch's ``owner_agent_id`` (verdicts and the cancelled report),
 a scheduled task's agent (its output, the cli lane's queued line, the ticket it filed: the agent that
@@ -25,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
@@ -34,8 +39,10 @@ from sqlalchemy import text
 import services.chat_messenger as messenger
 from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL
+from core.security.room_turn import RoomTurn, room_turn
 from services.chat_messenger import BACKGROUND_LABEL, deliver_background_message, post_background_message
 from services.rooms import members
+from services.rooms.background import NOT_THIS_ROOMS_RUN, refusal
 
 SAID = "Watched it. 8.4/10, passed."
 
@@ -96,6 +103,12 @@ def _post(world, chat, **overrides):
     return post_background_message(world.db, **fields)
 
 
+def _marked(world, room_id=None):
+    """Run the block under a room turn's mark: ``world.room``'s, or the room ``room_id`` names."""
+    return room_turn(RoomTurn(room_id=str(room_id or world.room.id), workspace_id=str(world.workspace),
+                              asker_id=world.owner, agent_id=world.agent))
+
+
 def _row(db, message_id):
     return db.execute(text("SELECT chat_id, role, parts, source, author_user_id, author_agent_id, mentions "
                            "FROM messages WHERE id = :id"), {"id": message_id}).one()
@@ -109,7 +122,8 @@ def _count(db, chat_id) -> int:
 
 
 def test_a_post_into_a_room_is_its_agents_and_emits_the_rooms_event(world, heard):
-    message = _post(world, world.room)
+    with _marked(world):
+        message = _post(world, world.room)
 
     row = _row(world.db, message.id)
     assert (row.chat_id, row.role, row.author_agent_id, row.author_user_id) == (
@@ -122,16 +136,18 @@ def test_a_post_into_a_room_is_its_agents_and_emits_the_rooms_event(world, heard
 
 
 def test_a_rooms_post_sends_no_notice(world, heard):
-    message = deliver_background_message(
-        world.db, workspace_id=world.workspace, text=SAID, source={"origin": "scheduled_task"},
-        chat_id=str(world.room.id), link_type="scheduled_task", link_id="7", author_agent_id=world.agent)
+    with _marked(world):
+        message = deliver_background_message(
+            world.db, workspace_id=world.workspace, text=SAID, source={"origin": "scheduled_task"},
+            chat_id=str(world.room.id), link_type="scheduled_task", link_id="7", author_agent_id=world.agent)
 
     assert message is not None and message.author_agent_id == world.agent
     assert heard.notices == []
 
 
 def test_a_member_who_did_not_create_the_room_has_their_watch_post_there(world, heard):
-    message = _post(world, world.room, clerk_user_id=world.colleague_clerk)
+    with _marked(world):
+        message = _post(world, world.room, clerk_user_id=world.colleague_clerk)
 
     assert message is not None and _row(world.db, message.id).chat_id == world.room.id
     auto_threads = world.db.execute(text("SELECT count(*) FROM chats WHERE user_id = :u AND kind = 'auto'"),
@@ -140,7 +156,8 @@ def test_a_member_who_did_not_create_the_room_has_their_watch_post_there(world, 
 
 
 def test_a_scheduled_tasks_post_with_no_person_needs_only_its_agent(world, heard):
-    message = _post(world, world.room, clerk_user_id=None, source={"origin": "scheduled_task"})
+    with _marked(world):
+        message = _post(world, world.room, clerk_user_id=None, source={"origin": "scheduled_task"})
 
     assert message is not None and message.author_agent_id == world.agent
 
@@ -160,10 +177,12 @@ def test_a_post_the_room_refuses_saves_nothing(world, heard, case):
     if case == "a person who left":
         members.mark_left(world.db, world.room.id, user_id=world.colleague)
 
-    assert _post(world, world.room, **overrides) is None
-    assert deliver_background_message(world.db, **{
-        "workspace_id": world.workspace, "text": SAID, "source": {"origin": "watcher"}, "chat_id": str(world.room.id),
-        "clerk_user_id": world.clerk, "author_agent_id": world.agent, **overrides}) is None
+    with _marked(world):  # the room's own run: what refuses it is the case, not a missing mark
+        assert _post(world, world.room, **overrides) is None
+        assert deliver_background_message(world.db, **{
+            "workspace_id": world.workspace, "text": SAID, "source": {"origin": "watcher"},
+            "chat_id": str(world.room.id), "clerk_user_id": world.clerk, "author_agent_id": world.agent,
+            **overrides}) is None
     assert _count(world.db, world.room.id) == 0
     assert (heard.room, heard.chat, heard.notices) == ([], [], [])
 
@@ -176,20 +195,41 @@ def test_a_rooms_post_commits_after_its_event(world, monkeypatch):
     commit = world.db.commit
     monkeypatch.setattr(world.db, "commit", lambda: (order.append(("commit", None)), commit())[1])
 
-    message = _post(world, world.room)
+    with _marked(world):
+        message = _post(world, world.room)
 
     assert message is not None
     assert order[-2:] == [("event", world.room.id), ("commit", None)]
 
 
+@pytest.mark.parametrize("mark", ["no mark", "another room's mark"])
+def test_a_post_from_a_run_without_this_rooms_mark_is_refused_and_saves_nothing(world, heard, mark):
+    run = nullcontext() if mark == "no mark" else _marked(world, room_id=uuid.uuid4())
+
+    with run:
+        assert refusal(world.db, world.room, world.agent, world.owner) == NOT_THIS_ROOMS_RUN
+        assert _post(world, world.room) is None
+        assert deliver_background_message(
+            world.db, workspace_id=world.workspace, text=SAID, source={"origin": "scheduled_task"},
+            chat_id=str(world.room.id), clerk_user_id=world.clerk, author_agent_id=world.agent) is None
+
+    assert _count(world.db, world.room.id) == 0
+    assert (heard.room, heard.chat, heard.notices) == ([], [], [])
+    auto_threads = world.db.execute(text("SELECT count(*) FROM chats WHERE user_id = :u AND kind = 'auto'"),
+                                    {"u": world.owner}).scalar_one()
+    assert auto_threads == 0  # never a fallback to the person's Auto thread
+
+
 # --------------------------------------------------------------------------- a personal chat
 
 
-def test_a_personal_chats_post_is_unchanged(world, heard):
-    message = deliver_background_message(
-        world.db, workspace_id=world.workspace, text=SAID, source={"origin": "watcher", "event": "watch_verdict"},
-        chat_id=str(world.personal.id), clerk_user_id=world.clerk, link_type="watch", link_id="w-1",
-        author_agent_id=world.agent)
+@pytest.mark.parametrize("mark", ["no mark", "a room's mark"])
+def test_a_personal_chats_post_is_unchanged(world, heard, mark):
+    with nullcontext() if mark == "no mark" else _marked(world):
+        message = deliver_background_message(
+            world.db, workspace_id=world.workspace, text=SAID, source={"origin": "watcher", "event": "watch_verdict"},
+            chat_id=str(world.personal.id), clerk_user_id=world.clerk, link_type="watch", link_id="w-1",
+            author_agent_id=world.agent)
 
     row = _row(world.db, message.id)
     assert (row.chat_id, row.role, row.author_agent_id, row.author_user_id, row.mentions) == (
