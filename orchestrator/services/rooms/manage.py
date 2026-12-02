@@ -1,8 +1,9 @@
 """Making and changing a room (PRD-289 Wave 1, §5.1, §5.2, US-103).
 
-Every change here is one transaction, committed here: a room is made with all its first members or not
-at all, a member is added or removed with the room's event, and nothing is written before every check
-has passed. A change to a room's members locks the room's row first, so two adds at once cannot both
+Every change here is one transaction, committed here with its audit row (``services.rooms.audit``,
+US-110): a room is made with all its first members or not at all, a member is added or removed with the
+room's event and the row, and nothing is written before every check has passed. A change whose audit row
+cannot be written is rolled back whole (``RoomNotSaved``). A change to a room's members locks the room's row first, so two adds at once cannot both
 pass a limit.
 
 * ``create_room``: the maker becomes its room owner; the first members are checked
@@ -24,8 +25,14 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence
 
 from core.models.core import Chat
-from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, ChatMember
+from core.models.rooms import (
+    CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, MENTION_USER, ChatMember,
+)
 from services.board_events import notify_room_event
+from services.rooms.audit import (
+    ROOM_CREATED, ROOM_DELETED, ROOM_MEMBER_ADDED, ROOM_MEMBER_LEFT, ROOM_MEMBER_REMOVED, ROOM_RENAMED,
+    commit_audited, member_detail,
+)
 from services.rooms.eligibility import JoinRefused, check_limits, check_member
 from services.rooms.members import MemberRefused, add_member, mark_left
 from services.rooms.roster import shown_rows
@@ -64,10 +71,10 @@ def _lock(db: Any, room: Any) -> None:
     db.query(Chat.id).filter(Chat.id == room.id).with_for_update().first()
 
 
-def _changed(db: Any, room: Any) -> None:
-    """Emit the room's event (sent on commit) and commit."""
+def _changed(db: Any, room: Any, *, actor_id: Optional[int], action: str, details: dict) -> None:
+    """Emit the room's event (sent on commit), and commit the change with its audit row."""
     notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
-    db.commit()
+    commit_audited(db, room, actor_user_id=actor_id, action=action, details=details)
 
 
 def _firsts(members: Sequence[NewMember], creator_id: int) -> List[NewMember]:
@@ -102,7 +109,9 @@ def create_room(db: Any, *, workspace_id: Any, creator_id: int, title: str, room
     except MemberRefused:
         db.rollback()
         raise
-    _changed(db, room)
+    joined = [member_detail("user", creator_id, MEMBER_ROLE_OWNER)]
+    joined += [member_detail(member.kind, int(member.id), member.role) for member in firsts]
+    _changed(db, room, actor_id=creator_id, action=ROOM_CREATED, details={"roomKind": room_kind, "members": joined})
     return room
 
 
@@ -119,7 +128,8 @@ def add_room_member(db: Any, room: Any, *, actor_id: int, member: NewMember) -> 
     except MemberRefused:
         db.rollback()
         raise
-    _changed(db, room)
+    _changed(db, room, actor_id=actor_id, action=ROOM_MEMBER_ADDED,
+             details={"member": member_detail(member.kind, int(member.id), member.role)})
     return row
 
 
@@ -135,35 +145,45 @@ def _hand_over(db: Any, room: Any) -> Optional[int]:
     return heir.user_id
 
 
-def remove_room_member(db: Any, room: Any, *, kind: str, member_id: int) -> Optional[Departure]:
-    """The member's membership, ended; committed. None (nothing written) when they are not a member."""
+def _end(db: Any, room: Any, *, actor_id: Optional[int], kind: str, member_id: int,
+         action: str) -> Optional[Departure]:
+    """The member's membership ended, the room handed over if it needs an owner, audited as ``action``."""
     _lock(db, room)
     row = mark_left(db, room.id, **_ids(kind, member_id))
     if row is None:
         return None
     new_owner = _hand_over(db, room)
-    _changed(db, room)
+    _changed(db, room, actor_id=actor_id, action=action,
+             details={"member": member_detail(kind, member_id), "newOwnerUserId": new_owner})
     return Departure(member=row, new_owner_user_id=new_owner)
+
+
+def remove_room_member(db: Any, room: Any, *, actor_id: Optional[int], kind: str,
+                       member_id: int) -> Optional[Departure]:
+    """The member's membership, ended by ``actor_id``; committed. None (nothing written) when they are not
+    a member."""
+    return _end(db, room, actor_id=actor_id, kind=kind, member_id=member_id, action=ROOM_MEMBER_REMOVED)
 
 
 def leave_room(db: Any, room: Any, *, user_id: int) -> Optional[Departure]:
     """The person leaves ``room``; committed. None when they were not a member."""
-    return remove_room_member(db, room, kind="user", member_id=user_id)
+    return _end(db, room, actor_id=user_id, kind=MENTION_USER, member_id=user_id, action=ROOM_MEMBER_LEFT)
 
 
-def rename_room(db: Any, room: Any, *, title: str) -> Chat:
+def rename_room(db: Any, room: Any, *, actor_id: Optional[int], title: str) -> Chat:
     """``room`` with its new title; committed."""
+    before = room.title
     room.title = title
     db.flush()
-    _changed(db, room)
+    _changed(db, room, actor_id=actor_id, action=ROOM_RENAMED, details={"from": before, "to": title})
     return room
 
 
-def delete_room(db: Any, room: Any) -> None:
+def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
     """``room`` deleted, with its messages and memberships (the foreign keys cascade); committed."""
     notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
     db.query(Chat).filter(Chat.id == room.id, Chat.kind == CHAT_KIND_ROOM).delete(synchronize_session=False)
-    db.commit()
+    commit_audited(db, room, actor_user_id=actor_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})
 
 
 __all__ = [

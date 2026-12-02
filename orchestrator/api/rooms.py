@@ -36,6 +36,7 @@ from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
 from services.board_events import notify_room_event
 from services.rooms import manage, reads
 from services.rooms.access import room_for_member
+from services.rooms.audit import RoomNotSaved
 from services.rooms.eligibility import JoinRefused
 from services.rooms.members import MemberRefused
 from services.rooms.mentions import MentionRefused, room_mentions
@@ -69,7 +70,7 @@ def create_room(
     try:
         room = manage.create_room(db, workspace_id=ctx.workspace_id, creator_id=creator, title=body.title,
                                   room_kind=body.room_kind, members=members)
-    except (JoinRefused, MemberRefused) as refused:
+    except (JoinRefused, MemberRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None
     return reads.room_detail(db, room, MEMBER_ROLE_OWNER)
 

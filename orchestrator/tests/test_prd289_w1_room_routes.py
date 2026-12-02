@@ -141,7 +141,8 @@ def test_a_refused_first_member_makes_no_room(world, members, reason):
     answer = as_(world, "ed").post("/api/rooms", json={"title": "Half-made", "members": members(world)})
 
     assert (answer.status_code, answer.json()["detail"]) == (422, reason)
-    assert count(world.db, "SELECT count(*) FROM chats WHERE title = 'Half-made'") == 0
+    assert count(world.db, "SELECT count(*) FROM chats WHERE title = 'Half-made' AND workspace_id = CAST(:w AS uuid)",
+                 w=str(world.home)) == 0
 
 
 def test_a_new_room_past_a_limit_is_refused_and_nothing_is_written(world, monkeypatch):
@@ -156,7 +157,8 @@ def test_a_new_room_past_a_limit_is_refused_and_nothing_is_written(world, monkey
     answer = as_(world, "ed").post("/api/rooms", json={"title": "Crowded", "members": agents})
 
     assert (answer.status_code, answer.json()["detail"]) == (422, "A room holds at most 1 agents.")
-    assert count(world.db, "SELECT count(*) FROM chats WHERE title = 'Crowded'") == 0
+    assert count(world.db, "SELECT count(*) FROM chats WHERE title = 'Crowded' AND workspace_id = CAST(:w AS uuid)",
+                 w=str(world.home)) == 0
 
 
 @pytest.mark.parametrize("body", [{"title": "   "}, {"title": "x" * 256}, {"title": "Kind", "roomKind": "war-room"},

@@ -5,7 +5,8 @@
 * The permission each route is gated by, for ``require_workspace_permission``.
 * ``the_person``: the caller's ``users.id``; 403 for a caller that is no person (a server key, a widget key
   or a widget turn). The routes that open a room by id refuse those through ``services.rooms.access``.
-* ``refusal``: a refusal from the room services as a 4xx with its own message, never a 500.
+* ``refusal``: a refusal from the room services as a 4xx with its own message, never a 500; a change
+  whose audit row could not be written (``RoomNotSaved``, rolled back whole) as a 503 to try again.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from fastapi import HTTPException, status
 
 from config import config
 from services.rooms.access import caller_person_id
+from services.rooms.audit import RoomNotSaved
 from services.rooms.members import ALREADY_A_MEMBER, person_membership
 
 CREATE_ROOMS = "rooms:create"
@@ -39,8 +41,11 @@ def the_person(db: Any, ctx: Any) -> int:
 
 
 def refusal(refused: Exception) -> HTTPException:
-    """A room service's refusal: 409 for a member who is already one, 422 for anything else."""
+    """A room service's refusal: 409 for a member who is already one, 503 for a change that could not be
+    saved, 422 for anything else."""
     message = str(refused)
+    if isinstance(refused, RoomNotSaved):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=message)
     code = status.HTTP_409_CONFLICT if message == ALREADY_A_MEMBER else status.HTTP_422_UNPROCESSABLE_ENTITY
     return HTTPException(status_code=code, detail=message)
 

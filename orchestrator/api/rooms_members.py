@@ -28,6 +28,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.rooms import manage, reads
 from services.rooms.access import caller_person_id, room_for_manager, room_for_member
+from services.rooms.audit import RoomNotSaved
 from services.rooms.eligibility import JoinRefused
 from services.rooms.members import MemberRefused
 
@@ -50,7 +51,7 @@ def add_room_member(
     try:
         manage.add_room_member(db, managed.room, actor_id=actor,
                                member=manage.NewMember(kind=body.type, id=body.id, role=body.role))
-    except (JoinRefused, MemberRefused) as refused:
+    except (JoinRefused, MemberRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None
     return reads.room_detail(db, managed.room, my_role(db, managed.room, actor))
 
@@ -66,7 +67,11 @@ def remove_room_member(
     """Remove a person or an agent; the room as it is now. 404 for one who is not a member."""
     managed = room_for_manager(db, ctx, room_id)
     actor = caller_person_id(db, ctx)
-    if manage.remove_room_member(db, managed.room, kind=member_type, member_id=member_id) is None:
+    try:
+        departure = manage.remove_room_member(db, managed.room, actor_id=actor, kind=member_type, member_id=member_id)
+    except RoomNotSaved as failed:
+        raise refusal(failed) from None
+    if departure is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_A_MEMBER)
     return reads.room_detail(db, managed.room, my_role(db, managed.room, actor))
 
@@ -80,7 +85,10 @@ def leave_room(
     """The caller leaves the room. When they were its last owner and people remain, the longest-standing of
     them becomes its owner (``newOwnerUserId``)."""
     opened = room_for_member(db, ctx, room_id)
-    departure = manage.leave_room(db, opened.room, user_id=opened.member.user_id)
+    try:
+        departure = manage.leave_room(db, opened.room, user_id=opened.member.user_id)
+    except RoomNotSaved as failed:
+        raise refusal(failed) from None
     return {"left": True, "newOwnerUserId": departure.new_owner_user_id if departure else None}
 
 
@@ -93,7 +101,10 @@ def rename_room(
 ) -> Dict[str, Any]:
     """Rename the room; the room as it is now."""
     managed = room_for_manager(db, ctx, room_id)
-    manage.rename_room(db, managed.room, title=body.title)
+    try:
+        manage.rename_room(db, managed.room, actor_id=caller_person_id(db, ctx), title=body.title)
+    except RoomNotSaved as failed:
+        raise refusal(failed) from None
     return reads.room_detail(db, managed.room, managed.member.role if managed.member else None)
 
 
@@ -106,5 +117,8 @@ def delete_room(
     """Delete the room, with its messages and memberships."""
     managed = room_for_manager(db, ctx, room_id)
     room_key = str(managed.room.id)
-    manage.delete_room(db, managed.room)
+    try:
+        manage.delete_room(db, managed.room, actor_id=caller_person_id(db, ctx))
+    except RoomNotSaved as failed:
+        raise refusal(failed) from None
     return {"deleted": True, "id": room_key}
