@@ -51,6 +51,7 @@ CHECK_FAILED = "The models on your own model server could not be checked just no
 NOT_YOURS = "That model is not on your own model server."
 NAME_FIXED = "A model's name can't be changed. Remove it and add it again under the new name."
 ALREADY_ADDED = "{model_id} is already added."
+NO_WORKSPACE = "A model on a workspace's own model server needs that workspace's id."
 NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
 
@@ -322,29 +323,38 @@ def reported_context_window(listed: Any) -> Optional[int]:
 
 
 def added_names(db: Any, workspace_id: Any) -> set:
-    """The model names this workspace has added to its own server."""
+    """The model names this workspace has added to its own server and can use: its ACTIVE rows. A row a
+    lock set inactive is not added: adding its name again brings it back (:func:`add_row`)."""
     from core.models.core import LLMModel
 
     rows = (db.query(LLMModel.model_id)
-            .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.workspace_id == as_uuid(workspace_id))
+            .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.workspace_id == as_uuid(workspace_id),
+                    LLMModel.status == ACTIVE)
             .all())
     return {row[0] for row in rows}
 
 
-def name_taken_sentence(db: Any, model_id: str, workspace_id: Any) -> Optional[str]:
-    """Why ``model_id`` cannot be added to this workspace's own server, or None: the workspace has
-    already added a model of that name. A model of the same name in another workspace, or in the
-    install's list, describes another server and is no clash (PRD-285 §5.12)."""
+def _named_row(db: Any, model_id: str, workspace: UUID) -> Any:
+    """This workspace's own ``own_server`` row of ``model_id``, active or not, or None (one at most:
+    the unique rule holds a name once per workspace)."""
     from core.models.core import LLMModel
 
-    workspace = as_uuid(workspace_id)
-    if workspace is None:
-        return None
-    held = (db.query(LLMModel.id)
+    return (db.query(LLMModel)
             .filter(LLMModel.serving_provider == OWN_SERVER, LLMModel.model_id == model_id,
                     LLMModel.workspace_id == workspace)
             .first())
-    return ALREADY_ADDED.format(model_id=model_id) if held is not None else None
+
+
+def name_taken_sentence(db: Any, model_id: str, workspace_id: Any) -> Optional[str]:
+    """Why ``model_id`` cannot be added to this workspace's own server, or None: the workspace has
+    already added a model of that name and it is active. A model of the same name in another workspace,
+    or in the install's list, describes another server and is no clash (PRD-285 §5.12); this workspace's
+    row a lock set inactive is no clash either, adding the name brings it back."""
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
+        return None
+    held = _named_row(db, model_id, workspace)
+    return ALREADY_ADDED.format(model_id=model_id) if held is not None and held.status == ACTIVE else None
 
 
 def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, supports_functions: bool,
@@ -375,15 +385,53 @@ def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, su
 
 
 def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
-    """A new ``own_server`` row for the workspace, installed for it so the pickers list it. Flushed,
-    not committed."""
+    """The workspace's ``own_server`` row of ``fields``' name, installed for it so the pickers list it.
+    Flushed, not committed.
+
+    Always the workspace's row: ``fields``' ``workspace_id`` is replaced by the workspace's, and an id that
+    is not a workspace's raises ``ValueError`` (``NO_WORKSPACE``), so no add makes an install's row.
+    When the workspace's row of the name was set inactive (a lock on the install's own model server
+    retires it), that row comes back with ``fields`` instead of a second row the unique rule would
+    refuse. An active row of the name is never changed here: the insert meets the unique rule."""
+    workspace = as_uuid(workspace_id)
+    if workspace is None:
+        raise ValueError(NO_WORKSPACE)
+    owned = {**fields, "workspace_id": workspace}
+    retired = _named_row(db, owned["model_id"], workspace)
+    if retired is not None and retired.status != ACTIVE:
+        return _revive(db, retired, owned)
+    return _insert(db, owned)
+
+
+def _insert(db: Any, fields: Dict[str, Any]) -> Any:
     from core.models.core import LLMModel, WorkspaceModel
 
     row = LLMModel(**fields)
     db.add(row)
     db.flush()
-    db.add(WorkspaceModel(workspace_id=as_uuid(workspace_id), model_id=row.id, is_active=True, source="marketplace"))
+    db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True, source="marketplace"))
     row.install_count = 1
+    db.flush()
+    return row
+
+
+def _revive(db: Any, row: Any, fields: Dict[str, Any]) -> Any:
+    """``row`` with ``fields`` (active, the sizes and abilities just given) and its install for the
+    workspace active again; a new install when it has none. A quarantine on the install is the
+    workspace's own restriction and is kept."""
+    from core.models.core import WorkspaceModel
+
+    for column, value in fields.items():
+        setattr(row, column, value)
+    install = (db.query(WorkspaceModel)
+               .filter(WorkspaceModel.workspace_id == fields["workspace_id"], WorkspaceModel.model_id == row.id)
+               .first())
+    if install is None:
+        db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True,
+                              source="marketplace"))
+    else:
+        install.is_active = True
+    row.install_count = max(int(row.install_count or 0), 1)
     db.flush()
     return row
 
@@ -427,7 +475,7 @@ def in_use_sentence(model_id: str, agent_names: List[str]) -> str:
 __all__ = [
     "ACTIVE", "ALREADY_ADDED", "CHECK_FAILED", "DEFAULT_OUTPUT_CAP_TOKENS", "DEFAULT_OUTPUT_SHARE_DIVISOR", "FOUND_TTL_SECONDS",
     "INACTIVE", "KEY_UNREADABLE", "MAX_SIZE_TOKENS", "ModelNotAdded", "NAME_FIXED", "NAME_HAS_CONTROL_CHARACTERS",
-    "NOT_YOURS", "NO_SERVER", "OWN_SERVER",
+    "NOT_YOURS", "NO_SERVER", "NO_WORKSPACE", "OWN_SERVER",
     "SOURCING", "ServingServerUnknown", "add_row", "added_names", "agents_using", "as_uuid",
     "default_max_output_tokens", "forget", "in_use_sentence", "install_rows_clause", "listed_clause",
     "missing_row_sentence", "name_refusal", "name_taken_sentence", "not_added_sentence", "own_server_row",

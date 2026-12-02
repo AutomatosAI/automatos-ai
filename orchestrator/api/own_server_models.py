@@ -160,7 +160,8 @@ def add_model(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> LLMModelOut:
-    """Add a model on the workspace's own server: free, active, this workspace's, installed for it."""
+    """Add a model on the workspace's own server: free, active, this workspace's, installed for it. A
+    row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
     workspace_id = _workspace(ctx)
     model_id = body.model_id.strip()
     if not model_id:
@@ -185,8 +186,9 @@ def add_model(
         db.commit()
     except IntegrityError as clash:  # another add of this name to this workspace landed first
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            own.name_taken_sentence(db, model_id, workspace_id) or own.NO_SERVER) from clash
+        taken = own.name_taken_sentence(db, model_id, workspace_id) or own.ALREADY_ADDED.format(model_id=model_id)
+        raise HTTPException(status.HTTP_409_CONFLICT, taken) from clash
+    own.forget(workspace_id, model_id)  # a row brought back: nothing remembered from before it
     logger.info("Model added to the own model server of workspace %s (row %s)", workspace_id, row.id)
     return _row_out(db, row, workspace_id)
 
