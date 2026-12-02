@@ -29,9 +29,10 @@ PRD-289, team chat, Wave 1 (§5.1, US-101). The ONE migration of the wave:
   ``ix_messages_mentions`` (GIN, ``jsonb_path_ops``) serves erasure's ``mentions @> ...``.
 
 ``core/models/rooms.py`` declares the same names, and ``core/models/core.py`` takes them from it.
-Create_all-first safe: ``ADD COLUMN IF NOT EXISTS``, ``CREATE TABLE IF NOT EXISTS``, ``CREATE INDEX
-IF NOT EXISTS``, each check and foreign key added only when missing (``check_chat_kind`` also when
-narrower). Running it twice changes nothing. No row is written or changed.
+Create_all-first safe: every column, the ``chat_members`` table and every index is added only
+when it is missing, and so is each check and foreign key (``check_chat_kind`` also when narrower).
+(No statement is quoted here on purpose: ``scripts/generate_schema_baseline.py`` reads this whole
+file for the tables a revision creates, and took a quoted keyword for a table's name.) Running it twice changes nothing. No row is written or changed.
 
 Locks. In the upgrade's transaction (``alembic/env.py`` runs every pending revision in one) only
 steps that read no table: the new columns (no default, so nothing is rewritten), the check swap and
@@ -181,24 +182,6 @@ _VALIDATE = (
     "ALTER TABLE chats VALIDATE CONSTRAINT ck_chats_room_kind;",
 )
 
-_DOWNGRADE = (
-    _SET_LOCK_TIMEOUT,
-    _REFUSE_WHILE_ROOMS_EXIST,
-    "DROP TABLE IF EXISTS chat_members;",
-    *(f"DROP INDEX IF EXISTS {name};" for name, _definition in MESSAGE_INDEXES),
-    "ALTER TABLE messages DROP COLUMN IF EXISTS reply_to_message_id;",
-    "ALTER TABLE messages DROP COLUMN IF EXISTS mentions;",
-    "ALTER TABLE messages DROP COLUMN IF EXISTS author_agent_id;",
-    "ALTER TABLE messages DROP COLUMN IF EXISTS author_user_id;",
-    "ALTER TABLE chats DROP CONSTRAINT IF EXISTS ck_chats_room_kind;",
-    "ALTER TABLE chats DROP COLUMN IF EXISTS room_kind;",
-    "ALTER TABLE chats DROP CONSTRAINT IF EXISTS check_chat_kind;",
-    f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {_NARROWER_KIND} NOT VALID;",
-    "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;",
-    _DEFAULT_LOCK_TIMEOUT,
-)
-
-
 def _concurrent_index(name: str, definition: str) -> None:
     """Build ``name`` CONCURRENTLY; an INVALID leftover of a failed build is dropped first, because
     IF NOT EXISTS would keep it for good (as ``prd265_credit_ledger`` does)."""
@@ -223,3 +206,24 @@ def upgrade() -> None:
 def downgrade() -> None:
     for statement in _DOWNGRADE:
         op.execute(statement)
+
+
+# Kept BELOW ``downgrade`` on purpose: ``scripts/generate_schema_baseline.py`` reads everything above
+# ``def downgrade`` as the upgrade, and a table whose last statement there drops it is removed from a
+# database built from zero.
+_DOWNGRADE = (
+    _SET_LOCK_TIMEOUT,
+    _REFUSE_WHILE_ROOMS_EXIST,
+    "DROP TABLE IF EXISTS chat_members;",
+    *(f"DROP INDEX IF EXISTS {name};" for name, _definition in MESSAGE_INDEXES),
+    "ALTER TABLE messages DROP COLUMN IF EXISTS reply_to_message_id;",
+    "ALTER TABLE messages DROP COLUMN IF EXISTS mentions;",
+    "ALTER TABLE messages DROP COLUMN IF EXISTS author_agent_id;",
+    "ALTER TABLE messages DROP COLUMN IF EXISTS author_user_id;",
+    "ALTER TABLE chats DROP CONSTRAINT IF EXISTS ck_chats_room_kind;",
+    "ALTER TABLE chats DROP COLUMN IF EXISTS room_kind;",
+    "ALTER TABLE chats DROP CONSTRAINT IF EXISTS check_chat_kind;",
+    f"ALTER TABLE chats ADD CONSTRAINT check_chat_kind {_NARROWER_KIND} NOT VALID;",
+    "ALTER TABLE chats VALIDATE CONSTRAINT check_chat_kind;",
+    _DEFAULT_LOCK_TIMEOUT,
+)
