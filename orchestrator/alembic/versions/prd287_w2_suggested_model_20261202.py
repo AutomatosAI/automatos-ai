@@ -15,10 +15,10 @@ it is.
 No row is written: every row starts not suggested, and the release's seed (``core/seeds/
 seed_suggested_models.py``) and an install lock's catalogue sync mark one for each provider they name.
 
-Locks: adding a column with a constant default is a catalogue change on Postgres 11 and later, with
-``ACCESS EXCLUSIVE`` held only for it. Building the index holds ``SHARE`` on ``llm_models`` (writes wait,
-reads go on) while it reads a table of a few thousand rows at most, and with every row false at that point
-the index starts empty. The upgrade first sets ``lock_timeout`` (``LOCK_TIMEOUT``, for this transaction
+Locks: adding a column with a constant default is a catalogue change on Postgres 11 and later, but its
+``ACCESS EXCLUSIVE`` lock on ``llm_models`` is held until the migration's transaction ends, so reads and
+writes of the table both wait through the index build that follows. That build reads a table of a few
+thousand rows at most, and with every row false at that point the index starts empty. The upgrade first sets ``lock_timeout`` (``LOCK_TIMEOUT``, for this transaction
 only) and, as its last statement, sets it back to the default, so a later revision in the same start-up is
 not bound by it.
 
