@@ -83,8 +83,8 @@ describe('FirstRunNudge (PRD-233 S3)', () => {
     vi.restoreAllMocks()
   })
 
-  it('links to the Model keys tab it names, not the default tab', () => {
-    expect(FIRST_RUN_NUDGE_SETTINGS_HREF).toBe('/settings?tab=model-keys')
+  it('links to the Models tab it names, not the default tab (PRD-287: Model keys became Models)', () => {
+    expect(FIRST_RUN_NUDGE_SETTINGS_HREF).toBe('/settings?tab=models')
   })
 
   it('shows when the local workspace has no LLM key at all, linking to Settings', async () => {
