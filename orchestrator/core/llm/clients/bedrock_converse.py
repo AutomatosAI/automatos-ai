@@ -155,9 +155,12 @@ def answer(response: Dict[str, Any]) -> Dict[str, Any]:
         "id": use.get("toolUseId"), "type": "function",
         "function": {"name": use.get("name"), "arguments": json.dumps(use.get("input") or {})},
     } for use in (block["toolUse"] for block in blocks if "toolUse" in block)]
-    reasoning = "\n\n".join(
-        (block["reasoningContent"].get("reasoningText") or {}).get("text", "")
-        for block in blocks if "reasoningContent" in block).strip()
+    reasoning_parts = [
+        part for block in blocks
+        if isinstance(block.get("reasoningContent"), dict)
+        and (part := ((block["reasoningContent"].get("reasoningText") or {}).get("text") or "").strip())
+    ]
+    reasoning = "\n\n".join(reasoning_parts)
     usage = response.get("usage") or {}
     stop = response.get("stopReason")
     return {

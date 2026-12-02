@@ -110,7 +110,13 @@ def request_max_tokens(config: Any) -> int:
 # family shares one request shape. Matches API, Bedrock and OpenRouter ids
 # ("claude-sonnet-5", "anthropic.claude-opus-4-7", "anthropic/claude-sonnet-4.6").
 # Haiku 5.5 sent temperature and got "`temperature` is deprecated for this model" (9 Oct).
-_REJECTS_SAMPLING = re.compile(r"claude-((opus|sonnet)-4[.-][6-9]|(opus|sonnet|haiku)-[5-9]|fable|mythos)")
+# Amazon Ergo on Bedrock ("amazon.ergo-1.0", "global.amazon.ergo-1.0", etc.) also
+# rejects temperature with ValidationException ("This model doesn't support the
+# temperature field").
+_REJECTS_SAMPLING = re.compile(
+    r"claude-((opus|sonnet)-4[.-][6-9]|(opus|sonnet|haiku)-[5-9]|fable|mythos)"
+    r"|(?:^|[./])amazon[./]ergo-"
+)
 # The older Claude 4 models (Haiku 4.5, Sonnet 4.5) answer temperature AND top_p
 # together with a 400: they take one of the two.
 _CLAUDE = re.compile(r"claude-")
@@ -130,8 +136,9 @@ _OPENAI_REASONING = re.compile(
 def accepts_sampling_params(model: Optional[str]) -> bool:
     """Whether a request to ``model`` may carry temperature, top_p or top_k.
 
-    False for the Claude models that answer them with a 400 and, since #873,
-    for OpenAI's reasoning models (which also need ``max_completion_tokens``).
+    False for the Claude models and Amazon Ergo models that answer them with a
+    400, and since #873 for OpenAI's reasoning models (which also need
+    ``max_completion_tokens``).
     """
     name = (model or "").strip().lower()
     return not (_REJECTS_SAMPLING.search(name) or _OPENAI_REASONING.search(name))

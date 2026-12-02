@@ -18,10 +18,13 @@ import json
 import pytest
 from botocore.awsrequest import AWSResponse
 
-from core.llm.clients.base import LLMConfig, LLMProvider
+from core.llm.clients.base import LLMConfig, LLMProvider, accepts_sampling_params
 from core.llm.clients.bedrock_client import BedrockProvider
+from core.llm.clients.bedrock_converse import answer
 
 NOVA = "amazon.nova-pro-v1:0"
+NOVA_2_LITE_EU = "eu.amazon.nova-2-lite-v1:0"
+ERGO_GLOBAL = "global.amazon.ergo-1.0"
 OPUS = "anthropic.claude-opus-5-5"
 API_KEY = "ABSK-fake-long-term"   # a fake long-term Bedrock API key (real ones start ABSK)
 
@@ -177,6 +180,83 @@ def test_a_newer_claude_gets_no_temperature_and_a_cut_off_answer_is_length():
     provider, seen = _bedrock(OPUS, reply=_reply(stop="max_tokens"), temperature=0.7)
     assert provider.generate_response_sync([{"role": "user", "content": "Go on"}]).finish_reason == "length"
     assert "temperature" not in _body(seen[0])["inferenceConfig"]
+
+
+@pytest.mark.parametrize("model", [
+    "amazon.ergo-1.0",
+    "global.amazon.ergo-1.0",
+    "us.amazon.ergo-1.0",
+    "eu.amazon.ergo-1.0",
+    "amazon.ergo-2.0",
+    "amazon/ergo-1.0",
+])
+def test_amazon_ergo_rejects_sampling_params(model):
+    assert accepts_sampling_params(model) is False
+
+
+@pytest.mark.parametrize("model", [
+    NOVA_2_LITE_EU,
+    "amazon.nova-2-lite-v1:0",
+    NOVA,
+    "myamazon.ergo-1.0",
+    "amazon.ergonomic-1.0",
+])
+def test_non_ergo_amazon_and_unrelated_models_accept_sampling_params(model):
+    assert accepts_sampling_params(model) is True
+
+
+def test_amazon_ergo_converse_request_omits_temperature_and_parses_redacted_reasoning():
+    redacted = base64.b64encode(b"opaque-reasoning-bytes").decode()
+    ergo_reply = {
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"redactedContent": redacted}},
+            {"text": "OK"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12},
+    }
+    provider, seen = _bedrock(ERGO_GLOBAL, region="eu-north-1", reply=ergo_reply, temperature=0.7, max_tokens=512)
+    response = provider.generate_response_sync([{"role": "user", "content": "Reply OK"}])
+    body = _body(seen[0])
+    assert body["inferenceConfig"] == {"maxTokens": 512}
+    assert "temperature" not in body["inferenceConfig"]
+    assert response.content == "OK"
+    assert response.reasoning is None
+    assert response.finish_reason == "stop"
+
+
+def test_nova_2_lite_eu_converse_request_keeps_temperature():
+    provider, seen = _bedrock(NOVA_2_LITE_EU, region="eu-north-1", temperature=0.4, max_tokens=256)
+    provider.generate_response_sync([{"role": "user", "content": "Hi"}])
+    assert _body(seen[0])["inferenceConfig"] == {"maxTokens": 256, "temperature": 0.4}
+
+
+def test_answer_parses_redacted_and_mixed_reasoning_content_cleanly():
+    parsed = answer({
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"redactedContent": "YWJj"}},
+            {"text": "OK"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 5, "outputTokens": 1, "totalTokens": 6},
+    })
+    assert parsed["content"] == "OK"
+    assert parsed["reasoning"] is None
+
+    mixed = answer({
+        "output": {"message": {"role": "assistant", "content": [
+            {"reasoningContent": {"reasoningText": {"text": "Step 1"}}},
+            {"reasoningContent": {"redactedContent": "YWJj"}},
+            {"reasoningContent": None},
+            {"reasoningContent": {"reasoningText": {"text": None}}},
+            {"reasoningContent": {"reasoningText": {"text": "Step 2"}}},
+            {"text": "Done"},
+        ]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 8, "outputTokens": 3, "totalTokens": 11},
+    })
+    assert mixed["content"] == "Done"
+    assert mixed["reasoning"] == "Step 1\n\nStep 2"
 
 
 def test_a_bedrock_api_key_is_a_bearer_token_of_this_provider_alone():

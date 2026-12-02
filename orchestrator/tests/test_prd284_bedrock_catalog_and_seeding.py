@@ -87,6 +87,9 @@ class TestBedrockCatalogMetadata:
         ("amazon.nova-pro-v1:0", 300_000, True),
         ("amazon.nova-micro-v1:0", 128_000, True),
         ("amazon.nova-2-lite-v1:0", 1_000_000, True),
+        ("eu.amazon.nova-2-lite-v1:0", 1_000_000, True),
+        ("amazon.ergo-1.0", 1_000_000, True),
+        ("global.amazon.ergo-1.0", 1_000_000, True),
         ("eu.anthropic.claude-haiku-4-5-20251001-v1:0", 200_000, True),
         ("us.anthropic.claude-sonnet-4-6", 200_000, True),
         ("global.anthropic.claude-opus-4-6-v1", 200_000, True),
@@ -101,6 +104,13 @@ class TestBedrockCatalogMetadata:
     def test_profile_display_name_includes_region(self):
         meta = resolve_bedrock_model_metadata("eu.anthropic.claude-haiku-4-5-20251001-v1:0")
         assert "Bedrock EU" in meta.display_name
+        ergo = resolve_bedrock_model_metadata("global.amazon.ergo-1.0")
+        assert ergo.display_name == "Amazon Ergo 1.0 (Bedrock Global)"
+        assert ergo.model_family == "ergo"
+        assert ergo.max_output_tokens == 128_000
+        assert ergo.supports_vision is False
+        nova2_eu = resolve_bedrock_model_metadata("eu.amazon.nova-2-lite-v1:0")
+        assert nova2_eu.display_name == "Amazon Nova 2 Lite (Bedrock EU)"
 
     def test_unlisted_future_bedrock_model_uses_safe_defaults(self):
         meta = resolve_bedrock_model_metadata("eu.amazon.nova-next-ultra-v3:0")
@@ -112,9 +122,12 @@ class TestBedrockCatalogMetadata:
         assert "Bedrock EU" in meta.display_name
 
     def test_estimate_cost_usd_uses_bedrock_catalog_rates(self):
-        # Nova Lite: $0.00006 in / $0.00024 out per 1k; Nova 2 Lite: $0.00030 / $0.00250 per 1k
+        # Nova Lite: $0.00006 in / $0.00024 out per 1k; Nova 2 Lite: $0.00030 / $0.00250 per 1k;
+        # Ergo 1.0: $0.001 in / $0.003 out per 1k.
         cost = estimate_cost_usd("amazon.nova-lite-v1:0", 10_000, 1_000)
         assert cost == pytest.approx(10 * 0.00006 + 1 * 0.00024)
+        ergo_cost = estimate_cost_usd("global.amazon.ergo-1.0", 2_000, 1_000)
+        assert ergo_cost == pytest.approx(2 * 0.001 + 1 * 0.003)
         nova2 = resolve_bedrock_model_metadata("amazon.nova-2-lite-v1:0")
         assert nova2.context_window == 1_000_000
         assert nova2.max_output_tokens == 65_535
