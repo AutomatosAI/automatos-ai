@@ -3825,6 +3825,11 @@ class ApiClient {
     return this.request<{ installs: InstalledTheme[] }>('/api/themes/installed')
   }
 
+  /** GET /api/menu (PRD-288 §9.4): the menu for this caller, unchecked; hooks/use-menu.ts checks it. */
+  async getMenu(): Promise<unknown> {
+    return this.request<unknown>('/api/menu')
+  }
+
   /** PUT /api/themes/choice: the member's choice here; answers the active theme it gives (403 when members may not choose). */
   async putThemeChoice(choice: ThemeChoiceValue): Promise<unknown> {
     return this.request<unknown>('/api/themes/choice', { method: 'PUT', body: JSON.stringify({ choice }) })
