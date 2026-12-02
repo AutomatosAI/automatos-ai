@@ -301,7 +301,12 @@ def _refuse_a_deployment_off_its_key(llm_config: Any, workspace_id: Any, provide
                                      is_byok: bool) -> None:
     """Raise ``ModelNotAdded`` for a call to a deployment ``workspace_id`` named (a ``names_as_given``
     provider other than ``own_server``: Azure) that is not on the workspace's own key. The row describes
-    the workspace's own resource, so the install's key never serves it, nor is the call priced by it."""
+    the workspace's own resource, so the install's key never serves it, nor is the call priced by it.
+
+    ``workspace_id`` is the workspace the call is priced for (``usage_tracker.calling_workspace``), so the
+    check and the price never disagree. A call that no source ties to a workspace passes, by rule: it
+    is install-level work (a settings-built service model, a system task) on the install's own
+    Azure, and with no workspace the price reads no workspace's row (``named_row`` answers None)."""
     workspace = as_uuid(workspace_id)
     if is_byok or workspace is None or not model_is_deployment_name(provider):
         return
@@ -323,8 +328,9 @@ def refuse_a_model_not_added(llm_config: Any, workspace_id: Any, is_byok: bool =
     - a call to a deployment the workspace named on Azure that is not on the workspace's own key
       (``is_byok``, as ``key_resolver`` resolved it): never served on the install's Azure.
 
-    Any other call passes untouched. Reads the database: run it off the event loop (``LLMManager`` runs
-    it on its credit gate's thread).
+    Any other call passes untouched. ``LLMManager`` passes the workspace the call is priced for
+    (``usage_tracker.calling_workspace``). Reads the database: run it off the event loop (``LLMManager``
+    runs it on its credit gate's thread).
     """
     provider = normalize_slug(getattr(getattr(llm_config, "provider", None), "value", None))
     if provider != OWN_SERVER:

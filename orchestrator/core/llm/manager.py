@@ -782,14 +782,14 @@ class LLMManager:
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
         running cost has reached the workspace's balance).
 
-        PRD-285 §5.5 rule 1 runs first, on the same thread: a call to your own model
-        server for a model with no row for the server that receives it, or to a workspace's
-        named Azure deployment off its own key, is refused (``ModelNotAdded``) first."""
+        First ``ModelNotAdded`` refuses a call with no row it may run on (``calling_workspace``'s)."""
         from core.llm.own_server_models import refuse_a_model_not_added
+        from core.llm.usage_tracker import calling_workspace
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
-        refuse_a_model_not_added(getattr(self, "config", None), ctx.get("workspace_id"), bool(ctx.get("is_byok")))
+        caller = calling_workspace(ctx.get("workspace_id"))
+        refuse_a_model_not_added(getattr(self, "config", None), caller, bool(ctx.get("is_byok")))
         before_platform_call(
             workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
             purpose=self._credit_purpose(),
@@ -893,10 +893,10 @@ class LLMManager:
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
-            from .usage_tracker import UsageTracker, resolve_workspace_id
+            from .usage_tracker import UsageTracker, calling_workspace
 
             scope = current_usage_scope()
-            ws = resolve_workspace_id(self._tracking_ctx.get("workspace_id") or scope.get("workspace_id"))
+            ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
             with usage_scope(charge_class=call_class(self._credit_purpose())):

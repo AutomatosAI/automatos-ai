@@ -82,6 +82,17 @@ def resolve_workspace_id(workspace_id: Any = None) -> Optional[Any]:
     return None
 
 
+def calling_workspace(tracking_workspace: Any = None) -> Optional[Any]:
+    """The workspace a call is made for, by the one chain its price is read with: the manager's own
+    (its tracking context), else the usage scope's, else ``resolve_workspace_id``'s fallbacks (the
+    request's logging context, then the one workspace of the local edition). ``LLMManager`` asks it both
+    to refuse a call (``own_server_models.refuse_a_model_not_added``) and to book and price it, so the
+    two never name different workspaces. None when no source names one: install-level work."""
+    from core.llm.usage_context import current_usage_scope
+
+    return resolve_workspace_id(tracking_workspace or current_usage_scope().get("workspace_id"))
+
+
 def _as_uuid(value: Any) -> Optional[UUID]:
     if isinstance(value, UUID):
         return value

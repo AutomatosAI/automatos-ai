@@ -10,11 +10,18 @@ comes from the model the workspace says it runs. So:
 - a call to a deployment the workspace named runs only on that key: once the key is switched off or
   removed, the resolver falls through to the install's key, and the call is refused before a client is
   built (``own_server_models.refuse_a_model_not_added``), so the install's key never serves it; on its own
-  key the call goes ahead; a name the workspace never named is the install's own and is left alone.
+  key the call goes ahead; a name the workspace never named is the install's own and is left alone;
+- the check finds the calling workspace by the chain the call's price is read with
+  (``usage_tracker.calling_workspace``: the manager's own, else the usage scope's, else the logging
+  context's), so a manager built with no workspace inside a scope or a request that names one is still
+  refused, and the check and the price never name different workspaces; a call no source ties to a
+  workspace passes on the install's Azure and is priced from no workspace's row.
 
 In-memory SQLite over the real tables (``helpers_prd287_w2_azure``); no network.
 """
 from __future__ import annotations
+
+from contextlib import contextmanager
 
 import pytest
 
@@ -22,9 +29,13 @@ from config import config
 from core.llm import azure_deployments as azure
 from core.llm import key_resolver
 from core.llm import own_server_models as own
+from core.llm import usage_tracker
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
+from core.llm.usage_context import usage_scope
+from core.llm.usage_counts import UsageCounts
 from core.models.core import UserApiKey, WorkspaceModel
+from core.monitoring.automatos_logging import workspace_id_var
 from tests.helpers_prd287_w2_azure import (
     AZURE,
     AZURE_ENDPOINT,
@@ -226,3 +237,86 @@ def test_a_lookup_that_fails_refuses_the_call_with_a_plain_sentence(monkeypatch,
     with pytest.raises(own.ModelNotAdded) as refused:
         _call(db, workspace)
     assert str(refused.value) == own.NAMED_CHECK_FAILED.format(model_id=NAME)
+
+
+# ── which workspace is calling ─────────────────────────────────────────────
+
+
+def _install_manager(model_id=NAME, workspace=None) -> LLMManager:
+    """A manager on the install's Azure key, with ``workspace`` (or none) in its tracking context."""
+    llm_config = LLMConfig(provider=LLMProvider.AZURE, model=model_id, api_key=INSTALL_KEY_VALUE,
+                           base_url=INSTALL_ENDPOINT)
+    return LLMManager(config=llm_config, workspace_id=workspace, is_byok=False)
+
+
+def _in_scope(workspace):
+    """The workspace named only by the usage scope (``usage_scope``)."""
+    return usage_scope(workspace_id=str(workspace))
+
+
+@contextmanager
+def _in_logging_context(workspace):
+    """The workspace named only by the request's logging context (``workspace_id_var``)."""
+    token = workspace_id_var.set(str(workspace))
+    try:
+        yield
+    finally:
+        workspace_id_var.reset(token)
+
+
+@pytest.fixture
+def no_default_workspace(monkeypatch):
+    """No local-edition default workspace: only the call's own sources name one."""
+    monkeypatch.setattr(config, "DEFAULT_WORKSPACE_ID", None)
+
+
+@pytest.mark.parametrize("names_it", [_in_scope, _in_logging_context])
+def test_a_manager_with_no_workspace_of_its_own_is_refused_for_the_workspace_that_is_calling(
+        monkeypatch, sessions, db, no_client, no_default_workspace, names_it):
+    _install_key_too(monkeypatch)
+    workspace = add_azure_workspace(db)
+    _deployment(sessions, workspace)
+    _switched_off(db, workspace)
+
+    with names_it(workspace), pytest.raises(own.ModelNotAdded) as refused:
+        _install_manager().generate_response_sync(MESSAGES)
+
+    assert str(refused.value) == own.NOT_ON_OWN_KEY.format(model_id=NAME, label="Azure OpenAI (Microsoft Foundry)")
+
+
+@pytest.mark.parametrize("source", ["tracking", "scope", "logging"])
+def test_the_check_and_the_price_name_the_same_calling_workspace(monkeypatch, sessions, db, no_client,
+                                                                 no_default_workspace, source):
+    workspace = add_azure_workspace(db)
+    checked, priced = [], []
+    monkeypatch.setattr(own, "refuse_a_model_not_added",
+                        lambda _config, workspace_id, _is_byok=False: checked.append(workspace_id))
+    monkeypatch.setattr(usage_tracker.UsageTracker, "track",
+                        staticmethod(lambda **kwargs: priced.append(kwargs["workspace_id"])))
+    manager = _install_manager(workspace=workspace if source == "tracking" else None)
+    names_it = {"scope": _in_scope, "logging": _in_logging_context}.get(source)
+
+    if names_it is None:
+        manager._credit_gate()
+        manager._record_usage(UsageCounts(input_tokens=1, output_tokens=1), 1, "success")
+    else:
+        with names_it(workspace):
+            manager._credit_gate()
+            manager._record_usage(UsageCounts(input_tokens=1, output_tokens=1), 1, "success")
+
+    assert [str(w) for w in checked] == [str(w) for w in priced] == [str(workspace)]
+
+
+def test_a_call_no_source_ties_to_a_workspace_passes_and_is_priced_from_no_workspaces_row(
+        monkeypatch, sessions, db, no_client, no_default_workspace):
+    _install_key_too(monkeypatch)
+    workspace = add_azure_workspace(db)
+    _deployment(sessions, workspace)
+    _switched_off(db, workspace)
+
+    assert usage_tracker.calling_workspace(None) is None
+    with pytest.raises(_ClientBuilt):  # install-level work on the install's own Azure
+        _install_manager().generate_response_sync(MESSAGES)
+    assert own.named_row(db, NAME, None, AZURE) is None  # the workspace's row is there, and never read
+    assert [row.workspace_id for row in deployments_named(db, NAME)] == [workspace]
+    assert usage_tracker.resolve_price(db, NAME, AZURE, None)["source"] != "route"
