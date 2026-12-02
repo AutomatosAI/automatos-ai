@@ -15,9 +15,10 @@ status route (``GET /api/keys/platform-status``).
 
 Two kinds of read:
 
-* ``install_credential_data`` decrypts one credential, through ``CredentialStore``'s own methods
-  (``get_credential_by_name`` scoped to the install's workspace plus rows with no workspace, the
-  install's row first, then ``get_decrypted_credential``). Its answers, a credential found or none,
+* ``install_credential_data`` decrypts one credential: the row is picked on the same conditions the
+  presence read uses (active, unexpired, in the install's workspace or with no workspace), the install's
+  row first, and decrypted by its id through ``CredentialStore.get_decrypted_credential``. Its answers, a
+  credential found or none,
   are cached in this process for ``CACHE_SECONDS``, so a model call does not read the database each
   time. ``forget`` clears the cache: the routes that save and remove an install key call it, so this
   process sees the change at once, and another process within ``CACHE_SECONDS``. A read that fails is
@@ -157,15 +158,18 @@ def install_key(provider: str) -> Optional[Tuple[str, str]]:
 
 
 def install_credential_data(name: str) -> Dict[str, Any]:
-    """The install's credential ``name``, decrypted, or {} when the install has none of that name, or it
-    has expired. Cached for ``CACHE_SECONDS``; a read that fails is logged, answers {} and is not cached."""
+    """The install's credential ``name``, decrypted, or {} when the install has no active, unexpired one of
+    that name. The row is picked on the presence read's conditions (active, unexpired, the install's own),
+    the install's workspace before a row with no workspace, then the oldest; it is decrypted by its id.
+    Cached for ``CACHE_SECONDS``; a read that fails is logged, answers {} and is not cached."""
     workspace_id = install_workspace_id()
 
-    def by_name(db: Session, store: Any) -> Optional[Credential]:
-        if workspace_id is None:
-            return db.query(Credential).filter(
-                Credential.name == name, Credential.is_active.is_(True), _install_rows(None)).first()
-        return store.get_credential_by_name(name, workspace_id=workspace_id, include_global=True)
+    def by_name(db: Session, _store: Any) -> Optional[Credential]:
+        return (db.query(Credential)
+                .filter(Credential.name == name, Credential.is_active.is_(True), _unexpired(),
+                        _install_rows(workspace_id))
+                .order_by(Credential.workspace_id.is_(None), Credential.id)
+                .first())
 
     return _cached(("name", str(workspace_id), name), name, by_name)
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import inspect
 import logging
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -64,6 +65,7 @@ ELSEWHERE_KEY = "else-key1"
 NO_WORKSPACE_KEY = "glob-key1"
 NEW_KEY = "next-key1"
 MAIN = Path(__file__).resolve().parents[1] / "main.py"
+YESTERDAY = datetime.utcnow() - timedelta(days=1)  # the column is naive UTC
 
 
 # ---------------------------------------------------------------------------
@@ -118,13 +120,13 @@ def install(monkeypatch):
     install_credentials.forget()
 
 
-def _credential(world, workspace_id, key: str, *, name: str = SAVED_NAME, type_id=None) -> int:
+def _credential(world, workspace_id, key: str, *, name: str = SAVED_NAME, type_id=None, expires_at=None) -> int:
     """A stored credential of ``name`` holding ``key``, in ``workspace_id`` (None: no workspace)."""
     db = world.sessions()
     try:
         row = Credential(name=name, workspace_id=workspace_id, credential_type_id=type_id or world.type_id,
                          encrypted_data=encryption.get_encryption_service().encrypt_dict({"api_key": key}),
-                         environment="development", is_active=True)
+                         environment="development", is_active=True, expires_at=expires_at)
         db.add(row)
         db.commit()
         return row.id
@@ -394,6 +396,21 @@ def test_the_install_s_own_row_comes_before_a_row_with_no_workspace(install):
     _credential(install, install.install_ws, INSTALL_KEY)
 
     assert _lane_key() == INSTALL_KEY
+
+
+def test_an_expired_row_of_the_install_s_workspace_does_not_hide_a_row_with_no_workspace(install):
+    _credential(install, install.install_ws, INSTALL_KEY, expires_at=YESTERDAY)
+    _credential(install, None, NO_WORKSPACE_KEY)
+
+    assert _lane_key() == NO_WORKSPACE_KEY
+    assert _access(install, install.other_ws).is_callable is True
+
+
+def test_the_lane_and_the_presence_read_agree_on_an_expired_row(install):
+    _credential(install, install.install_ws, INSTALL_KEY, expires_at=YESTERDAY)
+
+    assert _lane_key() is None
+    assert _access(install, install.other_ws).is_callable is False
 
 
 @pytest.mark.parametrize("workspace_keys_allowed", [True, False])
