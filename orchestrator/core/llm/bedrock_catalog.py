@@ -22,6 +22,7 @@ Stays free of heavy LLM-stack imports at module load time so seeders and
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -448,12 +449,30 @@ def _named_for_geography(meta: BedrockModelMetadata, geo: Optional[str]) -> Bedr
     return replace(meta, display_name=meta.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})"))
 
 
+# What may follow a table key in an id Bedrock lists for that same model: a date, a version, a revision,
+# each optional, in this order (``-20250929``, ``-v1``, ``:0``).
+_LISTED_SUFFIX = re.compile(r"(?:-\d{8})?(?:-v\d+)?(?::\d+)?")
+
+
+def _listed_table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a listed base id: the longest key the id equals, or equals followed by only a
+    date, a version or a revision suffix (``_LISTED_SUFFIX``)."""
+    base_lower = base_id.lower()
+    for key, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(key) and _LISTED_SUFFIX.fullmatch(base_lower[len(key):]):
+            return meta
+    return None
+
+
 def table_metadata(model_id: str) -> Optional[BedrockModelMetadata]:
-    """The table's facts for ``model_id`` (exact or prefix match after ``strip_profile_prefix``), named for
-    its profile's geography; None when the table does not match it. Never the defaults of an unlisted id
-    (PRD-287 US-203: the refresh of Bedrock's own list stores no guessed fact)."""
+    """The table's facts for a listed ``model_id``, named for its profile's geography; None when the table
+    does not match it. After ``strip_profile_prefix``, an id matches a key when it equals the key, or equals
+    the key followed by only a date, a version or a revision suffix (``anthropic.claude-sonnet-4-5`` matches
+    ``anthropic.claude-sonnet-4-5-20250929-v1:0``; ``anthropic.claude-opus-4`` does not match
+    ``anthropic.claude-opus-4-7-20991231-v1:0``). Never the defaults of an unlisted id (PRD-287 US-203: the
+    refresh of Bedrock's own list stores no guessed fact)."""
     geo, base_id = strip_profile_prefix(model_id)
-    matched = _table_entry(base_id)
+    matched = _listed_table_entry(base_id)
     return None if matched is None else _named_for_geography(matched, geo)
 
 

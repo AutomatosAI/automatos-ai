@@ -6,10 +6,10 @@ its region (``AWS_REGION``): its system-defined inference profiles and its on-de
 is never used: a Save of one still starts this refresh, which reads with the install's credentials when the
 install can (``bedrock_client.install_reads_list``) and is skipped otherwise.
 
-- **Facts.** For an id the built-in table matches (``bedrock_catalog.table_metadata``: exact or prefix,
-  after the profile prefix), the table's name, size, price, tools, vision and streaming. For any other id,
-  the name Bedrock gives and nothing else: its size stays empty (0), and its price, tools and vision stay
-  unknown (NULL). The table's defaults for an unlisted id are never stored.
+- **Facts.** For an id the built-in table matches (``bedrock_catalog.table_metadata``: after the profile
+  prefix, the key itself or the key with only a date, version or revision suffix), the table's name, size,
+  price, tools, vision and streaming. For any other id, the name Bedrock gives and nothing else: its size
+  stays empty (0), and its price, tools and vision stay unknown (NULL). The table's defaults for an unlisted id are never stored.
 - **R9.** The list is read with the install's credentials, so a listed route is set active and the
   install's Bedrock routes the list no longer names are retired (``_deprecate_unlisted``). A route that
   belongs to a workspace is never touched.

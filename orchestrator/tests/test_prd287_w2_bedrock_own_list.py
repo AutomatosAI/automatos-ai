@@ -532,3 +532,46 @@ def test_the_install_can_refresh_bedrock_on_its_own_role(monkeypatch, source, ap
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: NS(close=lambda: None))
 
     assert catalog_refresh.install_can_refresh("bedrock") is can
+
+
+
+# ── which ids the table matches for the list ───────────────────────────────
+
+
+def _entry_of(meta):
+    """The table entry ``meta`` was named from (a profile renames only the display name)."""
+    from dataclasses import replace
+
+    return next(key for key, entry in bedrock_catalog.BEDROCK_CATALOG.items()
+                if replace(meta, display_name=entry.display_name) == entry)
+
+
+@pytest.mark.parametrize("model_id, key", [
+    (NOVA, NOVA),                                                          # the key itself
+    (SONNET, "anthropic.claude-sonnet-4-5"),                               # a date, a version, a revision
+    (f"eu.{SONNET}", "anthropic.claude-sonnet-4-5"),                       # after the profile prefix
+    ("anthropic.claude-sonnet-4-20250514-v1:0", "anthropic.claude-sonnet-4"),
+    ("anthropic.claude-opus-5-v2", "anthropic.claude-opus-5"),             # a version only
+    ("ANTHROPIC.CLAUDE-OPUS-5", "anthropic.claude-opus-5"),
+])
+def test_the_list_matches_a_key_or_the_key_with_a_date_version_or_revision(model_id, key):
+    assert _entry_of(bedrock_catalog.table_metadata(model_id)) == key
+
+
+@pytest.mark.parametrize("model_id", [
+    "anthropic.claude-opus-4-7-20991231-v1:0",   # a newer model: opus-4 is only its prefix
+    "anthropic.claude-sonnet-4-9",
+    "anthropic.claude-opus-5-5-mini-v1:0",
+    "amazon.nova-pro-v1:0:300k",                 # a provisioned variant
+    "anthropic.claude-opus-5-2099",              # not a date
+])
+def test_the_list_never_matches_a_key_that_is_only_a_prefix(model_id):
+    assert bedrock_catalog.table_metadata(model_id) is None
+
+
+def test_a_call_still_resolves_a_prefix_as_before():
+    newer = "anthropic.claude-opus-4-7-20991231-v1:0"
+
+    assert bedrock_catalog.resolve_bedrock_model_metadata(newer) == bedrock_catalog.BEDROCK_CATALOG[
+        "anthropic.claude-opus-4"]
+    assert bedrock_catalog.bedrock_model_rates(newer) is not None
