@@ -2549,6 +2549,12 @@ class Config:
     # installs with the credential that holds the partner's base URL and key (modules/tools/partner).
     # Off by default: until it is on, no pack installs, none is offered to an agent and none runs.
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
+    # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
+    # the text of its files together (services/module_host/packages.py). 2 MiB by default.
+    MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))
+    # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
+    # (an email address, a page, a sentence). Empty by default: the screen then names no one.
+    MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()
     SPOKEN_MODE_MODEL: str = os.getenv("SPOKEN_MODE_MODEL", "claude-haiku-5-5").strip()
     SPOKEN_MODE_PROVIDER: str = os.getenv("SPOKEN_MODE_PROVIDER", "anthropic").strip().lower()
     # A spoken turn's narration and retraction frames carry the speechified text the client was
