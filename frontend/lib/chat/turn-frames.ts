@@ -1,7 +1,8 @@
 /**
  * Theme voice — a chat turn's stream, one line at a time: the AI SDK data-stream frames POST /api/chat writes, read
  * into the few a turn sent outside React needs (turn-stream.ts): Auto's text, the new chat's id, narration leaving
- * the answer (F186), the answering agent (PRD-266 US-007b) and an error (PRD-239 S4). useChat (hooks.ts) reads the
+ * the answer (F186), the answering agent (PRD-266 US-007b) and an error (PRD-239 S4); and, for a room (PRD-289), the
+ * `room-turn` frame that opens each mentioned agent's reply (lib/rooms/post-message.ts). useChat (hooks.ts) reads the
  * same frames inline and more of them (tools, receipts, cards); it is not split under the code-shape limit yet, so it
  * keeps its own reader until it is.
  */
@@ -15,6 +16,8 @@ export type ChatFrame =
   | { readonly kind: 'narration'; readonly text: string }
   | { readonly kind: 'agent'; readonly name: string }
   | { readonly kind: 'error'; readonly message: string; readonly code: string | null }
+  /** PRD-289: the agent whose reply the next text frames are, in a room; `replyTo` is the message it answers. */
+  | { readonly kind: 'room-turn'; readonly agentId: number; readonly agentName: string; readonly replyTo: string | null }
 
 type Fields = Readonly<Record<string, unknown>>
 
@@ -40,6 +43,15 @@ function errorFrame(error: TurnError): ChatFrame {
   return { kind: 'error', message: error.message, code: error.code ?? null }
 }
 
+/** `d:{"type":"room-turn","data":{agentId, agentName, replyTo}}`, as the backend's format_aisdk_data writes it. */
+function roomTurnFrame(payload: Fields | null): ChatFrame | null {
+  const agentId = payload?.agentId
+  if (typeof agentId !== 'number' || !Number.isFinite(agentId)) return null
+  const agentName = typeof payload?.agentName === 'string' ? payload.agentName : ''
+  const replyTo = typeof payload?.replyTo === 'string' && payload.replyTo ? payload.replyTo : null
+  return { kind: 'room-turn', agentId, agentName, replyTo }
+}
+
 function dataFrame(data: Fields): ChatFrame | null {
   const chatId = data.chatId
   const said = fieldsOf(data.data)?.text
@@ -47,6 +59,7 @@ function dataFrame(data: Fields): ChatFrame | null {
   if (data.type === 'chat-id' && typeof chatId === 'string' && chatId) return { kind: 'chat-id', chatId }
   if (data.type === 'narration' && typeof said === 'string') return { kind: 'narration', text: said }
   if (data.type === 'agent-info' && typeof agentName === 'string') return { kind: 'agent', name: agentName }
+  if (data.type === 'room-turn') return roomTurnFrame(fieldsOf(data.data))
   return null
 }
 

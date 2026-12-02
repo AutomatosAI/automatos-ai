@@ -1,0 +1,79 @@
+/**
+ * PRD-289 Wave 1 (US-108) — the room routes (orchestrator/api/rooms.py, rooms_members.py), through apiClient only.
+ * Posting a message is lib/rooms/post-message.ts: its answer may be the chat's data stream, which apiClient.request
+ * cannot hand over. A refusal throws apiClient's error, whose body carries the backend's sentence (lib/rooms/errors.ts).
+ */
+import { apiClient } from '@/lib/api-client'
+import type {
+  CreateRoomInput,
+  MemberType,
+  NewRoomMember,
+  Room,
+  RoomMessagesPage,
+  RoomSearchResult,
+  RoomSummary,
+} from './types'
+
+export const ROOMS_PATH = '/api/rooms'
+
+export function roomPath(roomId: string): string {
+  return `${ROOMS_PATH}/${encodeURIComponent(roomId)}`
+}
+
+export function roomMessagesPath(roomId: string): string {
+  return `${roomPath(roomId)}/messages`
+}
+
+/** The person's rooms, most recent activity first. */
+export async function listRooms(): Promise<readonly RoomSummary[]> {
+  const answer = await apiClient.get<{ rooms: RoomSummary[] }>(ROOMS_PATH)
+  return answer?.rooms ?? []
+}
+
+export function getRoom(roomId: string): Promise<Room> {
+  return apiClient.get<Room>(roomPath(roomId))
+}
+
+/** A page of messages, oldest first: the newest without `before`, else those older than the message it names. */
+export function getRoomMessages(roomId: string, before: string | null = null): Promise<RoomMessagesPage> {
+  const query = before ? `?before=${encodeURIComponent(before)}` : ''
+  return apiClient.get<RoomMessagesPage>(`${roomMessagesPath(roomId)}${query}`)
+}
+
+export function createRoom(input: CreateRoomInput): Promise<Room> {
+  return apiClient.post<Room>(ROOMS_PATH, { title: input.title, roomKind: input.roomKind, members: input.members })
+}
+
+export function renameRoom(roomId: string, title: string): Promise<Room> {
+  return apiClient.patch<Room>(roomPath(roomId), { title })
+}
+
+export function deleteRoom(roomId: string): Promise<{ deleted: boolean; id: string }> {
+  return apiClient.delete<{ deleted: boolean; id: string }>(roomPath(roomId))
+}
+
+/** Add a person (in a room role) or an agent; the room as it is now. */
+export function addRoomMember(roomId: string, member: NewRoomMember): Promise<Room> {
+  const body = member.role ? { type: member.type, id: member.id, role: member.role } : { type: member.type, id: member.id }
+  return apiClient.post<Room>(`${roomPath(roomId)}/members`, body)
+}
+
+export function removeRoomMember(roomId: string, type: MemberType, memberId: number): Promise<Room> {
+  const query = `type=${encodeURIComponent(type)}&id=${encodeURIComponent(String(memberId))}`
+  return apiClient.delete<Room>(`${roomPath(roomId)}/members?${query}`)
+}
+
+export function leaveRoom(roomId: string): Promise<{ left: boolean; newOwnerUserId: number | null }> {
+  return apiClient.post<{ left: boolean; newOwnerUserId: number | null }>(`${roomPath(roomId)}/leave`)
+}
+
+/** Messages holding the words, newest first, over the person's rooms only. */
+export async function searchRooms(words: string): Promise<readonly RoomSearchResult[]> {
+  const answer = await apiClient.get<{ results: RoomSearchResult[] }>(`${ROOMS_PATH}/search?q=${encodeURIComponent(words)}`)
+  return answer?.results ?? []
+}
+
+/** Stop the agent answering in this room (the turns lane's route; the answer is chat's cancel's). */
+export function cancelRoomTurn(roomId: string): Promise<{ cancelled: boolean }> {
+  return apiClient.post<{ cancelled: boolean }>(`${roomPath(roomId)}/cancel`)
+}
