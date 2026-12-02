@@ -124,13 +124,17 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 
 - **R1. One answer.** The popup's read, the model saves, Auto's actions, the readiness check and the list of providers a workspace's data goes to all read this function. `_get_available_providers` is deleted. It reads key presence only and never decrypts a key. A test holds it to the resolver: for every lane, it says "callable" exactly when `resolve_provider_key` returns a key.
   - The presence reads that `services/ai_providers.py` held moved into it, so there is one copy of each. The resolver and the presence read share `key_resolver.own_keys_readable`, `switched_on_providers` and `usable_own_key_clauses`.
+  - The resolver looks a workspace's key up under the provider's registry name first, whatever name the caller used, so an agent saved as `aws_bedrock` finds a key saved as `bedrock`. Before Wave 1 it missed that key while the access answer said "callable".
   - Its answers are stable words. Who pays: `own_key`, `credits`, `install_key`, `free`, `own_server`. Why not: `no_key`, `no_credits`, `own_key_only`, `locked`.
 - **R2. The switch counts.** A workspace's own key counts only while that provider's "use my key" switch is on, as in the resolver. The switch stays (D5).
 - **R3. Credits count.** On the hosted edition the install's keys count only while the workspace can pay for them, by the factory's own check (`_platform_unfunded`). When it cannot, those providers are shown closed, with "Top up, or add your own key".
 - **R4. A key has a state.** `works`, `refused` or `not_checked`, with when it was checked and, for `refused`, the provider's own words.
   - It is written when a key is saved, when Test is pressed, by the daily check (§4.2), and when a call is refused for the key itself. In the last case the key is checked once more before anything is written, so one odd error never marks a working key.
-  - A key that passes Test is switched back on. Before Wave 1 it stayed inactive.
-  - As built: `user_api_keys` gains `check_status`, `checked_at` and `check_message`. The message is the provider's own words with the key cut out, and only a person who manages keys reads it.
+  - A check nobody is watching (the daily check, and the second check after a refused call) has 60 seconds. One that runs longer writes nothing, as an unreachable provider writes nothing.
+  - The Azure key check is held to the limits the check of a model server has (30 seconds, 4 MiB). Reaching one says so in a plain sentence and leaves the key's state as it was.
+  - A key that was inactive and passes Test is made active, and its "use my key" switch goes on as a passing Save's does, unless the install refuses switching on (a lock, or keys kept to the install). Before Wave 1 it stayed inactive. A key that was already active keeps its switch as the person set it: Test never turns on a switch somebody turned off.
+  - As built: `user_api_keys` gains `check_status`, `checked_at` and `check_message`. The message is the provider's own words with the key cut out, and only a person who manages keys reads it. The key is cut whole, in part and in any letter case, in the same step that shortens the words, and that step reads only as much of the provider's text as it keeps.
+  - A key that was inactive before this wave starts as `not_checked`, not `refused`: it may have been saved while its provider could not be reached.
   - A call counts as "refused for the key" only on a typed 401 or 403 from the provider. Google, Bedrock and HuggingFace give no such signal on a call, so for them the state changes only at Save, at Test and in the daily check.
   - **What a `refused` key does to calls is decided in Wave 4 (D26).** In Wave 1 the state is recorded and nothing else changes: a key refused at Save is stored inactive and not used, as before, and a key refused later stays in use and its calls fail in the provider's words, as before.
   - **[I]** An install key's state is its provider's last refresh, which the sync job table already records.
@@ -148,6 +152,7 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 - **R7. Bedrock is not callable from the file store's credentials (D22).** The environment's AWS credentials count for Bedrock chat only when the install says so, with one setting, `BEDROCK_USES_ENVIRONMENT_CREDENTIALS`, off by default.
   - The pod's cloud role, a lock that names Bedrock, and a Bedrock key a workspace saved all count as today.
   - The call follows the same setting, so the popup and the call agree: the resolver's environment lane, a settings tier set to Bedrock, and the fit that moves a model to a provider with a key (`providers.env_chat_key`).
+  - With the setting off and the pod's cloud role off, a Bedrock chat client that has no key of its own, or a key ID without its secret, is refused with a configuration message. It never falls through to the server's own AWS credentials.
   - Bedrock embeddings and file storage read the environment's credentials exactly as before.
   - An install that runs Bedrock on environment credentials today switches the setting on. The release note says so, and the setting's name goes in `orchestrator/reports/config-surface.json`.
 
@@ -165,6 +170,8 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 
 - On, nothing changes.
 - Off, the routes that save or test a key refuse with the reason (422), and so does turning a switch on, whether a person or Auto asks. The resolver skips the workspace's own lane. A key saved earlier is kept and is not used. Turning a switch off is still allowed.
+- Every other reader of a workspace's own key follows the same rule (`key_resolver.own_keys_readable`): the Analytics card that reads OpenRouter's balance, the web search and onboarding checks, and the credits rule "this workspace has keys of its own".
+- The reasons a provider is not callable keep their codes and change their words: they say the install's administrator sets the keys, and never ask the workspace to add one.
 - The provider registry the screens read says so (`workspace_keys`), so a later wave's screens offer no "Add a key".
 - The setting's name goes in `orchestrator/reports/config-surface.json`.
 
@@ -182,10 +189,10 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 | AWS Bedrock | The built-in list in `core/llm/bedrock_catalog.py`, for the install's region (D13) | It is seeded on an install with no lock too. Today only a locked install seeds it. |
 | HuggingFace | The hand-written list | None |
 
-- **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`.
+- **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`. The same holds the other way: a refresh made with a workspace's own key adds missing models and updates facts, and never changes the state of a model the catalogue already holds, so it cannot bring back one the install retired.
 - **R10. When a list refreshes.**
-  - When a workspace's key is saved and passes its check: that provider.
-  - Once a day: every provider the install itself can call, in a daily job beside the Composio one (job `models.catalog_refresh`; settings `MODEL_CATALOG_REFRESH_ENABLED` and `MODEL_CATALOG_REFRESH_HOUR_UTC`). The same job checks each workspace's active keys that are due (`MODEL_KEY_RECHECK_AFTER_HOURS`) and records their state.
+  - When a workspace's key is saved and passes its check: that provider, at most once in ten minutes for each provider.
+  - Once a day: every provider the install itself can call, in a daily job beside the Composio one (job `models.catalog_refresh`; settings `MODEL_CATALOG_REFRESH_ENABLED` and `MODEL_CATALOG_REFRESH_HOUR_UTC`). The same job checks each workspace's active keys that are due (`MODEL_KEY_RECHECK_AFTER_HOURS`) and records their state. It checks only keys whose "use my key" switch is on, the longest unchecked first, at most 200 in a run and for at most 20 minutes; the rest wait for the next day.
   - When a system admin presses **Update list** on the Models tab.
   - A refresh that fails, or comes back empty, changes no model's state.
 - **R11. The facts the popup filters on are kept.** `llm_models` gains what a model accepts (`input_modalities`) and whether it does JSON output and reasoning (`supports_json_mode`, `supports_reasoning`). The projection copies them from OpenRouter's cache, and a borrowed entry brings them along. A row with no source keeps them empty, never guessed. One migration for the wave, `prd287_w1_key_state_and_facts_20261202`; the next refresh fills the facts, and nothing is backfilled.
@@ -335,7 +342,7 @@ Every story ships with the test that fails without it. CI is the gate.
   - [ ] On the hosted edition, a workspace that cannot pay for the install's keys gets "not callable" for a provider it has no key of its own for (R3).
 - **US-102: A key has a state.**
   - [ ] Save, Test, the daily refresh and a refused call write the state; a refused call checks once more before writing (R4).
-  - [ ] A key that passes Test is switched back on.
+  - [ ] An inactive key that passes Test is switched back on. Test never turns on a switch a person turned off.
   - [ ] The provider's words about a key never carry the key, and only a person who manages keys reads them.
   - What a `refused` key does to calls moved to US-405 in Wave 4, with D26.
 - **US-103: The list refreshes itself.**
