@@ -154,6 +154,9 @@ def get_current_workspace(
         # Settings → Voice → Auto Live: `available` is the plan gate, `enabled`
         # the workspace's own switch. Field addition only.
         "voice_live": voice_live_state(workspace),
+        # PRD-289 Wave 1: whether this install has rooms switched on (ROOMS_ENABLED). The web app shows
+        # its Rooms menu item and page only then; every /api/rooms route answers 404 while it is off.
+        "rooms": bool(config.ROOMS_ENABLED),
         "webhook_url": webhook_url,
         "webhook_key": workspace.webhook_key,
         "settings": settings,
