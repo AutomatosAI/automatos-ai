@@ -208,7 +208,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-285 Wave 4, US-402): prd285_w4_models_per_workspace_20261202 chains onto
 # prd286_w2_added_to_disconnected_20261201 — uq_llm_models_provider_model becomes unique on
 # (serving_provider, model_id, workspace_id) NULLS NOT DISTINCT: a model name once per workspace.
-EXPECTED_HEAD = "prd285_w4_models_per_workspace_20261202"
+# 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto
+# prd285_w4_models_per_workspace_20261202 — module_packages and workspace_modules (new tables) and
+# sdk_api_keys.module_id (a new nullable column): the modules an install knows, each workspace's choice.
+EXPECTED_HEAD = "prd288_w1_module_host_20261202"
 
 
 def _literal(node: ast.AST):

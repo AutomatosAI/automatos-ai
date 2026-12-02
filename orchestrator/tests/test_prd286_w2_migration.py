@@ -1,7 +1,8 @@
 """PRD-286 Wave 2 (R2, R5): prd286_w2_added_to_disconnected_20261201, the wave's one migration.
 
 * The revision chains onto ``prd277_w6b_phone_sign_in_20261121``; PRD-285 Wave 4's
-  ``prd285_w4_models_per_workspace_20261202`` chains onto it and is the one head both head pins name
+  ``prd285_w4_models_per_workspace_20261202`` chains onto it, and PRD-288 Wave 1's
+  ``prd288_w1_module_host_20261202`` onto that is the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade is one ``UPDATE``: ``composio_connections`` rows ``added`` become ``disconnected``. It
   deletes nothing and changes no schema; its downgrade is the reverse ``UPDATE``.
@@ -22,7 +23,8 @@ from tests.test_prd286_w1_connected_means_connected import engine  # noqa: F401 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd286_w2_added_to_disconnected_20261201", "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
+PER_WORKSPACE = "prd285_w4_models_per_workspace_20261202"  # PRD-285 Wave 4's revision, on this one
+HEAD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on PER_WORKSPACE
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SCHEMA_CHANGES = re.compile(r"\b(DELETE FROM|TRUNCATE|DROP|ALTER TABLE|CREATE|INSERT INTO)\b", re.IGNORECASE)
 
@@ -74,9 +76,10 @@ def test_the_revision_chains_onto_wave_6_part_2_and_prd285_w4_chains_onto_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, so the one
-    # head is PRD-285 Wave 4's (tests/test_prd285_w4_migration.py pins it).
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    # PRD-285 Wave 4 chained prd285_w4_models_per_workspace_20261202 onto this revision, and PRD-288
+    # Wave 1 prd288_w1_module_host_20261202 onto that, so the one head is PRD-288 Wave 1's
+    # (tests/test_prd288_w1_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [PER_WORKSPACE]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
