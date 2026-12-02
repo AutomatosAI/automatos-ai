@@ -142,9 +142,9 @@ def make_room(db, workspace_id, owner_pk, title: Optional[str] = None) -> Chat:
 
 
 def stagger(db, rows) -> None:
-    """Give memberships one after another their own times. ``created_at`` is the database's ``now()``,
-    which is one instant for a whole transaction, and a test runs in one: without this, rows made in
-    one test tie, and "oldest first" is the order of their random ids."""
+    """Give memberships one after another their own times, in the order given, minutes apart.
+    ``created_at`` defaults to ``clock_timestamp()``, so rows added in one transaction keep their order;
+    a test still names it, so "oldest first" never rests on how close two inserts were."""
     for minute, row in enumerate(rows):
         db.execute(text("UPDATE chat_members SET created_at = :t WHERE id = :id"),
                    {"t": FIRST_JOINED + timedelta(minutes=minute), "id": row.id})

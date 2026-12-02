@@ -316,10 +316,11 @@ def test_a_rename_is_trimmed_and_bounded(world):
 def test_delete_removes_the_room_its_messages_and_memberships(world):
     save_room_message(world.db, world.room, HELLO, author_user_id=world.vic.pk)
     settle(world.db)
+    room_id = world.room.id  # read before the row is deleted: the expired object cannot load it after
 
-    answer = as_(world, "ed").delete(f"/api/rooms/{world.room.id}")
+    answer = as_(world, "ed").delete(f"/api/rooms/{room_id}")
 
-    assert answer.json() == {"deleted": True, "id": str(world.room.id)}
+    assert answer.json() == {"deleted": True, "id": str(room_id)}
     for table in ("chats WHERE id", "messages WHERE chat_id", "chat_members WHERE chat_id"):
-        assert count(world.db, f"SELECT count(*) FROM {table} = :c", c=world.room.id) == 0, table
-    assert as_(world, "vic").get(f"/api/rooms/{world.room.id}").status_code == 404
+        assert count(world.db, f"SELECT count(*) FROM {table} = :c", c=room_id) == 0, table
+    assert as_(world, "vic").get(f"/api/rooms/{room_id}").status_code == 404

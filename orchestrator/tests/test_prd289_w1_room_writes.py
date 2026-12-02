@@ -32,6 +32,7 @@ from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ROOM_KIND_STANDUP
 from services.rooms import members
 from services.rooms.messages import RoomMessageRefused, checked_mentions, save_room_message
+from tests.helpers_prd289_rooms import stagger
 
 HELLO = [{"type": "text", "text": "standup in five"}]
 
@@ -75,6 +76,7 @@ def test_members_are_added_read_and_left(world):
     owner = members.add_member(world.db, world.room, user_id=world.owner, role=MEMBER_ROLE_OWNER)
     agent = members.add_member(world.db, world.room, agent_id=world.agent, added_by_user_id=world.owner)
     colleague = members.add_member(world.db, world.room, user_id=world.colleague)
+    stagger(world.db, [owner, agent, colleague])  # one after another: "oldest first" never rests on a tie
 
     assert (owner.workspace_id, owner.chat_id, owner.role) == (world.workspace, world.room.id, "owner")
     assert (agent.agent_id, agent.user_id, agent.role, agent.added_by_user_id) == (world.agent, None, "member", world.owner)

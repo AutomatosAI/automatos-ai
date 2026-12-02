@@ -71,13 +71,14 @@ def test_leaving_writes_the_member_and_the_new_owner(world):
 
 
 def test_renaming_and_deleting_are_written_and_the_row_outlives_the_room(world):
-    as_(world, "ed").patch(f"/api/rooms/{world.room.id}", json={"title": "Launch day"})
-    as_(world, "boss").delete(f"/api/rooms/{world.room.id}")
+    room_id = world.room.id  # read before the row is deleted: the expired object cannot load it after
+    as_(world, "ed").patch(f"/api/rooms/{room_id}", json={"title": "Launch day"})
+    as_(world, "boss").delete(f"/api/rooms/{room_id}")
 
     renamed, deleted = _rows(world)
     assert (renamed.action, renamed.user_id, renamed.details) == (
         "room:renamed", world.ed.pk, {"from": "Launch", "to": "Launch day"})
-    assert (deleted.action, deleted.user_id, deleted.resource_id) == ("room:deleted", world.boss.pk, str(world.room.id))
+    assert (deleted.action, deleted.user_id, deleted.resource_id) == ("room:deleted", world.boss.pk, str(room_id))
     assert count(world.db, "SELECT count(*) FROM chats WHERE id = :c", c=world.room.id) == 0
 
 

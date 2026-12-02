@@ -294,6 +294,9 @@ def test_her_memberships_go_and_her_personal_chat_is_left_to_the_cascade(world):
 
 def test_the_user_row_can_then_go_and_the_shared_rooms_stay(world):
     erase_person_from_rooms(world.db, world.ana)
+    # workspace_members.user_id has no ON DELETE (core/workspaces/models.py): the purge deletes the
+    # workspace's member rows before the person's row, so the test does too.
+    world.db.execute(text("DELETE FROM workspace_members WHERE user_id = :u"), {"u": world.ana})
     world.db.execute(text("DELETE FROM users WHERE id = :u"), {"u": world.ana})
 
     assert _owner_of(world.db, world.shared.id) == world.ben and _owner_of(world.db, world.bens.id) == world.ben

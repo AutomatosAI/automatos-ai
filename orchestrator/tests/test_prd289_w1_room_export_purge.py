@@ -126,11 +126,20 @@ def test_the_purge_finds_chat_members_by_its_workspace(db_session):
     assert set(ROOM_TABLES) <= set(workspace_purge._discover_scoped_tables(db_session))
 
 
+def _in_the_room(db, table, room_id) -> int:
+    column = "id" if table == "chats" else "chat_id"
+    return db.execute(text(f'SELECT count(*) FROM "{table}" WHERE {column} = :c'), {"c": room_id}).scalar()  # noqa: S608
+
+
 def test_the_purge_deletes_the_rooms_members_and_messages(world):
+    assert [_in_the_room(world.db, table, world.room.id) for table in ROOM_TABLES] == [1, 2, 3]
+
     counts = workspace_purge._delete_rows(world.db, world.workspace)
 
+    # Tables go alphabetically: the agent's membership goes with ``agents`` (its cascade) before
+    # ``chat_members`` is reached, so the table's own count is not the room's; what is left is the point.
     assert all(counts.get(table, 0) >= 0 for table in ROOM_TABLES), counts
-    assert counts.get("chat_members") == 3, counts
+    assert [_in_the_room(world.db, table, world.room.id) for table in ROOM_TABLES] == [0, 0, 0]
     for table in ROOM_TABLES:
         left = world.db.execute(text(f'SELECT count(*) FROM "{table}" WHERE workspace_id = :w'),  # noqa: S608
                                 {"w": world.workspace}).scalar()
