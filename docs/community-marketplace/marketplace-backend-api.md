@@ -221,6 +221,51 @@ The LLM marketplace represents an offering as a route keyed by `(serving_provide
 
 `CatalogOut` wraps the model list with a total, serving-provider counts and labels, vendor counts, last-sync information, and a list of syncable providers. [orchestrator/api/llm_marketplace.py:87-95]()
 
+### What the model popup reads (PRD-287 US-301)
+
+`GET /api/marketplace/llm/catalog` keeps its path, its filters, its paging and its order. With none of the parameters below it lists the same models in the same order as before, and every model carries the fields it carried before. The new logic lives in `orchestrator/services/model_catalog_read.py` (the parameters, the providers block) and `orchestrator/services/model_choice.py` (the reasons, shared with the two model saves).
+
+New parameters (an unknown value is a 422):
+
+| Parameter | Values | What it does |
+|---|---|---|
+| `purpose` | `auto`, `agent`, `list` (default `list`) | What the model is chosen for. For `auto` and `agent`, a model that does not do tool calling, or whose tool calling is not known, is left out (D6); for `auto`, Auto's seat rules are applied too. |
+| `include_no_tools` | `true`, `false` (default) | For `auto` and `agent`: list the models without tool calling as well. They stay choosable and carry a `note`. |
+| `callable_only` | `true`, `false` (default) | Only models whose provider this workspace can call now. |
+| `accepts` | `text`, `image`, `file`, `audio`, `video` | Only models whose `input_modalities` include it. |
+| `can` | `tools`, `vision`, `json`, `reasoning` | Only models that say they can (`supports_functions`, `supports_vision`, `supports_json_mode`, `supports_reasoning`); not known is not "yes". |
+| `who_pays` | `own_key`, `credits`, `install_key`, `free`, `own_server` | Only models of the providers paid that way for this workspace. |
+
+New fields on each model:
+
+| Field | Meaning |
+|---|---|
+| `callable` | This workspace can call the model's provider now (`services.provider_access`). The same answer as `key_available`. |
+| `who_pays` | `own_key`, `credits`, `install_key`, `free` or `own_server`; empty while the model is not callable. |
+| `choosable` | False when a rule bars the model for the `purpose` asked. |
+| `not_choosable_reason` | `{code, message}`: the first rule that bars it, with that rule's own sentence. |
+| `note` | `{code, message}` on a model shown for `auto` or `agent` without tool calling: `no_tool_calling`, or `tool_calling_not_known`. It does not bar the model. |
+
+The facts `input_modalities`, `supports_json_mode` and `supports_reasoning`, and `is_suggested`, were already on each model.
+
+The reasons, in the order the saves apply them:
+
+| Code | Rule it reuses |
+|---|---|
+| `locked` | The install lock (`model_policy_install.check_install_chat_model`). |
+| `quarantined` | The workspace quarantined the model (`workspace_models.approval_status`, `model_policy.workspace_row_refusal`). Every purpose. |
+| `not_approved_for_auto` | For `auto`: the workspace's role list for the model leaves out Auto's seat (`model_policy.workspace_row_refusal`). |
+| `quarantined_for_auto`, `not_on_auto_allowlist` | For `auto`: the platform's orchestrator quarantine and strict allowlist (`model_policy.orchestrator_list_refusal`). |
+| `no_key`, `no_credits`, `own_key_only`, `locked` | The model's provider is not callable (`services.provider_access`, with its sentence). |
+
+The answer also gains `provider_groups`: every chat provider in the registry, the callable ones first, each with `provider`, `label`, `callable`, `who_pays`, `reason` (`{code, message}` when closed), `key_state` (this workspace's own key: `works`, `refused`, `not_checked`, or empty with none; never the provider's own words about the key), `model_count` (its models this workspace may list) and `models_a_key_would_add` (its models this workspace cannot call now). It describes the caller's workspace only. The existing `providers` field (serving provider → count) is unchanged.
+
+Under the install lock the answer is the lock's models and nothing else (also in the counts), and `provider_groups` is empty. A workspace's own rows (its named Azure deployments, the models on its own model server) are listed for that workspace alone, as before.
+
+One request reads the access answer, the workspace's rows of the models on the page, and the workspace's key states once each, and for `auto` the platform's two orchestrator lists once each: nothing is read per model.
+
+`is_installed` and `install_count` are still returned for the current screens; they go when the popup replaces them (PRD-287 §4.3).
+
 Sources: [orchestrator/api/llm_marketplace.py:5-16](), [orchestrator/api/llm_marketplace.py:22-37](), [orchestrator/api/llm_marketplace.py:39-43](), [orchestrator/api/llm_marketplace.py:47-95](), [orchestrator/api/llm_marketplace.py:113-153](), [frontend/components/marketplace/marketplace-llms-tab.tsx:135-145]()
 
 ### LLM Catalogue and Route Installation Data Flow

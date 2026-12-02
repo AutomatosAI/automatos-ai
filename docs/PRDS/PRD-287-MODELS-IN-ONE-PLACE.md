@@ -253,6 +253,19 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 - **Under the install lock** the answer is the lock's models and nothing else, with no `providers` block to add keys to.
 - **`is_installed` and `install_count` go** from the answer.
 
+  As built in Wave 3 (US-301), additive, so the current screens keep working until the popup replaces them:
+  - **Where it lives.** The route stays thin; the parameters, the lock's filter and the providers block are in `services/model_catalog_read.py`, the reasons in `services/model_choice.py`, which the two model saves share.
+  - **With none of the new parameters** the answer lists the same models in the same order as before, with every field it carried; `is_installed` and `install_count` stay until the screens' pull request removes them (US-302/US-305).
+  - **Parameters**, each a closed set (an unknown value is a 422): `purpose` (`auto`, `agent`, `list`; default `list`), `callable_only`, `accepts` (`text`, `image`, `file`, `audio`, `video`, from `input_modalities`), `can` (`tools`, `vision`, `json`, `reasoning`; a fact not known is not "yes"), `who_pays` (R5's words), `include_no_tools`.
+  - **Each model** gains `callable`, `who_pays` (empty while not callable), `choosable`, `not_choosable_reason` (`{code, message}`) and `note`. The facts and `is_suggested` were already there.
+  - **Tool calling (D6)** does not bar a model, so it is a `note` (`no_tool_calling`, or `tool_calling_not_known` for NULL), not a `not_choosable_reason`: for `auto` and `agent` such a model is left out unless `include_no_tools` is set, and shown it stays choosable.
+  - **Reasons**, the first that bars a model, each the rule a save enforces, called through its own function so the sentence is the save's: the lock (`locked`, `check_install_chat_model`); the workspace's row (`quarantined` for every purpose, `not_approved_for_auto` for Auto's seat; `model_policy.workspace_row_refusal`); for `auto` the platform's orchestrator lists (`quarantined_for_auto`, `not_on_auto_allowlist`; `model_policy.orchestrator_list_refusal`); then the callable rule (`no_key`, `no_credits`, `own_key_only`, `locked`, with `provider_access`'s sentence). The rules are a tuple (`model_choice.BARS`), so the limit (Wave 4) is one more entry. Under the lock its filter means the lock's own reason is never reached in the answer; the rule is still in the chain, as the saves have it.
+  - **The providers block is `provider_groups`**, not `providers`: the answer already carries `providers` (serving provider → count), which the Marketplace tab reads, so the name stays with its meaning. Each chat provider in the registry, callable ones first: `provider`, `label`, `callable`, `who_pays`, `reason`, `key_state` (the caller's own key; never `check_message`), `model_count`, `models_a_key_would_add`. Empty under the lock.
+  - **Under the lock** the lock's models only, in the list and in the counts.
+  - **Reads, each once a request:** the access answer, the workspace's rows of the models on the page (one query gives `is_installed` and the quarantine), the workspace's key states, and for `auto` the two orchestrator lists. Nothing per model.
+  - **The two saves** (§4.5) refuse a change to a model the workspace cannot call with 422: the no-key sentence (`core/llm/no_key.py`) where a key of the workspace's own would open it, else the access answer's sentence for its reason (no credits, keys kept to the install). A save that names the model the agent, or Auto, holds now is never refused for want of a key; for a workspace whose Auto row is not seeded yet, "now" is the model seeding would give it. The orchestrator save's model checks moved to `api/orchestrator_model_check.py`, since `api/workspaces.py` is over the size limit.
+  - No migration, no setting, no route added or removed.
+
 ### 4.4 The popup and the closed field (Wave 3)
 
 One component, in `frontend/components/models/`. Its look follows a design handoff (D20); this section fixes what it does.
@@ -425,9 +438,10 @@ Every story ships with the test that fails without it. CI is the gate.
 ### Wave 3 — The popup and the Models tab (the swap lands together)
 
 - **US-301: The read** (§4.3).
-  - [ ] Each model carries callable, who pays and its reason when it cannot be chosen; the `providers` block lists closed providers.
-  - [ ] Under the install lock the answer is the lock's models only.
-  - [ ] The two model saves refuse a change to a model that is not callable; a save that keeps the agent's model passes, whatever its key's state.
+  - [x] Each model carries callable, who pays and its reason when it cannot be chosen; the `providers` block lists closed providers (as built, `provider_groups`).
+  - [x] Under the install lock the answer is the lock's models only.
+  - [x] The two model saves refuse a change to a model that is not callable; a save that keeps the agent's model passes, whatever its key's state.
+  - Built additively (§4.3's as-built note): removing `is_installed` and `install_count` is left for the screens' pull request.
 - **US-302: The popup and the closed field** (§4.4), built from the design handoff.
   - [ ] Search and filters run on the server; a model outside the first sixty is found by name.
   - [ ] An owner or admin adds a key inside the popup and carries on; an editor sees the ask line and no button.
