@@ -33,6 +33,7 @@ from core.services import bedrock_list_sync
 from core.services import bedrock_model_list as model_list
 from core.services.bedrock_model_list import BedrockListError
 from core.services.provider_catalog_sync import ProviderCatalogSync
+from tests.test_prd287_w2_lists_read_with_a_key import billing
 
 REGION = "eu-west-1"
 NOVA = "amazon.nova-pro-v1:0"  # on demand, in the table
@@ -273,8 +274,8 @@ def test_the_list_client_is_bounded_and_carries_no_key(monkeypatch, role, enviro
 
 @pytest.fixture
 def catalog(db_session, monkeypatch):
-    """The real llm_models, the sync-job table as a temp table; no lock; the install in ``eu-west-1``;
-    Bedrock answered by the fake."""
+    """The real llm_models, the sync-job table as a temp table; no lock; the install in ``eu-west-1``; an
+    edition that does not bill unless the test says so."""
     from sqlalchemy.schema import CreateTable
 
     from config import config
@@ -284,14 +285,17 @@ def catalog(db_session, monkeypatch):
     db_session.execute(text(ddl.replace("CREATE TABLE", "CREATE TEMP TABLE", 1)))
     monkeypatch.setattr(model_policy_install, "current_install_policy", lambda: None)
     monkeypatch.setattr(config, "AWS_REGION", REGION)
+    billing(monkeypatch, False)
     return db_session
 
 
-def _route(db, model_id: str, status: str, workspace_id: Optional[str] = None) -> None:
+def _route(db, model_id: str, status: str, workspace_id: Optional[str] = None,
+           price: Optional[float] = None) -> None:
     db.execute(text(
         "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
-        "max_output_tokens, status, workspace_id) VALUES ('aws_bedrock', 'bedrock', :m, 'Old name', 1000, 100, "
-        ":s, CAST(:w AS uuid))"), {"m": model_id, "s": status, "w": workspace_id})
+        "max_output_tokens, status, workspace_id, input_cost_per_1k_tokens, output_cost_per_1k_tokens) "
+        "VALUES ('aws_bedrock', 'bedrock', :m, 'Old name', 1000, 100, :s, CAST(:w AS uuid), :c, :c)"),
+        {"m": model_id, "s": status, "w": workspace_id, "c": price})
 
 
 def _row(db, model_id: str, workspace_id: Optional[str] = None) -> Dict[str, Any]:
@@ -386,6 +390,56 @@ def test_a_workspaces_save_reads_with_the_install_credentials_never_its_key(cata
     result = ProviderCatalogSync(catalog).sync("bedrock", workspace_id=uuid4())
 
     assert result["status"] == "completed" and regions == [REGION]
+
+
+# ── where the edition bills, no id without a price to store is added ────────
+
+
+def test_where_the_edition_bills_an_unpriced_id_adds_no_row_and_priced_ones_do(catalog, monkeypatch, caplog):
+    billing(monkeypatch, True)
+    answering(monkeypatch, FakeBedrock())
+
+    with caplog.at_level(logging.INFO, logger=bedrock_list_sync.__name__):
+        result = ProviderCatalogSync(catalog).sync("bedrock")
+
+    assert (result["models_synced"], result["left_out_unpriced"]) == (len(LISTED) - 1, 1)
+    assert all(_row(catalog, model_id)["status"] == "active" for model_id in LISTED if model_id != UNKNOWN)
+    assert catalog.execute(text("SELECT count(*) FROM llm_models WHERE serving_provider = 'bedrock' "
+                                "AND model_id = :m"), {"m": UNKNOWN}).scalar_one() == 0
+    assert any("1 left out for want of a price" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("status", ["active", "inactive", "deprecated"])
+def test_where_the_edition_bills_an_existing_unpriced_row_is_neither_activated_nor_retired(
+        catalog, monkeypatch, status):
+    billing(monkeypatch, True)
+    _route(catalog, UNKNOWN, status)
+    answering(monkeypatch, FakeBedrock())
+
+    ProviderCatalogSync(catalog).sync("bedrock")
+
+    row = _row(catalog, UNKNOWN)
+    assert row["status"] == status and row["display_name"] == "M287 Test"  # state kept, facts refreshed
+
+
+def test_where_the_edition_bills_an_existing_priced_row_is_set_active_as_before(catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _route(catalog, UNKNOWN, "inactive", price=0.004)
+    answering(monkeypatch, FakeBedrock())
+
+    ProviderCatalogSync(catalog).sync("bedrock")
+
+    row = _row(catalog, UNKNOWN)
+    assert row["status"] == "active" and row["input_cost_per_1k_tokens"] == pytest.approx(0.004)
+
+
+def test_where_the_edition_does_not_bill_an_unpriced_id_is_added_with_no_price(catalog, monkeypatch):
+    answering(monkeypatch, FakeBedrock())  # the fixture's edition does not bill
+
+    result = ProviderCatalogSync(catalog).sync("bedrock")
+
+    assert (result["models_synced"], result["left_out_unpriced"]) == (len(LISTED), 0)
+    assert _row(catalog, UNKNOWN)["input_cost_per_1k_tokens"] is None
 
 
 # ── nothing changes: a lock, no install credentials, a failure ──────────────

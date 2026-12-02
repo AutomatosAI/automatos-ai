@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
+from sqlalchemy import case, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -395,3 +396,24 @@ class ProviderCatalogSync:
             .on_conflict_do_update(constraint="uq_llm_models_provider_model", set_=update)
         )
         self.db.execute(stmt)
+
+    def _refresh_existing_route(self, serving_provider: str, model_id: str, values: Dict[str, Any]) -> int:
+        """UPDATE the install's row of this route (no workspace) when there is one; never INSERT. A listed
+        model with no price to store, where the edition bills (``core.services.priced_routes``): its facts
+        are refreshed, and ``status``, when given, is written only where the row holds a price, so a row with
+        none keeps its state (never activated, never deactivated)."""
+        update: Dict[str, Any] = {name: value for name, value in values.items() if name != "status"}
+        if "status" in values:
+            holds_price = or_(LLMModel.input_cost_per_1k_tokens.isnot(None),
+                              LLMModel.output_cost_per_1k_tokens.isnot(None))
+            update = {**update, "status": case((holds_price, values["status"]), else_=LLMModel.status)}
+        changed = (
+            self.db.query(LLMModel)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.model_id == model_id,
+                LLMModel.workspace_id.is_(None),
+            )
+            .update({**update, "updated_at": datetime.utcnow()}, synchronize_session=False)
+        )
+        return int(changed or 0)

@@ -194,6 +194,8 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
   - **Each read is bounded:** 30 seconds a step, 60 seconds for the whole read, 4 MiB a page, 10 pages, 2,000 models, asked uncompressed. A read past any of them, a refusal, an error or an answer not in the form expected writes nothing and records a failed job. The words never carry the key.
   - **Borrowing** goes through the Anthropic sync's own lookup (`openrouter_twin`). It tries the id with the provider's OpenRouter prefix, then each alias the list names, and matches only exactly. The twin brings size, price, tools, vision and the facts, refreshed on every sync.
   - **With no twin:** size is the provider's stated one (Google's limits), else 0 ("not published"); price stays NULL ("not published"); tools and vision stay NULL (not known).
+  - **Where the edition bills, a model with no price to store is not added until its price is known** (`core/services/priced_routes.py`, for the four lists and Bedrock). An existing row of it keeps its state, and its id still keeps a route from being retired.
+  - **Retiring never touches a route that belongs to a workspace,** for every list.
   - **What is left out:** ids carrying a non-chat marker (`NON_CHAT_ID_MARKERS`, and for OpenAI `OPENAI_COMPLETION_ONLY_MARKERS`) and fine-tunes (`ft:`, D25).
   - **R9** is Wave 1's, shared with Anthropic (`keep_existing_state`). With the install's key, an id the list names as an alias of a listed model is not retired.
   - **Bedrock** (`core/services/bedrock_model_list.py` reads, `bedrock_list_sync.py` writes; D27) reads Bedrock's own list on an install with no lock, for the install's region (`AWS_REGION`). Two operations of Bedrock's control plane (service `bedrock`, API version 2023-04-20):
@@ -393,7 +395,7 @@ Every story ships with the test that fails without it. CI is the gate.
 
 - **US-201: Lists read with a key.** As a workspace with an OpenAI key, I want OpenAI's current models, not six from a starting list.
   - [x] OpenAI, Google, DeepSeek and Grok / xAI each refresh from the provider's own list (R8).
-  - [x] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published". Where the provider's list states a size (Google), that size is kept.
+  - [x] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published", where the edition does not bill. Where the provider's list states a size (Google), that size is kept.
   - [x] Ids that are not chat models are left out, and so are fine-tunes (D25).
 - **US-202: A workspace's key adds, never takes away.** Built in Wave 1 with US-103.
   - [x] The four new refreshes in US-201 keep the same rule (R9).

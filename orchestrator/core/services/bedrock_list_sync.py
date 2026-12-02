@@ -13,6 +13,9 @@ install can (``bedrock_client.install_reads_list``) and is skipped otherwise.
 - **R9.** The list is read with the install's credentials, so a listed route is set active and the
   install's Bedrock routes the list no longer names are retired (``_deprecate_unlisted``). A route that
   belongs to a workspace is never touched.
+- **Where the edition bills,** an id the table does not price is not added until its price is known
+  (``core.services.priced_routes``); an existing row of it keeps its state, and its id still protects it
+  from retirement.
 - **R10.** A failure (no credentials, access denied, a timeout, a cap reached, an answer not in the form
   expected) changes no row: it is recorded as a failed job with a plain reason and logged. An empty list
   retires nothing.
@@ -37,6 +40,7 @@ from core.llm.bedrock_catalog import (
 )
 from core.models.openrouter_cache import OpenRouterSyncJob
 from core.services.anthropic_catalog_sync import record_failure, record_success
+from core.services import priced_routes
 from core.services.bedrock_model_list import BedrockListedModel, read_bedrock_list
 
 logger = logging.getLogger(__name__)
@@ -95,23 +99,29 @@ def run_bedrock_sync(catalog: Any) -> Dict[str, Any]:
         logger.exception("[CatalogSync] Bedrock's own list could not be read for %s", region)
         raise
     record_success(db, job, started, result)
-    logger.info("[CatalogSync] Bedrock: %d routes from its list for %s (%d deprecated)",
-                result["models_synced"], region, result["deprecated"])
+    logger.info("[CatalogSync] Bedrock: %d routes from its list for %s (%d left out for want of a price, "
+                "%d deprecated)", result["models_synced"], region, result["left_out_unpriced"], result["deprecated"])
     return result
 
 
 def sync_bedrock_list(catalog: Any, region: str, now: datetime) -> Dict[str, Any]:
     """Upsert every id Bedrock lists for chat in ``region``, then retire the install's Bedrock routes it no
-    longer names (never a workspace's). Nothing is written until the whole list has been read."""
+    longer names (never a workspace's). Nothing is written until the whole list has been read.
+
+    Where the edition bills, an id with no price to store is not added (``priced_routes``): it is not counted
+    as stored, so a list with nothing stored retires nothing, and its id still protects a route from
+    retirement."""
     listed = read_bedrock_list(region)
+    bills = priced_routes.edition_bills()
     kept: List[str] = []
     for model in listed:
         values, insert_only = bedrock_route_values(model, now)
-        catalog._upsert_route(BEDROCK, model.model_id, values, insert_only=insert_only)
-        kept.append(model.model_id)
-    deprecated = catalog._deprecate_unlisted(BEDROCK, kept)
+        if priced_routes.store_listed_route(catalog, BEDROCK, model.model_id, values, insert_only, bills):
+            kept.append(model.model_id)
+    protected = [model.model_id for model in listed]
+    deprecated = catalog._deprecate_unlisted(BEDROCK, protected) if kept else 0
     return {"provider": BEDROCK, "status": "completed", "models_synced": len(kept), "listed": len(listed),
-            "deprecated": int(deprecated or 0), "region": region}
+            "left_out_unpriced": len(listed) - len(kept), "deprecated": int(deprecated or 0), "region": region}
 
 
 def bedrock_route_values(model: BedrockListedModel, now: datetime) -> Tuple[Dict[str, Any], Dict[str, Any]]:

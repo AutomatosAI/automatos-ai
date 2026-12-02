@@ -19,6 +19,8 @@ Every chat model listed becomes a route served by that provider:
   the state of a route the catalogue holds (``keep_existing_state``). Only a list read with the install's
   own key sets a listed route active and retires the routes the provider no longer lists, keeping any id
   the list names as an alias of a listed one. A failed read changes nothing; an empty one retires nothing.
+- **Where the edition bills,** a model with no price to store (no twin) is not added until its price is
+  known (``core.services.priced_routes``); it still protects a route of its id from retirement.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from core.services.anthropic_catalog_sync import (
     record_failure,
     record_success,
 )
+from core.services import priced_routes
 from core.services.keyed_model_lists import KEYED_LIST_PROVIDERS, ListedModel, chat_models, fetch_listed, label_for
 from core.services.model_facts import facts_from_cache
 
@@ -91,8 +94,9 @@ def run_keyed_sync(catalog: Any, slug: str, workspace_id: Any = None) -> Dict[st
         logger.exception("[CatalogSync] %s sync failed", slug)
         raise
     record_success(db, job, started, result)
-    logger.info("[CatalogSync] %s: %d routes from %d listed (%d left out as not chat, %d deprecated)",
-                slug, result["models_synced"], result["listed"], result["skipped_non_chat"], result["deprecated"])
+    logger.info("[CatalogSync] %s: %d routes from %d listed (%d left out as not chat, %d left out for want of "
+                "a price, %d deprecated)", slug, result["models_synced"], result["listed"], result["skipped_non_chat"],
+                result["left_out_unpriced"], result["deprecated"])
     return result
 
 
@@ -109,20 +113,26 @@ def _list_key(db: Session, slug: str, workspace_id: Any) -> Any:
 def sync_listed(catalog: Any, slug: str, api_key: str, install_key: bool = True) -> Dict[str, Any]:
     """Upsert every chat model ``slug``'s list names; with ``install_key`` (the install's key, not a
     workspace's) set a listed route active and retire the unlisted ones, else leave every existing route's
-    state as it is (R9). Nothing is written until the whole list has been read."""
+    state as it is (R9). Nothing is written until the whole list has been read.
+
+    Where the edition bills, a model with no price to store is not added (``priced_routes``). It is not
+    counted as stored, so a list whose every chat model was left out retires nothing; it was listed, so
+    its id (and its aliases) still protect a route from retirement."""
     listed = fetch_listed(slug, api_key)
     chat = chat_models(slug, listed)
+    bills = priced_routes.edition_bills()
     kept: List[str] = []
     for model in chat:
         twin = openrouter_twin(catalog.db, model.model_id, twin_candidates(slug, model))
         values, insert_only = keyed_route_values(slug, model, twin, install_key)
-        catalog._upsert_route(slug, model.model_id, values, insert_only=insert_only)
-        kept.append(model.model_id)
-    still_answered = kept + [alias for model in chat for alias in model.aliases]
+        if priced_routes.store_listed_route(catalog, slug, model.model_id, values, insert_only, bills):
+            kept.append(model.model_id)
+    still_answered = [model.model_id for model in chat] + [alias for model in chat for alias in model.aliases]
     deprecated = catalog._deprecate_unlisted(slug, still_answered) if install_key and kept else 0
     return {
         "provider": slug, "status": "completed", "models_synced": len(kept), "listed": len(listed),
-        "skipped_non_chat": len(listed) - len(chat), "deprecated": int(deprecated or 0),
+        "skipped_non_chat": len(listed) - len(chat), "left_out_unpriced": len(chat) - len(kept),
+        "deprecated": int(deprecated or 0),
     }
 
 

@@ -322,7 +322,96 @@ def test_an_empty_list_or_one_with_no_chat_model_retires_nothing(catalog, monkey
     assert _row(catalog, "openai", "gpt-287-gone")["status"] == "active"
 
 
+# ── where the edition bills, no model without a price to store is added ──────
+
+
+def billing(monkeypatch, bills: bool) -> None:
+    """The running edition, as it is, with ``billing`` set for the test (``editions.current``)."""
+    from dataclasses import replace
+
+    from core import editions
+
+    edition = replace(editions.current(), billing=bills)
+    monkeypatch.setattr(editions, "current", lambda: edition)
+
+
+def _unpriced_route(db, slug: str, model_id: str, status: str) -> None:
+    db.execute(text(
+        "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
+        "max_output_tokens, status) VALUES (:p, :p, :m, 'Old name', 0, 0, :s)"), {"p": slug, "m": model_id, "s": status})
+
+
+def test_where_the_edition_bills_an_unpriced_model_adds_no_row_and_a_priced_one_does(catalog, monkeypatch, caplog):
+    import logging
+
+    billing(monkeypatch, True)
+    _twin(catalog, "openai/gpt-287-a", "OpenAI: GPT 287 A")  # priced by its twin; gpt-287-b has none
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=True)
+
+    with caplog.at_level(logging.INFO, logger="core.services.keyed_catalog_sync"):
+        result = ProviderCatalogSync(catalog).sync("openai", workspace_id=uuid4())
+
+    assert (result["models_synced"], result["left_out_unpriced"]) == (1, 1)
+    assert _row(catalog, "openai", "gpt-287-a")["input_cost_per_1k_tokens"] == pytest.approx(0.002)
+    assert _row(catalog, "openai", "gpt-287-b") is None
+    assert any("1 left out for want of a price" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("status", ["active", "deprecated", "inactive"])
+def test_where_the_edition_bills_an_existing_unpriced_row_is_neither_activated_nor_retired(
+        catalog, monkeypatch, status):
+    billing(monkeypatch, True)
+    _twin(catalog, "openai/gpt-287-a", "OpenAI: GPT 287 A")
+    _unpriced_route(catalog, "openai", "gpt-287-b", status)
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=False)  # the install's key: it would set a listed route active
+
+    result = ProviderCatalogSync(catalog).sync("openai")
+
+    row = _row(catalog, "openai", "gpt-287-b")
+    assert row["status"] == status  # its state is kept, the listed id protects it from retirement
+    assert row["display_name"] == "gpt-287-b"  # its facts are refreshed
+    assert result["left_out_unpriced"] == 1
+
+
+def test_where_the_edition_bills_an_existing_priced_row_is_set_active_as_before(catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _route(catalog, "openai", "gpt-287-b", status="deprecated")  # priced by hand; no twin for it
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=False)
+
+    ProviderCatalogSync(catalog).sync("openai")
+
+    row = _row(catalog, "openai", "gpt-287-b")
+    assert row["status"] == "active" and row["input_cost_per_1k_tokens"] == pytest.approx(0.01)
+
+
+def test_where_the_edition_bills_a_list_with_nothing_priced_retires_nothing(catalog, monkeypatch):
+    billing(monkeypatch, True)
+    _route(catalog, "openai", "gpt-287-gone")
+    _answering(monkeypatch, CASES["openai"][0])  # neither listed model has a twin
+    _key(monkeypatch, own=False)
+
+    result = ProviderCatalogSync(catalog).sync("openai")
+
+    assert (result["models_synced"], result["left_out_unpriced"], result["deprecated"]) == (0, 2, 0)
+    assert _row(catalog, "openai", "gpt-287-gone")["status"] == "active"
+
+
+def test_where_the_edition_does_not_bill_an_unpriced_model_is_added_with_no_price(catalog, monkeypatch):
+    billing(monkeypatch, False)
+    _answering(monkeypatch, CASES["openai"][0])
+    _key(monkeypatch, own=True)
+
+    result = ProviderCatalogSync(catalog).sync("openai", workspace_id=uuid4())
+
+    assert (result["models_synced"], result["left_out_unpriced"]) == (2, 0)
+    assert _row(catalog, "openai", "gpt-287-b")["input_cost_per_1k_tokens"] is None
+
+
 def test_the_installs_key_never_retires_a_workspaces_row(catalog, monkeypatch, seed_workspace):
+    billing(monkeypatch, False)
     workspace = seed_workspace()
     _route(catalog, "openai", "gpt-287-gone")
     catalog.execute(text(
