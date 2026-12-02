@@ -131,18 +131,17 @@ def _audited(db: Any, workspace_id: Any, turn: RoomTurn, action: str, details: D
 
 
 def _set_and_audited(db: Any, workspace_id: Any, turn: RoomTurn, result: Any) -> Any:
-    """``result`` of a Watch set in the room: kept with no allowed actions and audited; a ticket another chat
-    watches is refused without naming that Watch."""
-    from core.models.watches import Watch
+    """``result`` of a Watch set in the room: kept as the room's (no allowed actions, the room's mark) and
+    audited; a ticket another chat watches is refused without naming that Watch."""
     from services.rooms.audit import NOT_SAVED, ROOM_WATCH_SET
+    from services.rooms.watches import kept_as_the_rooms
 
     if not (isinstance(result, dict) and result.get("success")):
         return result
     if result.get("existing"):
         return {"success": False, "error": ALREADY_WATCHED}
     shown = result.get("watch") or {}
-    db.query(Watch).filter(Watch.id == shown.get("id")).update({Watch.allowed_actions: []},
-                                                               synchronize_session=False)
+    kept_as_the_rooms(db, shown.get("id"))
     details = {"watchId": shown.get("id"), "targetType": shown.get("target_type"),
                "targetId": shown.get("target_id"), "policy": shown.get("policy")}
     if _audited(db, workspace_id, turn, ROOM_WATCH_SET, details):

@@ -7,7 +7,9 @@ its person (``modules.tools.discovery.mission_person``: their Clerk id, else the
 so ``core.auth.actor.resolve_recorded_person`` reads it back on both editions. Its target is a board ticket of
 the workspace; its policy only reports (``REPORT_ONLY``); it holds no allowed actions and no action budget.
 
-**Which Watches are a room's** (``is_a_rooms_watch``): those whose origin chat is a room of their workspace.
+**Which Watches are a room's** (``is_a_rooms_watch``): those the server marked as a room's when it set them (the
+first entry of their ``lineage`` carries ``ROOM_KEY``, ``kept_as_the_rooms``), and any whose origin chat is a room
+of their workspace. The mark keeps a Watch the room's when its room is gone.
 
 **Each check** (``services.rooms.watch_runs``) re-checks it as a room's scheduled task is re-checked
 (``later_runs.why_it_does_not_run``), and its ticket is still on this workspace's board.
@@ -27,6 +29,7 @@ from core.models.watches import Watch
 from services.rooms.later_runs import LaterRun, is_a_room, why_it_does_not_run
 
 BOARD_TASK = "board_task"
+ROOM_KEY = "origin_room"
 # The policies that never start work, take an action or wait on a grant (``services.watch_decider.POLICY_TABLE``:
 # none acts on a low score or a failure). ``score_and_improve`` re-runs the ticket, so it is not set from a room.
 REPORT_ONLY = frozenset({WatchPolicy.RUN_AND_REPORT.value, WatchPolicy.WATCH_CHANGE.value,
@@ -69,11 +72,32 @@ def the_ticket(db: Any, workspace_id: Any, target_id: Any) -> Any:
     return db.query(BoardTask.id).filter(BoardTask.id == int(number), BoardTask.workspace_id == workspace).first()
 
 
+def _marked_as_the_rooms(watch: Any) -> bool:
+    lineage = getattr(watch, "lineage", None)
+    first = lineage[0] if isinstance(lineage, list) and lineage else None
+    return isinstance(first, dict) and first.get(ROOM_KEY) is True
+
+
 def is_a_rooms_watch(db: Any, watch: Any) -> bool:
-    """Whether ``watch`` reports into a room of its workspace. A Watch with no origin chat is no room's, and
-    nothing is read for it."""
+    """Whether ``watch`` is a room's: marked so when it was set, or reporting into a room of its workspace. A
+    Watch with no origin chat is no room's, and nothing is read for it."""
     origin = getattr(watch, "origin_chat_id", None)
-    return bool(origin) and is_a_room(db, getattr(watch, "workspace_id", None), origin)
+    if not origin:
+        return False
+    return _marked_as_the_rooms(watch) or is_a_room(db, getattr(watch, "workspace_id", None), origin)
+
+
+def kept_as_the_rooms(db: Any, watch_id: Any) -> None:
+    """A Watch just set in a room, kept as the room's: no allowed actions, and the room's mark on its first
+    lineage entry. Flushed, not committed."""
+    watch = db.get(Watch, _uuid(watch_id))
+    if watch is None:
+        return
+    lineage = list(watch.lineage or [])
+    first = {**(lineage[0] if lineage else {}), ROOM_KEY: True}
+    watch.allowed_actions = []
+    watch.lineage = [first, *lineage[1:]]
+    db.flush()
 
 
 def this_rooms_watch(db: Any, workspace_id: Any, room_id: Any, watch_id: Any) -> Optional[Watch]:
@@ -133,10 +157,12 @@ __all__ = [
     "BOARD_TASK",
     "NO_ACTION_BUDGET",
     "REPORT_ONLY",
+    "ROOM_KEY",
     "ROOM_DELETED",
     "TICKET_GONE",
     "cancel_the_rooms_watches",
     "is_a_rooms_watch",
+    "kept_as_the_rooms",
     "live_in_the_room",
     "recorded_person",
     "room_is_watched_full",
