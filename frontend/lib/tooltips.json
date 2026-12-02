@@ -166,10 +166,6 @@
           "text": "Encourages the agent to talk about new topics rather than staying on the same subject. Unlike frequency penalty, this applies equally whether a token appeared once or many times. Higher values push for more diverse content.",
           "docLink": "/agents/configuration",
           "example": "0.0 = stay focused | 0.6 = balanced | 1.5 = explore many topics"
-        },
-        "fallback_model": {
-          "text": "A backup model that kicks in if the primary model is unavailable, rate-limited, or returns an error. Useful for reliability — pick a cheaper, faster model as fallback.",
-          "docLink": "/agents/configuration"
         }
       },
       "heartbeat": {
