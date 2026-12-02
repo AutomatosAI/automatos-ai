@@ -189,6 +189,16 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 | AWS Bedrock | The built-in list in `core/llm/bedrock_catalog.py`, for the install's region (D13) | It is seeded on an install with no lock too. Today only a locked install seeds it. |
 | HuggingFace | The hand-written list | None |
 
+  As built in Wave 2:
+  - **OpenAI, Google, DeepSeek, Grok / xAI** (`core/services/keyed_model_lists.py` reads, `keyed_catalog_sync.py` writes). Each list is read with the key the workspace's calls use, sent as that provider's key check sends it: a bearer token, and for Google the `x-goog-api-key` header the Gen AI SDK sends; never in a URL. DeepSeek's address is the registry's (`DEEPSEEK_BASE_URL`). OpenAI and Google have no address in the registry, so theirs are named constants; xAI's is built on the Grok client's own base. xAI is read from its language-models list, Google page by page, keeping only what answers `generateContent`.
+  - **Each read is bounded:** 30 seconds a step, 60 seconds for the whole read, 4 MiB a page, 10 pages, 2,000 models, asked uncompressed. A read past any of them, a refusal, an error or an answer not in the form expected writes nothing and records a failed job. The words never carry the key.
+  - **Borrowing** goes through the Anthropic sync's own lookup (`openrouter_twin`). It tries the id with the provider's OpenRouter prefix, then each alias the list names, and matches only exactly. The twin brings size, price, tools, vision and the facts, refreshed on every sync.
+  - **With no twin:** size is the provider's stated one (Google's limits), else 0 ("not published"); price stays NULL ("not published"); tools and vision stay NULL (not known).
+  - **What is left out:** ids carrying a non-chat marker (`NON_CHAT_ID_MARKERS`, and for OpenAI `OPENAI_COMPLETION_ONLY_MARKERS`) and fine-tunes (`ft:`, D25).
+  - **R9** is Wave 1's, shared with Anthropic (`keep_existing_state`). With the install's key, an id the list names as an alias of a listed model is not retired.
+  - **Bedrock** (`core/services/bedrock_list_sync.py`) is one more list of the refresh, with no network call. It takes every chat entry of the built-in list (embeddings left out), as the install region's geographic inference profile: `eu.…` in an `eu-*` region (`model_policy_install.profile_prefix_for_region`); as written in a region no geography names. It only adds rows: a row the catalogue holds keeps its state, and nothing is retired. Under any install lock it does nothing, so the lock's own seeding is unchanged. The daily refresh takes it where the install can call Bedrock, the pod's own role included (`install_can_refresh` reads `key_resolver.carries_calls`).
+  - **The built-in list was written as metadata for ids an operator names.** Several of its keys are prefixes of real Bedrock ids (a Claude entry without its date and version), and whether each entry has a profile in every geography was not checked (§9). A listed row whose id Bedrock does not serve fails at the call, in Bedrock's words.
+
 - **R9. A workspace's key adds; it never takes away.** The catalogue is shared by the install. A refresh made with a workspace's own key may add models and update facts. Only a refresh from a public list, or one made with the install's own key, may mark a model `deprecated`. The same holds the other way: a refresh made with a workspace's own key adds missing models and updates facts, and never changes the state of a model the catalogue already holds, so it cannot bring back one the install retired.
 - **R10. When a list refreshes.**
   - When a workspace's key is saved and passes its check: that provider, at most once in ten minutes for each provider.
@@ -365,12 +375,13 @@ Every story ships with the test that fails without it. CI is the gate.
 ### Wave 2 — Every provider has a list (backend)
 
 - **US-201: Lists read with a key.** As a workspace with an OpenAI key, I want OpenAI's current models, not six from a starting list.
-  - [ ] OpenAI, Google, DeepSeek and Grok / xAI each refresh from the provider's own list (R8).
-  - [ ] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published".
-  - [ ] Ids that are not chat models are left out.
+  - [x] OpenAI, Google, DeepSeek and Grok / xAI each refresh from the provider's own list (R8).
+  - [x] A model with an OpenRouter entry takes its size, price and abilities; one without is listed with both "not published". Where the provider's list states a size (Google), that size is kept.
+  - [x] Ids that are not chat models are left out, and so are fine-tunes (D25).
 - **US-202: A workspace's key adds, never takes away.** Built in Wave 1 with US-103.
-  - [ ] The four new refreshes in US-201 keep the same rule (R9).
+  - [x] The four new refreshes in US-201 keep the same rule (R9).
 - **US-203: Bedrock's built-in list** is seeded on an install with no lock, for its region.
+  - [x] As built: one more list of the refresh, adding rows only; under a lock it does nothing (R8's as-built note).
 - **US-204: Named models for Azure** (D13).
   - [ ] An owner or admin adds, edits and removes a deployment; a deployment in use by an agent cannot be removed, and the answer names the agents.
   - [ ] An agent saved on a named deployment calls Azure with that name.
@@ -534,7 +545,15 @@ Open, found while building Wave 1:
 
 ## 9. Not checked
 
-- What each provider's models list returns for OpenAI, Google, DeepSeek and Grok / xAI, and which of their ids are chat models.
+- What each provider's models list returns for OpenAI, Google, DeepSeek and Grok / xAI, and which of their ids are chat models. Wave 2 was built from those providers' docs, read on 2 Dec 2026; none of the four lists was called. Not known:
+  - whether OpenAI lists its dated snapshots;
+  - which header form Google takes (the build sends the Gen AI SDK's);
+  - which size fields DeepSeek sends;
+  - whether xAI's aliases cover every id it answers;
+  - whether the non-chat markers, taken from those docs, miss an id or catch a chat one; models that answer only OpenAI's Responses API are not told apart;
+  - whether a provider still answers a model it no longer lists and does not name as an alias: with the install's key such a model is retired, as Anthropic's and NVIDIA's syncs already do;
+  - how many listed ids have an OpenRouter entry of the same name: a model with none has no price.
+- Which entries of Bedrock's built-in list are whole Bedrock model ids, and which have an inference profile in each geography (R8's as-built note).
 - Whether Azure's own list of deployments could spare the person naming them. D13 does not depend on it.
 - Whether Anthropic's list differs from one key to another. R9 does not depend on it.
 - The size of the native key card in Automatos Go.
