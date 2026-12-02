@@ -17,7 +17,9 @@ The dispatch channel (``board_task_available``) is deliberately separate — it 
 a claimant wakeup for the dispatch loop, not a UI refresh signal.
 
 The same channel carries ``chat_changed`` (PRD-205 S7) and ``suggestion_changed``
-(PRD-268 US-C08); the SSE forwards each under its own name.
+(PRD-268 US-C08); the SSE forwards each under its own name. It also carries ``room_changed``
+(PRD-289 Wave 1), which the SSE never sends: a room's event is for its members only, and this
+stream checks the workspace, not membership (``frame_for_payload``).
 """
 from __future__ import annotations
 
@@ -40,6 +42,8 @@ NOTIFY_CHANNEL = "board_events"
 SUGGESTION_CHANGED = "suggestion_changed"
 # Events the SSE forwards under their own name; every other one is the board refresh.
 NAMED_EVENTS = frozenset({"chat_changed", SUGGESTION_CHANGED})
+# PRD-289 W1: a message in a room was saved (or a room changed). Never forwarded yet (frame_for_payload).
+ROOM_CHANGED = "room_changed"
 
 
 def notify_board_event(
@@ -142,6 +146,39 @@ def notify_suggestion_event(
         logger.exception(
             "[board_events] pg_notify failed for suggestion %s", suggestion_id
         )
+
+
+def notify_room_event(
+    db: Session,
+    *,
+    workspace_id,
+    chat_id,
+    message_id=None,
+) -> None:
+    """PRD-289 Wave 1: fire ``pg_notify`` when a message lands in a room (``message_id``), or the room
+    changes (None), on the SAME channel, as ``room_changed``. The payload is ids only,
+    ``{workspace_id, chat_id, message_id, event}``, and carries NO ``user_id``: who may receive it is
+    the room's membership, read on the server, never a client's filter. Until the stream reads it,
+    ``frame_for_payload`` drops the event. The NOTIFY runs in a savepoint, so one that fails leaves the
+    caller's transaction usable; it is sent when the caller commits. Best-effort like its siblings:
+    never raises into the caller.
+    """
+    try:
+        payload = json.dumps(
+            {
+                "workspace_id": str(workspace_id),
+                "chat_id": str(chat_id),
+                "message_id": None if message_id is None else str(message_id),
+                "event": ROOM_CHANGED,
+            }
+        )
+        with db.begin_nested():
+            db.execute(
+                text("SELECT pg_notify(:chan, :payload)"),
+                {"chan": NOTIFY_CHANNEL, "payload": payload},
+            )
+    except Exception:  # noqa: BLE001 - NOTIFY is an optimisation, not a guarantee
+        logger.exception("[board_events] pg_notify failed for room %s", chat_id)
 
 
 class _SSEListener(threading.Thread):
@@ -266,6 +303,10 @@ def frame_for_payload(payload: str, workspace_id: str) -> Optional[str]:
     """
     data = _parse_payload(payload)
     if data is None or data.get("workspace_id") != workspace_id:
+        return None
+    # PRD-289 W1: fail closed. A room's event reaches its members only, and this stream knows the
+    # workspace, not who is in the room; until it checks membership on the server, it sends none.
+    if data.get("event") == ROOM_CHANGED:
         return None
     # PRD-205 S7: chat events keep their name so the client can route them
     # to the open conversation; PRD-268 US-C08: so do suggestion events, so a
