@@ -35,6 +35,7 @@ from uuid import UUID
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import Column, MetaData, Table, event
 
@@ -42,6 +43,7 @@ from api import user_api_keys
 from config import config
 from core.auth import hybrid
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import SYSTEM_ADMIN_ONLY, require_system_admin
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.credentials import encryption
 from core.credentials.service import CredentialStore
@@ -148,6 +150,20 @@ def _context(workspace_id, system_role: str) -> SimpleNamespace:
     return SimpleNamespace(workspace_id=workspace_id, user=user, auth_type="jwt")
 
 
+def _calls(dependant) -> list:
+    """Every dependency callable under ``dependant``, nested ones included."""
+    return [call for sub in dependant.dependencies for call in (sub.call, *_calls(sub)) if call is not None]
+
+
+def _permission_gates() -> dict:
+    """The workspace-permission dependency each of the keys router's routes depends on, by method and path:
+    the exact callables, taken from the router's own routes."""
+    return {(method, route.path): call
+            for route in user_api_keys.router.routes if isinstance(route, APIRoute)
+            for call in _calls(route.dependant) if hasattr(call, PERMISSION_MARKER_ATTR)
+            for method in route.methods}
+
+
 def _client(world, ctx) -> TestClient:
     """The keys router under ``ctx``; the workspace permission granted, so only the system role decides."""
     app = FastAPI()
@@ -162,10 +178,8 @@ def _client(world, ctx) -> TestClient:
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
-    for route in app.routes:
-        for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if hasattr(dep.call, PERMISSION_MARKER_ATTR):
-                app.dependency_overrides[dep.call] = lambda: None
+    for gate in _permission_gates().values():
+        app.dependency_overrides[gate] = lambda: None
     return TestClient(app)
 
 
@@ -196,12 +210,21 @@ def _nothing_decrypts(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_the_test_client_lifts_the_workspace_permission_of_both_routes_and_nothing_else():
+    """Both routes keep ``workspace:manage``, and ``_client`` lifts exactly those callables, so a refusal in
+    these tests is the system role's (``require_system_admin``), never the workspace permission's."""
+    gates = _permission_gates()
+    assert {("PUT", "/api/keys/platform"), ("DELETE", "/api/keys/platform/{provider}")} <= set(gates)
+    assert all(getattr(gate, PERMISSION_MARKER_ATTR) == "workspace:manage" for gate in gates.values())
+    assert require_system_admin not in gates.values()
+
+
 def test_a_workspace_owner_who_is_not_a_system_admin_cannot_set_the_install_s_key(install):
     client = _client(install, _context(install.install_ws, "user"))
 
     response = client.put("/api/keys/platform", json={"provider": PROVIDER, "api_key": NEW_KEY})
 
-    assert response.status_code == 403
+    assert response.status_code == 403 and response.json()["detail"] == SYSTEM_ADMIN_ONLY
     assert _rows(install) == []
 
 
@@ -211,7 +234,7 @@ def test_a_workspace_owner_who_is_not_a_system_admin_cannot_remove_the_install_s
 
     response = client.delete(f"/api/keys/platform/{PROVIDER}")
 
-    assert response.status_code == 403
+    assert response.status_code == 403 and response.json()["detail"] == SYSTEM_ADMIN_ONLY
     assert _rows(install) == [(SAVED_NAME, install.install_ws, True)]
 
 
