@@ -71,6 +71,11 @@ EXPOSURE_PLAN = "plan"
 EXPOSURE_LOCAL = "local"
 EXPOSURE_ENTERPRISE = "enterprise"
 
+# Who answers "may this workspace use this module?" after a registered provider
+# (``EditionCapabilities.module_entitlement``, PRD-288 §9.5).
+MODULE_ENTITLEMENT_DEFAULT = "default"
+MODULE_ENTITLEMENT_PLAN = "plan"
+
 
 class UnknownEdition(ValueError):
     """An edition with no row in the capability table."""
@@ -162,6 +167,10 @@ class EditionCapabilities:
         (``EXPOSURE_*``, PRD-284 US-301): ``plan`` derives it from the workspace's billing plan,
         ``local`` returns the unrestricted local-edition profile, and ``enterprise`` returns the
         unrestricted enterprise-edition profile.
+    module_entitlement: who answers "may this workspace use this module?" when no provider is
+        registered (``MODULE_ENTITLEMENT_*``, PRD-288 §9.5, D18): ``plan`` asks the workspace's plan,
+        which gives core's default when it lists no module; ``default`` gives core's default (a
+        module made only of data parts is allowed, any other is not).
     """
 
     sign_in: str
@@ -193,6 +202,7 @@ class EditionCapabilities:
     requires_verified_database_tls: bool
     device_tokens_age_out: bool
     exposure_profile: str
+    module_entitlement: str
 
 
 _LOCAL = EditionCapabilities(
@@ -225,6 +235,7 @@ _LOCAL = EditionCapabilities(
     requires_verified_database_tls=False,
     device_tokens_age_out=False,
     exposure_profile=EXPOSURE_LOCAL,
+    module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
 )
 
 _SAAS = EditionCapabilities(
@@ -257,6 +268,7 @@ _SAAS = EditionCapabilities(
     requires_verified_database_tls=False,
     device_tokens_age_out=False,
     exposure_profile=EXPOSURE_PLAN,
+    module_entitlement=MODULE_ENTITLEMENT_PLAN,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -293,6 +305,7 @@ _ENTERPRISE = EditionCapabilities(
     requires_verified_database_tls=True,
     device_tokens_age_out=True,
     exposure_profile=EXPOSURE_ENTERPRISE,
+    module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
@@ -449,6 +462,8 @@ __all__ = [
     "INSTALL_ORGANISATION",
     "INSTALL_OWN_COMPUTER",
     "KNOWN_EDITIONS",
+    "MODULE_ENTITLEMENT_DEFAULT",
+    "MODULE_ENTITLEMENT_PLAN",
     "SIGN_IN_CLERK",
     "SIGN_IN_NONE",
     "SIGN_IN_OIDC",

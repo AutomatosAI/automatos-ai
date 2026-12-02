@@ -56,6 +56,7 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": False,
         "device_tokens_age_out": False,
         "exposure_profile": "local",
+        "module_entitlement": "default",
     },
     "saas": {
         "sign_in": "clerk",
@@ -87,6 +88,7 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": False,
         "device_tokens_age_out": False,
         "exposure_profile": "plan",
+        "module_entitlement": "plan",
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -118,6 +120,7 @@ TRUTH_TABLE = {
         "requires_verified_database_tls": True,         # PRD-278 D-6: DATABASE_SSLMODE=verify-full
         "device_tokens_age_out": True,                  # US-601: ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS, 90 by default
         "exposure_profile": "enterprise",               # PRD-284 US-301: honest enterprise exposure
+        "module_entitlement": "default",                # PRD-288 §9.5: core's default, or a registered provider
     },
 }
 

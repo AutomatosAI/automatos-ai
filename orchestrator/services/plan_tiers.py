@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +269,22 @@ def family_enabled(plan: Optional[str], family: str, tiers: Optional[dict] = Non
     if not isinstance(families, dict):
         return True
     return bool(families.get(family))
+
+
+def plan_modules(plan: Optional[str], tiers: Optional[dict] = None) -> Optional[Tuple[str, ...]]:
+    """The module ids a workspace on ``plan`` may use (PRD-288 D18), or None when the tier lists none.
+
+    A tier may carry ``modules``, a list of module ids (``<namespace>.<slug>``). None, for a tier
+    without the key, with an empty list or with anything that is not a list, means the plan says
+    nothing about modules and the module host gives core's default answer
+    (``services/module_host/entitlement.py``). An unknown or empty plan is the entry tier, as
+    :func:`exposure_for_plan` reads it. No tier in ``config.PLAN_TIERS`` lists any yet.
+    """
+    listed = _tier_or_entry(plan, tiers).get("modules")
+    if not isinstance(listed, (list, tuple)):
+        return None
+    ids = tuple(module_id for module_id in listed if isinstance(module_id, str) and module_id)
+    return ids or None
 
 
 def _nav_exposure(families: dict, declares_families: bool = True) -> dict:
