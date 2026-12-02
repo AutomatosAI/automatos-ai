@@ -56,7 +56,7 @@ from core.database.database import get_db  # noqa: E402
 from core.llm import providers as registry  # noqa: E402
 from core.models.credentials import Credential  # noqa: E402
 from modules.voice import live_settings  # noqa: E402
-from services import ai_providers  # noqa: E402
+from services import provider_access  # noqa: E402
 from services.ai_providers import CREDENTIAL_NAME_FORMS  # noqa: E402
 from services.workspace_view import masked_settings  # noqa: E402
 
@@ -279,7 +279,7 @@ def test_a_failing_provider_read_answers_200_with_null_and_logs_at_error(floor, 
     def _unreadable(*_args, **_kwargs):
         raise OperationalError("SELECT credentials.name FROM credentials", {}, Exception("store unreadable"))
 
-    monkeypatch.setattr(ai_providers, "_credential_store_slugs", _unreadable)
+    monkeypatch.setattr(provider_access, "credential_store_slugs", _unreadable)
     caplog.set_level(logging.ERROR, logger="services.workspace_view")
 
     failed = _current(floor)
