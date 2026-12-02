@@ -1,8 +1,9 @@
 """The install's stored provider keys are set by a system admin and kept in the install's own workspace,
 and the install's lane reads only the install's own rows.
 
-The install's own workspace is the operator workspace (``PLATFORM_KEY_WORKSPACE_ID``), else the default
-workspace (``DEFAULT_WORKSPACE_ID``): ``core.llm.install_credentials.install_workspace_id``.
+The install's own workspace is the operator workspace (``PLATFORM_KEY_WORKSPACE_ID``), else, on an install
+one person runs for themself, the default workspace (``DEFAULT_WORKSPACE_ID``):
+``core.llm.install_credentials.install_workspace_id``.
 
 - ``PUT /api/keys/platform`` and ``DELETE /api/keys/platform/{provider}`` are a system admin's
   (``require_system_admin``); the local edition's operator is one. They write and remove the key in the
@@ -263,7 +264,8 @@ def test_with_no_install_workspace_saving_and_removing_are_refused_with_the_sett
     assert _rows(install) == []
 
 
-def test_without_an_operator_workspace_the_default_workspace_is_the_install_s(install, monkeypatch):
+def test_on_a_one_person_install_the_default_workspace_is_the_install_s(install, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "")
     client = _client(install, _context(install.other_ws, "admin"))
 
@@ -271,6 +273,20 @@ def test_without_an_operator_workspace_the_default_workspace_is_the_install_s(in
 
     assert install_credentials.install_workspace_id() == install.install_ws
     assert _rows(install) == [(SAVED_NAME, install.install_ws, True)]
+
+
+@pytest.mark.parametrize("edition", ["saas", "enterprise"])
+def test_where_several_people_share_the_install_only_a_named_workspace_is_the_install_s(install, monkeypatch, edition):
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+    assert install_credentials.install_workspace_id() == install.install_ws  # the operator named it
+
+    monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "")  # the default workspace is still set
+    assert install_credentials.install_workspace_id() is None
+    response = _client(install, _context(install.install_ws, "admin")).put(
+        "/api/keys/platform", json={"provider": PROVIDER, "api_key": NEW_KEY})
+
+    assert response.status_code == 409 and "PLATFORM_KEY_WORKSPACE_ID" in response.json()["detail"]
+    assert _rows(install) == []
 
 
 def test_the_local_edition_s_operator_sets_and_removes_the_install_s_key(install, monkeypatch):

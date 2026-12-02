@@ -457,7 +457,8 @@ document uploads index with it; without any embedding provider an upload is
 accepted but its processing ends `failed`. The install's own keys, under
 *Settings → System Settings*, are set by a system admin (on the local edition,
 you) and are kept in the install's own workspace, `PLATFORM_KEY_WORKSPACE_ID`
-(else `DEFAULT_WORKSPACE_ID`); the install reads only the keys kept there.
+(else, on the local edition, `DEFAULT_WORKSPACE_ID`); the install reads only the
+keys kept there.
 
 **Memory and knowledge search need an embedding provider key: OpenRouter by
 default.** The embedding provider is *Settings → System Settings → Embeddings*

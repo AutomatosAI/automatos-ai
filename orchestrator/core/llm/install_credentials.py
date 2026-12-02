@@ -74,14 +74,19 @@ RowFinder = Callable[[Session, Any], Optional[Credential]]
 def install_workspace_id() -> Optional[uuid.UUID]:
     """The install's own workspace: the operator workspace where the install names one
     (``PLATFORM_KEY_WORKSPACE_ID``, as ``services.provider_access.operator_workspace_id`` reads it),
-    else the default workspace (``DEFAULT_WORKSPACE_ID``).
+    else, on an install one person runs for themself, the default workspace (``DEFAULT_WORKSPACE_ID``, the
+    local edition's one workspace). Where several people share the install (``multi_person``) the default
+    workspace is one of theirs, so only a workspace the operator names keeps the install's keys.
 
-    None when neither names a workspace, or the one named is not a UUID (logged). Then only a row with
-    no workspace is the install's, and the routes that save and remove a key refuse."""
+    None when no workspace is named, or the one named is not a UUID (logged). Then only a row with no
+    workspace is the install's, and the routes that save and remove a key refuse."""
+    from core import editions
     from services.provider_access import operator_workspace_id
 
     if (config.PLATFORM_KEY_WORKSPACE_ID or "").strip():
         return operator_workspace_id()
+    if editions.current().multi_person:
+        return None
     raw = (config.DEFAULT_WORKSPACE_ID or "").strip()
     if not raw:
         return None
