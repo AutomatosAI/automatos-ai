@@ -7,6 +7,11 @@ and the platform executor reads the mark, never a parameter the model can write:
   before any gate or card: the calls that write memory (what is said in a room stays in the room) and the
   calls that read or act on one person's own things, which the room has no one to read for: their memories
   and standing rules, the resume of their recent work, what Auto did for them, their brief, their follow-ups.
+* **Not started from a room** (``STARTS_WORK_ELSEWHERE``): work that would run later, or as another agent's
+  run, outside this turn and with no room's mark (a scheduled task, a Watch, a Mission, a Playbook run or
+  timer, a ticket filed, handed, moved or re-opened for an agent, a heartbeat, a HARNESS run), refused the same
+  way, with ``NOT_STARTED_HERE``: until room-born work runs under the room's rule, it is started in a
+  person's own chat.
 * **Read as no one** (``read_as_the_room`` in ``_server_params``): a call that reads more for the person
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
   ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person.
@@ -14,8 +19,7 @@ and the platform executor reads the mark, never a parameter the model can write:
   row is visible to no one in it (``modules.memory.injection_filter.visible_to_viewer``).
 * **Actions follow the asker.** Every other call keeps the person the turn was run for, the asker, as its
   driving user with their super-admin flag: the admin gates judge the asker, never the room's creator or
-  another member. A watch or a scheduled task made in a room's turn records the room as its chat and the
-  answering agent as its owner (``_carried_from_the_chat``, ``exec_platform``'s ``_agent_id``).
+  another member.
 * **The owner's words are the asker's.** The rules that judge a call by what the person it is made for said in
   the chat (``handlers_board_task_review.owner_words``: the owner's review, the calls that follow the owner's
   words) read the asker's own messages in the room, never another member's (``the_askers_words``).
@@ -36,6 +40,20 @@ KEPT_OUT_OF_A_ROOM = frozenset({
 })
 # The graph's communities: their titles and summaries describe documents a room may not read.
 NOT_READ_IN_A_ROOM = frozenset({"platform_graph_communities"})
+# Work that runs later, or as another agent's run, outside this turn and the room's rule.
+STARTS_WORK_ELSEWHERE = frozenset({
+    "platform_schedule_task", "platform_create_watch", "platform_create_mission", "platform_execute_playbook",
+    "platform_schedule_playbook", "platform_create_task",
+    # a ticket handed to, moved for or re-opened for an agent starts that agent's run
+    "platform_assign_task", "platform_update_task", "platform_update_task_status",
+    # a Mission's plan approved, resumed or re-planned runs its agents
+    "platform_approve_mission", "platform_resume_mission", "platform_replan_mission", "platform_update_mission_plan",
+    # an agent's heartbeat, a HARNESS run, a blog post (which starts a Mission)
+    "platform_configure_agent_heartbeat", "platform_harness_trigger", "platform_create_blog_post",
+})
+# An edit that sets a Playbook's timer starts its runs later, as platform_schedule_playbook does.
+SCHEDULED_BY_AN_EDIT = frozenset({"platform_update_playbook"})
+SCHEDULE_PARAMS = ("schedule_config", "schedule")
 READ_AS_NO_ONE = frozenset({"platform_get_task", "platform_search_chat_history"})
 PERSON_PARAMS = ("_driving_user_id", "_driving_super_admin", "_user_id")
 NOT_IN_A_ROOM = ("That can't be done in a room: a room keeps no memory, and one person's own memories, rules, "
@@ -44,25 +62,43 @@ NOT_IN_A_ROOM = ("That can't be done in a room: a room keeps no memory, and one 
 NOT_IN_A_ROOM_REASON = "it is not done in a room, so nothing ran"
 NOT_READ_HERE = ("The Knowledge Graph's communities are not read in a room: their summaries describe documents "
                  "the room may not read. Nothing ran. Use the graph's search, neighbours or paths instead.")
+NOT_STARTED_HERE = "That cannot be started from a room yet. Ask me in your own chat."
 
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 
-def refused_in_a_room(action_name: str) -> bool:
-    """Whether ``action_name`` is refused on the turn running now (a room's)."""
-    return in_a_room_turn() and action_name in KEPT_OUT_OF_A_ROOM | NOT_READ_IN_A_ROOM
+def _sets_a_timer(action_name: str, params: Any) -> bool:
+    """Whether the call is an edit that sets a Playbook's timer."""
+    return action_name in SCHEDULED_BY_AN_EDIT and isinstance(params, dict) and any(
+        params.get(name) is not None for name in SCHEDULE_PARAMS)
+
+
+def refused_in_a_room(action_name: str, params: Any = None) -> bool:
+    """Whether ``action_name`` (with ``params``) is refused on the turn running now (a room's)."""
+    if not in_a_room_turn():
+        return False
+    refused = KEPT_OUT_OF_A_ROOM | NOT_READ_IN_A_ROOM | STARTS_WORK_ELSEWHERE
+    return action_name in refused or _sets_a_timer(action_name, params)
+
+
+def _said_for(action_name: str) -> str:
+    """The sentence a refused call answers with."""
+    if action_name in NOT_READ_IN_A_ROOM:
+        return NOT_READ_HERE
+    if action_name in STARTS_WORK_ELSEWHERE | SCHEDULED_BY_AN_EDIT:
+        return NOT_STARTED_HERE
+    return NOT_IN_A_ROOM
 
 
 def kept_to_the_room(execute: Execute) -> Execute:
-    """Wrap ``PlatformActionExecutor.execute``: in a room's turn, a call in ``KEPT_OUT_OF_A_ROOM`` is refused
-    before anything else runs."""
+    """Wrap ``PlatformActionExecutor.execute``: in a room's turn, a call ``refused_in_a_room`` is refused before
+    anything else runs."""
     @functools.wraps(execute)
     async def wrapped(self: Any, action_name: str, params: Any, caller_context: Any = None) -> Dict[str, Any]:
-        if refused_in_a_room(action_name):
+        if refused_in_a_room(action_name, params):
             from modules.tools.execution.owner_reasons import refused
 
-            said = NOT_READ_HERE if action_name in NOT_READ_IN_A_ROOM else NOT_IN_A_ROOM
-            return refused(said, NOT_IN_A_ROOM_REASON)
+            return refused(_said_for(action_name), NOT_IN_A_ROOM_REASON)
         return await execute(self, action_name, params, caller_context)
     return wrapped
 
@@ -100,5 +136,6 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [memory for memory in kept if visible_to_viewer(memory, None)]
 
 
-__all__ = ["KEPT_OUT_OF_A_ROOM", "NOT_IN_A_ROOM", "NOT_READ_HERE", "NOT_READ_IN_A_ROOM", "READ_AS_NO_ONE",
-           "kept_to_the_room", "read_as_the_room", "refused_in_a_room", "seen_in_a_room", "the_askers_words"]
+__all__ = ["KEPT_OUT_OF_A_ROOM", "NOT_IN_A_ROOM", "NOT_READ_HERE", "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE",
+           "READ_AS_NO_ONE", "SCHEDULED_BY_AN_EDIT", "STARTS_WORK_ELSEWHERE", "kept_to_the_room", "read_as_the_room",
+           "refused_in_a_room", "seen_in_a_room", "the_askers_words"]

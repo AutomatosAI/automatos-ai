@@ -5,8 +5,10 @@
 * The person-keyed reads (a card's send-backs, the chat history) are handed no person in a room.
 * An admin-only call is judged on the asker: it runs for an admin's mention and is refused for an editor's,
   whoever made the room.
-* A scheduled task or a Watch made in a room's turn records the room as its chat and the answering agent as
-  its owner, never an agent the model names.
+* Work that would run later, or as another agent's run, outside the room (a scheduled task, a Watch, a Mission,
+  a Playbook run or timer, a ticket filed, handed, moved or re-opened for an agent, a heartbeat, a HARNESS run,
+  a blog post's Mission) is not started from a room: refused before any gate with one sentence the agent can
+  pass on, its handler never run. Outside a room each call goes on as before.
 * The owner's words the call rules read are the asker's own messages in the room, never another member's; a
   room's messages are no one's words outside its own turn.
 * The chat history tool reads that room alone in a room's turn, and no room in any other turn, a room the
@@ -17,7 +19,6 @@ Real Postgres and the room ``world`` (``tests/helpers_prd289_rooms.py``).
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
@@ -26,7 +27,8 @@ from consumers.chatbot.service import build_tool_caller_context
 from core.models.core import Chat
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery.room_reads import (KEPT_OUT_OF_A_ROOM, NOT_IN_A_ROOM, NOT_READ_HERE, NOT_READ_IN_A_ROOM,
-                                                PERSON_PARAMS)
+                                                NOT_STARTED_HERE, PERSON_PARAMS, STARTS_WORK_ELSEWHERE,
+                                                kept_to_the_room)
 from services.rooms import members
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_rooms import db_session, make_room, rooms_on, settle, world  # noqa: F401
@@ -129,53 +131,55 @@ def test_an_admin_only_call_is_judged_on_the_asker_not_the_rooms_maker(world, pr
         handler.assert_not_called()
 
 
-def _through_the_runtime(world, action, monkeypatch):
-    """``action`` called by the scout's runtime in the room's turn, the model naming another agent; the
-    params its handler gets."""
-    from modules.tools.discovery.platform_executor import PlatformActionExecutor
-    from modules.tools.execution.exec_platform import execute_platform_action
+# ── work that would run outside the room ──────────────────────────────────────
 
-    seen = []
+@pytest.mark.parametrize("action", sorted(STARTS_WORK_ELSEWHERE))
+def test_work_that_would_run_outside_the_room_is_not_started_from_one(world, action):
+    """Replaces the PRD-289 check that a Watch or a scheduled task made in a room recorded the room: such work is
+    now refused in a room, before any gate, and its handler never runs."""
+    executor = _executor(world)
+    handler = AsyncMock(return_value={"success": True})
+    executor._handlers[action] = handler
 
-    async def handed(self, action_name, params, caller_context=None):
-        seen.append(self._server_params(action_name, params, caller_context, False))
-        return {"success": True}
-
-    monkeypatch.setattr(PlatformActionExecutor, "execute", handed)
     with room_turn(_mark(world, world.ed)):
-        asyncio.run(execute_platform_action(NS(db=world.db), action, {"_agent_id": 1, "_origin_chat_id": "x"},
-                                            workspace_id=world.home, caller_context=_context(world.room, world.ed),
-                                            agent_id=world.scout))
-    return seen[0]
+        answer = asyncio.run(executor.execute(action, {"task_id": 1}, _context(world.room, world.ed)))
+
+    assert answer["success"] is False and answer["error"] == NOT_STARTED_HERE
+    handler.assert_not_called()
 
 
-@pytest.mark.parametrize("action", ["platform_create_watch", "platform_schedule_task"])
-def test_a_watch_or_a_scheduled_task_records_the_room_and_the_answering_agent(world, monkeypatch, action):
-    from modules.tools.discovery.handlers_watches import _origin_chat_id, _owner_agent_id
+def _passed_on(action, params, mark=None):
+    """``action`` through the room's wrapper: what it answers, and the calls that reached the executor."""
+    reached = []
 
-    params = _through_the_runtime(world, action, monkeypatch)
-
-    assert str(_origin_chat_id(params)) == str(world.room.id)
-    assert _owner_agent_id(params) == world.scout
-
-
-def test_a_scheduled_task_made_in_a_room_is_saved_for_the_room_and_the_agent(world, monkeypatch):
-    from modules.tools.discovery.handlers_scheduling import schedule_task
-    from services.scheduled_task_service import ScheduledTaskService
-
-    params = _through_the_runtime(world, "platform_schedule_task", monkeypatch)
-    created = []
-
-    async def create_task(self, **kwargs):
-        created.append(kwargs)
+    async def execute(self, name, given, caller_context=None):
+        reached.append(name)
         return {"success": True}
 
-    monkeypatch.setattr(ScheduledTaskService, "create_task", create_task)
-    asyncio.run(schedule_task(world.db, world.home, {**params, "task_type": "reminder",
-                                                     "description": "check the launch", "schedule": "in 1 hour"}))
+    with room_turn(mark):
+        answer = asyncio.run(kept_to_the_room(execute)(None, action, params, None))
+    return answer, reached
 
-    assert created and str(created[0]["origin_chat_id"]) == str(world.room.id)
-    assert created[0]["created_by_agent_id"] == world.scout
+
+@pytest.mark.parametrize("action", sorted(STARTS_WORK_ELSEWHERE))
+def test_outside_a_room_work_that_runs_later_starts_as_before(action):
+    assert _passed_on(action, {}) == ({"success": True}, [action])
+
+
+@pytest.mark.parametrize("params", [{"schedule_config": {"type": "cron", "cron_expression": "0 9 * * 1"}},
+                                    {"schedule": {"enabled": True}}], ids=["schedule_config", "schedule"])
+def test_a_playbook_timer_set_by_an_edit_is_not_started_from_a_room(world, params):
+    in_room, reached = _passed_on("platform_update_playbook", {"playbook_id": 3, **params}, _mark(world, world.ed))
+    outside = _passed_on("platform_update_playbook", {"playbook_id": 3, **params})
+
+    assert (in_room["success"], in_room["error"], reached) == (False, NOT_STARTED_HERE, [])
+    assert outside == ({"success": True}, ["platform_update_playbook"])
+
+
+def test_a_playbook_edit_that_sets_no_timer_still_runs_in_a_room(world):
+    answer = _passed_on("platform_update_playbook", {"playbook_id": 3, "name": "Weekly digest"}, _mark(world, world.ed))
+
+    assert answer == ({"success": True}, ["platform_update_playbook"])
 
 
 def test_the_owners_words_in_a_room_are_the_askers_alone(world):
