@@ -184,7 +184,9 @@ def suggest_after_refresh(db: Session, provider: str, result: object) -> str:
     is the suggested model there). It holds for a refresh made with a workspace's own key too: marking a row
     is not a change of its state (R9 is about ``status``). It never moves or removes a mark on an active row.
     The refresh has committed its own work before this runs; the mark is written in a savepoint and
-    committed on its own, so a failure here is logged and never fails or undoes the refresh."""
+    committed on its own, so a failure here is logged and never fails or undoes the refresh. Two refreshes
+    of one provider that mark at the same moment meet the one-per-provider index: the second one's
+    savepoint is rolled back and it answers ``KEPT``, the first one's mark standing."""
     if not _brought_models(result):
         return NOTHING_REFRESHED
     if release_model_id(provider) is None:
@@ -194,6 +196,9 @@ def suggest_after_refresh(db: Session, provider: str, result: object) -> str:
             return LOCKED
         with db.begin_nested():
             outcome = apply_release_suggestion(db, provider)
+    except IntegrityError:
+        logger.warning("Another refresh marked the suggested model for %s first; this one keeps it", provider)
+        return KEPT
     except Exception:  # noqa: BLE001 — logged; the refresh stands without the mark
         logger.exception("The release's suggested model for %s could not be applied after its refresh", provider)
         return FAILED

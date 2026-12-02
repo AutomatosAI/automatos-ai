@@ -218,6 +218,29 @@ def test_a_failure_while_marking_is_logged_and_the_refresh_stands(catalog, monke
     assert any(record.exc_info and "could not be applied" in record.getMessage() for record in caplog.records)
 
 
+def test_a_mark_the_index_refuses_after_a_refresh_is_rolled_back_and_answers_kept(catalog, monkeypatch, caplog):
+    _unmark(catalog, "openai")
+    _names(monkeypatch, openai="gpt-287-a")
+    first, second = f"gpt-287-{uuid4().hex[:8]}", f"gpt-287-{uuid4().hex[:8]}"
+
+    def racing(db, provider):
+        """The other refresh's mark lands while this one writes its own: the index refuses the second."""
+        _route(db, "openai", first, marked=True)
+        _route(db, "openai", second, marked=True)
+        return suggested.SET
+
+    monkeypatch.setattr(suggested, "apply_release_suggestion", racing)
+
+    with caplog.at_level(logging.WARNING, logger=suggested.__name__):
+        outcome = suggested.suggest_after_refresh(catalog, "openai", {"status": "completed", "models_synced": 1})
+
+    assert outcome == suggested.KEPT
+    assert _marked(catalog, "openai") == []  # this refresh's savepoint is rolled back, nothing half written
+    warned = [record for record in caplog.records if "marked the suggested model for openai first" in
+              record.getMessage()]
+    assert warned and warned[0].levelno == logging.WARNING and not warned[0].exc_info
+
+
 class _SessionThatCannotCommit:
     """The refresh committed before; only the mark's commit fails."""
 
