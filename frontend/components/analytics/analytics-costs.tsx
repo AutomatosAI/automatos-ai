@@ -10,8 +10,6 @@ import {
   AlertTriangle,
   Bot,
   GitCompare,
-  X,
-  ChevronDown,
   ArrowUpDown,
   Layers,
   BarChart3,
@@ -48,7 +46,7 @@ import {
   useCostProjections,
   useDailyCostByModel,
 } from '@/hooks/use-unified-analytics'
-import { useWorkspaceModels } from '@/hooks/use-model-api'
+import { ModelComparisonPicker, useComparedRoutes } from './model-comparison-picker'
 import { billingBadge, laneLabel, shortenModelName } from '@/lib/analytics-usage'
 import { AnalyticsOpenRouterCredits } from './analytics-openrouter-credits'
 
@@ -164,41 +162,12 @@ export function AnalyticsCosts({ days }: Props) {
   const { data, isLoading } = useCostAnalyticsUnified(days)
   const [chartPeriod, setChartPeriod] = useState('30d')
   const { data: dailyByModel, isLoading: dailyLoading } = useDailyCostByModel(chartPeriod)
-  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
+  // PRD-287 US-303: the routes to compare come from the several-at-once form, keyed model@provider
+  const { routes: comparedRoutes, setRoutes: setComparedRoutes, modelIds: selectedModelIds } = useComparedRoutes()
   const [comparisonPeriod, setComparisonPeriod] = useState('30d')
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false)
   const [projectionPeriod, setProjectionPeriod] = useState('30d')
   const { data: comparisonData, isLoading: comparisonLoading } = useModelComparison(selectedModelIds, comparisonPeriod)
   const { data: projections, isLoading: projectionsLoading } = useCostProjections(projectionPeriod)
-  const { data: workspaceModels = [] } = useWorkspaceModels()
-
-  // Build a merged list of all models for the comparison dropdown:
-  // workspace models (all installed) + usage models (have cost data).
-  // Workspace models appear even when they have zero usage.
-  const allAvailableModels = useMemo(() => {
-    const seen = new Set<string>()
-    const result: Array<{ model: string; displayName: string; requests: number; totalCost: number }> = []
-
-    // Routes with usage first (they have stats to show) — keyed model@provider
-    for (const m of data?.byModel || []) {
-      const key = m.key.toLowerCase()
-      if (!seen.has(key)) {
-        seen.add(key)
-        result.push({ model: m.key, displayName: m.label, requests: m.requests, totalCost: m.totalCost })
-      }
-    }
-
-    // Workspace-installed models that have no usage yet
-    for (const wm of workspaceModels) {
-      const key = wm.model_id.toLowerCase()
-      if (!seen.has(key) && !result.some((r) => r.model.toLowerCase().startsWith(`${key}@`))) {
-        seen.add(key)
-        result.push({ model: wm.model_id, displayName: wm.display_name || shortenModelName(wm.model_id), requests: 0, totalCost: 0 })
-      }
-    }
-
-    return result
-  }, [data?.byModel, workspaceModels])
 
   // Route key → legend label (short model · provider) for the chart
   const routeLabels = useMemo(() => {
@@ -900,64 +869,7 @@ export function AnalyticsCosts({ days }: Props) {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {/* Model selector */}
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">Select up to 4 models to compare</p>
-              <div className="flex flex-wrap gap-2 items-center">
-                {selectedModelIds.map((id, idx) => (
-                  <Badge
-                    key={id}
-                    variant="secondary"
-                    className="font-mono text-xs flex items-center gap-1.5 py-1"
-                    style={{ borderColor: COMPARISON_COLORS[idx] }}
-                  >
-                    <span className="w-2 h-2 rounded-full" style={{ background: COMPARISON_COLORS[idx] }} />
-                    {shortenModelName(id)}
-                    <button
-                      onClick={() => setSelectedModelIds(prev => prev.filter(m => m !== id))}
-                      className="ml-0.5 hover:text-destructive transition-colors"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {selectedModelIds.length < 4 && (
-                  <div className="relative">
-                    <button
-                      onClick={() => setModelDropdownOpen(prev => !prev)}
-                      className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg border border-dashed border-border/50 text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all"
-                    >
-                      Add Model
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    {modelDropdownOpen && (
-                      <div className="absolute z-50 mt-1 w-72 max-h-56 overflow-y-auto rounded-xl border border-border bg-card shadow-xl">
-                        {allAvailableModels
-                          .filter(m => !selectedModelIds.includes(m.model))
-                          .map(m => (
-                            <button
-                              key={m.model}
-                              className="w-full text-left px-4 py-2.5 text-xs hover:bg-secondary/50 transition-colors font-mono flex items-center justify-between"
-                              onClick={() => {
-                                setSelectedModelIds(prev => [...prev, m.model])
-                                setModelDropdownOpen(false)
-                              }}
-                            >
-                              <span>{m.displayName}</span>
-                              <span className="text-muted-foreground">
-                                {m.requests > 0 ? `${m.requests} req · ${formatCost(m.totalCost)}` : 'No usage yet'}
-                              </span>
-                            </button>
-                          ))}
-                        {allAvailableModels.filter(m => !selectedModelIds.includes(m.model)).length === 0 && (
-                          <p className="px-4 py-3 text-xs text-muted-foreground">No more models available</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+            <ModelComparisonPicker routes={comparedRoutes} onChange={setComparedRoutes} />
 
             {/* Comparison content */}
             {selectedModelIds.length === 0 ? (
