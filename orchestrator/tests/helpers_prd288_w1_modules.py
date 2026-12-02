@@ -3,6 +3,7 @@
 * ``manifest(...)`` builds a module's ``module.json`` the way §4.2 and §9.1 describe it, on the
   Marketplace's bundle envelope. ``data_part`` computes each file's sha256 from its text, so no test
   types a digest. ``files_of`` gives the files a package carries for a manifest's data parts.
+  ``built_in_part`` lists its pages (§10.4, Wave 2): one by default (``page()``), or a test's own.
 * ``savepoint_session`` is the suite's transactional session joined by SAVEPOINT (as
   ``test_prd266_mobile_devices_routes.py`` does): the host's writes commit, which then only releases
   a savepoint, and the outer transaction is rolled back at the end.
@@ -48,9 +49,15 @@ def service_part(slug: str = "worker") -> Dict[str, Any]:
             "images": [f"registry.example.com/acme/{slug}:0.1.0"]}
 
 
-def built_in_part() -> Dict[str, Any]:
-    """A built-in screens part: code compiled into core, which Wave 1 cannot load."""
-    return {"socket": "screens", "form": "built-in"}
+def page(page_id: str = "overview", path: str = "", label: str = "Overview", menu: bool = True) -> Dict[str, Any]:
+    """A page a built-in screens part lists (§10.4): by default the module's own page, in the menu."""
+    return {"id": page_id, "path": path, "label": label, "menu": menu}
+
+
+def built_in_part(pages: Optional[Sequence[Mapping[str, Any]]] = None) -> Dict[str, Any]:
+    """A built-in screens part: code compiled into core. It lists ``pages``, by default one (``page()``)."""
+    listed = [page()] if pages is None else [dict(item) for item in pages]
+    return {"socket": "screens", "form": "built-in", "pages": listed}
 
 
 RECORDS = {"records.json": '{"types": []}'}
