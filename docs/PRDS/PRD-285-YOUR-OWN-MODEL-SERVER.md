@@ -1,11 +1,11 @@
 # PRD-285: Your own model server — run agents on a model you host, in every edition, and let an enterprise install lock to it
 
-**Status:** Approved 1 Dec 2026. Waves 1 and 2 are merged (pull requests #1706 and #1708) and Wave 3 is built (pull request #1711); what each build found is written in below. Wave 4 is not built. Not run against a real model server.
+**Status:** Approved 1 Dec 2026. Waves 1 to 3 are merged (pull requests #1706, #1708 and #1711) and Wave 4 is built; what each build found is written in below. Not run against a real model server.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 285 is the next free number (`PRD-284` is the highest on `main`).
 **Labels:** **[T]** read in code at that commit; **[I]** inferred, to be confirmed during the build; **[?]** not known, or open for decision.
 **Relates to:** PRD-236 (the provider registry), PRD-223 (model policy and the orchestrator seat), PRD-277 (editions), PRD-278 (managed cloud services), PRD-282 (private addresses an operator may name, and its `model` purpose), PRD-284 (the install-wide model lock).
-**Type:** Extension. One new entry on the existing provider registry, served by the existing client. No new client class and no new table. Wave 4 changes one unique rule on `llm_models`, which needs a maintainer's yes before it is built.
+**Type:** Extension. One new entry on the existing provider registry, served by the existing client. No new client class and no new table. Wave 4 changes one unique rule on `llm_models`; the maintainer said yes to that on 2 Dec 2026.
 
 Paths are under `orchestrator/` unless they start with `frontend/`, `charts/` or `docs/`.
 
@@ -115,15 +115,15 @@ Two new spec fields, each replacing a rule that is hard-wired today:
 | Edition | The install's server (`OWN_MODEL_BASE_URL`, set by the operator) | A workspace's own server (Settings → Model keys) |
 |---|---|---|
 | `local` | Yes. Any address, `http` or `https`. | Yes. Any address: the person using the app runs the server (`guards_user_endpoints` is false). |
-| `enterprise` | Yes. Any address: the operator named it. This is PRD-282's `model` purpose, with the address named in the install's settings. | Not before Wave 4: the save is refused and Settings does not offer the provider. From Wave 4, a public `https` address only, under the existing guard. A private one becomes possible when PRD-282's list exists. Refused under a lock (§5.9). |
-| `saas` | No. `byok_only` keeps a platform key out where Automatos bills. | Not before Wave 4, as above. From Wave 4, a public `https` address only, under the existing guard. |
+| `enterprise` | Yes. Any address: the operator named it. This is PRD-282's `model` purpose, with the address named in the install's settings. | Yes since Wave 4: a public `https` address only, under the existing guard and the pin (§5.12). A private one becomes possible when PRD-282's list exists. Refused under a lock (§5.9). |
+| `saas` | No. `byok_only` keeps a platform key out where Automatos bills. | Yes since Wave 4: a public `https` address only, under the existing guard and the pin (§5.12). |
 
-- **Why a guarded edition waits for Wave 4.** An address that is checked only when it is saved can resolve somewhere else by the time it is called (B9). And until rows belong to a workspace, one workspace's model name would block another's (§5.4). So until the call is pinned (US-401) and rows are per workspace (US-402), a guarded edition takes no `own_server` address from a workspace: `POST /api/keys` refuses it, and the provider registry does not offer the provider for a workspace key. Both refusals come out in Wave 4, in the change that adds the pin. A row saved before an install became guarded is also ignored when it is used: the edition is checked at the call, not only at the save.
+- **Why a guarded edition waited for Wave 4.** An address that is checked only when it is saved can resolve somewhere else by the time it is called (B9). And until rows belonged to a workspace, one workspace's model name would have blocked another's (§5.4). So in Waves 1 to 3 a guarded edition took no `own_server` address from a workspace: `POST /api/keys` refused it, and the provider registry did not offer the provider for a workspace key. Wave 4 took both refusals out, in the change that added the pin.
 - A workspace that has saved its own server uses it in place of the install's. This is the existing order in `key_resolver.py`: the workspace's key first, then the install's.
 - The address is stored as typed, after trimming. `clean_endpoint` calls a normaliser the spec names; Azure keeps `v1_base_url`, and `own_server` keeps the address as given (B6). An address with a credential in it is still refused. The dialog's hint says to include `/v1` where the server needs it.
 - `endpoint_required` reads the spec in place of `config.AZURE_OPENAI_ENDPOINT`: for `own_server` an address is required from a workspace unless the install has one.
 - **The install's key stays with the install's server.** A call to an address a workspace saved carries that workspace's key, or the placeholder (§5.3) when it saved none. `OWN_MODEL_API_KEY` is sent to `OWN_MODEL_BASE_URL` and nowhere else. An embedding server at another address has a key of its own (§5.10). The install's key is read from that setting only: a stored credential and the platform-key route are not read for this provider.
-- From Wave 4, on a guarded edition the client is built with `endpoint_http_client`, so the address is pinned and redirects are off at call time as well as at save time (B9). This is the Azure client's rule, moved into `OpenAICompatibleProvider` for a key that carries an address.
+- Since Wave 4, on a guarded edition the client is built with `endpoint_http_client`, so the address is pinned and redirects are off at call time as well as at save time (B9). This is the Azure client's rule, moved into `OpenAICompatibleProvider` for a key that carries an address.
 
 ### 5.3 The key is optional, and the check asks the right server
 
@@ -148,7 +148,7 @@ A model on your own server is a catalogue row with `serving_provider="own_server
 - **The install's models** are named in a setting, `OWN_MODEL_MODELS`, a JSON list of the same fields, and seeded at the leader seed stage the way PRD-284 seeds Bedrock rows. The setting's name goes in `core/seeds/fingerprint.py` `CONFIG_NAMES`, so a change re-runs the seed. A row no longer named is set inactive, not deleted.
 - **Whose row, and which server it describes.** A row added through the routes carries the workspace's id and describes that workspace's own server. A row seeded from the install's setting carries no workspace and describes the install's server. The routes act on a workspace's own server only: the install's models come from `OWN_MODEL_MODELS` and nowhere else.
 - **A call uses the row for the server that receives it.** When a workspace's own address serves the call, only that workspace's row counts. When the install's address serves it, only a row with no workspace counts. A row for the other server is treated as no row (§5.5, rule 1), so the size used for a call is never another server's. Everything that sizes a call (the context guard, the output budget, the context and search budgets) asks one lookup, by provider, model and workspace. None of them finds an `own_server` model by its name alone.
-- **One name, one row, until Wave 4.** The table allows one row per (`serving_provider`, `model_id`). So until Wave 4's migration (§5.12) a model name on `own_server` is unique for the install: adding a name that the install's list or another workspace already holds is refused with `409` and the reason. In Waves 1 to 3 only the `local` edition takes a workspace's own server (§5.2), so the limit falls on one person's own machine. A workspace there that runs its own server cannot reuse a name from the install's list until Wave 4.
+- **One name per server, since Wave 4.** Waves 1 to 3 allowed one row per (`serving_provider`, `model_id`), so a model name on `own_server` was unique for the install. Wave 4's migration (§5.12) ended that: the install's list may hold a name, and each workspace may hold the same name for a model on its own server, each row with its own sizes. The one clash left is a workspace adding a name it already has, refused with `409`.
 - The agent model picker needs no change: it lists installed catalogue rows (`frontend/components/agents/model-selector.tsx`), and these are rows.
 - `own_server` is not added to `SYNCABLE_PROVIDERS`. There is no outside catalogue to sync from.
 
@@ -183,7 +183,7 @@ These rules apply to a model on your own server that reads fewer than 128,000 to
 - A server's "no such model" answer does not mark the row `deprecated` for `own_server` (B11). The person sees: "The model server at `<host>` has no model called `<name>`." The **Test** button on the key runs the same check.
 - An unreachable server, a refused key and a timeout each give their own plain sentence naming the host. None is retried against another provider.
 - A server's answer that a request is larger than the model reads gives its own sentence too, with the size the platform holds for the model. Nothing compacts and tries again after that answer (B16), so the rules of §5.5 are what keep a request inside the window.
-- The build added two more sentences: a `404` that names no model says the address was not found and where to check it, and a connection that drops after a reply has started says the server closed it. That makes eight.
+- The build added two more sentences: a `404` that names no model says the address was not found and where to check it, and a connection that drops after a reply has started says the server closed it. That makes eight. Wave 4 added five for a workspace's own server on a guarded edition (§5.12): the address was not called, the answer took too long, the answer was too large, too many requests are in progress, and the key could not be read.
 - `LLM_FAILOVER_MODEL` already stays on the same provider (`core/llm/failover.py`) **[T]**. No change.
 
 ### 5.7 Tools and other abilities
@@ -213,7 +213,8 @@ One provider for one lock stays the rule (D-8).
 
 - **Start-up also refuses** an allowed model whose entry in `OWN_MODEL_MODELS` fails the size rule (§5.5), an embedding provider other than `own_server`, and an embedding size that is not declared. Each message names the setting.
 - **The install's list is the only list.** Under this lock the own-server model routes are closed, saving a model key is a 422 for every provider, and only the listed models are active in the catalogue. A model the lock does not list is refused when it is saved on an agent or a setting, and again when it is called.
-- **An allowed model whose name a workspace already holds** becomes the install's row. Without that the model would pass start-up and never run.
+- **An allowed model whose name a workspace already holds.** Wave 3 made the row the install's, because one name could have one row. Since Wave 4 the install's row is created beside the workspace's, and under the lock the workspace's row is set inactive: it keeps its sizes, and the workspace can add the name again when the lock is lifted.
+- **No workspace key is read under any lock,** for any provider (`key_resolver.own_key_row`). Wave 4 states this where the key is read: in Waves 1 to 3 the refusal of a workspace's own server on a guarded edition had covered it.
 - **The callers.** Memory distilling, the decision engine and spoken turns run on the locked server. The blog cover image is refused, because a chat server makes no images. Rerank is off, as under any lock.
 - **Stored settings are reconciled at start-up, under either lock:** the memory distilling and blog cover provider and model settings, as the tier settings already were. Before, a value stored before the lock was only refused at each call.
 - **A workspace's own-key override** cannot be switched on under either lock, through the route or through Auto's settings tool. Switching one off is always allowed.
@@ -256,6 +257,24 @@ A lock that leaves embeddings on an outside service is not a lock, and a person 
 - The guard at save (`endpoint_refusal`) and the pin at call (§5.2) are the whole network rule. Nothing new is designed. The refusal that Waves 1 to 3 put in front of a guarded edition (§5.2) comes out in the change that adds the pin, and not before it.
 - Two workspaces may each have a model called `llama3` with different sizes. The table's unique rule becomes: one row per (`serving_provider`, `model_id`) where `workspace_id` is null, and one per (`serving_provider`, `model_id`, `workspace_id`) where it is not. That is one migration, and it ends the one-name-one-row limit of §5.4.
 - Every reader of `llm_models` that looks a model up by name must return the row for the server that receives the call (§5.4): the calling workspace's own row when its own address serves the call, the install's row when the install's address does, and never another workspace's. A workspace on its own server never falls back to the install's row. The build lists those readers first. A test holds two workspaces with the same name and different sizes and proves each gets its own.
+
+**Built (Wave 4):**
+
+- **The unique rule is one constraint, not two indexes.** `uq_llm_models_provider_model` keeps its name and becomes `UNIQUE NULLS NOT DISTINCT (serving_provider, model_id, workspace_id)`. That is the rule above: one row with no workspace, and one per workspace. The catalogue seeds and the provider sync upsert against that constraint by name, so they needed no change. It needs Postgres 15 or later, as the `jobs` table already does.
+- **The migration changes no row.** It waits at most 10 seconds for its lock, so a deploy that cannot get it fails and is tried again at the next start. It refuses, changing nothing, when a row of another provider carries a workspace: under the new rule the catalogue would add a second row beside it. No code has ever written such a row. The downgrade refuses, deleting nothing, while two rows share a name.
+- **The readers.** Three could have returned the wrong row or failed once a name had several rows, and were changed: the marketplace's detail, compare, install and uninstall routes; Auto's list of a workspace's models; and the check for a retired route. Every other reader already asked for the row of the server that receives the call, or left `own_server` rows out.
+- **One workspace never sees another's row,** by name or by row id: another workspace's row and a row that does not exist both answer `404`, and the name clash no longer says who holds a name.
+- **A row a lock set inactive comes back when its name is added again,** with the sizes given then. Only an active row counts as added.
+- **The pin also refuses plain `http`** at call time, so an address saved before the guard applied is never called on a guarded edition. The person reads one sentence that says the address was not called and where to change it. At save, this provider's refusal is one general sentence; the reason goes to the server log.
+- **A key that cannot be read stops the call.** It is never sent to the install's server in place of the workspace's.
+- **Limits on a call to a workspace's server on a guarded edition.** The PRD said nothing new is designed. The build found that a server a workspace chose could hold the threads and memory every workspace shares, so these were added, for this provider's workspace addresses only:
+  - a total time for the whole exchange, from connecting to the last byte (`OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS`, 1,800);
+  - a size for one answer (`OWN_MODEL_WORKSPACE_CALL_MAX_BYTES`, 32 MiB), and an answer that arrives compressed is not read;
+  - the calls one workspace may have in progress on an API process (`OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT`, 4, never more than a quarter of the threads);
+  - threads of their own, apart from the threads other model calls use (`OWN_MODEL_WORKSPACE_CALL_THREADS`, 16);
+  - a call is tried once: the client's own retries are off there, because each retry would start the limits again.
+- The limits do not apply on `local`, to the install's own address, or to another provider's keys. The name lookup before a call is outside the time limit: it is held by the resolver's own timeouts.
+- **The screens.** Settings offers the provider on every edition. On a guarded edition the address field shows an `https` example and a note that only a public `https` address is called.
 
 ### 5.13 The chart
 
@@ -358,9 +377,12 @@ Sizes: S is under a day, M is one to three days. CI is the gate for every story.
 ### Wave 4 — a workspace's own public address on a shared install
 
 - **US-401 (M) The guard and the pin** for an address on the OpenAI-compatible client (§5.2). The refusal of a workspace's own server on a guarded edition is removed in this change.
-  - [ ] An address that resolves to a private range is refused at save, and a public name that later resolves to a private range is refused at call.
+  - [x] An address that resolves to a private range is refused at save, and a public name that later resolves to a private range is refused at call.
+  - [x] Under a lock on Bedrock and under a lock on `own_server`, a workspace can neither save nor use a server of its own.
+  - [ ] Seen in a browser on a guarded edition. (Built and tested in CI; not yet seen in a browser.)
 - **US-402 (M) Rows that belong to a workspace** (§5.12). The one-name-one-row limit ends here.
-  - [ ] Two workspaces, one model name, two sizes: each workspace's turns use its own size.
+  - [x] Two workspaces, one model name, two sizes: each workspace's turns use its own size.
+  - [x] The migration's rule holds on Postgres: one row with no workspace per name, one per workspace, and the catalogue upserts still find their row.
 
 ### Proof outside CI
 
@@ -377,7 +399,7 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 | D-3 | May a server have no key? | **Yes.** Most servers inside a network have none, and a made-up key teaches the wrong habit. |
 | D-4 | The smallest model the platform accepts. | **Set it from US-104's measurement**, as the room to read that a model must leave after its output budget. Refuse a model that leaves less when it is added. **Built: 24,000 tokens of room to read (§5.5).** |
 | D-5 | A board run whose tools do not fit the model: stop, or run without tools? | **Stop the run** with the notice. A run without its tools gives an answer that looks finished and is wrong. A chat turn continues and carries the notice. **Built for every agent run:** a mission step, a heartbeat and a channel reply are stopped too. |
-| D-6 | A workspace's own public address on `saas` and unlocked `enterprise` (Wave 4): in this PRD? | **Yes, as the last wave.** It is the only wave that changes the catalogue table. |
+| D-6 | A workspace's own public address on `saas` and unlocked `enterprise` (Wave 4): in this PRD? | **Yes, as the last wave.** It is the only wave that changes the catalogue table. **Built in Wave 4.** |
 | D-7 | Embeddings on your own server: in this PRD? | **Yes.** The lock in Wave 3 cannot be honest without it. |
 | D-8 | One provider for one lock, and the lock stays `enterprise` only? | **Yes to both.** That is PRD-284's rule. An unlocked install gets §5.11's list. **Built in Wave 3.** |
 | D-9 | Several model servers for one install or workspace? | **No.** One address. A gateway in front of several servers is one address. |
@@ -388,7 +410,7 @@ One person, once, on a self-hosted install: a chat turn, a board run that uses a
 
 ## 8. Not checked
 
-- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 to 3 run in CI. Nothing has been run against a real model server.
+- Before Wave 1 nothing was run: every **[T]** is a read of the code at the commit named above. The tests of Waves 1 to 4 run in CI. Nothing has been run against a real model server.
 - How vLLM, Ollama and the other servers answer in practice: which fields their model list returns, what they say when they refuse tools, whether they accept `stream_options`. These are **[I]** from their published APIs and are confirmed in "Proof outside CI".
 - What a turn needs for an agent with skills, memory and a long identity. §5.5's measurement is a plain agent.
 - How far the platform's token count is from an open model's own count. The margin in §5.5 is **[I]** until "Proof outside CI" measures it against a real model server.
