@@ -182,6 +182,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-287 US-307 -- deployments on the install's own Azure OpenAI, every workspace's to choose: list,
     # name, change, remove (/api/models/azure/deployments*), a system admin only.
     RouterSpec("api.install_azure_deployments"),
+    # PRD-287 US-401 -- the owner's limit: the switch and the list of chosen models, each change a preview
+    # then a confirm (/api/models/limit/*); members read it, owners and admins change it, their workspace only.
+    RouterSpec("api.model_limit"),
 )
 
 
