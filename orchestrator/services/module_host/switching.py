@@ -7,7 +7,8 @@ can never both mint a key:
 * already on: nothing changes and no key is minted;
 * refused with the reason, changing nothing, when the module is not allowed, not present or read-only,
   when the scopes the person was shown are not exactly the manifest's (it says to look again), or when
-  a module it hard-needs is not on in this workspace (naming both);
+  a module it hard-needs is not on in this workspace (naming both). The needed modules' rows are locked
+  while it checks, so a concurrent ``switch_off`` of one cannot leave this module on and it off;
 * otherwise the row is marked on, the module's key is minted when its manifest lists scopes
   (``module_keys.add_module_key``) and an audit row is written. All three commit together.
 
@@ -157,12 +158,19 @@ def _on_refusal(db: Session, state: ModuleState, shown_scopes: Sequence[str]) ->
 
 
 def _first_need_not_on(db: Session, workspace_id: Any, manifest: Manifest) -> Optional[str]:
-    """The first module ``manifest`` hard-needs that is not on in the workspace, or None."""
+    """The first module ``manifest`` hard-needs that is not on in the workspace, or None.
+
+    The needed modules' rows are locked ``FOR UPDATE`` until the switch commits, in module id order, so a
+    ``switch_off`` of one of them waits for it, and then finds this module on and refuses. Lock order:
+    the package row, then this module's row (``switch_on``), then these. ``switch_off`` locks only its
+    own row and reads the others without a lock, so it never waits for a lock this switch holds while
+    holding one this switch waits for: no deadlock between them."""
     if not manifest.hard_needs:
         return None
-    on = {module_id for (module_id,) in db.query(WorkspaceModule.module_id).filter(
-        WorkspaceModule.workspace_id == workspace_id, WorkspaceModule.module_id.in_(manifest.hard_needs),
-        WorkspaceModule.is_on.is_(True))}
+    rows = (db.query(WorkspaceModule)
+            .filter(WorkspaceModule.workspace_id == workspace_id, WorkspaceModule.module_id.in_(manifest.hard_needs))
+            .order_by(WorkspaceModule.module_id).with_for_update().populate_existing().all())
+    on = {row.module_id for row in rows if row.is_on}
     return next((need for need in manifest.hard_needs if need not in on), None)
 
 

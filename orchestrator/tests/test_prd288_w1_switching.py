@@ -23,6 +23,7 @@ from __future__ import annotations
 import inspect
 
 import pytest
+from sqlalchemy import event
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -396,3 +397,36 @@ def test_off_with_no_package_switches_the_row_off_and_revokes_its_keys(db, ws, o
     assert audit.details["keys_revoked"] == 1
     assert _off(owner, mid).status_code == 200  # the row is still there, already off
     assert _off(owner, h.module_id()).status_code == 404  # no row and no package
+
+
+# --------------------------------------------------------------------------- the locks a switch takes
+
+
+def _sent(test_engine, run):
+    """``run()``'s answer and the SQL text of every statement it sent."""
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", record)
+    try:
+        return run(), statements
+    finally:
+        event.remove(test_engine, "before_cursor_execute", record)
+
+
+def test_switching_on_locks_the_rows_of_the_modules_it_needs_in_id_order(db, ws, owner, test_engine):
+    first, second = sorted([h.module_id(), h.module_id()])
+    needing = h.module_id()
+    for base in (second, first):
+        _seed(db, ws, h.manifest(base))
+        assert _on(owner, base).status_code == 200
+    _seed(db, ws, h.manifest(needing, needs=[second, first]))
+
+    answer, sent = _sent(test_engine, lambda: _on(owner, needing))
+
+    assert answer.status_code == 200
+    locked = [s for s in sent if "FROM workspace_modules" in s and "FOR UPDATE" in s]
+    assert len(locked) == 2  # the module's own row, then the rows of the modules it needs
+    assert "IN (" in locked[1] and "ORDER BY workspace_modules.module_id" in locked[1]
