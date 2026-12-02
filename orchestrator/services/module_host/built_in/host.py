@@ -29,9 +29,10 @@ from services.module_host.built_in.errors import BuiltInRefused
 from services.module_host.built_in.gate import permission_gate
 from services.module_host.built_in.registry import REGISTRY, BuiltInRegistry
 from services.module_host.ids import KEY_SEPARATOR, permission_key_name
+from services.module_host.manifest_pages import PAGE_ID_GRAMMAR
 
-# A page's id (§10.4): a lower-case letter, then up to 31 lower-case letters, digits or hyphens.
-PAGE_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# A page's id (§10.4), by the one rule a manifest's pages follow (``manifest_pages.PAGE_ID_GRAMMAR``).
+PAGE_ID = re.compile(PAGE_ID_GRAMMAR)
 
 NOT_A_ROUTER = "The module {module} handed add_routes something that is not a FastAPI APIRouter."
 NOT_A_NAME = ("The module {module} named a {what} {name!r}: a {what} name is a lower-case letter, then up to 31 "
@@ -73,16 +74,23 @@ class ModuleHost:
         self._registry.add_page(self._module_id, page_id)
 
     def add_job(self, name: str, handler: Handler, **options: Any) -> None:
-        """Register ``handler`` on the durable queue under the kind ``<id>:<name>``, with the queue's options."""
+        """Register ``handler`` on the durable queue under the kind ``<id>:<name>``, with the queue's options.
+
+        The registry's own refusals come first (closed, or the same job twice, which must never put a second
+        handler on the queue); then a kind core already has, then the queue's own refusal of the options; the
+        job's name is kept in the registry only once the queue has taken it."""
         kind = self._checked_name(name, "job")
-        self._registry.add_job(self._module_id, name)
-        if kind in registered():
-            raise BuiltInRefused("job", KIND_TAKEN.format(module=self._module_id, name=name, kind=kind))
-        try:
-            job_handler(kind, **options)(handler)
-        except (TypeError, ValueError) as refused:
-            raise BuiltInRefused("job", JOB_REFUSED.format(module=self._module_id, name=name,
-                                                           cause=refused)) from refused
+
+        def admit() -> None:
+            if kind in registered():
+                raise BuiltInRefused("job", KIND_TAKEN.format(module=self._module_id, name=name, kind=kind))
+            try:
+                job_handler(kind, **options)(handler)
+            except (TypeError, ValueError) as refused:
+                raise BuiltInRefused("job", JOB_REFUSED.format(module=self._module_id, name=name,
+                                                               cause=refused)) from refused
+
+        self._registry.add_job(self._module_id, name, admit)
 
     def add_tables(self, metadata: MetaData, migrations: Path) -> None:
         """Register the module's own tables and their migration chain, once (§10.5)."""

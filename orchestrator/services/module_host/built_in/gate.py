@@ -6,6 +6,8 @@
 * the caller is the one ``get_request_context_hybrid`` resolves: a signed-in member, a paired device, a session
   or the local operator. A server key never resolves there (it has a lane of its own, ``core.auth.server_key_gate``),
   so no built-in route is reachable with one; a context that says it is one is refused all the same (403);
+* a context that spans every workspace (``admin_all_workspaces``) is refused (403): a module's routes work in one
+  workspace, and the caller chooses one;
 * the module must be present, allowed and on in the caller's workspace (``packages.package_of``,
   ``states.state_of``, read for that workspace only); otherwise 404, with a sentence saying the module is not on
   in this workspace, as for a page that is not there;
@@ -16,12 +18,14 @@
 the workspace, resolved as the workspace gate resolves it (``visible.caller_role``: the local operator and a super
 admin are the owner; a server key and a caller with no role hold nothing), must hold ``<id>:<name>`` by the role
 rule of D16 (``module_key_held``); otherwise 403 with a plain sentence. It carries the marker the authorization
-sweep reads (``PERMISSION_MARKER_ATTR``, valued ``<id>:<name>``), so a mutating built-in route counts as gated,
-and ``BUILT_IN_GATE_ATTR`` (the module's id), which the mount checks on every route.
+sweep reads (``PERMISSION_MARKER_ATTR``, valued ``<id>:<name>``), so a mutating built-in route counts as gated.
+Each gate it makes is also recorded, by identity, with its module's id and its name; ``gates_of(call)`` reads that
+record, and the mount checks every route with it, so a function that merely carries the marker is no gate.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+import weakref
+from typing import Any, Callable, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -38,24 +42,29 @@ from services.module_host.packages import package_of
 from services.module_host.states import ModuleState, state_of
 from services.module_host.visible import SERVER_KEY_LANE, caller_role
 
-# Stamped on every permission gate a host makes, valued with its module's id: the mount finds it on each route.
-BUILT_IN_GATE_ATTR = "_built_in_module_permission"
+# Every permission gate ``permission_gate`` made, by the callable itself, with its module's id and its name. Weak
+# keys: a gate no route holds any more leaves the record with it.
+_GATES: "weakref.WeakKeyDictionary[Callable[..., Any], Tuple[str, str]]" = weakref.WeakKeyDictionary()
 
 NOT_ON = "The module {module} is not on in this workspace."
 READ_ONLY = "The module {module} is read-only in this workspace: it may be read, and nothing changed. {reason}"
 SERVER_KEY = "A server key cannot reach a module's own routes: sign in as a member of this workspace."
 PERMISSION_DENIED = "Your role in this workspace does not hold {key}, which this needs."
 WORKSPACE_MISMATCH = "Access denied: workspace mismatch"
+ALL_WORKSPACES = "A module's routes work in one workspace at a time: choose a workspace, then ask again."
 
 
 def module_gate(module_id: str) -> Callable[..., RequestContext]:
-    """The dependency every route of ``module_id``'s router runs first: present, allowed and on in the caller's
-    workspace (404 otherwise), and only reads while read-only (403 otherwise)."""
+    """The dependency every route of ``module_id``'s router runs first: no server key and no context spanning
+    every workspace (403), present, allowed and on in the caller's workspace (404 otherwise), and only reads while
+    read-only (403 otherwise)."""
 
     def _gate(request: Request, ctx: RequestContext = Depends(get_request_context_hybrid),
               db: Session = Depends(get_db)) -> RequestContext:
         if getattr(ctx, "auth_type", None) == SERVER_KEY_LANE:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SERVER_KEY)
+        if getattr(ctx, "admin_all_workspaces", False):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ALL_WORKSPACES)
         state = _state(db, ctx, module_id)
         if state is None or not (state.present.value and state.allowed.value and state.on.value):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_ON.format(module=module_id))
@@ -81,9 +90,18 @@ def permission_gate(module_id: str, name: str) -> Callable[..., RequestContext]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PERMISSION_DENIED.format(key=key))
 
     setattr(_dep, PERMISSION_MARKER_ATTR, key)
-    setattr(_dep, BUILT_IN_GATE_ATTR, module_id)
     _dep.__name__ = f"built_in_permission_{_safe(key)}"
+    _GATES[_dep] = (module_id, name)
     return _dep
+
+
+def gates_of(call: Any) -> Optional[Tuple[str, str]]:
+    """``(module_id, name)`` when ``call`` is itself a gate ``permission_gate`` made; None for anything else,
+    whatever attributes it carries."""
+    try:
+        return _GATES.get(call)
+    except TypeError:  # not weakly referenceable or not hashable, so never a gate made here
+        return None
 
 
 def _state(db: Session, ctx: Any, module_id: str) -> Optional[ModuleState]:
@@ -108,5 +126,6 @@ def _safe(text: str) -> str:
 
 
 __all__ = [
-    "BUILT_IN_GATE_ATTR", "NOT_ON", "PERMISSION_DENIED", "READ_ONLY", "SERVER_KEY", "module_gate", "permission_gate",
+    "ALL_WORKSPACES", "NOT_ON", "PERMISSION_DENIED", "READ_ONLY", "SERVER_KEY", "gates_of", "module_gate",
+    "permission_gate",
 ]

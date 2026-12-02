@@ -13,7 +13,8 @@ from __future__ import annotations
 # 'twice'      one module registered the same thing twice (its routes, a page, a job, its tables)
 # 'closed'     a registration after the registry closed, or a mount before it closed
 # 'name'       a permission, page or job name off its form
-# 'route'      a route in a built-in router that is not an HTTP route, or carries no permission gate
+# 'route'      a route in a built-in router that is not an HTTP route, answers OPTIONS, carries no permission
+#              gate, or changes something with only the read key
 # 'job'        the durable queue refused a job's options, or core already has a job of that kind
 # 'tables'     a module's tables or their chain (``built_in/tables.py``)
 BUILT_IN_REFUSAL_CODES = (

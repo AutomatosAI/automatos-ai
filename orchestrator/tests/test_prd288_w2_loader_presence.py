@@ -4,7 +4,9 @@ It is present when its package is loaded on this install (``built_in.registry.is
 manifest names is one the package registered (``registered_pages``). Otherwise the reason says what this build
 lacks: the module's code (``BUILT_IN_NOT_HERE``), or named pages (``PAGES_NOT_HERE``). The rest of presence is
 unchanged: a missing file and an unconfirmed service are still named beside it, and a module of data parts is
-untouched by the registry.
+untouched by the registry. The install request's steps follow it: the built-in step only while this build lacks
+the module's code or pages (``presence.built_in_gap``), so a module whose only gap is its files gets the files
+step alone.
 
 No database: presence reads the package's stored flags and the manifest, never a row.
 """
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from services.module_host import install_request
 from services.module_host.built_in import loader
 from services.module_host.built_in.registry import REGISTRY
 from services.module_host.manifest import parse_manifest
@@ -101,3 +104,21 @@ def test_a_module_of_data_parts_is_unchanged():
     manifest = parse_manifest(h.manifest(h.module_id()))
     assert presence_of(_stored(), manifest).value is True
     assert presence_of(_stored(files=False), manifest).reason == NOT_HERE.format(missing=FILES_MISSING)
+
+
+def _install_steps(manifest) -> list:
+    """The install request's steps for ``manifest``, its files not all stored (the state's other fields unread)."""
+    package = SimpleNamespace(all_files_stored=False, services_confirmed=False, version="1.0.0")
+    return install_request.install_steps(SimpleNamespace(manifest=manifest, package=package))
+
+
+def test_loaded_with_its_pages_a_module_missing_only_its_files_gets_the_files_step_alone():
+    loader.load_built_in_modules([PACKAGE])
+    steps = _install_steps(_manifest(h.data_part("records", h.RECORDS), BOTH_PAGES))
+    assert steps == [install_request.FILES_STEP.format(module=MID)]
+
+
+def test_not_loaded_the_built_in_step_is_still_given():
+    steps = _install_steps(_manifest(h.data_part("records", h.RECORDS), BOTH_PAGES))
+    assert steps == [install_request.FILES_STEP.format(module=MID),
+                     install_request.BUILT_IN_STEP.format(module=MID, version="1.0.0")]

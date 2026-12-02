@@ -8,10 +8,18 @@ package and the cause: the app is never half loaded. Called again once it has ru
 
 ``mount_built_in_routes(app)`` then includes each registered router under ``ids.api_prefix(module_id)``, with the
 module's gate (``gate.module_gate``) as a dependency of the whole router. Before it mounts one it checks every
-route: only HTTP routes the router declares itself (no included router, websocket or plain Starlette route, which
-would not carry the gate), each carrying a permission gate its own module's host made (``ModuleHost.permission``).
-Any other route stops start-up. It mounts a copy of the router's routes as they are then, so a route the module
-adds later is never served.
+route, and any route that fails a check stops start-up:
+
+* it is an HTTP route the router declares itself (no included router, websocket or plain Starlette route, which
+  would not carry the gate);
+* it does not answer OPTIONS: the request context answers OPTIONS with a placeholder that never signed in, and
+  core's middleware answers a CORS preflight with no route;
+* it carries a permission gate its own module's host made (``ModuleHost.permission``), found by identity in the
+  gates' record (``gate.gates_of``), never by an attribute any function could carry;
+* a route with a method that changes something (any method outside ``READ_METHODS``) needs more than ``read``:
+  the role rule gives ``read`` to a viewer, so its own module's gates cannot all be named ``read``.
+
+It mounts a copy of the router's routes as they are then, so a route the module adds later is never served.
 
 With no package named, neither adds a route: the app serves exactly what it serves without built-in code.
 """
@@ -21,14 +29,16 @@ import importlib
 import logging
 import re
 from types import ModuleType
-from typing import Any, Callable, Iterator, Optional, Sequence
+from typing import Any, Callable, FrozenSet, Iterator, Optional, Sequence
 
 from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute, APIRouter
 
 from config import config
+from core.auth.module_key_gate import READ_METHODS
+from modules.policy.roles import MODULE_KEY_READ
 from services.module_host.built_in.errors import BuiltInRefused
-from services.module_host.built_in.gate import BUILT_IN_GATE_ATTR, module_gate
+from services.module_host.built_in.gate import gates_of, module_gate
 from services.module_host.built_in.host import ModuleHost
 from services.module_host.built_in.registry import REGISTRY, Registration
 from services.module_host.errors import ManifestRefused
@@ -38,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 # An absolute, dotted Python package name: identifiers joined by dots, never relative.
 PACKAGE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+# The method a built-in route may not answer: core's middleware answers a CORS preflight with no route.
+OPTIONS_METHOD = "OPTIONS"
 
 NOT_A_PACKAGE_NAME = "BUILT_IN_MODULES names {package!r}, which is not an absolute Python package name."
 CANNOT_IMPORT = "The built-in package {package} could not be imported: {cause}"
@@ -51,6 +63,10 @@ NOT_AN_HTTP_ROUTE = ("The module {module} has a route {path} that is not an HTTP
                      "(an included router, a websocket or a plain Starlette route): it would not carry its gate.")
 NO_PERMISSION_GATE = ("The module {module} has a route {methods} {path} with no permission gate: each route "
                       "declares the key it needs with host.permission(name).")
+ANSWERS_OPTIONS = ("The module {module} has a route {methods} {path} that answers OPTIONS: a built-in route may "
+                   "not, because core answers a browser's preflight itself.")
+WRITES_WITH_READ = ("The module {module} has a route {methods} {path} that changes something and needs only the "
+                    "read key, which a viewer holds: it names another key with host.permission(name).")
 
 
 def load_built_in_modules(packages: Optional[Sequence[str]] = None) -> None:
@@ -84,16 +100,26 @@ def mount_built_in_routes(app: FastAPI) -> None:
 
 def gated_routes(registration: Registration) -> APIRouter:
     """A new router holding the registered router's routes as they are now, each checked (module docstring)."""
-    module_id = registration.module_id
     routes = list(registration.router.routes)
     for route in routes:
-        if not isinstance(route, APIRoute):
-            raise BuiltInRefused("route", NOT_AN_HTTP_ROUTE.format(module=module_id,
-                                                                   path=getattr(route, "path", repr(route))))
-        if not _carries_permission_gate(route, module_id):
-            raise BuiltInRefused("route", NO_PERMISSION_GATE.format(
-                module=module_id, methods="/".join(sorted(route.methods or ())), path=route.path))
+        _check_route(route, registration.module_id)
     return APIRouter(routes=routes)
+
+
+def _check_route(route: Any, module_id: str) -> None:
+    """Refuse ``route`` unless it passes every check the module docstring lists."""
+    if not isinstance(route, APIRoute):
+        raise BuiltInRefused("route", NOT_AN_HTTP_ROUTE.format(module=module_id,
+                                                               path=getattr(route, "path", repr(route))))
+    methods = frozenset(method.upper() for method in route.methods or ())
+    named = {"module": module_id, "methods": "/".join(sorted(methods)), "path": route.path}
+    if OPTIONS_METHOD in methods:
+        raise BuiltInRefused("route", ANSWERS_OPTIONS.format(**named))
+    names = _permission_names(route, module_id)
+    if not names:
+        raise BuiltInRefused("route", NO_PERMISSION_GATE.format(**named))
+    if methods - READ_METHODS and names == {MODULE_KEY_READ}:
+        raise BuiltInRefused("route", WRITES_WITH_READ.format(**named))
 
 
 def _load(name: Any) -> None:
@@ -137,9 +163,11 @@ def _registered(name: str, register: Callable[[ModuleHost], Any], host: ModuleHo
         raise BuiltInRefused("register", REGISTER_FAILED.format(package=name, cause=_cause(error))) from error
 
 
-def _carries_permission_gate(route: APIRoute, module_id: str) -> bool:
-    """Whether a dependency anywhere in ``route``'s tree is a permission gate ``module_id``'s host made."""
-    return any(getattr(call, BUILT_IN_GATE_ATTR, None) == module_id for call in _calls(route.dependant))
+def _permission_names(route: APIRoute, module_id: str) -> FrozenSet[str]:
+    """The names of the permission gates ``module_id``'s host made that sit anywhere in ``route``'s tree, each
+    found by identity (``gate.gates_of``)."""
+    found = (gates_of(call) for call in _calls(route.dependant))
+    return frozenset(gate[1] for gate in found if gate is not None and gate[0] == module_id)
 
 
 def _calls(dependant: Any) -> Iterator[Any]:

@@ -11,12 +11,15 @@ app built here; its package (a manifest naming its two pages) is stored and swit
   answers and the POST is refused (403) with the reason.
 * A server key reaches no built-in route: the real request-context dependency refuses even the module's own
   minted key (401, the route never runs), and a context that says it is a server key is refused by the gate (403).
+* A context that spans every workspace (``admin_all_workspaces``) is refused by the gate (403), with the sentence
+  that a module's routes work in one workspace, even for an owner where the module is on.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the request context stands in
 for the caller except where the server key is sent for real. The global app and registry are left as found.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -193,6 +196,13 @@ def test_not_allowed_any_more_it_is_404(db, ws, module, client_for, monkeypatch)
 def test_a_context_that_is_a_server_key_is_refused_by_the_gate(db, ws, module, client_for):
     answer = client_for(h.server_key(ws)).get(THINGS)
     assert (answer.status_code, answer.json()["detail"]) == (403, gate.SERVER_KEY)
+
+
+def test_a_context_that_spans_every_workspace_is_refused_by_the_gate(db, ws, module, client_for):
+    ctx = replace(h.member(db, ws, "owner")[0], admin_all_workspaces=True)
+    for method in ("get", "post"):
+        answer = getattr(client_for(ctx), method)(THINGS)
+        assert (answer.status_code, answer.json()["detail"]) == (403, gate.ALL_WORKSPACES)
 
 
 class _NoClerk:

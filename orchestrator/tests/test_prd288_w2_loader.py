@@ -8,7 +8,8 @@
   a name that is no package name, no ``MODULE_ID``, a ``MODULE_ID`` that is no module id, no ``register``, a
   ``register`` that raises (the package and the cause named), a second package with the same id (both packages
   named), a page, the routes or a job registered twice, anything registered after the registry closed, and a
-  permission, page or job name off its form, a router that is not one, and a job's options the queue refuses.
+  permission, page or job name off its form, a router that is not one, a job's options the queue refuses, and a
+  job whose kind core already has. A refused job is never kept in the registry, and core's own handler stays.
   A refused load leaves the registry open: the app does not start.
 * ``api_prefix`` is ``/api/m/<namespace>/<slug>``.
 
@@ -30,7 +31,7 @@ from fastapi import APIRouter  # noqa: E402
 
 from config import config  # noqa: E402
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR  # noqa: E402
-from core.jobs.registry import kind_of, registered  # noqa: E402
+from core.jobs.registry import forget, job_handler, kind_of, registered  # noqa: E402
 from services.module_host.built_in import loader  # noqa: E402
 from services.module_host.built_in.errors import BUILT_IN_REFUSAL_CODES, BuiltInRefused  # noqa: E402
 from services.module_host.built_in.host import ModuleHost  # noqa: E402
@@ -219,6 +220,29 @@ def test_a_job_s_options_the_queue_refuses_are_refused_with_its_reason(host):
         host.add_job("quick", sweep, lease_seconds=1)
     assert refused.value.code == "job" and "lease_seconds" in refused.value.message
     assert "acme.names:quick" not in registered()
+    assert REGISTRY.registration("acme.names").jobs == ()
+
+
+async def _core_s_own_handler(job) -> None:
+    """A handler core registered under a kind before the module asked for it."""
+    return None
+
+
+@pytest.fixture
+def taken_kind():
+    """``acme.names:taken`` registered on the durable queue as core's own; taken off after the test."""
+    kind = "acme.names:taken"
+    job_handler(kind)(_core_s_own_handler)
+    yield kind
+    forget(kind)
+
+
+def test_a_job_whose_kind_core_already_has_is_refused_and_never_kept(host, taken_kind):
+    with pytest.raises(BuiltInRefused) as refused:
+        host.add_job("taken", sweep)
+    assert refused.value.code == "job" and taken_kind in refused.value.message
+    assert REGISTRY.registration("acme.names").jobs == ()
+    assert kind_of(taken_kind).handler is _core_s_own_handler
 
 
 def test_a_permission_asked_for_twice_is_one_name_and_each_gate_carries_its_key(host):

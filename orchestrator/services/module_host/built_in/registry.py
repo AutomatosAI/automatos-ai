@@ -100,10 +100,15 @@ class BuiltInRegistry:
         self._change(module_id, f"the page {page_id}", lambda current: page_id in current.pages,
                      lambda current: replace(current, pages=(*current.pages, page_id)))
 
-    def add_job(self, module_id: str, name: str) -> None:
-        """Keep a job name; once for a module."""
-        self._change(module_id, f"the job {name}", lambda current: name in current.jobs,
-                     lambda current: replace(current, jobs=(*current.jobs, name)))
+    def add_job(self, module_id: str, name: str, admit: Callable[[], None]) -> None:
+        """Keep a job name; once for a module. ``admit`` (what puts the job on the durable queue) runs once this
+        registry's own checks have passed and before the name is kept, so a job it refuses is never kept."""
+
+        def change(current: Registration) -> Registration:
+            admit()
+            return replace(current, jobs=(*current.jobs, name))
+
+        self._change(module_id, f"the job {name}", lambda current: name in current.jobs, change)
 
     def add_tables(self, module_id: str, chain: "TableChain") -> None:
         """Keep the module's table chain; once for a module."""
