@@ -46,16 +46,20 @@ def _recent_chat_context(db: Session, workspace_id: UUID, chat_id: Any = None,
     """Recent workspace chat turns, oldest-first, as ``[{role, content}]``.
 
     The executor (Auto-tool) path has no chat_id, so we best-effort read the
-    workspace's most recent messages; an explicit chat_id narrows to one thread.
+    workspace's most recent messages, never a room's (PRD-289: a room's messages
+    are its members'); an explicit chat_id narrows to one thread.
     Parts→text extraction mirrors handlers_search. Best-effort: any failure
     yields no context rather than blocking mission creation.
     """
-    from core.models.core import Message
+    from core.models.core import Chat, Message
+    from core.models.rooms import CHAT_KIND_ROOM
 
     try:
         q = db.query(Message).filter(Message.workspace_id == workspace_id)
         if chat_id:
             q = q.filter(Message.chat_id == chat_id)
+        else:
+            q = q.join(Chat, Chat.id == Message.chat_id).filter(Chat.kind != CHAT_KIND_ROOM)
         rows = q.order_by(Message.created_at.desc()).limit(limit).all()
     except Exception as exc:
         logger.warning("[Missions] could not load chat context: %s", exc)
