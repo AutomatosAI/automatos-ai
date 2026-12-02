@@ -31,6 +31,7 @@ vi.mock('sonner', () => {
 
 import { MarketplacePackagesTab } from '../marketplace-packages-tab'
 import { PackageDetailModal } from '../package-detail-modal'
+import { MODEL_MEMBER_NOTE } from '../package-types'
 import type { MarketplacePackage } from '../package-types'
 
 function pkg(overrides: Partial<MarketplacePackage> = {}): MarketplacePackage {
@@ -132,6 +133,18 @@ describe('PackageDetailModal (US-007)', () => {
     expect(within(setup).getByText('Connect now for store data')).toBeInTheDocument()
     expect(within(setup).getByText("Reports you’ll get")).toBeInTheDocument()
     expect(within(setup).getByText('Weekly Numbers')).toBeInTheDocument()
+  })
+
+  // PRD-287 (D4): a package installs nothing for a model it lists; the list still names the model.
+  it('names a model member, with the one line that it needs a provider key and is not installed', () => {
+    render(<PackageDetailModal pkg={SHOPIFY_MGMT} onClose={() => {}} />)
+
+    const modelGroup = screen.getByTestId('member-group-llm')
+    expect(within(modelGroup).getByText('GPT')).toBeInTheDocument()
+    expect(within(modelGroup).getByTestId('model-member-note')).toHaveTextContent(MODEL_MEMBER_NOTE)
+    expect(MODEL_MEMBER_NOTE).toMatch(/key for its provider/)
+    expect(MODEL_MEMBER_NOTE).toMatch(/does not install it/)
+    expect(within(screen.getByTestId('member-group-agent')).queryByTestId('model-member-note')).not.toBeInTheDocument()
   })
 
   it('install CTA calls the install path and renders the returned manifest', async () => {

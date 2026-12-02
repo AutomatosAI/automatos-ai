@@ -99,6 +99,13 @@ export const MEMBER_TYPE_LABELS: Record<string, { singular: string; plural: stri
   llm: { singular: 'LLM', plural: 'LLMs' },
 }
 
+/**
+ * PRD-287 (D4): a package that lists a model installs nothing for it. The member list still names
+ * the model, with this line: the model runs once the workspace has a key for its provider.
+ */
+export const MODEL_MEMBER_TYPE: MemberType = 'llm'
+export const MODEL_MEMBER_NOTE = 'Needs a key for its provider. This package does not install it.'
+
 export function memberRef(m: PackageMember): string {
   return String(m.ref ?? m.id ?? m.slug ?? '')
 }
