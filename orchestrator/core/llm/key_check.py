@@ -183,7 +183,10 @@ def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
 def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
     """A models-list call on the key's own v1 endpoint, pinned on saas (#873).
 
-    An endpoint that answers 404 to the list has accepted the key and simply has no
+    The key's own endpoint goes through the pinned client where the edition guards it, held to the check's
+    own limits on total time and answer size (``own_server_limits.check_limits``, counted for the workspace
+    the caller named with ``checks_for``), as the check of your own model server's address is, and closed
+    when the check ends. An endpoint that answers 404 to the list has accepted the key and simply has no
     list to give, so the key is saved and the message says it wasn't checked.
     """
     endpoint = base_url or config.AZURE_OPENAI_ENDPOINT
@@ -192,21 +195,34 @@ def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspa
     from openai import OpenAI
     from core.llm.byok_endpoint import endpoint_client
     from core.llm.clients.azure_v1 import v1_base_url
+    from core.llm.own_server_limits import check_limits
 
     kwargs = {"api_key": raw_key, "base_url": v1_base_url(endpoint), "timeout": AZURE_CHECK_TIMEOUT_SECONDS,
               "max_retries": 0}
-    # The key's own endpoint goes through the pinned client where the edition guards it; closed when it ends.
-    with (endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else nullcontext()) as http_client:
+    pinned = endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS, limits=check_limits()) if base_url else nullcontext()
+    with pinned as http_client:
         if http_client:
             kwargs = {**kwargs, "http_client": http_client}
         try:
             with _closing(OpenAI(**kwargs)) as client:
                 client.models.list()
-        except Exception as exc:  # noqa: BLE001 — re-raised unless the endpoint answered 404
-            if getattr(exc, "status_code", None) != 404:
-                raise
-            return NO_MODELS_LIST
+        except Exception as exc:  # noqa: BLE001 — answered or re-raised by _azure_failure
+            return _azure_failure(exc, endpoint)
     return KEY_VALID
+
+
+def _azure_failure(exc: Exception, endpoint: str) -> str:
+    """What a failed Azure models list says: 404 is an endpoint with no list (the key was not checked); a
+    limit the check is held to is a plain sentence (``KeyCheckFailed``), never a refused key; anything else
+    is raised as it is."""
+    from core.llm.own_server_errors import limit_sentence
+
+    if getattr(exc, "status_code", None) == 404:
+        return NO_MODELS_LIST
+    limited = limit_sentence(exc, endpoint)
+    if limited is not None:
+        raise KeyCheckFailed(limited) from exc
+    raise exc
 
 
 _LIVE_CHECKS = {"openai": _check_openai, "anthropic": _check_anthropic, "google": _check_google, "azure": _check_azure}

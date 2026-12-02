@@ -9,8 +9,10 @@ there each call is held to:
 - a thread pool of its own, never the default executor.
 
 The key check, the Test button and the models list have small limits of their own. Each limit says its
-own sentence, naming the host, and the call is sent once. On ``local`` none of it applies, the
-install's own address is never limited, and Azure's pinned calls are held to none of it.
+own sentence, naming the host, and the call is sent once. On ``local`` none of it applies, and the
+install's own address is never limited. Azure's pinned model calls are held to none of it; the key check
+of a key's own Azure endpoint is held to the check's limits (PRD-287), and a limit it reaches is a plain
+sentence, never a refused key.
 
 No network and no real waiting: DNS is faked, the transport below the pin is replaced, and the clock the
 time limit reads is the test's.
@@ -277,16 +279,37 @@ def test_azures_pinned_calls_have_none_of_the_limits(monkeypatch, guarded):
     assert isinstance(transport, pinned_http.PinnedTransport) and transport.limits is None
 
 
-def test_azures_key_check_has_none_of_the_limits(monkeypatch, guarded):
+def test_azures_key_check_is_held_to_the_checks_own_limits(monkeypatch, guarded):
+    """PRD-287: the check now runs with nobody watching (the daily check), so a key's own Azure endpoint
+    is held to the same total time and answer size as the check of your own model server's address."""
     import openai
 
     handed = []
     monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: handed.append(kwargs) or SimpleNamespace(
         models=SimpleNamespace(list=lambda: SimpleNamespace(data=[]))))
 
-    asyncio.run(uak.validate_provider_key("azure", "azure-key-0001", "https://contoso.openai.azure.com/openai/v1/"))
+    with own_server_limits.checks_for("ws-azure"):
+        asyncio.run(uak.validate_provider_key("azure", "azure-key-0001", "https://contoso.openai.azure.com/openai/v1/"))
 
-    assert handed[0]["http_client"]._transport.limits is None
+    limits = handed[0]["http_client"]._transport.limits
+    assert limits == own_server_limits.check_limits("ws-azure")
+    assert (limits.max_seconds, limits.max_bytes) == (own_server_limits.CHECK_MAX_SECONDS,
+                                                      own_server_limits.CHECK_MAX_BYTES)
+
+
+def test_a_limit_the_azure_key_check_reaches_is_a_plain_sentence_never_a_refused_key(monkeypatch, guarded):
+    import openai
+
+    def _too_many(**_kwargs):
+        raise pinned_http.TooManyCalls("in flight")
+
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: SimpleNamespace(models=SimpleNamespace(list=_too_many)))
+
+    result = asyncio.run(uak.validate_provider_key("azure", "azure-key-0001", "https://contoso.openai.azure.com/openai/v1/"))
+
+    assert result.valid is False and result.failure == "check"
+    assert result.message == own_server_errors.limit_sentence(pinned_http.TooManyCalls("in flight"),
+                                                              "https://contoso.openai.azure.com/openai/v1/")
 
 
 def test_a_workspaces_own_server_call_is_held_to_the_settings(monkeypatch, guarded):

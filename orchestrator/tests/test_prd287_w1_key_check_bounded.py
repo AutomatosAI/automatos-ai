@@ -4,16 +4,21 @@
   Anthropic's, the OpenAI-compatible providers', Azure's (and the pinned HTTP client of a key's own
   Azure endpoint), and the models list a server's address is asked for. (Google's check already closes
   its client: ``test_1169_google_genai_sdk``.)
+* A check nobody watches (the daily check, the second check after a refused call: both go through
+  ``key_refusals.check_and_record``) has ``KEY_CHECK_DEADLINE_SECONDS`` to answer. Past it the check could
+  not run: nothing is written, as for a provider that cannot be reached. (Azure's check is held to the
+  check's own limits on total time and answer size: ``test_prd285_w4_call_limits``.)
 """
 from __future__ import annotations
 
 import sys
+import threading
 import types
 from types import SimpleNamespace
 
 import pytest
 
-from core.llm import key_check
+from core.llm import key_check, key_refusals
 
 RAW_KEY = "sk-prd287-bounded-example-0000"
 AZURE_RESOURCE = "https://example.openai.azure.com"
@@ -112,3 +117,58 @@ def test_the_models_list_a_servers_address_is_asked_for_closes_its_client(sdk, f
     else:
         assert fetch_model_list("https://models.example.com/v1", RAW_KEY, 5.0).data == []
     assert len(sdk.built) == 1 and sdk.built[0].closed >= 1
+
+
+# ── a check nobody watches has a deadline ───────────────────────────────────
+
+
+class _WritesDB:
+    def __init__(self):
+        self.executed, self.commits = [], 0
+
+    def execute(self, *args):
+        self.executed.append(args)
+
+    def commit(self):
+        self.commits += 1
+
+
+def _saved_row():
+    return SimpleNamespace(id=7, workspace_id="ws-deadline", provider="openai", encrypted_key=RAW_KEY,
+                           base_url=None, provider_workspace_id=None)
+
+
+@pytest.fixture
+def stored_as_is(monkeypatch):
+    monkeypatch.setattr("core.credentials.encryption.get_encryption_service",
+                        lambda: SimpleNamespace(decrypt=lambda stored: stored))
+
+
+def test_a_check_past_its_deadline_writes_nothing(monkeypatch, stored_as_is):
+    release = threading.Event()
+
+    async def _stuck(*_args, **_kwargs):
+        release.wait(5)  # a provider that does not answer; released when the test ends
+        return key_check.ApiKeyValidation(valid=False, message="Invalid key: refused", failure=key_check.FAILED_KEY)
+
+    monkeypatch.setattr(key_check, "validate_provider_key", _stuck)
+    monkeypatch.setattr(key_refusals, "KEY_CHECK_DEADLINE_SECONDS", 0.05)
+    db = _WritesDB()
+    try:
+        assert key_refusals.check_and_record(db, _saved_row()) is None
+    finally:
+        release.set()
+    assert db.executed == [] and db.commits == 0
+
+
+def test_a_check_inside_its_deadline_writes_its_state(monkeypatch, stored_as_is):
+    async def _refused(*_args, **_kwargs):
+        return key_check.ApiKeyValidation(valid=False, message="Invalid key: refused", failure=key_check.FAILED_KEY)
+
+    monkeypatch.setattr(key_check, "validate_provider_key", _refused)
+    db = _WritesDB()
+
+    assert key_refusals.check_and_record(db, _saved_row()) == "refused"
+    ((_statement, values),) = db.executed
+    assert (values["id"], values["workspace_id"], values["check_status"]) == (7, "ws-deadline", "refused")
+    assert db.commits == 1
