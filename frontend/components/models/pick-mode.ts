@@ -1,6 +1,7 @@
 /**
  * PRD-287 §4.4 — how the list is picked from: one model (the popup behind the closed field), or
- * several with tick boxes and an optional maximum (the several-at-once form).
+ * several with tick boxes and an optional maximum (the several-at-once form), or nothing at all:
+ * the list read and searched in a page (Settings → Models, "All models", §4.5).
  */
 import type { KeyboardEvent } from 'react'
 
@@ -10,9 +11,14 @@ import type { CatalogModel, ModelRoute, ModelValue } from './model-types'
 export type PickMode =
   | { kind: 'one'; current: ModelValue | null; onPick: (model: CatalogModel) => void }
   | { kind: 'many'; selected: readonly ModelRoute[]; max: number | null; onToggle: (model: CatalogModel) => void }
+  | { kind: 'read' }
+
+/** The list to read: no pick button, no tick box, no "Choose this model". */
+export const READ_ONLY: PickMode = { kind: 'read' }
 
 /** The model in use (one) or ticked (many). */
 export function isPicked(mode: PickMode, model: CatalogModel): boolean {
+  if (mode.kind === 'read') return false
   if (mode.kind === 'one') return isSameRoute(mode.current, model)
   return mode.selected.some((route) => isSameRoute(route, model))
 }

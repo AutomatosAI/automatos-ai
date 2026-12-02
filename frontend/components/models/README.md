@@ -74,10 +74,10 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-details.tsx` | A model's details, facts only. |
 | `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |
 | `model-multi-picker.tsx` | The several-at-once form. |
-| `pick-mode.ts` | One or many; what is picked; the arrow-key walk. |
+| `pick-mode.ts` | One, many, or `READ_ONLY` (the list read in a page: Settings → Models' All models); what is picked; the arrow-key walk. |
 
 The key form is `components/settings/api-key-form.tsx` (with `api-key-fields.tsx` and
-`use-add-api-key.ts`), shared with Settings' Add API Key dialog.
+`use-add-api-key.ts`), shared with Settings' Add key and Replace dialogs (Settings → Models).
 
 Tests are in `__tests__/`, over an apiClient double that answers the routes in their wire shapes
 (`catalog-world.ts`).
