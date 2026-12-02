@@ -95,7 +95,6 @@ class ModelConfiguration:
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
-    fallback_model_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -106,7 +105,6 @@ class ModelConfiguration:
             "top_p": self.top_p,
             "frequency_penalty": self.frequency_penalty,
             "presence_penalty": self.presence_penalty,
-            "fallback_model_id": self.fallback_model_id,
         }
 
     @staticmethod
@@ -120,7 +118,6 @@ class ModelConfiguration:
             top_p=data.get("top_p", 1.0),
             frequency_penalty=data.get("frequency_penalty", 0.0),
             presence_penalty=data.get("presence_penalty", 0.0),
-            fallback_model_id=data.get("fallback_model_id"),
         )
 
     @staticmethod
@@ -694,24 +691,6 @@ class AgentFactory:
 
             if auto_verify:
                 verification_result = await self._verify_llm_connection(llm_manager)
-                if not verification_result["success"] and model_config.fallback_model_id:
-                    self.logger.warning(
-                        f"Primary model '{model_config.model_id}' failed, trying fallback '{model_config.fallback_model_id}'"
-                    )
-                    fallback_config = ModelConfiguration(
-                        provider=model_config.provider,
-                        model_id=model_config.fallback_model_id,
-                        temperature=model_config.temperature,
-                        max_tokens=model_config.max_tokens,
-                    )
-                    llm_manager, resolved = await self._create_llm_manager(
-                        fallback_config, db_agent.name, workspace_id=db_agent.workspace_id, agent_id=db_agent.id,
-                    )
-                    verification_result = await self._verify_llm_connection(llm_manager)
-                    if verification_result["success"]:
-                        db_agent.model_config = fallback_config.to_dict()
-                        self.db_session.commit()
-
                 if not verification_result["success"]:
                     self.db_session.delete(db_agent)
                     self.db_session.commit()

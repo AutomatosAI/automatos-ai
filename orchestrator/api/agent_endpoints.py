@@ -561,8 +561,7 @@ def update_agent_model_config(
         "max_tokens": 8000,
         "top_p": 1.0,
         "frequency_penalty": 0.0,
-        "presence_penalty": 0.0,
-        "fallback_model_id": "google/gemini-2.5-flash"
+        "presence_penalty": 0.0
     }
     
     The body replaces the whole model_config, so one naming no model_id is refused
