@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from services.module_host.built_in.errors import BuiltInRefused
 from services.module_host.built_in.tables import (
     CONNECTION_ATTRIBUTE,
+    SCHEMA_ATTRIBUTE,
     TableChain,
     chain_config,
     checked_chain,
@@ -162,6 +163,7 @@ def test_a_chain_at_its_head_does_nothing(pg):
 def test_a_chain_moves_from_its_first_revision_to_its_second(pg):
     first = chain_config(_alpha())
     first.attributes[CONNECTION_ATTRIBUTE] = pg
+    first.attributes[SCHEMA_ATTRIBUTE] = pg.execute(sa.text("SELECT current_schema()")).scalar_one()
     command.upgrade(first, ALPHA_FIRST)
     assert _columns(pg, ALPHA_ITEMS) == ["id", "name", "workspace_id"]
     assert _versions(pg, ALPHA_VERSION) == [ALPHA_FIRST]

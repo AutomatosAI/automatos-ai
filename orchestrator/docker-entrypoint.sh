@@ -11,6 +11,9 @@
 #      when seed_fingerprint.loader changed (PRD-262 US-031); `migrate`, the full one
 #   5. Ensures the local-edition workspace and operator exist (local only)
 # Steps 1-3 are the migration step; 4-5 run only where a flag below asks.
+# When BUILT_IN_MODULES is set, each built-in module's own migration chain runs
+# inside the migration step, after core's migrations
+# (scripts/upgrade_built_in_chains.py); a failed chain stops the boot.
 #
 # The image carries this script as its ENTRYPOINT. How it runs:
 #

@@ -6,10 +6,12 @@ after them, and only when ``BUILT_IN_MODULES`` names a package: it loads the bui
 then runs every chain they registered (``services.module_host.built_in.tables.upgrade_chains``), each in one
 transaction, on core's database.
 
-* One line per chain it ran, naming the module. A chain already at its head does nothing, so a second run is safe.
+* When every chain ran: one line per chain, naming the module. A chain already at its head does nothing, so a
+  second run is safe.
 * No built-in module, or none with tables: it prints nothing, exits 0 and never connects to the database.
 * A module that cannot be loaded or whose chain fails: the refusal, naming the module, on stderr, and exit 1, so
-  the boot stops as it does when a core migration fails.
+  the boot stops as it does when a core migration fails. Nothing goes to stdout then; when chains before the
+  failing one ran, the refusal's last sentence names those modules, whose tables stay at their head.
 
 Usage: python -m scripts.upgrade_built_in_chains   (from /app, as the entrypoint runs it)
 """

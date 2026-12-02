@@ -15,7 +15,8 @@ Pure checks, no database. Pinned:
 * ``check_files`` refuses a file the manifest does not list, a file whose text does not match its sha256 and a file
   that is not text; ``files_complete`` answers whether every listed file is given;
 * ``ids``: the page, the cluster namespace (at most 63 characters) and a permission key's name; a namespace holds
-  no hyphen, so two different valid ids never share a cluster namespace (``a-b.c`` and ``a.b-c`` would have).
+  no hyphen, so two different valid ids never share a cluster namespace (``a-b.c`` and ``a.b-c`` would have); a
+  slug holds single hyphens only (``a.b-c-d``, never ``a.b--c``).
 """
 from __future__ import annotations
 
@@ -379,6 +380,16 @@ def test_a_namespace_holds_no_hyphen_and_the_slug_may():
             ids.cluster_namespace(text)
         assert refused.value.code == "id" and f'"{text}"' in refused.value.message
     assert ids.cluster_namespace("a.b-c") == "automatos-m-a-b-c"
+
+
+def test_a_slug_holds_single_hyphens_only():
+    assert ids.is_module_id("a.b-c") and ids.is_module_id("a.b-c-d")
+    for text in ("a.b--c", "acme.ex--ample", "a.b-c--d"):
+        assert not ids.is_module_id(text), text
+        with pytest.raises(ManifestRefused) as refused:
+            ids.parse_module_id(text)
+        assert refused.value.code == "id" and "single hyphens" in refused.value.message
+        assert f'"{text}"' in refused.value.message
 
 
 def test_two_different_valid_ids_never_share_a_cluster_namespace():

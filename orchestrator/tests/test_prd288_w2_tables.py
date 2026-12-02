@@ -4,20 +4,26 @@ No database here (``test_prd288_w2_tables_chains.py`` runs the chains on Postgre
 
 * ``table_prefix`` and ``version_table_of`` are named from the id, ``m_<namespace>__<slug>__``, the slug's hyphens
   written as single underscores; the version table of the longest id the grammar allows is exactly Postgres's 63
-  characters. A slug with two hyphens in a row cannot have tables (it would write the double underscore).
+  characters. A slug with two hyphens in a row is no module id (``a.b--c``), so no prefix holds a third double
+  underscore.
 * No module's table prefix is the start of another module's prefix, version table or tables, ``a.b`` beside
   ``a.b-c`` included, so no special case is needed for two modules side by side.
 * ``checked_chain`` refuses, each with a sentence naming what it refused: core's ``Base.metadata``, something that
   is not MetaData, a table off the prefix or the name grammar (two underscores in a row, one at the end), a table
   named like the version table, a table in another schema, a name longer than Postgres keeps, a migrations folder
   that does not exist, and a text that is no module id.
-* ``upgrade_chains`` refuses two chains of one module before it connects; with no chain it never connects.
+* ``upgrade_chains`` refuses two chains of one module before it connects; with no chain it never connects. Each
+  chain's transaction takes the chains' advisory lock (``CHAIN_LOCK_KEY``, no other lock's key) as its first
+  statement.
+* ``refuse_strays`` counts a made or dropped table as the module's only in the connection's default schema: a
+  module-named table in another schema is refused, whatever the default schema is called.
 * A chain's Alembic config reads only its own folder (alpha's two revisions, none of core's); core's single-head
   test and ``scripts/alembic_heads.py`` still read only ``alembic/versions``, whose one head is unchanged.
 """
 from __future__ import annotations
 
 import dataclasses
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -26,6 +32,8 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Column, Integer, MetaData, Table
 
 from core.database.base import Base
+from core.database.boot_lock import BOOT_LOCK_ID
+from core.jobs.leadership import SCHEDULER_LOCK_KEY
 from scripts.alembic_heads import VERSIONS_DIR, heads, read_graph
 from services.module_host.built_in import tables
 from services.module_host.built_in.errors import BuiltInRefused
@@ -35,6 +43,7 @@ from services.module_host.built_in.tables import (
     chain_config,
     checked_chain,
     is_table_of,
+    refuse_strays,
     table_prefix,
     upgrade_chains,
     version_table_of,
@@ -112,13 +121,14 @@ def test_no_modules_table_prefix_is_the_start_of_another_modules_names():
                 assert not is_table_of(prefix, prefixes[other] + name), (module_id, other, name)
 
 
-def test_a_slug_with_two_hyphens_in_a_row_cannot_have_tables():
-    """``a.b--c`` is a valid id, but its prefix would be ``m_a__b__c__``, which starts with ``a.b``'s."""
-    assert is_module_id("a.b--c")
+def test_a_slug_with_two_hyphens_in_a_row_is_no_module_id():
+    """Its prefix would be ``m_a__b__c__``, which starts with ``a.b``'s: the id grammar refuses it, so no prefix
+    can be one."""
+    assert not is_module_id("a.b--c")
     with pytest.raises(BuiltInRefused) as refused:
         table_prefix("a.b--c")
     assert refused.value.code == "id"
-    assert "Module a.b--c cannot have tables: its slug has two hyphens in a row" in refused.value.message
+    assert "is not a module id" in refused.value.message
 
 
 def test_a_text_that_is_no_module_id_is_refused():
@@ -232,6 +242,53 @@ def test_a_shorter_id_and_a_longer_one_have_their_tables_side_by_side():
     alpha = checked_chain(ALPHA_ID, alpha_metadata(), ALPHA_MIGRATIONS)
     assert tables._checked_apart((shorter, alpha)) == (shorter, alpha)
     assert tables._checked_apart((alpha, shorter)) == (alpha, shorter)
+
+
+class _Recording:
+    """A connection that records each statement it is given."""
+
+    def __init__(self, events: list) -> None:
+        self.events = events
+
+    def execute(self, statement, params=None):
+        self.events.append(("execute", str(statement), params))
+
+
+class _Engine:
+    """An engine whose one transaction is a recording connection."""
+
+    def __init__(self, events: list) -> None:
+        self.events = events
+
+    @contextmanager
+    def begin(self):
+        yield _Recording(self.events)
+
+
+def test_each_chain_takes_the_chains_lock_as_its_transactions_first_statement(monkeypatch):
+    events: list = []
+    monkeypatch.setattr(tables, "upgrade_chain", lambda chain, connection: events.append(("upgrade", chain.module_id)))
+    chain = checked_chain(ALPHA_ID, alpha_metadata(), ALPHA_MIGRATIONS)
+    assert tables._upgrade_one(_Engine(events), chain) == ALPHA_ID
+    assert events[0][0] == "execute" and "pg_advisory_xact_lock" in events[0][1]
+    assert events[0][2] == {"key": tables.CHAIN_LOCK_KEY}
+    assert events[1:] == [("upgrade", ALPHA_ID)]
+    assert tables.CHAIN_LOCK_KEY not in (BOOT_LOCK_ID, SCHEDULER_LOCK_KEY) and tables.CHAIN_LOCK_KEY > 2**31
+
+
+def test_a_module_named_table_in_another_schema_is_not_the_modules():
+    chain = checked_chain(ALPHA_ID, alpha_metadata(), ALPHA_MIGRATIONS)
+    default = "tenant"
+    own = frozenset({(default, ALPHA_ITEMS), (default, ALPHA_VERSION)})
+    refuse_strays(chain, frozenset(), own, default)
+    for schema in ("elsewhere", "public"):
+        other = (schema, ALPHA_ITEMS)
+        with pytest.raises(BuiltInRefused) as made:
+            refuse_strays(chain, frozenset(), own | {other}, default)
+        assert f'migrations made the table "{schema}.{ALPHA_ITEMS}"' in made.value.message
+        with pytest.raises(BuiltInRefused) as dropped:
+            refuse_strays(chain, own | {other}, own, default)
+        assert f'migrations dropped the table "{schema}.{ALPHA_ITEMS}"' in dropped.value.message
 
 
 def test_a_chain_built_by_hand_is_checked_again(no_database):

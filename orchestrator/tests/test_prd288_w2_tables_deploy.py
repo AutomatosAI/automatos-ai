@@ -6,7 +6,8 @@ modules of ``tests/fixtures/prd288_chains``:
 * With no built-in module it prints nothing, exits 0 and never connects to the database.
 * It runs each chain to its head, one line per chain naming the module; run again, it changes nothing.
 * A chain that fails: exit 1 with the module named, and nothing of that chain's run is kept; a chain before it
-  stays at its head. A module that cannot be loaded: exit 1 with the refusal.
+  stays at its head, and the refusal names it as already at its head. A module that cannot be loaded: exit 1 with
+  the refusal.
 
 These tests commit, so each drops every table it may have made, and every version table, in a ``finally``
 (``tests/test_prd273_w1_table_map.py`` fails on a table it finds that is not classified).
@@ -161,6 +162,8 @@ def test_a_failing_chain_exits_1_naming_its_module_and_keeps_nothing_of_its_run(
     assert out == ""
     assert f"upgrade_built_in_chains: Module {STRAY_ID}'s migrations made the table" in err
     assert STRAY_TABLE in err
+    assert (f"nothing of that run was kept. The modules whose chains ran before it are already at their head: "
+            f"{ALPHA_ID}.\n") in err
     assert not _has(clean, STRAY_TABLE) and not _has(clean, STRAY_VERSION)
     # The chain before it ran in its own transaction, and stays at its head.
     assert _versions(clean, ALPHA_VERSION) == [ALPHA_SECOND]
@@ -168,7 +171,7 @@ def test_a_failing_chain_exits_1_naming_its_module_and_keeps_nothing_of_its_run(
 
 def test_a_module_that_cannot_be_loaded_exits_1_with_the_refusal(monkeypatch, capsys, database_url):
     def _refuse():
-        raise BuiltInRefused("import", "The built-in package prd288_missing could not be imported.")
+        raise BuiltInRefused("package", "The built-in package prd288_missing could not be imported.")
 
     _serve(monkeypatch, database_url, (), load=_refuse)
     assert script.main() == 1

@@ -7,7 +7,7 @@ its one Alembic head lives in ``alembic/versions``. A built-in module's tables s
   core's ``create_all``, never by the module's chain.
 * **Named from the id.** Every table is ``m_<namespace>__<slug>__<name>``: a double underscore after the namespace
   and after the slug, the slug's hyphens written as single underscores, and a name of single underscores only. A
-  namespace holds no underscore and a slug no underscore and (for a module with tables) no two hyphens in a row, so
+  namespace holds no underscore and a slug no underscore and no two hyphens in a row (``ids.SLUG_GRAMMAR``), so
   the two double underscores always mark where the id ends: no module's prefix is the start of another's, and no
   module's table can fall inside another's names. Tables are in the default schema (where erasure finds a table
   with a ``workspace_id`` column, ``services/workspace_purge.py``). The version table is
@@ -17,8 +17,11 @@ its one Alembic head lives in ``alembic/versions``. A built-in module's tables s
   ``alembic_module_chains/`` (``CHAIN_ENVIRONMENT``), which takes the chain from ``Config.attributes``, never reads
   core's ``alembic/versions`` and never writes core's ``alembic_version``.
 * **Run with core's.** ``upgrade_chains`` runs each chain to its head, each in one transaction, after core's
-  migrations (``scripts/upgrade_built_in_chains.py``, called by ``docker-entrypoint.sh``). A chain whose migrations
-  make or drop a table that is not its own is refused and rolled back (``refuse_strays``).
+  migrations (``scripts/upgrade_built_in_chains.py``, called by ``docker-entrypoint.sh``). Each transaction first
+  takes one advisory lock (``CHAIN_LOCK_KEY``), so two replicas booting together run the chains one after the
+  other. A chain whose migrations make or drop a table that is not its own (in the connection's default schema
+  and named by the rule) is refused and rolled back (``refuse_strays``). When a chain fails, the refusal names the
+  modules whose chains ran before it and are already at their head.
 
 A module author writes a revision with Alembic's own command on the chain's config, so the new file lands in the
 module's folder and chains onto that folder's head::
@@ -53,7 +56,8 @@ CHAIN_ENVIRONMENT = ORCHESTRATOR / "alembic_module_chains"
 # Core's own alembic.ini: its address is the fallback core's alembic/env.py uses when DATABASE_URL is unset.
 CORE_ALEMBIC_INI = ORCHESTRATOR / "alembic.ini"
 TABLE_PREFIX_START = "m_"
-# Marks where the namespace ends and where the slug ends; a table's name never holds it.
+# Marks where the namespace ends and where the slug ends; a table's name never holds it, nor (written with single
+# underscores) does a slug, which never holds two hyphens in a row.
 ID_PART_END = "__"
 SLUG_HYPHEN, SLUG_HYPHEN_WRITTEN = "-", "_"
 VERSION_TABLE_END = "version"
@@ -65,6 +69,14 @@ TABLES_CODE = "tables"
 # The keys of Config.attributes the chain environment reads.
 CHAIN_ATTRIBUTE = "chain"
 CONNECTION_ATTRIBUTE = "connection"
+SCHEMA_ATTRIBUTE = "schema"
+# One advisory lock for every module chain on the install, taken first in each chain's transaction: two replicas
+# booting together then run the chains one after the other, so the before/after table comparison
+# (``refuse_strays``) never sees another run's tables. Above 2**31, so no ``hashtext`` key elsewhere can equal it.
+CHAIN_LOCK_KEY = 2_880_000_001
+_CHAIN_LOCK = text("SELECT pg_advisory_xact_lock(:key)")
+_CURRENT_SCHEMA = text("SELECT current_schema()")
+ALREADY_AT_HEAD = "The modules whose chains ran before it are already at their head: {modules}."
 # A table's name after its prefix: a lower-case letter, then lower-case letters, digits and single underscores,
 # never two underscores in a row and never one at the end.
 _TABLE_NAME = re.compile(r"[a-z](?:_?[a-z0-9])*")
@@ -90,17 +102,12 @@ class TableChain:
 
 def table_prefix(module_id: str) -> str:
     """The prefix of every table of the module, ``m_<namespace>__<slug>__`` with the slug's hyphens written as
-    single underscores; ``BuiltInRefused`` ('id') for a text that is no module id, or for a slug with two hyphens in
-    a row, which would write the double underscore that marks where the slug ends."""
+    single underscores; ``BuiltInRefused`` ('id') for a text that is no module id."""
     try:
         parsed = parse_module_id(module_id)
     except ManifestRefused as refused:
         raise BuiltInRefused(ID_CODE, refused.message) from refused
     slug = parsed.slug.replace(SLUG_HYPHEN, SLUG_HYPHEN_WRITTEN)
-    if ID_PART_END in slug:
-        raise BuiltInRefused(ID_CODE, (
-            f"Module {module_id} cannot have tables: its slug has two hyphens in a row, which would write the double "
-            "underscore that marks where a slug ends in a table's name."))
     return f"{TABLE_PREFIX_START}{parsed.namespace}{ID_PART_END}{slug}{ID_PART_END}"
 
 
@@ -188,9 +195,11 @@ def _ini_value(path: Path) -> str:
 
 def upgrade_chain(chain: TableChain, connection: Connection) -> None:
     """Run one chain to its head on ``connection``. Inside a transaction the caller began, Alembic begins none of
-    its own, so the caller's commit or rollback decides what is kept."""
+    its own, so the caller's commit or rollback decides what is kept. The connection's default schema is read once
+    here and handed to the environment, where ``refuse_strays`` counts only tables in it as the module's."""
     alembic_config = chain_config(chain)
     alembic_config.attributes[CONNECTION_ATTRIBUTE] = connection
+    alembic_config.attributes[SCHEMA_ATTRIBUTE] = connection.execute(_CURRENT_SCHEMA).scalar_one()
     command.upgrade(alembic_config, UPGRADE_TARGET)
 
 
@@ -200,21 +209,37 @@ def upgrade_chains(chains: Sequence[TableChain], url: Optional[str] = None) -> T
     A chain already at its head does nothing, so running it again is safe. With no chain it returns at once and
     never connects. Chains are checked again first, and two that claim the same module or the same table names
     are refused before anything runs. A chain that fails raises ``BuiltInRefused`` naming its module; the chains
-    before it stay at their head."""
+    before it stay at their head, and the refusal names them too."""
     checked = _checked_apart(chains)
     if not checked:
         return ()
     engine = create_app_engine(_database_url(url), poolclass=pool.NullPool)
     try:
-        return tuple(_upgrade_one(engine, chain) for chain in checked)
+        return _upgrade_in_order(engine, checked)
     finally:
         engine.dispose()
 
 
+def _upgrade_in_order(engine: Engine, chains: Sequence[TableChain]) -> Tuple[str, ...]:
+    """Each chain to its head in turn; a refusal adds the modules already at their head (none: left as it is)."""
+    done: Tuple[str, ...] = ()
+    for chain in chains:
+        try:
+            done = (*done, _upgrade_one(engine, chain))
+        except BuiltInRefused as refused:
+            if not done:
+                raise
+            raise BuiltInRefused(refused.code, (
+                f"{refused.message} {ALREADY_AT_HEAD.format(modules=', '.join(done))}")) from refused
+    return done
+
+
 def _upgrade_one(engine: Engine, chain: TableChain) -> str:
-    """One chain to its head in one transaction; ``BuiltInRefused`` naming the module when it fails."""
+    """One chain to its head in one transaction, under the chains' advisory lock (``CHAIN_LOCK_KEY``), taken as the
+    transaction's first statement; ``BuiltInRefused`` naming the module when it fails."""
     try:
         with engine.begin() as connection:
+            connection.execute(_CHAIN_LOCK, {"key": CHAIN_LOCK_KEY})
             upgrade_chain(chain, connection)
     except BuiltInRefused:
         raise
@@ -254,12 +279,18 @@ def relations_of(connection: Connection) -> FrozenSet[Tuple[str, str]]:
     return frozenset((row[0], row[1]) for row in connection.execute(_RELATIONS))
 
 
-def refuse_strays(chain: TableChain, before: FrozenSet[Tuple[str, str]], after: FrozenSet[Tuple[str, str]]) -> None:
-    """Refuse a chain whose migrations made or dropped a table that is not its own (``is_table_of``): raised inside
-    the chain's transaction, so nothing of the run is kept."""
+def refuse_strays(chain: TableChain, before: FrozenSet[Tuple[str, str]], after: FrozenSet[Tuple[str, str]],
+                  default_schema: str) -> None:
+    """Refuse a chain whose migrations made or dropped a table that is not its own: its own is in
+    ``default_schema`` (the connection's) and named by the rule (``is_table_of``); a module-named table in another
+    schema is not. Raised inside the chain's transaction, so nothing of the run is kept."""
     prefix = table_prefix(chain.module_id)
-    made = sorted(f"{schema}.{name}" for schema, name in after - before if not is_table_of(prefix, name))
-    dropped = sorted(f"{schema}.{name}" for schema, name in before - after if not is_table_of(prefix, name))
+
+    def stray(schema: str, name: str) -> bool:
+        return schema != default_schema or not is_table_of(prefix, name)
+
+    made = sorted(f"{schema}.{name}" for schema, name in after - before if stray(schema, name))
+    dropped = sorted(f"{schema}.{name}" for schema, name in before - after if stray(schema, name))
     if made:
         raise BuiltInRefused(TABLES_CODE, (
             f"Module {chain.module_id}'s migrations made the table {_named(made[0])}, which is not named "
@@ -271,7 +302,8 @@ def refuse_strays(chain: TableChain, before: FrozenSet[Tuple[str, str]], after: 
 
 
 __all__ = [
-    "CHAIN_ATTRIBUTE", "CHAIN_ENVIRONMENT", "CONNECTION_ATTRIBUTE", "POSTGRES_NAME_MAX", "TableChain",
+    "CHAIN_ATTRIBUTE", "CHAIN_ENVIRONMENT", "CHAIN_LOCK_KEY", "CONNECTION_ATTRIBUTE", "POSTGRES_NAME_MAX",
+    "SCHEMA_ATTRIBUTE", "TableChain",
     "chain_config", "checked_chain", "is_table_of", "refuse_strays", "relations_of", "table_prefix", "upgrade_chain",
     "upgrade_chains", "version_table_of",
 ]
