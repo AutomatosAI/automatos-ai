@@ -252,8 +252,7 @@ describe('the Automatos Cloud tab in Settings', () => {
     renderWithClient(<SettingsPanel />)
 
     expect(await screen.findByRole('button', { name: 'Automatos Cloud' })).toBeInTheDocument()
-    // PRD-288 US-106 put Modules right after Appearance; Automatos Cloud follows it.
-    expect(tabLabels().indexOf('Automatos Cloud')).toBe(tabLabels().indexOf('Modules') + 1)
+    expect(tabLabels().indexOf('Automatos Cloud')).toBe(tabLabels().indexOf('Appearance') + 1)
     expect(screen.getByTestId('active-tab')).toHaveTextContent('automatos-cloud')
     expect(await screen.findByTestId('automatos-cloud-url')).toHaveTextContent(CLOUD_URL)
     expect(LOCAL_EDITION_SETTINGS_TABS.has('automatos-cloud')).toBe(true)

@@ -103,8 +103,8 @@ export function SettingsPanel() {
     { value: 'voice', label: 'Voice', icon: Mic },
     { value: 'socials', label: 'Socials', icon: Share2 },
     { value: 'appearance', label: 'Appearance', icon: Palette },
-    { value: 'modules', label: 'Modules', icon: Package },
     { value: 'automatos-cloud', label: 'Automatos Cloud', icon: Cloud },  // useHasAutomatosCloudTab decides
+    { value: 'modules', label: 'Modules', icon: Package },
     { value: 'widget-sdk', label: 'Widget SDK', icon: Puzzle },
   ]
   const tabs = (isLocal ? allTabs.filter((tab) => LOCAL_EDITION_SETTINGS_TABS.has(tab.value)) : allTabs)
