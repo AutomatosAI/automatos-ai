@@ -1,7 +1,8 @@
 """PRD-289 §5.3, §5.11: a schedule is set from a room's live turn, and the room's later run never waits for a person.
 
-* ``platform_schedule_task`` and ``platform_cancel_scheduled_task`` are allowed in a room's live turn and refused
-  in its later run, with their own sentence; outside a room they run as before.
+* ``platform_schedule_task`` and ``platform_cancel_scheduled_task``, ``platform_create_watch`` and
+  ``platform_cancel_watch`` are allowed in a room's live turn and refused in its later run, with their own
+  sentence; outside a room they run as before.
 * In a later run no call carries a person key it was handed: no person drives it.
 * In a later run, a call that would wait on a card or a question is refused with one sentence, and no grant is
   made: the card's two entries (``attach_ask_grant``, ``issue_tool_grant``) refuse; a yes given in the live turn
@@ -47,8 +48,8 @@ def _passed_on(action, params, mark=None):
 
 # ── the class ─────────────────────────────────────────────────────────────────
 
-def test_setting_and_cancelling_a_schedule_are_their_own_class():
-    assert STARTED_FROM_A_LIVE_TURN == {SCHEDULE, CANCEL}
+def test_setting_and_cancelling_a_schedule_or_a_watch_are_their_own_class():
+    assert STARTED_FROM_A_LIVE_TURN == {SCHEDULE, CANCEL, "platform_create_watch", "platform_cancel_watch"}
     assert ROOM_CLASSES["allowed in the live turn, refused in a later run"] == STARTED_FROM_A_LIVE_TURN
 
 
