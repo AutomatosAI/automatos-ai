@@ -64,6 +64,7 @@ from services.mobile import token_age
 from services.mobile.events import PUSH_FAILED, with_event
 from services.push import consent
 from services.push.payload import (
+    FOLLOWS_SWITCH,
     SUGGESTION,
     build_payload,
     push_type_for,
@@ -92,12 +93,13 @@ GRANT_LINK_TYPES = ("question", "approval_grant")
 # A review's link is the ticket's id (US-012a).
 TICKET_LINK_TYPE = "task"
 
-# A person's push switch for one event (K7): theirs, or the workspace's (user_id NULL).
+# A person's push switch for one event (K7): theirs, or the workspace's (user_id NULL). The rows of
+# the event and of the event whose switch it follows when it has none of its own (FOLLOWS_SWITCH).
 _PUSH_SWITCHES_SQL = text(
-    "SELECT user_id, enabled FROM notification_preferences "
-    "WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event_type "
+    "SELECT user_id, enabled, event_type FROM notification_preferences "
+    "WHERE workspace_id = CAST(:ws AS uuid) AND event_type IN :events "
     "  AND destination = :destination AND (user_id IS NULL OR user_id IN :uids)"
-).bindparams(bindparam("uids", expanding=True))
+).bindparams(bindparam("uids", expanding=True), bindparam("events", expanding=True))
 
 COUNT_KEYS = ("recipients", "devices", "sent", "refused", "disabled")
 
@@ -207,18 +209,29 @@ def _event_pushes(db: Session, event: PushEvent) -> bool:
     return may_push_suggestion(db, event, _now())
 
 
+def _switch_on(rows: Sequence[Tuple[bool, str]], event_type: str) -> Optional[bool]:
+    """One scope's switch from its ``(enabled, event_type)`` rows: the event's own rows, else those of
+    the event it follows (PRD-286 Wave 5); None when the scope has neither."""
+    own = [enabled for enabled, named in rows if named == event_type]
+    chosen = own or [enabled for enabled, _named in rows]
+    return all(chosen) if chosen else None
+
+
 def _switched_off(db: Session, event: PushEvent, user_ids: Sequence[int]) -> Set[int]:
-    """The people whose push switch for this event is off: their own row, else the workspace's."""
+    """The people whose push switch for this event is off: their own row, else the workspace's. An
+    event with no row of its own follows the switch it is named to follow (``FOLLOWS_SWITCH``)."""
+    followed = FOLLOWS_SWITCH.get(event.event_type)
     rows = db.execute(_PUSH_SWITCHES_SQL, {
-        "ws": str(event.workspace_id), "event_type": event.event_type,
+        "ws": str(event.workspace_id), "events": [event.event_type, *([followed] if followed else [])],
         "destination": PUSH_DESTINATION, "uids": list(user_ids),
     }).fetchall()
-    default_on = all(bool(enabled) for person, enabled in rows if person is None)
-    own: Dict[int, bool] = {}
-    for person, enabled in rows:
-        if person is not None:
-            own[int(person)] = own.get(int(person), True) and bool(enabled)
-    return {person for person in user_ids if not own.get(person, default_on)}
+    scopes: Dict[Optional[int], List[Tuple[bool, str]]] = {}
+    for person, enabled, named in rows:
+        scopes.setdefault(None if person is None else int(person), []).append((bool(enabled), str(named)))
+    default = _switch_on(scopes.get(None, []), event.event_type)
+    default_on = True if default is None else default
+    own = {person: _switch_on(held, event.event_type) for person, held in scopes.items() if person is not None}
+    return {person for person in user_ids if not (default_on if own.get(person) is None else own[person])}
 
 
 def eligible_devices(db: Session, event: PushEvent, user_ids: Iterable[int]) -> List[MobileDevice]:

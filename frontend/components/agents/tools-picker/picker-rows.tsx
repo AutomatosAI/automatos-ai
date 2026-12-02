@@ -7,6 +7,7 @@
 import type { ReactNode } from 'react'
 
 import { NO_DESCRIPTION } from '@/components/tools/app-view'
+import { SIGN_IN_EXPIRED } from '@/components/tools/copy'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -41,15 +42,30 @@ interface AppTickRowProps {
   readonly onToggle: (app: PickerApp) => void
   /** This agent's app that the workspace has not connected: marked so, with its Connect. */
   readonly notConnected?: boolean
+  /** PRD-286 W5: and its sign-in expired: marked "Sign-in expired" (its Connect reads Reconnect). */
+  readonly expired?: boolean
   readonly connect?: ReactNode
 }
 
-export function AppTickRow({ app, inputId, checked, onToggle, notConnected = false, connect }: AppTickRowProps) {
-  const badge = notConnected
-    ? <Badge variant="outline" className="text-xs scale-90 border-warning/40 text-warning">{NOT_CONNECTED}</Badge>
-    : <Badge variant="outline" className="text-xs scale-90">{app.provider}</Badge>
+function RowBadge({ app, notConnected, expired }: { app: PickerApp; notConnected: boolean; expired: boolean }) {
+  if (!notConnected) return <Badge variant="outline" className="text-xs scale-90">{app.provider}</Badge>
   return (
-    <div className={ROW_CLASS} data-testid="picker-app" data-app={app.name} data-connected={notConnected ? 'false' : 'true'}>
+    <Badge variant="outline" className="text-xs scale-90 border-warning/40 text-warning">
+      {expired ? SIGN_IN_EXPIRED : NOT_CONNECTED}
+    </Badge>
+  )
+}
+
+export function AppTickRow({ app, inputId, checked, onToggle, notConnected = false, expired = false, connect }: AppTickRowProps) {
+  const badge = <RowBadge app={app} notConnected={notConnected} expired={expired} />
+  return (
+    <div
+      className={ROW_CLASS}
+      data-testid="picker-app"
+      data-app={app.name}
+      data-connected={notConnected ? 'false' : 'true'}
+      data-expired={notConnected && expired ? 'true' : undefined}
+    >
       <Checkbox id={inputId} checked={checked} onCheckedChange={() => onToggle(app)} className="mt-1" aria-label={app.displayName} />
       <div className="flex-1 min-w-0 space-y-2">
         <Label htmlFor={inputId} className="cursor-pointer">

@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from core.composio.pending_connections import CONNECTED, PENDING
+from core.composio.pending_connections import CONNECTED, EXPIRED, PENDING
 from core.models.composio import ComposioConnection, ComposioEntity
 
 
@@ -260,6 +260,30 @@ class EntityManager:
                     ComposioConnection.connected_at: func.coalesce(ComposioConnection.connected_at, now),
                     ComposioConnection.last_synced_at: now,
                 },
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        return changed == 1
+
+    def mark_expired(self, entity_id: Any, app_name: str) -> bool:
+        """Set the row ``expired`` only when it is ``active``, and say whether this call changed it
+        (PRD-286 Wave 5). One conditional UPDATE, as ``mark_connected``: when two detectors notice
+        the same expiry at once, the second matches nothing, so exactly one of them tells the owner.
+        The account id is kept: Composio's expiry event names the row by it."""
+        try:
+            entity_pk = int(entity_id)
+        except (TypeError, ValueError):
+            return False
+        changed = (
+            self.db.query(ComposioConnection)
+            .filter(
+                ComposioConnection.entity_id == entity_pk,
+                ComposioConnection.app_name == (app_name or "").upper(),
+                ComposioConnection.status == CONNECTED,
+            )
+            .update(
+                {ComposioConnection.status: EXPIRED, ComposioConnection.last_synced_at: datetime.utcnow()},
                 synchronize_session=False,
             )
         )

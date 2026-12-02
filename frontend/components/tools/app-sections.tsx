@@ -3,6 +3,9 @@
 /**
  * PRD-286 Wave 2 — Needs connecting and Your apps, the two sections of Tools & Integrations drawn
  * from `GET /api/tools/connected`. Needs connecting is drawn only when it holds something.
+ *
+ * PRD-286 W5: Needs connecting holds the apps whose sign-in expired too, in the server's order (those
+ * first): "Sign-in expired", with the agents that use it named, and Reconnect.
  */
 import type { ReactNode } from 'react'
 
@@ -11,7 +14,7 @@ import { AppGrid, SectionHeading } from './app-grid'
 import type { AppView } from './app-view'
 import { CatalogueCard } from './catalogue-card'
 import { ConnectedAppCard } from './connected-app-card'
-import { NEEDS_CONNECTING_TITLE, NO_APPS_CONNECTED, NO_CONNECTED_MATCH, YOUR_APPS_TITLE, neededBy } from './copy'
+import { NEEDS_CONNECTING_TITLE, NO_APPS_CONNECTED, NO_CONNECTED_MATCH, YOUR_APPS_TITLE, expiredNote, neededBy } from './copy'
 import type { ConnectPermission } from './use-tools-connect'
 
 export interface ConnectProps {
@@ -24,6 +27,12 @@ interface NeedsConnectingProps extends ConnectProps {
   readonly apps: readonly AppView[]
   readonly viewMode: ViewMode
   readonly onOpen: (app: AppView) => void
+}
+
+/** Why the app is here: its sign-in expired (and who uses it), or the agents that need it. */
+function needsConnectingNote(app: AppView): string {
+  const names = app.agents.map((agent) => agent.name)
+  return app.expired ? expiredNote(names) : neededBy(names)
 }
 
 export function NeedsConnectingSection({ apps, viewMode, onOpen, ...connect }: NeedsConnectingProps) {
@@ -39,7 +48,7 @@ export function NeedsConnectingSection({ apps, viewMode, onOpen, ...connect }: N
             viewMode={viewMode}
             index={index}
             onOpen={onOpen}
-            note={neededBy(app.agents.map((agent) => agent.name))}
+            note={needsConnectingNote(app)}
             {...connect}
           />
         ))}

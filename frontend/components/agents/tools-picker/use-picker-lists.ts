@@ -7,10 +7,14 @@
  *
  * An app is "not connected" when the workspace's list does not have it, so a connect made here
  * moves it up at once, without a fresh read of the agent (which would reset an unsaved form).
+ *
+ * PRD-286 W5: the same read names the apps whose sign-in expired (`needs_connecting`, reason
+ * `expired`); the tab marks those "Sign-in expired" and their Connect reads Reconnect. No other request.
  */
 import { useMemo } from 'react'
 
 import { useWorkspaceApps } from '@/hooks/use-tools-api'
+import { expiredAppNames } from '@/lib/tools/app-types'
 import { assignedPickerApp, listedPickerApp } from './agent-tool'
 import type { AgentAssignedTool, PickerApp } from './agent-tool'
 
@@ -21,6 +25,8 @@ export interface PickerLists {
   readonly notConnected: readonly PickerApp[]
   /** Every app name the tab lists, upper-cased: the search leaves these out. */
   readonly listedNames: ReadonlySet<string>
+  /** The apps whose sign-in expired, upper-cased. */
+  readonly expiredNames: ReadonlySet<string>
   readonly loading: boolean
 }
 
@@ -37,6 +43,7 @@ export function usePickerLists(agentTools: readonly AgentAssignedTool[]): Picker
     const notConnected = own.filter((tool) => tool.connected !== true).map(assignedPickerApp)
     const connected = [...live, ...ownConnected].sort(byName)
     const listedNames = new Set([...connected, ...notConnected].map((app) => app.name.toUpperCase()))
-    return { connected, notConnected, listedNames, loading: isLoading }
+    const expiredNames = expiredAppNames(data?.needs_connecting ?? [])
+    return { connected, notConnected, listedNames, expiredNames, loading: isLoading }
   }, [data, isLoading, agentTools])
 }

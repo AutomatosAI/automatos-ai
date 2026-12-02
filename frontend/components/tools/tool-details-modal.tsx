@@ -11,6 +11,10 @@
  *   role loads).
  *
  * Both modes read the app's tools from `GET /api/tools/{app}/actions` (use-app-actions.ts).
+ *
+ * PRD-286 W5: an app whose sign-in expired opens in the not-connected mode, with a line that says so,
+ * and its Connect reads Reconnect (the same connect). Disconnect sits beside it (the same confirmation
+ * as a connected app's), so an expired app nobody wants any more can leave Needs connecting.
  */
 import { useEffect, useState } from 'react'
 import { ExternalLink, Loader2 } from 'lucide-react'
@@ -24,7 +28,7 @@ import { AppFeatureTabs, AppOverview } from './app-details-lists'
 import type { DetailsTab } from './app-details-lists'
 import { firstCategory } from './app-view'
 import type { AppView } from './app-view'
-import { ASK_TO_CONNECT, ASK_TO_MANAGE, CONNECT, CONNECTING, DISCONNECT } from './copy'
+import { ASK_TO_CONNECT, ASK_TO_MANAGE, CONNECT, CONNECTING, DISCONNECT, RECONNECT, expiredDetail } from './copy'
 import type { ConnectPermission } from './use-tools-connect'
 import { useAppActions } from './use-app-actions'
 import type { AppActionsState } from './use-app-actions'
@@ -60,7 +64,29 @@ function SaveChanges({ state, onSaved }: { state: AppActionsState; onSaved: () =
   )
 }
 
-function DetailsFooter({ app, permission, connecting, onConnect, onDisconnect }: Omit<ToolDetailsModalProps, 'app' | 'onClose'> & { app: AppView }) {
+type FooterProps = Omit<ToolDetailsModalProps, 'app' | 'onClose'> & { app: AppView }
+
+function DisconnectButton({ app, onDisconnect }: Pick<FooterProps, 'app' | 'onDisconnect'>) {
+  return (
+    <Button variant="outline" onClick={() => onDisconnect(app)} className="flex-1 hover:border-destructive/50 text-destructive">
+      {DISCONNECT}
+    </Button>
+  )
+}
+
+function ConnectButton({ app, connecting, onConnect }: Pick<FooterProps, 'app' | 'connecting' | 'onConnect'>) {
+  const mine = connecting === app.name
+  const verb = app.expired ? RECONNECT : CONNECT
+  return (
+    <Button variant="outline" onClick={() => onConnect(app)} disabled={connecting !== null} className="flex-1">
+      {mine ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ExternalLink className="w-4 h-4 mr-2" />}
+      {mine ? CONNECTING : verb}
+    </Button>
+  )
+}
+
+/** An expired app offers Disconnect beside Reconnect, so one nobody wants any more can be let go. */
+function DetailsFooter({ app, permission, connecting, onConnect, onDisconnect }: FooterProps) {
   if (permission === 'unknown') return <div data-testid="connect-pending" aria-hidden="true" className="flex-1 h-10" />
   if (permission === 'no') {
     return (
@@ -69,19 +95,23 @@ function DetailsFooter({ app, permission, connecting, onConnect, onDisconnect }:
       </p>
     )
   }
-  if (app.connected) {
-    return (
-      <Button variant="outline" onClick={() => onDisconnect(app)} className="flex-1 hover:border-destructive/50 text-destructive">
-        {DISCONNECT}
-      </Button>
-    )
-  }
-  const mine = connecting === app.name
+  if (app.connected) return <DisconnectButton app={app} onDisconnect={onDisconnect} />
+  const connect = <ConnectButton app={app} connecting={connecting} onConnect={onConnect} />
+  if (!app.expired) return connect
   return (
-    <Button variant="outline" onClick={() => onConnect(app)} disabled={connecting !== null} className="flex-1">
-      {mine ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ExternalLink className="w-4 h-4 mr-2" />}
-      {mine ? CONNECTING : CONNECT}
-    </Button>
+    <>
+      {connect}
+      <DisconnectButton app={app} onDisconnect={onDisconnect} />
+    </>
+  )
+}
+
+function ExpiredLine({ app }: { app: AppView }) {
+  if (!app.expired || app.connected) return null
+  return (
+    <p data-testid="sign-in-expired" role="status" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+      {expiredDetail(app.displayName)}
+    </p>
   )
 }
 
@@ -117,6 +147,7 @@ export function ToolDetailsModal({ app, onClose, ...actions }: ToolDetailsModalP
           </div>
         </DialogHeader>
         <div className="flex-1 overflow-y-auto pt-4 space-y-6">
+          <ExpiredLine app={app} />
           <AppOverview app={app} />
           <AppFeatureTabs app={app} state={state} tab={tab} onTab={setTab} editable={editable} />
         </div>

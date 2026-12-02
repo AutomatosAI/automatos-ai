@@ -113,7 +113,8 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
 
 def holds_app(entity_manager: EntityManager, entity: Dict[str, Any], app: str) -> bool:
     """True when the workspace has a row for the app that is not ``disconnected``: a connected
-    row, or one waiting on a sign-in (``pending``). ``app`` is upper-case, as the rows hold it."""
+    row, one waiting on a sign-in (``pending``) or one whose sign-in expired (``expired``, PRD-286
+    Wave 5: Disconnect still removes its accounts). ``app`` is upper-case, as the rows hold it."""
     return any(row["app_name"] == app and row["status"] != DISCONNECTED
                for row in entity_manager.get_entity_connections(entity["id"]))
 

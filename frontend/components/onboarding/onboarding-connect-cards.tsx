@@ -2,6 +2,7 @@
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { useWorkspaceApps } from '@/hooks/use-tools-api'
+import { needsConnectingReason } from '@/lib/tools/app-types'
 import type { NeedsConnectingApp } from '@/lib/tools/app-types'
 import { ConnectAppCard } from './connect-app-card'
 
@@ -14,6 +15,8 @@ import { ConnectAppCard } from './connect-app-card'
  * workspace's agents need and the workspace has not connected: `needs_connecting`
  * of `GET /api/tools/connected` (PRD-286 §4.2), the same read the Tools page's
  * Needs connecting section draws. It renders nothing when nothing is needed.
+ *
+ * PRD-286 W5: an app whose sign-in expired is in that list too; its card says so and offers Reconnect.
  */
 function uniqueApps(apps: readonly NeedsConnectingApp[]): NeedsConnectingApp[] {
   const seen = new Set<string>()
@@ -41,7 +44,12 @@ export function OnboardingConnectCards({ className = '' }: { className?: string 
       className={['space-y-2', className].filter(Boolean).join(' ')}
     >
       {needed.map((app) => (
-        <ConnectAppCard key={app.app_name} appName={app.app_name} displayName={app.display_name ?? undefined} />
+        <ConnectAppCard
+          key={app.app_name}
+          appName={app.app_name}
+          displayName={app.display_name ?? undefined}
+          expired={needsConnectingReason(app) === 'expired'}
+        />
       ))}
     </div>
   )

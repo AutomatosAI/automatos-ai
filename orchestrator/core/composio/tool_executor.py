@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from core.composio.client import ComposioClient, get_composio_client
+from core.composio.expired_calls import connection_refusal, expiry_checked  # PRD-286 Wave 5
 from core.composio.deny_list import composio_action_denial_async, denied_result
 from core.composio.post_gate import refused_result
 from core.composio.resolved_action import post_action_refusal  # P256-FIX-RVW-3: + the click on a resolved send
@@ -531,14 +532,9 @@ class ComposioToolExecutor:
                 # Connected?
                 manager = EntityManager(self.db)
                 connected_apps = {a.upper().strip() for a in manager.get_connected_apps(workspace_id)}
-                if app_name not in connected_apps:
-                    return {
-                        "success": False,
-                        "error": f"'{app_name}' is assigned to agent {agent_id} but is not connected for this workspace. Connect it first, then retry.",
-                        "error_type": "composio_not_connected",
-                        "data": None,
-                        "execution_time_ms": int((time.time() - start_time) * 1000),
-                    }
+                if app_name not in connected_apps:  # PRD-286 W5: an expired sign-in is said as such
+                    return {**connection_refusal(self.db, workspace_id, app_name, agent_id), "data": None,
+                            "execution_time_ms": int((time.time() - start_time) * 1000)}
 
                 # Mapped action?
                 # Normalize incoming action so we can match either action_name or action_slug.
@@ -839,14 +835,9 @@ class ComposioToolExecutor:
                     # Log but don't fail the execution
                     logger.warning(f"Failed to extract/store entities for {app_name}: {extract_error}")
 
-            return {
-                "success": result.get("success", False),
-                "data": result.get("data"),
-                "error": result.get("error"),
-                "execution_time_ms": execution_time,
-                "action": action_upper,
-                "entity_id": composio_entity_id
-            }
+            answer = {"success": result.get("success", False), "data": result.get("data"), "error": result.get("error"),
+                      "execution_time_ms": execution_time, "action": action_upper, "entity_id": composio_entity_id}
+            return await expiry_checked(answer, workspace_id, app_name, agent_id)  # PRD-286 W5 (US-502)
 
         except Exception as e:
             error_msg = str(e)

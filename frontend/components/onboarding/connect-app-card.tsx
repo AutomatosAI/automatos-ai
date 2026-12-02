@@ -8,7 +8,7 @@ import type { ComposioConnection } from '@/hooks/use-composio-api'
 import { isComposioConnectSuccess } from '@/components/tools/composio-connection-message'
 import type { ComposioConnectedMessage } from '@/components/tools/composio-connection-message'
 import { ConnectPending } from '@/components/tools/connect-control'
-import { ASK_TO_CONNECT } from '@/components/tools/copy'
+import { ASK_TO_CONNECT, CONNECT, RECONNECT } from '@/components/tools/copy'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
 import type { ConnectPermission } from '@/components/tools/use-tools-connect'
 import { CONNECTED_MESSAGE, useConnectApp } from '@/hooks/use-connect-app'
@@ -50,6 +50,8 @@ interface ConnectAppCardProps {
   displayName?: string
   /** Fired once when this app transitions to connected. */
   onConnected?: (appName: string) => void
+  /** PRD-286 W5: the app was connected and its sign-in expired: the card says so and offers Reconnect. */
+  expired?: boolean
 }
 
 /** What stands where the button goes: the button, the ask line, or the button's space left empty. */
@@ -99,14 +101,23 @@ function failureOf(outcome: ConnectOutcome, label: string): string | null {
   return null
 }
 
-function ledeOf(label: string, connecting: boolean, action: CardAction): string {
-  if (connecting) return `Finish signing in to ${label} in the popup — I'll pick it up here.`
-  if (action === 'ask') return `Auto needs ${label} for this.`
-  return `Auto needs ${label} for this. Connect it right here — it opens a secure sign-in and comes straight back.`
+interface LedeProps {
+  readonly label: string
+  readonly connecting: boolean
+  readonly action: CardAction
+  readonly expired: boolean
 }
 
-function CardLede({ label, connecting, action }: { label: string; connecting: boolean; action: CardAction }) {
-  return <p className="text-sm text-foreground/80 leading-snug">{ledeOf(label, connecting, action)}</p>
+function ledeOf({ label, connecting, action, expired }: LedeProps): string {
+  if (connecting) return `Finish signing in to ${label} in the popup — I'll pick it up here.`
+  const why = expired ? `The sign-in to ${label} has expired.` : `Auto needs ${label} for this.`
+  if (action === 'ask') return why
+  const verb = expired ? RECONNECT : CONNECT
+  return `${why} ${verb} it right here — it opens a secure sign-in and comes straight back.`
+}
+
+function CardLede(props: LedeProps) {
+  return <p className="text-sm text-foreground/80 leading-snug">{ledeOf(props)}</p>
 }
 
 interface CardButtonProps {
@@ -114,10 +125,12 @@ interface CardButtonProps {
   readonly label: string
   readonly connecting: boolean
   readonly onConnect: () => void
+  /** Connect, or Reconnect for an app whose sign-in expired. */
+  readonly verb: string
 }
 
 /** Connect for an owner or admin; who can, for anyone else; the empty space while either is not known. */
-function CardButton({ action, label, connecting, onConnect }: CardButtonProps) {
+function CardButton({ action, label, connecting, onConnect, verb }: CardButtonProps) {
   if (action === 'pending') return <ConnectPending className="w-full" />
   if (action === 'ask') {
     return <p data-testid="ask-to-connect" className="text-xs text-muted-foreground">{ASK_TO_CONNECT}</p>
@@ -132,14 +145,14 @@ function CardButton({ action, label, connecting, onConnect }: CardButtonProps) {
       ) : (
         <>
           <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-          Connect {label}
+          {verb} {label}
         </>
       )}
     </Button>
   )
 }
 
-export function ConnectAppCard({ appName, displayName, onConnected }: ConnectAppCardProps) {
+export function ConnectAppCard({ appName, displayName, onConnected, expired = false }: ConnectAppCardProps) {
   const canonical = (appName || '').toUpperCase()
   const label = displayName || titleCase(appName || '')
 
@@ -196,6 +209,7 @@ export function ConnectAppCard({ appName, displayName, onConnected }: ConnectApp
   const connecting = !connected && control.connecting !== null
   const shownState = connecting ? 'connecting' : state
   const action = actionOf(permission, data === undefined && !isError)
+  const verb = expired ? RECONNECT : CONNECT
 
   return (
     <div
@@ -213,11 +227,11 @@ export function ConnectAppCard({ appName, displayName, onConnected }: ConnectApp
           <Plug className="w-4 h-4 text-primary shrink-0" />
         )}
         <span className="text-sm font-medium text-foreground">
-          {connected ? `${label} connected` : `Connect ${label}`}
+          {connected ? `${label} connected` : `${verb} ${label}`}
         </span>
       </div>
 
-      {!connected && <CardLede label={label} connecting={connecting} action={action} />}
+      {!connected && <CardLede label={label} connecting={connecting} action={action} expired={expired} />}
 
       {connected && (
         <p data-testid="connect-app-done" className="text-sm text-foreground/80 leading-snug">
@@ -235,7 +249,9 @@ export function ConnectAppCard({ appName, displayName, onConnected }: ConnectApp
         </div>
       )}
 
-      {!connected && <CardButton action={action} label={label} connecting={connecting} onConnect={handleConnect} />}
+      {!connected && (
+        <CardButton action={action} label={label} connecting={connecting} onConnect={handleConnect} verb={verb} />
+      )}
     </div>
   )
 }

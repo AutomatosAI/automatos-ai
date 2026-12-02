@@ -166,7 +166,7 @@ Sources: [orchestrator/modules/tools/execution/unified_executor.py:5-15](), [orc
 
 App connection and OAuth user flows are covered by the child page. At the tool-system level, Composio services resolve the apps assigned to an agent and the entity associated with a workspace before looking up action schemas. [orchestrator/modules/tools/services/composio_tool_service.py:117-137]()
 
-For details, see [Connecting Apps](#8.4).
+An app shows as connected only while the workspace's sign-in is live; an expired sign-in shows under Needs connecting with Reconnect. Auto can also connect and disconnect apps in chat. For details, see [Connecting Apps](#8.4).
 
 Sources: [orchestrator/modules/tools/services/composio_tool_service.py:117-137]()
 

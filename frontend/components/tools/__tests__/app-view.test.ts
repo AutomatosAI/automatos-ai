@@ -45,6 +45,16 @@ describe('mapping', () => {
     expect(slack).toMatchObject({ description: 'Team chat.', triggers: [trigger], connected: false })
     expect(needsConnectingView({ app_name: 'SLACK' })).toMatchObject({ description: NO_DESCRIPTION, triggers: [] })
   })
+
+  it('PRD-286 W5: an app whose sign-in expired is marked so; any other reason, or none, is an app agents need', () => {
+    expect(needsConnectingView({ app_name: 'GMAIL', reason: 'expired', agents: [] })).toMatchObject({ expired: true, connected: false })
+    expect(needsConnectingView({ app_name: 'SLACK', reason: 'agents' }).expired).toBe(false)
+    expect(needsConnectingView({ app_name: 'SLACK' }).expired).toBe(false)
+    expect(needsConnectingView({ app_name: 'SLACK', reason: 'something-new' }).expired).toBe(false)
+    expect(needsConnectingView({ app_name: 'SLACK', reason: null }).expired).toBe(false)
+    expect(connectedAppView({ app_name: 'GMAIL' }).expired).toBeFalsy()
+    expect(catalogueAppView({ app_name: 'GMAIL' }).expired).toBeFalsy()
+  })
 })
 
 describe('the browser search and the sort of Your apps', () => {

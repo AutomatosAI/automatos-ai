@@ -10,6 +10,9 @@ import type { ChatMessage } from '@/types'
 const hooks = vi.hoisted(() => ({
   connections: [] as Array<{ app_name: string; status: string }>,
   initiate: vi.fn(),
+  // PRD-286 W5: `GET /api/tools/connected` as useWorkspaceApps answers it (its needs_connecting says which expired).
+  needsConnecting: [] as Array<{ app_name: string; reason?: string }>,
+  workspaceApps: vi.fn(),
 }))
 const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
 
@@ -19,6 +22,12 @@ vi.mock('../message', () => ({
 vi.mock('@/hooks/use-composio-api', () => ({
   useInitiateConnection: () => ({ mutateAsync: hooks.initiate }),
   useConnectedApps: () => ({ data: hooks.connections, isError: false, refetch: async () => ({ data: hooks.connections }) }),
+}))
+vi.mock('@/hooks/use-tools-api', () => ({
+  useWorkspaceApps: (opts?: { enabled?: boolean }) => {
+    hooks.workspaceApps(opts)
+    return { data: { apps: [], total: 0, needs_connecting: hooks.needsConnecting } }
+  },
 }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: ws.loading ? null : { role: ws.role }, isLoading: ws.loading }),
@@ -43,6 +52,8 @@ function renderReply(message: ChatMessage, isReadonly = false) {
 
 beforeEach(() => {
   hooks.connections = []
+  hooks.needsConnecting = []
+  hooks.workspaceApps.mockReset()
   ws.role = 'owner'
   ws.loading = false
 })
@@ -88,6 +99,31 @@ describe('a reply that asked for an app', () => {
 
     expect(screen.queryByTestId('connect-app-button')).toBeNull()
     expect(screen.getByTestId('ask-to-connect')).toHaveTextContent(ASK_TO_CONNECT)
+  })
+})
+
+describe('an app whose sign-in expired (PRD-286 W5)', () => {
+  it('draws the Reconnect wording from the shared workspace apps read; the other apps keep Connect', () => {
+    hooks.needsConnecting = [{ app_name: 'GMAIL', reason: 'expired' }, { app_name: 'SLACK', reason: 'agents' }]
+    const slack = { type: 'connect_app@1', app_name: 'SLACK', display_name: 'Slack' }
+    renderReply(reply([TEXT, GMAIL_PART, slack]))
+
+    const [gmail, other] = screen.getAllByTestId('connect-app-card')
+    expect(within(gmail).getByTestId('connect-app-button')).toHaveTextContent('Reconnect Gmail')
+    expect(gmail).toHaveTextContent('The sign-in to Gmail has expired.')
+    expect(within(other).getByTestId('connect-app-button')).toHaveTextContent('Connect Slack')
+    expect(within(other).getByTestId('connect-app-button')).not.toHaveTextContent(/Reconnect/)
+    expect(other).toHaveTextContent('Auto needs Slack for this.')
+    expect(new Set(hooks.workspaceApps.mock.calls.map(([opts]) => JSON.stringify(opts)))).toEqual(new Set(['{"enabled":true}']))
+  })
+
+  it('an app with no reason, or one agents need, reads Connect as before', () => {
+    hooks.needsConnecting = [{ app_name: 'GMAIL' }]
+    renderReply(reply([TEXT, GMAIL_PART]))
+
+    const button = screen.getByTestId('connect-app-button')
+    expect(button).toHaveTextContent('Connect Gmail')
+    expect(button).not.toHaveTextContent(/Reconnect/)
   })
 })
 

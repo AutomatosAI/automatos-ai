@@ -86,7 +86,8 @@ def _need_entry(seed):
             "logo_url": "https://logos.example/need.svg", "categories": ["crm"], "action_count": 4,
             "trigger_count": 1, "auth_schemes": ["OAUTH2"],
             "triggers": [{"name": f"{seed.need}_NEW", "display_name": "New"}],
-            "agents": [{"id": seed.agents[0], "name": "Builder"}, {"id": seed.writer, "name": "Writer"}]}
+            "agents": [{"id": seed.agents[0], "name": "Builder"}, {"id": seed.writer, "name": "Writer"}],
+            "reason": "agents"}  # PRD-286 W5: why it needs connecting
 
 
 # --- needs_connecting: one rule, worked out from the agents ---------------------------------
@@ -124,7 +125,7 @@ def test_an_app_the_catalogue_does_not_hold_shows_its_name(w2, new_session):
 
     assert entry == {"app_name": w2.theirs, "display_name": w2.theirs, "description": None, "logo_url": None,
                      "categories": [], "action_count": 0, "trigger_count": 0, "auth_schemes": [], "triggers": [],
-                     "agents": [{"id": w2.agents[1], "name": "Builder"}]}
+                     "agents": [{"id": w2.agents[1], "name": "Builder"}], "reason": "agents"}
 
 
 def test_connecting_the_app_takes_it_off_the_list(w2, new_session):
@@ -206,7 +207,8 @@ def test_auto_lists_connected_apps_and_names_the_agents_that_need_the_rest(w2, n
 
     assert [(a["app_name"], a["status"], a["assigned_to_agents"]) for a in answer["connected_apps"]] == [
         (w2.app, "active", 1)]
-    assert answer["needs_connecting"] == [{"app_name": w2.need, "display_name": "Need", "agents": ["Builder", "Writer"]}]
+    assert answer["needs_connecting"] == [{"app_name": w2.need, "display_name": "Need", "agents": ["Builder", "Writer"],
+                                          "reason": "agents"}]
 
 
 # --- the catalogue filter --------------------------------------------------------------------
