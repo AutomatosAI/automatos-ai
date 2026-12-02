@@ -12,8 +12,9 @@ the Anthropic workspace it bills. The routes that run it hold the install model 
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from pydantic import BaseModel, Field
 
@@ -100,16 +101,31 @@ def _openai_compatible_models_list(provider: str) -> bool:
     )
 
 
+@contextmanager
+def _closing(client: Any) -> Iterator[Any]:
+    """``client`` for one check, closed when the check ends, pass or fail: an SDK client holds an HTTP
+    connection pool, and the daily check runs many checks with nobody watching. A client with no
+    ``close`` is left as it is."""
+    try:
+        yield client
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+
+
 def _check_openai(_provider: str, raw_key: str, _base_url: Optional[str], _workspace_id: Optional[str] = None) -> str:
     from openai import OpenAI
-    OpenAI(api_key=raw_key).models.list()
+    with _closing(OpenAI(api_key=raw_key)) as client:
+        client.models.list()
     return KEY_VALID
 
 
 def _check_anthropic(_provider: str, raw_key: str, _base_url: Optional[str], workspace_id: Optional[str] = None) -> str:
     """A models-list call, naming the workspace for an organization-level key (9 Oct 2026)."""
     import anthropic
-    anthropic.Anthropic(api_key=raw_key, default_headers=workspace_headers(workspace_id)).models.list()
+    with _closing(anthropic.Anthropic(api_key=raw_key, default_headers=workspace_headers(workspace_id))) as client:
+        client.models.list()
     return KEY_VALID
 
 
@@ -136,7 +152,8 @@ def _check_openai_compatible(
     headers = provider_registry.headers_for(spec.slug)
     if headers:
         kwargs["default_headers"] = headers
-    OpenAI(**kwargs).models.list()
+    with _closing(OpenAI(**kwargs)) as client:
+        client.models.list()
     return KEY_VALID
 
 
@@ -173,20 +190,22 @@ def _check_azure(_provider: str, raw_key: str, base_url: Optional[str], _workspa
     if not endpoint:
         return NO_ENDPOINT
     from openai import OpenAI
-    from core.llm.byok_endpoint import endpoint_http_client
+    from core.llm.byok_endpoint import endpoint_client
     from core.llm.clients.azure_v1 import v1_base_url
 
     kwargs = {"api_key": raw_key, "base_url": v1_base_url(endpoint), "timeout": AZURE_CHECK_TIMEOUT_SECONDS,
               "max_retries": 0}
-    http_client = endpoint_http_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else None
-    if http_client:
-        kwargs["http_client"] = http_client
-    try:
-        OpenAI(**kwargs).models.list()
-    except Exception as exc:  # noqa: BLE001 — re-raised unless the endpoint answered 404
-        if getattr(exc, "status_code", None) != 404:
-            raise
-        return NO_MODELS_LIST
+    # The key's own endpoint goes through the pinned client where the edition guards it; closed when it ends.
+    with (endpoint_client(AZURE_CHECK_TIMEOUT_SECONDS) if base_url else nullcontext()) as http_client:
+        if http_client:
+            kwargs = {**kwargs, "http_client": http_client}
+        try:
+            with _closing(OpenAI(**kwargs)) as client:
+                client.models.list()
+        except Exception as exc:  # noqa: BLE001 — re-raised unless the endpoint answered 404
+            if getattr(exc, "status_code", None) != 404:
+                raise
+            return NO_MODELS_LIST
     return KEY_VALID
 
 
