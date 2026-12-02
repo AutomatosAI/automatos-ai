@@ -81,9 +81,10 @@ function tierLabel(tier: PlanTier): string {
 /**
  * What moving `from` → `to` adds and removes.
  *
- * Visibility mirrors `lib/nav-exposure.isNavItemVisible`: a key is visible
- * unless it is explicitly `false`. A tier that declares no policy at all
- * (enterprise) is therefore unrestricted, matching the backend.
+ * A key is visible unless it is explicitly `false`. A tier that declares no
+ * policy at all (enterprise) is therefore unrestricted, matching the backend.
+ * The server applies the same rule to the menu it serves (`GET /api/menu`):
+ * it hides those entries, so the browser has no filter of its own.
  */
 function surfaceDelta(from: PlanTier | undefined, to: PlanTier | undefined) {
   const gained: string[] = []
