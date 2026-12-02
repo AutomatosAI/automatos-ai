@@ -3,10 +3,14 @@
 * The revision chains onto ``prd289_w1_rooms_20261202`` and sits under the one head: it is the head,
   or an ancestor of it (another revision may chain onto it later; then only the head pins move). Both
   head pins name it in their history.
-* Its upgrade runs nothing in the transaction: in an ``autocommit_block`` it builds
+* Its upgrade runs nothing in the transaction: in an ``autocommit_block``, under a session-level
+  advisory lock on one fixed key (two runners never check and build at once), it builds
   ``ix_messages_chat_created ON messages (chat_id, created_at, id)`` ``CONCURRENTLY IF NOT EXISTS``,
   dropping an INVALID leftover of the same name first. Its downgrade drops the index ``CONCURRENTLY``
-  in an ``autocommit_block``. It writes no row.
+  in an ``autocommit_block``, under the same lock. It writes no row.
+* The lock is waited for by polling ``pg_try_advisory_lock`` (a session blocked in ``pg_advisory_lock``
+  holds a snapshot the concurrent build would wait on), and released in a ``finally``: also when the
+  build raises.
 * The file names no table to create or drop, anywhere: ``scripts/generate_schema_baseline.py`` reads
   every migration file as text for the tables it creates, and re-runs the upgrade of a revision it
   believes creates a missing one (an ``autocommit_block`` there would fail).
@@ -15,7 +19,10 @@
   transaction, and ``CONCURRENTLY``, which Postgres refuses inside one, is left out of the statements
   run there; the file tests above pin it in the real statements): over ``create_all``'s schema the
   index is there and the upgrade twice changes nothing; the downgrade removes it; the upgrade builds it
-  again on ``(chat_id, created_at, id)``, in that order, valid.
+  again on ``(chat_id, created_at, id)``, in that order, valid. After every step the connection holds
+  no advisory lock: a session-level lock outlives a rollback, so one left behind would follow the
+  pooled connection into other tests. The fixture also releases every advisory lock the connection
+  holds when the test ends, and the test path never waits: a lock held elsewhere fails it at once.
 """
 from __future__ import annotations
 
@@ -45,6 +52,11 @@ DEFINITION = f"ON messages ({', '.join(COLUMNS)})"
 CREATE = f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX} {DEFINITION};"
 DROP = f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX};"
 BEGIN_AUTOCOMMIT, END_AUTOCOMMIT = "<autocommit>", "</autocommit>"
+LOCK_KEY = 2_026_120_301
+TRY_LOCK = f"SELECT pg_try_advisory_lock({LOCK_KEY});"
+UNLOCK = f"SELECT pg_advisory_unlock({LOCK_KEY});"
+INVALID_CHECK = ("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                 "WHERE c.relname = :name AND NOT i.indisvalid")
 # scripts/generate_schema_baseline.py's two patterns (``_created_by``, ``_final_state_dropped``).
 BASELINE_CREATES = re.compile(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?[\"']?([A-Za-z_]\w*)", re.I)
 BASELINE_DROPS = re.compile(
@@ -69,11 +81,20 @@ def _module():
     return module
 
 
-def _statements(step: str, invalid: bool = False) -> list:
-    """What ``step`` sends, with markers around its ``autocommit_block``; ``invalid``: the index the
-    upgrade asks about is an INVALID leftover of a failed concurrent build."""
+def _statements(step: str, invalid: bool = False, held_for: int = 0, failing: str = "",
+                statements: list | None = None) -> list:
+    """What ``step`` sends, through ``op.execute`` and through the bind, in order, with markers around its
+    ``autocommit_block``. ``invalid``: the index the upgrade asks about is an INVALID leftover of a failed
+    concurrent build. ``held_for``: another runner holds the lock for that many polls. ``failing``: the
+    ``op.execute`` statement that raises (it is recorded first, in ``statements`` when one is given)."""
     module = _module()
-    statements: list = []
+    statements = [] if statements is None else statements
+    refusals = iter([False] * held_for)
+
+    def _op_execute(statement):
+        statements.append(statement)
+        if statement == failing:
+            raise RuntimeError("the build failed")
 
     @contextmanager
     def _autocommit():
@@ -81,11 +102,15 @@ def _statements(step: str, invalid: bool = False) -> list:
         yield
         statements.append(END_AUTOCOMMIT)
 
+    def _bind_execute(clause, *_args, **_kwargs):
+        statements.append(str(clause))
+        return SimpleNamespace(first=lambda: (1,) if invalid else None, scalar=lambda: next(refusals, True))
+
     module.op = SimpleNamespace(
-        execute=statements.append,
+        execute=_op_execute,
         get_context=lambda: SimpleNamespace(autocommit_block=_autocommit),
-        get_bind=lambda: SimpleNamespace(
-            execute=lambda *a, **k: SimpleNamespace(first=lambda: (1,) if invalid else None)))
+        get_bind=lambda: SimpleNamespace(execute=_bind_execute))
+    module.time = SimpleNamespace(sleep=lambda _seconds: statements.append("<sleep>"))
     getattr(module, step)()
     return statements
 
@@ -135,21 +160,45 @@ def test_the_revision_chains_onto_prd289_w1_and_sits_under_the_one_head():
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
 
 
-def test_the_upgrade_builds_the_index_concurrently_outside_the_transaction():
-    assert _statements("upgrade") == [BEGIN_AUTOCOMMIT, CREATE, END_AUTOCOMMIT]
+def test_the_upgrade_builds_the_index_concurrently_outside_the_transaction_under_the_lock():
+    assert _statements("upgrade") == [BEGIN_AUTOCOMMIT, TRY_LOCK, INVALID_CHECK, CREATE, UNLOCK, END_AUTOCOMMIT]
+    assert _module().INDEX_BUILD_LOCK_KEY == LOCK_KEY
 
 
 def test_an_invalid_leftover_of_a_failed_concurrent_build_is_dropped_before_it_is_rebuilt():
-    assert _statements("upgrade", invalid=True) == [BEGIN_AUTOCOMMIT, DROP, CREATE, END_AUTOCOMMIT]
+    assert _statements("upgrade", invalid=True) == [
+        BEGIN_AUTOCOMMIT, TRY_LOCK, INVALID_CHECK, DROP, CREATE, UNLOCK, END_AUTOCOMMIT]
 
 
-def test_the_downgrade_drops_the_index_concurrently_outside_the_transaction():
-    assert _statements("downgrade") == [BEGIN_AUTOCOMMIT, DROP, END_AUTOCOMMIT]
+def test_the_downgrade_drops_the_index_concurrently_outside_the_transaction_under_the_lock():
+    assert _statements("downgrade") == [BEGIN_AUTOCOMMIT, TRY_LOCK, DROP, UNLOCK, END_AUTOCOMMIT]
 
 
-def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
-    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter."""
-    for statement in _statements("upgrade", invalid=True) + _statements("downgrade"):
+def test_a_second_runner_waits_for_the_lock_before_it_checks_or_builds():
+    """It polls (holding no snapshot between polls) until the first runner lets go, then checks."""
+    assert _statements("upgrade", held_for=2) == [
+        BEGIN_AUTOCOMMIT, TRY_LOCK, "<sleep>", TRY_LOCK, "<sleep>", TRY_LOCK,
+        INVALID_CHECK, CREATE, UNLOCK, END_AUTOCOMMIT]
+    assert "pg_advisory_lock(" not in MIGRATION.read_text(encoding="utf-8")  # never the blocking form
+
+
+def test_the_lock_is_released_when_the_build_raises():
+    statements: list = []
+    with pytest.raises(RuntimeError, match="the build failed"):
+        _statements("upgrade", failing=CREATE, statements=statements)
+    assert statements == [BEGIN_AUTOCOMMIT, TRY_LOCK, INVALID_CHECK, CREATE, UNLOCK]  # the block never ended cleanly
+
+    statements = []
+    with pytest.raises(RuntimeError, match="the build failed"):
+        _statements("downgrade", failing=DROP, statements=statements)
+    assert statements == [BEGIN_AUTOCOMMIT, TRY_LOCK, DROP, UNLOCK]
+
+
+def test_no_op_execute_statement_has_a_bind_parameter_or_a_percent_sign():
+    """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter. The INVALID check
+    is the one statement that binds ``:name``, and it goes through ``bind.execute`` with its value."""
+    sent = _statements("upgrade", invalid=True) + _statements("downgrade")
+    for statement in [s for s in sent if s != INVALID_CHECK]:
         assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
 
 
@@ -173,20 +222,39 @@ def test_the_model_declares_the_same_index():
 
 @pytest.fixture
 def pg(db_session):
-    """The schema ``create_all`` built; rolled back with ``db_session``."""
+    """The schema ``create_all`` built; rolled back with ``db_session``. A session-level advisory lock is
+    not released by that rollback and the connection goes back to the pool, so at the end every hold of
+    the key this connection still has is released (``pg_advisory_unlock`` is true while one is held)."""
     db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
-    return db_session
+    yield db_session
+    while db_session.execute(text(UNLOCK)).scalar():
+        continue
+
+
+def _never_wait(_seconds) -> None:
+    raise AssertionError(f"advisory lock {LOCK_KEY} is held by another session: the test does not wait for it")
 
 
 def _run(db, step: str) -> None:
     """``step`` on the test's transaction: its ``autocommit_block`` stays inside it, so CONCURRENTLY,
-    which Postgres refuses in a transaction, is taken out of the statements run here."""
+    which Postgres refuses in a transaction, is taken out of the statements run here. The advisory lock
+    is taken and released on the test's own connection; a lock held elsewhere fails the test, never
+    stalls it. Afterwards the connection holds the key no more."""
     module = _module()
     module.op = SimpleNamespace(
         execute=lambda sql: db.execute(text(sql.replace(" CONCURRENTLY", ""))),
         get_context=lambda: SimpleNamespace(autocommit_block=nullcontext),
         get_bind=lambda: db)
+    module.time = SimpleNamespace(sleep=_never_wait)
     getattr(module, step)()
+    assert _holds_the_lock(db) == 0
+
+
+def _holds_the_lock(db) -> int:
+    """How many holds this connection has on the key (a bigint key is ``classid`` 0 and ``objsubid`` 1)."""
+    return db.execute(text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() "
+        "AND classid = 0 AND objsubid = 1 AND objid::bigint = :key AND granted"), {"key": LOCK_KEY}).scalar()
 
 
 def _index(db):
