@@ -1,6 +1,6 @@
 # PRD-285: Your own model server — run agents on a model you host, in every edition, and let an enterprise install lock to it
 
-**Status:** Approved 1 Dec 2026. Wave 1 is merged (pull request #1706) and Wave 2 is built (pull request #1708); what each build found is written in below. Wave 3 is built (pull request #1711). Wave 4 is not built. Not run against a real model server.
+**Status:** Approved 1 Dec 2026. Waves 1 and 2 are merged (pull requests #1706 and #1708) and Wave 3 is built (pull request #1711); what each build found is written in below. Wave 4 is not built. Not run against a real model server.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 0d1eab968`, read on 1 Dec 2026. 285 is the next free number (`PRD-284` is the highest on `main`).
 **Labels:** **[T]** read in code at that commit; **[I]** inferred, to be confirmed during the build; **[?]** not known, or open for decision.
