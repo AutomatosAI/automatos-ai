@@ -82,8 +82,12 @@ def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, 
     own session, and never raised into the call that was refused. Nothing is
     recorded for a provider whose refusals are not remembered (``remembers_refusals``).
     ``own_key``: the refused call ran on the workspace's own key, so the shared row
-    is left as it is (``_retire_route``); the agent is stamped either way."""
+    is left as it is (``_retire_route``); the agent is stamped either way.
+
+    When this record retired the row (its UPDATE changes only a row not yet deprecated), each
+    workspace with an agent on the model is told once it is committed (PRD-287 US-406)."""
     from core.database.database import SessionLocal
+    from core.llm.model_notice import tell_models_retired
 
     if not remembers_refusals(provider):
         logger.info("[model-refusal] %s's answer about %s is not remembered", provider, model)
@@ -111,6 +115,8 @@ def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, 
             "[model-refusal] %s refused %s for good (%s): %d route row(s) deprecated; agent %s %s",
             provider, model, said[:200], routes or 0, agent_id, "stamped" if stamped else "not stamped",
         )
+        if routes:
+            tell_models_retired(db, ((provider, model),))  # never raises
     except Exception:  # noqa: BLE001 — a record must never be why a turn fails differently
         db.rollback()
         logger.warning("[model-refusal] could not record %s refusing %s", provider, model, exc_info=True)

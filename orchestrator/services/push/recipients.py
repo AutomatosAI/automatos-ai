@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
-from core.auth.workspace_admin import WORKSPACE_ANSWERER_ROLES
+from core.auth.workspace_admin import WORKSPACE_ADMIN_ROLES, WORKSPACE_ANSWERER_ROLES
 from modules.policy.roles import WorkspaceRole, workspace_has_permission
 from services.push.payload import NEEDS_ANSWER, SUGGESTION
 
@@ -112,4 +112,13 @@ def recipients(db: Session, workspace_id: Any, push_type: str, user_id: Optional
     return sorted(person for person, held in roles.items() if any(rule(role) for role in held))
 
 
-__all__ = ["AUTO_MESSAGE", "NAMED_PERSON_TYPES", "REVIEW", "REVIEW_PERMISSION", "ROLE_RULES", "recipients"]
+def workspace_admins(db: Session, workspace_id: Any) -> list[int]:
+    """The ``users.id`` of the workspace's owners and admins (``WORKSPACE_ADMIN_ROLES``), sorted: the
+    people a notice only those who manage the workspace may read is sent to, one by one (PRD-287 US-406).
+    Read from this workspace's rows only, by the same query as ``recipients``."""
+    roles = _roles_by_person(db, workspace_id, None)
+    return sorted(person for person, held in roles.items() if any(role in WORKSPACE_ADMIN_ROLES for role in held))
+
+
+__all__ = ["AUTO_MESSAGE", "NAMED_PERSON_TYPES", "REVIEW", "REVIEW_PERMISSION", "ROLE_RULES", "recipients",
+           "workspace_admins"]

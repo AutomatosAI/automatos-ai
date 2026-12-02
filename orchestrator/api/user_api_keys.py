@@ -22,11 +22,11 @@ from core.auth.workspace_permission import require_workspace_permission, workspa
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import UserApiKey
-from core.models.model_catalog_columns import KEY_NOT_CHECKED
+from core.models.model_catalog_columns import KEY_NOT_CHECKED, KEY_REFUSED
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
-from core.llm import install_credentials, key_state
+from core.llm import install_credentials, key_state, model_notice
 from core.services import catalog_refresh
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
 from core.llm.model_policy_install import byok_override_refusal, check_install_provider, current_install_policy
@@ -325,15 +325,29 @@ def _record_test(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, work
     """Test's writes after its check (PRD-287 R4). A key that passes is marked active. Only a key that was
     NOT active switches "use my key" on, as a passing Save does, and only where switching it on is allowed
     (``byok_override_refusal``); a key that was already active keeps the switch as the person set it.
-    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop."""
+    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop.
+
+    A refusal of a key that worked is claimed first (``model_notice.claim_refusal``, PRD-287 US-406): when
+    this Test made that change, the owners and admins are told once the state is committed."""
     if result.valid:
         key.row.last_used_at = result.tested_at or datetime.utcnow()
         key.row.is_active = True
         if not key.was_active:
             _switch_on_unless_refused(db, workspace_id, key.provider)
+    changed = _claim_a_refusal(db, key, result, workspace_id)
     if key_state.record_test(key.row, result, key.raw_key):  # False only when the key may not be at fault
         db.commit()
         clear_cache()
+        if changed:
+            model_notice.tell_key_refused(db, key.row.id, workspace_id)
+
+
+def _claim_a_refusal(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, workspace_id: Any) -> bool:
+    """True when Test refuses the key and its row held ``works`` until this statement wrote the refusal."""
+    if key_state.state_after_a_persons_check(result) != KEY_REFUSED:
+        return False
+    values = key_state.state_values(KEY_REFUSED, result, key.raw_key)
+    return model_notice.claim_refusal(db, {**values, "id": key.row.id, "workspace_id": workspace_id})
 
 
 def _switch_on_unless_refused(db: Session, workspace_id: Any, provider: str) -> None:
