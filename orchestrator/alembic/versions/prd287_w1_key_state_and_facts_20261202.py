@@ -14,9 +14,9 @@ Existing keys are given the state their columns already tell, and nothing more:
 
 * an active key with ``last_used_at`` passed its check then (Save and Test write ``last_used_at`` only for
   a key that passed, and nothing else writes it): ``works``, checked at ``last_used_at``;
-* an inactive key failed its check when it was saved, and nothing has switched it back on: ``refused``,
-  with no words (they were never kept), checked at its ``created_at`` (a save is what leaves a key inactive);
-* any other key stays ``not_checked``.
+* any other key stays ``not_checked``, with no ``checked_at``. That includes an inactive key: its check did
+  not pass when it was saved, but nothing kept why, and a provider that could not be reached leaves a key
+  inactive as a refusal does, so the columns cannot tell that it was refused.
 
 The backfill touches only a row still in the default state with no ``checked_at``, so it never overwrites
 a state the code wrote, and a second run changes nothing. A database ``create_all`` built already holds
@@ -56,8 +56,6 @@ _UNTOUCHED = "check_status = 'not_checked' AND checked_at IS NULL"
 _KEY_BACKFILL = (
     "UPDATE user_api_keys SET check_status = 'works', checked_at = last_used_at "
     f"WHERE {_UNTOUCHED} AND is_active IS TRUE AND last_used_at IS NOT NULL;",
-    "UPDATE user_api_keys SET check_status = 'refused', checked_at = created_at "
-    f"WHERE {_UNTOUCHED} AND is_active IS FALSE;",
 )
 _DROP_KEY_COLUMNS = tuple(
     f"ALTER TABLE user_api_keys DROP COLUMN IF EXISTS {column};"

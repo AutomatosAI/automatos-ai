@@ -5,8 +5,9 @@
 * US-102: ``user_api_keys`` gains ``check_status``, ``checked_at`` and ``check_message`` with
   ``ADD COLUMN IF NOT EXISTS``, what the model declares, so a database ``create_all`` built is already there.
   Existing keys get the state their columns tell: an active key with ``last_used_at`` works (checked
-  then), an inactive key is refused (checked when it was saved), any other key stays ``not_checked``. The
-  backfill only touches a row nobody has given a state, so a second run changes nothing.
+  then); any other key, an inactive one included (its columns cannot tell a refusal from a provider that
+  could not be reached), stays ``not_checked`` with no ``checked_at``. The backfill only touches a row
+  nobody has given a state, so a second run changes nothing.
 * US-104: ``llm_models`` gains ``input_modalities`` (JSONB), ``supports_json_mode`` and
   ``supports_reasoning`` (BOOLEAN), nullable, with ``ADD COLUMN IF NOT EXISTS``; no row is written.
 * The upgrade bounds its wait for a lock and sets it back to the default as its last statement. The
@@ -99,8 +100,9 @@ def test_the_upgrade_bounds_its_wait_adds_the_key_columns_if_missing_and_backfil
     added = [s for s in statements if s.startswith("ALTER TABLE user_api_keys ADD COLUMN IF NOT EXISTS")]
     assert [s.split()[8] for s in added] == list(KEY_COLUMNS)
     backfill = [s for s in statements if s.startswith("UPDATE user_api_keys")]
-    assert len(backfill) == 2
+    assert len(backfill) == 1
     assert all("check_status = 'not_checked' AND checked_at IS NULL" in s for s in backfill)
+    assert not [s for s in statements if "'refused'" in s]  # no key is backfilled as refused
     assert not [s for s in statements if DESTRUCTIVE.search(s)]
 
 
@@ -177,13 +179,16 @@ def _columns(db, table: str = "user_api_keys") -> set:
 def test_over_create_all_the_upgrade_gives_existing_keys_the_state_their_columns_tell(pg):
     used = datetime(2026, 11, 20, 9, 30)
     works = _key(pg.db, pg.workspace, active=True, used=used)
-    refused = _key(pg.db, pg.workspace, active=False)
+    inactive = _key(pg.db, pg.workspace, active=False)
+    inactive_once_used = _key(pg.db, pg.workspace, active=False, used=used)
     unknown = _key(pg.db, pg.workspace, active=True)
 
     _run(pg.db, "upgrade")
 
     assert _state(pg.db, works) == ("works", used, None)
-    assert _state(pg.db, refused) == ("refused", datetime(2026, 1, 5), None)
+    # Its check did not pass when it was saved, but nothing says the provider refused it: not checked.
+    assert _state(pg.db, inactive) == ("not_checked", None, None)
+    assert _state(pg.db, inactive_once_used) == ("not_checked", None, None)
     assert _state(pg.db, unknown) == ("not_checked", None, None)
 
 
