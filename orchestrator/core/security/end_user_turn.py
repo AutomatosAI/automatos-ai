@@ -225,6 +225,12 @@ def turn_subject(person: Optional[str]) -> Optional[str]:
     return person if end_user is None else end_user.subject
 
 
+def turn_viewer(person: Optional[str]) -> Optional[str]:
+    """Whose private memory and standing rules the turn reads: its data subject (``turn_subject``); no one's
+    on a turn in a room (PRD-289 §5.6), which reads in front of everyone there."""
+    return None if in_a_room_turn() else turn_subject(person)
+
+
 def end_user_key() -> str:
     """The turn's end user for a cache key: empty on a turn that is no end user's."""
     end_user = _end_user.get()

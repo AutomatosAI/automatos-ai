@@ -62,8 +62,7 @@ from consumers.chatbot.turn_timing import keeps_the_turns_timing, records_the_fi
 from consumers.chatbot.reply_id import says_its_replys_id  # the reply's id on its chat-id frame
 from consumers.chatbot.message_workspace import message_workspace
 from consumers.chatbot.lean_request import NOTHING_ASKED
-from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject
-from core.security.room_turn import in_a_room_turn
+from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject, turn_viewer
 from core.security.memory_audience import memory_reader, reader_for_agent_id
 
 # Import from modules — SINGLE SOURCE for tool schemas
@@ -1212,9 +1211,8 @@ class StreamingChatService:
         the widget's user_id only owns the chat row.
         """
         person = None if self.widget_mode else user_id
-        # PRD-274 W3: an end user's turn reads as the end user, not the key's shared service user. PRD-289 §5.6:
-        # a turn in a room has no viewer (no one's private memory or standing rules); it still acts for the asker.
-        self._viewer_subject_id = None if in_a_room_turn() else turn_subject(f"user:{person}" if person else None)
+        # PRD-274 W3: an end user's turn reads as the end user; a room's turn as no one (PRD-289), for the asker.
+        self._viewer_subject_id = turn_viewer(f"user:{person}" if person else None)
         self._driving_user_id = person
 
     # ─────────────────────────────────────────────────────────────────────
@@ -1286,8 +1284,7 @@ class StreamingChatService:
         # are DEFERRED to when those lanes' memory writes go live (Gerard's call).
         subject_id = turn_subject(f"user:{user_id}" if user_id else None)  # PRD-274 W3: the end user's
 
-        # F154: a widget turn is an anonymous visitor's and a server key's own turn nobody's (PRD-274): neither stores
-        # memory; nor does a turn in a room (PRD-289 §5.6): what is said in a room stays in the room.
+        # F154: a widget turn is an anonymous visitor's, a key's own turn nobody's (PRD-274), a room's (PRD-289): no memory.
         if not (latest_text and full_response and smart_chat) or self.widget_mode or stores_no_memory():
             return
         try:
