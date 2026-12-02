@@ -99,11 +99,38 @@ class MemoryNotKept(Exception):
 
 
 NOT_READ_IN_A_ROOM = "a turn in a room: the workspace's memory files are neither read nor changed in front of the room"
+# The memory tool's notes are durable entries of this category, each tagged with its ``memory_path``.
+MEMORY_TOOL_CATEGORY = "memory_tool"
+MEMORY_PATH_KEY = "memory_path"
+
+
+def is_a_memory_note(entry: Any) -> bool:
+    """Whether a memory row is one of the memory tool's notes: its category, or its ``memory_path`` tag."""
+    if not isinstance(entry, dict):
+        return False
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    kinds = (entry.get("category"), meta.get("category"), entry.get("content_type"), meta.get("content_type"))
+    return bool(meta.get(MEMORY_PATH_KEY)) or MEMORY_TOOL_CATEGORY in kinds
+
+
+def notes_kept_from_this_turn() -> bool:
+    """PRD-289 §5.6: the one rule for the memory tool's notes in a room. Notes are written in other turns,
+    personal ones included, so a room's turn reads, lists, drops and finds none: the tool's commands refuse
+    (``_not_in_a_room``) and a memory search leaves them out (``without_notes_kept_from_this_turn``)."""
+    return in_a_room_turn()
+
+
+def without_notes_kept_from_this_turn(entries: Any) -> List[Any]:
+    """``entries`` without the memory tool's notes when ``notes_kept_from_this_turn``; else unchanged."""
+    kept = list(entries or [])
+    if not notes_kept_from_this_turn():
+        return kept
+    return [entry for entry in kept if not is_a_memory_note(entry)]
 
 
 def _not_in_a_room() -> None:
     """PRD-289 §5.6: a turn in a room reads, lists and drops no memory file, as it writes none."""
-    if in_a_room_turn():
+    if notes_kept_from_this_turn():
         raise MemoryNotKept(NOT_READ_IN_A_ROOM)
 
 
@@ -208,7 +235,7 @@ class DurableMemoryStoreBackend(MemoryStore):
     :class:`MemoryStore`.
     """
 
-    _CATEGORY = "memory_tool"
+    _CATEGORY = MEMORY_TOOL_CATEGORY
 
     def __init__(self, service: Any = None) -> None:
         self._service = service
@@ -223,7 +250,7 @@ class DurableMemoryStoreBackend(MemoryStore):
     @staticmethod
     def _entry_path(entry: Any) -> Optional[str]:
         md = (entry.get("metadata") or {}) if isinstance(entry, dict) else {}
-        return md.get("memory_path")
+        return md.get(MEMORY_PATH_KEY)
 
     @staticmethod
     def _entry_text(entry: Any) -> str:
@@ -252,7 +279,7 @@ class DurableMemoryStoreBackend(MemoryStore):
             workspace_id=workspace_id,
             content=text,
             category=self._CATEGORY,
-            metadata={"memory_path": path},
+            metadata={MEMORY_PATH_KEY: path},
         )
         if isinstance(result, dict) and result.get("skipped"):  # F103: never "Created" over a held write
             raise MemoryNotKept(result["skipped"])

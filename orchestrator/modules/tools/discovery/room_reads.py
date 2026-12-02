@@ -15,7 +15,9 @@ and the platform executor reads the mark, never a parameter the model can write:
   chat); words kept where later work reads them on its own; the workspace's files and commands.
 * **The workspace's files and commands** (``kept_off_the_workspace``, ``runs_off_the_room``): no workspace
   tool, file tool, command, request or SSH command runs in a room (the workspace's volume holds a copy of
-  every uploaded spreadsheet, whatever its team or person limit).
+  every uploaded spreadsheet, whatever its team or person limit). Below the tools, the volume's client
+  (``core.workspace_client.kept_from_a_room``) refuses every read, write and command in a room, whoever calls
+  it, and an app action whose params name a workspace file is refused (``core.composio.room_files``).
 * **Read as no one** (``read_as_the_room`` in ``_server_params``): a call that reads more for the person
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
   ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person.
@@ -44,7 +46,9 @@ from core.security.room_turn import current_room_turn, in_a_room_turn
 # (``NOT_CLEARED`` for one no set names). On any other turn these sets change nothing.
 
 # Allowed: a workspace read no person or team keeps, or a write the asker asked for whose effect is an
-# ordinary workspace change, judged by the gates on the asker (a document, a report, a notification, a draft).
+# ordinary workspace change, judged by the gates on the asker (a document, a notification, a draft). A read of a
+# file on the workspace's volume (a report's or a deliverable's content) comes back without it in a room
+# (``core.workspace_client.kept_from_a_room``).
 ALLOWED_IN_A_ROOM = frozenset({
     # agents, playbooks, templates, brand kit and Socials reads; drafts and edits the asker asked for
     "platform_list_agents", "platform_recommend_agent", "platform_get_agent", "platform_get_agent_heartbeat",
@@ -87,8 +91,8 @@ ALLOWED_IN_A_ROOM = frozenset({
     # the web, connected data, intake status
     "platform_web_fetch", "platform_web_search", "platform_query_data", "platform_get_intake_status",
     # reports and deliverables
-    "platform_submit_report", "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables",
-    "platform_get_deliverable", "platform_acknowledge_report", "platform_link_report_to_task",
+    "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables",
+    "platform_get_deliverable", "platform_link_report_to_task",
     # the board, schedules, Missions and Watches: reads, and stopping work
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
     "platform_list_scheduled_tasks", "platform_cancel_scheduled_task", "platform_get_schedule",
@@ -159,9 +163,11 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_configure_channel", "platform_update_widget_config",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
-# read it): a skill script, a preview drawn into the session's folder. The workspace tools themselves are refused
-# where every route to them meets (``kept_off_the_workspace``).
-RUNS_ON_THE_WORKSPACE = frozenset({"platform_run_skill_script", "platform_render_preview"})
+# read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there.
+# The workspace tools themselves are refused where every route to them meets (``kept_off_the_workspace``), and
+# the volume's client refuses every call in a room (``core.workspace_client.kept_from_a_room``).
+RUNS_ON_THE_WORKSPACE = frozenset({"platform_run_skill_script", "platform_render_preview", "platform_submit_report",
+                                   "platform_acknowledge_report"})
 # An edit that sets a Playbook's timer starts its runs later, as platform_schedule_playbook does.
 SCHEDULED_BY_AN_EDIT = frozenset({"platform_update_playbook"})
 SCHEDULE_PARAMS = ("schedule_config", "schedule")
@@ -318,15 +324,18 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """``memories`` as a room's turn may read them: in a room, by the rule the prompt's own recall reads under
     (``consumers.chatbot.smart_memory``) with no viewer and no stored chat transcript: no private row, no
     record of another conversation, no operational noise; else unchanged. No relevance floor: the search
-    ranks its own results."""
+    ranks its own results. Nor any of the memory tool's notes, by the rule the tool's own commands read under
+    (``memory_tool.notes_kept_from_this_turn``)."""
     kept = list(memories)
     if not in_a_room_turn():
         return kept
     from modules.memory.injection_filter import (CHAT_TRANSCRIPT_CONTENT_TYPES, EXCLUDED_INJECTION_CONTENT_TYPES,
                                                  filter_injectable_memories)
+    from modules.memory.memory_tool import without_notes_kept_from_this_turn
 
-    return filter_injectable_memories(kept, floor=0, viewer_subject_id=None,
-                                      excluded_types=EXCLUDED_INJECTION_CONTENT_TYPES | CHAT_TRANSCRIPT_CONTENT_TYPES)
+    shown = filter_injectable_memories(kept, floor=0, viewer_subject_id=None,
+                                       excluded_types=EXCLUDED_INJECTION_CONTENT_TYPES | CHAT_TRANSCRIPT_CONTENT_TYPES)
+    return without_notes_kept_from_this_turn(shown)
 
 
 __all__ = ["ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",

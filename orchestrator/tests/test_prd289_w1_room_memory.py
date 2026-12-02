@@ -212,3 +212,41 @@ def test_the_memory_store_refuses_a_rooms_read_list_or_delete_and_serves_any_oth
     assert plane.service.search_long_term.await_count == 0 and plane.service.delete_long_term.await_count == 0
     asyncio.run(getattr(store, call)(WS, "/memories/plan.md"))
     assert plane.service.search_long_term.await_count == 1
+
+
+NOTES = [{"memory": "Ed's pay review notes", "metadata": {"scope": "workspace", "memory_path": "/memories/pay.md"}},
+         {"memory": "Scout's scratch", "metadata": {"scope": "workspace", "category": "memory_tool"}},
+         {"memory": "Scout's draft", "category": "memory_tool", "metadata": {"scope": "workspace"}}]
+
+
+def test_a_memory_search_in_a_room_gives_none_of_the_memory_tools_notes():
+    """Notes the memory tool kept in other turns, personal ones included, are not found in a room, by its path tag
+    or its category; the same search on a person's turn still finds them."""
+    from modules.tools.discovery.room_reads import seen_in_a_room
+
+    shared = {"memory": "Lessons are 40 minutes long", "metadata": {"scope": "workspace"}}
+    with room_turn(ROOM):
+        in_a_room = seen_in_a_room([shared, *NOTES])
+
+    assert [m["memory"] for m in in_a_room] == [shared["memory"]]
+    assert seen_in_a_room([shared, *NOTES]) == [shared, *NOTES]
+
+
+@pytest.mark.parametrize("kept_from_the_turn", [True, False])
+def test_the_memory_tool_and_the_search_read_one_rule_for_the_notes(monkeypatch, kept_from_the_turn):
+    """The tool's commands and the search's filter both read ``notes_kept_from_this_turn``: they cannot drift."""
+    from modules.memory import memory_tool
+    from modules.tools.discovery.room_reads import seen_in_a_room
+
+    monkeypatch.setattr(memory_tool, "notes_kept_from_this_turn", lambda: kept_from_the_turn)
+    plane = _Plane(monkeypatch)
+    plane.service.search_long_term = AsyncMock(return_value=[])
+    with room_turn(ROOM):
+        found = seen_in_a_room(NOTES)
+        if kept_from_the_turn:
+            with pytest.raises(memory_tool.MemoryNotKept):
+                asyncio.run(memory_tool.DurableMemoryStoreBackend(plane.service).get_text(WS, "/memories/pay.md"))
+        else:
+            asyncio.run(memory_tool.DurableMemoryStoreBackend(plane.service).get_text(WS, "/memories/pay.md"))
+
+    assert found == ([] if kept_from_the_turn else NOTES)
