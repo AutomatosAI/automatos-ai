@@ -28,6 +28,7 @@ from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
 
+from core.llm import key_resolver
 from services.credits.ledger import BUCKET_TRIAL, SPEND_ORDER, Balance, read_balance
 
 logger = logging.getLogger(__name__)
@@ -169,10 +170,12 @@ def paused_error(funding: Funding) -> CreditsExhaustedError:
 
 
 def has_own_keys(workspace: Any) -> bool:
-    """True when the workspace has switched on any key of its own (BYOK)."""
-    settings = getattr(workspace, "settings", None) or {}
-    overrides = settings.get("byok_overrides") or {}
-    return isinstance(overrides, dict) and any(bool(v) for v in overrides.values())
+    """True when the workspace has switched on any key of its own (BYOK), on an install that reads a
+    workspace's own key at all (``key_resolver.own_keys_readable``: no install model lock,
+    ``WORKSPACE_KEYS_ALLOWED`` on). Where none is read, a switch left on pays for nothing (PRD-287 D14)."""
+    if not key_resolver.own_keys_readable():
+        return False
+    return bool(key_resolver.switched_on_providers(workspace))
 
 
 def background_allowed(db: Any, workspace_id: Any) -> bool:

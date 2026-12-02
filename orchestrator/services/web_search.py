@@ -64,8 +64,11 @@ def openrouter_key_available(db: Any, workspace_id: Any) -> bool:
     workspace's stored key, or this workspace's own Settings → Model keys row.
 
     Returns False under an active install model lock that disallows OpenRouter
-    so ``resolve_backend()`` falls through cleanly to Composio/SearXNG.
+    so ``resolve_backend()`` falls through cleanly to Composio/SearXNG. The
+    workspace's own row counts only where a workspace's key is read at all
+    (``key_resolver.own_keys_readable``: no install lock, ``WORKSPACE_KEYS_ALLOWED`` on).
     """
+    from core.llm.key_resolver import own_keys_readable
     from core.llm.model_policy_install import check_install_provider
 
     if not check_install_provider(BACKEND_OPENROUTER)[0]:
@@ -79,7 +82,7 @@ def openrouter_key_available(db: Any, workspace_id: Any) -> bool:
             return True
     except Exception:  # noqa: BLE001 — a lookup fault reads as "not configured"
         logger.debug("openrouter platform-key lookup failed", exc_info=True)
-    if db is None or workspace_id is None:
+    if db is None or workspace_id is None or not own_keys_readable():
         return False
     try:
         from core.models.core import UserApiKey

@@ -144,6 +144,15 @@ def _own_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKe
     return failed
 
 
+def own_key(db: Any, provider_name: str, workspace_id: Any) -> Optional[ResolvedKey]:
+    """The workspace's own key the resolver's first tier would use for ``provider_name``, decrypted,
+    or None: none usable (a lock, ``WORKSPACE_KEYS_ALLOWED`` off, its switch off, no active row) or
+    unreadable (logged by ``_byok_key``). For a reader of the key's own account (the Analytics credit
+    card), so it reads exactly the key a call would."""
+    found = _own_key(db, provider_name, workspace_id)
+    return found if isinstance(found, ResolvedKey) else None
+
+
 def _role_key(provider_name: str, agent_name: str, *, own_key_lookup_failed: bool) -> Optional[ResolvedKey]:
     """The install's own role, the last tier (PRD-278 US-103): only for a provider that can
     use it, with ``AWS_USE_WORKLOAD_IDENTITY`` on, and never after the workspace's own key
