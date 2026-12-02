@@ -1,9 +1,10 @@
 """Present: whether the install has a module's parts (PRD-288 §9.2, the operator's state).
 
 A module is present when every file its manifest lists is stored (``all_files_stored``), the operator
-has confirmed every service part runs (``services_confirmed``), and it has no built-in part, because
-nothing loads built-in code before Wave 2. A manifest alone, with no files, is a module the install
-knows and does not have (D24).
+has confirmed every service part runs (``services_confirmed``), and, when it has a built-in part, this
+build has its code (D32): its package is loaded (``built_in.registry.is_loaded``) and every page its
+manifest names (``manifest.pages``) is one the package registered (``registered_pages``). A manifest
+alone, with no files, is a module the install knows and does not have (D24).
 
 Presence reads no file text. Each file is checked against the sha256 its manifest lists when the
 package is stored (``manifest.check_files``), and ``all_files_stored`` is set then, so presence reads
@@ -17,13 +18,15 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from core.models.module_host import ModulePackage
+from services.module_host.built_in.registry import is_loaded, registered_pages
 from services.module_host.manifest import Manifest
 
 FORM_BUILT_IN = "built-in"
 FORM_SERVICE = "service"
 
 NOT_HERE = "This install does not have all of this module yet: {missing}."
-BUILT_IN_MISSING = "it has built-in code, which this version of Automatos cannot load"
+BUILT_IN_NOT_HERE = "its built-in code is not part of this build of Automatos"
+PAGES_NOT_HERE = "this build has its built-in code but not the pages {pages}"
 FILES_MISSING = "not all of its files are on this install"
 SERVICES_UNCONFIRMED = "the operator has not confirmed that its services are running"
 
@@ -42,8 +45,19 @@ def listed_paths(manifest: Manifest) -> Tuple[str, ...]:
 
 
 def has_built_in_part(manifest: Manifest) -> bool:
-    """The module has a part compiled into core, which Wave 1 cannot load."""
+    """The module has a part compiled into core, which only a build that loads its package has."""
     return any(part.form == FORM_BUILT_IN for part in manifest.parts)
+
+
+def built_in_gap(manifest: Manifest) -> Optional[str]:
+    """What this build lacks of the module's built-in code, or None (D32): its package, or pages it names."""
+    if not has_built_in_part(manifest):
+        return None
+    if not is_loaded(manifest.id):
+        return BUILT_IN_NOT_HERE
+    registered = registered_pages(manifest.id)
+    missing = [page.id for page in manifest.pages if page.id not in registered]
+    return PAGES_NOT_HERE.format(pages=", ".join(missing)) if missing else None
 
 
 def has_service_part(manifest: Manifest) -> bool:
@@ -54,7 +68,7 @@ def has_service_part(manifest: Manifest) -> bool:
 def presence_of(package: ModulePackage, manifest: Manifest) -> Presence:
     """Whether the install has every part of ``manifest``, by ``package``'s stored flags (no file text)."""
     missing = tuple(gap for gap in (
-        BUILT_IN_MISSING if has_built_in_part(manifest) else None,
+        built_in_gap(manifest),
         None if package.all_files_stored else FILES_MISSING,
         SERVICES_UNCONFIRMED if has_service_part(manifest) and not package.services_confirmed else None,
     ) if gap)
@@ -64,6 +78,6 @@ def presence_of(package: ModulePackage, manifest: Manifest) -> Presence:
 
 
 __all__ = [
-    "FILES_MISSING", "FORM_BUILT_IN", "FORM_SERVICE", "Presence", "has_built_in_part", "has_service_part",
-    "listed_paths", "presence_of",
+    "BUILT_IN_NOT_HERE", "FILES_MISSING", "FORM_BUILT_IN", "FORM_SERVICE", "PAGES_NOT_HERE", "Presence",
+    "built_in_gap", "has_built_in_part", "has_service_part", "listed_paths", "presence_of",
 ]

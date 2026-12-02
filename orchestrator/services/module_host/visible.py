@@ -7,8 +7,12 @@ edition's anonymous operator and a super admin are the owner; a server key, and 
 role in the workspace, hold no key.
 
 ``visible_modules(db, ctx)`` is the list the menu draws (§9.4): the modules this caller may see, by
-name. ``viewer_of`` is what a module's row needs to know about its caller: the role, and whether
-they manage the workspace (``workspace:manage``), who alone are told a module's key.
+name, each with its pages (§10.4): every page of every part that is not left out, in the manifest's order
+(``shown_pages``). A part left out while an optional module is absent is a part the module runs without, so its
+pages have no menu entry; its row still lists them.
+
+``viewer_of`` is what a module's row needs to know about its caller: the role, and whether they manage the
+workspace (``workspace:manage``), who alone are told a module's key.
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ from core.auth.super_admin import SUPER_ADMIN_ROLE
 from core.auth.workspace_permission import resolve_workspace_role, workspace_permission_granted
 from modules.policy.roles import WorkspaceRole, module_key_held
 from services.module_host.ids import page_path
-from services.module_host.manifest import Manifest
+from services.module_host.manifest import Manifest, Page
 from services.module_host.states import ModuleState, states_for_workspace
 
 MANAGE_PERMISSION = "workspace:manage"
@@ -40,7 +44,7 @@ class Viewer:
 
 @dataclass(frozen=True)
 class VisibleModule:
-    """A module this caller may see, as the menu draws it."""
+    """A module this caller may see, as the menu draws it, with the pages its menu section may offer (§10.4)."""
 
     id: str
     name: str
@@ -49,6 +53,7 @@ class VisibleModule:
     version: str
     href: str
     read_only: bool
+    pages: Tuple[Page, ...] = ()
 
 
 def caller_role(db: Session, ctx: Any) -> Optional[str]:
@@ -86,15 +91,26 @@ def visible_modules(db: Session, ctx: RequestContext) -> Tuple[VisibleModule, ..
     role = caller_role(db, ctx)
     if role is None:
         return ()
-    shown = [_visible(state) for state in states_for_workspace(db, ctx.workspace_id) if is_visible(state, role)]
+    shown = [visible_module(state) for state in states_for_workspace(db, ctx.workspace_id) if is_visible(state, role)]
     return tuple(sorted(shown, key=lambda module: (module.name.casefold(), module.id)))
 
 
-def _visible(state: ModuleState) -> VisibleModule:
+def visible_module(state: ModuleState) -> VisibleModule:
+    """``state``'s module as the menu draws it: its card, its own page, read-only or not, and ``shown_pages``."""
     manifest = state.manifest
     return VisibleModule(id=manifest.id, name=manifest.name, description=manifest.description or "",
                          icon=manifest.icon or "", version=state.package.version, href=page_path(manifest.id),
-                         read_only=state.read_only)
+                         read_only=state.read_only, pages=shown_pages(state))
 
 
-__all__ = ["Viewer", "VisibleModule", "caller_role", "holds_a_key", "is_visible", "viewer_of", "visible_modules"]
+def shown_pages(state: ModuleState) -> Tuple[Page, ...]:
+    """The module's pages, in the manifest's order, less those of a part left out (it waits for an absent optional
+    module, §9.1)."""
+    left_out = tuple(part for part, _absent in state.left_out)
+    return tuple(page for part in state.manifest.parts if part not in left_out for page in part.pages)
+
+
+__all__ = [
+    "Viewer", "VisibleModule", "caller_role", "holds_a_key", "is_visible", "shown_pages", "viewer_of", "visible_module",
+    "visible_modules",
+]

@@ -62,6 +62,9 @@ K8_FIELDS_HOLDING_A_PART = {
     "ref.modelId": "a reference to a model by its public id",
     "module.module.id": "a module's public name, <namespace>.<slug> (PRD-288 D12), never a row's id",
     "module.module.parts[].files[].path": "a file's place inside the module's own package, never a path on a host",
+    "module.module.parts[].pages[].id": "a built-in page's own name inside its module (PRD-288 §10.4), never a row's id",
+    "module.module.parts[].pages[].path": "a page's place under the module's own page /m/<namespace>/<slug>, never a "
+                                          "path on a host",
 }
 # One target of each reference kind, in a form every field taking that kind accepts.
 TARGETS = {

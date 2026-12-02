@@ -173,7 +173,7 @@ SCANNED_AT_PATTERN = (r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?
 
 # A module's manifest (PRD-288 §9.1), on the unchanged envelope: its id is the body's ``id``, never the
 # envelope's externalId (D12). The shape holds the structure and every cap; the names the module host
-# reads (the id, the module ids it needs, each socket, form, path, permission key and scope) keep only
+# reads (the id, the module ids it needs, each socket, form, path, page, permission key and scope) keep only
 # their caps here, and the host checks their grammar, so its refusal can name the name that broke it
 # (services/module_host/manifest.py). The id's cap is the namespace's 20 characters, a dot and the
 # slug's 30; a permission key's is that id, ':' and a name of 32.
@@ -199,6 +199,14 @@ MODULE_CORE_RANGE_PATTERN = r"^>=(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(
 MODULE_REFERENCE_MAX = 255
 MODULE_REFERENCE_PATTERN = r"^(?!.*//)[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$"
 MODULE_IMAGES_MAX = 20
+# A built-in screens part's pages (PRD-288 §10.4, D28): 1 to 50 (the host refuses none on that part, and any on
+# another), each an id (a letter, then up to 31 more), a path under the module's own page (empty, or up to four
+# segments), a label of up to 60 characters and whether the menu shows it. The host checks the id's and the
+# path's grammar, each once in a manifest, and that the label is not empty (services/module_host/manifest_pages.py).
+MODULE_PAGES_MAX = 50
+MODULE_PAGE_ID_MAX = 32
+MODULE_PAGE_PATH_MAX = 128
+MODULE_PAGE_LABEL_MAX = 60
 
 # A skill a package names, by its name: any text but a control character.
 SKILL_REF_NAME_PATTERN = r"^[^\x00-\x1f\x7f]{1,255}$"
@@ -426,6 +434,13 @@ PLUGIN_SPEC = obj({
 
 MODULE_ID_TEXT = text(MODULE_ID_MAX, min_len=1)
 
+MODULE_PAGE_SPEC = obj({
+    "id": text(MODULE_PAGE_ID_MAX),
+    "path": text(MODULE_PAGE_PATH_MAX),
+    "label": text(MODULE_PAGE_LABEL_MAX),
+    "menu": flag(),
+})
+
 MODULE_PART_SPEC = obj({
     "socket": text(MODULE_SOCKET_MAX, min_len=1),
     "form": text(MODULE_FORM_MAX, min_len=1),
@@ -436,7 +451,8 @@ MODULE_PART_SPEC = obj({
     "chart": text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN),
     "images": listing(text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN), MODULE_IMAGES_MAX, min_items=1),
     "needs": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
-}, optional=("files", "chart", "images", "needs"))
+    "pages": listing(MODULE_PAGE_SPEC, MODULE_PAGES_MAX),
+}, optional=("files", "chart", "images", "needs", "pages"))
 
 MODULE_SPEC = obj({
     "schema": choice((MODULE_SCHEMA,)),

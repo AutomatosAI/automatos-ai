@@ -18,6 +18,18 @@ export interface ModuleStateFlag {
   readonly reason: string | null
 }
 
+/** One page a built-in `screens` part names (§10.4, D28). */
+export interface ModulePartPage {
+  readonly id: string
+  /** The page's path under `/m/<namespace>/<slug>/`: '' for the module's own page. */
+  readonly path: string
+  readonly label: string
+  /** Whether the page has an entry in the module's section of the menu. */
+  readonly menu: boolean
+  /** `/m/<namespace>/<slug>`, or `/m/<namespace>/<slug>/<path>`. */
+  readonly href: string
+}
+
 /** One part of the module: the socket it fills, its form, its file names and the module it waits for. */
 export interface ModulePart {
   readonly socket: string
@@ -25,6 +37,11 @@ export interface ModulePart {
   readonly files: readonly string[]
   /** The optional module this part waits for while it is left out; null when the part is in. */
   readonly left_out_for: string | null
+  /**
+   * The pages a built-in `screens` part names (§10.4); an empty list on any other part. A server
+   * older than Wave 2 sends no field at all, which reads as no pages.
+   */
+  readonly pages?: readonly ModulePartPage[]
 }
 
 /** The module's key while it is on and has one; only a workspace manager is told. */

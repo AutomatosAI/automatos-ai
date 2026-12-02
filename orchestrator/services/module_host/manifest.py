@@ -13,6 +13,8 @@ refused with a sentence that names the field and the name that broke the rule:
 * a path is relative, with no empty, ``.`` or ``..`` segment, no backslash and no control character, and appears
   once in the manifest;
 * a part's ``needs`` are ids from ``needs.optional``;
+* a built-in ``screens`` part lists 1 to 50 ``pages`` and no other part lists any; each page's id and path are on
+  their grammar and once in the manifest, and its label is not empty (``manifest_pages.py``, §10.4);
 * every permission key is ``<id>:<name>`` and appears once; every scope is one core can give a server key
   (``core.auth.scopes.VALID_PERMISSIONS``, D15) and appears once.
 
@@ -38,6 +40,7 @@ from services.marketplace_bundles.schema import MODULE_TYPE, is_plain_text
 from services.marketplace_bundles.validate import validate_bundle
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import KEY_SEPARATOR, parse_module_id, permission_key_name
+from services.module_host.manifest_pages import Page, check_pages_once, checked_pages
 
 WHERE = "bundle.module"
 SOCKETS: Tuple[str, ...] = (
@@ -46,10 +49,11 @@ SOCKETS: Tuple[str, ...] = (
 )
 FORM_DATA, FORM_SERVICE, FORM_BUILT_IN = "data", "service", "built-in"
 FORMS: Tuple[str, ...] = (FORM_DATA, FORM_SERVICE, FORM_BUILT_IN)
+SCREENS_SOCKET = "screens"
 # The sockets that take only some forms (§9.1); every other socket takes any form.
 SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "records": (FORM_DATA,),
-    "screens": (FORM_DATA, FORM_BUILT_IN),
+    SCREENS_SOCKET: (FORM_DATA, FORM_BUILT_IN),
     "service": (FORM_SERVICE,),
 })
 SERVICE_KEYS: Tuple[str, ...] = ("chart", "images")
@@ -96,8 +100,8 @@ class PartFile:
 
 @dataclass(frozen=True)
 class Part:
-    """One part of a module: the socket it fills, its form, its files (data), its chart and images (service), and
-    the optional modules it waits for."""
+    """One part of a module: the socket it fills, its form, its files (data), its chart and images (service), the
+    optional modules it waits for, and its pages (a built-in screens part's; empty on every other part)."""
 
     socket: str
     form: str
@@ -105,6 +109,7 @@ class Part:
     chart: Optional[str]
     images: Tuple[str, ...]
     needs: Tuple[str, ...]
+    pages: Tuple[Page, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,11 @@ class Manifest:
     def file_paths(self) -> Tuple[str, ...]:
         """Every file the manifest lists, in the order its parts list them."""
         return tuple(item.path for part in self.parts for item in part.files)
+
+    @property
+    def pages(self) -> Tuple[Page, ...]:
+        """Every page of every part, in the manifest's order (§10.4)."""
+        return tuple(page for part in self.parts for page in part.pages)
 
 
 # --------------------------------------------------------------------------- reading a manifest
@@ -227,14 +237,16 @@ def _checked_scopes(scopes: Sequence[str]) -> Tuple[str, ...]:
 
 
 def _checked_parts(parts: Sequence[Mapping[str, Any]], optional: Tuple[str, ...]) -> Tuple[Part, ...]:
-    """Each part checked (``_checked_part``), then every path across them (``_check_paths``)."""
+    """Each part checked (``_checked_part``), then every path across them (``_check_paths``), then every page's id
+    and path across them (``check_pages_once``)."""
     checked = tuple(_checked_part(part, f"{WHERE}.parts[{index}]", optional) for index, part in enumerate(parts))
     _check_paths(parts)
+    check_pages_once(tuple(part.pages for part in checked), f"{WHERE}.parts")
     return checked
 
 
 def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]) -> Part:
-    """One part: its socket and form, the pair, its files, its chart and images, and its needs."""
+    """One part: its socket and form, the pair, its files, its chart and images, its pages, and its needs."""
     socket = _known(part["socket"], SOCKETS, f"{where}.socket", NOT_A_SOCKET)
     form = _known(part["form"], FORMS, f"{where}.form", NOT_A_FORM)
     allowed = SOCKET_FORMS.get(socket)
@@ -243,12 +255,15 @@ def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]
             field=f"{where}.form", value=shown(form), socket=shown(socket), allowed=" or ".join(allowed)))
     files = _checked_files(part, socket, form, where)
     _check_service_keys(part, socket, form, where)
+    pages = checked_pages(part.get("pages") or (), where, socket=socket, form=form,
+                          takes_pages=socket == SCREENS_SOCKET and form == FORM_BUILT_IN)
     needs = tuple(part.get("needs", ()))
     for index, need in enumerate(needs):
         if need not in optional:
             raise ManifestRefused("needs", NOT_OPTIONAL.format(field=f"{where}.needs[{index}]", value=shown(need)))
     images = tuple(part.get("images", ()))
-    return Part(socket=socket, form=form, files=files, chart=part.get("chart"), images=images, needs=needs)
+    return Part(socket=socket, form=form, files=files, chart=part.get("chart"), images=images, needs=needs,
+                pages=pages)
 
 
 def _known(value: str, allowed: Tuple[str, ...], field: str, message: str) -> str:
@@ -360,6 +375,7 @@ def files_complete(manifest: Manifest, files: Mapping[str, str]) -> bool:
 
 
 __all__ = [
-    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Part", "PartFile", "SOCKETS", "SOCKET_FORMS",
-    "check_files", "files_complete", "is_relative_path", "manifest_digest", "manifest_document", "parse_manifest",
+    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "SCREENS_SOCKET",
+    "SOCKETS", "SOCKET_FORMS", "check_files", "files_complete", "is_relative_path", "manifest_digest",
+    "manifest_document", "parse_manifest",
 ]

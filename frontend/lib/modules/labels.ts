@@ -70,11 +70,18 @@ export const NO_PARTS = 'This module lists no parts.'
 export const PAGE_EYEBROW = 'Module'
 export const PAGE_PARTS = 'What it has'
 export const PAGE_NOT_YET = 'This module has no pages of its own yet. This page shows what it is and what it has.'
+/** An address under the module that no page names, for a module that has pages. */
+export const PAGE_NOT_HERE = 'This module has no page at this address. Its pages are:'
 export const CANNOT_USE_LEAD = 'You can’t use this module here yet.'
 /** A state is false but the server sent no sentence for it. */
 export const NOT_READY_HERE = 'This module is not ready to use in this workspace.'
 /** Present, allowed and on, but the caller's role holds none of its permission keys (D16). */
 export const ROLE_HAS_NO_ACCESS = 'Your role in this workspace doesn’t give you access to this module.'
+
+// ===== A built-in page (§10.4) =====
+/** The manifest names the page, but this build ships no screen for it. */
+export const PAGE_NOT_IN_BUILD = 'This page is not part of this build of Automatos.'
+export const LOADING_PAGE = 'Loading page…'
 
 /** What switching off stops: the menu entry always, the key when the module has one. */
 export function switchOffSentence(row: Pick<ModuleRow, 'key' | 'scopes'>): string {

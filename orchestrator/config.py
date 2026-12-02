@@ -2567,6 +2567,12 @@ class Config:
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()
+    # Built-in modules (PRD-288 Wave 2, D25): the importable Python packages of built-in module code that
+    # start-up loads (services/module_host/built_in/loader.py), comma-separated. Empty by default: core then
+    # imports no built-in code, and serves exactly the routes it serves without it.
+    BUILT_IN_MODULES: tuple[str, ...] = tuple(
+        name.strip() for name in os.getenv("BUILT_IN_MODULES", "").split(",") if name.strip()
+    )
     SPOKEN_MODE_MODEL: str = os.getenv("SPOKEN_MODE_MODEL", "claude-haiku-5-5").strip()
     SPOKEN_MODE_PROVIDER: str = os.getenv("SPOKEN_MODE_PROVIDER", "anthropic").strip().lower()
     # A spoken turn's narration and retraction frames carry the speechified text the client was

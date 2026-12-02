@@ -2,7 +2,7 @@
  * PRD-288 Wave 1 — a module's row for the tests, exactly as §9.3 gives it (the example row, switched
  * off). Each test changes what it needs through `overrides`.
  */
-import type { ModuleRow, ModuleState } from '../types'
+import type { ModulePart, ModulePartPage, ModuleRow, ModuleState } from '../types'
 
 export const MODULE_ID = 'automatos.example'
 
@@ -63,3 +63,25 @@ export const ROWS_BY_STATE: Readonly<Record<ModuleState, ModuleRow>> = {
 }
 
 export { NOT_ALLOWED_REASON, NOT_PRESENT_REASON }
+
+/**
+ * PRD-288 §10.4 — the pages of a built-in `screens` part, as the row gives them: the module's own
+ * page and one under it in the menu, and one nested page that is not. The menu fixture's
+ * MODULE_PAGES_SECTION is the menu core serves for them.
+ */
+export const EXAMPLE_PAGES: readonly ModulePartPage[] = [
+  { id: 'overview', path: '', label: 'Overview', menu: true, href: '/m/automatos/example' },
+  { id: 'incident', path: 'incidents', label: 'Incidents', menu: true, href: '/m/automatos/example/incidents' },
+  { id: 'timeline', path: 'incidents/timeline', label: 'Timeline', menu: false, href: '/m/automatos/example/incidents/timeline' },
+]
+
+/** The example module's parts with a built-in `screens` part naming EXAMPLE_PAGES. */
+export const PARTS_WITH_PAGES: readonly ModulePart[] = [
+  { socket: 'records', form: 'data', files: ['records.json'], left_out_for: null, pages: [] },
+  { socket: 'screens', form: 'built-in', files: [], left_out_for: null, pages: EXAMPLE_PAGES },
+]
+
+/** The example module with built-in pages, in a state's row (on, by default). */
+export function rowWithPages(state: ModuleState = 'on', overrides: Partial<ModuleRow> = {}): ModuleRow {
+  return { ...ROWS_BY_STATE[state], parts: PARTS_WITH_PAGES, ...overrides }
+}
