@@ -7,6 +7,9 @@ and the platform executor reads the mark, never a parameter the model can write:
   before any gate or card: the calls that write memory (what is said in a room stays in the room) and the
   calls that read or act on one person's own things, which the room has no one to read for: their memories
   and standing rules, the resume of their recent work, what Auto did for them, their brief, their follow-ups.
+* **Crossing the room's rule** (``READS_ACROSS_THE_ROOM``, ``RUNS_ON_THE_WORKSPACE``, ``kept_off_the_workspace``),
+  refused the same way: the activity feed (it lists the workspace's chats), and the workspace's files and
+  commands (its volume holds a copy of every uploaded spreadsheet, whatever its team or person limit).
 * **Not started from a room** (``STARTS_WORK_ELSEWHERE``): work that would run later, or as another agent's
   run, outside this turn and with no room's mark (a scheduled task, a Watch, a Mission, a Playbook run or
   timer, a ticket filed, handed, moved or re-opened for an agent, a heartbeat, a HARNESS run), refused the same
@@ -15,8 +18,9 @@ and the platform executor reads the mark, never a parameter the model can write:
 * **Read as no one** (``read_as_the_room`` in ``_server_params``): a call that reads more for the person
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
   ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person.
-* **A memory search** sees no private memory (``seen_in_a_room``): a room turn has no viewer, so a private
-  row is visible to no one in it (``modules.memory.injection_filter.visible_to_viewer``).
+* **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
+  no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
+  front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
 * **Actions follow the asker.** Every other call keeps the person the turn was run for, the asker, as its
   driving user with their super-admin flag: the admin gates judge the asker, never the room's creator or
   another member.
@@ -27,7 +31,7 @@ and the platform executor reads the mark, never a parameter the model can write:
 from __future__ import annotations
 
 import functools
-from typing import Any, Awaitable, Callable, Dict, Iterable, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from core.security.room_turn import current_room_turn, in_a_room_turn
 
@@ -54,6 +58,12 @@ STARTS_WORK_ELSEWHERE = frozenset({
 # An edit that sets a Playbook's timer starts its runs later, as platform_schedule_playbook does.
 SCHEDULED_BY_AN_EDIT = frozenset({"platform_update_playbook"})
 SCHEDULE_PARAMS = ("schedule_config", "schedule")
+# A read whose answer crosses the room's rule: the activity feed lists the workspace's chats.
+READS_ACROSS_THE_ROOM = frozenset({"platform_get_activity_feed"})
+# The workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may read
+# it): the skill script runs there. The workspace tools themselves are refused where every route to them meets
+# (``kept_off_the_workspace``).
+RUNS_ON_THE_WORKSPACE = frozenset({"platform_run_skill_script"})
 READ_AS_NO_ONE = frozenset({"platform_get_task", "platform_search_chat_history"})
 PERSON_PARAMS = ("_driving_user_id", "_driving_super_admin", "_user_id")
 NOT_IN_A_ROOM = ("That can't be done in a room: a room keeps no memory, and one person's own memories, rules, "
@@ -63,6 +73,10 @@ NOT_IN_A_ROOM_REASON = "it is not done in a room, so nothing ran"
 NOT_READ_HERE = ("The Knowledge Graph's communities are not read in a room: their summaries describe documents "
                  "the room may not read. Nothing ran. Use the graph's search, neighbours or paths instead.")
 NOT_STARTED_HERE = "That cannot be started from a room yet. Ask me in your own chat."
+NOT_READ_ACROSS = ("The activity feed is not read in a room: it lists the workspace's chats, which the room may "
+                   "not read. Nothing ran. Ask me in your own chat.")
+NOT_ON_THE_WORKSPACE = ("The workspace's files and commands are not used in a room: the workspace holds copies of "
+                        "files the room may not read. Nothing ran. Ask me in your own chat.")
 
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
@@ -73,21 +87,48 @@ def _sets_a_timer(action_name: str, params: Any) -> bool:
         params.get(name) is not None for name in SCHEDULE_PARAMS)
 
 
+# Each refused call's sentence, by the set it is in (any other: NOT_IN_A_ROOM).
+_SAID = ((NOT_READ_IN_A_ROOM, NOT_READ_HERE), (STARTS_WORK_ELSEWHERE | SCHEDULED_BY_AN_EDIT, NOT_STARTED_HERE),
+         (READS_ACROSS_THE_ROOM, NOT_READ_ACROSS), (RUNS_ON_THE_WORKSPACE, NOT_ON_THE_WORKSPACE))
+_REFUSED = KEPT_OUT_OF_A_ROOM | NOT_READ_IN_A_ROOM | STARTS_WORK_ELSEWHERE | READS_ACROSS_THE_ROOM | RUNS_ON_THE_WORKSPACE
+
+
 def refused_in_a_room(action_name: str, params: Any = None) -> bool:
     """Whether ``action_name`` (with ``params``) is refused on the turn running now (a room's)."""
     if not in_a_room_turn():
         return False
-    refused = KEPT_OUT_OF_A_ROOM | NOT_READ_IN_A_ROOM | STARTS_WORK_ELSEWHERE
-    return action_name in refused or _sets_a_timer(action_name, params)
+    return action_name in _REFUSED or _sets_a_timer(action_name, params)
 
 
 def _said_for(action_name: str) -> str:
     """The sentence a refused call answers with."""
-    if action_name in NOT_READ_IN_A_ROOM:
-        return NOT_READ_HERE
-    if action_name in STARTS_WORK_ELSEWHERE | SCHEDULED_BY_AN_EDIT:
-        return NOT_STARTED_HERE
-    return NOT_IN_A_ROOM
+    return next((said for names, said in _SAID if action_name in names), NOT_IN_A_ROOM)
+
+
+def kept_off_the_workspace(tool_name: str) -> Optional[Dict[str, Any]]:
+    """In a room's turn, the refusal a workspace file or command tool answers with, before anything runs
+    (``tool_name``: the workspace tool, or the file or command tool that reaches it); None on any other turn.
+    Called where every route to the workspace's volume meets: ``exec_workspace.execute_gated_workspace_action``
+    (every ``workspace_*`` tool, by its own name or through ``platform_execute``, and the file tools of
+    ``exec_file_ops``) and, through ``runs_off_the_room``, ``exec_shell``'s commands, requests and SSH
+    (``execute_command``, ``http_request``, ``ssh_execute``)."""
+    if not in_a_room_turn():
+        return None
+    from modules.tools.execution.owner_reasons import refused
+
+    return {**refused(NOT_ON_THE_WORKSPACE, NOT_IN_A_ROOM_REASON), "tool": tool_name}
+
+
+def runs_off_the_room(run: Execute) -> Execute:
+    """Wrap a command or request tool's executor (``run(executor, tool_name, parameters, ...)``): in a room's
+    turn it answers ``kept_off_the_workspace``'s refusal and nothing runs; on any other turn it runs as before."""
+    @functools.wraps(run)
+    async def wrapped(executor: Any, tool_name: str, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        in_a_room = kept_off_the_workspace(tool_name)
+        if in_a_room is not None:
+            return in_a_room
+        return await run(executor, tool_name, *args, **kwargs)
+    return wrapped
 
 
 def kept_to_the_room(execute: Execute) -> Execute:
@@ -127,15 +168,21 @@ def the_askers_words(chat_id: Any) -> Tuple[Any, ...]:
 
 
 def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """``memories`` as a room's turn may read them: in a room, no private row (no viewer); else unchanged."""
+    """``memories`` as a room's turn may read them: in a room, by the rule the prompt's own recall reads under
+    (``consumers.chatbot.smart_memory``) with no viewer and no stored chat transcript: no private row, no
+    record of another conversation, no operational noise; else unchanged. No relevance floor: the search
+    ranks its own results."""
     kept = list(memories)
     if not in_a_room_turn():
         return kept
-    from modules.memory.injection_filter import visible_to_viewer
+    from modules.memory.injection_filter import (CHAT_TRANSCRIPT_CONTENT_TYPES, EXCLUDED_INJECTION_CONTENT_TYPES,
+                                                 filter_injectable_memories)
 
-    return [memory for memory in kept if visible_to_viewer(memory, None)]
+    return filter_injectable_memories(kept, floor=0, viewer_subject_id=None,
+                                      excluded_types=EXCLUDED_INJECTION_CONTENT_TYPES | CHAT_TRANSCRIPT_CONTENT_TYPES)
 
 
-__all__ = ["KEPT_OUT_OF_A_ROOM", "NOT_IN_A_ROOM", "NOT_READ_HERE", "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE",
-           "READ_AS_NO_ONE", "SCHEDULED_BY_AN_EDIT", "STARTS_WORK_ELSEWHERE", "kept_to_the_room", "read_as_the_room",
-           "refused_in_a_room", "seen_in_a_room", "the_askers_words"]
+__all__ = ["KEPT_OUT_OF_A_ROOM", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
+           "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",
+           "SCHEDULED_BY_AN_EDIT", "STARTS_WORK_ELSEWHERE", "kept_off_the_workspace", "kept_to_the_room",
+           "read_as_the_room", "refused_in_a_room", "runs_off_the_room", "seen_in_a_room", "the_askers_words"]

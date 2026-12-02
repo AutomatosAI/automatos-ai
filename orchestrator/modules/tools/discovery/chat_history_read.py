@@ -69,14 +69,22 @@ LEFT_BEFORE = (" {count} older ones, before {when} UTC, are not in it: read the 
                "since, for those.")
 CHAT_SEARCH_FAILED = "The chat history search could not run, so nothing was read; the detail is in the server log."
 
-# The person's own messages in this workspace, in the window, holding every term (none: all of them); never a
-# room's (PRD-289 §5.6). In a room's turn (``room_id``), that room's messages and nothing else.
-_OLDEST_FIRST_SQL = """
+# Whose messages a read reads: one rule for each kind of turn, chosen in Python (``_statement``), never both in one
+# statement. Any turn but a room's: the person's own chats in this workspace, never a room (PRD-289 §5.6). A room's
+# turn: that room's messages and nothing else.
+_PERSONS_CHATS = "c.user_id = :user_id AND c.kind <> 'room'"
+_THE_ROOM = "c.id = CAST(:room_id AS uuid) AND c.kind = 'room'"
+_DIRECTION = {OLDEST: "ASC", NEWEST: "DESC"}
+
+
+def _read_sql(whose: str, direction: str) -> str:
+    """The read over ``whose`` messages, in the window, holding every term (none: all of them), in
+    ``direction``. Both pieces are this module's constants, never input."""
+    return f"""
     SELECT m.id, m.role, m.parts, m.created_at, c.title AS chat_title, COUNT(*) OVER () AS matched
     FROM messages m
     JOIN chats c ON c.id = m.chat_id
-    WHERE ((CAST(:room_id AS uuid) IS NULL AND c.user_id = :user_id AND c.kind <> 'room')
-           OR (c.id = CAST(:room_id AS uuid) AND c.kind = 'room'))
+    WHERE {whose}
       AND c.workspace_id = CAST(:workspace_id AS uuid)
       AND m.workspace_id = CAST(:workspace_id AS uuid)
       AND m.created_at >= :since AND m.created_at < :until
@@ -89,31 +97,13 @@ _OLDEST_FIRST_SQL = """
               WHERE p->>'text' ILIKE '%' || term || '%'
           )
       )
-    ORDER BY m.created_at ASC, m.id ASC
+    ORDER BY m.created_at {direction}, m.id {direction}
     LIMIT :lim
-"""
-_NEWEST_FIRST_SQL = """
-    SELECT m.id, m.role, m.parts, m.created_at, c.title AS chat_title, COUNT(*) OVER () AS matched
-    FROM messages m
-    JOIN chats c ON c.id = m.chat_id
-    WHERE ((CAST(:room_id AS uuid) IS NULL AND c.user_id = :user_id AND c.kind <> 'room')
-           OR (c.id = CAST(:room_id AS uuid) AND c.kind = 'room'))
-      AND c.workspace_id = CAST(:workspace_id AS uuid)
-      AND m.workspace_id = CAST(:workspace_id AS uuid)
-      AND m.created_at >= :since AND m.created_at < :until
-      AND (CAST(:role AS text) IS NULL OR m.role = CAST(:role AS text))
-      AND NOT EXISTS (
-          SELECT 1 FROM unnest(CAST(:terms AS text[])) AS term
-          WHERE NOT EXISTS (
-              SELECT 1 FROM jsonb_array_elements(
-                  CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) AS p
-              WHERE p->>'text' ILIKE '%' || term || '%'
-          )
-      )
-    ORDER BY m.created_at DESC, m.id DESC
-    LIMIT :lim
-"""
-_SQL = {OLDEST: _OLDEST_FIRST_SQL, NEWEST: _NEWEST_FIRST_SQL}
+"""  # noqa: S608 — both pieces are the constants above; every value is a bound parameter
+
+
+_PERSONS_SQL = {order: _read_sql(_PERSONS_CHATS, direction) for order, direction in _DIRECTION.items()}
+_ROOMS_SQL = {order: _read_sql(_THE_ROOM, direction) for order, direction in _DIRECTION.items()}
 
 
 class Read(NamedTuple):
@@ -144,10 +134,11 @@ async def search_chat_history(db: Session, workspace_id: UUID, params: Dict[str,
     read, wrong = read_asked(params)
     if read is None:
         return {"success": False, "error": wrong}
+    statement, whose = _statement(read.order, user_id, room_id)
     try:
         with db.begin_nested():   # a failed read rolls back to here, not the turn's whole session
-            rows = db.execute(text(_SQL[read.order]), {
-                "user_id": user_id, "room_id": room_id, "workspace_id": str(workspace_id),
+            rows = db.execute(text(statement), {
+                **whose, "workspace_id": str(workspace_id),
                 "since": _naive(read.window.start), "until": _naive(read.window.end), "role": read.role,
                 "terms": read.terms, "lim": read.limit + 1,
             }).fetchall()
@@ -168,6 +159,14 @@ def whose_chats(params: Dict[str, Any]) -> Tuple[Optional[int], Optional[str]]:
     if not isinstance(user_id, int) or isinstance(user_id, bool):
         return None, None
     return user_id, None
+
+
+def _statement(order: str, user_id: Optional[int], room_id: Optional[str]) -> Tuple[str, Dict[str, Any]]:
+    """The read for this turn and the one parameter it binds: a room's turn reads its room
+    (``room_id``), any other the person's own chats (``user_id``)."""
+    if room_id is not None:
+        return _ROOMS_SQL[order], {"room_id": room_id}
+    return _PERSONS_SQL[order], {"user_id": user_id}
 
 
 def read_asked(params: Dict[str, Any], now: Optional[datetime] = None) -> Tuple[Optional[Read], Optional[str]]:

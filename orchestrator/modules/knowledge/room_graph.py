@@ -5,8 +5,10 @@ A room's turn (``core.security.room_turn``) reads the documents no team limits a
 ``graph_service.team_filtered_view``, which the graph context section and the graph tools read the graph
 through): a node a team limits (``team_access``) is hidden, and so is a node or an edge drawn from a
 document the room may not read (``graph_provenance.SOURCE_DOC_ATTR``), with every edge touching a hidden
-node. A node or edge that names no document (the roster, the database schema, an older build) keeps the
-team rule only. A check that fails hides everything a document drew.
+node. A node or edge that names no document is shown only when the platform drew it (its ``source_file``
+starts with ``PLATFORM_SOURCE``: the roster, the blueprints, the database schema, the connected apps); any
+other (an older build, an upload named by file only) is hidden. A check that fails hides everything a
+document drew.
 """
 from __future__ import annotations
 
@@ -14,6 +16,8 @@ import logging
 from typing import Any, Dict, Iterable, Set
 
 logger = logging.getLogger(__name__)
+
+PLATFORM_SOURCE = "platform://"  # modules.knowledge.graph_extraction's own sources (_ROSTER_SOURCE and the rest)
 
 
 def readable_documents(document_ids: Iterable[Any]) -> Set[str]:
@@ -42,7 +46,9 @@ def _shown(attrs: Dict[str, Any], readable: Set[str]) -> bool:
     from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR
 
     source = attrs.get(SOURCE_DOC_ATTR)
-    return source is None or str(source) in readable
+    if source is None:
+        return str(attrs.get("source_file") or "").startswith(PLATFORM_SOURCE)
+    return str(source) in readable
 
 
 def room_view(graph: Any) -> Any:
@@ -60,4 +66,4 @@ def room_view(graph: Any) -> Any:
     return view
 
 
-__all__ = ["readable_documents", "room_view"]
+__all__ = ["PLATFORM_SOURCE", "readable_documents", "room_view"]

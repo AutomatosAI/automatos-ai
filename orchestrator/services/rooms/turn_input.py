@@ -26,7 +26,7 @@ import secrets
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from sqlalchemy import and_, or_
+from sqlalchemy import tuple_
 
 from config import config
 from consumers.chatbot.model_history import is_failed_turn_note
@@ -67,12 +67,16 @@ def _newest_first(query: Any) -> Any:
     return query.order_by(Message.created_at.desc(), Message.id.desc())
 
 
+def earlier_than(asked: Any) -> Any:
+    """The messages before ``asked`` in the room's order (time, then id), as one row comparison."""
+    return tuple_(Message.created_at, Message.id) < tuple_(asked.created_at, asked.id)
+
+
 def _before(db: Any, room_id: Any, asked: Any, limit: int) -> List[Any]:
     """The room's ``limit`` most recent messages before ``asked``, oldest first."""
     if limit <= 0:
         return []
-    earlier = or_(Message.created_at < asked.created_at,
-                  and_(Message.created_at == asked.created_at, Message.id < asked.id))
+    earlier = earlier_than(asked)
     rows = _newest_first(db.query(Message).filter(Message.chat_id == room_id, earlier)).limit(limit).all()
     return list(reversed(rows))
 

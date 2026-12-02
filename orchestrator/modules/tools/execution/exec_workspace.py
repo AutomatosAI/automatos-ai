@@ -298,7 +298,14 @@ async def execute_gated_workspace_action(
     caller_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """F179 (B): how every workspace tool is dispatched, by its own name or a file
-    tool's (exec_file_ops): it clears the gates its definition declares, then runs."""
+    tool's (exec_file_ops): it clears the gates its definition declares, then runs.
+    PRD-289 §5.6: in a room's turn none runs (``room_reads.kept_off_the_workspace``)."""
+    from modules.tools.discovery.room_reads import kept_off_the_workspace
+
+    in_a_room = kept_off_the_workspace(tool_name)
+    if in_a_room is not None:
+        return in_a_room
+
     async def run() -> Dict[str, Any]:
         return await execute_workspace_action(
             executor, tool_name, parameters,

@@ -158,3 +158,57 @@ def test_a_memory_search_in_a_room_gives_no_persons_private_memory():
     with room_turn(ROOM):
         found, _read, _total = asyncio.run(_memories_in_tiers(db, service, WS, "pricing", 10))
     assert [m["memory"] for m in found] == [shared["memory"]]
+
+
+@pytest.mark.parametrize("content_type", ["transcript", "exchange"])
+def test_a_memory_search_in_a_room_gives_no_stored_chat_transcript(content_type):
+    """A stored record of another conversation is not read in front of the room; the same search on a
+    person's turn still returns it."""
+    from modules.tools.discovery.handlers_search import _memories_in_tiers
+
+    shared = {"memory": "Lessons are 40 minutes long", "metadata": {"scope": "workspace"}}
+    record = {"memory": "Ed: my review is on Friday", "metadata": {"scope": "workspace", "content_type": content_type}}
+
+    async def search_long_term(**kwargs):
+        return [] if kwargs.get("agent_id") else [shared, record]
+
+    service = NS(search_long_term=search_long_term)
+    db = NS(query=lambda *a: NS(filter=lambda *a: NS(limit=lambda n: NS(all=lambda: []), scalar=lambda: 0)))
+    with room_turn(ROOM):
+        in_a_room, _read, _total = asyncio.run(_memories_in_tiers(db, service, WS, "review", 10))
+    outside, _read, _total = asyncio.run(_memories_in_tiers(db, service, WS, "review", 10))
+    assert [m["memory"] for m in in_a_room] == [shared["memory"]]
+    assert [m["memory"] for m in outside] == [shared["memory"], record["memory"]]
+
+
+@pytest.mark.parametrize("command", [{"command": "view", "path": "/memories/plan.md"},
+                                     {"command": "view", "path": "/memories"},
+                                     {"command": "delete", "path": "/memories/plan.md"}],
+                         ids=["view a file", "list the folder", "delete a file"])
+def test_the_memory_tool_reads_lists_and_deletes_nothing_in_a_room(monkeypatch, command):
+    """In a room the memory tool's view, listing and delete reach no store, as its writes do not."""
+    from modules.memory.memory_tool import DurableMemoryStoreBackend, MemoryToolBackend
+
+    plane = _Plane(monkeypatch)
+    plane.service.search_long_term = AsyncMock(return_value=[{"memory": "Week 1", "metadata": {"path": "/memories/plan.md"}}])
+    plane.service.delete_long_term = AsyncMock()
+    tool = MemoryToolBackend(DurableMemoryStoreBackend(plane.service), workspace_id=WS)
+    with room_turn(ROOM):
+        said = asyncio.run(tool.handle(command))
+    assert said.startswith("Error:")
+    assert plane.service.search_long_term.await_count == 0 and plane.service.delete_long_term.await_count == 0
+
+
+@pytest.mark.parametrize("call", ["get_text", "list_paths", "delete"])
+def test_the_memory_store_refuses_a_rooms_read_list_or_delete_and_serves_any_other_turn(monkeypatch, call):
+    from modules.memory.memory_tool import NOT_READ_IN_A_ROOM, DurableMemoryStoreBackend, MemoryNotKept
+
+    plane = _Plane(monkeypatch)
+    plane.service.search_long_term = AsyncMock(return_value=[])
+    plane.service.delete_long_term = AsyncMock()
+    store = DurableMemoryStoreBackend(plane.service)
+    with room_turn(ROOM), pytest.raises(MemoryNotKept, match=NOT_READ_IN_A_ROOM):
+        asyncio.run(getattr(store, call)(WS, "/memories/plan.md"))
+    assert plane.service.search_long_term.await_count == 0 and plane.service.delete_long_term.await_count == 0
+    asyncio.run(getattr(store, call)(WS, "/memories/plan.md"))
+    assert plane.service.search_long_term.await_count == 1

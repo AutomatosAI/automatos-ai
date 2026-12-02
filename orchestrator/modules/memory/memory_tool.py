@@ -28,6 +28,7 @@ import posixpath
 from typing import Any, Dict, List, Optional
 
 from core.security.end_user_turn import stores_no_memory, why_nothing_is_kept
+from core.security.room_turn import in_a_room_turn
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,15 @@ class MemoryStore:
 class MemoryNotKept(Exception):
     """A write this turn does not keep (PRD-274 §5.5: a server key's own turn, or an erased end user's):
     the command saved nothing, and its answer says so (F103)."""
+
+
+NOT_READ_IN_A_ROOM = "a turn in a room: the workspace's memory files are neither read nor changed in front of the room"
+
+
+def _not_in_a_room() -> None:
+    """PRD-289 §5.6: a turn in a room reads, lists and drops no memory file, as it writes none."""
+    if in_a_room_turn():
+        raise MemoryNotKept(NOT_READ_IN_A_ROOM)
 
 
 class MemoryToolBackend:
@@ -222,6 +232,7 @@ class DurableMemoryStoreBackend(MemoryStore):
         return entry.get("content") or entry.get("memory") or entry.get("text") or ""
 
     async def get_text(self, workspace_id: Any, path: str) -> Optional[str]:
+        _not_in_a_room()
         results = await self._svc().search_long_term(
             workspace_id=workspace_id, query=path, limit=25
         )
@@ -247,6 +258,7 @@ class DurableMemoryStoreBackend(MemoryStore):
             raise MemoryNotKept(result["skipped"])
 
     async def delete(self, workspace_id: Any, path: str) -> None:
+        _not_in_a_room()
         svc = self._svc()
         deleter = getattr(svc, "delete_long_term", None) or getattr(svc, "delete", None)
         if deleter is None:
@@ -264,6 +276,7 @@ class DurableMemoryStoreBackend(MemoryStore):
             logger.debug("[memory-tool] delete best-effort failed for %s: %s", path, exc)
 
     async def list_paths(self, workspace_id: Any, prefix: str) -> List[str]:
+        _not_in_a_room()
         results = await self._svc().search_long_term(
             workspace_id=workspace_id, query=prefix or MEMORY_ROOT, limit=50
         )

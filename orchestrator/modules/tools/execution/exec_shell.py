@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 from core.security.ssh_host_keys import apply_trust_on_first_use_policy
+from modules.tools.discovery.room_reads import runs_off_the_room
 from modules.tools.execution.agent_request import marks_an_agent_request
 from modules.tools.execution.http_hosts import (
     HostNotAllowed,
@@ -19,6 +20,7 @@ from modules.tools.execution.http_hosts import (
 logger = logging.getLogger(__name__)
 
 
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no command runs
 async def execute_shell(
     executor,
     tool_name: str,
@@ -53,6 +55,7 @@ def _response_body(resp: Any) -> Any:
     return resp.text[:50_000]
 
 
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no request is sent
 @marks_an_agent_request  # PRD-264 EUAI-07: the platform's email routes know an agent asked
 async def execute_http_request(
     executor,
@@ -342,6 +345,7 @@ def _ssh_error_response(exc: Exception, tool_name: str, host: str, t0: float, ti
     }
 
 
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no remote command runs
 async def execute_ssh(
     executor,
     tool_name: str,

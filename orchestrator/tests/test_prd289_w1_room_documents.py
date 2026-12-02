@@ -167,7 +167,7 @@ def _graph(ids):
     graph.add_node("pricing", source_doc_id=str(ids["shared"]))
     graph.add_node("margins", source_doc_id=str(ids["team"]))
     graph.add_node("finance-desk", team_access=["finance"])
-    graph.add_node("roster")                                         # names no document
+    graph.add_node("roster", source_file="platform://agent_roster")   # the platform drew it, from no document
     graph.add_edge("pricing", "roster", source_doc_id=str(ids["shared"]))
     graph.add_edge("roster", "pricing", source_doc_id=str(ids["private"]))  # drawn from a kept document
     graph.add_edge("pricing", "margins")
@@ -183,6 +183,27 @@ def test_the_graph_a_room_reads_holds_nothing_drawn_from_a_document_it_may_not_r
 
     assert sorted(view.nodes) == ["pricing", "roster"]
     assert [(u, v) for u, v, _ in view.edges(keys=True)] == [("pricing", "roster")]
+    assert team_filtered_view(graph, None) is graph
+
+
+def test_a_rooms_graph_shows_what_names_no_document_only_when_the_platform_drew_it(world, library):
+    """A node or an edge that names no document is shown in a room only when its ``source_file`` is the
+    platform's own (``platform://``); one from an older build or an upload named by file alone is hidden."""
+    from modules.knowledge.graph_service import team_filtered_view
+
+    graph = nx.MultiDiGraph()
+    graph.add_node("roster", source_file="platform://agent_roster")
+    graph.add_node("schema", source_file="platform://db_schemas")
+    graph.add_node("old-build")                                       # no document, no source
+    graph.add_node("upload", source_file="uploads/board-pay.pdf")     # a file, by name only
+    graph.add_edge("roster", "schema", source_file="platform://blueprints")
+    graph.add_edge("schema", "roster", source_file="notes/pay.md")
+    graph.add_edge("roster", "schema")
+    view = _in_room(library, lambda: team_filtered_view(graph, None))
+
+    assert sorted(view.nodes) == ["roster", "schema"]
+    assert [(u, v, d.get("source_file")) for u, v, d in view.edges(data=True)] == [
+        ("roster", "schema", "platform://blueprints")]
     assert team_filtered_view(graph, None) is graph
 
 
