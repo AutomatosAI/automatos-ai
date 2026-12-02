@@ -40,6 +40,7 @@ from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
+from services.module_host.module_keys import module_tag
 from services.ticket_numbers import ticket_number
 
 logger = logging.getLogger(__name__)
@@ -85,19 +86,31 @@ def created_ticket_answer(db: Session, task: BoardTask) -> Dict[str, Any]:
 
 
 
+def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
+    """``columns`` with the tag ``module:<id>`` added when a module's key files the ticket (PRD-288
+    D17), so the board shows which module made it; the same ``columns`` for anyone else."""
+    module_id = getattr(ctx, "module_id", None)
+    if not module_id:
+        return columns
+    tags = columns.get("tags")
+    listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
+    tag = module_tag(module_id)
+    return {**columns, "tags": listed if tag in listed else [*listed, tag]}
+
+
 def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
                 attach: Optional[Callable[[Session, BoardTask], None]] = None) -> BoardTask:
     """Files a ticket with checked ``columns`` and, when it is created assigned to an agent,
     hands it to the dispatch loop. The board's create route and an agent's
     ``POST /api/agents/{id}/execute`` (``api.agent_execute``) both file through here. ``attach``
     adds rows that belong to the ticket (a run's callback) in the same commit, before the
-    dispatch loop can claim it."""
+    dispatch loop can claim it. A ticket a module's key files carries the tag ``module:<id>`` (PRD-288)."""
     task = BoardTask(
         workspace_id=ctx.workspace_id,
         created_by_type=_filer_type(ctx),
         created_by_id=ctx.user.clerk_user_id or ctx.user.id,
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
-        **columns,
+        **with_module_tag(ctx, columns),
     )
     db.add(task)
     db.flush()  # the id the consent and the notice carry
