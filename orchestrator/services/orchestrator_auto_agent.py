@@ -38,8 +38,16 @@ LLM_KEYS = (
 ROUTE_KEYS = ("provider", "model_id")
 
 
+# The LLM block's flag for an Auto row still on the install's default (read only; a save ignores it).
+FOLLOWS_INSTALL_DEFAULT = "follows_install_default"
+
+
 def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
-    """The Auto agent's model_config as the LLM block GET and PUT return."""
+    """The Auto agent's model_config as the LLM block GET and PUT return, with whether the row
+    follows the install's default model (``auto_model_sync.is_inheriting``), so Settings can say
+    so (PRD-287 US-303). A save writes only ``LLM_KEYS``, so the flag never reaches the row."""
+    from core.llm.auto_model_sync import is_inheriting
+
     return {
         "provider": mc.get("provider", DEFAULT_LLM_PROVIDER),
         "model_id": mc.get("model_id", DEFAULT_LLM_MODEL),
@@ -51,6 +59,7 @@ def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
         "stop": mc.get("stop"),
         "timeout": mc.get("timeout"),
         "fallback_model_id": mc.get("fallback_model_id"),
+        FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }
 
 
