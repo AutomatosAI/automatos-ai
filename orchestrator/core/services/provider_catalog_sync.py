@@ -18,9 +18,13 @@ Fills ``llm_models`` with one row per ROUTE — ``(serving_provider, model_id)``
 - ``anthropic`` (#829): reads Anthropic's Models API with the workspace's own
   Anthropic key and writes rows served by Anthropic
   (``core.services.anthropic_catalog_sync``).
+- ``openai``, ``google``, ``deepseek``, ``grok`` (PRD-287 US-201): each reads the
+  provider's own models list with the key the workspace's calls use, borrowing
+  size, price and abilities from OpenRouter's row for the same model
+  (``core.services.keyed_catalog_sync``).
 
-The other direct providers (OpenAI, Google, DeepSeek…) keep their seeded rows;
-their ``/models`` endpoints need a key and publish no prices.
+Azure and HuggingFace have no list here: Azure's deployments are named by the
+workspace (D13), HuggingFace keeps its hand-written rows.
 
 Job history rides on ``openrouter_sync_jobs`` (``job_type`` distinguishes the
 provider) — no new table (CLAUDE.md §4).
@@ -39,13 +43,17 @@ from sqlalchemy.orm import Session
 from core.llm import providers as registry
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services.keyed_catalog_sync import KEYED_JOB_TYPES
+from core.services.keyed_model_lists import KEYED_LIST_PROVIDERS
 from core.services.model_facts import facts_from_cache
 from core.services.openrouter_sync_service import OpenRouterSyncService
 
 logger = logging.getLogger(__name__)
 
-SYNCABLE_PROVIDERS = ("openrouter", "nvidia", "anthropic")
-JOB_TYPES = {"openrouter": "full_sync", "nvidia": "nvidia_sync", "anthropic": "anthropic_sync"}
+# OpenRouter first: the lists after it borrow their facts from its cache.
+SYNCABLE_PROVIDERS = ("openrouter", "nvidia", "anthropic") + KEYED_LIST_PROVIDERS
+JOB_TYPES = {"openrouter": "full_sync", "nvidia": "nvidia_sync", "anthropic": "anthropic_sync",
+             **KEYED_JOB_TYPES}
 
 # NVIDIA lists embeddings, rerankers, reward models, OCR/parsers and safety
 # classifiers next to chat models. None of them answer chat completions.
@@ -77,6 +85,8 @@ class ProviderCatalogSync:
             return self.sync_nvidia(api_key=api_key)
         if slug == "anthropic":
             return self.sync_anthropic(workspace_id=workspace_id)
+        if slug in KEYED_LIST_PROVIDERS:
+            return self.sync_keyed(slug, workspace_id=workspace_id)
         raise ValueError(f"Provider '{provider}' has no catalogue sync (syncable: {', '.join(SYNCABLE_PROVIDERS)})")
 
     def last_synced(self) -> Dict[str, Optional[str]]:
@@ -166,6 +176,13 @@ class ProviderCatalogSync:
         from core.services.anthropic_catalog_sync import run_anthropic_sync
 
         return run_anthropic_sync(self, workspace_id=workspace_id)
+
+    def sync_keyed(self, provider: str, workspace_id: Any = None) -> Dict[str, Any]:
+        """OpenAI's, Google's, DeepSeek's or xAI's own model list, read with the key that pays for the
+        workspace's calls to it (PRD-287 US-201)."""
+        from core.services.keyed_catalog_sync import run_keyed_sync
+
+        return run_keyed_sync(self, provider, workspace_id=workspace_id)
 
     # ------------------------------------------------------------------ #
     # NVIDIA: public list + borrowed metadata

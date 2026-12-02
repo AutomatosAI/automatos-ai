@@ -95,7 +95,8 @@ def test_a_passing_save_refreshes_a_syncable_providers_list(save, handed, provid
     assert handed == [(provider, "ws-1")]
 
 
-@pytest.mark.parametrize("provider", ["openai", "deepseek"])
+# PRD-287 Wave 2 gave OpenAI and DeepSeek a list (US-201); HuggingFace and Cohere still have none.
+@pytest.mark.parametrize("provider", ["huggingface", "cohere"])
 def test_a_provider_with_no_list_is_not_refreshed(save, handed, provider):
     save.run(provider)
     assert handed == []
@@ -242,8 +243,10 @@ def test_the_daily_refresh_takes_only_what_the_install_can_call_and_goes_on_afte
 
     outcomes = catalog_refresh.refresh_install_catalogs()
 
-    assert outcomes == {"openrouter": "failed", "nvidia": catalog_refresh.SKIPPED, "anthropic": "completed"}
-    assert refreshed == [("openrouter", None), ("anthropic", None)]  # never with a workspace's key
+    expected = {provider: "completed" for provider in SYNCABLE_PROVIDERS}
+    assert outcomes == {**expected, "openrouter": "failed", "nvidia": catalog_refresh.SKIPPED}
+    # never with a workspace's key
+    assert refreshed == [(provider, None) for provider in SYNCABLE_PROVIDERS if provider != "nvidia"]
 
 
 def test_the_install_can_refresh_only_with_a_key_of_its_own(monkeypatch):
@@ -258,8 +261,9 @@ def test_the_install_can_refresh_only_with_a_key_of_its_own(monkeypatch):
 
     monkeypatch.setattr(key_resolver, "resolve_provider_key", _resolve)
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: SimpleNamespace(close=lambda: None))
-    assert [catalog_refresh.install_can_refresh(p) for p in SYNCABLE_PROVIDERS] == [True, False, False]
-    assert asked == [None, None, None]
+    assert [catalog_refresh.install_can_refresh(p) for p in SYNCABLE_PROVIDERS] == [
+        p == "openrouter" for p in SYNCABLE_PROVIDERS]
+    assert asked == [None] * len(SYNCABLE_PROVIDERS)
 
 
 def test_the_daily_job_is_a_latest_kind_that_refreshes_the_lists_then_checks_the_keys(monkeypatch):
