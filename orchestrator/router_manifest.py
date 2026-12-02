@@ -175,6 +175,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-288 W1 -- the operator adds, replaces or removes a module's package
     # (PUT/DELETE /api/modules/{module_id}/package): a system admin, after a fresh sign-in check.
     RouterSpec("api.module_packages"),
+    RouterSpec("api.menu"),  # PRD-288 US-105 -- GET /api/menu: the one menu, any member
 )
 
 
