@@ -72,12 +72,13 @@ def record_test(row: Any, validation: ApiKeyValidation, raw_key: str) -> bool:
     return True
 
 
-def state_out(row: Any) -> Dict[str, Any]:
-    """The state as ``ApiKeyOut`` shows it; a row saved before the state existed is ``not_checked``."""
+def state_out(row: Any, with_words: bool = True) -> Dict[str, Any]:
+    """The state as ``ApiKeyOut`` shows it; a row saved before the state existed is ``not_checked``.
+    The provider's words (``check_message``) only ``with_words``: for one who manages keys."""
     return {
         "check_status": getattr(row, "check_status", None) or KEY_NOT_CHECKED,
         "checked_at": getattr(row, "checked_at", None),
-        "check_message": getattr(row, "check_message", None),
+        "check_message": getattr(row, "check_message", None) if with_words else None,
     }
 
 

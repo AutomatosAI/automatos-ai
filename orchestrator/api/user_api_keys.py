@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import UserApiKey
@@ -44,6 +44,7 @@ KEY_MIN_LENGTH = 8  # every provider whose key is not optional (PRD-285 §5.3)
 # A key this short is masked whole: showing any of it would show most of it.
 MASK_WHOLE_BELOW = KEY_MIN_LENGTH
 MASK_WHOLE = "********"
+KEYS_PERMISSION = "workspace:manage"  # what saving, testing or removing a key needs; reading a refusal's words too
 # PRD-285 §5.3: the install's key for its own model server is OWN_MODEL_API_KEY and nothing else.
 OWN_SERVER_PLATFORM_KEY_REFUSED = (
     "This install's key for its own model server is set with OWN_MODEL_API_KEY, not here."
@@ -122,7 +123,7 @@ def _mask_key(raw: str) -> str:
 
 
 def _row_to_out(
-    row: UserApiKey, encryption, validation: Optional[ApiKeyValidation] = None
+    row: UserApiKey, encryption, validation: Optional[ApiKeyValidation] = None, with_words: bool = True,
 ) -> ApiKeyOut:
     try:
         raw = encryption.decrypt(row.encrypted_key)
@@ -138,7 +139,7 @@ def _row_to_out(
         usage_count=row.usage_count or 0,
         created_at=row.created_at,
         validation=validation,
-        **key_state.state_out(row),
+        **key_state.state_out(row, with_words=with_words),
     )
 
 
@@ -328,7 +329,9 @@ def list_api_keys(
         .all()
     )
     encryption = get_encryption_service()
-    return [_row_to_out(r, encryption) for r in rows]
+    # PRD-287 R4: every member sees each key's state; only one who manages keys reads the provider's words.
+    with_words = workspace_permission_granted(db, ctx, KEYS_PERMISSION)
+    return [_row_to_out(r, encryption, with_words=with_words) for r in rows]
 
 
 @router.delete("/{key_id}", status_code=204, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
