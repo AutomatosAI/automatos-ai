@@ -152,7 +152,7 @@ def endpoint_refusal(url: str, guarded: Optional[bool] = None, *, noun: str = pr
 def endpoint_http_client(timeout: float, guarded: Optional[bool] = None, limits: Any = None) -> Any:
     """The httpx client for calls to a key's own endpoint: pinned (``pinned_http.pinned_client``) where
     the edition guards a workspace's endpoint, else None (the SDK's own). ``limits``
-    (``pinned_http.CallLimits``): the limits each call is held to; None for none (Azure)."""
+    (``call_limits.CallLimits``): the limits each call is held to; None for none (Azure)."""
     if not _guarded(guarded):
         return None
     from core.security.pinned_http import pinned_client
@@ -191,16 +191,22 @@ def with_key_endpoint(llm_config: Any, workspace_id: Any) -> Any:
     workspace's address with none (``endpoint_from_key`` and no ``base_url``): the client then refuses the
     call with the key-unreadable sentence, and the workspace's key is never sent to the install's server
     (PRD-285 §5.6). Azure keeps its config as it is.
+
+    A workspace's address carries its workspace (``endpoint_owner``): the calls in flight are counted
+    for that workspace (``own_server_limits``).
     """
     if not workspace_id or not takes_endpoint(llm_config.provider.value):
         return llm_config
     from core.llm.key_resolver import OwnKeyUnreadable, byok_endpoint
 
+    owner = str(workspace_id)
     try:
         endpoint = byok_endpoint(llm_config.provider.value, workspace_id)
     except OwnKeyUnreadable:
-        return replace(llm_config, base_url=None, endpoint_from_key=True)
-    return replace(llm_config, base_url=endpoint, endpoint_from_key=True) if endpoint else llm_config
+        return replace(llm_config, base_url=None, endpoint_from_key=True, endpoint_owner=owner)
+    if not endpoint:
+        return llm_config
+    return replace(llm_config, base_url=endpoint, endpoint_from_key=True, endpoint_owner=owner)
 
 
 __all__ = [

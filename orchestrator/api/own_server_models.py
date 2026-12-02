@@ -143,11 +143,12 @@ def available_models(
     this workspace has added it. A blocking call to the server: a plain ``def``. It makes the server
     call out with the workspace's key, as the key's Test does, so it needs ``workspace:manage`` too, and
     goes through the pinned client where the edition guards a workspace's endpoint (PRD-285 §5.12), held
-    to the check's own limits and closed when the call ends. At most ``MAX_LISTED_MODELS`` are listed."""
+    to the check's own limits (counted against this workspace's calls in flight) and closed when the call
+    ends. At most ``MAX_LISTED_MODELS`` are listed."""
     workspace_id = _workspace(ctx)
     address, key = _workspace_server(db, workspace_id)
     try:
-        with endpoint_client(LIST_TIMEOUT_SECONDS, limits=check_limits()) as http_client:
+        with endpoint_client(LIST_TIMEOUT_SECONDS, limits=check_limits(str(workspace_id))) as http_client:
             listed = endpoint_check.list_models_at(address, key, LIST_TIMEOUT_SECONDS, http_client)
     except endpoint_check.KeyCheckFailed as refused:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(refused)) from refused

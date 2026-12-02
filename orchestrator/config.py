@@ -53,12 +53,12 @@ QDRANT_URL_DEFAULT = "http://localhost:6333"
 OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT = 24_000
 
 # PRD-285 §5.12: the limits on a call to a workspace's own model server where the edition guards a
-# workspace's endpoint (saas, enterprise): the most time and bytes one answer may take, the calls in
-# flight to one address, and the threads those calls run on.
+# workspace's endpoint (saas, enterprise): the most time and bytes one exchange may take, the calls in
+# flight for one workspace (a quarter of the threads), and the threads those calls run on.
 OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT = 1800
 OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT = 32 * 1024 * 1024
-OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS_DEFAULT = 8
-OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT = 8
+OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT_DEFAULT = 4
+OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT = 16
 
 # PRD-279 US-303: what an API built without a version reports (a checkout's own build, the
 # test suite). images.yml builds every API image with AUTOMATOS_VERSION set.
@@ -791,14 +791,14 @@ class Config:
     OWN_MODEL_MIN_INPUT_TOKENS: int = int(os.getenv("OWN_MODEL_MIN_INPUT_TOKENS",
                                                     str(OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT)))
     # PRD-285 §5.12: a call to a workspace's own model server on saas and enterprise (never the install's,
-    # never local): the most seconds and bytes one answer may take, the calls in flight to one address,
+    # never local): the most seconds and bytes one exchange may take, the calls in flight for one workspace,
     # and the threads those calls run on. Not a whole number above zero: the default, logged.
     OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS: int = _positive_whole_number(
         "OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS", OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT)
     OWN_MODEL_WORKSPACE_CALL_MAX_BYTES: int = _positive_whole_number(
         "OWN_MODEL_WORKSPACE_CALL_MAX_BYTES", OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT)
-    OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS: int = _positive_whole_number(
-        "OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS", OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS_DEFAULT)
+    OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT: int = _positive_whole_number(
+        "OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT", OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT_DEFAULT)
     OWN_MODEL_WORKSPACE_CALL_THREADS: int = _positive_whole_number(
         "OWN_MODEL_WORKSPACE_CALL_THREADS", OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT)
     OPENROUTER_SITE_URL: str = os.getenv("OPENROUTER_SITE_URL", "https://automatos.app")

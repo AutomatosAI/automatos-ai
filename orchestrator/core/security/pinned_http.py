@@ -18,23 +18,38 @@ A refusal is ``AddressRefused``, raised before any connection is opened.
 ``refused_by_the_pin`` finds it behind the SDK's own error, so the person can be told
 why the call was not made rather than that the server could not be reached.
 
-A caller may also give the transport ``CallLimits`` (PRD-285 §5.12: a workspace's own model
-server, never Azure): each answer has a total time limit and a size limit, counted where its
-bytes are read, so they hold for a streamed answer and a whole one alike; and one address has
-at most so many calls in flight, a slot taken without waiting when a request starts and given
-back when its answer is closed. Each limit raises its own ``CallLimitReached``, which no httpx
-or SDK handler catches, so the SDK never retries it; ``limit_reached`` finds it behind any error.
+A caller may also give the transport ``CallLimits`` (``core.security.call_limits``; PRD-285 §5.12: a
+workspace's own model server, never Azure). Then the exchange has a total time limit that every socket
+operation reads, from connecting to the answer's last byte (its connection pool uses
+``DeadlineBackend``); the answer has a size limit, counted as it is read, and an answer that comes
+compressed is not read at all, so what is held in memory is what was counted; and its workspace (or,
+when no workspace is named, its address) has at most so many calls in flight, a slot taken without
+waiting when a request starts and given back when its answer is closed or the call fails. Each limit
+raises its own ``CallLimitReached``; ``limit_reached`` finds it behind any error. The SDK retries what
+fails while it sends a request, so a client held to limits is built with no retries (the caller's job:
+``OpenAICompatibleProvider``, ``models_list``). A transport without limits (Azure's) is httpx's own,
+exactly as before.
 """
 
 from __future__ import annotations
 
 import threading
-import time
-from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, Optional, Type, TypeVar
+from typing import Dict, Iterator, Optional, Type, TypeVar
 
+import httpcore
 import httpx
 
+from core.security.call_limits import (
+    AnswerCompressed,
+    AnswerTookTooLong,
+    AnswerTooLarge,
+    CallLimitReached,
+    CallLimits,
+    Deadline,
+    DeadlineBackend,
+    TooManyCalls,
+    exchange,
+)
 from core.security.web_access import resolve_outbound
 
 HTTPS = "https"
@@ -42,8 +57,12 @@ HTTPS_PORT = 443
 NOT_HTTPS = "only an https:// address is called"
 # How far back through ``__cause__`` / ``__context__`` the SDK's error is searched for the refusal.
 _MAX_CHAIN = 8
-# A limited answer is asked for uncompressed, so the bytes counted are the bytes the answer holds.
+# A limited answer is asked for, and only read, uncompressed: the bytes counted are the bytes held.
 IDENTITY = "identity"
+# The connection pool of a limited transport: httpx's own defaults (``httpx._config.DEFAULT_LIMITS``).
+POOL_MAX_CONNECTIONS = 100
+POOL_MAX_KEEPALIVE = 20
+POOL_KEEPALIVE_SECONDS = 5.0
 
 _E = TypeVar("_E", bound=BaseException)
 
@@ -52,86 +71,74 @@ class AddressRefused(httpx.ConnectError):
     """The pin refused the request's address before connecting: not https, or a host the guard refuses."""
 
 
-class CallLimitReached(Exception):
-    """A limit on calls to an address was reached (``CallLimits``). Deliberately not an httpx or SDK
-    error: nothing retries it."""
-
-
-class AnswerTookTooLong(CallLimitReached):
-    """The answer was still being read when its total time limit ran out."""
-
-
-class AnswerTooLarge(CallLimitReached):
-    """The answer was larger than its size limit."""
-
-
-class TooManyCalls(CallLimitReached):
-    """As many calls to this address as allowed were already in flight; this one was not sent."""
-
-
-@dataclass(frozen=True)
-class CallLimits:
-    """The limits on one call: ``max_seconds`` from the request's start to the answer's last byte,
-    ``max_bytes`` of answer, and ``per_address`` calls in flight to one address. ``clock`` is the
-    monotonic clock the time limit reads (a test gives its own)."""
-
-    max_seconds: float
-    max_bytes: int
-    per_address: int
-    clock: Callable[[], float] = field(default=time.monotonic, compare=False)
-
-
 class _InFlight:
-    """The calls in flight to each address, taken and given back under one lock."""
+    """The calls in flight for each key (a workspace, or an address), taken and given back under one lock."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._counts: Dict[str, int] = {}
 
-    def take(self, address: str, most: int) -> bool:
-        """Take a slot for ``address`` when fewer than ``most`` are taken; never waits."""
+    def take(self, key: str, most: int) -> bool:
+        """Take a slot for ``key`` when fewer than ``most`` are taken; never waits."""
         with self._lock:
-            taken = self._counts.get(address, 0)
+            taken = self._counts.get(key, 0)
             if taken >= most:
                 return False
-            self._counts = {**self._counts, address: taken + 1}
+            self._counts = {**self._counts, key: taken + 1}
             return True
 
-    def give_back(self, address: str) -> None:
-        """Give back one slot for ``address``."""
+    def give_back(self, key: str) -> None:
+        """Give back one slot for ``key``."""
         with self._lock:
-            left = self._counts.get(address, 0) - 1
-            rest = {key: count for key, count in self._counts.items() if key != address}
-            self._counts = {**rest, address: left} if left > 0 else rest
+            left = self._counts.get(key, 0) - 1
+            rest = {name: count for name, count in self._counts.items() if name != key}
+            self._counts = {**rest, key: left} if left > 0 else rest
 
-    def taken(self, address: str) -> int:
-        """How many slots ``address`` holds now."""
+    def taken(self, key: str) -> int:
+        """How many slots ``key`` holds now."""
         with self._lock:
-            return self._counts.get(address, 0)
+            return self._counts.get(key, 0)
 
 
 IN_FLIGHT = _InFlight()
 
 
 def address_of(url: httpx.URL) -> str:
-    """The address the in-flight limit counts by: scheme, host and port, as saved (before pinning)."""
+    """An address as saved (before pinning): scheme, host and port."""
     return f"{url.scheme}://{url.host}:{url.port or HTTPS_PORT}"
 
 
-class _LimitedStream(httpx.SyncByteStream):
-    """An answer's bytes, read under its time and size limits; closing it gives back its slot."""
+def slot_key(limits: CallLimits, url: httpx.URL) -> str:
+    """What the in-flight limit counts by: the workspace that owns the address, else the address."""
+    return f"workspace:{limits.owner}" if limits.owner else f"address:{address_of(url)}"
 
-    def __init__(self, inner: httpx.SyncByteStream, limits: CallLimits, started: float, address: str) -> None:
+
+def _compressed(headers: httpx.Headers) -> bool:
+    """Did the answer come with a ``Content-Encoding`` other than identity?"""
+    encoding = headers.get("content-encoding", "")
+    return any(part.strip().lower() not in ("", IDENTITY) for part in encoding.split(","))
+
+
+class _LimitedStream(httpx.SyncByteStream):
+    """An answer's bytes, each read under the exchange's deadline and its size limit; closing it gives
+    back its slot."""
+
+    def __init__(self, inner: httpx.SyncByteStream, limits: CallLimits, deadline: Deadline, key: str) -> None:
         self._inner = inner
         self._limits = limits
-        self._started = started
-        self._address = address
+        self._deadline = deadline
+        self._key = key
         self._closed = False
 
     def __iter__(self) -> Iterator[bytes]:
         read = 0
+        chunks = iter(self._inner)
         try:
-            for chunk in self._inner:
+            while True:
+                with exchange(self._deadline):   # this exchange's deadline, on the thread that reads it
+                    chunk = next(chunks, None)
+                if chunk is None:
+                    return
                 read += len(chunk)
                 self._check(read)
                 yield chunk
@@ -141,8 +148,8 @@ class _LimitedStream(httpx.SyncByteStream):
     def _check(self, read: int) -> None:
         if read > self._limits.max_bytes:
             raise AnswerTooLarge(f"the answer passed {self._limits.max_bytes} bytes")
-        if self._limits.clock() - self._started > self._limits.max_seconds:
-            raise AnswerTookTooLong(f"the answer took more than {self._limits.max_seconds} seconds")
+        if self._deadline.left() <= 0:
+            raise AnswerTookTooLong(f"the exchange took more than {self._limits.max_seconds} seconds")
 
     def close(self) -> None:
         if self._closed:
@@ -151,16 +158,36 @@ class _LimitedStream(httpx.SyncByteStream):
         try:
             self._inner.close()
         finally:
-            IN_FLIGHT.give_back(self._address)
+            IN_FLIGHT.give_back(self._key)
+
+
+def _deadline_pool() -> httpcore.ConnectionPool:
+    """A connection pool as httpx builds one (TLS verified, httpx's limits), whose every socket operation
+    reads the current exchange's deadline."""
+    return httpcore.ConnectionPool(
+        ssl_context=httpx.create_ssl_context(), max_connections=POOL_MAX_CONNECTIONS,
+        max_keepalive_connections=POOL_MAX_KEEPALIVE, keepalive_expiry=POOL_KEEPALIVE_SECONDS,
+        network_backend=DeadlineBackend())
+
+
+def _use_pool(transport: httpx.HTTPTransport, pool: httpcore.ConnectionPool) -> None:
+    """Give ``transport`` the pool its requests go through. httpx has no public way to hand an
+    ``HTTPTransport`` a pool: it keeps the one it builds in the private ``_pool`` attribute (httpx 0.28),
+    and ``handle_request`` sends through it. This is the only place that attribute is touched;
+    ``tests/test_prd285_w4_exchange_deadline.py`` fails if an httpx upgrade moves it."""
+    transport._pool.close()   # the unused pool httpx built: no connection was ever opened on it
+    transport._pool = pool
 
 
 class PinnedTransport(httpx.HTTPTransport):
     """Sends each request to the address ``resolve_outbound`` checked, never re-resolving; with
     ``limits``, under them."""
 
-    def __init__(self, limits: Optional[CallLimits] = None, **kwargs) -> None:
-        super().__init__(**kwargs)
+    def __init__(self, limits: Optional[CallLimits] = None) -> None:
+        super().__init__()
         self._limits = limits
+        if limits is not None:
+            _use_pool(self, _deadline_pool())
 
     @property
     def limits(self) -> Optional[CallLimits]:
@@ -188,24 +215,25 @@ class PinnedTransport(httpx.HTTPTransport):
         )
 
     def _limited(self, request: httpx.Request, target, limits: CallLimits) -> httpx.Response:
-        """Send ``request`` holding a slot for its address, its answer read under ``limits``."""
-        address = address_of(request.url)
-        started = limits.clock()
-        if not IN_FLIGHT.take(address, limits.per_address):
-            raise TooManyCalls(f"{limits.per_address} calls to this address are in flight")
+        """Send ``request`` holding a slot for its workspace, the whole exchange under ``limits``."""
+        key = slot_key(limits, request.url)
+        deadline = Deadline(at=limits.clock() + limits.max_seconds, clock=limits.clock)
+        if not IN_FLIGHT.take(key, limits.in_flight):
+            raise TooManyCalls(f"{limits.in_flight} calls are in flight")
         headers = request.headers.copy()
         headers["accept-encoding"] = IDENTITY  # a fresh copy: the SDK's request is left as it was
         try:
-            response = super().handle_request(self._pinned(request, target, headers))
+            with exchange(deadline):
+                response = super().handle_request(self._pinned(request, target, headers))
         except BaseException:
-            IN_FLIGHT.give_back(address)
+            IN_FLIGHT.give_back(key)
             raise
-        return httpx.Response(
-            response.status_code,
-            headers=response.headers,
-            stream=_LimitedStream(response.stream, limits, started, address),
-            extensions=response.extensions,
-        )
+        answer = _LimitedStream(response.stream, limits, deadline, key)
+        if _compressed(response.headers):
+            answer.close()
+            raise AnswerCompressed("the answer came compressed and was not read")
+        return httpx.Response(response.status_code, headers=response.headers, stream=answer,
+                              extensions=response.extensions)
 
 
 def pinned_client(timeout: float, limits: Optional[CallLimits] = None) -> httpx.Client:
@@ -236,6 +264,7 @@ def limit_reached(exc: Optional[BaseException]) -> Optional[CallLimitReached]:
 
 
 __all__ = [
-    "IN_FLIGHT", "AddressRefused", "AnswerTookTooLong", "AnswerTooLarge", "CallLimitReached", "CallLimits",
-    "PinnedTransport", "TooManyCalls", "address_of", "limit_reached", "pinned_client", "refused_by_the_pin",
+    "IN_FLIGHT", "AddressRefused", "AnswerCompressed", "AnswerTookTooLong", "AnswerTooLarge", "CallLimitReached",
+    "CallLimits", "PinnedTransport", "TooManyCalls", "address_of", "limit_reached", "pinned_client",
+    "refused_by_the_pin", "slot_key",
 ]

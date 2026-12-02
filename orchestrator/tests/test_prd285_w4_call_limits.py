@@ -3,14 +3,13 @@
 On ``saas`` and ``enterprise`` a call to an address a workspace saved goes through the pinned client, and
 there each call is held to:
 
-- a total time limit and a size limit per answer, counted where the answer's bytes are read, for a
-  streamed answer and a whole one alike;
-- a number of calls in flight per address: one more is refused at once, and the slot comes back when the
-  answer is closed, or the call fails;
+- a total time limit and a size limit per answer, for a streamed answer and a whole one alike;
+- a number of calls in flight (here with no workspace named, so counted by address): one more is
+  refused at once, and the slot comes back when the answer is closed, or the call fails;
 - a thread pool of its own, never the default executor.
 
 The key check, the Test button and the models list have small limits of their own. Each limit says its
-own sentence, naming the host, and the SDK never retries it. On ``local`` none of it applies, the
+own sentence, naming the host, and the call is sent once. On ``local`` none of it applies, the
 install's own address is never limited, and Azure's pinned calls are held to none of it.
 
 No network and no real waiting: DNS is faked, the transport below the pin is replaced, and the clock the
@@ -32,8 +31,9 @@ from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.openai_compatible_client import OpenAICompatibleProvider
 from core.llm.own_server_errors import OwnServerCallFailed
 from core.security import pinned_http
-from core.security.pinned_http import CallLimits
+from core.security.call_limits import CallLimits
 from tests.helpers_outbound_dns import PUBLIC_IP, fake_dns
+from tests.helpers_own_server_calls import SECONDS_PER_CHUNK, Chunks, Clock
 
 OWN = "own_server"
 NAME = "models.example.com"
@@ -46,35 +46,6 @@ MODEL = "gpt-oss-20b"
 MESSAGES = [{"role": "user", "content": "hi"}]
 COMPLETION = (b'{"id": "c-1", "object": "chat.completion", "created": 0, "model": "gpt-oss-20b", "choices": '
               b'[{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}')
-SECONDS_PER_CHUNK = 20.0
-
-
-class Clock:
-    """The time limit's clock: it moves only when the test (or the fake answer) moves it."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-class Chunks(httpx.SyncByteStream):
-    """An answer read in ``chunks``; each chunk moves ``clock`` on by ``SECONDS_PER_CHUNK``."""
-
-    def __init__(self, chunks, clock=None) -> None:
-        self._chunks = chunks
-        self._clock = clock
-        self.closed = False
-
-    def __iter__(self):
-        for chunk in self._chunks:
-            if self._clock is not None:
-                self._clock.now += SECONDS_PER_CHUNK
-            yield chunk
-
-    def close(self) -> None:
-        self.closed = True
 
 
 @pytest.fixture
@@ -101,12 +72,17 @@ def server(monkeypatch):
 
 
 def _limits(**changes) -> CallLimits:
-    base = {"max_seconds": 30.0, "max_bytes": 1024, "per_address": 2}
+    base = {"max_seconds": 30.0, "max_bytes": 1024, "in_flight": 2}
     return CallLimits(**{**base, **changes})
 
 
+def _key(address: str = ADDRESS) -> str:
+    """The slot key of a call with no workspace named: its address."""
+    return pinned_http.slot_key(_limits(), httpx.URL(address))
+
+
 def _taken(address: str = ADDRESS) -> int:
-    return pinned_http.IN_FLIGHT.taken(pinned_http.address_of(httpx.URL(address)))
+    return pinned_http.IN_FLIGHT.taken(_key(address))
 
 
 def _read(client: httpx.Client, streamed: bool) -> bytes:
@@ -152,11 +128,11 @@ def test_an_answer_within_its_limits_is_read_whole_and_asked_for_uncompressed(gu
     assert _taken() == 0
 
 
-# ── calls in flight per address ─────────────────────────────────────────────
+# ── calls in flight, with no workspace named: per address ───────────────────
 
 
 def test_one_call_more_than_the_limit_to_an_address_is_refused_at_once_and_its_slot_comes_back(guarded, server):
-    client = pinned_http.pinned_client(15.0, limits=_limits(per_address=2))
+    client = pinned_http.pinned_client(15.0, limits=_limits(in_flight=2))
     first = client.send(client.build_request("GET", f"{ADDRESS}/models"), stream=True)
     second = client.send(client.build_request("GET", f"{ADDRESS}/models"), stream=True)
 
@@ -176,19 +152,19 @@ def test_a_call_that_fails_before_its_answer_gives_its_slot_back(guarded, server
         raise httpx.ConnectError("connection refused")
 
     server.reply["answer"] = _refused
-    client = pinned_http.pinned_client(15.0, limits=_limits(per_address=1))
+    client = pinned_http.pinned_client(15.0, limits=_limits(in_flight=1))
     for _ in range(3):
         with pytest.raises(httpx.ConnectError):
             client.get(f"{ADDRESS}/models")
     assert _taken() == 0
 
 
-# ── a model call over a limit: its own sentence, never retried by the SDK ───
+# ── a model call over a limit: its own sentence, sent once ──────────────────
 
 
 def _provider(monkeypatch, limits: CallLimits) -> OpenAICompatibleProvider:
-    """A model call to the workspace's own server, on the real SDK with its default retries."""
-    monkeypatch.setattr(own_server_limits, "workspace_call_limits", lambda: limits)
+    """A model call to the workspace's own server, on the real SDK as ``_initialize_client`` builds it."""
+    monkeypatch.setattr(own_server_limits, "workspace_call_limits", lambda _owner=None: limits)
     return OpenAICompatibleProvider(LLMConfig(provider=LLMProvider.OWN_SERVER, model=MODEL, api_key=WORKSPACE_KEY,
                                               base_url=ADDRESS, endpoint_from_key=True))
 
@@ -220,14 +196,13 @@ def test_a_model_answer_past_its_time_limit_says_so_and_is_sent_once(monkeypatch
 
 
 def test_a_model_call_over_the_calls_in_flight_says_so_and_is_never_sent(monkeypatch, guarded, server):
-    provider = _provider(monkeypatch, _limits(per_address=1))
-    address = pinned_http.address_of(httpx.URL(ADDRESS))
-    assert pinned_http.IN_FLIGHT.take(address, 1)   # another call to the same server, still answering
+    provider = _provider(monkeypatch, _limits(in_flight=1))
+    assert pinned_http.IN_FLIGHT.take(_key(), 1)   # another call to the same server, still answering
     try:
         with pytest.raises(OwnServerCallFailed) as refused:
             provider.generate_response_sync(MESSAGES)
     finally:
-        pinned_http.IN_FLIGHT.give_back(address)
+        pinned_http.IN_FLIGHT.give_back(_key())
 
     assert refused.value.reason == own_server_errors.TOO_MANY_CALLS
     assert str(refused.value) == own_server_errors.TOO_MANY_CALLS_SENTENCE.format(host=HOST)
@@ -321,7 +296,8 @@ def test_a_workspaces_own_server_call_is_held_to_the_settings(monkeypatch, guard
     assert built["http_client"]._transport.limits == CallLimits(
         max_seconds=float(config.OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS),
         max_bytes=config.OWN_MODEL_WORKSPACE_CALL_MAX_BYTES,
-        per_address=config.OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS)
+        in_flight=own_server_limits.in_flight_per_workspace())
+    assert built["max_retries"] == 0
 
 
 def test_on_local_a_workspaces_own_server_has_no_limits_and_the_default_executor(monkeypatch, guarded):
@@ -378,11 +354,11 @@ def test_a_workspaces_own_server_call_runs_on_its_pool_and_any_other_on_the_defa
 def test_a_setting_that_is_not_a_whole_number_above_zero_takes_the_default(monkeypatch, caplog, raw):
     import config as config_module
 
-    monkeypatch.setenv("OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS", raw)
+    monkeypatch.setenv("OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT", raw)
     with caplog.at_level("WARNING", logger=config_module.logger.name):
-        value = config_module._positive_whole_number("OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS", 8)
-    assert value == 8
-    assert ("OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS" in caplog.text) is bool(raw)
+        value = config_module._positive_whole_number("OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT", 4)
+    assert value == 4
+    assert ("OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT" in caplog.text) is bool(raw)
 
 
 def test_a_whole_number_above_zero_is_taken_and_the_names_are_on_the_config_surface(monkeypatch):
@@ -396,6 +372,9 @@ def test_a_whole_number_above_zero_is_taken_and_the_names_are_on_the_config_surf
     surface = pathlib.Path(__file__).resolve().parents[1] / "reports" / "config-surface.json"
     names = set(json.loads(surface.read_text(encoding="utf-8"))["settings"])
     assert {"OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS", "OWN_MODEL_WORKSPACE_CALL_MAX_BYTES",
-            "OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS", "OWN_MODEL_WORKSPACE_CALL_THREADS"} <= names
+            "OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT", "OWN_MODEL_WORKSPACE_CALL_THREADS"} <= names
+    assert "OWN_MODEL_WORKSPACE_CALLS_PER_ADDRESS" not in names
     assert (config.OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS, config.OWN_MODEL_WORKSPACE_CALL_MAX_BYTES) == (
         config_module.OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS_DEFAULT, config_module.OWN_MODEL_WORKSPACE_CALL_MAX_BYTES_DEFAULT)
+    assert (config_module.OWN_MODEL_WORKSPACE_CALLS_IN_FLIGHT_DEFAULT,
+            config_module.OWN_MODEL_WORKSPACE_CALL_THREADS_DEFAULT) == (4, 16)

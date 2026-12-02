@@ -27,12 +27,14 @@ And one from the pin (PRD-285 §5.12):
   in DNS. Nothing was sent, so it is never "could not connect"; the sentence says where to change it.
 
 Three from the limits on a call to a workspace's own server on a guarded edition (PRD-285 §5.12,
-``own_server_limits``; ``pinned_http.CallLimitReached``):
+``own_server_limits``; ``call_limits.CallLimitReached``):
 
-- **took too long**: the answer was still being read when its total time limit ran out;
-- **answer too large**: the answer was larger than its size limit;
-- **too many calls**: as many calls to that server as allowed were already in progress; this one was
-  not sent.
+- **took too long**: the exchange (connecting, sending, the answer) was still going when its total
+  time limit ran out;
+- **answer too large**: the answer was larger than its size limit, or came compressed and so was not
+  read;
+- **too many calls**: as many calls from that workspace as allowed were already in progress; this one
+  was not sent.
 
 And one before any call: **key unreadable**, the workspace's key could not be read for the address
 saved with it, so there is no address to call (``own_server_models.KEY_UNREADABLE``).
@@ -135,8 +137,8 @@ INSTALL_ADDRESS_HINT = " Check {setting} on the API service, including /v1 where
 CONNECTION_DROPPED_SENTENCE = "The model server at {host} closed the connection before the reply was finished."
 TOOK_TOO_LONG_SENTENCE = "The answer from the model server at {host} took longer than this install allows."
 ANSWER_TOO_LARGE_SENTENCE = "The answer from the model server at {host} was larger than this install allows."
-TOO_MANY_CALLS_SENTENCE = ("Too many requests to the model server at {host} are already in progress. "
-                           "Try again in a moment.")
+TOO_MANY_CALLS_SENTENCE = ("Too many requests from this workspace to the model server at {host} are already "
+                           "in progress. Try again in a moment.")
 # The sentences that need only the host and the model's name.
 _PLAIN_SENTENCES = {
     NO_SUCH_MODEL: NO_SUCH_MODEL_SENTENCE,

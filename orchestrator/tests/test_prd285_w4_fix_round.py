@@ -194,7 +194,7 @@ def test_the_models_list_closes_its_pinned_client(monkeypatch, guarded):
 
     (client,) = handed
     assert isinstance(client._transport, PinnedTransport) and client.is_closed
-    assert client._transport.limits == own_server_limits.check_limits()
+    assert client._transport.limits == own_server_limits.check_limits("ws-1")
 
 
 # ── the address check at save runs off the event loop ───────────────────────

@@ -358,12 +358,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         A call to a workspace's own server on a guarded edition is tried once: its client is built with no
         retries (``WORKSPACE_SERVER_RETRIES``), so a refused address, a reached limit or a server that does
-        not answer is one attempt."""
+        not answer is one attempt. Its calls in flight are counted for the workspace the address belongs
+        to (``LLMConfig.endpoint_owner``)."""
         if self.spec.kind != registry.KIND_OWN:
             return None
         from core.llm.own_server_limits import workspace_call_limits
 
-        return workspace_call_limits()
+        return workspace_call_limits(getattr(self.config, "endpoint_owner", None))
 
     def _call_pool(self) -> Any:
         """The executor this provider's blocking calls run on: the bounded pool of calls to a workspace's

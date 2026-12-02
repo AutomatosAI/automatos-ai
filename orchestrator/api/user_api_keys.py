@@ -26,6 +26,7 @@ from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_req
 from core.llm.endpoint_check import KeyCheckFailed
 from core.llm.model_policy_install import check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
+from core.llm.own_server_limits import checks_for
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint, workspace_headers,
 )
@@ -225,9 +226,10 @@ def _check_key_address(spec: Any, raw_key: str, base_url: Optional[str]) -> str:
     """A models-list call at the address saved with the key, else the install's own, with a
     timeout and no retries, as Azure's check (PRD-285 §5.3). The saved address goes through the pinned
     client where the edition guards a workspace's endpoint (§5.12), on the save and on the Test button
-    alike, held to the check's own limits (``own_server_limits.check_limits``) and closed when the check
-    ends. A failure raises ``KeyCheckFailed`` with a plain sentence naming the host and the reason;
-    with no address there is nothing to ask."""
+    alike, held to the check's own limits (``own_server_limits.check_limits``, counted for the workspace
+    the route named with ``checks_for``) and closed when the check ends. A failure raises
+    ``KeyCheckFailed`` with a plain sentence naming the host and the reason; with no address there is
+    nothing to ask."""
     from core.llm.byok_endpoint import endpoint_client
     from core.llm.endpoint_check import list_models_at
     from core.llm.own_server_limits import check_limits
@@ -423,7 +425,8 @@ async def add_api_key(
     # persisted where _resolve_api_key filters (is_active) and where the frontend
     # BYOK badge reads (is_active); tested_at rides on last_used_at. A dead key is
     # stored is_active=False → it never resolves and never wears a "BYOK" badge.
-    validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
+    with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
+        validation = await _validate_provider_key(provider, raw_key, endpoint, workspace_id=workspace_id)
 
     row = UserApiKey(
         workspace_id=ctx.workspace_id,
@@ -519,10 +522,11 @@ async def test_api_key(
 
     # Reuse the single validate-on-save path (PRD-222 US-006) so the manual test
     # and the save-time check can never diverge.
-    result = await _validate_provider_key(
-        row.provider, raw_key, getattr(row, "base_url", None),
-        workspace_id=getattr(row, "provider_workspace_id", None),
-    )
+    with checks_for(ctx.workspace_id):  # a check of a saved address counts against this workspace's calls
+        result = await _validate_provider_key(
+            row.provider, raw_key, getattr(row, "base_url", None),
+            workspace_id=getattr(row, "provider_workspace_id", None),
+        )
     if result.valid:
         row.last_used_at = result.tested_at or datetime.utcnow()
         db.commit()
