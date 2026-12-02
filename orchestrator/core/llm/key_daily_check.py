@@ -6,7 +6,8 @@ after a person's Test) is checked once, as Test checks it, and its state written
 check nobody watches (``key_refusals.check_and_record``): only a provider that refuses the key itself
 writes ``refused``, and an unreachable provider writes nothing.
 
-* Under an install model lock no workspace's key is read, as for a call (``key_resolver.own_key_row``).
+* Where a call would read no workspace's key (an install model lock, or ``WORKSPACE_KEYS_ALLOWED`` off),
+  none is read here either: the one rule, ``key_resolver.own_keys_readable``.
 * Each key is checked in a session of its own, so a slow provider holds no transaction open over the
   others, and one that fails is logged and the rest are still checked.
 * The key is never logged; a log line names the row's id and provider only.
@@ -37,10 +38,10 @@ def check_workspace_keys(now: Optional[datetime] = None) -> Dict[str, int]:
     """Check every key that is due, and answer how many ended in each state (``unchanged`` when the
     check proved nothing, ``failed`` when it could not run). Blocking: run it off the event loop."""
     from config import config
-    from core.llm.model_policy_install import current_install_policy
+    from core.llm.key_resolver import own_keys_readable
 
-    if current_install_policy() is not None:
-        logger.info("[key-check] no workspace's key is read under the install model lock")
+    if not own_keys_readable():
+        logger.info("[key-check] no workspace's key is read on this install (a model lock, or keys kept to it)")
         return {}
     cutoff = (now or datetime.utcnow()) - timedelta(hours=int(config.MODEL_KEY_RECHECK_AFTER_HOURS))
     outcomes = Counter(_check_one(key_id, workspace_id) for key_id, workspace_id in _due_keys(cutoff))

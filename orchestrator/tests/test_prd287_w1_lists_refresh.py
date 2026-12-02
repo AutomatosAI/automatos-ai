@@ -324,6 +324,17 @@ def test_under_an_install_lock_the_daily_check_reads_no_key(keys, monkeypatch):
     assert check_workspace_keys(now=keys.now) == {} and asked == []
 
 
+def test_with_keys_kept_to_the_install_the_daily_check_reads_no_key(keys, monkeypatch):
+    from config import config
+    from core.llm.key_daily_check import check_workspace_keys
+
+    asked = _answering(monkeypatch, lambda *_a: key_check.KEY_VALID)
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", False)
+
+    assert check_workspace_keys(now=keys.now) == {} and asked == []
+    assert _status(keys.db, keys.rows["due"]) == "works"
+
+
 # ── an unreachable, failing or empty answer changes no model's state ────────
 
 
