@@ -322,6 +322,15 @@ The "Model keys" tab becomes "Models". Top to bottom:
    - The install lock still applies first, and a row's quarantine still blocks (`PRD-223`).
    - **The limit stops calls too (D21).** An agent on a model outside the list cannot run: its call is refused with the reason. **[I]** The check runs before a client is built, beside the install lock's (`core/llm/manager.py:641-645`), for the manager's workspace.
    - Switching the limit on, or taking a model off the list, first names the agents that would stop and offers to move them to the default. Nothing stops without that confirmation.
+
+   As built in Wave 4 (US-401):
+   - **Where the switch is kept.** `workspaces.settings["models_limited"]`, beside `byok_overrides`: no column, no migration, no install setting. Absent or anything but `true` is off. The list is the workspace's active `workspace_models` rows; switching on writes no row, so the list starts as what the workspace had added. The rule, the switch and the list are `services/model_limit.py`.
+   - **Choosing.** One more rule in `model_choice.BARS`, after the quarantine and Auto's seat lists and before the deployment lane and the callable rule: `outside_limit`, "This workspace is limited to chosen models, and {model} on {provider} is not on its list. An owner or admin can add it in Settings → Models." The two saves reach it through `model_choice.change_refusal` (a save that keeps the current model passes); Auto's `platform_update_agent` through `model_choice.limit_change_refusal`, and `platform_create_agent` through `model_limit.refusal` on the model the new agent gets, named or the default. With the limit off the rule reads the switch alone; the catalogue's only read of `workspace_models` stays the page's rows Wave 3 reads.
+   - **The catalogue** reads the switch once a request. For `auto` and `agent` the list narrows the page's own queries as a subquery (models, total, counts, `provider_groups`); for `list` every model is shown and those off the list are not choosable, with the reason. The answer gains `limited`.
+   - **Calls (D21).** `services/model_limit_call.refuse_outside_the_limit(config, workspace, from_settings)`, raising `ModelOutsideLimit` (a `ValueError`, the sentence above). A call passes on a listed model's own route or on the OpenRouter route an agent on it falls back to (R6). A call the manager built from the install's settings is the install's choice and is not judged. Each workspace's answer is remembered for 30 seconds, keyed by that workspace; the limit's routes clear it on commit (another process keeps its entry until it runs out). A failed read refuses the call and is not remembered. It runs in `LLMManager._credit_gate`, after `refuse_a_model_not_added`.
+   - **The workspace's default (D23)** is `services/workspace_default_model.workspace_default_route`: the route on the workspace's Auto row, else the install's default while no Auto row is seeded. The Auto save reads it for "the model Auto holds now".
+   - **Preview and confirm.** `services/model_limit_changes.py`. An agent "would stop" when it is not a session agent and its route (its own model, else the install's default, as the factory gives it) is outside the limit after the change, judged as a call is. The move is offered only when the default is itself on the list after the change. The confirm makes the change in the session, moves each agent through `checked_model_config` (so the new limit and every other rule a save obeys hold), and commits once; a refused move rolls everything back and answers 409 with the agent and the reason.
+   - **Routes** (owners and admins change, `workspace:manage`; any member reads, `agents:read`): `GET /api/models/limit/models`, `PUT /api/models/limit/switch`, `POST /api/models/limit/models` (add), `POST /api/models/limit/models/remove`. Two path segments under `/api/models/limit/`, so `GET /api/models/{model_id}`, mounted first, never takes them.
 6. **All models.** The same rows as the popup, for reading and searching.
 
 **Links.** `/settings?tab=model-keys` goes to `/settings?tab=models`. `/marketplace?tab=llms` goes there too, carrying `item` as `model` (D4). Every message that says "Settings → Model keys" says "Settings → Models" (`core/llm/no_key.py:49`, `modules/agents/factory/agent_factory.py:45`, `core/services/anthropic_catalog_sync.py:70-72`, `api/llm_analytics.py:916-918`, `services/web_search.py:44`, `core/llm/clients/openai_compatible_client.py:308`, `modules/context/sections/product_facts.py:68`).
@@ -530,11 +539,11 @@ Every story ships with the test that fails without it. CI is the gate.
 ### Wave 4 — The limit, the first key, agents that cannot run
 
 - **US-401: The owner's limit** (D2).
-  - [ ] Off by default; with it off, no save reads `workspace_models` for choosing.
-  - [ ] With it on, the model saves and Auto's tools refuse a model outside the list, and the popup lists only the list.
-  - [ ] With it on, a call by an agent on a model outside the list is refused with the reason (D21).
-  - [ ] Switching it on, and taking a model off the list, name the agents that would stop and offer to move them first.
-  - [ ] An editor cannot change the switch or the list.
+  - [x] Off by default; with it off, no save reads `workspace_models` for choosing.
+  - [x] With it on, the model saves and Auto's tools refuse a model outside the list, and the popup lists only the list.
+  - [x] With it on, a call by an agent on a model outside the list is refused with the reason (D21). The check is `model_limit_call.refuse_outside_the_limit`; its one line in `LLMManager._credit_gate` lands when the Wave 4 lanes are combined.
+  - [x] Switching it on, and taking a model off the list, name the agents that would stop and offer to move them first.
+  - [x] An editor cannot change the switch or the list.
 - **US-402: A first key moves Auto** (D8, R13, R14).
   - [ ] Auto moves to the provider's suggested model only when its own is not callable; an Auto that can run is unchanged.
   - [ ] A suggested model that Auto's seat policy or the limit bars moves nothing, and the answer says so.

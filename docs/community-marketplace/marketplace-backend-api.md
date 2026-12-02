@@ -253,6 +253,7 @@ The reasons, in the order the saves apply them:
 | `quarantined` | The workspace quarantined the model (`workspace_models.approval_status`, `model_policy.workspace_row_refusal`). Every purpose. |
 | `not_approved_for_auto` | For `auto`: the workspace's role list for the model leaves out Auto's seat (`model_policy.workspace_row_refusal`). |
 | `quarantined_for_auto`, `not_on_auto_allowlist` | For `auto`: the platform's orchestrator quarantine and strict allowlist (`model_policy.orchestrator_list_refusal`). |
+| `outside_limit` | The workspace is limited to chosen models and the model has no active `workspace_models` row (PRD-287 US-401, `services/model_limit.py`). Only while the limit is on. |
 | `install_deployment_on_own_key`, `own_deployment_off_own_key` | A named Azure deployment on a key the workspace's Azure calls do not go out on (`model_choice.deployment_lane_reason`, from the access answer's lane): the install's deployment while the workspace calls Azure on its own key, or the workspace's own while it does not. The sentence says how to fix it. Such a row is not `callable`, and `callable_only` and `who_pays` leave it out. Your own model server keeps its own rules. |
 | `no_key`, `no_credits`, `own_key_only`, `locked` | The model's provider is not callable (`services.provider_access`, with its sentence). |
 
@@ -263,6 +264,21 @@ Under the install lock the answer is the lock's models and nothing else (also in
 One request reads the access answer, the workspace's rows of the models on the page (`workspace_models`, for the quarantine only: a model with no row is not quarantined), and the workspace's key states once each, and for `auto` the platform's two orchestrator lists once each: nothing is read per model. A model carries no install state: there is nothing to install.
 
 Sources: [orchestrator/api/llm_marketplace.py](), [orchestrator/services/model_catalog_read.py](), [orchestrator/services/model_choice.py]()
+
+The answer also gains `limited` (PRD-287 US-401): true while the caller's workspace is limited to chosen models. Then `auto` and `agent` list and count only the workspace's list (models, `total`, `providers`, `provider_groups`), and `list` shows every model with those off the list not choosable (`outside_limit`). The switch is read once a request; the list narrows the page's own queries, so nothing is read per model. With the limit off, nothing changes.
+
+### The owner's limit (PRD-287 US-401)
+
+An optional switch, off by default: "Limit this workspace to chosen models". It is kept in `workspaces.settings["models_limited"]`; the list is the workspace's active `workspace_models` rows, and switching on writes no row. While it is on, a model off the list can be neither chosen (the catalogue, both model saves, Auto's agent tools) nor called by an agent. Owners and admins change it (`workspace:manage`); any member reads it (`agents:read`). Every route acts on the caller's workspace alone. Router: `orchestrator/api/model_limit.py`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/models/limit/models` | none | `LimitOut`: `limited`, `can_change`, `models` (each `provider`, `provider_label`, `model_id`, `display_name`), `default` (`provider`, `model_id`, `inside`). |
+| `PUT /api/models/limit/switch` | `{limited, confirm=false, move_agents=false}` | `ChangeOut` |
+| `POST /api/models/limit/models` | `{models: [{provider, model_id}]}` (1 to 200) | `LimitOut`. A model not in the catalogue, locked by the install or no longer offered is a 422 with a plain sentence, and nothing is added. |
+| `POST /api/models/limit/models/remove` | `{models: [...], confirm=false, move_agents=false}` | `ChangeOut`. A model not on the list is a 422. |
+
+`ChangeOut` is `{done, preview, moved, limit}`. Without `confirm` nothing changes: `done` is false and `preview` names the agents that would stop (`would_stop`: `agent_id`, `name`, `provider`, `model_id`), the workspace's default (the model Auto runs on, else the install's default; `services/workspace_default_model.workspace_default_route`), whether moving them to it is offered (`move_offered`) and, when it is not because the default is off the list, why (`no_move_reason`). With `confirm` the change is made; with `move_agents` too, each agent is moved to the default through the ordinary checked save, and all of it commits once. A move that is refused is a 409 naming the agent and the reason, and nothing changes. `moved` lists the agents moved; `limit` is the read after the change.
 
 ### The Model Popup's Data Flow
 
