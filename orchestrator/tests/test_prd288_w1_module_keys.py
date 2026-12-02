@@ -5,6 +5,7 @@
 * ``revoke_module_keys`` revokes every active key of that module in that workspace, and no other.
 * The key list carries ``module_id`` (null for an ordinary key), in the service and on
   ``GET /api/api-keys``.
+* Provisioning that reuses a workspace's active key never takes a module's key for one.
 * A module's key is not revoked on its own: ``ApiKeyService.revoke_api_key`` refuses it,
   ``DELETE /api/api-keys/{key_id}`` answers 409 with the "switch the module off" sentence, and Auto's
   ``platform_revoke_api_key`` handler answers the same sentence. The key stays active each time. An
@@ -177,3 +178,25 @@ def test_auto_cannot_revoke_a_module_s_key_either(db, ws):
 
     listed = asyncio.run(handlers_api_keys.list_api_keys(db, ws, {}))
     assert {key["id"]: key["module_id"] for key in listed["keys"]}[minted.id] == mid
+
+
+# --------------------------------------------------------------------------- provisioning
+
+
+def test_provisioning_that_reuses_a_key_never_adopts_a_module_s_key(db, ws, monkeypatch):
+    from types import SimpleNamespace
+
+    from integrations import provisioning
+
+    minted = []
+    monkeypatch.setattr(provisioning, "_create_widget_key", lambda **kwargs: minted.append(kwargs) or {"id": "new"})
+    provisioner = SimpleNamespace(key_type="server", reuse_existing_key=True, key_permissions=list(h.SCOPES))
+    workspace = SimpleNamespace(id=ws)
+    _module_on(db, ws)  # the workspace's only active server key is a module's
+
+    answer = provisioning.workspace_key(db, workspace, provisioner, name="vertical", allowed_domains=[])
+    assert answer == {"id": "new"} and len(minted) == 1
+
+    _ordinary_key(db, ws)
+    assert provisioning.workspace_key(db, workspace, provisioner, name="vertical", allowed_domains=[]) is None
+    assert len(minted) == 1
