@@ -96,11 +96,46 @@ describe('the messages held', () => {
   it('keeps the oldest page’s cursor across refreshes, and moves it with each older page', () => {
     const first = withNewestPage(EMPTY_MESSAGES, page([saved('c', { createdAt: '2026-12-02T09:05:00+00:00' })], true, 'c'))
     expect(first).toMatchObject({ hasMore: true, nextBefore: 'c', loaded: true })
-    const refreshed = withNewestPage(first, page([saved('d', { createdAt: '2026-12-02T09:06:00+00:00' })], true, 'd'))
+    const refreshed = withNewestPage(first, page([
+      saved('c', { createdAt: '2026-12-02T09:05:00+00:00' }),
+      saved('d', { createdAt: '2026-12-02T09:06:00+00:00' }),
+    ], true, 'c'))
     expect(refreshed.nextBefore).toBe('c')
     const older = withOlderPage(refreshed, page([saved('a', { createdAt: '2026-12-02T08:00:00+00:00' })], false, null))
     expect(older.messages.map((message) => message.id)).toEqual(['a', 'c', 'd'])
     expect(older).toMatchObject({ hasMore: false, nextBefore: null })
+  })
+
+  describe('a refresh after a long absence', () => {
+    const at = (minute: number) => `2026-12-02T09:${String(minute).padStart(2, '0')}:00+00:00`
+    const held = withNewestPage(EMPTY_MESSAGES, page([saved('a', { createdAt: at(1) }), saved('b', { createdAt: at(2) })], true, 'a'))
+
+    it('merges a full page that overlaps what is held, keeping the oldest cursor', () => {
+      const next = withNewestPage(held, page([saved('b', { createdAt: at(2) }), saved('c', { createdAt: at(3) })], true, 'b'))
+      expect(next.messages.map((message) => message.id)).toEqual(['a', 'b', 'c'])
+      expect(next).toMatchObject({ hasMore: true, nextBefore: 'a' })
+    })
+
+    it('replaces what is held with a full page that shares nothing, and pages back from its cursor', () => {
+      const next = withNewestPage(held, page([saved('x', { createdAt: at(40) }), saved('y', { createdAt: at(41) })], true, 'x'))
+      expect(next.messages.map((message) => message.id)).toEqual(['x', 'y'])
+      expect(next).toMatchObject({ hasMore: true, nextBefore: 'x', loaded: true })
+      const back = withOlderPage(next, page([saved('w', { createdAt: at(39) })], true, 'w'))
+      expect(back.messages.map((message) => message.id)).toEqual(['w', 'x', 'y'])
+      expect(back.nextBefore).toBe('w')
+    })
+
+    it('merges a short page (the whole of what is new) even when it shares nothing', () => {
+      const next = withNewestPage(held, page([saved('c', { createdAt: at(3) })], false, null))
+      expect(next.messages.map((message) => message.id)).toEqual(['a', 'b', 'c'])
+      expect(next).toMatchObject({ hasMore: true, nextBefore: 'a' })
+    })
+
+    it('keeps the person’s own pending message when the held messages are replaced', () => {
+      const next = withNewestPage(held, page([saved('x', { createdAt: at(40) })], true, 'x'))
+      const shown = withPending({ saved: next.messages, own: { ...OWN, heldIds: ['a', 'b'] }, turns: [], me: ME, myName: 'Ada' })
+      expect(shown.map((message) => (message.pending ? 'pending' : message.id))).toEqual(['x', 'pending'])
+    })
   })
 
   it('orders by time, keeping the server’s order on a tie', () => {

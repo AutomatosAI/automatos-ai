@@ -3,7 +3,10 @@
  * and kept oldest first. The newest page is asked again whenever the room changes (a room_changed event, the end of
  * a reply); the version just read replaces the one held (an erased message turns into its removed line), and messages
  * already held are never shown twice. Older pages come by `before` and `nextBefore` (the cursor of the oldest page
- * loaded, never of a newest-page refresh).
+ * loaded). The held messages are always one unbroken run: a refresh that is a full page (`hasMore`) and shares no
+ * message with what is held (a long absence, more new messages than one page) would leave a hole no older page fills,
+ * so it replaces what is held, and its cursor becomes the one "Load earlier" pages back from. The person's own pending
+ * messages are not held here (lib/rooms/pending.ts), so a replace never drops them.
  */
 import type { RoomMessage, RoomMessagesPage } from './types'
 
@@ -40,11 +43,22 @@ export function mergeMessages(held: readonly RoomMessage[], incoming: readonly R
     .map((entry) => entry.message)
 }
 
-/** The newest page read: merged in. Paging state is set only by the first page; a refresh leaves it. */
+/** True when a full newest page shares no message with those held: between them, messages may be missing. */
+export function leavesGap(held: readonly RoomMessage[], page: RoomMessagesPage): boolean {
+  if (!page.hasMore) return false
+  const heldIds = new Set(held.map((message) => message.id))
+  return !page.messages.some((message) => heldIds.has(message.id))
+}
+
+/**
+ * The newest page read. The first page, or a refresh that would leave a gap, is the whole list with its own paging
+ * state; any other refresh is merged in and leaves the paging state of the oldest page loaded.
+ */
 export function withNewestPage(state: RoomMessagesState, page: RoomMessagesPage): RoomMessagesState {
-  const messages = mergeMessages(state.messages, page.messages)
-  if (state.loaded) return { ...state, messages }
-  return { messages, hasMore: page.hasMore, nextBefore: page.nextBefore, loaded: true }
+  if (!state.loaded || leavesGap(state.messages, page)) {
+    return { messages: mergeMessages([], page.messages), hasMore: page.hasMore, nextBefore: page.nextBefore, loaded: true }
+  }
+  return { ...state, messages: mergeMessages(state.messages, page.messages) }
 }
 
 /** An older page read: merged in, and its cursor becomes the next one. */
