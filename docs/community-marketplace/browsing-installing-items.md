@@ -193,7 +193,8 @@ The clone copies selected source fields, normalizes its runtime configuration wi
 | Name collision | A workspace-owned name collision adds the `-copy` suffix. [orchestrator/modules/tools/discovery/cascade_installer.py:134-142]() |
 | Workspace ownership | The clone sets `owner_type='workspace'`, `owner_id`, and `workspace_id`. [orchestrator/modules/tools/discovery/cascade_installer.py:145-157]() |
 | Marketplace lineage | `cloned_from_id` stores the source marketplace agent ID. [orchestrator/modules/tools/discovery/cascade_installer.py:155-159]() |
-| Runtime normalization | `_configuration_with_runtime` keeps a recognized runtime or defaults to the API runtime. [orchestrator/modules/tools/discovery/cascade_installer.py:78-92]() |
+| Runtime normalization | `_configuration_with_runtime` keeps a recognized runtime or defaults to the API runtime. A session template installed where session mode is off (`CLI_RUNTIME_ENABLED`) becomes an API agent on the workspace's default model. [orchestrator/modules/tools/discovery/cascade_installer.py:78-92]() [orchestrator/services/agent_install_model.py]() |
+| Model | The template's model when the workspace can choose it; else the same model through OpenRouter when the template's provider has no key here; else the workspace's default (the model Auto runs on). The install's answer says which, with a code and a sentence; no model is added to `workspace_models` (PRD-287 US-404). [orchestrator/services/agent_install_model.py]() |
 | Skill relationship | The clone receives the source agent’s skills when present. [orchestrator/modules/tools/discovery/cascade_installer.py:173-177]() |
 
 Sources: [orchestrator/modules/tools/discovery/cascade_installer.py:78-92]() [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
