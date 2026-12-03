@@ -37,7 +37,7 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgent: () => ({ data: { id: 12, name: 'Invoice Desk' }, isLoading: false }),
-  useDeleteAgent: () => ({ mutateAsync: world.deleteAgent, isPending: false }),
+  useDeleteAgent: () => ({ mutateAsync: world.deleteAgent, isLoading: false }),
   useUpdateAgentConfig: () => ({ mutateAsync: vi.fn() }),
 }))
 vi.mock('@/hooks/use-model-api', () => ({ useUpdateAgentModelConfig: () => ({ mutateAsync: vi.fn() }) }))

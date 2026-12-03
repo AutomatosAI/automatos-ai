@@ -12,7 +12,7 @@ import { Slider } from '@/components/ui/slider'
 import type { AgentModelConfig } from '../../draft/settings-draft'
 import { ADVANCED_TITLE } from './model-copy'
 import { MODEL_SETTINGS, formatSetting, settingValue, type ModelSetting } from './model-settings-model'
-import { ReadOnlyValue } from './read-only-value'
+import { ReadOnlyValue } from '../../tab-parts'
 
 export interface ModelSettingsProps {
   readonly config: AgentModelConfig

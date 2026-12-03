@@ -11,9 +11,10 @@ import Link from 'next/link'
 
 import { agentHref } from '@/lib/agents/agent-address'
 import { formatRelative } from '@/lib/format-relative'
+import { roomHref } from '@/lib/rooms/links'
 import type { AgentAsk } from '@/lib/rooms/types'
 import { ASKS_CAPTION, ASKS_EMPTY, ASKS_FAILED, ASKS_HEADING, IN_ROOM, NO_VALUE } from './activity-copy'
-import { askDirectionWord, askStateWord, asksOf, roomHref } from './asks-model'
+import { askDirectionWord, askStateWord, asksOf } from './asks-model'
 import { ActivitySection, EmptyLine, SectionFailed, SectionLoading, ShowMore } from './section-parts'
 import { useAgentAsks } from './use-agent-asks'
 

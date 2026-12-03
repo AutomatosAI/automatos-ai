@@ -39,6 +39,8 @@ vi.mock('@/components/ui/select', async () => {
   }
 })
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+// The help icon is a button inside each field's label, which a label query would also find.
+vi.mock('@/components/ui/help-tooltip', () => ({ InlineHelp: () => null }))
 vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({ agentId: 12, canEdit: world.canEdit }),
 }))
@@ -116,7 +118,7 @@ describe('the settings part', () => {
     await act(async () => { fireEvent.click(screen.getByText('save all')) })
     expect(world.api.put).toHaveBeenCalledWith('/api/heartbeat/agents/12/config', { ...STORED, prompt: 'check tasks' })
     await waitFor(() => expect(dirty()).toBe('false'))
-    expect(screen.queryByText(/channel/i)).toBeNull()
+    expect(screen.queryByLabelText(/channel/i)).toBeNull()
   })
 
   it('goes back to the loaded settings on discard', async () => {

@@ -14,7 +14,7 @@ import {
   FOLDER_CHECK_FAILED, FOLDER_CHECKING, FOLDER_DEFAULT, FOLDER_HINT, FOLDER_LABEL, FOLDER_PLACEHOLDER, OFF, ON,
   OPEN_IN_CANVAS, PERMISSION_MODE_DEFAULT, PERMISSION_MODE_LABEL, WORKTREE_HINT, WORKTREE_LABEL,
 } from './model-copy'
-import { ReadOnlyValue } from './read-only-value'
+import { ReadOnlyValue } from '../../tab-parts'
 import type { SetRuntimeField } from './model-tab-model'
 import { useWorkspaceCheck } from './use-session-reads'
 

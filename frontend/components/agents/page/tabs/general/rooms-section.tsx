@@ -12,10 +12,10 @@ import { MessagesSquare } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 
 import { listAgentRooms } from '@/lib/rooms/api'
+import { roomHref } from '@/lib/rooms/links'
 import type { RoomSummary } from '@/lib/rooms/types'
-import { SECTION_HEADING } from './field-parts'
+import { SECTION_HEADING } from '../../tab-parts'
 import * as copy from './general-copy'
-import { roomHref } from './general-model'
 
 /** The read's own key, under the rooms' `['rooms']` so a rooms-wide refresh reaches it. */
 export function agentRoomsQueryKey(agentId: number) {

@@ -34,15 +34,17 @@ agent-page-types.ts       PageAgent, asPageAgent(), asPageAgents()
 agent-page-copy.ts        the shell's words (AGENT_TAB_LABELS, joinWords, …)
 agent-page-states.tsx     loading, not found, failed
 agent-head.tsx            the head (StatusPill and ReadOnlyLine are exported for reuse)
-agent-head-actions.tsx    AgentStatusControl, AgentHeadActions            (to build)
+agent-head-actions.tsx    AgentStatusControl, AgentHeadActions; their parts are in head-actions/
 agent-tab-row.tsx         the tab row and its unsaved marks
 agent-list*.tsx/.ts       the list, its rows, its pure search and order
 agent-switcher.tsx        the list at 768 to 1279 (a switcher) and below 768 (a back arrow)
 cannot-run-band.tsx       the band; cannot-run-model.ts holds the reasons, the fixes and the status word
 use-agent-page-data.ts    the reads (existing hooks only)
 draft/                    the registry, the settings part, the Save bar, the leave guard
-tabs/                     one file per tab, and tab-registry.ts                (to build)
-new-agent-form.tsx        NewAgentForm                                      (to build)
+tab-parts.tsx             SECTION_HEADING, ReadOnlyValue (a viewer's value), LoadFailed (a read with Retry)
+category-icon.tsx         a category's icon, for General's Category list and the New agent form's tiles
+tabs/                     one file per tab (`<id>-tab.tsx`, its parts in `<id>/`), and tab-registry.ts
+new-agent-form.tsx        NewAgentForm; its parts are in new-agent/
 ```
 
 ## A tab
@@ -61,8 +63,7 @@ mounted, hidden, while another tab is open, until the page shows another agent. 
 state (a form, a filter, an expanded row) across tab switches without losing it. A tab that was never
 opened is not mounted and has no unsaved changes. A hidden tab may pause a poll while `active` is false.
 
-The stubs in `tabs/` render their tab's name. Replace the stub's body; keep the file name and the default
-export. Each tab stays under 400 lines; split helpers into files beside it.
+Each tab stays under 400 lines; its helpers are files in `tabs/<id>/` beside it.
 
 ## Reading the agent: `useAgentPage()`
 
@@ -92,7 +93,7 @@ hides Save and the bar and shows "You have read-only access."; each tab draws it
 
 ```tsx
 const { canEdit } = useAgentPage()
-return canEdit ? <Input value={value} onChange={…} /> : <p className="text-sm">{value || '—'}</p>
+return canEdit ? <Input value={value} onChange={…} /> : <ReadOnlyValue label={label} value={value} />   // ../tab-parts
 ```
 
 ## The settings shared by General, Model and Tools: `useSettingsDraft()`
@@ -122,7 +123,7 @@ interface SettingsDraft {
   readonly dirtyFields: readonly SettingsField[]  // keyof SettingsForm, to mark a field "Changed"
   readonly dirtyTabs: readonly AgentPageTab[]
   setField<K extends SettingsField>(key: K, value: SettingsForm[K]): void
-  setRuntimeField<K extends keyof RuntimeFields>(key: K, value: RuntimeFields[K]): void   // RuntimeSection's onChange
+  setRuntimeField<K extends keyof RuntimeFields>(key: K, value: RuntimeFields[K]): void   // the Model tab's runtime and session fields
   setModelConfig(key: string, value: unknown): void                                      // AgentModelField's onFieldChange
   updateToolIds: ToolIdsUpdate                                                           // AgentToolsPicker's onChange
 }
@@ -133,10 +134,10 @@ job title, tags and category mark General; `model_config` and `runtime_fields` m
 `assigned_tools` marks Tools. A field changed back to its saved value is no longer dirty.
 
 ```tsx
-const { form, setField, dirtyFields } = useSettingsDraft()
+const { form, setField, setRuntimeField, setModelConfig } = useSettingsDraft()
 <Input value={form.job_title} onChange={(e) => setField('job_title', e.target.value)} />
-<RuntimeSection value={form.runtime_fields} onChange={setRuntimeField} sessionToolGaps={agent.session_tool_gaps} />
-<AgentModelField config={form.model_config} sessionAgent={form.runtime_fields.runtime === 'cli'} onFieldChange={setModelConfig} />
+<RuntimeChoice value={form.runtime_fields.runtime} onChange={(runtime) => setRuntimeField('runtime', runtime)} canEdit={canEdit} />
+<ApiModelShape config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />   // AgentModelField and the five settings
 ```
 
 A blank name is refused by Save ("Agent name is required"); General should also say so beside the field.

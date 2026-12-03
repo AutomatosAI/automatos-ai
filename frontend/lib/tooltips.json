@@ -57,24 +57,6 @@
       "description": "Create, configure, and monitor your AI workforce."
     },
     "roster": {
-      "stats": {
-        "total_agents": {
-          "text": "Total agents in your workspace. Each agent is a specialised AI worker with its own model, skills, and tools.",
-          "docLink": "/agents/roster"
-        },
-        "active_agents": {
-          "text": "Agents currently online and ready to process tasks. Idle agents are configured but not actively running.",
-          "docLink": "/agents/roster"
-        },
-        "categories": {
-          "text": "Distinct agent types in your workspace (code_architect, security_expert, custom, etc.).",
-          "docLink": "/agents/roster"
-        },
-        "avg_performance": {
-          "text": "Average success rate across all agents. Target: >90%. Based on task completion without errors.",
-          "docLink": "/agents/roster"
-        }
-      },
       "search": {
         "text": "Filter agents by name, type, or capabilities. Results update in real-time as you type.",
         "docLink": "/agents/roster"
@@ -86,58 +68,6 @@
       "create_button": {
         "text": "Create a new agent. Start from a persona preset or from scratch.",
         "docLink": "/agents/creating"
-      }
-    },
-    "create_modal": {
-      "step1": {
-        "template_selection": {
-          "text": "Templates come pre-configured with a system prompt, recommended model, and skills. You can customise everything after creation.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step2": {
-        "name": {
-          "text": "A descriptive name helps the router match messages to this agent. Be specific: 'JavaScript Code Reviewer' beats 'Reviewer'.",
-          "docLink": "/agents/creating"
-        },
-        "description": {
-          "text": "The Universal Router uses this description to decide when to send messages to this agent. Be clear about what it handles.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step3": {
-        "model_selection": {
-          "text": "The LLM that powers this agent. Different models have different strengths, speeds, and costs.",
-          "docLink": "/agents/creating"
-        },
-        "temperature": {
-          "text": "Controls creativity. 0 = deterministic and focused. 1 = creative and varied. Most agents work well at 0.7.",
-          "docLink": "/agents/creating"
-        },
-        "max_tokens": {
-          "text": "Maximum response length. Higher = longer responses but more expensive. 2000-3000 works for most tasks.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step4": {
-        "skills": {
-          "text": "Skills give agents domain expertise. They enhance the system prompt with specialised knowledge. 3-7 skills per agent is typical.",
-          "docLink": "/agents/creating"
-        },
-        "tools": {
-          "text": "External app integrations (GitHub, Slack, Jira). Only assigned tools can be used by this agent.",
-          "docLink": "/agents/creating"
-        }
-      }
-    },
-    "details": {
-      "success_rate": {
-        "text": "Percentage of tasks completed without errors over the last 30 days.",
-        "docLink": "/agents/details"
-      },
-      "tasks_completed": {
-        "text": "Total number of tasks this agent has handled since creation.",
-        "docLink": "/agents/details"
       }
     },
     "config": {
@@ -195,12 +125,6 @@
           "text": "Where heartbeat results are delivered. 'Orchestrator' stores in the database (visible in Activity → Reports). 'Direct' shows in chat. Channel options send to your connected integrations.",
           "docLink": "/agents/heartbeat"
         }
-      }
-    },
-    "configuration": {
-      "edit_button": {
-        "text": "Modify this agent's model, prompt, persona, or tool assignments. Changes take effect immediately.",
-        "docLink": "/agents/configuration"
       }
     },
     "coordination": {

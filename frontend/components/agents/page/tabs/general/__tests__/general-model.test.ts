@@ -1,11 +1,11 @@
 /**
  * PRD-290 §4.3 — the General tab's pure parts: tags as a list, the facts as words, the agent id Details
- * showed and copied, the share request, and a room's address.
+ * showed and copied, and the share request. A room's address is `lib/rooms/links.ts`'s.
  */
 import { describe, expect, it } from 'vitest'
 
 import {
-  addTags, addsTag, agentTypeWord, categoryName, copiedAgentId, factDate, removeTagAt, roomHref, shareRequest,
+  addTags, addsTag, agentTypeWord, categoryName, copiedAgentId, factDate, removeTagAt, shareRequest,
   shownAgentId,
 } from '../general-model'
 
@@ -69,9 +69,5 @@ describe('share and rooms', () => {
     expect(shareRequest({ id: 7, agent_type: 'worker' }, '')).toEqual({
       item_type: 'agent', category: 'worker', metadata: { agent_id: 7, icon: '🤖' },
     })
-  })
-
-  it("links a room as the Rooms page does", () => {
-    expect(roomHref('room 1')).toBe('/rooms?room=room%201')
   })
 })

@@ -1,28 +1,21 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Category picker, moved from the Configure popup's General tab: every category of
- * `AGENT_CATEGORIES`, each with the host's icon for it (`system_icon_mappings`) or the list's own icon.
- * The popup coloured each icon with a fixed palette class; the page draws it in a token colour instead.
+ * PRD-290 §4.3 — the Category picker, moved from the Configure popup's General tab: a list of every category of
+ * `AGENT_CATEGORIES`, each with its icon (`category-icon.tsx`). The New agent form draws the same choices as
+ * tiles (`new-agent/category-picker.tsx`), as the design has it.
  */
-import { PremiumIcon } from '@/components/shared'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { AGENT_CATEGORIES } from '@/lib/agent-constants'
+import { CategoryIcon, useCategoryIcons } from '../../category-icon'
 import { CATEGORY_PLACEHOLDER } from './general-copy'
 import { categoryById, categoryName } from './general-model'
 import type { AgentCategory } from './general-model'
 
-const ICON_SIZE = 16
-const ICON_CLASS = 'text-muted-foreground'
-
 function CategoryWord({ category, premiumName }: { category: AgentCategory; premiumName: string | undefined }) {
-  const FallbackIcon = category.icon
   return (
     <span className="flex items-center gap-2">
-      {premiumName
-        ? <PremiumIcon name={premiumName} size={ICON_SIZE} className={ICON_CLASS} />
-        : <FallbackIcon className={`h-4 w-4 ${ICON_CLASS}`} aria-hidden="true" />}
+      <CategoryIcon fallback={category.icon} premium={premiumName} />
       <span>{category.name}</span>
     </span>
   )
@@ -35,8 +28,7 @@ export interface CategoryPickerProps {
 }
 
 export function CategoryPicker({ value, labelId, onChange }: CategoryPickerProps) {
-  const { data: iconMappings = {} } = useSystemIcons()
-  const icons = iconMappings as Readonly<Record<string, string | undefined>>
+  const icons = useCategoryIcons()
   const selected = categoryById(value)
   return (
     <Select value={value} onValueChange={onChange}>
@@ -56,8 +48,7 @@ export function CategoryPicker({ value, labelId, onChange }: CategoryPickerProps
 
 /** The category as a viewer reads it, with the same icon. */
 export function CategoryText({ value }: { value: string }) {
-  const { data: iconMappings = {} } = useSystemIcons()
-  const icons = iconMappings as Readonly<Record<string, string | undefined>>
+  const icons = useCategoryIcons()
   const category = categoryById(value)
   return category ? <CategoryWord category={category} premiumName={icons[category.id]} /> : <span>{categoryName(value)}</span>
 }

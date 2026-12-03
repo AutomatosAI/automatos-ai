@@ -5,8 +5,8 @@ import { Coins } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { LOADING, RETRY, assignedCount, tokenEstimate } from './capabilities-copy'
+import { LoadFailed, SECTION_HEADING } from '../../tab-parts'
+import { LOADING, assignedCount, tokenEstimate } from './capabilities-copy'
 import type { SwitchListRead } from './use-switch-list'
 
 export interface SwitchSectionProps<R, K> {
@@ -38,12 +38,7 @@ function Estimate({ tokens, assigned }: { tokens: number; assigned: number }) {
 function Body<R, K>({ list, failedText, empty, onRetry, children }: SwitchSectionProps<R, K>) {
   if (list.state === 'loading') return <p role="status" className="text-sm text-muted-foreground">{LOADING}</p>
   if (list.state === 'failed') {
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <p role="alert" className="text-sm text-destructive">{failedText}</p>
-        <Button type="button" variant="outline" size="sm" onClick={onRetry}>{RETRY}</Button>
-      </div>
-    )
+    return <LoadFailed message={failedText} onRetry={onRetry} />
   }
   if (list.rows.length === 0) return <>{empty}</>
   return (
@@ -57,7 +52,7 @@ export function SwitchSection<R, K>(props: SwitchSectionProps<R, K>) {
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id={headingId} className="font-serif text-xl font-medium text-foreground">{title}</h2>
+        <h2 id={headingId} className={SECTION_HEADING}>{title}</h2>
         {list.state === 'ready' && <span className="text-xs text-muted-foreground">{count(list.rows.length)}</span>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -5,9 +5,9 @@
  * "Persona"). Until the agent's persona has loaded, or when that read failed, the tab draws no form and
  * registers no part. A viewer reads the choice and its prompt as text.
  */
-import { Button } from '@/components/ui/button'
 import { useAgentPage } from '../agent-page-context'
-import { LOADING, LOAD_FAILED, RETRY } from './persona/persona-copy'
+import { LoadFailed } from '../tab-parts'
+import { LOADING, LOAD_FAILED } from './persona/persona-copy'
 import { PersonaForm } from './persona/persona-form'
 import { PersonaReadView } from './persona/persona-read-view'
 import { usePersonaReads } from './persona/use-persona-load'
@@ -29,8 +29,7 @@ export default function PersonaTab() {
   if (load.state === 'failed') {
     return (
       <div className={TAB_BODY} data-testid="agent-tab-persona">
-        <p role="alert" className="text-sm text-destructive">{LOAD_FAILED}</p>
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={retry}>{RETRY}</Button>
+        <LoadFailed message={LOAD_FAILED} onRetry={retry} />
       </div>
     )
   }

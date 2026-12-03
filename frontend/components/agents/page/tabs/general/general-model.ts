@@ -1,10 +1,9 @@
 /**
  * PRD-290 §4.3 — the General tab's pure parts: tags as a list, the facts as words, the agent id the Details
- * popup showed and copied, the share request it sent, and a room's address.
+ * popup showed and copied, and the share request it sent.
  */
 import type { SubmitToMarketplaceRequest } from '@/hooks/use-marketplace-api'
 import { AGENT_CATEGORIES } from '@/lib/agent-constants'
-import { ROOM_PARAM, ROOMS_HREF } from '@/lib/rooms/constants'
 import type { PageAgent } from '../../agent-page-types'
 import { DEFAULT_SHARE_ICON, NOT_SET, SHARE_ICONS } from './general-copy'
 
@@ -84,9 +83,4 @@ export function shareRequest(agent: Pick<PageAgent, 'id' | 'agent_type'>, savedC
     category: savedCategory || agent.agent_type,
     metadata: { agent_id: agent.id, icon: SHARE_ICONS[agent.agent_type] ?? DEFAULT_SHARE_ICON },
   }
-}
-
-/** A room's address on the Rooms page (`/rooms?room=<id>`), as the Rooms page links its rooms. */
-export function roomHref(roomId: string): string {
-  return `${ROOMS_HREF}?${ROOM_PARAM}=${encodeURIComponent(roomId)}`
 }

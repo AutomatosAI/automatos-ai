@@ -21,7 +21,8 @@ interface ListProps<R, K> {
 }
 
 function savedOf<R, K>(switches: SwitchList<R, K>, id: K): boolean | null {
-  return switches.outcome?.id === id ? switches.outcome.saved : null
+  const { outcome } = switches
+  return outcome !== null && outcome.id === id ? outcome.saved : null
 }
 
 function NoPlugins() {

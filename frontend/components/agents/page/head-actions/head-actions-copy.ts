@@ -19,7 +19,6 @@ export function statusButtonLabel(word: string): string {
 
 // The question asked before changing an agent that has tasks in progress
 export const CANCEL = 'Cancel'
-export const CHECKING_TASKS = 'Checking tasks in progress…'
 
 export function confirmTitle(choice: StatusChoice, agentName: string): string {
   return choice === 'paused' ? `Pause ${agentName}?` : `Make ${agentName} active?`

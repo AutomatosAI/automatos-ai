@@ -2,6 +2,7 @@
 
 /** PRD-290 §4.3 — the three Persona choices: No persona, Predefined, Custom. */
 import { cn } from '@/lib/utils'
+import { SECTION_HEADING } from '../../tab-parts'
 import { MODE_HINTS, MODE_LABELS, PERSONA_LEAD, PERSONA_TITLE } from './persona-copy'
 import { PERSONA_MODES } from './persona-model'
 import type { PersonaMode } from './persona-model'
@@ -14,7 +15,7 @@ export interface PersonaModePickerProps {
 export function PersonaModePicker({ mode, onChange }: PersonaModePickerProps) {
   return (
     <fieldset className="flex flex-col gap-3 border-0 p-0">
-      <legend className="mb-1.5 font-serif text-xl font-medium text-foreground">{PERSONA_TITLE}</legend>
+      <legend className={cn('mb-1.5', SECTION_HEADING)}>{PERSONA_TITLE}</legend>
       <p className="mb-1.5 text-xs text-muted-foreground">{PERSONA_LEAD}</p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {PERSONA_MODES.map((option) => (

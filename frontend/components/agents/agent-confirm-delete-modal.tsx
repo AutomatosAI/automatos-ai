@@ -33,6 +33,8 @@ export function AgentConfirmDeleteModal({
   // Use real API hooks
   const { data: agent, isLoading } = useAgent(agentId?.toString() || '')
   const deleteAgentMutation = useDeleteAgent()
+  // react-query 4: a mutation in flight is `isLoading` (`isPending` is v5's name and is undefined here).
+  const deleting = deleteAgentMutation.isLoading
 
   const handleDelete = async () => {
     if (!agentId || !isConfirmed) return
@@ -127,11 +129,11 @@ export function AgentConfirmDeleteModal({
             <Button 
               variant="destructive" 
               onClick={handleDelete}
-              disabled={!isConfirmed || isLoading || deleteAgentMutation.isPending}
+              disabled={!isConfirmed || isLoading || deleting}
             >
-              {deleteAgentMutation.isPending ? (
+              {deleting ? (
                 <>
-                  <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></span>
+                  <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2"></span>
                   Deleting...
                 </>
               ) : (

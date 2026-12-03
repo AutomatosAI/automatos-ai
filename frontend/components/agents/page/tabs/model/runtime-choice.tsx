@@ -18,7 +18,7 @@ import {
   NOTE_API_TERM, NOTE_API_TEXT, NOTE_SESSION_TERM, NOTE_SESSION_TEXT, NOTE_TITLE, RUNTIME_API_HINT, RUNTIME_API_LABEL,
   RUNTIME_LABEL, RUNTIME_SESSION_HINT, RUNTIME_SESSION_LABEL,
 } from './model-copy'
-import { ReadOnlyValue } from './read-only-value'
+import { ReadOnlyValue } from '../../tab-parts'
 
 const RUNTIME_OPTIONS: readonly { id: RuntimeKind; label: string; hint: string }[] = [
   { id: 'api', label: RUNTIME_API_LABEL, hint: RUNTIME_API_HINT },

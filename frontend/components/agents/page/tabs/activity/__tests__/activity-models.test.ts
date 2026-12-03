@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 import type { AgentAsksPage } from '@/lib/rooms/types'
-import { askDirectionWord, askStateWord, asksOf, roomHref } from '../asks-model'
+import { askDirectionWord, askStateWord, asksOf } from '../asks-model'
 import { feedItemTitle, feedResultDot, feedResultWord, feedRowHref, feedTypeLabel } from '../feed-model'
 import { hasMoreAfter, pageIndexes } from '../paging'
 import {
@@ -116,10 +116,9 @@ describe('the asks', () => {
       .toEqual(['waiting', 'answered', 'refused', 'timed out', 'lost'])
   })
 
-  it('says whether the agent asked or was asked, and links the room', () => {
+  it('says whether the agent asked or was asked', () => {
     expect(askDirectionWord('sent')).toBe('Asked')
     expect(askDirectionWord('received')).toBe('Asked by')
-    expect(roomHref('r 1')).toBe('/rooms?room=r%201')
   })
 
   it('lists every page in order, each ask once', () => {

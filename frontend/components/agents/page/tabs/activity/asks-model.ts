@@ -4,7 +4,6 @@
  * not know shows as it came.
  */
 import { askStateLabel } from '@/lib/rooms/ask-copy'
-import { ROOM_PARAM, ROOMS_HREF } from '@/lib/rooms/constants'
 import type { AgentAsk, AgentAsksPage } from '@/lib/rooms/types'
 import { ASKED, ASKED_BY } from './activity-copy'
 
@@ -16,11 +15,6 @@ export function askStateWord(state: string): string {
 /** "Asked" when this agent asked; "Asked by" when it was asked. */
 export function askDirectionWord(direction: AgentAsk['direction']): string {
   return direction === 'sent' ? ASKED : ASKED_BY
-}
-
-/** The room's address on the Rooms page: `/rooms?room=<id>`. */
-export function roomHref(roomId: string): string {
-  return `${ROOMS_HREF}?${ROOM_PARAM}=${encodeURIComponent(roomId)}`
 }
 
 /** Every ask of the pages read so far, newest first, each once (a page boundary may repeat one). */

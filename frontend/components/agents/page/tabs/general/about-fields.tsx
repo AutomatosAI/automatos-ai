@@ -10,7 +10,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { NAME_REQUIRED, useSettingsDraft } from '../../draft/settings-draft'
 import type { SettingsField } from '../../draft/settings-draft'
 import { CategoryPicker, CategoryText } from './category-picker'
-import { FieldLabel, FieldMessage, ReadOnlyText, SECTION_HEADING } from './field-parts'
+import { ReadOnlyValue, SECTION_HEADING } from '../../tab-parts'
+import { FieldLabel, FieldMessage } from './field-parts'
 import * as copy from './general-copy'
 import { TagsField, TagsText } from './tags-field'
 
@@ -32,17 +33,17 @@ function AboutReadOnly() {
   return (
     <>
       <div className={TWO_COLUMNS}>
-        <ReadOnlyText label={copy.NAME_LABEL} value={form.name} />
-        <ReadOnlyText label={copy.JOB_TITLE_LABEL} value={form.job_title} />
+        <ReadOnlyValue label={copy.NAME_LABEL} value={form.name} />
+        <ReadOnlyValue label={copy.JOB_TITLE_LABEL} value={form.job_title} />
       </div>
-      <ReadOnlyText label={copy.DESCRIPTION_LABEL} value={form.description} />
+      <ReadOnlyValue label={copy.DESCRIPTION_LABEL} value={form.description} />
       <div className={TWO_COLUMNS}>
-        <ReadOnlyText label={copy.CATEGORY_LABEL}>
+        <ReadOnlyValue label={copy.CATEGORY_LABEL}>
           <CategoryText value={form.agent_type} />
-        </ReadOnlyText>
-        <ReadOnlyText label={copy.TAGS_LABEL}>
+        </ReadOnlyValue>
+        <ReadOnlyValue label={copy.TAGS_LABEL}>
           {form.tags.length > 0 ? <TagsText tags={form.tags} /> : copy.NOT_SET}
-        </ReadOnlyText>
+        </ReadOnlyValue>
       </div>
     </>
   )

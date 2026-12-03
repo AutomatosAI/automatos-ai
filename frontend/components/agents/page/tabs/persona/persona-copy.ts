@@ -18,7 +18,6 @@ export const MODE_HINTS: Readonly<Record<PersonaMode, string>> = {
 
 export const LOADING = 'Loading the persona'
 export const LOAD_FAILED = "This agent's persona did not load, so nothing is shown here and nothing will be saved."
-export const RETRY = 'Retry'
 
 export const FILTER_LABEL = 'Filter by category'
 export const ALL_CATEGORIES = 'All'

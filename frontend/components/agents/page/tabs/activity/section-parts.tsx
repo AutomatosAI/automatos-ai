@@ -7,6 +7,7 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { SECTION_HEADING } from '../../tab-parts'
 import { LOADING, RETRY, SHOW_MORE } from './activity-copy'
 
 export function ActivitySection({ id, heading, caption, children }: {
@@ -18,7 +19,7 @@ export function ActivitySection({ id, heading, caption, children }: {
   const headingId = `agent-activity-${id}`
   return (
     <section aria-labelledby={headingId} data-testid={`activity-section-${id}`} className="flex flex-col gap-3">
-      <h2 id={headingId} className="font-serif text-xl font-medium text-foreground">{heading}</h2>
+      <h2 id={headingId} className={SECTION_HEADING}>{heading}</h2>
       {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
       {children}
     </section>

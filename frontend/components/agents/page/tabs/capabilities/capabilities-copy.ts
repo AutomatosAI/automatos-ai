@@ -19,8 +19,11 @@ export function assignedCount(count: number): string {
   return `${count} assigned`
 }
 
+/** One grouping for the numbers on every machine (the tests read "1,200"), as the Activity tab's. */
+const NUMBER_LOCALE = 'en-GB'
+
 export function tokenEstimate(tokens: number): string {
-  return `~${tokens.toLocaleString()} tokens`
+  return `~${tokens.toLocaleString(NUMBER_LOCALE)} tokens`
 }
 
 export function pluginMeta(skills: number, commands: number, tokens: number): string {
@@ -38,7 +41,6 @@ export const NOT_SAVED = 'Not saved. Try again.'
 export const LOADING = 'Loading'
 export const PLUGINS_FAILED = 'The Capabilities did not load.'
 export const SKILLS_FAILED = 'The skills did not load.'
-export const RETRY = 'Retry'
 
 export const EMPTY_PLUGINS_TITLE = 'No Capabilities Available'
 export const EMPTY_PLUGINS_TEXT = 'No capabilities are enabled for this workspace yet.'

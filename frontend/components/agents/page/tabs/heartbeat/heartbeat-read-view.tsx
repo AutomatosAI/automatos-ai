@@ -1,19 +1,10 @@
 'use client'
 
 /** PRD-290 US-108 — the Heartbeat settings as text, for a viewer. */
-import { Label } from '@/components/ui/label'
+import { ReadOnlyValue } from '../../tab-parts'
 import * as copy from './heartbeat-copy'
 import { INTERVAL_OPTIONS, REPORT_TO_AUTO, REPORT_TO_WEBHOOK, reportChoiceOf } from './heartbeat-model'
 import type { HeartbeatConfig } from './heartbeat-model'
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="space-y-1">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      <p className="text-sm whitespace-pre-wrap">{value || copy.NOT_SET}</p>
-    </div>
-  )
-}
 
 function reportToText(config: HeartbeatConfig): string {
   const choice = reportChoiceOf(config.report_to)
@@ -33,15 +24,15 @@ function hoursText(config: HeartbeatConfig): string {
 export function HeartbeatReadView({ config }: { config: HeartbeatConfig }) {
   return (
     <div className="space-y-4" data-testid="heartbeat-read-view">
-      <Row label={copy.ENABLE_LABEL} value={config.enabled ? copy.ON : copy.OFF} />
+      <ReadOnlyValue label={copy.ENABLE_LABEL} value={config.enabled ? copy.ON : copy.OFF} />
       {config.enabled && (
         <>
-          <Row label={copy.INTERVAL_LABEL} value={intervalText(config.interval_minutes)} />
-          <Row label={copy.ACTIVE_HOURS_LABEL} value={hoursText(config)} />
-          <Row label={copy.PROMPT_LABEL} value={config.prompt} />
-          <Row label={copy.AUTO_ACT_LABEL} value={config.auto_act ? copy.ON : copy.OFF} />
-          <Row label={copy.REPORT_TO_LABEL} value={reportToText(config)} />
-          {reportChoiceOf(config.report_to) === REPORT_TO_WEBHOOK && <Row label={copy.WEBHOOK_LABEL} value={config.webhook_url} />}
+          <ReadOnlyValue label={copy.INTERVAL_LABEL} value={intervalText(config.interval_minutes)} />
+          <ReadOnlyValue label={copy.ACTIVE_HOURS_LABEL} value={hoursText(config)} />
+          <ReadOnlyValue label={copy.PROMPT_LABEL} value={config.prompt} />
+          <ReadOnlyValue label={copy.AUTO_ACT_LABEL} value={config.auto_act ? copy.ON : copy.OFF} />
+          <ReadOnlyValue label={copy.REPORT_TO_LABEL} value={reportToText(config)} />
+          {reportChoiceOf(config.report_to) === REPORT_TO_WEBHOOK && <ReadOnlyValue label={copy.WEBHOOK_LABEL} value={config.webhook_url} />}
         </>
       )}
     </div>

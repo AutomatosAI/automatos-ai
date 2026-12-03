@@ -55,10 +55,7 @@ export const PERMISSION_MODE_LABEL = 'Permission mode'
 export const PERMISSION_MODE_DEFAULT = "The workspace's default"
 
 export const SESSION_TOOLS_LABEL = 'Tickets for this agent can use these Automatos tools:'
-export const SESSION_TOOL_GROUPS_TITLE = 'Session tools'
-
 export const ADVANCED_TITLE = 'Advanced'
 
 export const ON = 'On'
 export const OFF = 'Off'
-export const NOTHING = '—'

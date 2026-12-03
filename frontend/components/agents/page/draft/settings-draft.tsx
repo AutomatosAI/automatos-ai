@@ -40,7 +40,7 @@ export interface SettingsDraft {
   /** The tabs those fields are on ('general', 'model', 'tools'). */
   readonly dirtyTabs: readonly AgentPageTab[]
   setField<K extends SettingsField>(key: K, value: SettingsForm[K]): void
-  /** The setter `RuntimeSection`'s `onChange` takes. */
+  /** One runtime or session field: the Model tab's Runtime choice and session fields write through it. */
   setRuntimeField<K extends keyof RuntimeFields>(key: K, value: RuntimeFields[K]): void
   /** One model_config key; `AgentModelField`'s `onFieldChange` takes it. */
   setModelConfig(key: string, value: unknown): void

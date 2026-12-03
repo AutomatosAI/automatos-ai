@@ -1,18 +1,15 @@
 'use client'
 
 /**
- * PRD-290 §4.6 — Category, required and first: the create wizard's choices and icons (`AGENT_CATEGORIES`,
- * with the host's icon for a category where it has one), drawn as a set of radio tiles.
+ * PRD-290 §4.6 — Category, required and first: the create wizard's choices (`AGENT_CATEGORIES`, each with its
+ * icon from `category-icon.tsx`), drawn as a set of radio tiles with the required sentence. General draws the same
+ * choices as a list (`tabs/general/category-picker.tsx`), as the design has it.
  */
-import type { LucideIcon } from 'lucide-react'
-
-import { PremiumIcon } from '@/components/shared'
-import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { AGENT_CATEGORIES } from '@/lib/agent-constants'
 import { cn } from '@/lib/utils'
+import { CategoryIcon, useCategoryIcons } from '../category-icon'
 import { CATEGORY_HINT, CATEGORY_LABEL } from './new-agent-copy'
 
-const ICON_SIZE = 16
 const RADIO_NAME = 'new-agent-category'
 export const CATEGORY_ERROR_ID = 'new-agent-category-error'
 
@@ -23,14 +20,8 @@ export interface CategoryPickerProps {
   onChange(category: string): void
 }
 
-function CategoryIcon({ fallback: Fallback, premium }: { readonly fallback: LucideIcon; readonly premium: string | undefined }) {
-  if (premium) return <PremiumIcon name={premium} size={ICON_SIZE} />
-  return <Fallback className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-}
-
 export function CategoryPicker({ value, error, onChange }: CategoryPickerProps) {
-  const { data: iconMappings = {} } = useSystemIcons()
-  const icons = iconMappings as Readonly<Record<string, string | undefined>>
+  const icons = useCategoryIcons()
   return (
     <fieldset className="flex flex-col gap-2.5" aria-describedby={error ? CATEGORY_ERROR_ID : undefined} data-testid="new-agent-category">
       <legend className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-foreground">

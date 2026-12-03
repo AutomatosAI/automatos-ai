@@ -51,7 +51,6 @@ export const SESSION_MODEL_PREFIX = 'Session'
 
 // The cannot-run band
 export const CANNOT_RUN_LABEL = 'This agent cannot run'
-export const FIX_ON_MODELS = 'Open Settings → Models'
 
 // The states
 export const LOADING_AGENT = 'Loading the agent…'
@@ -61,6 +60,8 @@ export const GO_TO_ROSTER = 'Go to the Roster'
 export const FAILED_TITLE = 'The agent didn’t load'
 export const FAILED_BODY = 'The server didn’t answer. Nothing was changed. Try again, or open another agent from the list.'
 export const RETRY = 'Retry'
+/** An empty value, as a viewer reads it. */
+export const NOT_SET = '—'
 
 // The Save bar
 export const UNSAVED_CHANGES = 'Unsaved changes'

@@ -1,6 +1,7 @@
 'use client'
 
 /** PRD-290 US-108 — the persona for a viewer: the choice and its prompt, as text. Nothing can be changed. */
+import { SECTION_HEADING } from '../../tab-parts'
 import { MODE_LABELS, PERSONA_LEAD, PERSONA_TITLE, READ_NONE, READ_PROMPT_LABEL } from './persona-copy'
 import type { AgentPersonaRead } from './persona-model'
 
@@ -22,7 +23,7 @@ export function PersonaReadView({ read }: { read: AgentPersonaRead }) {
   const prompt = promptOf(read)
   return (
     <section aria-labelledby="agent-persona-read" className="flex flex-col gap-4">
-      <h2 id="agent-persona-read" className="font-serif text-xl font-medium text-foreground">{PERSONA_TITLE}</h2>
+      <h2 id="agent-persona-read" className={SECTION_HEADING}>{PERSONA_TITLE}</h2>
       <p className="text-xs text-muted-foreground">{PERSONA_LEAD}</p>
       <p className={READ_BOX} data-testid="persona-read-choice">
         {read.choice.mode === 'none' ? READ_NONE : choiceLine(read)}

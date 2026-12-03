@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component for the create modal, the
- * configuration modal and the configuration page, which each kept their own copy before.
+ * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component, drawn by the agent page's Tools tab
+ * (PRD-290), where three agent screens each kept their own copy before.
  *
  * - The workspace's connected apps, with tick boxes; a tick is the app's id in the form's
  *   `tool_ids` (agent-tool.ts says which id).

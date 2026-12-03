@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-286 Wave 3 — the rows of the agent Tools tab, in the look the configuration modal and page
- * have always drawn: a tick box, the app's logo and name, a badge, and its description.
+ * PRD-286 Wave 3 — the rows of the agent Tools tab, in the look the agent screens have always drawn:
+ * a tick box, the app's logo and name, a badge, and its description.
  */
 import type { ReactNode } from 'react'
 

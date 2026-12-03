@@ -4,7 +4,6 @@ export const HEARTBEAT_HINT = 'Configure periodic autonomous check-ins for this 
 
 export const LOAD_FAILED =
   'The heartbeat settings did not load, so nothing is shown here and nothing will be saved. The Command Center calendar shows what is scheduled.'
-export const RETRY = 'Retry'
 export const LOADING = 'Loading heartbeat settings'
 
 export const ENABLE_LABEL = 'Enable Heartbeat'
@@ -47,4 +46,3 @@ export const SUCCESS_STATUS = 'success'
 
 export const ON = 'On'
 export const OFF = 'Off'
-export const NOT_SET = '—'

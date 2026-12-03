@@ -1,7 +1,8 @@
 /**
- * PRD-261 A-12d — SDK area `pages/agents`: the data the core /agents page reads (the roster and the
- * stats strip, components/agents/studio/agent-management-studio.tsx), for a theme's own /agents page
- * (docs/theme-host/sdk-surface-map.md, A-10c).
+ * PRD-261 A-12d — SDK area `pages/agents`: the data a theme's own /agents page reads: the roster, which the
+ * core /agents page lists (components/agents/roster/use-roster-data.ts), and the workspace's agent counts
+ * (docs/theme-host/sdk-surface-map.md, A-10c). The core page has shown no counts since PRD-290 removed its
+ * number cards; the counts stay in this area for the themes that draw them.
  *
  * The hooks are the host's own (hooks/use-agent-api.ts), called exactly as the core page calls them,
  * so every read goes through the backend client with the workspace and the token, which a theme
@@ -47,7 +48,7 @@ export interface RosterAgent {
   readonly updated_at: string
 }
 
-/** The workspace's agent counts, as the stats strip reads them. */
+/** The workspace's agent counts, as the backend counts them. */
 export interface AgentStatistics {
   readonly total_agents: number
   readonly active_agents: number
@@ -81,7 +82,7 @@ export function useAgents(): RosterAgentsQuery {
   return useQueryView<readonly RosterAgent[]>(useHostAgents())
 }
 
-/** The workspace's agent counts (total, active, inactive, by type), refreshed every 30 s as the core page's are. */
+/** The workspace's agent counts (total, active, inactive, by type), refreshed every 30 s by the host's hook. */
 export function useAgentStats(): AgentStatisticsQuery {
   return useQueryView<AgentStatistics>(useHostAgentStats())
 }
