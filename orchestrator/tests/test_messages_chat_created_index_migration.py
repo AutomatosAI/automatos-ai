@@ -45,6 +45,7 @@ from core.models.core import Message
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "messages_chat_created_index_20261203", "prd289_w1_rooms_20261202"
+CHILD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's revision, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 INDEX = "ix_messages_chat_created"
 COLUMNS = ("chat_id", "created_at", "id")
@@ -149,6 +150,8 @@ def test_the_revision_chains_onto_prd289_w1_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    # prd288_w3_records_and_pages_20261203 chained onto this revision (tests/test_prd288_w3_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1
     (head,) = heads

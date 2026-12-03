@@ -44,7 +44,7 @@ TABLE, COLUMN = "oidc_pending_sign_ins", "step_up_session_id"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO)\b")
 # Wave 6 part 2 (US-603) chains onto this revision and adds four more columns to the table.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-HEAD = "messages_chat_created_index_20261203"  # the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 
 
 def _constants(path: Path = MIGRATION) -> dict:

@@ -40,7 +40,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
 CHILD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
-HEAD = "messages_chat_created_index_20261203"  # the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
+HEAD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
@@ -93,8 +93,8 @@ def test_the_revision_chains_onto_prd285_w4_and_prd288_w1_chains_onto_it():
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, and PRD-287 Wave 2
     # prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1 prd289_w1_rooms_20261202 onto
-    # that, and messages_chat_created_index_20261203 onto that, so the one head is the messages chat
-    # index's (tests/test_messages_chat_created_index_migration.py pins it).
+    # that, and messages_chat_created_index_20261203 onto that, and prd288_w3_records_and_pages_20261203 onto
+    # that, so the one head is PRD-288 Wave 3's (tests/test_prd288_w3_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")

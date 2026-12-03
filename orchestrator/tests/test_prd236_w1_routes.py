@@ -490,7 +490,12 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # ix_messages_chat_created on messages (chat_id, created_at, id); the guard follows it.
     chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
     assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
-    assert 'EXPECTED_HEAD = "messages_chat_created_index_20261203"' in guard
+    # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto the messages
+    # chat index's revision — module_records, page_documents and workspace_modules.records_exported_at; the guard
+    # follows it.
+    records = (versions / "prd288_w3_records_and_pages_20261203.py").read_text()
+    assert 'down_revision = "messages_chat_created_index_20261203"' in records
+    assert 'EXPECTED_HEAD = "prd288_w3_records_and_pages_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
