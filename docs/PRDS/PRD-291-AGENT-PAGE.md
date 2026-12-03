@@ -1,6 +1,6 @@
 # PRD-291: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
-**Status:** In build. Waves 1 and 2 merged on 3 Dec 2026; Wave 3 is in two pull requests (§4.14). The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
+**Status:** In build. Waves 1 and 2 merged on 3 Dec 2026; Wave 3 is in two pull requests (§4.14). The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1, O2 and O4 are built on their recommendations (§7). O3 and O5 are decided (D23, D24). D21 to D26 are the owner's, 3 Dec 2026.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
@@ -132,9 +132,9 @@ Each tab is its own component in its own file, moved from the Configure popup an
 
 - **Asks, on Activity (D17).** What this agent asked other agents and what they asked it, read-only: the other agent, the room (a link), the time, and whether the ask is waiting, answered, refused or timed out. It reads `PRD-289`'s read (its US-205), which answers only from rooms the reader is a member of. Empty: "No asks yet".
 - **General** lists the rooms the agent is a member of, read-only, each a link to the room. No read gave this, so Wave 1 adds a filter to the rooms list, `GET /api/rooms?agent_id=`. It answers only from the caller's own rooms, as the list does today.
-- **The agent's replies in rooms** are not in Recent activity. The run feed leaves rooms out on purpose (`PRD-289` §5.11), and no read lists an agent's replies in the rooms a reader is a member of (O5).
+- **The agent's replies in rooms** are not in Recent activity. The run feed leaves rooms out on purpose (`PRD-289` §5.11), and in Waves 1 and 2 no read listed an agent's replies in the rooms a reader is a member of. Wave 3 adds that read and a list of its own on the Activity tab (§4.11, D24).
 
-**What Recent activity lists.** The agent's routines, Playbook runs and tickets, from the run feed. Chats are not listed, because nothing records which agent a chat ran (§2, O5).
+**What Recent activity lists.** The agent's routines, Playbook runs and tickets, from the run feed. In Waves 1 and 2 chats are not listed, because nothing recorded which agent a chat ran (§2). Wave 3 records it and lists them (§4.11, D24).
 
 Left out, because nothing reads them (D6): the Resources tab, Priority Level, Auto Start, Uptime, the "Current workload" card (it repeats the summary) and the heartbeat's Slack channel id. The fallback model is left out too: `PRD-287` deletes it (its D17).
 
@@ -229,6 +229,9 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 - **Recent activity.** Wave 1 gives the run feed its `agent_id` filter and the Activity tab reads it, so the new tab does not open on a list that is always empty. Wave 3 deletes the old logs route and its client call.
 - **Deleted with their code:** the resource limits and logging level; Priority Level and Auto Start, in the API's answers, the list filter and the seeds; the fixed uptime, memory and CPU values; the heartbeat's Slack channel id; the two statuses nothing sets apart from Paused, in the screens.
 - **Auto's ops skill, the API description and the docs** are brought in line with the new places.
+- **Chats in Recent activity (D24).** Nothing recorded which agent answered a chat, so the run feed could not list an agent's chats. From this wave a chat records every agent that has answered in it, in the field the feed already reads (`chats.last_context`). The feed's agent filter then includes a chat when the agent is one of them. A chat from before this change carries no such record and is not listed; nothing is filled in after the fact.
+- **Replies in rooms (D24).** The run feed leaves rooms out on purpose (`PRD-289` §5.11), so replies are a list of their own on the Activity tab, beside Asks, where rooms are on. One new read in the rooms API gives an agent's replies, newest first. It follows the rule of the asks read beside it: it answers only from rooms the reader is a member of, whatever their role.
+- **The Processing page's buttons (D25).** Start processing and Refresh called a function that was never defined. They read the documents again.
 
 ### 4.12 As built in Wave 1
 
@@ -364,8 +367,11 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | US-301 Tools & Integrations | No number cards, in both styles. |
 | US-302 Knowledge Base | No number cards. The Processing tab's label carries one count, the documents that are not finished, and the tab's own page lists them by the same rule (§4.11). |
 | US-303 The old logs route | `GET /api/agents/{id}/logs` and its client call are deleted. Nothing reads them after Wave 1. |
-| US-304 Dead fields | §4.11's list is gone from the screens, the API, the schemas and the seeds. |
+| US-304 Dead fields | §4.11's list, and `max_concurrent_tasks` with it (D22), is gone from the screens, the API, the schemas and the seeds. A list request with `?priority_level=` no longer fails: the parameter is gone. The three columns are dropped by one migration that is safe on a database that never had them (D23). |
 | US-305 Words | Auto's ops skill, the API description and the docs name the new places. |
+| US-306 Chats in Recent activity | A chat records the agents that answered in it. The run feed's agent filter includes those chats, in the caller's workspace only. Recent activity lists them, each a link to the chat. A chat from before this change is not listed. |
+| US-307 Replies in rooms | One read lists an agent's replies in the rooms the reader is a member of, newest first. Where rooms are on, the Activity tab shows them, each a link to the room. |
+| US-308 The Processing page's buttons | Start processing and Refresh read the documents again. Neither throws. |
 
 ---
 
@@ -373,9 +379,10 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 | Change | Why it is listed |
 |---|---|
-| Deleting `GET /api/agents/{id}/logs` (US-303) | Removal of an API route. |
-| Removing `priority_level` from the list's filters and both fields from the API's answers (US-304) | A public route's shape changes. The theme SDK types name `priority_level` as optional. |
-| Dropping the `priority_level` and `auto_start` columns (O3) | A migration that drops columns. |
+| Deleting `GET /api/agents/{id}/logs` (US-303) | Removal of an API route. Yes given, 3 Dec 2026 (D21). |
+| Removing `priority_level` from the list's filters and the dead fields from the API's answers (US-304) | A public route's shape changes. Yes given, 3 Dec 2026 (D22). |
+| Dropping the `priority_level`, `auto_start` and `max_concurrent_tasks` columns (O3) | A migration that drops columns. Yes given, 3 Dec 2026 (D23). |
+| A new read in the rooms API for an agent's replies (US-307) | `PRD-289`'s API gains a route. Asked for by the owner, 3 Dec 2026 (D24). |
 | `children` in `automatos-menu/v1` (US-201) | `PRD-288` §9.4's contract changes, additively. |
 | `children` in the theme SDK (US-205) | The SDK's version rises, and the kit must follow. |
 
@@ -397,6 +404,12 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | D8 | The look comes from the design canvas of 2 Dec 2026. |
 | D16 | This PRD starts after `PRD-287` is finished. |
 | D17 | An agent's asks to and from other agents are shown on its Activity tab, read-only, from the rooms the reader is a member of (3 Dec 2026). |
+| D21 | The old logs route is deleted, in the wave's normal pull request (3 Dec 2026). |
+| D22 | `priority_level`, `auto_start` and `max_concurrent_tasks` leave the agents API's answers, its list filter, the templates and the seeds. The three placeholder numbers leave the performance answer, and the heartbeat's `channel_id` leaves its API (3 Dec 2026). `max_concurrent_tasks` was not on §4.11's list: it is unread in the same way, always 5. |
+| D23 | The three columns nothing maps are dropped from the agents table (3 Dec 2026). Closes O3. |
+| D24 | Recent activity gains the chats an agent answered, and the Activity tab gains the agent's replies in rooms (3 Dec 2026). Closes O5. |
+| D25 | The two buttons on the Knowledge Base's Processing page that call a function which does not exist are fixed in this PRD (3 Dec 2026). |
+| D26 | The public docs site is brought in line, in its own repository (3 Dec 2026). |
 
 **The author's, standing unless the owner changes them:**
 
@@ -419,9 +432,9 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 |---|---|---|
 | O1 | May a module's entry have sub-entries too? | No, changed on 3 Dec after reading the code. A module already gets its own section with an entry per page. Sub-entries would change the signed module manifest format, which installs on an earlier core would refuse. Nothing is built for it. |
 | O2 | What does an installed theme show until its frame draws sub-entries? | The page keeps its tab row while such a theme is installed. |
-| O3 | Are the two unused columns dropped from the database? | Yes, in Wave 3's migration. |
+| O3 | Are the two unused columns dropped from the database? | Decided: yes, three of them (D23). |
 | O4 | Does the New agent form carry the Runtime choice where session mode is on? | Yes: one choice, drawn only there. A session agent saved with no other session field runs on the CLI's default model and the host's default folder, so the form needs nothing more. |
-| O5 | Recent activity has no chats and no replies in rooms, because neither records its agent in a way a read can use. Does this PRD build the two links? | Chats: yes, as one more story. The chat path writes the agent it ran and the feed reads it. Replies in rooms: no, they need a read of their own in the rooms API, which is `PRD-289`'s. Neither is built until the owner answers. |
+| O5 | Recent activity has no chats and no replies in rooms, because neither records its agent in a way a read can use. Does this PRD build the two links? | Decided: both are built (D24). |
 
 ---
 
