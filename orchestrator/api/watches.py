@@ -54,13 +54,14 @@ def _valid_watch_id(watch_id: str) -> str:
         raise HTTPException(status_code=404, detail="Watch not found")
 
 
-def _the_callers(db: Session, ctx: RequestContext, watch: Any) -> Optional[RoomChange]:
-    """PRD-289 §5.11: a room's Watch is read and cancelled by a member of its room alone; for anyone else it is
-    a Watch that does not exist (404). None for a Watch that is no room's (or none: the route answers as before)."""
+def _the_callers(db: Session, ctx: RequestContext, watch: Any, *, runs: bool = False) -> Optional[RoomChange]:
+    """PRD-289 §5.11: a room's Watch is read by a member of its room alone, and cancelled (``runs``) by one whose
+    room role may post there; for anyone else it is a Watch that does not exist (404). None for a Watch that is no
+    room's (or none: the route answers as before)."""
     if watch is None:
         return None
     try:
-        return the_callers_watch(db, ctx, watch)
+        return the_callers_watch(db, ctx, watch, runs=runs)
     except NotTheirs:
         raise HTTPException(status_code=404, detail="Watch not found")
 
@@ -164,7 +165,7 @@ def cancel_watch(
 ) -> Dict[str, Any]:
     """Cancel a live watch. Closed watches refuse (422); unknown ids 404."""
     watch_id = _valid_watch_id(watch_id)
-    change = _the_callers(db, ctx, WatchService.get_watch(db, ctx.workspace_id, watch_id))
+    change = _the_callers(db, ctx, WatchService.get_watch(db, ctx.workspace_id, watch_id), runs=True)
     try:
         watch = WatchService.cancel_watch(db, ctx.workspace_id, watch_id)
     except ValueError:

@@ -2575,6 +2575,8 @@ class Config:
     ROOM_MAX_SCHEDULED_TASKS: int = int(os.getenv("ROOM_MAX_SCHEDULED_TASKS", "10"))
     # The most live Watches one room holds, report-only, on board tickets (PRD-289 §5.11).
     ROOM_MAX_WATCHES: int = int(os.getenv("ROOM_MAX_WATCHES", "10"))
+    # The shortest gap, in minutes, between two runs of a recurring schedule set in a room (PRD-289 §5.11).
+    ROOM_SCHEDULE_MIN_INTERVAL_MINUTES: int = int(os.getenv("ROOM_SCHEDULE_MIN_INTERVAL_MINUTES", "15"))
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))

@@ -81,6 +81,14 @@ def _task_dict(r: Any) -> Dict[str, Any]:
     }
 
 
+def _said_out_loud(created_by_agent_id: Optional[int], payload: Dict[str, Any]) -> bool:
+    """Whether a new schedule is announced: one an agent set up, unless a room's (PRD-289: said in the room
+    alone)."""
+    from services.rooms.schedules import ROOM_KEY
+
+    return bool(created_by_agent_id) and ROOM_KEY not in payload
+
+
 class ScheduledTaskService:
     """Creates, lists, cancels, and executes agent-scheduled tasks."""
 
@@ -175,7 +183,7 @@ class ScheduledTaskService:
         # routines running in the workspace that nobody had been told about —
         # they were on the Calendar, but nothing announced them. A schedule an
         # AGENT set up is the one worth saying out loud.
-        if created_by_agent_id:
+        if _said_out_loud(created_by_agent_id, payload):
             await self._announce_new_schedule(
                 task_id=task_id, message=message, schedule=schedule,
                 created_by_agent_id=created_by_agent_id,
@@ -343,6 +351,15 @@ class ScheduledTaskService:
 
     async def update_task_status(self, task_id: int, new_status: str) -> Dict[str, Any]:
         """Cancel, pause, or resume a task."""
+        refused = self.set_status_row(task_id, new_status)
+        if refused is not None:
+            return refused
+        self.db.commit()
+        return self.after_status_set(task_id, new_status)
+
+    def set_status_row(self, task_id: int, new_status: str) -> Optional[Dict[str, Any]]:
+        """The status change written, not committed; the refusal when it is not a status or there is no such task
+        (PRD-289: a room's route commits it with its audit row, ``rooms.later_work_changes``)."""
         valid = {"cancelled", "paused", "active"}
         if new_status not in valid:
             return {"success": False, "error": f"status must be one of: {', '.join(sorted(valid))}"}
@@ -361,8 +378,10 @@ class ScheduledTaskService:
 
         if not row:
             return {"success": False, "error": f"Task {task_id} not found"}
+        return None
 
-        self.db.commit()
+    def after_status_set(self, task_id: int, new_status: str) -> Dict[str, Any]:
+        """What follows a committed status change: the firing in flight stopped, the scheduler following it."""
         # F224: a routine cancelled or paused stops the firing in flight, too.
         from services.board_cancel import stop_scheduled_task_sessions
         stop_scheduled_task_sessions(self.db, self.workspace_id, task_id, new_status)
@@ -411,6 +430,7 @@ class ScheduledTaskService:
         Called by APScheduler job trigger.
         """
         from core.database.database import SessionLocal
+        from services.rooms.schedules import is_a_rooms_task
 
         db = SessionLocal()
         try:
@@ -433,8 +453,9 @@ class ScheduledTaskService:
                 task_id, task.description[:80], getattr(task, "deliver_as", DELIVER_CHAT),
                 task.target_agent_id,
             )
-            count_the_run(db, task, task_id)
-            db.commit()
+            if not is_a_rooms_task(db, task):  # PRD-289: a room's run is counted after its re-check
+                count_the_run(db, task, task_id)
+                db.commit()
             await ScheduledTaskService._deliver(db, task, task_id)
 
         except Exception as e:

@@ -84,12 +84,13 @@ def marked_as_the_rooms(watch: Any) -> bool:
 
 
 def is_a_rooms_watch(db: Any, watch: Any) -> bool:
-    """Whether ``watch`` is a room's: marked so when it was set, or reporting into a room of its workspace. A
-    Watch with no origin chat is no room's, and nothing is read for it."""
+    """Whether ``watch`` is a room's: marked so when it was set (the mark wins, with or without an origin chat:
+    a marked Watch with none finds no room on its re-check and is closed), or reporting into a room of its
+    workspace. A Watch with no mark and no origin chat is no room's, and nothing is read for it."""
+    if marked_as_the_rooms(watch):
+        return True
     origin = getattr(watch, "origin_chat_id", None)
-    if not origin:
-        return False
-    return marked_as_the_rooms(watch) or is_a_room(db, getattr(watch, "workspace_id", None), origin)
+    return bool(origin) and is_a_room(db, getattr(watch, "workspace_id", None), origin)
 
 
 def kept_as_the_rooms(db: Any, watch_id: Any) -> None:

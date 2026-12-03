@@ -11,9 +11,12 @@ row's payload is written by the server alone (``handlers_scheduling.schedule_tas
 an origin chat that is a room of its workspace. Any other row runs exactly as before.
 
 **Each run** (``runs_in_its_room``, called by ``ScheduledTaskService._deliver``): the re-check
-(``later_runs.why_it_does_not_run``) before anything runs. When it fails, the agent does not run and nothing is
-read: the task is paused (``update_task_status``, so the scheduler stops firing it) with the reason in
-``last_error``, and the agent says so in the room when it is still a member. When it passes, the agent's run and
+(``later_runs.why_it_does_not_run``) before anything runs, and before the run is counted (a one-shot counted is
+completed: ``ScheduledTaskService.execute_task`` leaves a room's run to be counted here). When it fails, the agent
+does not run, nothing is read and nothing is counted: the task is paused (``update_task_status``, so the
+scheduler stops firing it) with the reason in ``last_error``, and the agent says so in the room when it is still a
+member; a one-shot resumed after its time passed is due now and runs once, through the re-check
+(``due_now_if_missed``). When it passes, the agent's run and
 its post both run under the room's mark, ``later`` set: the room's rules hold for the run, and the room's door
 accepts the post. The agent is told, beside the task's own words, that its reply is read by the whole room. The
 re-check is read again at the door just before the post (``later_runs.checked_before_its_post``): when it fails
@@ -24,6 +27,7 @@ there, nothing is posted and the task is paused with the reason.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
 from sqlalchemy import text
@@ -49,16 +53,25 @@ UNNAMED_ROOM = "this room"
 ROOM_RUN_NOTE = ("This is a schedule set in the room {title}. Your reply is posted to that room, where all its "
                  "members read it: write for all of them.")
 LIVE = ("active", "paused")
+FIRES_CHECKED = 64  # the fires a recurring room schedule's shortest gap is read over (``fires_too_often``)
+ONE_SHOT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # a one-shot's ``schedule`` text (``scheduled_task_steps.one_shot_time``)
 
 _THIS_ROOMS_TASK_SQL = text("""
     SELECT status FROM agent_scheduled_tasks
     WHERE id = :id AND workspace_id = CAST(:ws AS uuid) AND origin_chat_id = CAST(:room AS uuid)
       AND deliver_as <> :follow_up
 """)
-_ACTIVE_IN_THE_ROOM_SQL = text("""
+_LIVE_IN_THE_ROOM_SQL = text("""
     SELECT COUNT(*) FROM agent_scheduled_tasks
-    WHERE workspace_id = CAST(:ws AS uuid) AND origin_chat_id = CAST(:room AS uuid) AND status = 'active'
-      AND deliver_as <> :follow_up
+    WHERE workspace_id = CAST(:ws AS uuid) AND origin_chat_id = CAST(:room AS uuid)
+      AND status IN ('active', 'paused') AND deliver_as <> :follow_up
+      AND (CAST(:besides AS INTEGER) IS NULL OR id <> CAST(:besides AS INTEGER))
+""")
+_LOCK_THE_ROOM_SQL = text("SELECT id FROM chats WHERE id = CAST(:room AS uuid) AND workspace_id = CAST(:ws AS uuid) "
+                          "FOR UPDATE")
+_DUE_NOW_SQL = text("""
+    UPDATE agent_scheduled_tasks SET schedule = :now_text, next_run_at = :now, updated_at = NOW()
+    WHERE id = :id AND task_type = 'one_shot' AND (next_run_at IS NULL OR next_run_at < :now)
 """)
 _CANCEL_THE_ROOMS_SQL = text("""
     UPDATE agent_scheduled_tasks SET status = 'cancelled', updated_at = NOW()
@@ -119,15 +132,48 @@ def this_rooms_task(db: Any, workspace_id: Any, room_id: Any, task_id: Any) -> O
     return row.status if row is not None else None
 
 
-def active_in_the_room(db: Any, workspace_id: Any, room_id: Any) -> int:
-    """How many of the room's scheduled tasks are active."""
-    return int(db.execute(_ACTIVE_IN_THE_ROOM_SQL, {"ws": str(workspace_id), "room": str(room_id),
-                                                    "follow_up": FOLLOW_UP}).scalar() or 0)
+def live_in_the_room(db: Any, workspace_id: Any, room_id: Any, besides: Optional[int] = None) -> int:
+    """How many of the room's scheduled tasks are live, active or paused (a paused one can be resumed), leaving
+    out task ``besides``."""
+    return int(db.execute(_LIVE_IN_THE_ROOM_SQL, {"ws": str(workspace_id), "room": str(room_id),
+                                                  "follow_up": FOLLOW_UP, "besides": besides}).scalar() or 0)
 
 
-def room_is_full(db: Any, workspace_id: Any, room_id: Any) -> bool:
-    """Whether the room holds ``ROOM_MAX_SCHEDULED_TASKS`` active scheduled tasks already."""
-    return active_in_the_room(db, workspace_id, room_id) >= config.ROOM_MAX_SCHEDULED_TASKS
+def room_is_full(db: Any, workspace_id: Any, room_id: Any, besides: Optional[int] = None) -> bool:
+    """Whether the room holds ``ROOM_MAX_SCHEDULED_TASKS`` live scheduled tasks already (besides task
+    ``besides``)."""
+    return live_in_the_room(db, workspace_id, room_id, besides) >= config.ROOM_MAX_SCHEDULED_TASKS
+
+
+def lock_the_room(db: Any, workspace_id: Any, room_id: Any) -> None:
+    """The room's ``chats`` row locked FOR UPDATE until the caller's transaction (or savepoint) ends, so two
+    turns cannot both count the room below its cap and both add to it."""
+    db.execute(_LOCK_THE_ROOM_SQL, {"room": str(room_id), "ws": str(workspace_id)})
+
+
+def fires_too_often(task_type: Any, schedule: Any, now: Optional[datetime] = None) -> bool:
+    """Whether a recurring schedule fires twice within ``ROOM_SCHEDULE_MIN_INTERVAL_MINUTES``: the shortest gap
+    between two of its next ``FIRES_CHECKED`` fires (``schedule_util.next_run``, the parsing every schedule uses). A fire
+    that cannot be computed counts as too often. A cron the service would refuse anyway is left to its refusal."""
+    from services.schedule_util import is_valid_cron, next_run
+
+    if task_type != "recurring" or not is_valid_cron(schedule):
+        return False
+    least = timedelta(minutes=config.ROOM_SCHEDULE_MIN_INTERVAL_MINUTES)
+    fire = next_run(schedule, now=now or datetime.now(timezone.utc))  # the gaps are between fires, not from now
+    for _ in range(FIRES_CHECKED):
+        following = next_run(schedule, now=fire) if fire is not None else None
+        if following is None or following - fire < least:
+            return True
+        fire = following
+    return False
+
+
+def due_now_if_missed(db: Any, task_id: int) -> None:
+    """A one-shot room task resumed after its time passed (it was paused, not run): due now, so the resume runs
+    it once, through the re-check. Uncommitted; a one-shot still ahead, or a recurring task, is left as it is."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    db.execute(_DUE_NOW_SQL, {"id": task_id, "now": now, "now_text": now.strftime(ONE_SHOT_FORMAT)})
 
 
 def audited(db: Any, workspace_id: Any, room_id: Any, actor_id: int, action: str, details: Dict[str, Any]) -> None:
@@ -171,13 +217,18 @@ async def _paused(db: Any, task: Any, task_id: int, run: LaterRun, reason: str, 
 
 async def runs_in_its_room(db: Any, task: Any, task_id: int, trigger: Trigger) -> None:
     """Run a room's task (``trigger``: ``ScheduledTaskService._trigger_agent_chat``) under the room's mark,
-    ``later`` set, around both the agent's run and its post; or, when the re-check fails, pause it and run
-    nothing. When the re-check fails again just before the post, nothing is posted and the task is paused."""
+    ``later`` set, around both the agent's run and its post, the run counted once the re-check passes; or, when
+    the re-check fails, pause it and run and count nothing. When the re-check fails again just before the post,
+    nothing is posted and the task is paused."""
+    from services.scheduled_task_steps import count_the_run
+
     run = the_later_run(task)
     reason = why_it_does_not_run(db, run)
     if reason is not None:
         await _paused(db, task, task_id, run, reason)
         return
+    count_the_run(db, task, task_id)
+    db.commit()
     room = the_room(db, run.workspace_id, run.room_id)
     with room_turn(run.mark()), checked_before_its_post(run) as check:
         await trigger(workspace_id=str(task.workspace_id), agent_id=task.target_agent_id,
@@ -194,10 +245,13 @@ __all__ = [
     "PAUSED_NOTE",
     "ROOM_KEY",
     "ROOM_RUN_NOTE",
-    "active_in_the_room",
     "audited",
     "cancel_the_rooms_tasks",
+    "due_now_if_missed",
+    "fires_too_often",
     "is_a_rooms_task",
+    "live_in_the_room",
+    "lock_the_room",
     "recorded_asker",
     "records_a_room",
     "room_is_full",

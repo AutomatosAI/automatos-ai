@@ -11,7 +11,8 @@ never from a model parameter, what such a call may set:
   ``_origin_chat_id``, which must name the mark's room); the person it is for the mark's asker, written by the
   server into ``created_by`` (``services.rooms.watches.recorded_person``), whatever the call carries; one live
   Watch per ticket, a ticket another chat watches refused without naming that Watch; at most
-  ``config.ROOM_MAX_WATCHES`` live in the room; one audit row (``room:watch_set``), never its title or criteria.
+  ``config.ROOM_MAX_WATCHES`` live in the room, counted and added while the room's row is locked
+  (``room_schedules.room_held``); one audit row (``room:watch_set``), never its title or criteria.
 * **Cancelling** (``cancelled_from_its_room``): only a Watch set in this room. Any other id answers as one that
   does not exist, before any gate or card (``room_schedules.kept_to_this_rooms_work``). One audit row
   (``room:watch_cancelled``).
@@ -29,7 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 from starlette.concurrency import run_in_threadpool
 
 from core.security.room_turn import RoomTurn
-from modules.tools.discovery.room_schedules import live_room
+from modules.tools.discovery.room_schedules import let_go, live_room, room_held
 
 logger = logging.getLogger(__name__)
 
@@ -197,12 +198,16 @@ def watched_from_its_room(create: Handler) -> Handler:
             return await _set_elsewhere(create, db, workspace_id, params)
         from services.rooms.watches import recorded_person
 
-        refusal = await run_in_threadpool(why_not_watched, db, workspace_id, turn, params)
-        person = None if refusal else await run_in_threadpool(recorded_person, db, turn.asker_id)
-        if refusal or not person:
-            return {"success": False, "error": refusal or NO_ASKER_HERE}
-        result = await create(db, workspace_id, the_rooms_params(params, person))
-        return await run_in_threadpool(_set_and_audited, db, workspace_id, turn, result)
+        held = await run_in_threadpool(room_held, db, workspace_id, turn.room_id)
+        try:
+            refusal = await run_in_threadpool(why_not_watched, db, workspace_id, turn, params)
+            person = None if refusal else await run_in_threadpool(recorded_person, db, turn.asker_id)
+            if refusal or not person:
+                return {"success": False, "error": refusal or NO_ASKER_HERE}
+            result = await create(db, workspace_id, the_rooms_params(params, person))
+            return await run_in_threadpool(_set_and_audited, db, workspace_id, turn, result)
+        finally:
+            await run_in_threadpool(let_go, held)
     return wrapped
 
 

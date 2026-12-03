@@ -90,12 +90,7 @@ def said_in_its_room(say: Callable[..., None]) -> Callable[..., None]:
     the room's later mark after the re-check, or replaced by the agent's note; any other is said as before."""
     @functools.wraps(say)
     def wrapped(db: Any, watch: Any, target_type: str, target_id: str, summary: Optional[str]) -> None:
-        try:
-            rooms = _is_a_rooms_watch(db, watch)
-        except Exception:  # noqa: BLE001 -- fails closed and soft, as the report it wraps: nothing is said
-            logger.exception("[Watch] could not tell whether watch %s is a room's", getattr(watch, "id", "?"))
-            return None
-        if not rooms:
+        if not _is_a_rooms_watch(db, watch):  # a read that fails is raised, never taken as "say nothing"
             return say(db, watch, target_type, target_id, summary)
         try:
             return _said_in_the_room(db, watch, lambda: say(db, watch, target_type, target_id, summary))
@@ -121,6 +116,9 @@ def _posted_in_the_room(db: Any, watch: Any, event_type: str, title: str, messag
     if event_type not in POSTED:
         logger.info("[Watch] room watch %s: %s is not posted and rings no bell", getattr(watch, "id", "?"), event_type)
         return True
+    if not getattr(watch, "origin_chat_id", None):  # a marked Watch with no room: no chat is ever its fallback
+        logger.info("[Watch] room watch %s names no room: %s is not posted", getattr(watch, "id", "?"), event_type)
+        return True
     from services.chat_messenger import deliver_background_message
 
     deliver_background_message(
@@ -133,16 +131,12 @@ def _posted_in_the_room(db: Any, watch: Any, event_type: str, title: str, messag
 
 def told_in_its_room_only(dispatch: Callable[..., Awaitable[bool]]) -> Callable[..., Awaitable[bool]]:
     """Wrap ``dispatch_watch_notification(db, watch, *, event_type, title, message, status)``: a room's Watch is
-    told in its room alone; any other as before. Never raises, as the seam it wraps."""
+    told in its room alone; any other as before. Whether it is a room's is read first, and a failed read is
+    raised; a failed room post never raises, as the seam it wraps."""
     @functools.wraps(dispatch)
     async def wrapped(db: Any, watch: Any, *, event_type: str, title: str, message: Optional[str],
                       status: str = "ok") -> bool:
-        try:
-            rooms = _is_a_rooms_watch(db, watch)
-        except Exception:  # noqa: BLE001 -- fails closed: nothing is rung or posted
-            logger.exception("[Watch] could not tell whether watch %s is a room's", getattr(watch, "id", "?"))
-            return False
-        if not rooms:
+        if not _is_a_rooms_watch(db, watch):  # a read that fails is raised, never taken as "ring nothing"
             return await dispatch(db, watch, event_type=event_type, title=title, message=message, status=status)
         try:
             return _posted_in_the_room(db, watch, event_type, title, message)
