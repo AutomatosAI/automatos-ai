@@ -427,6 +427,7 @@ Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagre
 - **The Rooms page:** a person cannot reply to a named message, a search result opens the room and not the message, and unread marks are lost on reload.
 - **No index on `messages (chat_id)` existed.** Closed on 3 Dec 2026: migration `messages_chat_created_index_20261203` adds `messages (chat_id, created_at, id)`, built without blocking writes.
 - **A manual downgrade** of the migration validates a constraint on `chats` under a blocking lock.
+- **The room's lock lives in one process.** "One agent's turn at a time" holds inside one API process. An install that runs several API processes, or the job worker in a process of its own, can have two turns in a room at once. Each message is still saved whole.
 
 ### 11.3 Open for the owner
 
@@ -453,9 +454,10 @@ Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts ba
 | A Watch | Its target is a board ticket of the workspace. Its policy only reports: no allowed actions and no action budget. One live Watch for each ticket. Setting or cancelling one raises no card |
 | Limits | `ROOM_MAX_SCHEDULED_TASKS` (10) and `ROOM_MAX_WATCHES` (10) for each room, counting active and paused, counted and added while the room's row is locked. A recurring task never fires twice within `ROOM_SCHEDULE_MIN_INTERVAL_MINUTES` (15). A room's tasks also count toward the workspace's own limits |
 | Each run is checked again | Before anything is read: the room still exists; the person it was set for can still post in the room (room owner or member, active in the workspace) and still holds `agents:execute`; the agent is still a member able to answer. For a Watch, its ticket is still on the workspace's board. When the check fails nothing runs: a task is paused with the reason, a Watch is closed, and the agent says so in the room while it is still a member |
-| What a later run may do | It reads and it reports. A platform action runs only when the action registry marks it a read and a room may call it. Five search tools whose reads are already narrowed to the room run. Every other tool is refused at the one place all tools pass (`UnifiedToolExecutor.execute_tool`), app actions included, and a tool added later is refused until it is listed. A later run holds no admin or super-admin authority, raises no card and waits for no one |
-| Its one output | A post into its own room. The check is read again just before the post is saved. A room's task or Watch rings no bell and sends no push or channel message |
-| Who sees it | A room's tasks and Watches are listed and read by the room's members only, through the list routes, the routes for one row, the activity feed and the tools. The rule is in the list's query, so a page and its total agree. Changing one (cancel, pause, resume) needs a room role that may post. Anyone else is answered as for a row that does not exist |
+| What a later run may do | It reads and it reports. A platform action runs only when the action registry marks it a read and a room may call it. Two reads are refused all the same: `platform_web_fetch`, because a request to an address the model chose can carry the room's text out with nobody watching, and `platform_wait_for_task`. Five search tools whose reads are already narrowed to the room run. Every other tool is refused at the one place all tools pass (`UnifiedToolExecutor.execute_tool`), app actions included, and a tool added later is refused until it is listed. A later run holds no admin or super-admin authority, raises no card, files no ticket and waits for no one |
+| Its one output | A post into its own room. The check is read again at the room's door just before any post made by a later run is saved, a Watch's included. If the room is gone by then the post lands nowhere: it never falls back to a person's own chat. A room's task or Watch rings no bell and sends no push or channel message |
+| Who sees it | A room's tasks and Watches are listed and read by the room's members only, through the list routes, the routes for one row, the activity feed and the tools. The rule is in the list's query, so a page and its total agree. Changing one (cancel, pause, resume) needs a room role that may post. Anyone else is answered as for a row that does not exist. Fleet state counts no room's Watch, for anyone |
+| A card's answer | A room's card is answered only by the person who asked while they may still post in the room. Someone made a room viewer, or removed, can no longer grant or revoke it. This holds for every card in a room, not only for later work |
 | A room deleted | Its live tasks and Watches are cancelled in the same transaction |
 | Audit | `room:schedule_set`, `room:schedule_cancelled`, `room:schedule_paused`, `room:schedule_resumed`, `room:watch_set`, `room:watch_cancelled`. Never the task's words or the Watch's title |
 
@@ -466,9 +468,12 @@ Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts ba
 - **`search_knowledge` is refused in a later run.** One of its scopes reads the board's finished cards, which no room rule narrows.
 - **A scheduled task has no default limit on how many times it runs.** The interval floor and the per-room cap bound it.
 - **A cancel made by a tool in a room commits before its audit row.** When the audit row cannot be written the change is put back. A cancel made through a route commits both together.
+- **Web pages are not fetched in a later run.** A scheduled task that needs a page read each time cannot have it. It is open for the owner (12.3).
+- **A ticket a room watches can be told from one nobody watches.** Setting a second Watch on it from outside the room answers "already watched", with nothing of the room's Watch.
 - **Ids are read strictly, in and out of rooms.** A scheduled task's id given to the cancel tool as `"+12"` or `12.0` now answers "not found". A Watch's id must be a uuid in its usual form.
 
 ### 12.3 Open for the owner
 
 1. **A Mission, a Playbook run or a ticket started from a room,** and a Watch on any of them. Still refused. A Mission's tasks write to the workspace's files, which a room turn may not use (11.3, item 3), so this waits on that decision.
 2. **App actions in a later run.** Allowing some needs a list of the ones that only read, kept by hand.
+3. **Fetching a web page in a later run.** Refused, because nobody is present and the address is the model's choice. Allowing it for addresses the person wrote into the task is one way to open it.
