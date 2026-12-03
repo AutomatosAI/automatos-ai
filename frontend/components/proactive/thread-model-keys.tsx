@@ -11,7 +11,9 @@
  *   install's administrator sets the keys. No form in either.
  * - A reply reloaded from history draws its cards again. Once the provider has a key that works, its card says so, with
  *   no form. That comes from the catalogue's providers block, read once for the group through the Models tab's own read
- *   (`useModelsSummary`, one shared cache that every key save refreshes): no new read, none per card.
+ *   (`useModelsSummary`, one shared cache that every key save refreshes): no new read, none per card. While that read
+ *   is loading it is not known whether the provider has a working key, so the card says it is checking and draws no
+ *   form; a read that failed draws the form (a failed read must not stop a person adding a key).
  *
  * The part never carries a key, and the key typed into a card never leaves the card's form but in its one save.
  */
@@ -44,33 +46,34 @@ export interface Notice {
 }
 
 /** What a card shows instead of its form, or null when it shows the form. */
-export function noticeFor(key: TurnModelKey, permission: KeyPermission, works: boolean): Notice | null {
+export function noticeFor(key: TurnModelKey, permission: KeyPermission, works: boolean, workKnown = true): Notice | null {
   if (works && permission !== 'yes') return { kind: 'works', title: key.label, line: keyWorks(key.label) }
   const title = addKeyFor(key.label)
   if (permission === 'install') return { kind: 'install', title, line: installSetsKeys(key.label) }
   if (permission === 'no') return { kind: 'ask', title, line: askForKeyFor(key.label) }
-  if (permission === 'unknown') return { kind: 'checking', title, line: CHECKING_WHO_ADDS_KEYS }
+  if (permission === 'unknown' || !workKnown) return { kind: 'checking', title, line: CHECKING_WHO_ADDS_KEYS }
   return null
 }
 
 /** The providers whose workspace key works, from the catalogue's providers block. */
-function useWorkingKeys(): ReadonlySet<string> {
-  const { answer } = useModelsSummary()
+function useWorkingKeys(): { working: ReadonlySet<string>; known: boolean } {
+  const { answer, loading } = useModelsSummary()
   const groups = answer?.provider_groups
-  return useMemo(
+  const working = useMemo(
     () => new Set((groups ?? []).filter((group) => group.key_state === KEY_WORKS).map((group) => group.provider)),
     [groups],
   )
+  return { working, known: !loading }
 }
 
 function ModelKeyCards({ keys, className }: Required<ThreadModelKeysProps>) {
   const permission = useKeyPermission()
-  const working = useWorkingKeys()
+  const { working, known } = useWorkingKeys()
   return (
     <div className={className} data-testid="thread-model-keys">
       {keys.map((key) => {
         const works = working.has(key.provider)
-        const notice = noticeFor(key, permission, works)
+        const notice = noticeFor(key, permission, works, known)
         return notice ? (
           <KeyCardNotice key={key.provider} testIdPrefix={KEY_CARD_TEST_ID} provider={key.provider} {...notice} />
         ) : (
