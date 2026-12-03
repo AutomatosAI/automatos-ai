@@ -205,7 +205,7 @@ An agent with 200+ built-in platform actions cannot be handed all of them on eve
 
 ## Packages — a ready-made team in one install
 
-A package installs a team in a single step: its agents, each with its skills, tools and model, plus the Playbooks and report templates it needs. Three ship in every edition: **Socials** (a Social Media Director and a Brand Designer with five Playbooks), and two Shopify packages, **Shopify Management** (4 agents) and **Shopify Development** (3), drawn from 12 Shopify agent templates. The open skills library adds 21 Shopify skills.
+A package installs a team in a single step: its agents, each with its skills and tools, plus the Playbooks and report templates it needs. Each agent takes its template's model when this workspace can call that model, else the workspace's default, and the install says which. A model the package names is not installed, since nothing needs to be: the install says whether its provider still needs a key. Three ship in every edition: **Socials** (a Social Media Director and a Brand Designer with five Playbooks), and two Shopify packages, **Shopify Management** (4 agents) and **Shopify Development** (3), drawn from 12 Shopify agent templates. The open skills library adds 21 Shopify skills.
 
 ## Reusable skills
 
@@ -221,10 +221,6 @@ Every model provider is a route in one registry, and a model is chosen *per rout
 - **Your Claude Code subscription** — as a session agent, not as an API.
 
 Mix cheap models for heartbeat work with frontier models for reasoning, and see what each route did and cost per request.
-
-<p align="center">
-  <img src="docs/assets/07-LLM-Routes.png" alt="Marketplace — LLM routes per provider" width="800">
-</p>
 
 <br>
 
@@ -303,7 +299,7 @@ No login. Add one model key and run the seeded *Two-minute brief* Playbook:
 
 - `OPENROUTER_API_KEY` (400+ models), or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`;
 - `NVIDIA_API_KEY` from build.nvidia.com runs the hosted open models for free: once the key works, NVIDIA's models are in the model popup;
-- keys can also be added later under Settings → Models, where a key that works brings in its provider's models.
+- keys can also be added later under Settings → Models, where a key that works brings in its provider's models. When Auto cannot run on its model, the first key that works there moves Auto to that provider's suggested model.
 
 To run your own Claude Code as an agent: set `CLI_RUNTIME_ENABLED=true` and `LOCAL_PROJECTS_DIR=/path/to/your/projects` in `.env`, `make up`, then Settings → Session mode → *Get a pairing code* and run the command it shows. Everything your agents write lands in one folder on your machine — `AUTOMATOS_WORKSPACE_DIR`, e.g. `/path/to/your/projects/deliverables` — which Deliverables → Explorer, the chat's Code mode and your sessions share. [QUICKSTART.md](QUICKSTART.md) is the short walkthrough; [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md) covers every service, dial, session mode in depth, and what the local edition does not include.
 

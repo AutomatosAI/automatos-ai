@@ -54,10 +54,17 @@ Anthropic key, both send their calls through OpenRouter as
 `anthropic/claude-haiku-5.5`. Get a key at
 openrouter.ai/keys and add it under **Settings → Models**. Add **NVIDIA**
 beside it for free open models (Kimi, DeepSeek, Nemotron — see below).
+Nothing else is needed to choose a model: a provider's models can be chosen
+once its key works. When the first key you save works and Auto cannot run on
+its model, Auto moves to that provider's suggested model and the save says so;
+an Auto that can run keeps its model. Settings → Models lists any agent that
+cannot run, with the reason and, where another provider can be called, a
+one-press move to that provider's suggested model.
 
 **Every provider is added in the app** — **Settings → Models** lists OpenAI,
 Anthropic, OpenRouter, NVIDIA, DeepSeek, Google, Grok / xAI, Cohere, Azure
-OpenAI, AWS Bedrock and HuggingFace, and validates the key on save. Only two
+OpenAI, AWS Bedrock, HuggingFace and your own model server, and validates the
+key on save. Only two
 keys ever need to be in `.env`, and only for the Code Canvas worker, which
 reads the environment rather than Settings:
 
@@ -190,8 +197,8 @@ does not).
   generated outputs so nothing is lost between runs.
 - **Every provider, one router.** Settings → Models lists every registered
   provider (OpenAI, Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure
-  OpenAI, AWS Bedrock, Grok / xAI, Cohere, HuggingFace) and validates a key on
-  save. The model popup, wherever a model is chosen, lists one row per
+  OpenAI, AWS Bedrock, Grok / xAI, Cohere, HuggingFace, your own model server)
+  and validates a key on save. The model popup, wherever a model is chosen, lists one row per
   *route*: the same model served by NVIDIA (free) and by OpenRouter (paid) is
   two rows with two prices, and the model you choose is bound to its route.
 - **Cost analytics that tag everything.** Analytics → LLM & Costs records every
