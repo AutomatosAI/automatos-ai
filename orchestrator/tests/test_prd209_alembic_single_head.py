@@ -233,7 +233,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # (BOOLEAN NOT NULL DEFAULT false) and the push-type CHECK widened to room_mention.
 # 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto that — the agent_asks table
 # (an agent's ask of another agent in a room).
-EXPECTED_HEAD = "prd289_w2_agent_asks_20261203"
+# 2026-12-03 (PRD-290 Wave 1, US-102): prd290_w1_module_owner_20261203 chains onto that — the owner_type rules
+# of agents and Playbooks widened to a module's own rows (``module``).
+EXPECTED_HEAD = "prd290_w1_module_owner_20261203"
 
 
 def _literal(node: ast.AST):

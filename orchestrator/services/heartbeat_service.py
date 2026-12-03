@@ -22,6 +22,7 @@ from apscheduler.triggers.cron import CronTrigger
 from core.best_effort import off_loop
 
 from services.credits.asks import runs_as_an_ask
+from services.module_host.module_paused import agent_pause_refusal
 from services.heartbeats.triage_shadow import (
     shadow_heartbeat_triage as _shadow_heartbeat_triage,
 )
@@ -141,6 +142,21 @@ def emit_primitive_finding(
             workspace_id, primitive, exc_info=True,
         )
         return False
+
+
+def _agent_cannot_tick(db: Any, agent: Any, result: Dict[str, Any]) -> bool:
+    """Whether an agent's tick stops before it starts, saying why in ``result``: the agent is gone (an error), or
+    its module paused it (skipped, PRD-290 US-103)."""
+    if not agent:
+        result["status"] = "error"
+        result["findings"].append({"check": "error", "detail": "Agent not found"})
+        return True
+    paused = agent_pause_refusal(db, agent)
+    if paused is None:
+        return False
+    result["status"] = "skipped"
+    result["findings"].append({"check": "paused", "detail": paused})
+    return True
 
 
 class HeartbeatService:
@@ -1037,11 +1053,7 @@ class HeartbeatService:
             db = SessionLocal()
             try:
                 agent = db.query(Agent).get(agent_id)
-                if not agent:
-                    result["status"] = "error"
-                    result["findings"].append(
-                        {"check": "error", "detail": "Agent not found"}
-                    )
+                if _agent_cannot_tick(db, agent, result):
                     return
 
                 heartbeat_prompt = hb_config.get(

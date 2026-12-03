@@ -115,11 +115,16 @@ def get_user_id(db: Session, ctx=None) -> int:
 
 def _explicitly_chosen_agent(db: Session, workspace_id, agent_id: int) -> int:
     """F149: the agent a user picks is one of this workspace's, or a platform
-    system agent (as the agent switch allows) — never another workspace's."""
+    system agent (as the agent switch allows) — never another workspace's. One its
+    module paused (PRD-290 US-103) is a 409 saying so."""
     from core.security.workspace_scope import agent_in_workspace
+    from services.module_host.module_paused import agent_id_paused
 
     if not agent_in_workspace(db, agent_id, workspace_id):
         raise HTTPException(status_code=404, detail="Agent not found")
+    paused = agent_id_paused(db, agent_id)
+    if paused is not None:
+        raise HTTPException(status_code=409, detail=paused)
     return agent_id
 
 

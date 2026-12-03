@@ -88,3 +88,127 @@ actions:
     source: authored
   - text: rename the tile open to still open
     source: authored
+  platform_list_module_records:
+  - text: list the open incidents in the incident module
+    source: example
+  - text: show me the latest checks the module recorded
+    source: example
+  - text: what incidents are still open
+    source: authored
+  - text: list every record of the check type
+    source: authored
+  - text: show the high severity incidents
+    source: authored
+  - text: which tickets has the module logged today
+    source: authored
+  - text: give me the next page of incidents
+    source: authored
+  - text: list the module's records sorted by newest
+    source: authored
+  - text: how many open checks are there in the module
+    source: authored
+  - text: show the incidents sorted by opened date
+    source: authored
+  - text: find the closed incidents
+    source: authored
+  - text: list the records the module keeps
+    source: authored
+  - text: show me all pending requests in the module
+    source: authored
+  - text: what records does the incident module have
+    source: authored
+  - text: list the last ten incident records
+    source: authored
+  platform_get_module_record:
+  - text: read that incident record
+    source: example
+  - text: wait until the check's status is no longer pending
+    source: example
+  - text: show me the incident record with that id
+    source: authored
+  - text: what does that check record say now
+    source: authored
+  - text: open the record the module made
+    source: authored
+  - text: wait for the module to answer my request
+    source: authored
+  - text: check the record again until it is done
+    source: authored
+  - text: has the check finished yet
+    source: authored
+  - text: read the record and tell me its status
+    source: authored
+  - text: wait a minute for the result field to change
+    source: authored
+  - text: keep reading the request until the program answers
+    source: authored
+  - text: show me the details of that incident
+    source: authored
+  - text: is that record still pending
+    source: authored
+  - text: fetch the record i just created
+    source: authored
+  - text: look at the incident again
+    source: authored
+  platform_create_module_record:
+  - text: "record a new incident: the disk is full on the build host"
+    source: example
+  - text: ask the module to run a check
+    source: example
+  - text: log a new incident for the outage
+    source: authored
+  - text: create a check request in the module
+    source: authored
+  - text: add a record for this problem
+    source: authored
+  - text: make a new incident with high severity
+    source: authored
+  - text: file a request for the module's program
+    source: authored
+  - text: add a note to that incident
+    source: authored
+  - text: open an incident about the failed deploy
+    source: authored
+  - text: create a record of type check
+    source: authored
+  - text: start a new review record
+    source: authored
+  - text: add this finding as a record
+    source: authored
+  - text: make a request record so the program runs it
+    source: authored
+  - text: record what we found in the module
+    source: authored
+  - text: save a new incident
+    source: authored
+  platform_change_module_record:
+  - text: close that incident
+    source: example
+  - text: set the incident's severity to high
+    source: example
+  - text: mark the incident as resolved
+    source: authored
+  - text: change the status of that record to closed
+    source: authored
+  - text: update the summary of the incident
+    source: authored
+  - text: run the close action on the incident
+    source: authored
+  - text: edit the record's fields
+    source: authored
+  - text: set the owner field on that record
+    source: authored
+  - text: change the severity back to low
+    source: authored
+  - text: update that check with the new result
+    source: authored
+  - text: clear the optional note on the record
+    source: authored
+  - text: acknowledge the incident
+    source: authored
+  - text: move that record to closed
+    source: authored
+  - text: fix the summary on the incident
+    source: authored
+  - text: run the module's action on this record
+    source: authored

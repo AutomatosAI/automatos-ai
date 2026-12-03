@@ -239,8 +239,9 @@ def test_socials_actions_hidden_reads_both_switches_and_fails_closed(app, monkey
 
 def test_hidden_categories_resolve_from_the_workspace_or_its_id(app):
     # F302 (night 9): an integration a workspace has not connected is hidden beside Socials;
-    # no workspace here has a Shopify store, so "shopify" is always among them.
-    no_store = ("shopify",)
+    # no workspace here has a Shopify store, so "shopify" is always among them. PRD-290 US-104:
+    # nor has any a module on, so "modules" is too.
+    no_store = ("shopify", "modules")
     everything = HIDDEN + no_store
     on = app.session.get(Workspace, WS_ON)
     assert hidden_categories_for(on) == no_store

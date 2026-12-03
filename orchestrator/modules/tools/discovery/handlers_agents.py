@@ -1,7 +1,7 @@
 """Agent CRUD handlers for PlatformActionExecutor."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
@@ -367,7 +367,7 @@ def _validate_update_manager(db: Session, workspace_id: UUID, agent: Any, params
 
 
 def _apply_basic_and_model_fields(agent: Any, params: Dict[str, Any], model_id: Optional[str], route: Any) -> List[str]:
-    """Name/description/status and the model/temperature edit; return the change log."""
+    """Name/description and the model/temperature edit; return the change log (the status is ``_set_status``)."""
     changes: List[str] = []
     if params.get("new_name"):
         agent.name = params["new_name"]
@@ -375,10 +375,6 @@ def _apply_basic_and_model_fields(agent: Any, params: Dict[str, Any], model_id: 
     if params.get("description") is not None:
         agent.description = params["description"]
         changes.append("description updated")
-    if params.get("status"):
-        agent.status = params["status"]
-        changes.append(f"status -> '{params['status']}'")
-
     temperature = params.get("temperature")
     if model_id or temperature is not None:
         mc = dict(agent.model_config or {})
@@ -439,6 +435,21 @@ def _apply_update_fields(agent: Any, params: Dict[str, Any], model_id: Optional[
     )
 
 
+def _set_status(db: Session, agent: Any, params: Dict[str, Any]) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """The status edit, through the one setter the update route uses (PRD-290 US-103): its change log, or the
+    refusal, when the status belongs to the agent's module."""
+    from services.agent_status import StatusRefused, set_agent_status
+
+    status = params.get("status")
+    if not status:
+        return [], None
+    try:
+        set_agent_status(db, agent, status)
+    except StatusRefused as refused:
+        return [], {"success": False, "error": refused.message, "agent_id": agent.id}
+    return [f"status -> '{status}'"], None
+
+
 @sets_the_runtime_on_update  # FX-016: runtime api → cli, a session's CLI and model
 async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     agent, err = _resolve_agent(db, workspace_id, params)
@@ -454,7 +465,10 @@ async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     if org_error:
         return org_error
 
-    changes = _apply_update_fields(agent, params, model_id, route, reports_to_provided, manager_id)
+    status_changes, status_error = _set_status(db, agent, params)  # before any other field: a refusal changes nothing
+    if status_error:
+        return status_error
+    changes = status_changes + _apply_update_fields(agent, params, model_id, route, reports_to_provided, manager_id)
 
     if not changes:
         from modules.tools.discovery.action_registry import nothing_changed

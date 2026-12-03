@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
+from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
 FIELDS_AS_SENT = ("description", "priority", "review_mode", "result", "error_message", "tags", "planning_data")
@@ -62,11 +63,15 @@ def patch_agent(db: Session, workspace_id: Any, task: BoardTask, body: Dict[str,
     if "assigned_agent_id" not in body:
         return task.assigned_agent_id
     agent_id = bt._agent_id_of(body["assigned_agent_id"])
-    if agent_id is not None and not db.query(Agent).filter(
-        Agent.id == agent_id,
-        Agent.workspace_id == workspace_id,
-    ).first():
+    if agent_id is None:
+        return None
+    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
+    if not agent:
         raise HTTPException(status_code=404, detail="Assigned agent not found in workspace")
+    # PRD-290 US-103: a new assignee its module paused takes no ticket (409, as a create says it)
+    paused = agent_pause_refusal(db, agent) if agent_id != task.assigned_agent_id else None
+    if paused is not None:
+        raise HTTPException(status_code=409, detail=paused)
     return agent_id
 
 

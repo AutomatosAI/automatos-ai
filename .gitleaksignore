@@ -80,3 +80,7 @@ f0e627958753d06cd1836d93d8deebe5b087539e:orchestrator/tests/test_prd289_w4_rooms
 # "own key" and a colon, which generic-api-key reads as a key and its value. It was a file name. The sentence
 # was reworded in a later commit of the same pull request; the first wording lives only in this commit.
 fd24cdf0e35909735c7279fe7f5b287949edbfb3:orchestrator/tests/test_prd288_w3_records_routes.py:generic-api-key:18
+# 2026-12-03, PRD-290 Wave 1: a test fixture gave a Playbook's made-up externalId (32 hex characters) inline
+# after `key:`, which generic-api-key reads as a key and its value. It is a fixture id, not a secret. A later
+# commit of the same pull request moved it into a plainly named constant; the first wording lives only here.
+87dc51362544b567af5f7ae8ffdc4ecc7c77b412:frontend/components/settings/modules/__tests__/module-brings.test.tsx:generic-api-key:54

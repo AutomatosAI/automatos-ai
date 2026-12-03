@@ -1,5 +1,5 @@
 {
-  "route_count": 1101,
+  "route_count": 1102,
   "routes": [
     {
       "method": "GET",
@@ -2116,6 +2116,10 @@
     {
       "method": "GET",
       "path": "/api/modules/{module_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/defaults/{kind}/{key}/replace"
     },
     {
       "method": "POST",

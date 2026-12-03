@@ -4,7 +4,9 @@ Every write adds one ``audit_logs`` row to the SAME transaction as the write, so
 written does not happen. ``AuditService.log`` is not used: it commits on its own and swallows a failure.
 
 * ``actor_type`` is ``user`` for a person and ``module`` for the module's own key (the key's id is in
-  ``details.key_id``); a sweep of the daily job is ``system``.
+  ``details.key_id``); a sweep of the daily job is ``system``. A write an agent makes through its record tools
+  for the person who asked (PRD-290 US-104) is that person's (``user``), and ``details.agent_id`` and
+  ``details.agent_name`` name the agent.
 * ``resource_type`` is ``module_record``; ``resource_id`` the record's id (the module's id on a row that
   counts many records); ``resource_name`` ``<module id>/<type>``.
 * ``details`` holds the module's id, the type, what was done and the NAMES of the fields changed. Never a value:
@@ -38,11 +40,14 @@ ONE_WRITER = "A record is written by a person or by the module's key: exactly on
 
 @dataclass(frozen=True)
 class Writer:
-    """Who is writing: a person (user_id) or the module by its key (key_id). Exactly one is set."""
+    """Who is writing: a person (user_id) or the module by its key (key_id). Exactly one is set. ``agent_id`` and
+    ``agent_name`` name the agent that wrote for the person, through its record tools (PRD-290 US-104)."""
 
     workspace_id: Any
     user_id: Optional[int] = None
     key_id: Optional[str] = None
+    agent_id: Optional[int] = None
+    agent_name: Optional[str] = None
 
     def __post_init__(self) -> None:
         if (self.user_id is None) == (self.key_id is None):
@@ -77,11 +82,20 @@ def summary_row(workspace_id: Any, done: str, module_id: str, details: Mapping[s
     return _row(workspace_id, writer, action_name(done), module_id, module_id, full)
 
 
+def _who_else(writer: Optional[Writer]) -> Mapping[str, Any]:
+    """What the row's details add about the writer: the module's key, or the agent that wrote for the person."""
+    if writer is None:
+        return {}
+    if writer.key_id is not None:
+        return {"key_id": writer.key_id}
+    if writer.agent_id is None:
+        return {}
+    return {"agent_id": writer.agent_id, "agent_name": writer.agent_name}
+
+
 def _row(workspace_id: Any, writer: Optional[Writer], action: str, resource_id: str, name: str,
          details: Mapping[str, Any]) -> AuditLog:
-    full = dict(details)
-    if writer is not None and writer.key_id is not None:
-        full["key_id"] = writer.key_id
+    full = {**dict(details), **_who_else(writer)}
     return AuditLog(workspace_id=workspace_id, user_id=writer.user_id if writer is not None else None,
                     actor_type=writer.actor_type if writer is not None else ACTOR_SYSTEM, action=action,
                     resource_type=MODULE_RECORD_RESOURCE, resource_id=resource_id, resource_name=name, details=full)

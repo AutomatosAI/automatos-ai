@@ -96,6 +96,18 @@ def skipped_for_credits(db: Session, task: Any, task_id: int) -> bool:
     return False
 
 
+def skipped_while_paused(db: Session, task: Any, task_id: int) -> bool:
+    """A scheduled task whose agent its module paused does not fire (PRD-290 US-103): visible in the log, and the
+    row stays active, so it fires again once the module is on."""
+    from services.module_host.module_paused import agent_id_paused
+
+    paused = agent_id_paused(db, getattr(task, "target_agent_id", None))
+    if paused is None:
+        return False
+    logger.warning("[ScheduledTask] Skipping task %d: %s", task_id, paused)
+    return True
+
+
 def count_the_run(db: Session, task: Any, task_id: int) -> None:
     """Record the run; a row that reached max_runs, or a one-shot, is completed."""
     db.execute(
