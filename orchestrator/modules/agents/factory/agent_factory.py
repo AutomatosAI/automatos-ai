@@ -31,7 +31,7 @@ from core.llm.providers import (
     model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
 )
-from core.models import Agent, Base, Skill
+from core.models import Agent
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
 from modules.agents.factory.answer_check import said_plainly  # F297

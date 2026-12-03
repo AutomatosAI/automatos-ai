@@ -60,7 +60,8 @@ def said(world, words: str = "The survey says ten euros.", *, by=None, room=None
 
 
 def _replies(world, who: str = "ed", agent_id=None, **params):
-    return as_(world, who).get("/api/rooms/replies", params={"agent_id": agent_id or world.scout, **params})
+    asked = world.scout if agent_id is None else agent_id  # 0 is an id to ask for, not "none given"
+    return as_(world, who).get("/api/rooms/replies", params={"agent_id": asked, **params})
 
 
 def _page(world, who: str = "ed", agent_id=None, **params) -> dict:
