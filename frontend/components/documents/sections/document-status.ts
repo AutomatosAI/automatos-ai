@@ -35,6 +35,36 @@ export function isUnfinished(status: string | null | undefined): boolean {
   return documentProgress(status) !== 'finished'
 }
 
+/** The one in-flight status that means the pipeline is working on the document now. */
+const PROCESSING_STATUS = 'processing'
+
+/** The Processing tab's four lists. `waiting` also holds a document whose status is unknown or missing. */
+export interface DocumentPartition<T> {
+  readonly waiting: readonly T[]
+  readonly processing: readonly T[]
+  readonly finished: readonly T[]
+  readonly failed: readonly T[]
+}
+
+/**
+ * Sorts documents into the Processing tab's lists with the same rule as the label's count, so the two cannot differ:
+ * waiting + processing + failed is always `unfinishedCount`. `waiting` takes the in-flight statuses other than
+ * `processing`, and any unknown or missing status so that a person still sees a document not known to be done.
+ */
+export function partitionDocuments<T extends { readonly status?: string | null }>(
+  documents: readonly T[],
+): DocumentPartition<T> {
+  const isProcessing = (document: T) => (document.status ?? '').trim().toLowerCase() === PROCESSING_STATUS
+  const ofProgress = (progress: DocumentProgress) => documents.filter((document) => documentProgress(document.status) === progress)
+  const inFlight = ofProgress('in-flight')
+  return {
+    waiting: [...inFlight.filter((document) => !isProcessing(document)), ...ofProgress('unknown')],
+    processing: inFlight.filter(isProcessing),
+    finished: ofProgress('finished'),
+    failed: ofProgress('failed'),
+  }
+}
+
 /** How many of the documents are not finished: being processed, failed, or in a state this rule does not name. */
 export function unfinishedCount(documents: readonly { readonly status?: string | null }[]): number {
   return documents.filter((document) => isUnfinished(document.status)).length
