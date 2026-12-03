@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.database.database import get_db, get_db_session
+from core.database.database import SessionLocal, get_db, get_db_session
 from core.llm.request_scope import LIVE, set_spoken_turn
 from modules.policy import ai_disclosure
 from modules.voice import (
@@ -59,6 +59,7 @@ from modules.voice.providers.retell import (
     retell_response_frames,
     verify_webhook_signature,
 )
+from services.chat_answered_by import answered_by
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["voice"])
@@ -454,7 +455,7 @@ def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> Asyn
     # Tool work mid-call still reads as the honest THINKING state.
     messages = ChatService(db).get_messages_by_chat_id(binding.chat_id)
     recent = messages[-int(config.VOICE_LIVE_TURN_HISTORY_MESSAGES):]
-    return StreamingChatService(db, workspace_id=binding.workspace_id).stream_response_with_agent(
+    reply = StreamingChatService(db, workspace_id=binding.workspace_id).stream_response_with_agent(
         chat_id=binding.chat_id,
         messages=history_for_model(recent),
         agent_id=agent_id,
@@ -471,6 +472,8 @@ def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> Asyn
         # Same brain — this is a medium instruction, not a lobotomy.
         spoken_mode=True,
     )
+    # PRD-291 US-310: the call's chat records the agent that answered, handed over after the last frame.
+    return answered_by(reply, SessionLocal, binding.workspace_id, binding.chat_id, agent_id)
 
 
 def _stamp_and_notify(db: Session, req: RetellLLMRequest, binding: Any, turn_started_at: Any) -> None:
