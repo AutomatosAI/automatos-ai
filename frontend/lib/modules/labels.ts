@@ -112,6 +112,32 @@ export const COMPARE_CURRENT = 'Your copy'
 export const COMPARE_DEFAULT = 'Newer default'
 export const ONLY_VERSION_DIFFERS = 'Only its version differs.'
 
+// ===== Add a module (a system admin, PRD-288 D24: PUT /api/modules/{id}/package) =====
+export const ADD_MODULE = 'Add a module'
+export const ADD_MODULE_LEAD =
+  'Choose a module package file. It adds the module to this whole install, or replaces the package it has.'
+export const ADD_MODULE_CONFIRM = 'Add module'
+export const ADD_MODULE_SENDING = 'Adding…'
+export const CHOOSE_PACKAGE_FILE = 'Choose package file'
+export const CHOOSE_ANOTHER_FILE = 'Choose another file'
+export const PACKAGE_FILE_ACCEPT = '.json,application/json'
+export const PACKAGE_NOT_SIGNED = 'This package is not signed.'
+export const SERVICES_INSTALLED = 'Services installed'
+export const SERVICES_INSTALLED_HINT = 'This module runs its own services. Tick this once they run on this install.'
+export const MODULE_ADDED = 'Module added.'
+// A file refused in the browser, before anything is sent.
+export const PACKAGE_UNREADABLE = 'This file could not be read. Try again.'
+export const PACKAGE_NOT_JSON = 'This file is not a module package: it is not JSON.'
+export const PACKAGE_EMPTY = 'This file is empty. Choose a module package file.'
+export const PACKAGE_TOO_BIG = 'This file is larger than a module package can be. Check it is a module package file.'
+/** A 422 from the request's own checks (a list, not the package check's sentence) that names nothing readable. */
+export const PACKAGE_REQUEST_REFUSED = 'The server could not read this package. Check the file and try again.'
+export const PACKAGE_NOT_OBJECT = 'This file is not a module package: it needs a manifest, its files and its signature.'
+export const PACKAGE_NO_MANIFEST = 'This package has no manifest.'
+export const PACKAGE_NO_MODULE_ID = 'This package’s manifest names no module id (module.id).'
+export const PACKAGE_BAD_FILES = 'This package’s files must each be a path with its text.'
+export const PACKAGE_BAD_SIGNATURE = 'This package’s signature must be an object, or left out.'
+
 // ===== The plain page =====
 export const UNKNOWN_MODULE = 'This module is not on this install'
 export const UNKNOWN_MODULE_HINT = 'The address may be out of date, or the module was removed.'

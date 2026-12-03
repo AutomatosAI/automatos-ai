@@ -232,7 +232,7 @@ export function SettingsPanel() {
         </TabsContent>
 
         <TabsContent value="modules">
-          <ModulesTab />
+          <ModulesTab isSystemAdmin={isAdmin} />
         </TabsContent>
 
         {/* PRD-270 US-270-05b: Automatos Cloud — the URL in use, the last Sync, Sync now (local, owners and admins) */}
