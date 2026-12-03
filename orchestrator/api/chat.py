@@ -356,7 +356,8 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
         handler = service.streaming_handler  # B-5: a narration frame names the text the phone was sent
         reply = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
-    async for chunk in answered_by(reply, SessionLocal, turn.chat_id, lane.agent_id):  # PRD-291 US-306: then the chat records it
+    # PRD-291 US-306: then the chat records it
+    async for chunk in answered_by(reply, SessionLocal, turn.workspace_id, turn.chat_id, lane.agent_id):
         yield chunk
 
 

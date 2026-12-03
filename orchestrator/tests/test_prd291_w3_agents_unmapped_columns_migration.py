@@ -10,7 +10,8 @@
 * The file names no table to create or drop, anywhere, prose included: ``scripts/generate_schema_baseline.py``
   reads every migration file as text for the tables it creates, and the upgrade part of it for the tables
   it drops.
-* The ``Agent`` model maps none of the three, so ``create_all`` never makes them.
+* The ``Agent`` model maps none of the three, so ``create_all`` never makes them, and the SQL script run by
+  hand (``core/database/migrations/001_add_9_stage_workflow_columns.sql``) names none of them.
 * On Postgres, inside a transaction rolled back at the end: over the schema ``create_all`` built (no such
   columns), the upgrade twice changes nothing; on a database that has them (the downgrade adds them, and an
   agent holds a value in each), the upgrade removes all three and keeps the agent, and a second run
@@ -156,6 +157,13 @@ def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
 
 def test_the_model_maps_none_of_the_three():
     assert not set(COLUMNS) & {column.name for column in Agent.__table__.columns}
+
+
+def test_the_manual_sql_script_never_adds_the_three_back():
+    """``core/database/migrations/001_add_9_stage_workflow_columns.sql`` is run by hand; it names none of them."""
+    script = (ORCH / "core" / "database" / "migrations" / "001_add_9_stage_workflow_columns.sql").read_text(
+        encoding="utf-8")
+    assert [column for column in COLUMNS if column in script] == []
 
 
 # --------------------------------------------------------------------------- Postgres (CI)
