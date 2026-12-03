@@ -57,16 +57,28 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
 
 # F040: statuses that mean "the owner has switched this agent off". Anything
 # else runs — a new status word should not silently disable a fleet.
-from core.agent_statuses import INACTIVE_AGENT_STATUSES, MODULE_PAUSED_STATUS  # noqa: E402 (one definition: PRD-286's app lists read it too)
+from core.agent_statuses import INACTIVE_AGENT_STATUSES  # noqa: E402 (one definition: PRD-286's app lists read it too)
 
 
-def _paused_by_its_module(db_agent: Any) -> bool:
-    """PRD-290 D4: an agent its module paused is never activated (activation writes ``active``, which would undo
-    the pause); its run is refused by ``_inactive_refusal``."""
-    paused = str(db_agent.status or "").strip().lower() == MODULE_PAUSED_STATUS
-    if paused:
-        logger.warning("Agent %s is paused while its module is off; not activated", db_agent.id)
-    return paused
+def _held_by_its_module(db: Session, db_agent: Any) -> bool:
+    """PRD-290 D4: activation writes ``active``, so it asks the one status setter's rule first
+    (``services.agent_status.status_refusal``, keyed on the module's state): a copy of a module that is off in its
+    workspace, or no longer on the install, is never activated, whatever its status (paused, inactive, training),
+    and a module that can't be read refuses. Its run is then refused by ``_inactive_refusal``."""
+    from services.agent_status import status_refusal
+
+    refusal = status_refusal(db, db_agent, AgentLifecycle.ACTIVE.value)
+    if refusal is not None:
+        logger.warning("Agent %s is not activated: %s", db_agent.id, refusal)
+    return refusal is not None
+
+
+def _mark_active(db: Session, db_agent: Any) -> None:
+    """An activated agent's status, set by the one status setter (``services.agent_status``): ``StatusRefused``
+    when the agent's module holds it (checked again at the write), which ``activate_agent`` answers with None."""
+    from services.agent_status import set_agent_status
+
+    set_agent_status(db, db_agent, AgentLifecycle.ACTIVE.value)
 
 
 # Lazy imports (avoid circular deps)
@@ -773,7 +785,7 @@ class AgentFactory:
             if not db_agent:
                 self.logger.error(f"Agent {agent_id} not found in database")
                 return None
-            if _paused_by_its_module(db_agent) or self._runs_as_cli_session(db_agent, agent_id):
+            if _held_by_its_module(self.db_session, db_agent) or self._runs_as_cli_session(db_agent, agent_id):
                 return None
 
             effective_ws_id = self._effective_workspace(workspace_id, db_agent)
@@ -795,8 +807,8 @@ class AgentFactory:
                 workspace_id=db_agent.workspace_id,
             )
 
+            _mark_active(self.db_session, db_agent)  # PRD-290: through the one status setter; a refusal is None
             self.active_agents[agent_id] = agent_runtime
-            db_agent.status = AgentLifecycle.ACTIVE.value
             self.db_session.commit()
 
             self.logger.info(f"Activated agent {agent_id} ({db_agent.name}) with {llm_config_dict.get('model')}")

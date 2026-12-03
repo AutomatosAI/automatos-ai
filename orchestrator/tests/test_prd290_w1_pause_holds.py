@@ -4,8 +4,9 @@
   ``platform_update_agent`` tool: the tool can't set a paused copy active while its module is off (F1).
 * The rule is keyed on the module, not the agent's current status: a copy a person set inactive while its module was
   off can't be set active, nor one whose package left the install; a module that can't be read refuses (F2).
-* The agent factory never activates a paused agent, so the Missions coordinator's activation can't undo the pause,
-  and the run's own guard refuses it (F3).
+* The agent factory never activates a copy of a module that is off, whatever its status, and writes ``active``
+  only through the one setter, so the Missions coordinator's activation can't undo the pause; the run's own guard
+  refuses a paused agent (F3).
 * ``paused`` is in the update schema (a PUT echoing it is no 422) and belongs to the module: kept while the module
   is off, refused on any other agent (F4).
 * A board PATCH that assigns a ticket to a paused agent is the create's 409, in the same words (F16).
@@ -159,6 +160,28 @@ def test_the_factory_never_activates_a_paused_agent_and_the_run_guard_refuses_it
     assert _agent(db, world.watch).status == "paused"
     refusal = factory._inactive_refusal(world.watch)  # the run the coordinator starts with the bare id
     assert refusal is not None and refusal["refused"] == "agent_inactive"
+
+
+@pytest.mark.parametrize("status", ["inactive", "training"])
+def test_the_factory_never_activates_a_copy_of_an_off_module_whatever_its_status(db, world, status):
+    _off(db, world)
+    agent = _agent(db, world.mate)
+    agent.status = status  # set before the one setter held it, or by a path that never asked it
+    db.commit()
+    assert asyncio.run(AgentFactory(db_session=db).activate_agent(world.mate)) is None
+    db.expire_all()
+    assert _agent(db, world.mate).status == status
+
+
+def test_the_factory_writes_active_through_the_one_setter_which_refuses_an_off_modules_copy(db, world):
+    from modules.agents.factory import agent_factory
+
+    _off(db, world)
+    agent = _agent(db, world.mate)
+    with pytest.raises(agent_status.StatusRefused):
+        agent_factory._mark_active(db, agent)  # checked again at the write
+    assert agent.status == "paused"
+    assert agent_factory._held_by_its_module(db, agent) is True
 
 
 # --------------------------------------------------------------------------- F4: paused in the schema
