@@ -17,6 +17,9 @@ import { Button } from '@/components/ui/button'
 import { CHOOSE_MODELS, DONE_CHOOSING, LOADING_MODELS, routeText } from './model-copy'
 import type { ModelRoute } from './model-types'
 
+/** The most models an allowed-models list takes: the backend's bound (`ALLOW_LIST_MAX_ENTRIES`). */
+export const ALLOWED_MODELS_MAX = 200
+
 const ModelMultiPicker = lazy(() => import('./model-multi-picker').then((module) => ({ default: module.ModelMultiPicker })))
 
 export interface AllowedModelsFieldProps {
@@ -63,7 +66,7 @@ export function AllowedModelsField({ label, description, emptyText, value, onCha
       <div id={formId}>
         {open && !disabled && (
           <Suspense fallback={<p className="text-xs text-muted-foreground">{LOADING_MODELS}</p>}>
-            <ModelMultiPicker label={label} purpose="agent" value={value} onChange={onChange} />
+            <ModelMultiPicker label={label} purpose="agent" value={value} onChange={onChange} max={ALLOWED_MODELS_MAX} />
           </Suspense>
         )}
       </div>

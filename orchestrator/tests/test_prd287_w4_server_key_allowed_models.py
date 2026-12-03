@@ -35,6 +35,11 @@ from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import AGENTS_CHAT
 from core.database.database import get_db
+from consumers.chatbot.lean_request import (
+    ALLOW_LIST_MAX_ENTRIES,
+    ALLOW_LIST_MODEL_ID_MAX_CHARS,
+    ALLOW_LIST_PROVIDER_MAX_CHARS,
+)
 from core.services.api_key_service import KEY_TAKES_NO_MODEL_LIST, ApiKeyService
 
 ORCH = Path(__file__).resolve().parents[1]
@@ -242,6 +247,11 @@ def test_a_key_that_is_not_a_server_key_takes_no_list(new_session, workspaces, c
     {"model_allow_list": SONNET, "name": "renamed"},
     {"model_allow_list": SONNET, "key_type": "public"},
     {"model_allow_list": SONNET, "expires_at": None},
+    {"model_allow_list": [{**SONNET[0], "note": "x"}]},  # nothing but the two keys
+    {"model_allow_list": [{"provider": "anthropic", "model_id": "m", "": "x"}]},
+    {"model_allow_list": [{"provider": "a" * (ALLOW_LIST_PROVIDER_MAX_CHARS + 1), "model_id": "m"}]},
+    {"model_allow_list": [{"provider": "a", "model_id": "m" * (ALLOW_LIST_MODEL_ID_MAX_CHARS + 1)}]},
+    {"model_allow_list": [{"provider": "a", "model_id": f"m{n}"} for n in range(ALLOW_LIST_MAX_ENTRIES + 1)]},
 ])
 def test_a_bad_shape_or_any_other_field_is_a_422_and_nothing_changes(new_session, workspaces, caller, body):
     key_id = _mint(new_session, workspaces.ws)
@@ -249,6 +259,26 @@ def test_a_bad_shape_or_any_other_field_is_a_422_and_nothing_changes(new_session
     refused = _patch(new_session, _clerk(workspaces.ws), key_id, body)
     assert refused.status_code == 422, refused.text
     assert _stored(new_session, key_id) == before
+
+
+def test_a_list_at_each_bound_is_taken(new_session, workspaces, caller):
+    key_id = _mint(new_session, workspaces.ws)
+    edge = [{"provider": "p" * ALLOW_LIST_PROVIDER_MAX_CHARS, "model_id": "m" * ALLOW_LIST_MODEL_ID_MAX_CHARS}]
+    full = [{"provider": "p", "model_id": f"m{n}"} for n in range(ALLOW_LIST_MAX_ENTRIES)]
+    for body in (edge, full):
+        answer = _patch(new_session, _clerk(workspaces.ws), key_id, {"model_allow_list": body})
+        assert (answer.status_code, answer.json()["model_allow_list"]) == (200, body)
+
+
+def test_the_create_body_is_bounded_by_the_same_check():
+    from api.api_keys import checked_model_allow_list
+
+    assert checked_model_allow_list([{"provider": "p", "model_id": f"m{n}"} for n in range(ALLOW_LIST_MAX_ENTRIES)])
+    for bad in ([{"provider": "p", "model_id": "m", "extra": "x"}],
+                [{"provider": "p" * (ALLOW_LIST_PROVIDER_MAX_CHARS + 1), "model_id": "m"}],
+                [{"provider": "p", "model_id": f"m{n}"} for n in range(ALLOW_LIST_MAX_ENTRIES + 1)]):
+        with pytest.raises(ValueError):
+            checked_model_allow_list(bad)
 
 
 # --------------------------------------------------------------------------- the key's turns obey the new list

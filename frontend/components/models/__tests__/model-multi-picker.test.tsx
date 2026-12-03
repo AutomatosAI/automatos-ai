@@ -17,6 +17,7 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
+import { ALLOWED_MODELS_MAX } from '../allowed-models-field'
 import { ModelMultiPicker, toggledRoutes } from '../model-multi-picker'
 import type { ModelRoute } from '../model-types'
 import { scopedGroups } from '../pick-scope'
@@ -88,6 +89,12 @@ describe('ModelMultiPicker', () => {
     expect(toggledRoutes(chosen, HAIKU, 1)).toEqual(chosen)
     expect(toggledRoutes([], QUARANTINED, null)).toEqual([])
     expect(toggledRoutes(chosen, HAIKU, 4)).toEqual([...chosen, { model_id: HAIKU.model_id, provider: 'anthropic' }])
+  })
+
+  it('an allowed-models list stops at the most the backend takes', () => {
+    expect(ALLOWED_MODELS_MAX).toBe(200)
+    const full: ModelRoute[] = Array.from({ length: ALLOWED_MODELS_MAX }, (_unused, n) => ({ model_id: `m${n}`, provider: 'anthropic' }))
+    expect(toggledRoutes(full, HAIKU, ALLOWED_MODELS_MAX)).toEqual(full)
   })
 })
 
