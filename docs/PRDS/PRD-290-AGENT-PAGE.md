@@ -1,6 +1,6 @@
 # PRD-290: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
-**Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15, D18 and D19 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
+**Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
@@ -125,7 +125,7 @@ Each tab is its own component in its own file, moved from the Configure popup an
 | Capabilities | Two lists of switches: Capabilities and Skills. Empty: "No Capabilities Available", with a link to the Marketplace. |
 | Model | Runtime, where the install has session mode: an API model, or a session on the person's own machine. The tab then has one of two shapes (§4.4). Under either, for a saved agent: Runtime profile (Full or Lean), a Lean agent's allowed models (`PRD-287` US-408) and Memory profile. |
 | Tools | The `PRD-286` picker, unchanged. |
-| Heartbeat | Enable, Interval, Active hours, Heartbeat prompt, Auto-act on findings, Report to (DB only, Auto, Webhook URL), Run now, and the last result. When the settings did not load, the tab says so and saves nothing. |
+| Heartbeat | Enable, Interval, Active hours, Heartbeat prompt, Auto-act on findings, Report to (the workspace's notifications, Auto, Webhook URL; D20), Run now, and the last result. When the settings did not load, the tab says so and saves nothing. |
 | Activity | Summary (success rate, tasks done, average response), Tasks (completed, failed), Usage (tokens, cost, average tokens per task, requests), Recent activity, Reports, and, once rooms exist, Asks (D17). |
 
 **Rooms (`PRD-289`).** A room's members are managed from the room, so the page needs no new tab. Three things belong here once rooms exist. `PRD-289` merged first, so this PRD carries them, in Wave 1, and each is shown only on an install where rooms are switched on:
@@ -320,6 +320,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | D15 | New agent is a short form, then the page. | Heartbeat, Activity and the session tool picker need a saved agent. |
 | D18 | A session agent does not show Temperature, Max output tokens or the three Advanced values. The stored values are kept. | The page's own sentence says they do not apply to a session (§4.4), and D6. |
 | D19 | The Runtime choice is drawn while the server says session mode is on, not by the edition's name. | A local install with session mode off draws the choice today and refuses the save (§4.4). |
+| D20 | The heartbeat's Report to offers three choices: the workspace's notifications, Auto, and a webhook. The popup's extra choice per connected platform (Slack, Telegram) is removed. A stored value of that kind is shown as the workspace's notifications and is not changed. | Only `auto` and `webhook` pick a route. Every other value goes to the workspace's own notification channels, and the agent's value is not passed on (`orchestrator/services/heartbeat_service.py`, `services/heartbeats/notification.py`) **[T]**. D6. |
 
 **Open:**
 

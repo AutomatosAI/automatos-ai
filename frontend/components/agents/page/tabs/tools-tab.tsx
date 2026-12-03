@@ -1,6 +1,43 @@
 'use client'
 
-/** PRD-290 §4.3 — the Tools tab. STUB until it is built (see ../README.md). */
+/**
+ * PRD-290 §4.3 — the Tools tab: the PRD-286 picker, unchanged. A tick changes the page's settings form
+ * (`assigned_tools`); the page's Save sends it as `tool_ids` with the agent's update. This tab calls nothing.
+ */
+import { useMemo } from 'react'
+import { Wrench } from 'lucide-react'
+
+import { AgentToolsPicker } from '@/components/agents/tools-picker/agent-tools-picker'
+import { agentToolsOf } from '@/components/agents/tools-picker/agent-tool'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useAgentPage } from '../agent-page-context'
+import { useSettingsDraft } from '../draft/settings-draft'
+import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
+
 export default function ToolsTab() {
-  return <div data-testid="agent-tab-tools">Tools</div>
+  const { agent, canEdit } = useAgentPage()
+  const { form, updateToolIds } = useSettingsDraft()
+  const agentTools = useMemo(() => agentToolsOf(agent.raw), [agent.raw])
+  return (
+    <div data-testid="agent-tab-tools">
+      <Card className="bg-secondary/30 border-border/30">
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Wrench className="h-5 w-5 text-[hsl(var(--info))]" />
+            {TOOLS_TITLE}
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">{TOOLS_HINT}</p>
+        </CardHeader>
+        <CardContent>
+          <AgentToolsPicker
+            selectedIds={form.assigned_tools}
+            onChange={updateToolIds}
+            agentTools={agentTools}
+            wide
+            readOnly={!canEdit}
+          />
+        </CardContent>
+      </Card>
+    </div>
+  )
 }
