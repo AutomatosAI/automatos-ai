@@ -31,11 +31,9 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from config import config
-from core.models.core import Agent
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.discovery.module_record_turns import take_a_record_write
 from modules.tools.discovery.module_record_writers import require_record_writer
-from modules.tools.discovery.record_tool_agent import AGENT_PARAM
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.reach import RecordsProblem, Target
@@ -177,19 +175,15 @@ async def list_module_records(db: Session, workspace_id: UUID, params: Dict[str,
 
 # ── create and change ─────────────────────────────────────────────────────────
 
-def _writer(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Writer:
-    """The asker as the writer, with the agent that writes for them; ``RecordsProblem`` when no person asked.
+def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) -> Writer:
+    """The asker as the writer, with ``agent`` writing for them; ``RecordsProblem`` when no person asked.
 
-    The agent is the one the executor put back from the server's context (``record_tool_agent``), read in this
-    workspace with its name from its row: a ``_agent_name`` parameter is never read, and an agent of another
-    workspace names none."""
+    ``agent`` is the row ``module_record_writers.calling_agent`` read once for the call: the agent the executor put
+    back from the server's context (``record_tool_agent``), in this workspace, its name from its row. A
+    ``_agent_name`` parameter is never read, and an agent of another workspace is None and names none."""
     user_id = params.get("_driving_user_id")
     if user_id is None:
         raise RecordsProblem(FORBIDDEN, NO_ASKER)
-    agent_id = params.get(AGENT_PARAM)
-    agent = None
-    if isinstance(agent_id, int) and not isinstance(agent_id, bool):
-        agent = db.query(Agent.id, Agent.name).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
     return Writer(workspace_id=workspace_id, user_id=int(user_id), agent_id=agent.id if agent else None,
                   agent_name=agent.name if agent else None)
 
@@ -214,10 +208,10 @@ def _committed(db: Session, write: Callable[[], Dict[str, Any]]) -> Dict[str, An
 def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     def write() -> Dict[str, Any]:
         caller = asker_or_problem(db, workspace_id, params)
-        require_record_writer(db, workspace_id, params, address[0])
+        agent = require_record_writer(db, workspace_id, params, address[0])
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
-        writer = _writer(db, workspace_id, params)
+        writer = _writer(workspace_id, params, agent)
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},
@@ -239,7 +233,7 @@ async def create_module_record(db: Session, workspace_id: UUID, params: Dict[str
 def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     """A change of fields, or a declared action, as ``PATCH`` or ``POST …/actions/{action}`` makes it."""
     caller = asker_or_problem(db, workspace_id, params)
-    require_record_writer(db, workspace_id, params, address[0])
+    agent = require_record_writer(db, workspace_id, params, address[0])
     action_name = text_param(params, "action")
     if action_name is None:
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
@@ -249,7 +243,7 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
         action = reach.runnable_action(target, record_type, action_name)
     require_on(target)
     record = reach.record_of(db, target, record_type, params.get("record_id"), lock=True)
-    writer = _writer(db, workspace_id, params)
+    writer = _writer(workspace_id, params, agent)
     _take_a_write(params)
     if action_name is None:
         after = change_record(db, target.module_id, target.declared, record_type, record, params["data"], writer)

@@ -31,6 +31,7 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.workspaces.audit import AuditLog
 from modules.tools.discovery import handlers_module_record_wait as waits
 from modules.tools.discovery import handlers_module_records as tools
+from modules.tools.discovery import module_record_writers as writers
 from modules.tools.discovery import record_tool_agent
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from modules.tools.discovery.question_turns import REFUSED_ON_A_QUESTION
@@ -220,10 +221,10 @@ def test_the_writer_reads_the_agents_name_in_this_workspace_only(db):
     ws, elsewhere = h.workspace(db), h.workspace(db)
     _ctx, pk = h.member(db, ws, "owner")
     own, foreign = _agent(db, ws, "Scout"), _agent(db, elsewhere, "Intruder")
-    writer = tools._writer(db, ws, {"_driving_user_id": pk, "_agent_id": own, "_agent_name": "Forged"})
-    assert (writer.agent_id, writer.agent_name) == (own, "Scout")
-    writer = tools._writer(db, ws, {"_driving_user_id": pk, "_agent_id": foreign})
-    assert (writer.agent_id, writer.agent_name) == (None, None)
+    for agent_id, named in ((own, (own, "Scout")), (foreign, (None, None))):
+        params = {"_driving_user_id": pk, "_agent_id": agent_id, "_agent_name": "Forged"}
+        writer = tools._writer(ws, params, writers.calling_agent(db, ws, params))
+        assert (writer.agent_id, writer.agent_name) == named
 
 
 # --------------------------------------------------------------------------- F15: a how-to question

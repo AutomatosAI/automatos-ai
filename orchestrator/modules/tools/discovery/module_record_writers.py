@@ -35,11 +35,13 @@ NOT_A_WRITER = ("Only {module}'s own agents and Auto can change its records. Ask
 
 
 def calling_agent(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Optional[Any]:
-    """The server's agent for the call, as a row of this workspace (the columns the check reads), or None."""
+    """The server's agent for the call, as a row of this workspace (the columns the check and the writer read),
+    or None."""
     agent_id = params.get(AGENT_PARAM)
     if not isinstance(agent_id, int) or isinstance(agent_id, bool):
         return None
-    return (db.query(Agent.id, Agent.workspace_id, Agent.is_system_agent, Agent.slug, Agent.cloned_from_id)
+    return (db.query(Agent.id, Agent.name, Agent.workspace_id, Agent.is_system_agent, Agent.slug,
+                     Agent.cloned_from_id)
             .filter(Agent.id == agent_id, Agent.workspace_id == workspace_id)
             .first())
 
@@ -51,10 +53,13 @@ def writes_records_of(db: Session, agent: Optional[Any], module_id: str) -> bool
     return is_workspace_auto(agent) or module_of(db, agent, Agent) == module_id
 
 
-def require_record_writer(db: Session, workspace_id: Any, params: Mapping[str, Any], module_id: str) -> None:
-    """Nothing when the call's agent may write the records of ``module_id``; ``RecordsProblem`` otherwise."""
-    if not writes_records_of(db, calling_agent(db, workspace_id, params), module_id):
+def require_record_writer(db: Session, workspace_id: Any, params: Mapping[str, Any], module_id: str) -> Any:
+    """The call's agent row (read once: the writer names it) when it may write the records of ``module_id``;
+    ``RecordsProblem`` otherwise."""
+    agent = calling_agent(db, workspace_id, params)
+    if not writes_records_of(db, agent, module_id):
         raise RecordsProblem(FORBIDDEN, NOT_A_WRITER.format(module=module_id))
+    return agent
 
 
 __all__ = ["NOT_A_WRITER", "calling_agent", "require_record_writer", "writes_records_of"]

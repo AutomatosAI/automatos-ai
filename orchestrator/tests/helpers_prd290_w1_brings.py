@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from core.models.core import Agent
 from services.marketplace_bundles.validate import validate_bundle
+from services.module_host.module_paused import module_of
 from services.module_host.packages import Actor, PackageRequest, add_package
 from tests import helpers_prd288_w1_modules as h
 
@@ -123,6 +124,22 @@ def module_agent(db, ws, module_id: str, name: str) -> Agent:
     db.add(row)
     db.flush()
     return row
+
+
+def agent_named(db, ws, name: str, module_id: Optional[str] = None) -> int:
+    """The workspace's agent ``name``, made the first time: one of ``module_id``'s own agents when given, else a
+    workspace agent of its own. A row already there must carry the same module link, or the test is wrong."""
+    found = db.query(Agent).filter(Agent.workspace_id == ws, Agent.name == name).first()
+    if found is not None:
+        assert module_of(db, found, Agent) == module_id, (name, module_id)
+        return found.id
+    if module_id is not None:
+        return module_agent(db, ws, module_id, name).id
+    row = Agent(name=name, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
+                status="active")
+    db.add(row)
+    db.flush()
+    return row.id
 
 
 def copies(db, ws, module_id: str):

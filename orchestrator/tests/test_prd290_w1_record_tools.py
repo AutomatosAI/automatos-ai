@@ -26,7 +26,6 @@ import pytest
 from sqlalchemy.orm import Session
 
 from config import config
-from core.models.core import Agent
 from core.models.module_host import ModuleRecord
 from core.workspaces.audit import AuditLog
 from modules.tools.discovery import handlers_module_record_wait as waits
@@ -66,16 +65,7 @@ def mod(db, ws):
 def _scout(db, ws, module_id=None) -> int:
     """The workspace's agent Scout, made the first time: one of the module ``module_id``'s own agents when given
     (the agents that write its records), else a workspace agent of its own (which reads them)."""
-    found = db.query(Agent.id).filter(Agent.workspace_id == ws, Agent.name == AGENT_NAME).first()
-    if found is not None:
-        return found.id
-    if module_id is not None:
-        return b.module_agent(db, ws, module_id, AGENT_NAME).id
-    row = Agent(name=AGENT_NAME, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
-                status="active")
-    db.add(row)
-    db.flush()
-    return row.id
+    return b.agent_named(db, ws, AGENT_NAME, module_id)
 
 
 def _person(db, ws, role, module_id=None):

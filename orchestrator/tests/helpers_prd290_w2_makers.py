@@ -15,7 +15,6 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import text
 
-from core.models.core import Agent
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_records_http as r
 from tests import helpers_prd290_w1_brings as b
@@ -64,16 +63,7 @@ def named(value: Dict[str, Any], person: Any = None, agent: Any = None) -> Dict[
 def agent_in(db, ws, module_id: Optional[str] = None) -> int:
     """The workspace's agent Kube, made the first time: one of the module ``module_id``'s own agents when given (the
     agents that write its records through the tools), else a workspace agent of its own."""
-    found = db.query(Agent.id).filter(Agent.workspace_id == ws, Agent.name == AGENT_NAME).first()
-    if found is not None:
-        return found.id
-    if module_id is not None:
-        return b.module_agent(db, ws, module_id, AGENT_NAME).id
-    row = Agent(name=AGENT_NAME, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
-                status="active")
-    db.add(row)
-    db.flush()
-    return row.id
+    return b.agent_named(db, ws, AGENT_NAME, module_id)
 
 
 def person_in(db, ws, role: str, name: Any = None, module_id: Optional[str] = None) -> SimpleNamespace:
