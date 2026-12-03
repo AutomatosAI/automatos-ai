@@ -137,6 +137,43 @@ actions:
     source: authored
   - text: what platform-wide config is in place?
     source: authored
+  platform_show_key_card:
+  - text: add my OpenAI key
+    source: example
+  - text: show me the key card for Google
+    source: example
+  - text: I have an Anthropic API key to add
+    source: example
+  - text: how do I add a model key?
+    source: example
+  - text: key card
+    source: phrase_map
+  - text: add a key
+    source: phrase_map
+  - text: add my key
+    source: phrase_map
+  - text: add a model key
+    source: phrase_map
+  - text: i'd like to plug in my openrouter key
+    source: authored
+  - text: where do i put my gemini api key
+    source: authored
+  - text: let me add a key so the analyst can run
+    source: authored
+  - text: give me the form to add a deepseek key
+    source: authored
+  - text: i got a new openai key, can i add it here
+    source: authored
+  - text: open the key form for azure
+    source: authored
+  - text: my agent can't run without a key, let me add one
+    source: authored
+  - text: set up an xai key for this workspace
+    source: authored
+  - text: paste in my mistral key somewhere safe
+    source: authored
+  - text: show the card to add a provider key
+    source: authored
   platform_update_auto_reporting_prefs:
   - text: set telegram as the primary notification channel
     source: example

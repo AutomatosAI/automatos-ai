@@ -172,8 +172,9 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_stop_channel", "platform_update_workspace_settings", "platform_update_system_setting",
     "platform_update_auto_reporting_prefs", "platform_cancel_scheduled_task", "platform_pause_mission",
     "platform_cancel_mission", "platform_cancel_watch",
-    # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives)
-    "platform_delete_agent", "platform_revoke_api_key",
+    # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives), the key card (a
+    # model key it saves moves later runs; one person's to add, never in front of the room)
+    "platform_delete_agent", "platform_revoke_api_key", "platform_show_key_card",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
 # read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there,

@@ -287,6 +287,7 @@ _PLATFORM_KEYWORDS = {
         "openrouter models", "models i can use", "what would a key add",
         "my models", "what models do i have",
     ],
+    "platform_show_key_card": ["key card", "add a key", "add my key", "add a model key"],  # PRD-287 US-501
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",
