@@ -162,7 +162,6 @@ def _stored_kind(db: Session, module_id: str, name: str) -> Optional[RoomKind]:
 
 def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
     """The agents ``kind`` adds in the workspace (module docstring), and those it leaves out with the reason."""
-    from modules.tools.discovery.cascade_installer import workspace_clone_of
     from services.marketplace_bundles.module_items import source_agents
 
     workspace = _workspace_uuid(workspace_id)
@@ -170,11 +169,21 @@ def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
     candidates: List[Tuple[str, Any]] = []
     for external_id in kind.agents:
         source = sources.get(external_id)
-        copy = workspace_clone_of(db, workspace, source) if source is not None else None
+        copy = _workspace_copy(db, workspace, source) if source is not None else None
         candidates.append((source.name if source is not None else external_id, copy))
     if kind.auto:
         candidates.append((AUTO_NAME, _auto(db, workspace)))
     return _sorted(db, workspace, candidates)
+
+
+def _workspace_copy(db: Session, workspace: uuid.UUID, source: Any) -> Any:
+    """The workspace's copy of the agent document ``source``, or None; of two copies, always the first made (the
+    lowest id), so a kind adds the same agent on every read."""
+    from core.models.core import Agent
+
+    return (db.query(Agent)
+            .filter(Agent.cloned_from_id == source.id, Agent.workspace_id == workspace, Agent.owner_type == "workspace")
+            .order_by(Agent.id).first())
 
 
 def _auto(db: Session, workspace: uuid.UUID) -> Any:

@@ -23,6 +23,7 @@ from sqlalchemy import text
 from api import rooms as rooms_api
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.models.core import Agent
 from core.database.database import get_db
 from services.module_host import entitlement, switching
 from services.module_host.entitlement import ProviderRegistry
@@ -146,6 +147,23 @@ def test_an_agent_the_person_lists_too_is_added_once(db, ws, crew, owner):
 
     assert answer.status_code == 201, answer.text
     assert list(_agents(answer.json()).values()) == [watch]
+
+
+def test_of_two_copies_of_one_agent_the_kind_adds_the_first_made(db, ws, crew, owner):
+    _on(db, ws, crew)
+    first = db.get(Agent, b.copies(db, ws, crew.id)["Watchkeeper"].id)
+    second = Agent(name=first.name, agent_type=first.agent_type, owner_type="workspace", owner_id=str(ws),
+                   workspace_id=ws, slug=f"second-{first.id}", status="active", cloned_from_id=first.cloned_from_id)
+    db.add(second)
+    db.flush()
+    # Rewriting the first copy moves its row after the second in the table, so an unordered read finds the second.
+    db.execute(text("UPDATE agents SET description = 'rewritten' WHERE id = :id"), {"id": first.id})
+    db.commit()
+
+    room = _make(db, owner, f"{crew.id}/watch").json()
+
+    assert second.id > first.id
+    assert _agents(room) == {"Watchkeeper": first.id}
 
 
 def test_a_paused_or_missing_agent_is_left_out_and_reported(db, ws, crew, owner):
