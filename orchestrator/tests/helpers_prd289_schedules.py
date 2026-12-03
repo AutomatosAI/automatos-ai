@@ -4,9 +4,8 @@ They run on the room ``world`` (``tests/helpers_prd289_rooms.py``): Ed (an edito
 Vic (a viewer) and the agent Scout are members of it.
 
 ``agent_scheduled_tasks`` is raw DDL (alembic prd77) that the test schema's ``create_all`` never builds: each
-test gets a temporary table of the migration's shape (as ``tests/test_f224_a_parent_that_ends_stops_its_sessions``
-does, with the columns of ``tests/test_prd268w3_follow_up_routes``), which shadows any real one and goes with
-the test's transaction.
+test gets a temporary table of the migrations' shape (``helpers_prd289_rooms.scheduled_tasks_table``, which
+``world`` calls), which shadows any real one and goes with the test's transaction.
 """
 from __future__ import annotations
 
@@ -19,27 +18,14 @@ from sqlalchemy import text
 
 from core.security.room_turn import RoomTurn
 
-SCHEDULED_TASKS = """
-    CREATE TEMP TABLE agent_scheduled_tasks (
-        id SERIAL PRIMARY KEY, workspace_id UUID NOT NULL, created_by_agent_id INTEGER,
-        target_agent_id INTEGER, task_type VARCHAR(20) NOT NULL DEFAULT 'one_shot',
-        description TEXT NOT NULL, schedule VARCHAR(100) NOT NULL, max_runs INTEGER,
-        run_count INTEGER NOT NULL DEFAULT 0, status VARCHAR(20) NOT NULL DEFAULT 'active',
-        last_run_at TIMESTAMPTZ, next_run_at TIMESTAMPTZ, last_error TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        created_by_user_id VARCHAR(255), deliver_as VARCHAR(20) NOT NULL DEFAULT 'chat', payload JSONB,
-        origin_chat_id UUID, for_user_id INTEGER,
-        CONSTRAINT ck_scheduled_task_deliver_as CHECK (deliver_as IN ('chat', 'board_task', 'follow_up')))
-"""
 WORDS = "Post the launch checklist status"
 TOMORROW = "2099-01-01T09:00:00Z"
 
 
 @pytest.fixture
 def tasks(world):
-    """The temporary ``agent_scheduled_tasks`` table, in ``world``'s session."""
-    world.db.execute(text("DROP TABLE IF EXISTS pg_temp.agent_scheduled_tasks"))
-    world.db.execute(text(SCHEDULED_TASKS))
+    """``world``, with its temporary ``agent_scheduled_tasks`` table (made by ``world`` before its seed settles, so
+    a route's rollback never takes it)."""
     return world
 
 
@@ -89,4 +75,4 @@ def room_audit(world, action: str) -> list:
         "AND action = :a ORDER BY id"), {"w": str(world.home), "a": action}).fetchall()
 
 
-__all__ = ["SCHEDULED_TASKS", "TOMORROW", "WORDS", "a_row", "live", "quiet", "room_audit", "tasks", "the_row"]
+__all__ = ["TOMORROW", "WORDS", "a_row", "live", "quiet", "room_audit", "tasks", "the_row"]
