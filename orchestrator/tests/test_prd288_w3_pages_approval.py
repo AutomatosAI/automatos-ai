@@ -10,6 +10,9 @@ and the code asks the capability, never the name.
   shown, with who decided and when; refusing drops it; a second save withdraws the one that waits.
 * The approver compares what is shown now with the version that waits (``against=waiting``).
 * A version id that is not the one that waits, or is no id at all, is 404.
+* Here a page is changed by a person: a manager's call with no person behind it saves nothing and does not go
+  back to the default (403). A waiting version with no recorded author is never approved (409), by anyone, and
+  may be refused.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the request context stands in
 for the caller.
@@ -149,6 +152,46 @@ def test_approving_replaces_the_version_shown_before(db, ws, mid, client_for, au
 
     assert [row.status for row in _rows(db, ws, mid)] == [PAGE_REPLACED, PAGE_SHOWN]
     assert client_for(author[0]).get(p.page_url(mid)).json()["document"] == LATER
+
+
+@pytest.mark.parametrize("role", ["owner", "admin"])
+def test_a_version_that_waits_is_saved_by_a_person(db, ws, mid, role):
+    nobody = module_pages.PageCaller(workspace_id=ws, user_id=None, role=role)
+
+    with pytest.raises(module_pages.PageProblem) as refused:
+        module_pages.save_page_version(db, nobody, mid, p.LIST_PAGE, OURS, None)
+
+    assert (refused.value.status, refused.value.message) == (403, module_pages.NO_PERSON_CHANGES)
+    assert _rows(db, ws, mid) == ()
+
+
+def test_back_to_the_default_is_made_by_a_person_too(db, ws, mid, client_for, author, approver):
+    version = _save(client_for(author[0]), mid)["waiting"]["version"]
+    assert _decide(client_for(approver[0]), mid, version, "approve").status_code == 200
+    nobody = module_pages.PageCaller(workspace_id=ws, user_id=None, role="owner")
+
+    with pytest.raises(module_pages.PageProblem) as refused:
+        module_pages.page_back_to_default(db, nobody, mid, p.LIST_PAGE)
+
+    assert (refused.value.status, refused.value.message) == (403, module_pages.NO_PERSON_CHANGES)
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
+
+
+def test_a_waiting_version_with_no_recorded_author_is_refused_but_never_approved(db, ws, mid, client_for, author,
+                                                                                 approver):
+    key = store.PageKey(workspace_id=ws, owner_id=mid, page_id=p.LIST_PAGE)
+    version = str(store.add_row(db, key, document=OURS, default_digest="0" * 64, status=PAGE_WAITING, note=None,
+                                created_by=None).id)
+    db.commit()
+
+    for person in (author, approver):
+        answer = _decide(client_for(person[0]), mid, version, "approve")
+        assert (answer.status_code, answer.json()["detail"]) == (409, module_pages.NO_KNOWN_AUTHOR)
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_WAITING]
+
+    refused = _decide(client_for(approver[0]), mid, version, "refuse")
+    assert refused.status_code == 200, refused.text
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_REFUSED]
 
 
 def test_refusing_drops_the_version_that_waits(db, ws, mid, client_for, author, approver):

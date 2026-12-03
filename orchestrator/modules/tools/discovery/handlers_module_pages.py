@@ -4,8 +4,9 @@ Both tools call the module host's page service (``services.module_host.module_pa
 checks as the page routes: who may read or change a page, the lock, the catalogue and the module's own types. The
 handlers add nothing to those rules. Who the call is made for comes from ``_driving_user_id`` (and
 ``_driving_super_admin``), which the executor sets from the server's context and never from anything the model
-wrote; both tools are driver-aware. A call made for nobody reads as a viewer with no person. A refusal is returned
-as ``{"success": False, "error": sentence}``, never raised. The database work of each call runs in one synchronous
+wrote; both tools are driver-aware. A call made for nobody reads as a viewer with no person. Where page changes
+need approval the service refuses a save with no person behind it, whatever role the call carries. A refusal is
+returned as ``{"success": False, "error": sentence}``, never raised. The database work of each call runs in one synchronous
 function, awaited through ``run_in_threadpool``, so the event loop never waits on the database.
 """
 

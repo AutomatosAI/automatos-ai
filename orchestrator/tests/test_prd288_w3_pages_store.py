@@ -151,6 +151,17 @@ def test_only_a_manager_saves_through_a_caller(db, ws, module, role, status):
     assert (refused.value.status, refused.value.message) == (status, module_pages.NOT_A_MANAGER)
 
 
+def test_where_no_approval_is_needed_a_manager_with_no_person_still_saves_and_no_author_is_kept(db, ws, module):
+    mid, _ = module
+    nobody = PageCaller(workspace_id=ws, user_id=None, role="owner")  # the local operator with no users row
+
+    answer = module_pages.save_page_version(db, nobody, mid, p.LIST_PAGE, OURS, None)
+
+    assert (answer["source"], answer["needs_approval"]) == ("workspace", False)
+    (row,) = store.history(db, _key(ws, mid))
+    assert (row.status, row.created_by) == (PAGE_SHOWN, None)
+
+
 def test_back_to_the_default_withdraws_and_a_note_is_kept(db, ws, module):
     mid, owner_pk = module
     caller = PageCaller(workspace_id=ws, user_id=owner_pk, role="admin")
