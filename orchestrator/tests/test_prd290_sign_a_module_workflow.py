@@ -90,7 +90,7 @@ def test_the_workflow_is_run_by_hand_with_a_manifest_and_an_optional_digest():
 
 def test_the_inputs_reach_a_step_only_through_env():
     uses = [(path, text) for path, text in _strings(WORKFLOW) if "inputs." in text]
-    assert {path[1] for path in uses} == {"prepare", "verify"}  # the sign job never sees the manifest
+    assert {path[1] for path, _ in uses} == {"prepare", "verify"}  # the sign job never sees the manifest
     for path, text in uses:
         assert path[0] == "jobs" and path[2] == "steps" and path[4] == "env", path
         assert text.strip() in ("${{ inputs.manifest }}", "${{ inputs.expect_digest }}"), text

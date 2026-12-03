@@ -44,12 +44,11 @@ from services.module_host.errors import ManifestRefused  # noqa: E402
 from services.module_host.ids import RESERVED_NAMESPACES  # noqa: E402
 from services.module_host.manifest import Manifest, manifest_digest, parse_manifest  # noqa: E402
 from services.module_host.signed_bytes import (  # noqa: E402
-    SIGNATURE_FORM, SIGNED_TEXT_ENCODING, signed_bytes, signed_payload,
+    SIGNATURE_ALGORITHM, SIGNATURE_FORM, SIGNED_TEXT_ENCODING, signed_bytes, signed_payload,
 )
 from services.themes.signature_verify import (  # noqa: E402
     SIGNS_MODULES, STATUS_ACTIVE, SigningKey, SigningKeysError, load_keys, verify,
 )
-from services.themes.signing import SIGNATURE_ALGORITHM  # noqa: E402
 
 ENVELOPE_FILE = "signature.json"
 SIGNED_FILE = "signed.json"

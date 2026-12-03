@@ -28,6 +28,8 @@ PATH_SEPARATOR = "\0"
 LINE_END = "\n"
 CANONICAL_SEPARATORS = (",", ":")
 CANONICAL_TEXT_ENCODING = "ascii"  # how a signed payload's canonical text becomes the signed bytes
+SIGNATURE_ALGORITHM = "ed25519"
+SIGNATURE_TEXT_MAX = 200  # base64 of 64 bytes is 88 characters; room for pasted padding variants
 
 
 def sha256_hex(data: bytes) -> str:
