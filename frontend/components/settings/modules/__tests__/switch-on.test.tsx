@@ -67,7 +67,7 @@ const STEP_UP_BODY = {
   detail: "Confirm it's you to continue: this action needs a sign-in from the last 10 minutes.",
 }
 
-const SCOPES = ['tasks:write', 'records:read']
+const SCOPES = ['tasks:write', 'records:read', 'calendar:read']
 const OFF_ROW = moduleRow({
   scopes: SCOPES,
   parts: [
@@ -106,7 +106,8 @@ describe('what the key may do, shown first', () => {
     expect(Array.from(shown).map((item) => item.getAttribute('data-scope'))).toEqual(SCOPES)
     expect(within(dialog).getByText('Tasks: Write')).toBeInTheDocument()
     expect(within(dialog).getByText('File a Task, including one assigned to an agent with a prompt.')).toBeInTheDocument()
-    expect(within(dialog).getByText('records:read')).toBeInTheDocument()
+    expect(within(dialog).getByText('Records: Read')).toBeInTheDocument()
+    expect(within(dialog).getByText('calendar:read')).toBeInTheDocument()
     expect(within(dialog).getByText('automatos.example:read')).toBeInTheDocument()
     expect(within(dialog).getByText('automatos.example:manage')).toBeInTheDocument()
     expect(within(dialog).getByText('Records · data')).toBeInTheDocument()
