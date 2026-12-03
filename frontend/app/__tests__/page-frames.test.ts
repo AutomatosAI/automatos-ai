@@ -91,6 +91,21 @@ describe('every page wears a frame', () => {
     expect(unframed, 'use PageHeader (or a cc-page editorial head), or record the route in NO_HEADER').toEqual([])
   })
 
+  it("Agent Management's Org Chart and Skills are pages of their own, each on a frame (PRD-291 §4.10)", () => {
+    for (const route of ['/agents/org-chart', '/agents/skills']) {
+      expect(all, route).toContain(route)
+      expect(route in NO_HEADER, route).toBe(false)
+      expect(framed(path.join(APP, route, 'page.tsx')), route).toBe(true)
+    }
+  })
+
+  it('the Knowledge Base sections have their route, and it wears the Documents page frame (PRD-291 §4.10)', () => {
+    expect(all).toContain('/documents')
+    expect(all).toContain('/documents/[...section]')
+    expect(framed(path.join(APP, 'documents', '[...section]', 'page.tsx'))).toBe(true)
+    expect(framed(path.join(APP, 'documents', 'page.tsx'))).toBe(true)
+  })
+
   it('the admin surfaces Gerard named are on the shared frame', () => {
     for (const rel of ['admin/workspaces/page.tsx', 'admin/plugins/page.tsx', 'admin/plugins/upload/page.tsx', 'team/page.tsx']) {
       const src = readFileSync(path.join(APP, rel), 'utf8')

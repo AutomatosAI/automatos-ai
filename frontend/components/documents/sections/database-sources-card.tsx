@@ -1,0 +1,108 @@
+'use client'
+
+import { Database, Plus, Trash2 } from 'lucide-react'
+
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import type { useDatabaseKnowledge } from '@/hooks/use-database-knowledge'
+
+export type DatabaseSource = ReturnType<typeof useDatabaseKnowledge>['sources'][number]
+
+interface DatabaseSourcesCardProps {
+  readonly sources: readonly DatabaseSource[]
+  readonly loading: boolean
+  /** The source every Database tab works on (PRD-160 S4). */
+  readonly activeId: number | undefined
+  readonly onSelect: (sourceId: number) => void
+  readonly onSync: (sourceId: number) => void
+  readonly onAdd: () => void
+  readonly onDelete: (source: { id: number; name: string }) => void
+}
+
+/** The Database section's head card: the connected sources, the one chosen, and Add Database. Moved unchanged. */
+export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSync, onAdd, onDelete }: DatabaseSourcesCardProps) {
+  return (
+    <Card className="glass-card">
+      <CardHeader>
+        <CardTitle className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Database className="w-5 h-5 text-info" />
+            Database Knowledge Sources
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onAdd}
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            Add Database
+          </Button>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="text-center py-8 text-muted-foreground">
+            Loading database sources...
+          </div>
+        ) : sources.length === 0 ? (
+          <div className="text-center py-12">
+            <Database className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+            <h3 className="text-lg font-semibold mb-2">No database sources yet</h3>
+            <p className="text-muted-foreground mb-4">
+              Connect your databases to query them with natural language
+            </p>
+            <Button
+              onClick={onAdd}
+            >
+              <Database className="w-4 h-4 mr-2" />
+              Add Your First Database
+            </Button>
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {sources.map((source) => (
+              <div
+                key={source.id}
+                onClick={() => onSelect(source.id)}
+                className={`p-4 border rounded-lg cursor-pointer transition-colors ${
+                  String(activeId) === String(source.id)
+                    ? 'border-primary ring-1 ring-primary bg-primary/5'
+                    : 'hover:border-primary/50'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Database className="w-5 h-5 text-success" />
+                    <span className="font-medium">{source.name}</span>
+                  </div>
+                  <Badge variant="outline">{source.dialect}</Badge>
+                </div>
+                <p className="text-sm text-muted-foreground mb-2">
+                  {source.tables_count} tables • Last synced {source.last_synced}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onSync(source.id)}
+                  >
+                    Sync Schema
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                    onClick={() => onDelete({ id: Number(source.id), name: String(source.name) })}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
