@@ -12,6 +12,10 @@ answer is one of the reason codes of ``core.models.agent_asks`` (the room shows 
   ``AGENT_ASK_MAX_TURNS`` (``chain_limit``). Counted by ``turns_caused`` under the lock on the person's message
   (``lock_the_chain``), so two calls cannot both pass.
 
+* ``refusals_spent``: whether the chain already holds ``AGENT_ASK_MAX_TURNS`` refused asks (read under the same
+  lock). A refused ask writes a line in the room, an audit row and an event, so past that a further refusal writes
+  nothing: the asking agent is told, and the room is not filled with refusals.
+
 A turn is caused by every ask that was not refused before its turn could run (an ask refused after its turn was
 claimed counts: it may have run), and by every late reply that woke its asker (``followed_up_at``).
 
@@ -39,6 +43,7 @@ _TURNS_CAUSED = text(
     "SELECT count(*) FILTER (WHERE state <> 'refused' OR delivered_at IS NOT NULL) "
     "+ count(*) FILTER (WHERE followed_up_at IS NOT NULL) FROM agent_asks WHERE root_message_id = :root"
 )
+_REFUSED_SO_FAR = text("SELECT count(*) FROM agent_asks WHERE root_message_id = :root AND state = 'refused'")
 # The person's message row, locked against a second ask of the same chain until this transaction ends. NO KEY
 # UPDATE: a reply that names the message (its foreign key's KEY SHARE) is never held up by it.
 _LOCK_THE_CHAIN = text("SELECT id FROM messages WHERE id = :root AND chat_id = :room FOR NO KEY UPDATE")
@@ -85,6 +90,13 @@ def chain_is_full(db: Any, root_message_id: Any) -> bool:
     return turns_caused(db, root_message_id) + 1 > int(config.AGENT_ASK_MAX_TURNS)
 
 
+def refusals_spent(db: Any, root_message_id: Any) -> bool:
+    """Whether the chain under ``root_message_id`` already holds ``AGENT_ASK_MAX_TURNS`` refused asks (read under
+    ``lock_the_chain``): a further refused ask is then written nowhere."""
+    refused = int(db.execute(_REFUSED_SO_FAR, {"root": root_message_id}).scalar() or 0)
+    return refused >= int(config.AGENT_ASK_MAX_TURNS)
+
+
 def past_the_limits(db: Any, root_message_id: Any, hops: int) -> Optional[str]:
     """``hop_limit`` or ``chain_limit`` for a new ask ``hops`` deep under ``root_message_id``; None within both."""
     if hops > int(config.AGENT_ASK_MAX_HOPS):
@@ -94,4 +106,5 @@ def past_the_limits(db: Any, root_message_id: Any, hops: int) -> Optional[str]:
     return None
 
 
-__all__ = ["chain_is_full", "lock_the_chain", "lock_the_room_row", "past_the_limits", "refusal_now", "turns_caused"]
+__all__ = ["chain_is_full", "lock_the_chain", "lock_the_room_row", "past_the_limits", "refusal_now", "refusals_spent",
+           "turns_caused"]

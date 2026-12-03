@@ -9,7 +9,8 @@
   agent asking itself, an empty or over-long body, a name the room does not hold (one of another workspace, one
   of this workspace not in the room, one two agents share). Refused OUT LOUD (a message, a ``refused`` row, the
   asker told why): an asked agent that cannot answer, an asker no longer in the room, the person gone, the hop
-  limit, the chain limit.
+  limit, the chain limit. Once a chain holds ``AGENT_ASK_MAX_TURNS`` refused asks, a further refusal is told to
+  the asker and written nowhere (no line, no row, no audit row, no event).
 * ``platform_reply_to_ask``: answers an ask addressed to the caller from another turn of the same person's chain;
   refused inside the ask's own turn, for an ask to another agent, for an ask of another person's chain, and for
   one already settled.
@@ -296,6 +297,32 @@ def test_one_turn_short_of_the_chain_limit_is_still_asked(world, asks):
     answer = call(world, "ask_agent", mark(world, world.scout, root), to="Ada", body=BODY)
 
     assert answer["state"] == ASK_WAITING
+
+
+@pytest.mark.parametrize("refused_before, written", [(config.AGENT_ASK_MAX_TURNS - 1, True),
+                                                     (config.AGENT_ASK_MAX_TURNS, False)],
+                         ids=["one refusal left", "refusals spent"])
+def test_past_the_chains_refused_asks_a_refusal_is_told_and_written_nowhere(world, asks, monkeypatch,
+                                                                           refused_before, written):
+    import services.rooms.ask_store as ask_store
+
+    root = posted(world)
+    for _ in range(refused_before):
+        an_ask(world, from_agent=world.scout, to_agent=asks.bo, root=root, state=ASK_REFUSED, reason=REASON_NOT_IN_ROOM)
+    world.db.execute(text("UPDATE agents SET status = 'paused' WHERE id = :id"), {"id": asks.ada})
+    settle(world.db)
+    events = []
+    monkeypatch.setattr(ask_store, "notify_room_event", lambda db, **ids: events.append(ids))
+    before = (len(messages(world)), len(ask_rows(world)))
+
+    answer = call(world, "ask_agent", mark(world, world.scout, root), to="Ada", body=BODY)
+
+    assert answer["success"] is False and (answer["state"], answer["reason"]) == (ASK_REFUSED, REASON_AGENT_UNAVAILABLE)
+    assert parts.REFUSED_WHY[REASON_AGENT_UNAVAILABLE] in answer["error"]
+    written_now = (len(messages(world)) - before[0], len(ask_rows(world)) - before[1],
+                   len(audit_rows(world, ROOM_ASK_REFUSED)), len(events))
+    assert written_now == ((1, 1, 1, 1) if written else (0, 0, 0, 0))
+    assert (answer["ask_id"] is not None) == written
 
 
 def test_a_turn_of_another_persons_chain_asks_nothing(world, asks):

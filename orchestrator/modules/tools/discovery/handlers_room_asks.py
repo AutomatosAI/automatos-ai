@@ -13,7 +13,8 @@ made from, its checks, its words) are in ``room_ask_parts``.
   resolved against the room's roster only (``services.rooms.ask_store.record_ask``). Refused with a sentence and
   nothing saved: an empty or over-long body, a name the room does not hold, the caller itself. Refused OUT LOUD
   (a line in the room, a refused row, the asker told why): an agent that is no member or cannot answer, the
-  person gone, the hop limit, the chain limit. With ``wait_seconds`` the call waits for the reply inside the
+  person gone, the hop limit, the chain limit; once the chain holds ``AGENT_ASK_MAX_TURNS`` refused asks, a further
+  refusal is told to the asker and written nowhere. With ``wait_seconds`` the call waits for the reply inside the
   caller's turn (``services.rooms.ask_wait``); without it, the reply arrives later as a new turn.
 * ``platform_reply_to_ask(ask_id, body)``: answers an ask addressed to the caller in this room, from a turn other
   than the ask's own (``services.rooms.ask_replies``).
@@ -36,14 +37,17 @@ LATE_REPLY_LINE = " If it answers later, its reply shows in the room under the a
 
 
 def _ask_fields(ask_id: Any, state: Any, reason: Any) -> Dict[str, Any]:
-    return {"ask_id": str(ask_id), "state": state, "reason": reason}
+    return {"ask_id": str(ask_id) if ask_id is not None else None, "state": state, "reason": reason}
 
 
 def _refused_ask(ask_id: Any, state: str, reason: str, agent: str) -> Dict[str, Any]:
-    """The asker told why its ask was refused (or timed out), with the ask's id, state and reason."""
+    """The asker told why its ask was refused (or timed out), with the ask's id, state and reason. An ask refused
+    and written nowhere (``ask_id`` None) is told so."""
     why = parts.REFUSED_WHY.get(reason, "")
-    said = parts.TIMED_OUT.format(agent=agent) + LATE_REPLY_LINE if state == ASK_TIMED_OUT else \
-        parts.REFUSED.format(agent=agent, why=why)
+    if state == ASK_TIMED_OUT:
+        said = parts.TIMED_OUT.format(agent=agent) + LATE_REPLY_LINE
+    else:
+        said = (parts.REFUSED if ask_id is not None else parts.REFUSED_UNSHOWN).format(agent=agent, why=why)
     return {**refused(said, parts.REFUSED_REASON.format(why=why.rstrip("."))), **_ask_fields(ask_id, state, reason)}
 
 
@@ -61,13 +65,15 @@ async def find_agent(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict
     return {**found, "message": NOBODY_TO_ASK} if not cards else found
 
 
-def _recorded(db: Any, spot: parts.Here, to_agent_id: int, body: str, waits: bool) -> Any:
+def _recorded(db: Any, spot: parts.Here, entry: Any, body: str, waits: bool) -> Any:
     """The ask saved (accepted or refused out loud), or the refusal that left nothing behind."""
-    from services.rooms.ask_store import AskNotMade, record_ask
+    from services.rooms.ask_store import AskNotMade, AskRefusedUnwritten, record_ask
     from services.rooms.audit import RoomNotSaved
 
     try:
-        return record_ask(db, spot.room, spot.mark, to_agent_id=to_agent_id, body=body, waits=waits)
+        return record_ask(db, spot.room, spot.mark, to_agent_id=int(entry.id), body=body, waits=waits)
+    except AskRefusedUnwritten as spent:
+        return _refused_ask(None, ASK_REFUSED, spent.reason, entry.name)
     except AskNotMade as said:
         return refused(str(said), parts.NOT_SAVED_REASON)
     except RoomNotSaved:
@@ -101,7 +107,7 @@ async def ask_agent(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[
     if int(entry.id) == int(spot.mark.agent_id):
         return refused(parts.NOT_YOURSELF, SENT_WRONG)
     seconds = wait_limit(params.get("wait_seconds"))
-    ask = _recorded(db, spot, int(entry.id), body, seconds > 0)
+    ask = _recorded(db, spot, entry, body, seconds > 0)
     if isinstance(ask, dict):
         return ask
     if ask.state == ASK_REFUSED:

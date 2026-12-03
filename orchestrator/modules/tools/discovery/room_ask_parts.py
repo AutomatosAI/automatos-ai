@@ -28,6 +28,8 @@ SENT_LATER = "Asked {agent}. Its reply will come to you in the room as a new tur
 ANSWERED = "{agent} answered."
 TIMED_OUT = "{agent} did not answer in time. The ask shows in the room as timed out."
 REFUSED = "The ask to {agent} was refused: {why} It shows in the room as refused."
+REFUSED_UNSHOWN = ("The ask to {agent} was refused: {why} It is not shown in the room: this conversation has had "
+                   "all the refused asks it may.")
 REPLIED = "Your answer was sent to the room, under the ask."
 REFUSED_WHY = {
     "hop_limit": "it would go deeper than this room's chain of asks may go.",
@@ -162,5 +164,6 @@ def card(db: Any, agent: Any, score: Optional[float]) -> Dict[str, Any]:
 
 
 __all__ = ["ANSWERED", "Here", "NOT_IN_A_ROOM", "NOT_SAVED", "NOT_SAVED_REASON", "NOT_YOURSELF", "NO_BODY",
-           "NO_SUCH_AGENT", "REFUSED", "REFUSED_REASON", "REFUSED_WHY", "REPLIED", "SAME_NAME", "SENT_LATER",
-           "TIMED_OUT", "TOO_LONG", "askable", "card", "checked_body", "here", "not_in_a_room", "resolved", "scores"]
+           "NO_SUCH_AGENT", "REFUSED", "REFUSED_REASON", "REFUSED_UNSHOWN", "REFUSED_WHY", "REPLIED", "SAME_NAME",
+           "SENT_LATER", "TIMED_OUT", "TOO_LONG", "askable", "card", "checked_body", "here", "not_in_a_room",
+           "resolved", "scores"]

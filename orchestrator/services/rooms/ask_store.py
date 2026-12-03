@@ -15,7 +15,10 @@ asking agent and the person the chain acts for come from the turn's mark, never 
   (ids only, the asking agent as the actor), the room's event for the message and, for an accepted ask, its
   delivery job and its expiry job (``services.rooms.ask_jobs``).
 
-``AskNotMade`` is a refusal that leaves nothing behind (no chain this turn can ask from).
+``AskNotMade`` is a refusal that leaves nothing behind (no chain this turn can ask from). ``AskRefusedUnwritten``
+is a refused ask of a chain that already holds ``AGENT_ASK_MAX_TURNS`` refused asks (``ask_checks.refusals_spent``,
+read under the same lock): nothing is written for it, no line, no row, no audit row and no event; the asking agent
+is told the reason.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from sqlalchemy import or_
 from core.models.agent_asks import ASK_REFUSED, ASK_WAITING, AgentAsk
 from core.models.core import Message
 from services.board_events import notify_room_event
-from services.rooms.ask_checks import lock_the_chain, lock_the_room_row, past_the_limits, refusal_now
+from services.rooms.ask_checks import lock_the_chain, lock_the_room_row, past_the_limits, refusal_now, refusals_spent
 from services.rooms.audit import ACTOR_AGENT, ROOM_AGENT_ASKED, ROOM_ASK_REFUSED, audited_unsaved
 from services.rooms.messages import save_room_message
 from services.rooms.one_transaction import HeldOpen
@@ -39,6 +42,14 @@ NO_CHAIN = "This turn answers no message an ask can follow from, so nothing was 
 
 class AskNotMade(ValueError):
     """An ask refused before anything was saved."""
+
+
+class AskRefusedUnwritten(ValueError):
+    """A refused ask written nowhere: its chain has had all the refused asks it may (``reason``: its code)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -118,13 +129,17 @@ def _row(ask_id: uuid.UUID, room: Any, mark: Any, chain: Chain, message: Message
 
 def record_ask(db: Any, room: Any, mark: Any, *, to_agent_id: int, body: str, waits: bool) -> AgentAsk:
     """Save the ask of the turn ``mark`` marks, accepted or refused with its reason, in one transaction (see the
-    module docstring); the saved row. ``AskNotMade`` when nothing was saved; ``RoomNotSaved`` when its audit row
-    could not be written (nothing saved either)."""
+    module docstring); the saved row. ``AskNotMade`` when nothing was saved; ``AskRefusedUnwritten`` for a refusal
+    past the chain's refused asks (nothing saved); ``RoomNotSaved`` when its audit row could not be written (nothing
+    saved either)."""
     chain = chain_of(db, mark)
     if chain is None or not lock_the_room_row(db, room.id) or not lock_the_chain(db, room.id, chain.root_message_id):
         db.rollback()  # lets the room's row go
         raise AskNotMade(NO_CHAIN)
     reason = _reason(db, room, chain, int(mark.agent_id), int(to_agent_id))
+    if reason is not None and refusals_spent(db, chain.root_message_id):
+        db.rollback()  # lets the locks go: nothing is written
+        raise AskRefusedUnwritten(reason)
     ask_id = uuid.uuid4()
     message = _saved_message(db, room, mark, ask_id, to_agent_id, body)
     ask = _row(ask_id, room, mark, chain, message, to_agent_id, waits, reason)
@@ -141,4 +156,4 @@ def record_ask(db: Any, room: Any, mark: Any, *, to_agent_id: int, body: str, wa
     return ask
 
 
-__all__ = ["ASK_ORIGIN", "AskNotMade", "Chain", "NO_CHAIN", "ask_details", "ask_of_turn", "chain_of", "record_ask"]
+__all__ = ["ASK_ORIGIN", "AskNotMade", "AskRefusedUnwritten", "Chain", "NO_CHAIN", "ask_details", "ask_of_turn", "chain_of", "record_ask"]
