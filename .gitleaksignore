@@ -70,3 +70,9 @@ e529b36f576f03225b9a3bb7b4d45cc47033d04b:orchestrator/tests/test_prd251w2_media_
 # reader counts it once keys are kept to the install; generic-api-key matched its entropy.
 # Flagged by the #1725 history scan.
 9fe9bf6fe50742dc7e65d4599ca3e4293e6cb4b6:orchestrator/tests/test_prd287_w1_keys_kept_to_install.py:generic-api-key:43
+
+# PRD-289 W4 (US-401): the rooms capability test gives the install a made-up public host
+# under the reserved .test domain. The rule matched the constant's name beside that name.
+# Renamed in the next commit; the original line lives only in this blob. Flagged by the
+# #1740 history scan.
+f0e627958753d06cd1836d93d8deebe5b087539e:orchestrator/tests/test_prd289_w4_rooms_capability.py:generic-api-key:30
