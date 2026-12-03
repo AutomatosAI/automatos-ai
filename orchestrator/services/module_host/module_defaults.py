@@ -7,8 +7,9 @@ package's document's has a **newer default**.
 
 ``newer_defaults`` lists them for the module's row: per copy, the document's kind, key and name, the copy and the
 two versions, and each compared field whose value differs (``AGENT_FIELDS``, ``PLAYBOOK_FIELDS``), with the copy's
-value and the default's. A Playbook's steps are compared without the agent each step runs on, which a copy remaps
-to the workspace's own copies. The copy's name and model are not compared: the name may be the workspace's own
+value and the default's. A Playbook's steps are compared without the agent each step runs on (its id and its name,
+``STEP_AGENT_KEYS``), which a copy remaps to the workspace's own copies. The module's source rows and the
+workspace's copies are read once for the whole listing, not once per document. The copy's name and model are not compared: the name may be the workspace's own
 (``-copy`` on a clash), and the model is the install rule's choice (``agent_install_model``), not the document's.
 
 ``replace_default`` replaces one copy's compared fields and version with the default's, in the caller's
@@ -33,7 +34,8 @@ from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, Brought
 
 AGENT_FIELDS = ("description", "agent_type", "tags", "custom_persona_prompt", "use_custom_persona")
 PLAYBOOK_FIELDS = ("description", "steps", "inputs", "outputs", "execution_config", "required_tools", "tags")
-STEP_AGENT_KEYS = ("agent_id",)
+# What a copy remaps on each step to the workspace's own agent: never a difference from the default.
+STEP_AGENT_KEYS = ("agent_id", "agent_name")
 UNCHANGED_STATUSES = frozenset({"already_installed", "already_assigned", "skipped"})
 WORKSPACE_OWNER = "workspace"
 REPLACING = "Replacing a copy with its module's newer default"
@@ -81,9 +83,48 @@ class NewerDefault:
                            for change in self.fields]}
 
 
+@dataclass(frozen=True)
+class _Copies:
+    """The module's source rows and the workspace's copies of them, each read once for a whole listing: the source
+    agents by externalId, the source Playbooks by template id, and each source row's copy by the source's id."""
+
+    agents: Mapping[str, Agent]
+    playbooks: Mapping[str, WorkflowTemplate]
+    copies: Mapping[Tuple[str, int], Any]
+
+
+def _first_by_source(rows: Sequence[Any]) -> Dict[int, Any]:
+    first: Dict[int, Any] = {}
+    for row in rows:
+        first.setdefault(row.cloned_from_id, row)
+    return first
+
+
+def _copies(db: Session, workspace_id: Any, module_id: str) -> _Copies:
+    """``_Copies`` for the module in the workspace, in four reads, however many documents it brings."""
+    agents = module_items.source_agents(db, module_id)
+    playbooks = module_items.source_playbooks(db, module_id)
+    agent_ids = [row.id for row in agents.values()]
+    playbook_ids = [row.id for row in playbooks.values()]
+    agent_copies = _first_by_source(db.query(Agent).filter(
+        Agent.cloned_from_id.in_(agent_ids), Agent.workspace_id == workspace_id,
+        Agent.owner_type == WORKSPACE_OWNER).order_by(Agent.id).all()) if agent_ids else {}
+    playbook_copies = _first_by_source(db.query(WorkflowTemplate).filter(
+        WorkflowTemplate.cloned_from_id.in_(playbook_ids), WorkflowTemplate.workspace_id == workspace_id,
+        WorkflowTemplate.owner_type == WORKSPACE_OWNER).order_by(WorkflowTemplate.id).all()) if playbook_ids else {}
+    copies = {**{(KIND_AGENT, source): row for source, row in agent_copies.items()},
+              **{(KIND_PLAYBOOK, source): row for source, row in playbook_copies.items()}}
+    return _Copies(agents=agents, playbooks=playbooks, copies=copies)
+
+
 def newer_defaults(db: Session, workspace_id: Any, module_id: str, brought: Sequence[Brought]) -> List[NewerDefault]:
-    """Each copy in the workspace whose module document is newer (module docstring), in the package's order."""
-    found = [_newer(db, workspace_id, module_id, item) for item in brought if item.kind in (KIND_AGENT, KIND_PLAYBOOK)]
+    """Each copy in the workspace whose module document is newer (module docstring), in the package's order. The
+    module's source rows and the workspace's copies are read once (``_copies``), not once per document."""
+    documents = [item for item in brought if item.kind in (KIND_AGENT, KIND_PLAYBOOK)]
+    if not documents:
+        return []
+    known = _copies(db, workspace_id, module_id)
+    found = [_newer(db, known, module_id, item) for item in documents]
     return [newer for newer in found if newer is not None]
 
 
@@ -92,7 +133,7 @@ def replace_default(db: Session, workspace_id: Any, user_id: Optional[int], modu
     """Replace the copy of the module's ``kind`` ``key`` with its newer default (module docstring); what was
     replaced. ``DefaultRefused`` when the copy has no newer default. Flushed, never committed."""
     item = next((one for one in brought if one.kind == kind and one.key == key), None)
-    newer = _newer(db, workspace_id, module_id, item) if item is not None else None
+    newer = _newer(db, _copies(db, workspace_id, module_id), module_id, item) if item is not None else None
     if newer is None:
         raise DefaultRefused(NOTHING_NEWER.format(kind=kind))
     if kind == KIND_AGENT:
@@ -103,8 +144,8 @@ def replace_default(db: Session, workspace_id: Any, user_id: Optional[int], modu
     return replace(newer, added=added)
 
 
-def _newer(db: Session, workspace_id: Any, module_id: str, item: Brought) -> Optional[NewerDefault]:
-    copy = _copy_of(db, workspace_id, module_id, item)
+def _newer(db: Session, known: _Copies, module_id: str, item: Brought) -> Optional[NewerDefault]:
+    copy = _copy_of(known, module_id, item)
     if copy is None or copy.version == item.version:
         return None
     if item.kind == KIND_AGENT:
@@ -117,20 +158,13 @@ def _newer(db: Session, workspace_id: Any, module_id: str, item: Brought) -> Opt
                         new_version=item.version, fields=changes)
 
 
-def _copy_of(db: Session, workspace_id: Any, module_id: str, item: Brought) -> Any:
+def _copy_of(known: _Copies, module_id: str, item: Brought) -> Any:
     """The workspace's copy of the module's source row for ``item``, or None (never switched on, or no source)."""
     if item.kind == KIND_AGENT:
-        from modules.tools.discovery.cascade_installer import workspace_clone_of
-
-        source = module_items.source_agents(db, module_id).get(item.key)
-        return workspace_clone_of(db, workspace_id, source) if source is not None else None
-    source = module_items.source_playbooks(db, module_id).get(module_items.module_template_id(module_id, item.key))
-    if source is None:
-        return None
-    return (db.query(WorkflowTemplate)
-            .filter(WorkflowTemplate.cloned_from_id == source.id, WorkflowTemplate.workspace_id == workspace_id,
-                    WorkflowTemplate.owner_type == WORKSPACE_OWNER)
-            .order_by(WorkflowTemplate.id).first())
+        source = known.agents.get(item.key)
+    else:
+        source = known.playbooks.get(module_items.module_template_id(module_id, item.key))
+    return known.copies.get((item.kind, source.id)) if source is not None else None
 
 
 def _document_agent(db: Session, item: Brought) -> Dict[str, Any]:
