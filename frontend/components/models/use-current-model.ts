@@ -5,7 +5,8 @@
  * when it cannot run, why. The field reads it by name on the stored provider, with the models
  * without tool calling included, so the stored model is found whatever its facts. A model the
  * catalogue no longer lists is `missing`: retired, or outside the install lock. One outside the
- * owner's limit is found through the list read, with its reason (US-401).
+ * owner's limit is found through the list read, with its reason (US-401). One whose own provider cannot be
+ * called but which the fallback serves (R6, `served_by`) is found with the serving provider's label.
  */
 import { useQuery } from '@tanstack/react-query'
 
@@ -20,8 +21,14 @@ export type CurrentModel =
   | { status: 'none' }
   | { status: 'loading' }
   | { status: 'failed' }
-  | { status: 'found'; model: CatalogModel; group: ProviderGroupInfo | null; locked: boolean }
+  | { status: 'found'; model: CatalogModel; group: ProviderGroupInfo | null; locked: boolean; servedByLabel: string | null }
   | { status: 'missing'; locked: boolean }
+
+/** A provider's label as the answer gives it (its providers block, else its labels), else its slug. */
+export function providerLabelIn(answer: CatalogAnswer, slug: string): string {
+  const group = answer.provider_groups?.find((candidate) => candidate.provider === slug)
+  return group?.label ?? answer.provider_labels?.[slug] ?? slug
+}
 
 /**
  * The stored model in one catalogue answer: the exact id, the provider filter having run on the
@@ -34,7 +41,8 @@ export function currentFrom(answer: CatalogAnswer, modelId: string): CurrentMode
   if (!model && answer.total > answer.models.length) return { status: 'failed' }
   if (!model) return { status: 'missing', locked }
   const group = answer.provider_groups?.find((candidate) => candidate.provider === model.serving_provider) ?? null
-  return { status: 'found', model, group, locked }
+  const servedByLabel = model.served_by ? providerLabelIn(answer, model.served_by) : null
+  return { status: 'found', model, group, locked, servedByLabel }
 }
 
 /** A stored model the answer leaves out because the workspace is limited (not because it is retired). */

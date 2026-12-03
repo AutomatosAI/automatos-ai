@@ -3,8 +3,9 @@
 /**
  * PRD-287 §4.4 — the closed field: what a page shows in place of a model dropdown. It shows the
  * model's name, the provider serving it when that is not its maker, and who pays, with the line
- * under it for its state: cannot run (the server's sentence), running through another provider,
- * following the install's default, set by the install. Pressing it opens the model popup; a pick
+ * under it for its state: cannot run (the server's sentence; key refused, retired and outside the
+ * limit named first), running through another provider (the catalogue's `served_by`, R6), following
+ * the install's default, set by the install. Pressing it opens the model popup; a pick
  * calls `onChange(modelId, servingProvider)`, the pair every model save stores.
  *
  * It is a button with a label (`label` names what the model is for); the state line is its
@@ -31,8 +32,6 @@ export interface ModelFieldProps {
   onChange: (modelId: string, servingProvider: string) => void
   /** Auto follows the install's default model (it has no model of its own). */
   followsInstallDefault?: boolean
-  /** The label of the provider serving the model by fallback (R6), when the page knows it. */
-  runningThroughLabel?: string | null
   /** The install chose this model: not changeable here. */
   setByInstall?: boolean
   disabled?: boolean
@@ -82,7 +81,7 @@ export function ModelField(props: ModelFieldProps) {
   const [open, setOpen] = useState(false)
   const describedBy = useId()
   const lookup = useCurrentModel(value, purpose)
-  const view = fieldView({ value, lookup, runningThroughLabel: props.runningThroughLabel })
+  const view = fieldView({ value, lookup })
   const locked = setByInstall || disabled
   const pick = (model: CatalogModel) => onChange(model.model_id, model.serving_provider)
   return (

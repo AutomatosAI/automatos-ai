@@ -64,6 +64,11 @@ export interface CatalogModel {
   not_choosable_reason?: ModelReason | null
   /** A fact that does not bar choosing it (no tool calling, or not known). */
   note?: ModelReason | null
+  /**
+   * R6 (US-405): the provider that serves an agent already on this model while its own provider cannot be
+   * called (`openrouter`), or null. The model stays not choosable: a new choice never relies on it.
+   */
+  served_by?: string | null
 }
 
 /** One chat provider as this workspace can call it: a closed group is drawn from this. */
@@ -122,6 +127,9 @@ export const KEY_REFUSED = 'refused'
 
 /** The reason the catalogue gives a model off the owner's list while the workspace is limited (US-401). */
 export const REASON_OUTSIDE_LIMIT = 'outside_limit'
+
+/** The reason the catalogue gives a model whose provider refused the workspace's own key (D26, US-405). */
+export const REASON_KEY_REFUSED = 'key_refused'
 
 /** True when nothing bars choosing the model for the purpose asked (a note never does). */
 export function isChoosable(model: CatalogModel): boolean {

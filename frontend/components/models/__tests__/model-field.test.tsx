@@ -19,7 +19,8 @@ vi.mock('@/components/workspace-provider', () => ({
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import {
-  CHECKING_MODEL, CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, OUTSIDE_LIMIT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED, SET_BY_INSTALL,
+  CHECKING_MODEL, CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, KEY_REFUSED_STATE, OUTSIDE_LIMIT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED,
+  RETIRED_STATE, SET_BY_INSTALL, runningThrough,
 } from '../model-copy'
 import { ModelField } from '../model-field'
 import type { ModelFieldProps } from '../model-field'
@@ -105,12 +106,14 @@ describe('what the field shows', () => {
 
   it('says when the provider refused the key the model runs on', async () => {
     renderField(answer([SONNET], [{ ...ANTHROPIC, key_state: 'refused' }]))
-    expect(await status()).toHaveTextContent('The key saved for Anthropic was refused by the provider')
+    const line = await status()
+    expect(line).toHaveTextContent(`${KEY_REFUSED_STATE}. The key saved for Anthropic was refused by the provider`)
+    expect(line).toHaveAttribute('data-tone', 'problem')
   })
 
   it('says a model the catalogue no longer lists is retired, or outside the install lock', async () => {
     renderField(answer([], [ANTHROPIC]))
-    expect(await status()).toHaveTextContent(RETIRED)
+    expect(await status()).toHaveTextContent(`${RETIRED_STATE}. ${RETIRED}`)
     cleanup()
     renderField(answer([], null))
     expect(await status()).toHaveTextContent(OUTSIDE_LOCK)
@@ -139,12 +142,47 @@ describe('what the field shows', () => {
     expect(purposes).toContain('list')
   })
 
-  it('says it is running through another provider, with why', async () => {
-    const closed = model({ model_id: 'claude-sonnet', display_name: 'Claude Sonnet', callable: false, who_pays: null, choosable: false, not_choosable_reason: NO_KEY })
-    renderField(answer([closed], [ANTHROPIC]), { runningThroughLabel: 'OpenRouter' })
+  it('says it is running through the fallback, from the catalogue’s served_by, and shows no problem', async () => {
+    const OPENAI_NO_KEY = group({ provider: 'openai', label: 'OpenAI', callable: false, who_pays: null, reason: NO_KEY, key_state: null })
+    const OPENROUTER = group({ provider: 'openrouter', label: 'OpenRouter', who_pays: 'credits' })
+    const served = model({
+      model_id: 'gpt-x', display_name: 'GPT X', serving_provider: 'openai', serving_provider_label: 'OpenAI',
+      callable: false, who_pays: null, choosable: false, not_choosable_reason: NO_KEY, served_by: 'openrouter',
+    })
+    renderField(answer([served], [OPENROUTER, OPENAI_NO_KEY]), {}, { model_id: 'gpt-x', provider: 'openai' })
     const line = await status()
-    expect(line).toHaveTextContent(`Running through OpenRouter. ${NO_KEY.message}`)
+    expect(line).toHaveTextContent(runningThrough('OpenRouter', 'OpenAI'))
+    expect(line).toHaveTextContent('Running through OpenRouter (no OpenAI key).')
+    expect(line).not.toHaveTextContent(NO_KEY.message)
     expect(line).toHaveAttribute('data-tone', 'muted')
+    fireEvent.click(fieldButton())
+    const dialog = await screen.findByRole('dialog', {}, WAIT)
+    expect(within(dialog).queryByTestId('model-popup-band')).toBeNull()
+  })
+
+  it('a model the fallback would serve but the limit bars still cannot run', async () => {
+    const OPENAI_NO_KEY = group({ provider: 'openai', label: 'OpenAI', callable: false, who_pays: null, reason: NO_KEY, key_state: null })
+    const outside = model({
+      model_id: 'gpt-x', display_name: 'GPT X', serving_provider: 'openai', serving_provider_label: 'OpenAI', callable: false,
+      who_pays: null, choosable: false, served_by: 'openrouter',
+      not_choosable_reason: { code: 'outside_limit', message: 'This workspace is limited to chosen models.' },
+    })
+    renderField(answer([outside], [OPENAI_NO_KEY]), {}, { model_id: 'gpt-x', provider: 'openai' })
+    const line = await status()
+    expect(line).toHaveTextContent(`${OUTSIDE_LIMIT}. This workspace is limited to chosen models.`)
+    expect(line).toHaveAttribute('data-tone', 'problem')
+  })
+
+  it('names a key the provider refused, in the server’s sentence', async () => {
+    const sentence = 'Anthropic refused your key "Team key". Replace it in Settings, or switch off \'use my key\' for Anthropic to run on credits.'
+    const refused = model({
+      model_id: 'claude-sonnet', display_name: 'Claude Sonnet', callable: false, who_pays: null, choosable: false,
+      not_choosable_reason: { code: 'key_refused', message: sentence },
+    })
+    renderField(answer([refused], [{ ...ANTHROPIC, callable: false, key_state: 'refused' }]))
+    const line = await status()
+    expect(line).toHaveTextContent(`${KEY_REFUSED_STATE}. ${sentence}`)
+    expect(line).toHaveAttribute('data-tone', 'problem')
   })
 
   it('says Auto follows the install’s default', async () => {

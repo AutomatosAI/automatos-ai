@@ -29,6 +29,10 @@ export const RETIRED = 'This model is no longer offered. Choose another one.'
 export const OUTSIDE_LOCK = 'This install runs only the models its operator chose, and this is not one of them.'
 /** The state's name when the server's reason is `outside_limit`; the server's sentence follows it. */
 export const OUTSIDE_LIMIT = 'Outside the limit'
+/** The state's name when the provider refused the key the model runs on; the sentence follows it. */
+export const KEY_REFUSED_STATE = 'Key refused'
+/** The state's name when the catalogue no longer lists the model; RETIRED follows it. */
+export const RETIRED_STATE = 'Retired'
 export const CANNOT_RUN = 'Cannot run'
 
 export function servedBy(label: string): string {
@@ -39,8 +43,9 @@ export function keyRefused(label: string): string {
   return `The key saved for ${label} was refused by the provider, so this model cannot run.`
 }
 
-export function runningThrough(label: string): string {
-  return `Running through ${label}.`
+/** R6, in the words of the server's read of agents that cannot run: "running through OpenRouter (no OpenAI key)". */
+export function runningThrough(servedByLabel: string, ownLabel: string): string {
+  return `Running through ${servedByLabel} (no ${ownLabel} key).`
 }
 
 // The popup
