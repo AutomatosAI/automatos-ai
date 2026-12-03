@@ -95,8 +95,12 @@ export function moduleRecord(id: string, data: Record<string, FieldValue>, overr
   return { id, type: 'incident', data, withheld: [], created_at: STAMP, updated_at: STAMP, ...overrides }
 }
 
-export const INCIDENT_ONE = moduleRecord('rec-1', { summary: 'Disk full', severity: 'high', status: 'open', opened_on: '2026-12-01' })
-export const INCIDENT_TWO = moduleRecord('rec-2', { summary: 'Slow login', severity: 'low', status: 'closed' })
+/** Record ids are UUIDs, as the server makes them and as an address must name them. */
+export const RECORD_ONE = '0b6c6f2e-1d2a-4c3b-9f10-00000000a001'
+export const RECORD_TWO = '0b6c6f2e-1d2a-4c3b-9f10-00000000a002'
+
+export const INCIDENT_ONE = moduleRecord(RECORD_ONE, { summary: 'Disk full', severity: 'high', status: 'open', opened_on: '2026-12-01' })
+export const INCIDENT_TWO = moduleRecord(RECORD_TWO, { summary: 'Slow login', severity: 'low', status: 'closed' })
 
 /** A document of components under one Stack root. */
 export function documentOf(...components: readonly PageComponent[]): PageDocument {

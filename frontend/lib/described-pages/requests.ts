@@ -4,10 +4,21 @@
  * (a parser from ./parse.ts that answers null becomes one plain sentence, thrown as a plain Error, as
  * lib/modules/rows.ts does).
  */
-import { DOCUMENT_REFUSED } from './labels'
+import { DOCUMENT_REFUSED, UNSAFE_PATH_SEGMENT } from './labels'
 import type { RecordsQuery, Where } from './types'
 
 const WHERE_PREFIX = 'where.'
+/** Values that are no segment at all, or that a browser collapses into another route. */
+const NOT_A_SEGMENT: ReadonlySet<string> = new Set(['', '.', '..'])
+
+/**
+ * One segment of an API path: `value` encoded, or a plain Error for '', '.' and '..'. encodeURIComponent
+ * leaves dots alone, and the browser collapses a dot segment, so `..` would send the request elsewhere.
+ */
+export function pathSegment(value: string): string {
+  if (NOT_A_SEGMENT.has(value)) throw new Error(UNSAFE_PATH_SEGMENT)
+  return encodeURIComponent(value)
+}
 
 /** `parse(value)`, or a plain Error carrying `sentence` when the answer is not of its shape. */
 export function readAnswer<T>(value: unknown, parse: (answer: unknown) => T | null, sentence: string): T {

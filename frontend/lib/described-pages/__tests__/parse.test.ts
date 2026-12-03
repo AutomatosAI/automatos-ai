@@ -87,6 +87,14 @@ describe('the page document (§11.4)', () => {
     ['an empty Stack', withComponent('root', (c) => ({ ...c, children: [] }))],
     ['a property of the wrong type', withComponent('open', (c) => ({ ...c, type: 7 }))],
     ['an id off the grammar', withComponent('counts', (c) => ({ ...c, id: 'Counts' }))],
+    ['a type name that is a dot segment', withComponent('open', (c) => ({ ...c, type: '..' }))],
+    ['a type name with a hyphen', withComponent('open', (c) => ({ ...c, type: 'in-cident' }))],
+    ['a column name off the grammar', withComponent('open', (c) => ({ ...c, columns: ['summary', '../x'] }))],
+    ['a filter name off the grammar', withComponent('open', (c) => ({ ...c, filters: ['Severity'] }))],
+    ['a where field off the grammar', withComponent('counts', (c) => ({ ...c, tiles: [{ label: 'All', type: 'incident', where: { '..': 'x' } }] }))],
+    ['a sort field off the grammar', withComponent('open', (c) => ({ ...c, sort: { by: 'opened-on', order: 'desc' } }))],
+    ['a page id with an underscore', withComponent('open', (c) => ({ ...c, open: 'new_incident' }))],
+    ['a page id that is a dot segment', withComponent('open', (c) => ({ ...c, create: '..' }))],
     ['no root', withComponent('root', (c) => ({ ...c, id: 'top' }))],
     ['a child that does not exist', withComponent('root', (c) => ({ ...c, children: ['counts', 'open', 'ghost'] }))],
     ['a component that is nobody’s child', withComponent('root', (c) => ({ ...c, children: ['counts'] }))],
@@ -163,6 +171,17 @@ describe('the records answers (§11.3)', () => {
     expect(parseRecordsAnswer(unlabelled)?.types[0].fields[0]).toEqual({
       name: 'summary', label: 'summary', type: 'text', required: true, sensitive: false, choices: [], of: null,
     })
+  })
+
+  it('refuses a type, a field or an action whose name is off §11.1’s grammar', () => {
+    const served = wire(RECORDS)
+    const types = served.types as Json[]
+    const actions = served.actions as Json[]
+    expect(parseRecordsAnswer({ ...served, types: [{ ...types[0], name: '..' }] })).toBeNull()
+    expect(parseRecordsAnswer({ ...served, types: [{ ...types[0], fields: [{ name: 'Sum-mary', type: 'text' }] }] })).toBeNull()
+    expect(parseRecordsAnswer({ ...served, types: [{ ...types[0], fields: [{ name: 'parent', type: 'record', of: '../x' }] }] })).toBeNull()
+    expect(parseRecordsAnswer({ ...served, actions: [{ ...actions[0], name: '.' }] })).toBeNull()
+    expect(parseRecordsAnswer({ ...served, actions: [{ ...actions[0], type: 'In cident' }] })).toBeNull()
   })
 
   it('refuses a field of a type it does not know, and a count that is not a number or null', () => {

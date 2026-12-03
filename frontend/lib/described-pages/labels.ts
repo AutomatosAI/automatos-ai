@@ -10,6 +10,7 @@ export const UNREADABLE_RECORD = 'This record could not be read. Try again.'
 export const UNREADABLE_COUNT = 'This count could not be read. Try again.'
 export const UNREADABLE_COMPARISON = 'This comparison could not be read. Try again.'
 export const UNREADABLE_EXPORT = "This part of the module's records could not be read. Try again."
+export const UNSAFE_PATH_SEGMENT = 'This asks for something whose name cannot be part of an address.'
 export const UNREADABLE_DELETED = 'The answer to deleting the records could not be read. Look at the records again.'
 
 export const LOADING_DESCRIBED_PAGE = 'Loading page…'

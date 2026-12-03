@@ -14,6 +14,7 @@ import {
   UNREADABLE_COUNT,
   UNREADABLE_RECORD,
   UNREADABLE_RECORDS,
+  UNSAFE_PATH_SEGMENT,
 } from '@/lib/described-pages/labels'
 import {
   EXAMPLE_DOCUMENT,
@@ -25,6 +26,7 @@ import {
 const API_CLIENT = path.resolve(__dirname, '..', 'api-client.ts')
 const MODULE = 'automatos.example'
 const BASE = `/api/modules/${MODULE}`
+const RECORD_ID = INCIDENT_ONE.id
 const ANSWER = pageAnswer(EXAMPLE_DOCUMENT as never)
 
 /** A JSON copy of a value, as it arrives over the wire. */
@@ -54,28 +56,28 @@ describe('the records methods (§11.3)', () => {
     await expect(apiClient.countModuleRecords(MODULE, 'incident', { status: 'open', urgent: true })).resolves.toBe(2)
 
     spy.mockResolvedValue(wire(INCIDENT_ONE) as never)
-    await expect(apiClient.getModuleRecord(MODULE, 'incident', 'rec-1')).resolves.toEqual(INCIDENT_ONE)
+    await expect(apiClient.getModuleRecord(MODULE, 'incident', RECORD_ID)).resolves.toEqual(INCIDENT_ONE)
 
     expect(spy.mock.calls.map((call) => call[0])).toEqual([
       `${BASE}/records`,
       `${BASE}/records/incident?limit=25&cursor=c-2&sort=opened_on&order=desc&where.status=open`,
       `${BASE}/records/incident/count?where.status=open&where.urgent=true`,
-      `${BASE}/records/incident/rec-1`,
+      `${BASE}/records/incident/${RECORD_ID}`,
     ])
   })
 
   it('makes, changes, deletes and runs an action with the methods and bodies §11.3 names', async () => {
     const spy = answering(wire(INCIDENT_ONE))
     await apiClient.createModuleRecord(MODULE, 'incident', { summary: 'Disk full' })
-    await apiClient.changeModuleRecord(MODULE, 'incident', 'rec-1', { summary: null })
-    await apiClient.runModuleRecordAction(MODULE, 'incident', 'rec-1', 'close')
+    await apiClient.changeModuleRecord(MODULE, 'incident', RECORD_ID, { summary: null })
+    await apiClient.runModuleRecordAction(MODULE, 'incident', RECORD_ID, 'close')
     spy.mockResolvedValue(null as never)
-    await apiClient.deleteModuleRecord(MODULE, 'incident', 'rec-1')
+    await apiClient.deleteModuleRecord(MODULE, 'incident', RECORD_ID)
     expect(spy.mock.calls).toEqual([
       [`${BASE}/records/incident`, { method: 'POST', body: JSON.stringify({ data: { summary: 'Disk full' } }) }],
-      [`${BASE}/records/incident/rec-1`, { method: 'PATCH', body: JSON.stringify({ data: { summary: null } }) }],
-      [`${BASE}/records/incident/rec-1/actions/close`, { method: 'POST' }],
-      [`${BASE}/records/incident/rec-1`, { method: 'DELETE' }],
+      [`${BASE}/records/incident/${RECORD_ID}`, { method: 'PATCH', body: JSON.stringify({ data: { summary: null } }) }],
+      [`${BASE}/records/incident/${RECORD_ID}/actions/close`, { method: 'POST' }],
+      [`${BASE}/records/incident/${RECORD_ID}`, { method: 'DELETE' }],
     ])
   })
 
@@ -95,14 +97,24 @@ describe('the records methods (§11.3)', () => {
 
   it('encodes the module, the type and the record as one segment each', async () => {
     const spy = answering(wire(INCIDENT_ONE))
-    await apiClient.getModuleRecord('a/b', 'x y', '../r')
-    expect(spy.mock.calls[0][0]).toBe('/api/modules/a%2Fb/records/x%20y/..%2Fr')
+    await apiClient.getModuleRecord('a/b', 'x y', 'r/1')
+    expect(spy.mock.calls[0][0]).toBe('/api/modules/a%2Fb/records/x%20y/r%2F1')
+  })
+
+  it.each(['', '.', '..'])('refuses %j as a type, a record, an action, a page or a version, and asks nothing', async (value) => {
+    const spy = answering(wire(INCIDENT_ONE))
+    await expect(apiClient.listModuleRecords(MODULE, value)).rejects.toThrow(UNSAFE_PATH_SEGMENT)
+    await expect(apiClient.getModuleRecord(MODULE, 'incident', value)).rejects.toThrow(UNSAFE_PATH_SEGMENT)
+    await expect(apiClient.runModuleRecordAction(MODULE, 'incident', RECORD_ID, value)).rejects.toThrow(UNSAFE_PATH_SEGMENT)
+    await expect(apiClient.getModulePage(MODULE, value)).rejects.toThrow(UNSAFE_PATH_SEGMENT)
+    await expect(apiClient.decideModulePageVersion(MODULE, 'incidents', value, 'approve')).rejects.toThrow(UNSAFE_PATH_SEGMENT)
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it('throws one plain sentence for an answer off its shape', async () => {
     answering({ types: 'nope' })
     await expect(apiClient.getModuleRecordTypes(MODULE)).rejects.toThrow(UNREADABLE_RECORDS)
-    await expect(apiClient.getModuleRecord(MODULE, 'incident', 'rec-1')).rejects.toThrow(UNREADABLE_RECORD)
+    await expect(apiClient.getModuleRecord(MODULE, 'incident', RECORD_ID)).rejects.toThrow(UNREADABLE_RECORD)
     await expect(apiClient.countModuleRecords(MODULE, 'incident')).rejects.toThrow(UNREADABLE_COUNT)
   })
 })

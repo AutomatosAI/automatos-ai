@@ -1,8 +1,9 @@
 /**
  * PRD-288 §11.3 and §11.6 — the module records and page answers, checked where they enter the browser.
  *
- * Each reader answers the value in its own shape, or null for anything else; the API client turns a null
- * into one plain sentence (./answers.ts). A page answer whose document this catalogue cannot draw is null
+ * Each reader answers the value in its own shape, or null for anything else (a type's, a field's and an
+ * action's name held to §11.1's grammar, as the server holds them); the API client turns a null
+ * into one plain sentence (./requests.ts). A page answer whose document this catalogue cannot draw is null
  * whole (./parse-document.ts), as is one from another catalogue.
  */
 import {
@@ -15,7 +16,7 @@ import {
   isStringOrNull,
   parseAll,
 } from './guards'
-import { parsePageDocument } from './parse-document'
+import { isName, parsePageDocument } from './parse-document'
 import {
   CATALOGUE_ID,
   type FieldType,
@@ -48,10 +49,10 @@ function parseStrings(value: unknown): readonly string[] | null {
 
 /** A field as the server serves it; a field with no label of its own shows its name (§11.1). */
 export function parseRecordField(value: unknown): RecordField | null {
-  if (!isRecord(value) || !isNonEmptyString(value.name) || !FIELD_TYPES.has(value.type)) return null
+  if (!isRecord(value) || !isName(value.name) || !FIELD_TYPES.has(value.type)) return null
   const choices = value.choices === undefined || value.choices === null ? [] : parseStrings(value.choices)
   const of = value.of === undefined ? null : value.of
-  if (choices === null || !isStringOrNull(of)) return null
+  if (choices === null || !(of === null || isName(of))) return null
   if (!isBoolean(value.required ?? false) || !isBoolean(value.sensitive ?? false)) return null
   return Object.freeze({
     name: value.name,
@@ -70,7 +71,7 @@ function hasTypeFlags(value: Fields): boolean {
 }
 
 function parseTypeView(value: unknown): RecordTypeView | null {
-  if (!isRecord(value) || !isNonEmptyString(value.name) || !isString(value.title) || !hasTypeFlags(value)) return null
+  if (!isRecord(value) || !isName(value.name) || !isName(value.title) || !hasTypeFlags(value)) return null
   const fields = parseAll(value.fields, parseRecordField)
   if (fields === null) return null
   return Object.freeze({
@@ -86,7 +87,7 @@ function parseTypeView(value: unknown): RecordTypeView | null {
 }
 
 function parseActionView(value: unknown): RecordActionView | null {
-  if (!isRecord(value) || !isNonEmptyString(value.name) || !isNonEmptyString(value.type)) return null
+  if (!isRecord(value) || !isName(value.name) || !isName(value.type)) return null
   const confirm = value.confirm === undefined ? null : value.confirm
   if (!isStringOrNull(confirm) || !isBoolean(value.can_run)) return null
   const label = isNonEmptyString(value.label) ? value.label : value.name

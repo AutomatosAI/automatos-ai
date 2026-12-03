@@ -25,7 +25,10 @@ import {
 } from './guards'
 import { PAGE_FORMAT, type ComponentName, type PageComponent, type PageDocument, type SortBy, type TileSpec, type Where } from './types'
 
+/** A component's id, and a page's id (`open`, `create`, `then`): the grammar the server holds them to. */
 export const COMPONENT_ID_GRAMMAR = /^[a-z][a-z0-9-]{0,31}$/
+/** A record type's, a field's and an action's name (§11.1). */
+export const NAME_GRAMMAR = /^[a-z][a-z0-9_]{0,31}$/
 export const ROOT_ID = 'root'
 export const MAX_COMPONENTS = 40
 
@@ -56,30 +59,50 @@ function keysOf(...props: string[]): ReadonlySet<string> {
   return new Set(['id', 'component', ...props])
 }
 
+/** A type's, a field's or an action's name. */
+export function isName(value: unknown): value is string {
+  return isString(value) && NAME_GRAMMAR.test(value)
+}
+
+/** A component's or a page's id. */
+export function isComponentId(value: unknown): value is string {
+  return isString(value) && COMPONENT_ID_GRAMMAR.test(value)
+}
+
 /** Absent, or present and passing `check`. JSON has no undefined, so a null is a wrong shape. */
 function absentOr(value: unknown, check: (item: unknown) => boolean): boolean {
   return value === undefined || check(value)
 }
 
+/** `min` to `max` names, each of the names' grammar; null otherwise. */
+function parseFieldNames(value: unknown, min: number, max: number): readonly string[] | null {
+  const names = parseNames(value, min, max)
+  return names !== null && names.every(isName) ? names : null
+}
+
 function isWhere(value: unknown): value is Where {
   if (!isRecord(value)) return false
-  return Object.entries(value).every(
-    ([field, item]) => field.length > 0 && (isString(item) || isBoolean(item) || isFiniteNumber(item)),
-  )
+  return Object.entries(value).every(([field, item]) => isName(field) && (isString(item) || isBoolean(item) || isFiniteNumber(item)))
 }
 
 function isSort(value: unknown): value is SortBy {
-  return isRecord(value) && hasOnlyKeys(value, SORT_KEYS) && isNonEmptyString(value.by) && SORT_ORDERS.has(value.order)
+  return isRecord(value) && hasOnlyKeys(value, SORT_KEYS) && isName(value.by) && SORT_ORDERS.has(value.order)
 }
 
 function parseTile(value: unknown): TileSpec | null {
   if (!isRecord(value) || !hasOnlyKeys(value, TILE_KEYS)) return null
-  if (!isNonEmptyString(value.label) || !isNonEmptyString(value.type) || !absentOr(value.where, isWhere)) return null
+  if (!isNonEmptyString(value.label) || !isName(value.type) || !absentOr(value.where, isWhere)) return null
   return { label: value.label, type: value.type, ...(value.where === undefined ? {} : { where: value.where as Where }) }
 }
 
+/** An optional field or action name. */
 function optionalName(value: unknown): boolean {
-  return absentOr(value, isNonEmptyString)
+  return absentOr(value, isName)
+}
+
+/** An optional page id. */
+function optionalPage(value: unknown): boolean {
+  return absentOr(value, isComponentId)
 }
 
 /** The present optional keys of `fields`, copied as they are (each already checked). */
@@ -105,28 +128,29 @@ const readTiles: Reader = (fields, id) => {
 }
 
 const readRecordList: Reader = (fields, id) => {
-  const columns = parseNames(fields.columns, ...LIMITS.listColumns)
-  const filtersOk = absentOr(fields.filters, (value) => parseNames(value, ...LIMITS.filters) !== null)
-  const namesOk = [fields.of, fields.open, fields.create].every(optionalName)
-  if (!isNonEmptyString(fields.type) || columns === null || !filtersOk || !namesOk) return null
+  const columns = parseFieldNames(fields.columns, ...LIMITS.listColumns)
+  const filtersOk = absentOr(fields.filters, (value) => parseFieldNames(value, ...LIMITS.filters) !== null)
+  const namesOk = optionalName(fields.of) && optionalPage(fields.open) && optionalPage(fields.create)
+  if (!isName(fields.type) || columns === null || !filtersOk || !namesOk) return null
   if (!absentOr(fields.where, isWhere) || !absentOr(fields.sort, isSort)) return null
-  return { id, component: 'RecordList', type: fields.type, columns, ...present(fields, ['filters', 'where', 'of', 'sort', 'open', 'create']) } as PageComponent
+  const optional = present(fields, ['filters', 'where', 'of', 'sort', 'open', 'create'])
+  return { id, component: 'RecordList', type: fields.type, columns, ...optional } as PageComponent
 }
 
 const readRecord: Reader = (fields, id) => {
-  const names = parseNames(fields.fields, ...LIMITS.fields)
-  if (!isNonEmptyString(fields.type) || names === null) return null
+  const names = parseFieldNames(fields.fields, ...LIMITS.fields)
+  if (!isName(fields.type) || names === null) return null
   return { id, component: 'Record', type: fields.type, fields: names }
 }
 
 const readRecordForm: Reader = (fields, id) => {
-  const names = parseNames(fields.fields, ...LIMITS.fields)
-  if (!isNonEmptyString(fields.type) || names === null || !optionalName(fields.then)) return null
+  const names = parseFieldNames(fields.fields, ...LIMITS.fields)
+  if (!isName(fields.type) || names === null || !optionalPage(fields.then)) return null
   return { id, component: 'RecordForm', type: fields.type, fields: names, ...present(fields, ['then']) } as PageComponent
 }
 
 const readTimeline: Reader = (fields, id) => {
-  const named = [fields.type, fields.at, fields.title].every(isNonEmptyString)
+  const named = [fields.type, fields.at, fields.title].every(isName)
   if (!named || !optionalName(fields.body) || !optionalName(fields.of)) return null
   const { type, at, title } = fields as { type: string; at: string; title: string }
   return { id, component: 'Timeline', type, at, title, ...present(fields, ['body', 'of']) } as PageComponent
@@ -137,7 +161,7 @@ const readButton: Reader = (fields, id) => {
   const hasAction = fields.action !== undefined
   const hasOpen = fields.open !== undefined
   if (!isNonEmptyString(fields.label) || hasAction === hasOpen) return null
-  if (!optionalName(fields.action) || !optionalName(fields.open)) return null
+  if (!optionalName(fields.action) || !optionalPage(fields.open)) return null
   return { id, component: 'Button', label: fields.label, ...present(fields, ['action', 'open']) } as PageComponent
 }
 
@@ -162,7 +186,7 @@ function isComponentName(value: unknown): value is ComponentName {
 /** One component, or null when its name, its id, its keys or any of its values is off the catalogue. */
 export function parsePageComponent(value: unknown): PageComponent | null {
   if (!isRecord(value) || !isComponentName(value.component)) return null
-  if (!isString(value.id) || !COMPONENT_ID_GRAMMAR.test(value.id)) return null
+  if (!isComponentId(value.id)) return null
   const entry = CATALOGUE[value.component]
   return hasOnlyKeys(value, entry.keys) ? entry.read(value, value.id) : null
 }
