@@ -225,7 +225,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # read without scanning the table. No column, no row.
 # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto it — chat_members.muted
 # (BOOLEAN NOT NULL DEFAULT false) and the push-type CHECK widened to room_mention.
-EXPECTED_HEAD = "prd289_w4_room_mute_20261203"
+# 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto that — the agent_asks table
+# (an agent's ask of another agent in a room).
+EXPECTED_HEAD = "prd289_w2_agent_asks_20261203"
 
 
 def _literal(node: ast.AST):

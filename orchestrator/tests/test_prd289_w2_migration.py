@@ -1,6 +1,6 @@
 """PRD-289 Wave 2 (US-201, §5.5): prd289_w2_agent_asks_20261203, the wave's one migration.
 
-* The revision chains onto ``messages_chat_created_index_20261203`` and sits under the one head: it is the
+* The revision chains onto ``prd289_w4_room_mute_20261203`` and sits under the one head: it is the
   head, or an ancestor of it (another revision may chain onto it later; then only this file's ``PARENT`` and
   the head pins move). Both head pins name it in their history.
 * Its upgrade makes ``agent_asks`` ``IF NOT EXISTS`` (``created_at`` by ``clock_timestamp()``, the state kept
@@ -34,7 +34,7 @@ from core.models.agent_asks import AgentAsk
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd289_w2_agent_asks_20261203", "messages_chat_created_index_20261203"
+REVISION, PARENT = "prd289_w2_agent_asks_20261203", "prd289_w4_room_mute_20261203"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 INDEXES = {

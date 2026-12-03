@@ -33,13 +33,13 @@ The downgrade removes the table, with its rows: an ask is the room's record of w
 message stays in the room.
 
 Revision ID: prd289_w2_agent_asks_20261203
-Revises: messages_chat_created_index_20261203
+Revises: prd289_w4_room_mute_20261203
 Create Date: 2026-12-03
 """
 from alembic import op
 
 revision = "prd289_w2_agent_asks_20261203"
-down_revision = "messages_chat_created_index_20261203"
+down_revision = "prd289_w4_room_mute_20261203"
 branch_labels = None
 depends_on = None
 

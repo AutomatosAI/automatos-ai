@@ -2,7 +2,7 @@
 
 * The revision chains onto ``prd287_w1_key_state_and_facts_20261202``; PRD-287 Wave 2's
   ``prd287_w2_suggested_model_20261202`` chains onto it, PRD-289 Wave 1's ``prd289_w1_rooms_20261202``
-  onto that, and ``messages_chat_created_index_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, the one head both head pins name
+  onto that, and ``messages_chat_created_index_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade creates ``module_packages`` and ``workspace_modules`` and adds ``sdk_api_keys.module_id``
   and its index, each only when missing, writing no row; its downgrade drops exactly those.
@@ -33,7 +33,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd288_w1_module_host_20261202", "prd287_w1_key_state_and_facts_20261202"
 CHILD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on this one
-HEAD = "prd289_w4_room_mute_20261203"  # PRD-289 Wave 4's room mute, on the messages chat index, on PRD-289 Wave 1's, on CHILD
+HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on the messages chat index, on PRD-289 Wave 1's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_packages", "workspace_modules")
 KEY_INDEX = "ix_sdk_api_keys_module_id"
@@ -93,7 +93,7 @@ def test_the_revision_chains_onto_prd287_w1_and_prd287_w2_chains_onto_it():
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-287 Wave 2 chained prd287_w2_suggested_model_20261202 onto this revision, and PRD-289 Wave 1
-    # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, prd289_w4_room_mute_20261203 onto that, so the one head
+    # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, so the one head
     # is the messages chat index's (tests/test_messages_chat_created_index_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
