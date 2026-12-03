@@ -2563,6 +2563,8 @@ class Config:
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
     # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
     # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
+    # A mention's push (Wave 4) also needs Redis (REDIS_URL) for its once-only mark: without Redis no
+    # mention push is sent and a warning is logged; the mention is still in the room.
     ROOMS_ENABLED: bool = os.getenv("ROOMS_ENABLED", "false").strip().lower() == "true"
     # The most active members a room holds, people and agents together; of them, the most agents.
     ROOM_MAX_MEMBERS: int = int(os.getenv("ROOM_MAX_MEMBERS", "50"))
