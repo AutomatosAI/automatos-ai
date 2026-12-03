@@ -8,7 +8,6 @@ Extended workflow API with live progress tracking, real-time updates, and advanc
 
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, BackgroundTasks
-from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, joinedload, attributes
 from sqlalchemy import and_, or_, func, desc
 from datetime import datetime, timedelta
@@ -30,6 +29,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.task_runner import get_task_runner, AgentTask, TaskType, TaskPriority
 from core.auth.dependencies import RequestContext
+from core.security.workspace_scope import agent_in_workspace
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/workflows", tags=["workflow-enhanced"])
@@ -528,14 +528,17 @@ def delete_workflow(workflow_id: int, ctx: RequestContext = Depends(get_request_
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.delete("/cleanup/old", dependencies=[Depends(require_workspace_permission("missions:delete"))])
-def cleanup_old_workflows(days: int = 30, db: Session = Depends(get_db)):
-    """Delete workflows older than specified days"""
-    from datetime import datetime, timedelta
+def cleanup_old_workflows(days: int = 30, ctx: RequestContext = Depends(get_request_context_hybrid),
+                          db: Session = Depends(get_db)):
+    """Delete the caller's workspace's workflows older than ``days`` days, with their executions."""
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=days)
-        
-        # Find old workflows
-        old_workflows = db.query(Workflow).filter(Workflow.created_at < cutoff_date).all()
+
+        # Find this workspace's old workflows
+        old_workflows = db.query(Workflow).filter(
+            Workflow.workspace_id == ctx.workspace_id,
+            Workflow.created_at < cutoff_date,
+        ).all()
         
         if not old_workflows:
             return {
@@ -559,23 +562,25 @@ def cleanup_old_workflows(days: int = 30, db: Session = Depends(get_db)):
         db.query(WorkflowExecution).filter(WorkflowExecution.workflow_id.in_(workflow_ids)).delete(synchronize_session=False)
         
         # Delete workflows
-        db.query(Workflow).filter(Workflow.id.in_(workflow_ids)).delete(synchronize_session=False)
-        
+        db.query(Workflow).filter(
+            Workflow.id.in_(workflow_ids), Workflow.workspace_id == ctx.workspace_id
+        ).delete(synchronize_session=False)
+
         db.commit()
-        
-        logger.info(f"Deleted {deleted_count} workflows older than {days} days")
-        
+
+        logger.info(f"Deleted {deleted_count} workflows older than {days} days in workspace {ctx.workspace_id}")
+
         # Real-time updates now handled via SSE/AI SDK streaming (stream_manager)
         # Legacy WebSocket broadcast removed
-        
+
         return {
             "message": f"Successfully deleted {deleted_count} workflows",
             "deleted_count": deleted_count,
             "days": days,
             "workflow_ids": workflow_ids
         }
-    except Exception as e:
-        logger.error(f"Error cleaning up old workflows: {e}")
+    except Exception:
+        logger.exception("Error cleaning up old workflows")
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -834,8 +839,8 @@ def _get_workflow_dashboard_stats_activity(db: Session, workspace_id: Any) -> Di
     """Agent utilization, the last week's executions, workflows by type and the last 30
     days' executions per day (get_workflow_dashboard_stats)."""
     # Agent utilization
-    total_agents = db.query(Agent).count()
-    active_agents = db.query(Agent).filter(Agent.status == 'active').count()
+    total_agents = db.query(Agent).filter(Agent.workspace_id == workspace_id).count()
+    active_agents = db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.status == 'active').count()
     agent_utilization = (active_agents / max(total_agents, 1)) * 100
     
     # Recent activity (last 7 days)
@@ -847,12 +852,12 @@ def _get_workflow_dashboard_stats_activity(db: Session, workspace_id: Any) -> Di
     
     # Workflow type breakdown
     workflow_types = {}
-    workflows = db.query(Workflow).all()
+    workflows = db.query(Workflow).filter(Workflow.workspace_id == workspace_id).all()
     for workflow in workflows:
         wf_def = workflow.workflow_definition or {}
         wf_type = wf_def.get('category', 'General')
         workflow_types[wf_type] = workflow_types.get(wf_type, 0) + 1
-    
+
     # Performance trends (last 30 days)
     thirty_days_ago = datetime.now() - timedelta(days=30)
     daily_executions = db.query(
@@ -924,8 +929,8 @@ def get_workflow_dashboard_stats(ctx: RequestContext = Depends(get_request_conte
         # Basic workflow counts
         total_workflows = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id).count()
         active_workflows = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id, Workflow.status == WorkflowStatus.ACTIVE.value).count()
-        draft_workflows = db.query(Workflow).filter(Workflow.status == WorkflowStatus.DRAFT.value).count()
-        archived_workflows = db.query(Workflow).filter(Workflow.status == WorkflowStatus.ARCHIVED.value).count()
+        draft_workflows = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id, Workflow.status == WorkflowStatus.DRAFT.value).count()
+        archived_workflows = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id, Workflow.status == WorkflowStatus.ARCHIVED.value).count()
         workflow_counts = {
             "total_workflows": total_workflows,
             "active_workflows": active_workflows,
@@ -935,9 +940,9 @@ def get_workflow_dashboard_stats(ctx: RequestContext = Depends(get_request_conte
         executions = _get_workflow_dashboard_stats_executions(db, ctx.workspace_id)
         activity = _get_workflow_dashboard_stats_activity(db, ctx.workspace_id)
         return _get_workflow_dashboard_stats_payload(workflow_counts, executions, activity)
-        
-    except Exception as e:
-        logger.error(f"Error getting workflow dashboard stats: {e}")
+
+    except Exception:
+        logger.exception("Error getting workflow dashboard stats")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 def _get_workflow_live_progress_steps(progress: int) -> List[Dict[str, str]]:
@@ -1053,6 +1058,25 @@ def get_workflow_live_progress(workflow_id: int, ctx: RequestContext = Depends(g
         logger.error(f"Error getting live progress for workflow {workflow_id}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
+def _execute_workflow_advanced_agent_id(db: Session, workspace_id: Any, agent_id: Any) -> Any:
+    """The agent that runs the execution (execute_workflow_advanced).
+
+    A named agent runs only when it may serve this workspace (the workspace's own agents
+    and the platform's system agents), else 404. With none named, the workspace's first
+    active agent runs, else 400.
+    """
+    if agent_id:
+        if not agent_in_workspace(db, agent_id, workspace_id):
+            raise HTTPException(status_code=404, detail="Agent not found")
+        return agent_id
+    agent = db.query(Agent).filter(
+        Agent.workspace_id == workspace_id, Agent.status == 'active'
+    ).order_by(Agent.id).first()
+    if not agent:
+        raise HTTPException(status_code=400, detail="No active agents available")
+    return agent.id
+
+
 @router.post("/{workflow_id}/execute-advanced", dependencies=[Depends(require_workspace_permission("missions:execute"))])
 async def execute_workflow_advanced(
     workflow_id: int,
@@ -1068,18 +1092,8 @@ async def execute_workflow_advanced(
         if not workflow:
             raise HTTPException(status_code=404, detail="Workflow not found")
         
-        # Get agent (use first available if not specified)
-        agent_id = execution_data.get('agent_id')
-        if not agent_id:
-            agent = db.query(Agent).filter(Agent.status == 'active').first()
-            if not agent:
-                raise HTTPException(status_code=400, detail="No active agents available")
-            agent_id = agent.id
-        else:
-            agent = db.query(Agent).filter(Agent.id == agent_id).first()
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found")
-        
+        agent_id = _execute_workflow_advanced_agent_id(db, ctx.workspace_id, execution_data.get('agent_id'))
+
         # Create execution record
         execution = WorkflowExecution(
             workflow_id=workflow_id,
@@ -1141,9 +1155,9 @@ async def execute_workflow_advanced(
         
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"Error executing workflow {workflow_id}: {e}")
+        logger.exception(f"Error executing workflow {workflow_id}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 # PRD-172 F006: the legacy PRD-125 workflow-execute surface was DELETED here.
@@ -1158,18 +1172,30 @@ async def execute_workflow_advanced(
 # canonical execution path (CLAUDE.md §5/§10). The workspace-scoped
 # `POST /{workflow_id}/execute-advanced` (execute_workflow_advanced) remains.
 
+def _execution_of_workspace(db: Session, execution_id: int, workspace_id: Any) -> WorkflowExecution:
+    """The workspace's own execution with this id, else 404 "Execution not found"."""
+    execution = db.query(WorkflowExecution).filter(
+        WorkflowExecution.id == execution_id,
+        WorkflowExecution.workspace_id == workspace_id,
+    ).first()
+    if not execution:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    return execution
+
+
 @router.get("/executions/")
 def list_executions(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     workflow_id: Optional[int] = None,
     status: Optional[str] = None,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """List all workflow executions with filtering"""
+    """List the caller's workspace's workflow executions, newest first, with filtering"""
     try:
-        query = db.query(WorkflowExecution)
-        
+        query = db.query(WorkflowExecution).filter(WorkflowExecution.workspace_id == ctx.workspace_id)
+
         # Apply filters
         if workflow_id:
             query = query.filter(WorkflowExecution.workflow_id == workflow_id)
@@ -1197,8 +1223,8 @@ def list_executions(
             "skip": skip,
             "limit": limit
         }
-    except Exception as e:
-        logger.error(f"Error listing executions: {e}")
+    except Exception:
+        logger.exception("Error listing executions")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 # PRD-172 F006: `POST /executions/` (create_execution) deleted — it delegated
@@ -1206,13 +1232,12 @@ def list_executions(
 # deletion note above). Executions are created inside execute_workflow_advanced.
 
 @router.get("/executions/{execution_id}")
-def get_execution_status(execution_id: int, db: Session = Depends(get_db)):
-    """Get workflow execution status"""
+def get_execution_status(execution_id: int, ctx: RequestContext = Depends(get_request_context_hybrid),
+                         db: Session = Depends(get_db)):
+    """The status of one of the caller's workspace's workflow executions"""
     try:
-        execution = db.query(WorkflowExecution).filter(WorkflowExecution.id == execution_id).first()
-        if not execution:
-            raise HTTPException(status_code=404, detail="Execution not found")
-        
+        execution = _execution_of_workspace(db, execution_id, ctx.workspace_id)
+
         return {
             "id": execution.id,
             "workflow_id": execution.workflow_id,
@@ -1225,18 +1250,17 @@ def get_execution_status(execution_id: int, db: Session = Depends(get_db)):
         
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Error getting execution status {execution_id}: {e}")
+    except Exception:
+        logger.exception(f"Error getting execution status {execution_id}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.post("/executions/{execution_id}/cancel", dependencies=[Depends(require_workspace_permission("missions:execute"))])
-def cancel_execution(execution_id: int, db: Session = Depends(get_db)):
-    """Cancel a running workflow execution"""
+def cancel_execution(execution_id: int, ctx: RequestContext = Depends(get_request_context_hybrid),
+                     db: Session = Depends(get_db)):
+    """Cancel a running or pending execution of the caller's workspace"""
     try:
-        execution = db.query(WorkflowExecution).filter(WorkflowExecution.id == execution_id).first()
-        if not execution:
-            raise HTTPException(status_code=404, detail="Execution not found")
-        
+        execution = _execution_of_workspace(db, execution_id, ctx.workspace_id)
+
         # Check if execution is cancellable (running or pending)
         if execution.status not in [ExecutionStatus.RUNNING.value, ExecutionStatus.PENDING.value]:
             return {
@@ -1249,14 +1273,15 @@ def cancel_execution(execution_id: int, db: Session = Depends(get_db)):
         execution.status = ExecutionStatus.CANCELLED.value
         execution.completed_at = datetime.now()
         
-        # Add cancellation metadata to output_data
-        if not execution.output_data:
-            execution.output_data = {}
-        execution.output_data["cancellation"] = {
-            "cancelled_at": datetime.now().isoformat(),
-            "reason": "User requested cancellation"
+        # Add cancellation metadata to output_data (a new dict, so the JSON column saves it)
+        execution.output_data = {
+            **(execution.output_data or {}),
+            "cancellation": {
+                "cancelled_at": datetime.now().isoformat(),
+                "reason": "User requested cancellation"
+            },
         }
-        
+
         db.commit()
         db.refresh(execution)
         
@@ -1271,200 +1296,15 @@ def cancel_execution(execution_id: int, db: Session = Depends(get_db)):
         
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Error cancelling execution {execution_id}: {e}")
+    except Exception:
+        logger.exception(f"Error cancelling execution {execution_id}")
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _hand_back_the_connection(db: Session) -> None:
-    """F105: a stream route is done with the database once it has checked the execution.
-
-    The streams below read no database, but FastAPI closes the request's ``get_db``
-    session (the permission check's too) only when the response ends, so its pooled
-    connection sat idle in transaction for as long as the stream stayed open. Ending the
-    transaction gives it back now; ``get_db`` still closes the session afterwards. The
-    routes are plain ``def``s (threadpool), so this runs off the event loop.
-    """
-    db.rollback()
-
-
-@router.get("/executions/{execution_id}/stream")
-def stream_execution_updates(execution_id: int, db: Session = Depends(get_db)):
-    """
-    SSE stream for real-time workflow execution updates (PRD-28).
-    
-    Replaces WebSocket + Redis + Polling architecture with direct SSE streaming.
-    < 500ms latency, no polling required, smooth progressive updates.
-    
-    Usage (Frontend):
-        const eventSource = new EventSource(`/api/workflows/executions/${id}/stream`);
-        eventSource.onmessage = (event) => {
-            const update = JSON.parse(event.data);
-            // Handle update...
-        };
-    
-    Event types:
-        - connected: Initial connection confirmation
-        - subtask_update: Subtask execution update with FULL details
-        - execution_log: Structured log event (not truncated)
-        - workflow_complete: Final workflow completion
-        - error: Error event
-    """
-    # Verify execution exists
-    execution = db.query(WorkflowExecution).filter(WorkflowExecution.id == execution_id).first()
-    if not execution:
-        raise HTTPException(status_code=404, detail="Execution not found")
-    
-    logger.info(f"🚀 Starting SSE stream for execution {execution_id}")
-    _hand_back_the_connection(db)
-
-    try:
-        from consumers.workflows.streaming import stream_workflow_execution
-        
-        return StreamingResponse(
-            stream_workflow_execution(execution_id),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",  # Disable nginx buffering
-                "Access-Control-Allow-Origin": "*",  # CORS for SSE
-            }
-        )
-    except Exception as e:
-        logger.error(f"❌ Error creating SSE stream for execution {execution_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.get("/executions/{execution_id}/stream/aisdk")
-def stream_execution_aisdk(execution_id: int, db: Session = Depends(get_db)):
-    """
-    AI SDK stream for real-time workflow execution updates.
-    
-    Uses Vercel AI SDK Data Stream Protocol:
-    - 0:"text" -> Text delta
-    - d:{"key":"val"} -> Data payload
-    - e:{"err":"msg"} -> Error
-    
-    Usage (Frontend with @ai-sdk/react):
-        const { messages, data } = useChat({
-            api: '/api/workflow/stream',
-            body: { executionId }
-        })
-    """
-    # Verify execution exists
-    execution = db.query(WorkflowExecution).filter(WorkflowExecution.id == execution_id).first()
-    if not execution:
-        raise HTTPException(status_code=404, detail="Execution not found")
-
-    # CRITICAL: Don't stream if execution already finished
-    if execution.status in ['completed', 'failed', 'cancelled']:
-        logger.warning(f"⚠️  Attempted to stream already finished execution {execution_id} (status: {execution.status})")
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "Execution already finished",
-                "status": execution.status,
-                "execution_id": execution_id,
-                "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
-                "message": "Cannot stream a completed execution. Please start a new execution."
-            }
-        )
-
-    logger.info(f"🚀 Starting AI SDK stream for execution {execution_id} (status: {execution.status})")
-    _hand_back_the_connection(db)
-
-    try:
-        from consumers.workflows.streaming import stream_workflow_as_aisdk
-
-        return StreamingResponse(
-            stream_workflow_as_aisdk(execution_id),
-            media_type="text/plain; charset=utf-8",
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",  # Disable nginx buffering
-                "Transfer-Encoding": "chunked",  # Force chunked transfer
-                "x-vercel-ai-data-stream": "v1",
-                "Access-Control-Allow-Origin": "*",
-            }
-        )
-    except Exception as e:
-        logger.error(f"❌ Error creating AI SDK stream for execution {execution_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.post("/stream", dependencies=[Depends(require_workspace_permission("missions:execute"))])
-def stream_workflow_chat(request: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
-    """
-    AI SDK compatible streaming endpoint for useChat hook.
-    
-    This endpoint is designed to work with Vercel AI SDK's useChat hook:
-    
-    Frontend Usage:
-        const { messages, data } = useChat({
-            api: '/api/workflows/stream',
-            body: { executionId: 123 }
-        })
-    
-    Accepts:
-        { executionId: number }
-    
-    Returns:
-        AI SDK Data Stream Protocol (text/plain with x-vercel-ai-data-stream header)
-        - 0:"text" -> Text deltas for stage updates
-        - d:{...}  -> Data payloads for structured info
-        - e:{...}  -> Error events
-    """
-    # Extract execution ID from request body
-    execution_id = request.get("executionId")
-    if not execution_id:
-        raise HTTPException(status_code=400, detail="executionId is required in request body")
-    
-    # Verify execution exists
-    execution = db.query(WorkflowExecution).filter(WorkflowExecution.id == execution_id).first()
-    if not execution:
-        raise HTTPException(status_code=404, detail=f"Execution {execution_id} not found")
-
-    # CRITICAL: Don't stream if execution already finished
-    if execution.status in ['completed', 'failed', 'cancelled']:
-        logger.warning(f"⚠️  Attempted to stream already finished execution {execution_id} (status: {execution.status})")
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "Execution already finished",
-                "status": execution.status,
-                "execution_id": execution_id,
-                "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
-                "message": "Cannot stream a completed execution. Please start a new execution."
-            }
-        )
-
-    logger.info(f"🚀 Starting AI SDK chat stream for execution {execution_id} (status: {execution.status})")
-    _hand_back_the_connection(db)
-
-    try:
-        from consumers.workflows.streaming import stream_workflow_as_aisdk
-
-        return StreamingResponse(
-            stream_workflow_as_aisdk(execution_id),
-            media_type="text/plain; charset=utf-8",
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",  # Disable nginx buffering
-                "Transfer-Encoding": "chunked",  # Force chunked transfer
-                "x-vercel-ai-data-stream": "v1",
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "POST, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type",
-            }
-        )
-    except Exception as e:
-        logger.error(f"❌ Error creating AI SDK chat stream for execution {execution_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
+# The run streams were deleted here: `GET /executions/{execution_id}/stream`,
+# `GET /executions/{execution_id}/stream/aisdk` and `POST /stream`. No screen of the
+# web app opened them.
 
 
 async def execute_workflow_with_progress(execution_id: int, options: Dict[str, Any]):
