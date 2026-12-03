@@ -1020,17 +1020,17 @@ def _update_agent_identity(db: Session, ctx: RequestContext, agent: Agent, agent
     _apply_agent_org_update(db, ctx.workspace_id, agent, agent_update)  # #831: team / reports_to_id
 
     if agent_update.status is not None:
-        _refuse_while_module_off(db, agent, agent_update.status.value)
-        agent.status = agent_update.status.value
+        _set_status(db, agent, agent_update.status.value)
 
 
-def _refuse_while_module_off(db: Session, agent: Agent, new_status: str) -> None:
-    """PRD-290 US-103: an agent its module paused stays paused while the module is off (409, in its words)."""
-    from services.module_host.module_paused import activation_refusal
+def _set_status(db: Session, agent: Agent, new_status: str) -> None:
+    """PRD-290 US-103: the one status setter; a status that belongs to the agent's module is a 409, in its words."""
+    from services.agent_status import StatusRefused, set_agent_status
 
-    refusal = activation_refusal(db, agent, new_status)
-    if refusal is not None:
-        raise HTTPException(status_code=409, detail=refusal)
+    try:
+        set_agent_status(db, agent, new_status)
+    except StatusRefused as refused:
+        raise HTTPException(status_code=409, detail=refused.message) from None
 
 
 def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent_update: AgentUpdate) -> None:

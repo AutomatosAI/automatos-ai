@@ -16,7 +16,7 @@ import type { AgentCannotRun, CannotRunRead } from '@/components/settings/models
 import { canonicalProvider } from '@/lib/api/model-policy'
 import { SETTINGS_MODELS_PATH, providerBlockAnchor } from '@/lib/settings/models-links'
 import type { Workspace } from '@/components/workspace-provider'
-import { STATUS_ACTIVE, STATUS_ERROR, STATUS_PAUSED } from './agent-page-copy'
+import { STATUS_ACTIVE, STATUS_ERROR, STATUS_MODULE_PAUSED, STATUS_PAUSED } from './agent-page-copy'
 
 /** The code of today's reason, which the list's answer carries as a sentence only. */
 export const AVAILABILITY_CODE = 'unavailable'
@@ -118,10 +118,17 @@ export interface AgentStatusView {
   readonly tone: AgentStatusTone
 }
 
-/** D9: Error for an agent that cannot run; Active for `active`; Paused for anything else stored. */
+/** The stored status a module sets on its agents while it is off (PRD-290 D4); no person sets it. */
+export const MODULE_PAUSED_STATUS = 'paused'
+
+/**
+ * D9: Error for an agent that cannot run; Active for `active`; "Paused: its module is off" for `paused`
+ * (PRD-290 D4); Paused for anything else stored.
+ */
 export function agentStatusOf(status: string, cannotRun: boolean): AgentStatusView {
   if (cannotRun) return { word: STATUS_ERROR, tone: 'error' }
   if (status === 'active') return { word: STATUS_ACTIVE, tone: 'active' }
+  if (status === MODULE_PAUSED_STATUS) return { word: STATUS_MODULE_PAUSED, tone: 'paused' }
   return { word: STATUS_PAUSED, tone: 'paused' }
 }
 

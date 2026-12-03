@@ -81,8 +81,12 @@ describe('agentStatusOf (D9)', () => {
 
   it('reads Active for active and Paused for any other stored status', () => {
     expect(agentStatusOf('active', false).word).toBe('Active')
-    expect(['inactive', 'paused', 'maintenance', 'error', ''].map((s) => agentStatusOf(s, false).word)).toEqual(
-      ['Paused', 'Paused', 'Paused', 'Paused', 'Paused'],
+    expect(['inactive', 'maintenance', 'error', ''].map((s) => agentStatusOf(s, false).word)).toEqual(
+      ['Paused', 'Paused', 'Paused', 'Paused'],
     )
+  })
+
+  it('says a paused agent is paused because its module is off (PRD-290 D4)', () => {
+    expect(agentStatusOf('paused', false)).toEqual({ word: 'Paused: its module is off', tone: 'paused' })
   })
 })

@@ -13,8 +13,9 @@ Playbooks cannot start while that module is not on in its workspace, or once the
 module's package (``playbook_pause_refusal``, asked by ``playbook_run_refusal.run_refusal``, the net every run
 passes). A Playbook step on a paused agent cannot start either.
 
-**A person** cannot set a paused agent to any status but inactive while its module is off (``activation_refusal``,
-asked by the agent update route).
+**A person or an agent's tool** cannot set a module's copy to a runnable status while its module is off, nor set
+``paused`` on any other agent: the one status setter (``services.agent_status.set_agent_status``) asks the module
+read here (``module_of``, ``module_is_on``).
 
 Every query is scoped to the workspace asked about, except the package removal's, which pauses the module's copies
 in every workspace as the removal switches the module off in every workspace.
@@ -26,13 +27,13 @@ from typing import Any, Iterable, Optional
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, aliased
 
+from core.agent_statuses import MODULE_PAUSED_STATUS
 from core.models.core import Agent, WorkflowTemplate
 from core.models.module_host import ModulePackage, WorkspaceModule
 from services.marketplace_bundles.resolve import MODULE_OWNER
 
-PAUSED = "paused"
+PAUSED = MODULE_PAUSED_STATUS
 ACTIVE = "active"
-INACTIVE = "inactive"
 WORKSPACE_OWNER = "workspace"
 # A board claim's filter: the ticket's agent is not paused (``board_dispatcher``); ``{alias}`` is the ticket's table.
 NOT_PAUSED_SQL = ("NOT EXISTS (SELECT 1 FROM agents paused_agent WHERE paused_agent.id = {alias}.assigned_agent_id "
@@ -45,8 +46,6 @@ PLAYBOOK_PAUSED_OFF = ('Playbook {id} "{name}" can\'t run: its module {module} i
                        "module on, then run it again.")
 PLAYBOOK_PAUSED_GONE = 'Playbook {id} "{name}" can\'t run: its module {module} is no longer on this install.'
 STEP_AGENT_PAUSED = 'Playbook {id} "{name}" can\'t run: {reason}'
-STAYS_PAUSED = ("{name} stays paused while its module is off in this workspace. Switch the module on, and its "
-                "agents run again.")
 
 
 def _module_sources(module_id: str):
@@ -137,18 +136,7 @@ def _paused_step_agents(db: Session, workspace_id: Any, steps: Any) -> Iterable[
             .order_by(Agent.id).all())
 
 
-def activation_refusal(db: Session, agent: Any, new_status: Optional[str]) -> Optional[str]:
-    """Why a person may not set ``agent`` to ``new_status``: a paused agent stays paused, or becomes inactive,
-    while its module is off in its workspace. None when the change may be made."""
-    if new_status in (None, INACTIVE, PAUSED) or getattr(agent, "status", None) != PAUSED:
-        return None
-    module_id = module_of(db, agent, Agent)
-    if module_id is not None and module_is_on(db, agent.workspace_id, module_id):
-        return None
-    return STAYS_PAUSED.format(name=agent.name)
-
-
 __all__ = [
-    "ACTIVE", "NOT_PAUSED_SQL", "PAUSED", "activation_refusal", "agent_id_paused", "agent_pause_refusal",
+    "ACTIVE", "NOT_PAUSED_SQL", "PAUSED", "agent_id_paused", "agent_pause_refusal",
     "module_is_on", "module_of", "pause_copies", "playbook_pause_refusal", "resume_copies",
 ]

@@ -57,7 +57,7 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
 
 # F040: statuses that mean "the owner has switched this agent off". Anything
 # else runs — a new status word should not silently disable a fleet.
-from core.agent_statuses import INACTIVE_AGENT_STATUSES  # noqa: E402 (one definition: PRD-286's app lists read it too)
+from core.agent_statuses import INACTIVE_AGENT_STATUSES, MODULE_PAUSED_STATUS  # noqa: E402 (one definition: PRD-286's app lists read it too)
 
 
 # Lazy imports (avoid circular deps)
@@ -763,6 +763,9 @@ class AgentFactory:
             db_agent = get_agent_with_context(self.db_session, agent_id)
             if not db_agent:
                 self.logger.error(f"Agent {agent_id} not found in database")
+                return None
+            if str(db_agent.status or "").strip().lower() == MODULE_PAUSED_STATUS:  # PRD-290 D4: never un-paused here
+                self.logger.warning("Agent %s is paused while its module is off; not activated", agent_id)
                 return None
             if self._runs_as_cli_session(db_agent, agent_id):
                 return None

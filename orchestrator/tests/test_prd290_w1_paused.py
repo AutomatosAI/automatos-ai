@@ -25,7 +25,7 @@ from config import config
 from core.models import AgentStatus, AgentUpdate
 from core.models.core import Agent, BoardTask, WorkflowTemplate
 from core.models.proactive import RUN_SKIPPED_PAUSED
-from services import heartbeat_service, playbook_run_refusal, scheduled_task_steps
+from services import agent_status, heartbeat_service, playbook_run_refusal, scheduled_task_steps
 from services.board_dispatcher import claim_tasks
 from services.marketplace_bundles import module_items
 from services.module_host import entitlement, module_paused, switching
@@ -225,7 +225,7 @@ def test_a_person_cannot_set_a_paused_agent_active_while_its_module_is_off(db, w
     with pytest.raises(HTTPException) as refused:
         agents_api._update_agent_identity(db, ctx, agent, AgentUpdate(status=AgentStatus.ACTIVE))
     assert refused.value.status_code == 409
-    assert refused.value.detail == module_paused.STAYS_PAUSED.format(name="Watchkeeper")
+    assert refused.value.detail == agent_status.STAYS_PAUSED.format(name="Watchkeeper")
     assert agent.status == "paused"
 
     agents_api._update_agent_identity(db, ctx, agent, AgentUpdate(status=AgentStatus.INACTIVE))
