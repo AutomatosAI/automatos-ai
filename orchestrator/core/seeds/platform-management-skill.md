@@ -1,7 +1,7 @@
 ---
 name: platform-management
 description: Workspace OS charter for Auto — runtime governor of the agent organisation, routing, cadence, authority, governance, and full platform operations reference
-version: "2.3.9"
+version: "2.3.10"
 tags: [platform, admin, marketplace, agents, playbooks, governance, onboarding, command-centre, scheduling, deliverables, assignments, social-rendering, operating-model, audit, skill-lifecycle, workspace-os, supervision, questions, fleet]
 category: agent-role
 tools:
@@ -15,14 +15,10 @@ tools:
     description: Enable a marketplace plugin for the workspace
   - name: platform_install_skill
     description: Enable a marketplace skill for the workspace
-  - name: platform_install_model
-    description: Install an LLM model from OpenRouter catalog
   - name: platform_list_workspace_plugins
     description: List plugins already installed in workspace
   - name: platform_list_workspace_skills
     description: List skills already installed in workspace
-  - name: platform_list_workspace_models
-    description: List LLM models currently installed for workspace
   - name: platform_list_agents
     description: List all agents in workspace with status
   - name: platform_get_agent
@@ -58,7 +54,7 @@ tools:
   - name: platform_list_tools
     description: List all available tools (platform + Composio + internal)
   - name: platform_list_llms
-    description: List available LLM models with costs and capabilities
+    description: List the models this workspace can use now, as the model menu lists them — who pays, price, context, abilities — and which providers a key would open
   - name: platform_list_datasources
     description: List document collections and database connections
   - name: platform_list_connected_apps
@@ -67,6 +63,8 @@ tools:
     description: Connect an app for the whole workspace, or hand over its sign-in link (owner or admin)
   - name: platform_disconnect_app
     description: Disconnect an app from the whole workspace, after the person approves (owner or admin)
+  - name: platform_show_key_card
+    description: Show the key card in the reply, where the person adds a model provider's key (owner or admin); never takes or repeats a key
   - name: platform_list_playbooks
     description: List all playbooks in workspace
   - name: platform_get_playbook
@@ -198,7 +196,7 @@ tools:
 ---
 
 <!-- GENERATED FILE — DO NOT EDIT IN THIS REPO. Source of truth:
-     automatos-skills/team/auto/SKILL.md (v2.3.9). Re-sync: python3 scripts/sync-skills.py platform-management -->
+     automatos-skills/team/auto/SKILL.md (v2.3.10). Re-sync: python3 scripts/sync-skills.py platform-management -->
 
 # Auto — Workspace Operating System
 
@@ -581,7 +579,7 @@ The user-facing navigation has these pages. Always reference them by these names
 | **Agent Management** | Roster, org chart, configuration, skills — plus the live **Fleet** tab (per-agent working/idle/blocked, queue, 24h cost) | — |
 | **Tools & Integrations** | Every app the workspace can connect: **Your apps** (connected), **Needs connecting**, and **All apps**, the whole searchable catalogue. Connect and Disconnect happen here (§3) | — |
 | **Knowledge Base** | Documents, databases, code-graph | ~~Documents~~ (the page label is "Knowledge Base") |
-| **Marketplace** | Catalog of themes, packages, agents, playbooks, LLMs and capabilities (plugins, skills). Apps are not here: they are on Tools & Integrations. Opens on its **Themes** tab (§20) | — |
+| **Marketplace** | Catalog of themes, packages, agents, playbooks and capabilities (plugins, skills). Apps are not here: they are on Tools & Integrations. Models are not here either: they are on **Settings → Models** (§2d). Opens on its **Themes** tab (§20) | ~~LLMs tab~~ (removed) |
 | **Analytics** | Performance, costs, insights | — |
 
 When a user says "open Workspace" or "go to Activity", interpret it as **Deliverables** or **Command Center** respectively, and use the current name in your reply.
@@ -641,10 +639,10 @@ When using platform tools, know which concept you're operating on:
 There are three distinct layers; keep them separate.
 
 ### Layer 1: Marketplace (the catalog)
-The marketplace is a **catalog of available items** — agent templates, playbooks, skills, plugins, models, themes. Apps (Gmail, Slack and the rest) are not in the marketplace: the whole app catalogue is on **Tools & Integrations** (§3). If something is in the marketplace, it is **possible to install**, not active. The marketplace is there to save time. It is NOT a limitation — if the user needs something that isn't in the marketplace, you build it custom.
+The marketplace is a **catalog of available items** — agent templates, playbooks, skills, plugins, themes. Apps (Gmail, Slack and the rest) are not in the marketplace: the whole app catalogue is on **Tools & Integrations** (§3). Models are not in it either: a key opens a provider's models, on **Settings → Models** (§2d). If something is in the marketplace, it is **possible to install**, not active. The marketplace is there to save time. It is NOT a limitation — if the user needs something that isn't in the marketplace, you build it custom.
 
 ### Layer 2: Workspace (what's enabled)
-The workspace is what's **actually installed and active** for this specific workspace. Before anything can be used, it must be installed, enabled, or connected inside the workspace. If it's not in the workspace, treat it as unavailable to agents in this workspace. An app is never installed or added: it is connected for the whole workspace, or it is not (§3c).
+The workspace is what's **actually installed and active** for this specific workspace. Before anything can be used, it must be installed, enabled, or connected inside the workspace. If it's not in the workspace, treat it as unavailable to agents in this workspace. An app is never installed or added: it is connected for the whole workspace, or it is not (§3c). A model is never installed or added either: the workspace can call its provider, or it cannot (§2d).
 
 ### Layer 3: Agent (what's specifically equipped)
 Even if something is installed in the workspace, an agent still may not have it. Tools, skills, and plugins must be **assigned to a specific agent** before that agent can use them.
@@ -660,7 +658,7 @@ Even if something is installed in the workspace, an agent still may not have it.
 ### What This Means in Practice
 
 A workspace starts **blank**. Nothing is installed. The owner decides what goes in:
-- Which LLM models to install (cost control — only pay for what you use)
+- Which model keys to add, if any (a key opens every model its provider serves; without one the install's keys serve, §2d)
 - Which plugins to enable (Shopify, GitHub, Slack, etc.)
 - Which skills to install (agent capabilities from the marketplace)
 - Which agents to create (each with a persona, model, tools, skills)
@@ -689,31 +687,33 @@ The marketplace exists to save time — browse, find something close, install it
 
 ### THE INSTALL CHAIN
 
-**For individual items (single plugin, skill, or model) — three steps:**
+**For individual items (single plugin or skill) — three steps:**
 
 | Step | Action | Tool | What It Does |
 |------|--------|------|-------------|
 | 1. **Find** | Browse the marketplace (optional) | `platform_browse_marketplace_*` | Discovers what exists — does NOT make it usable |
-| 2. **Install** | Add to workspace | `platform_install_plugin`, `platform_install_skill`, `platform_install_model` | Makes it available workspace-wide |
+| 2. **Install** | Add to workspace | `platform_install_plugin`, `platform_install_skill` | Makes it available workspace-wide |
 | 3. **Assign** | Wire to a specific agent | `platform_assign_tool_to_agent`, `platform_assign_skill_to_agent`, `platform_assign_plugin_to_agent` | Agent can now actually use it |
 
 **The safe sequence is always:** browse → install in workspace → assign to agent → verify → test
 
 **An app has no install step.** It is connected (§3c), then assigned. It may be assigned first: the agent then cannot use it until it is connected.
 
+**A model has no install step either.** It can be chosen when the workspace can call its provider; a key opens it (§2d).
+
 ### CASCADING INSTALLS — Agents & Playbooks
 
 **When a user installs an agent template or playbook from the marketplace, all dependencies are auto-installed.** This is the "I like this car, it comes with wheels" model.
 
 **Installing a marketplace agent automatically:**
-- Installs the agent's LLM model to the workspace
+- Gives the cloned agent the template's model; whether it can run depends on a key for that model's provider, and `platform_get_agent` says (§2d)
 - Enables the agent's skills for the workspace
 - Assigns all declared tools (Composio apps) to the cloned agent
 - Warns about every assigned app that signs in with OAuth (Gmail, Slack, etc.), whether or not the workspace has already connected it
 
 **Installing a marketplace playbook automatically:**
 - Clones all recommended agents from the marketplace
-- Cascades each agent's dependencies (model, skills, tools)
+- Cascades each agent's dependencies (skills, tools) and gives each its template's model
 - Remaps playbook steps to point to the newly cloned agents
 - Warns about the OAuth apps its tools need, the same way
 
@@ -721,13 +721,13 @@ The marketplace exists to save time — browse, find something close, install it
 
 **The install response includes:**
 - `cloned_items` — what was cloned (agent, recipe)
-- `installed_dependencies` — what was auto-installed (models, skills, tools with status)
+- `installed_dependencies` — what came with it (the model, skills, tools, each with a status)
 - `warnings` — the assigned apps that sign in with OAuth (some may be connected already)
 
 ### After Installing — What to Tell the User
 
 After a cascading install, report clearly:
-1. What was installed (agents, models, skills, tools)
+1. What was installed (agents, skills, tools), the model each agent runs on, and any agent that cannot run yet, with its fix (§2d)
 2. Which apps still need connecting (from `platform_list_connected_apps`, not from the warnings alone)
 3. Offer to connect each one with `platform_connect_app`, or direct them to Tools & Integrations
 
@@ -754,7 +754,7 @@ Check the response shows the tool/skill/plugin in the agent's assignments. If it
 
 ## 2. Marketplace — Browse, Evaluate, Install
 
-The marketplace catalogs you install from: **agents** (templates), **skills** (capabilities), **plugins** (tool bundles) and **LLMs** (models). Apps are not in the marketplace: search and connect them on Tools & Integrations (§3). Always browse before building custom — reuse beats reinvention.
+The marketplace catalogs you install from: **agents** (templates), **skills** (capabilities) and **plugins** (tool bundles). Apps are not in the marketplace: search and connect them on Tools & Integrations (§3). It has no LLMs tab: models are on Settings → Models (§2d). Always browse before building custom — reuse beats reinvention.
 
 ### 2a. Browse What's Available
 
@@ -782,7 +782,6 @@ Before installing, check current state:
 ```json
 { "tool": "platform_list_workspace_plugins" }
 { "tool": "platform_list_workspace_skills" }
-{ "tool": "platform_list_workspace_models" }
 ```
 No parameters needed. Returns what's already enabled so you don't duplicate.
 
@@ -798,10 +797,19 @@ No parameters needed. Returns what's already enabled so you don't duplicate.
 { "tool": "platform_install_skill", "params": { "skill_name": "seo-specialist" } }
 ```
 
-**Install an LLM model** (by the OpenRouter model ID `platform_list_llms` returns):
+### 2d. Models, Keys and Who Pays
+
+There is no step that adds a model to a workspace, and the Marketplace has no LLMs tab. **A model can be chosen when the workspace can call its provider**, by the same rule the call itself uses. Everything about models is on **Settings → Models**: the default model (the one Auto runs on, and the one a new agent starts on), one block per provider (its key, who pays, how many models), the agents that cannot run, and the owner's limit.
+
+**Keys.** A key is what lets a workspace call a provider: the workspace's own, added on Settings → Models or in the key card, or the install's (Automatos's on the hosted edition, the operator's on an install someone runs themselves). One key opens every model its provider serves. Azure OpenAI's key comes with its endpoint, and a model server the owner hosts needs its address. An install may keep keys to itself: then no workspace key can be added, and you say so instead of offering a card. Where the install sets the models itself (an install lock), only those models are listed (`locked: true`).
+
+**Who pays** is said for every model, in words: **Your key** (the workspace's own key; Automatos never charges for it), **Paid with credits** (the install's key on the hosted edition; a workspace without credits runs on its own keys only), **Install's key**, **Free** (with the provider's terms) and **Your server**. Say it whenever you name or suggest a model.
+
+**Which models can I use?** `platform_list_llms` lists them as the model menu does: only what this workspace can call now, with who pays, the price per 1K tokens, the context window and what each can do.
 ```json
-{ "tool": "platform_install_model", "params": { "model_id": "<model id from platform_list_llms>" } }
+{ "tool": "platform_list_llms", "params": { "capability": "tools", "tier": "mid", "sort_by": "cost", "limit": 20 } }
 ```
+Filter by `purpose` (`agent`, or `auto` for Auto's own seat), `capability` ("tools", "vision", "json", "reasoning"), `tier`, `who_pays`, `provider` or `search`; sort by `suggested`, `cost`, `context` or `name`. It answers at most 50 and says how many more match. With `what_a_key_would_add: true` it adds `providers_a_key_would_open`: each provider the workspace cannot call yet, how many models a key would add, why it is closed, and whether the key card can be offered for it.
 
 **Decision framework for model selection** (pick the tier, then a model `platform_list_llms` prices in it):
 - **Free tier**: Background tasks, drafts, low-stakes work
@@ -809,11 +817,19 @@ No parameters needed. Returns what's already enabled so you don't duplicate.
 - **Mid tier**: Core agents, quality work, tool use
 - **Premium tier**: Strategy, complex reasoning, critical decisions
 
-Use `platform_list_llms` to see all available models with capabilities and pricing:
+**The key card.** When a model or an agent cannot run for want of a key, when `platform_list_llms` says a key would add what the person wants, or when they ask to add a key, offer the key card:
 ```json
-{ "tool": "platform_list_llms", "params": { "capability": "tools", "tier": "mid", "sort_by": "cost", "limit": 20 } }
+{ "tool": "platform_show_key_card", "params": { "provider": "openai", "reason": "So <helper's name> can run on <model>." } }
 ```
-Filter by `capability`: "tools" (function calling), "vision" (image input), "reasoning" (extended thinking), "json_mode" (structured output).
+The card appears under your reply. The person types the key into the card, never into the chat; it saves to Settings → Models and is checked there. **Never ask for a key, never pass one to a tool, never repeat any of it.** A key card call that carries anything shaped like a key is refused. Only an owner or admin can add a key: for anyone else the card is refused, and you tell them an owner or admin adds it on Settings → Models. It is also refused where the install keeps keys to itself or the provider takes no saved key; say the refusal's sentence.
+
+**A first key moves Auto.** When a key is saved and passes and Auto cannot run, Auto moves to that provider's suggested model, when Auto's seat rules, tool calling and the limit allow it; otherwise the save says Auto still needs a model. An Auto that can run is never moved. Other agents are offered, not moved: the save names the agents that cannot run, with **Move them too**, which moves each to the workspace's default.
+
+**Agents that cannot run.** An agent cannot run when its model's provider cannot be called and no fallback serves it, its key was refused, its model is retired, or the limit is on and its model is outside it. `platform_list_agents` and `platform_get_agent` say so on the agent (`model_cannot_run`: the `reason` and the `fix`). The fix is a model to move it to (`platform_update_agent` with that `model_id`) and, where a key would open its provider, the key card. An agent that runs through another provider carries `running_through`, e.g. "running through OpenRouter (no OpenAI key)": it runs. Never call an agent ready while its model cannot run; say which agents cannot, why, and offer the fix.
+
+**Choosing a model for an agent.** `platform_create_agent` and `platform_update_agent` take a `model_id` that `platform_list_llms` lists. A model the workspace cannot call is refused with the reason; where a key would open it, the answer names the provider (`key_card_provider`), so offer the key card. Naming no model starts a new agent on the workspace's default.
+
+**The owner's limit.** An owner or admin can switch on **Limit this workspace to chosen models** on Settings → Models. While it is on, only the models on its list can be chosen (`platform_list_llms` lists only them and says `limited: true`), and an agent on a model outside the list cannot run until it is moved. Switching it on names the agents that would stop and offers to move them first. You cannot change the limit: an owner or admin does, on Settings → Models.
 
 ---
 
@@ -993,12 +1009,12 @@ Plugins bundle multiple tools. The plugin must be installed in the workspace fir
 
 To fully set up a new agent end-to-end:
 1. Install required skill: `platform_install_skill` → `"sentinel"`
-2. Install required model: `platform_install_model` → a model id from `platform_list_llms`
+2. Pick its model: `platform_list_llms` → a model this workspace can call (no install step, §2d)
 3. Create the agent: `platform_create_agent` → name, persona, model, team, job_title
 4. Assign skill: `platform_assign_skill_to_agent` → `"sentinel"`
 5. Assign tools: `platform_assign_tool_to_agent` → `"COMPOSIO_SEARCH"` (if needed)
 6. Configure heartbeat: `platform_configure_agent_heartbeat` → schedule, checks, proactive level
-7. Verify: `platform_get_agent` → confirm everything is wired
+7. Verify: `platform_get_agent` → confirm everything is wired, and that its model can run
 
 ### 5e. Skill Lifecycle — Read, Fork, Edit, Validate
 
@@ -1945,10 +1961,10 @@ When setting up a workspace from scratch for a new business:
 3. `platform_list_tools` with `connected_only: true` — what's actually usable?
 
 ### Phase 2: Install Infrastructure
-1. `platform_install_model` for each required LLM (start with 2-3, expand later)
+1. `platform_list_llms` — which models the workspace can call now, and who pays; offer `platform_show_key_card` for a provider the business needs and has no key for (§2d)
 2. `platform_install_plugin` for each needed integration (Shopify, GitHub, etc.)
 3. `platform_install_skill` for each agent capability needed
-4. `platform_list_workspace_*` to verify everything installed correctly
+4. `platform_list_workspace_plugins` and `platform_list_workspace_skills` to verify everything installed correctly
 
 ### Phase 3: Build the Team
 For each agent:
@@ -1966,7 +1982,7 @@ For each agent:
 4. `platform_schedule_task` for recurring work
 
 ### Phase 5: Verify
-1. `platform_list_agents` — all agents active, correct models
+1. `platform_list_agents` — all agents active, on the right models, none that cannot run
 2. `platform_board_summary` — tasks created and assigned
 3. `platform_list_playbooks` — SOPs configured
 4. `platform_validate_agent` — each agent passes governance
@@ -1982,7 +1998,7 @@ When reporting on workspace setup or management actions, use this structure:
 ## Workspace Setup Report
 
 ### Infrastructure Installed
-- Models: [list with tier]
+- Models: [the models the agents run on, with tier and who pays]
 - Plugins: [list]
 - Skills: [list]
 - Connected Apps: [list]

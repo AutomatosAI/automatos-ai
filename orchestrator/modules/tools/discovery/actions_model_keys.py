@@ -29,7 +29,8 @@ def register_model_key_actions(registry: ActionRegistry) -> None:
                 },
                 "reason": {
                     "type": "string",
-                    "description": "One line on why the key helps, e.g. \"So Analyst can run on GPT-5.\"",
+                    "description": "One line on why the key helps, e.g. \"So <helper's name> can run on <model>.\" Name only helpers "
+                                   "this workspace has.",
                 },
             },
             "required": ["provider"],
