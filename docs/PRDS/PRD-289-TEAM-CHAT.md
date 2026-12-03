@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later, and §13 what Wave 3 built. Waves 2 and 4 are not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
+**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later, §13 what Wave 3 built and §14 what Wave 4 built. Wave 2 is not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -513,3 +513,31 @@ Written on 3 Dec 2026. Where this section and §5.8 disagree, this section says 
 ### 13.3 Open for the owner
 
 1. **Searching the room's field from a later run.** Refused today (13.1). Allowing it means letting a later run make the one write a search makes, the reinforcement of the entries it returns, inside the room's own field.
+
+---
+
+## 14. Wave 4 as built: the phone, push and themes
+
+Written on 3 Dec 2026. Where this section and §5.7 or §5.9 disagree, this section says what the code does.
+
+### 14.1 What it does
+
+| Part | As built |
+|---|---|
+| The capability (US-401) | The discovery document core serves Automatos Go lists `rooms` while `ROOMS_ENABLED` is on, and only then, with the room routes the app calls: the list, a room with its members, its messages, posting, the members, leaving and muting. Nothing else in the document changes |
+| The push (US-402) | One new push type, `room_mention`. It goes to the mentioned person's own devices. At send time the server reads again that the message is in that room and mentions them, that they are still an active member who has not muted it, that they are still active in the workspace, and that the workspace is outside quiet hours |
+| What it says | "<author> mentioned you in <room>". Never the message's text. With the workspace's question redaction on it reads "You were mentioned in a room", with no author and no title. An author with no display name shows as "Someone", never a sign-in name |
+| Once only | One push for each mention and person, kept by a mark in Redis for seven days. **Without Redis no mention push is sent.** A warning is logged and the mention is still in the room |
+| Nothing else | A mention raises a push and nothing else: no bell row, no email, no channel message. The notification dispatcher and the agent tool `platform_send_notification` both refuse the event type `room_mention`, so the one path to this push is a real mention |
+| Mute | `chat_members.muted`, set by `POST` and cleared by `DELETE /api/rooms/{room_id}/mute`, for the caller's own membership only. A room viewer can mute. The Rooms page has the toggle, and a room's view carries `myMuted` |
+| The theme SDK (US-403) | 1.6.0 becomes 1.7.0, additive only; the host contract stays 1.1.0. A message gains an optional author; a conversation gains an optional kind (`user`, `auto` or `room`) and optional members. The host sets none of them today, because the chat area reads personal chat. A theme that asks for `^1.6.0` still loads |
+| The migration | `prd289_w4_room_mute_20261203` adds `chat_members.muted` and widens the CHECK on `mobile_push_tickets.push_type`. The CHECK is left alone when it already allows `room_mention`; otherwise it is added as not valid in the transaction and validated outside it |
+
+### 14.2 Known gaps
+
+- **Nothing was run before the pull request's CI.** No phone has received this push.
+- **Automatos Go does not use any of it yet.** Its room screens and its handling of the push's link are its own plan (§5.9).
+- **The Design Kit's vendored validator corpus** is pinned to an older core commit and needs vendoring again when the kit moves its pin.
+- **The push's title and body are outside its signature,** as for every other push.
+- **The once-only mark is taken before the send.** A send that fails is not retried.
+- **Mentions only.** A room's other messages raise no push (D12), and a room's scheduled task or Watch sends none.
