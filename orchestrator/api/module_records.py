@@ -51,8 +51,8 @@ from core.models.sdk_api_keys import SdkApiKey
 from services.module_host.ids import is_module_id
 from services.module_host.packages import package_of
 from services.module_host.records.access import (
-    FORBIDDEN, NOT_FOUND, UNKNOWN_MODULE, Caller, Decision, holds_change, may_change, may_delete_all, may_export, may_reach,
-    may_read_type, sees_sensitive, write_block,
+    FORBIDDEN, NOT_FOUND, UNKNOWN_MODULE, Caller, Decision, holds_change, may_change, may_delete_all, may_export,
+    may_filter, may_reach, may_read_type, sees_sensitive, write_block,
 )
 from services.module_host.records.declared import EMPTY, Action, Declared, RecordType, declared_for
 from services.module_host.records.export import delete_all, export_page, exported_at
@@ -74,6 +74,7 @@ WRITE_CALLER = require_workspace_permission_or_server_key(MEMBER, RECORDS_WRITE)
 # Deleting a module's data asks for a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes (D39).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 WHERE_PREFIX = "where."
+SORT_PARAM = "sort"
 NO_VERSION = ""  # the export's version once the install no longer holds the module's package
 CREATED, NO_CONTENT, UNPROCESSABLE = 201, 204, 422
 REFUSAL_STATUS = {"data": UNPROCESSABLE, "kept": 409, "export": 409, "missing": NOT_FOUND}
@@ -221,6 +222,12 @@ def _where(request: Request) -> Dict[str, str]:
             if name.startswith(WHERE_PREFIX)}
 
 
+def _enforce_hidden(target: Target, record_type: RecordType, request: Request, sort: Optional[str]) -> None:
+    """403 naming the field when a caller not served the type's sensitive values filters or sorts on one."""
+    sees = sees_sensitive(target.caller, target.module_id, record_type.change_key)
+    _enforce(may_filter(record_type, tuple(_where(request)), sort, sees))
+
+
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value is not None else None
 
@@ -273,6 +280,7 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """A page of the type's records: ``limit``, ``cursor``, ``sort``, ``order`` and ``where.<field>`` filters."""
     target, record_type = _readable(db, ctx, module_id, type)
+    _enforce_hidden(target, record_type, request, request.query_params.get(SORT_PARAM))
     try:
         query = parse_query(record_type, dict(request.query_params))
         page = list_records(db, ctx.workspace_id, module_id, record_type, query)
@@ -286,7 +294,8 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
 def count_module_records(module_id: str, type: str, request: Request, ctx: RequestContext = Depends(READ_CALLER),
                          db: Session = Depends(get_db)) -> Dict[str, Any]:
     """How many of the type's records match the ``where.<field>`` filters."""
-    _, record_type = _readable(db, ctx, module_id, type)
+    target, record_type = _readable(db, ctx, module_id, type)
+    _enforce_hidden(target, record_type, request, None)
     try:
         where = parse_where(record_type, _where(request))
     except RecordRefused as refusal:
