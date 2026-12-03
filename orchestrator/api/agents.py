@@ -17,7 +17,7 @@ from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin
 # The workspace's connected apps and an agent's own (what a save may assign: PRD-286 §4.2)
 from core.composio.workspace_apps import active_app_names, agent_assigned_apps
-# Import Pydantic models from database.models (not models.py)
+from services.workspace_default_model import workspace_new_agent_model_config  # PRD-287 D23, US-404
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
     SkillCreate, SkillUpdate, SkillResponse,
@@ -525,7 +525,6 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
         _refuse_past_the_agent_limit(db, ctx.workspace_id, adding=len(agents))
 
         for agent_data in agents:
-        
             _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
             tags = _normalize_tags(getattr(agent_data, 'tags', None))
             # Check if agent with this name already exists in workspace
@@ -539,6 +538,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
                 description=agent_data.description,
                 agent_type=agent_data.agent_type,
                 configuration=agent_data.configuration or {},
+                model_config=workspace_new_agent_model_config(db, ctx.workspace_id),  # a new agent: Auto's model
                 tags=tags,
                 workspace_id=ctx.workspace_id,
                 created_by="api"
@@ -581,8 +581,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
 
 @router.post("/", response_model=AgentResponse, dependencies=[Depends(require_workspace_permission("agents:create"))])
 def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
-    """Create a new agent with enhanced fields"""
-    print("🚀 API CALL: create_agent function called!")
+    """Create a new agent with enhanced fields; it starts on the workspace's default model (PRD-287 D23)."""
     try:
         logger.info(f"🔧 Creating agent: {agent_data.name} in workspace {ctx.workspace_id}, tool_ids: {agent_data.tool_ids}")
         
@@ -607,6 +606,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
             reports_to_id=manager_id,
             agent_type=agent_data.agent_type,
             configuration=agent_data.configuration or {},
+            model_config=workspace_new_agent_model_config(db, ctx.workspace_id),  # a new agent: Auto's model
             marketplace_category=getattr(agent_data, 'marketplace_category', None),
             tags=tags,
             workspace_id=ctx.workspace_id,
@@ -615,7 +615,6 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
         
         db.add(agent)
         db.flush()  # Get the ID
-        
         # Add skills if provided (PRD-191 S5: visibility-gated)
         if agent_data.skill_ids:
             skills = _fetch_attachable_skills(db, agent_data.skill_ids, ctx)

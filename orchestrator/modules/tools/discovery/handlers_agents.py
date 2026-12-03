@@ -215,9 +215,9 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
     to the workspace default instead of failing the create (F141 told in the
     result, not silently). Returns ``(model_config, model_note, error)`` —
     ``error`` is a ready-to-return failure dict, or ``None``."""
-    from core.llm.new_agent_model import new_agent_model_config
+    from services.workspace_default_model import workspace_new_agent_model_config
 
-    model_config: Dict[str, Any] = new_agent_model_config()  # N13-8 (F415): Settings > Orchestrator, fitted
+    model_config: Dict[str, Any] = workspace_new_agent_model_config(db, workspace_id)  # PRD-287 D23: Auto's model
     model_id = params.get("model_id") or params.get("model")  # back-compat
     model_note = None
     if model_id:

@@ -7,12 +7,13 @@ Auto row is not seeded yet, it is the model seeding would give Auto: the install
 (``core.llm.new_agent_model.default_route``).
 
 Read by the Auto save (``api.orchestrator_model_check``: the model Auto holds now), by the owner's limit
-(``services.model_limit_changes``: where the agents a limit would stop can be moved), and meant for a new
-agent's model (US-404).
+(``services.model_limit_changes``: where the agents a limit would stop can be moved), and for a new agent's
+model (US-404: ``workspace_new_agent_model_config``, which every create path reads, and an installed agent
+whose template's model the workspace cannot call, ``services.agent_install_model``).
 """
 from __future__ import annotations
 
-from typing import Any, Tuple
+from typing import Any, Dict, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -34,4 +35,10 @@ def workspace_default_route(db: Session, workspace_id: Any) -> Tuple[str, str]:
     return view[PROVIDER_KEY], view[MODEL_ID_KEY]
 
 
-__all__ = ["workspace_default_route"]
+def workspace_new_agent_model_config(db: Session, workspace_id: Any) -> Dict[str, Any]:
+    """A fresh ``model_config`` for a new agent of ``workspace_id``: the defaults' sampling settings on the
+    workspace's default (``workspace_default_route``). The one source every create path reads (US-404)."""
+    return new_agent_model.new_agent_model_config(workspace_default_route(db, workspace_id))
+
+
+__all__ = ["workspace_default_route", "workspace_new_agent_model_config"]
