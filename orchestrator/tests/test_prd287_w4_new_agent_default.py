@@ -119,3 +119,45 @@ def test_the_bulk_create_route_starts_each_new_agent_on_the_model_auto_runs_on(c
                                    AgentCreate(name="B", agent_type="custom")], ctx=cafe.ctx, db=cafe.db)
 
     assert _route(_made(cafe, "A").model_config) == CHOSEN and _route(_made(cafe, "B").model_config) == CHOSEN
+
+
+def _limit_on(cafe):
+    from core.models.workspaces import Workspace
+    from services import model_limit
+
+    workspace = cafe.db.get(Workspace, cafe.ws)
+    workspace.settings = model_limit.with_limit(workspace.settings, True)
+    cafe.db.flush()
+
+
+def _refusal(cafe):
+    from services import model_limit
+
+    return model_limit.outside_limit_sentence(*CHOSEN)
+
+
+def test_with_the_limit_on_a_create_whose_default_is_off_the_list_is_refused_with_the_sentence(cafe):
+    import api.agents as agents_api
+    from core.models.core import AgentCreate
+    from fastapi import HTTPException
+
+    _limit_on(cafe)  # no model is listed: the default Auto runs on is off the list
+
+    with pytest.raises(HTTPException) as one:
+        agents_api.create_agent(AgentCreate(name="Roaster", agent_type="custom"), ctx=cafe.ctx, db=cafe.db)
+    with pytest.raises(HTTPException) as many:
+        agents_api.create_agents_bulk([AgentCreate(name="A", agent_type="custom")], ctx=cafe.ctx, db=cafe.db)
+
+    assert (one.value.status_code, one.value.detail) == (422, _refusal(cafe))
+    assert (many.value.status_code, many.value.detail) == (422, _refusal(cafe))
+    cafe.db.expire_all()
+    assert cafe.db.query(Agent).filter(Agent.workspace_id == cafe.ws, Agent.name.in_(["Roaster", "A"])).count() == 0
+
+
+def test_with_the_limit_off_a_create_is_unchanged(cafe):
+    import api.agents as agents_api
+    from core.models.core import AgentCreate
+
+    agents_api.create_agent(AgentCreate(name="Roaster", agent_type="custom"), ctx=cafe.ctx, db=cafe.db)
+
+    assert _route(_made(cafe, "Roaster").model_config) == CHOSEN

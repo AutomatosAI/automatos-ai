@@ -17,7 +17,7 @@ from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin
 # The workspace's connected apps and an agent's own (what a save may assign: PRD-286 §4.2)
 from core.composio.workspace_apps import active_app_names, agent_assigned_apps
-from services.workspace_default_model import workspace_new_agent_model_config  # PRD-287 D23, US-404
+from services.new_agent_start import new_agent_model_within_limit  # PRD-287 D23, US-401, US-404
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
     SkillCreate, SkillUpdate, SkillResponse,
@@ -538,7 +538,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
                 description=agent_data.description,
                 agent_type=agent_data.agent_type,
                 configuration=agent_data.configuration or {},
-                model_config=workspace_new_agent_model_config(db, ctx.workspace_id),  # a new agent: Auto's model
+                model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
                 tags=tags,
                 workspace_id=ctx.workspace_id,
                 created_by="api"
@@ -606,7 +606,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
             reports_to_id=manager_id,
             agent_type=agent_data.agent_type,
             configuration=agent_data.configuration or {},
-            model_config=workspace_new_agent_model_config(db, ctx.workspace_id),  # a new agent: Auto's model
+            model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
             marketplace_category=getattr(agent_data, 'marketplace_category', None),
             tags=tags,
             workspace_id=ctx.workspace_id,
