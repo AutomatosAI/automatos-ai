@@ -1,0 +1,238 @@
+/**
+ * PRD-291 US-103, US-105, US-108 — the Heartbeat tab over the page's real draft registry and a double of
+ * apiClient: the part is dirty only after a change, Save sends the config with the untouched channel_id and
+ * no field for it, a failed load registers nothing and Retry reads again, Run now succeeds or says it failed,
+ * and a viewer reads text and changes nothing.
+ */
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const world = vi.hoisted(() => ({
+  canEdit: true,
+  config: undefined as unknown,
+  configFails: false,
+  last: null as unknown,
+  runFails: false,
+  api: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
+}))
+
+vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+}))
+// Radix's select needs layout jsdom lacks: its items stand in as always-visible options.
+vi.mock('@/components/ui/select', async () => {
+  const { createContext, useContext } = await import('react')
+  const Ctx = createContext<{ value: string; set: (v: string) => void }>({ value: '', set: () => {} })
+  return {
+    Select: ({ value, onValueChange, children }: { value: string; onValueChange: (v: string) => void; children: ReactNode }) => (
+      <Ctx.Provider value={{ value, set: onValueChange }}>{children}</Ctx.Provider>
+    ),
+    SelectTrigger: () => null,
+    SelectValue: () => null,
+    SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    SelectItem: ({ value, children }: { value: string; children: ReactNode }) => {
+      const ctx = useContext(Ctx)
+      return <button type="button" role="option" aria-selected={ctx.value === value} onClick={() => ctx.set(value)}>{children}</button>
+    },
+  }
+})
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+// The help icon is a button inside each field's label, which a label query would also find.
+vi.mock('@/components/ui/help-tooltip', () => ({ InlineHelp: () => null }))
+vi.mock('../../../agent-page-context', () => ({
+  useAgentPage: () => ({ agentId: 12, canEdit: world.canEdit }),
+}))
+
+import { DraftProvider, useDraft } from '../../../draft/draft-registry'
+import HeartbeatTab from '../../heartbeat-tab'
+
+const STORED = {
+  enabled: true, interval_minutes: 60, inherit_active_hours: true, active_hours_start: '08:00',
+  active_hours_end: '20:00', prompt: 'check mail', auto_act: false, report_to: 'orchestrator',
+  webhook_url: '', channel_id: 'C01ABC',
+}
+
+function Readout() {
+  const draft = useDraft()
+  return (
+    <div>
+      <span data-testid="dirty">{String(draft.dirty)}</span>
+      <button type="button" onClick={() => { void draft.saveAll() }}>save all</button>
+      <button type="button" onClick={draft.discardAll}>discard all</button>
+    </div>
+  )
+}
+
+function renderTab(active = true) {
+  return render(<DraftProvider><HeartbeatTab active={active} /><Readout /></DraftProvider>)
+}
+
+const prompt = () => screen.getByLabelText('Heartbeat Prompt') as HTMLTextAreaElement
+const dirty = () => screen.getByTestId('dirty').textContent
+
+beforeEach(() => {
+  world.canEdit = true
+  world.config = STORED
+  world.configFails = false
+  world.last = { status: 'success', created_at: '2026-12-01T10:00:00Z', summary: 'All quiet' }
+  world.runFails = false
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  world.api.get.mockImplementation(async (path: string) => {
+    if (path.endsWith('/config')) {
+      if (world.configFails) throw new Error('403')
+      return world.config
+    }
+    if (path.endsWith('/last')) return world.last
+    return null
+  })
+  world.api.put.mockResolvedValue({})
+  world.api.post.mockImplementation(async () => {
+    if (world.runFails) throw new Error('boom')
+    return { status: 'success', created_at: '2026-12-02T10:00:00Z', summary: 'Ran now' }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  Object.values(world.api).forEach((fn) => fn.mockReset())
+})
+
+describe('the settings part', () => {
+  it('shows the stored settings and the last result, clean until a change', async () => {
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(await screen.findByText('All quiet')).toBeInTheDocument()
+    expect(dirty()).toBe('false')
+    fireEvent.change(prompt(), { target: { value: 'check tasks' } })
+    await waitFor(() => expect(dirty()).toBe('true'))
+  })
+
+  it('shows a stored interval that is not offered as its own choice, clean, and offers no Weekly', async () => {
+    world.config = { ...STORED, interval_minutes: 45 }
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(screen.getByRole('option', { name: 'Every 45 minutes' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('option', { name: 'Weekly' })).toBeNull()
+    expect(dirty()).toBe('false')
+  })
+
+  it('saves through the config PUT with channel_id untouched, then is clean', async () => {
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    fireEvent.change(prompt(), { target: { value: 'check tasks' } })
+    await waitFor(() => expect(dirty()).toBe('true'))
+    await act(async () => { fireEvent.click(screen.getByText('save all')) })
+    expect(world.api.put).toHaveBeenCalledWith('/api/heartbeat/agents/12/config', { ...STORED, prompt: 'check tasks' })
+    await waitFor(() => expect(dirty()).toBe('false'))
+    expect(screen.queryByLabelText(/channel/i)).toBeNull()
+  })
+
+  it('goes back to the loaded settings on discard', async () => {
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    fireEvent.change(prompt(), { target: { value: 'x' } })
+    await waitFor(() => expect(dirty()).toBe('true'))
+    fireEvent.click(screen.getByText('discard all'))
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(dirty()).toBe('false')
+  })
+})
+
+describe('Report to', () => {
+  const option = (name: string) => screen.getByRole('option', { name })
+  const REPORT_OPTIONS = ['Workspace notifications', 'Auto (assign task)', 'Webhook URL']
+
+  it('offers three choices, links the workspace one to its settings, and reads no integrations or channels', async () => {
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    const names = screen.getAllByRole('option').map((o) => o.textContent ?? '')
+    expect(names.filter((n) => REPORT_OPTIONS.includes(n))).toEqual(REPORT_OPTIONS)
+    expect(names.some((n) => /slack|telegram|db only/i.test(n))).toBe(false)
+    expect(screen.getByRole('link', { name: 'Notification preferences' })).toHaveAttribute('href', '/settings/notifications')
+    const paths = world.api.get.mock.calls.map(([path]) => String(path))
+    expect(paths.some((path) => path.includes('integrations') || path.includes('/api/channels'))).toBe(false)
+  })
+
+  it('shows a stored slack as the workspace choice, clean, and sends it back unchanged', async () => {
+    world.config = { ...STORED, report_to: 'slack' }
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(option('Workspace notifications')).toHaveAttribute('aria-selected', 'true')
+    expect(dirty()).toBe('false')
+    fireEvent.change(prompt(), { target: { value: 'edited' } })
+    await waitFor(() => expect(dirty()).toBe('true'))
+    await act(async () => { fireEvent.click(screen.getByText('save all')) })
+    expect(world.api.put).toHaveBeenCalledWith(
+      '/api/heartbeat/agents/12/config', { ...STORED, report_to: 'slack', prompt: 'edited' },
+    )
+  })
+
+  it('picking Auto and saving sends auto; picking the workspace choice sends orchestrator', async () => {
+    world.config = { ...STORED, report_to: 'slack' }
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    fireEvent.click(option('Auto (assign task)'))
+    await waitFor(() => expect(dirty()).toBe('true'))
+    await act(async () => { fireEvent.click(screen.getByText('save all')) })
+    expect(world.api.put).toHaveBeenLastCalledWith('/api/heartbeat/agents/12/config', { ...STORED, report_to: 'auto' })
+    fireEvent.click(option('Workspace notifications'))
+    await waitFor(() => expect(dirty()).toBe('true'))
+    await act(async () => { fireEvent.click(screen.getByText('save all')) })
+    expect(world.api.put).toHaveBeenLastCalledWith('/api/heartbeat/agents/12/config', { ...STORED, report_to: 'orchestrator' })
+  })
+})
+
+describe('a config that did not load', () => {
+  it('says so, draws no fields, registers no part, and Retry reads again', async () => {
+    world.configFails = true
+    renderTab()
+    expect(await screen.findByTestId('heartbeat-load-failed')).toHaveTextContent('did not load')
+    expect(screen.queryByLabelText('Heartbeat Prompt')).toBeNull()
+    expect(screen.queryByLabelText('Enable Heartbeat')).toBeNull()
+    expect(dirty()).toBe('false')
+    await act(async () => { fireEvent.click(screen.getByText('Retry')) })
+    const reads = () => world.api.get.mock.calls.filter(([path]) => String(path).endsWith('/config')).length
+    await waitFor(() => expect(reads()).toBe(2))
+    world.configFails = false
+    await act(async () => { fireEvent.click(await screen.findByText('Retry')) })
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(world.api.put).not.toHaveBeenCalled()
+  })
+})
+
+describe('Run now', () => {
+  it('posts to the run route and shows the new result', async () => {
+    renderTab()
+    await screen.findByText('Run Now')
+    await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
+    expect(world.api.post).toHaveBeenCalledWith('/api/heartbeat/agents/12/run')
+    expect(await screen.findByText('Ran now')).toBeInTheDocument()
+  })
+
+  it('says it did not run when the call fails, and says it uses saved settings while unsaved', async () => {
+    world.runFails = true
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    fireEvent.change(prompt(), { target: { value: 'edited' } })
+    expect(await screen.findByText(/uses the saved settings/)).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not run')
+  })
+})
+
+describe('a viewer', () => {
+  it('reads the settings and the last result as text, with no field, Run now or part', async () => {
+    world.canEdit = false
+    renderTab()
+    expect(await screen.findByTestId('heartbeat-read-view')).toHaveTextContent('check mail')
+    expect(await screen.findByText('All quiet')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Heartbeat Prompt')).toBeNull()
+    expect(screen.queryByText('Run Now')).toBeNull()
+    expect(dirty()).toBe('false')
+    expect(world.api.put).not.toHaveBeenCalled()
+    expect(world.api.post).not.toHaveBeenCalled()
+  })
+})

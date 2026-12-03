@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch, type 
 import { apiClient, type WorkspaceSocialsState } from '@/lib/api-client'
 import type { ThemeChoiceEntry } from '@/lib/theme-host/choice-sync'
 import type { ThemeNavItem, UiStyle } from '@/lib/theme-host/registry-types'
+import { agentHref } from '@/lib/agents/agent-address'
 import { feedItemHref } from '@/lib/ticket-links'
 import { SOCIAL_STATUS_LABELS } from '@/components/deliverables/socials/socials-status'
 import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
@@ -129,7 +130,7 @@ async function searchAgents(query: string): Promise<SearchResult[]> {
     label: a.name || 'Unnamed Agent',
     description: a.role || a.skill || undefined,
     category: 'agents' as const,
-    path: `/agents?agent_id=${a.id}`,
+    path: agentHref(a.id),
   }))
 }
 

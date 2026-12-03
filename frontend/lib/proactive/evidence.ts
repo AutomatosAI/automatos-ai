@@ -12,6 +12,7 @@
  * that reaches a path is encoded.
  */
 import type { EvidenceRef } from './types'
+import { agentHref } from '@/lib/agents/agent-address'
 import { chatHref, DELIVERABLE_PARAM, DELIVERABLES_HREF, missionHref, ticketHref } from '@/lib/ticket-links'
 
 /** The ref type whose id is a board number (modules/proactive/provenance.py TICKET). */
@@ -55,7 +56,7 @@ const EVIDENCE_KINDS: Readonly<Record<string, EvidenceKind>> = Object.freeze({
   grant: { label: 'Approval', href: always('/command-center?tab=governance') },
   scheduled_task: { label: 'Scheduled task', href: always('/command-center?tab=calendar') },
   credits: { label: 'AI credits', href: always('/settings?tab=billing'), showId: false },
-  agent: { label: 'Agent', href: (id) => `/agents?agent=${encodeURIComponent(id)}` },
+  agent: { label: 'Agent', href: (id) => agentHref(id) },
 })
 
 function kindOf(ref: EvidenceRef): string {

@@ -1,6 +1,6 @@
 /**
- * PRD-286 Wave 3 — the agent Tools tab's shapes, typed once for the three forms that draw it
- * (create-agent-modal, agent-configuration-modal, agent-configuration).
+ * PRD-286 Wave 3 — the agent Tools tab's shapes, typed once for the agent page's Tools tab and its
+ * settings form (PRD-291).
  *
  * An app is a service a workspace connects (Gmail); a tool is one action an app gives an agent.
  * The tab ticks apps; the form saves their ids as `tool_ids`.

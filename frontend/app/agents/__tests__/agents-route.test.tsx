@@ -3,21 +3,33 @@
  * renders the Studio surface at every width (it has a compact form now), the
  * Classic style renders the classic one. Width informs layout inside a
  * component, never which component.
+ *
+ * PRD-291 US-101 — an old link to one agent is sent to the agent page before the Roster renders.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 
-const state = vi.hoisted(() => ({ tabletOrBelow: false, studio: true }))
+const state = vi.hoisted(() => ({ tabletOrBelow: false, studio: true, search: '', replace: vi.fn() }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => state.tabletOrBelow }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => state.studio }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: state.replace, push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(state.search),
+}))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock('@/components/agents/studio/agent-management-studio', () => ({ AgentManagementStudio: () => <div data-testid="studio" /> }))
 vi.mock('@/components/agents/agent-management', () => ({ AgentManagement: () => <div data-testid="classic" /> }))
 
 import AgentsPage from '@/app/agents/page'
 
-afterEach(() => { cleanup(); state.tabletOrBelow = false; state.studio = true })
+afterEach(() => {
+  cleanup()
+  state.tabletOrBelow = false
+  state.studio = true
+  state.search = ''
+  state.replace.mockClear()
+})
 
 describe('Agents route', () => {
   it('Studio desktop → the Studio page', () => {
@@ -36,5 +48,27 @@ describe('Agents route', () => {
     render(<AgentsPage />)
     expect(screen.getByTestId('studio')).toBeInTheDocument()
     expect(screen.queryByTestId('classic')).toBeNull()
+  })
+})
+
+describe('Old links to one agent (PRD-291 US-101)', () => {
+  it.each([
+    ['agent=12', '/agents/12'],
+    ['agent=12&panel=reports', '/agents/12/activity'],
+    ['agent=12&tab=heartbeat', '/agents/12/heartbeat'],
+    ['agent_id=31', '/agents/31'],
+  ])('?%s is replaced by %s, with no Roster drawn', (search, href) => {
+    state.search = search
+    render(<AgentsPage />)
+    expect(state.replace).toHaveBeenCalledWith(href)
+    expect(screen.queryByTestId('studio')).toBeNull()
+    expect(screen.queryByTestId('classic')).toBeNull()
+  })
+
+  it('a Roster tab alone keeps the Roster and sends nobody anywhere', () => {
+    state.search = 'tab=skills'
+    render(<AgentsPage />)
+    expect(screen.getByTestId('studio')).toBeInTheDocument()
+    expect(state.replace).not.toHaveBeenCalled()
   })
 })

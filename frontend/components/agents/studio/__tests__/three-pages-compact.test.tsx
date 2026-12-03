@@ -27,6 +27,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: nav.replace, push: nav.push }),
   useSearchParams: () => new URLSearchParams(nav.search),
 }))
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children?: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}))
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgents: () => ({ data: [], isLoading: false, refetch: vi.fn(), error: null }),
   useAgentStats: () => ({ data: undefined }),
@@ -36,12 +39,12 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 vi.mock('@/hooks/use-view-mode', () => ({ useViewMode: () => ['grid', vi.fn()] }))
 vi.mock('@/components/agents/agent-roster', () => ({ AgentRoster: () => <div /> }))
+vi.mock('@/components/agents/roster/use-roster-data', () => ({
+  useRosterData: () => ({ entries: [], loading: false, fetching: false, error: null, canEdit: true, refresh: vi.fn() }),
+}))
 vi.mock('@/components/agents/fleet-tab', () => ({ FleetTab: () => <div /> }))
 vi.mock('@/components/agents/org-chart-tab', () => ({ OrgChartTab: () => <div /> }))
-vi.mock('@/components/agents/agent-configuration', () => ({ AgentConfiguration: () => <div /> }))
 vi.mock('@/components/agents/skills/workspace-skills-tab', () => ({ WorkspaceSkillsTab: () => <div /> }))
-vi.mock('@/components/agents/create-agent-modal', () => ({ CreateAgentModal: () => null }))
-vi.mock('@/components/agents/agent-details-modal', () => ({ AgentDetailsModal: () => null }))
 vi.mock('@/components/deliverables/outputs-feed', () => ({ OutputsFeed: () => <div /> }))
 vi.mock('@/components/deliverables/deliverables-blogs', () => ({ DeliverablesBlog: () => <div /> }))
 vi.mock('@/components/documents/blocks/TemplateStudio', () => ({ TemplateStudio: () => <div /> }))

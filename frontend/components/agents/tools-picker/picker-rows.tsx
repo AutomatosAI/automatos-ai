@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-286 Wave 3 — the rows of the agent Tools tab, in the look the configuration modal and page
- * have always drawn: a tick box, the app's logo and name, a badge, and its description.
+ * PRD-286 Wave 3 — the rows of the agent Tools tab, in the look the agent screens have always drawn:
+ * a tick box, the app's logo and name, a badge, and its description.
  */
 import type { ReactNode } from 'react'
 
@@ -45,6 +45,8 @@ interface AppTickRowProps {
   /** PRD-286 W5: and its sign-in expired: marked "Sign-in expired" (its Connect reads Reconnect). */
   readonly expired?: boolean
   readonly connect?: ReactNode
+  /** The viewer's read: the tick box shows the state and cannot change it. */
+  readonly disabled?: boolean
 }
 
 function RowBadge({ app, notConnected, expired }: { app: PickerApp; notConnected: boolean; expired: boolean }) {
@@ -56,7 +58,7 @@ function RowBadge({ app, notConnected, expired }: { app: PickerApp; notConnected
   )
 }
 
-export function AppTickRow({ app, inputId, checked, onToggle, notConnected = false, expired = false, connect }: AppTickRowProps) {
+export function AppTickRow({ app, inputId, checked, onToggle, notConnected = false, expired = false, connect, disabled = false }: AppTickRowProps) {
   const badge = <RowBadge app={app} notConnected={notConnected} expired={expired} />
   return (
     <div
@@ -66,9 +68,9 @@ export function AppTickRow({ app, inputId, checked, onToggle, notConnected = fal
       data-connected={notConnected ? 'false' : 'true'}
       data-expired={notConnected && expired ? 'true' : undefined}
     >
-      <Checkbox id={inputId} checked={checked} onCheckedChange={() => onToggle(app)} className="mt-1" aria-label={app.displayName} />
+      <Checkbox id={inputId} checked={checked} onCheckedChange={() => onToggle(app)} disabled={disabled} className="mt-1" aria-label={app.displayName} />
       <div className="flex-1 min-w-0 space-y-2">
-        <Label htmlFor={inputId} className="cursor-pointer">
+        <Label htmlFor={inputId} className={disabled ? undefined : 'cursor-pointer'}>
           <AppText app={app} badge={badge} />
         </Label>
         {connect}

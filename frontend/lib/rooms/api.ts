@@ -31,6 +31,17 @@ export async function listRooms(): Promise<readonly RoomSummary[]> {
   return answer?.rooms ?? []
 }
 
+/**
+ * PRD-291 (§4.3) — the person's rooms that one agent is an active member of (`GET /api/rooms?agent_id=`), most recent
+ * activity first, each as `listRooms` answers it; never a room the person is not in. For the agent page's General tab.
+ * A function of its own, not a parameter of `listRooms`: that one is a react-query `queryFn` (hooks/use-rooms.ts), which
+ * is handed the query's context as its first argument.
+ */
+export async function listAgentRooms(agentId: number): Promise<readonly RoomSummary[]> {
+  const answer = await apiClient.get<{ rooms: RoomSummary[] }>(`${ROOMS_PATH}?agent_id=${encodeURIComponent(String(agentId))}`)
+  return answer?.rooms ?? []
+}
+
 export function getRoom(roomId: string): Promise<Room> {
   return apiClient.get<Room>(roomPath(roomId))
 }

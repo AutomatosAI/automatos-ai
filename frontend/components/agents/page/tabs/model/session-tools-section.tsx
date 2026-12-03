@@ -1,0 +1,76 @@
+'use client'
+
+/**
+ * PRD-245 S1.5, #942 — a session agent's tools, moved from the Runtime section: the workspace gaps and the
+ * group picker (`session-tools-panel.tsx`), the Automatos tools a session may call when the backend has no
+ * groups to pick, and one line for each skill of this agent that a session works differently on (the
+ * warning tone when the skill calls a tool a session cannot use, PRD-256 F430).
+ *
+ * The reads behind it (`/api/v1/cli-hosts/settings`, the agent's tool preview) are session reads, so the
+ * Model tab mounts this only while session mode is on.
+ */
+import { GAP_NOTE_CLASS, GAP_WARNING_CLASS, sessionGapLines, type RuntimeFields, type SessionTool } from '@/components/agents/runtime-section'
+import { SessionToolsPanel } from '@/components/agents/session-tools-panel'
+import { useSessionToolPreview } from '@/components/agents/use-session-tool-preview'
+import type { SessionToolGapEntry } from '@/types/session-tools'
+import { SESSION_TOOLS_LABEL } from './model-copy'
+import type { SetRuntimeField } from './model-tab-model'
+import { useSessionTools } from './use-session-reads'
+
+function SessionToolsLine({ tools }: { tools: SessionTool[] }) {
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="session-tools">
+      {SESSION_TOOLS_LABEL}{' '}
+      {tools.map((tool, index) => (
+        <span key={tool.name}>
+          {index > 0 ? ', ' : ''}
+          <code className="rounded bg-muted/50 px-1 py-0.5 font-mono" title={tool.description || undefined}>
+            {tool.name}
+          </code>
+        </span>
+      ))}
+    </p>
+  )
+}
+
+function SkillGapLines({ gaps }: { gaps: readonly SessionToolGapEntry[] | null }) {
+  const lines = sessionGapLines(gaps)
+  if (!lines.length) return null
+  return (
+    <div className="space-y-1" data-testid="session-tool-gaps">
+      {lines.map(({ line, cannotUse }, index) => (
+        <p key={`${index}-${line}`} className={cannotUse ? GAP_WARNING_CLASS : GAP_NOTE_CLASS} data-tone={cannotUse ? 'warning' : 'note'}>
+          {line}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+export interface SessionToolsSectionProps {
+  readonly agentId: number
+  readonly value: RuntimeFields
+  readonly onChange: SetRuntimeField
+  readonly canEdit: boolean
+  /** The saved agent's `session_tool_gaps`, from the page's read of the agent. */
+  readonly savedGaps: readonly SessionToolGapEntry[] | null
+}
+
+export function SessionToolsSection({ agentId, value, onChange, canEdit, savedGaps }: SessionToolsSectionProps) {
+  const sessionTools = useSessionTools()
+  const preview = useSessionToolPreview(agentId, value.cli_session_tool_groups, true)
+  return (
+    <div className="space-y-3" data-testid="session-tools-section">
+      <SessionToolsPanel
+        preview={preview}
+        value={value}
+        onChange={onChange}
+        sessionTools={sessionTools}
+        savedGaps={savedGaps}
+        canEdit={canEdit}
+      />
+      {!preview.groups && sessionTools.length > 0 && <SessionToolsLine tools={sessionTools} />}
+      <SkillGapLines gaps={savedGaps} />
+    </div>
+  )
+}

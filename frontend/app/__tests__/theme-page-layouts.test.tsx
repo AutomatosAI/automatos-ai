@@ -236,7 +236,13 @@ describe.each(LAYOUTS)('%s', (_seam, Layout, route, address) => {
 const LINKS: ReadonlyArray<readonly [string, string, boolean, Layout, string]> = [
   ['/agents', 'tab=skills', true, AgentsLayout, '/agents'],
   ['/agents', 'agent=a1&panel=reports', true, AgentsLayout, '/agents'],
+  ['/agents', 'agent=12', true, AgentsLayout, '/agents'],
+  ['/agents', 'panel=reports', true, AgentsLayout, '/agents'],
+  // PRD-291 §4.1: global search's old link reaches the core page, which sends it to the agent's page.
+  ['/agents', 'agent_id=31', true, AgentsLayout, '/agents'],
+  ['/agents', 'tab=configuration', true, AgentsLayout, '/agents'],
   ['/agents', 'tab=roster', false, AgentsLayout, '/agents'],
+  ['/agents', 'q=finance', false, AgentsLayout, '/agents'],
   ['/assignments', 'tab=playbooks', true, AssignmentsLayout, '/assignments'],
   ['/assignments', 'id=p1', true, AssignmentsLayout, '/assignments'],
   ['/assignments', 'tab=missions&state=awaiting_approval', false, AssignmentsLayout, '/assignments'],

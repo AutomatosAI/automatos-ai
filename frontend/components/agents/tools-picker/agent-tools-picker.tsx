@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component for the create modal, the
- * configuration modal and the configuration page, which each kept their own copy before.
+ * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component, drawn by the agent page's Tools tab
+ * (PRD-291), where three agent screens each kept their own copy before.
  *
  * - The workspace's connected apps, with tick boxes; a tick is the app's id in the form's
  *   `tool_ids` (agent-tool.ts says which id).
@@ -41,6 +41,8 @@ export interface AgentToolsPickerProps {
   readonly agentTools?: readonly AgentAssignedTool[]
   /** Three columns on a wide screen (the configuration page); two otherwise. */
   readonly wide?: boolean
+  /** A viewer's read: every tick box is disabled and nothing is hidden. */
+  readonly readOnly?: boolean
 }
 
 const NO_TOOLS: readonly AgentAssignedTool[] = []
@@ -81,7 +83,7 @@ function LoadingRows() {
   )
 }
 
-export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS, wide = false }: AgentToolsPickerProps) {
+export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS, wide = false, readOnly = false }: AgentToolsPickerProps) {
   const baseId = useId()
   const lists = usePickerLists(agentTools)
   const search = usePickerSearch(lists.listedNames)
@@ -137,6 +139,7 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
               inputId={`${baseId}-tool-${app.id}`}
               checked={selectedIds.includes(app.id)}
               onToggle={toggle}
+              disabled={readOnly}
               notConnected={notConnected.has(app.name)}
               expired={isExpired(app)}
               connect={notConnected.has(app.name) ? connectFor(app) : undefined}
