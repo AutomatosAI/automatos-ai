@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.6 — Category, required and first: the create wizard's choices (`AGENT_CATEGORIES`, each with its
+ * PRD-291 §4.6 — Category, required and first: the create wizard's choices (`AGENT_CATEGORIES`, each with its
  * icon from `category-icon.tsx`), drawn as a set of radio tiles with the required sentence. General draws the same
  * choices as a list (`tabs/general/category-picker.tsx`), as the design has it.
  */

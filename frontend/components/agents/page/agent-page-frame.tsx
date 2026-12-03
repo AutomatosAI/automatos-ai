@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 and §4.9 — the frame both agent addresses share: the page's draft registry and leave guard
+ * PRD-291 §4.2 and §4.9 — the frame both agent addresses share: the page's draft registry and leave guard
  * around the agent list (a column from 1280, a switcher above the content from 768 to 1279, a back arrow
  * below 768) and the content (the open agent, or the New agent form).
  *

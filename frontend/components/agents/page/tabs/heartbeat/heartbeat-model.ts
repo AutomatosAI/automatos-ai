@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the Heartbeat tab's shapes and pure helpers: the config as the route answers it, the
+ * PRD-291 §4.3 — the Heartbeat tab's shapes and pure helpers: the config as the route answers it, the
  * editable fields, what counts as a change, and the body Save sends.
  *
  * `channel_id` is not drawn (D14) but is part of the stored config: it travels in the draft untouched, so

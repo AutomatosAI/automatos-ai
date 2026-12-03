@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, US-103, US-108 — "About this agent": Agent name (required), Job title, Description, Category
+ * PRD-291 §4.3, US-103, US-108 — "About this agent": Agent name (required), Job title, Description, Category
  * and Tags, moved from the Configure popup's General tab. Each field writes the page's settings form through
  * `setField` (`useSettingsDraft`); the page's Save sends them. A viewer reads them as text.
  */

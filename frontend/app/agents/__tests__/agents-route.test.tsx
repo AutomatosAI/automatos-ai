@@ -4,7 +4,7 @@
  * Classic style renders the classic one. Width informs layout inside a
  * component, never which component.
  *
- * PRD-290 US-101 — an old link to one agent is sent to the agent page before the Roster renders.
+ * PRD-291 US-101 — an old link to one agent is sent to the agent page before the Roster renders.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
@@ -51,7 +51,7 @@ describe('Agents route', () => {
   })
 })
 
-describe('Old links to one agent (PRD-290 US-101)', () => {
+describe('Old links to one agent (PRD-291 US-101)', () => {
   it.each([
     ['agent=12', '/agents/12'],
     ['agent=12&panel=reports', '/agents/12/activity'],

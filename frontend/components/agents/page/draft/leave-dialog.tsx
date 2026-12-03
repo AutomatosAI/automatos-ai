@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — the leave question: Save, Discard or Stay. Asked once, for another agent in the list, a
+ * PRD-291 §4.5 — the leave question: Save, Discard or Stay. Asked once, for another agent in the list, a
  * link anywhere in the app and the browser's Back button. Focus starts on Save; Esc means Stay.
  */
 import { useRef } from 'react'

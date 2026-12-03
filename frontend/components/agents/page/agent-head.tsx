@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the head: for a viewer, the line "You have read-only access." first (§4.7); then the icon,
+ * PRD-291 §4.2 — the head: for a viewer, the line "You have read-only access." first (§4.7); then the icon,
  * the name with the status, the job title and category, and the model line in mono; on the right the head's
  * actions and Save. Under it, on every tab, the cannot-run band.
  */

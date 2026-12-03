@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the pieces every Activity section is drawn with: a heading, a strip of numbers, one plain
+ * PRD-291 §4.3 — the pieces every Activity section is drawn with: a heading, a strip of numbers, one plain
  * empty line, a failed read with Retry (logged, and saying nothing of the cause), and Show more.
  */
 import { useEffect, type ReactNode } from 'react'

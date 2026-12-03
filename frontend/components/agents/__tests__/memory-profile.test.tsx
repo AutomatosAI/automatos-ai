@@ -11,7 +11,7 @@
  * scrollIntoView, which jsdom does not implement). The agents here run on an API model, so it is the
  * only select on the tab: a session agent's fields have selects of their own.
  *
- * PRD-290: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
+ * PRD-291: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
  */
 import { type ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'

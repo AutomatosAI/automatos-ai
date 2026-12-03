@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, §4.5 — the Persona form for an editor. Drawn only once the agent's persona has loaded; it
+ * PRD-291 §4.3, §4.5 — the Persona form for an editor. Drawn only once the agent's persona has loaded; it
  * registers the part "Persona", which the page's one Save saves (there is no Save of its own).
  */
 import { useMemo } from 'react'

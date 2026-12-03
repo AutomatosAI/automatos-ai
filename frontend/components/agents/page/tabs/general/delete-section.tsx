@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, US-106 — Delete agent, in a block of its own at the foot of General, with today's confirm
+ * PRD-291 §4.3, US-106 — Delete agent, in a block of its own at the foot of General, with today's confirm
  * (`AgentConfirmDeleteModal`, reused as it is: a box to tick before Delete works; it makes the delete call,
  * `useDeleteAgent`, and says how it went). After the delete, the page's unsaved changes are discarded and the
  * person goes to the Roster: the move waits for the page to read as clean, so the leave question is not asked

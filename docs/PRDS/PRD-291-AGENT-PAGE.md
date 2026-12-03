@@ -1,4 +1,4 @@
-# PRD-290: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
+# PRD-291: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
 **Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
 **Owner:** Gerard

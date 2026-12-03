@@ -174,7 +174,7 @@ Rules, each enforced when the ask is delivered:
 - **Refused out loud.** An ask past a limit is refused, the asker is told, and the room shows that it happened.
 - **Audited.** Every ask and reply writes an audit row.
 - **Seen in the room** (D14). Every ask and every reply shows in its room as one line: who asked whom, and whether it is waiting, answered, refused or timed out. The line opens to the text. An ask made with the tool is as visible as a mention, including one whose reply the asker waits for inside its own turn.
-- **Seen for one agent** (D14). One read lists an agent's asks, received and sent, across rooms: the other agent, the room, the time and the state. It answers only from rooms the caller is a member of, whatever the caller's role, so it is never a way to read a room the caller cannot open. The agent page shows it on its Activity tab (`PRD-290`, in draft).
+- **Seen for one agent** (D14). One read lists an agent's asks, received and sent, across rooms: the other agent, the room, the time and the state. It answers only from rooms the caller is a member of, whatever the caller's role, so it is never a way to read a room the caller cannot open. The agent page shows it on its Activity tab (`PRD-291`, in draft).
 
 Waiting is built on the queue, so two agents that wait on each other both time out and neither hangs **[E]**.
 
@@ -567,7 +567,7 @@ Written on 3 Dec 2026. Where this section and §5.5 disagree, this section says 
 | Refused out loud | A refused ask is a line in the room with its reason: `hop_limit`, `chain_limit`, `not_in_room`, `agent_unavailable`, `person_left`, `could_not_answer`; a timed-out one says `no_reply`. After ten refused asks in one chain, a further refusal is told to the asking agent and written nowhere |
 | Answering | Only a turn of the chain's own person answers an ask. Another member's mention of the asked agent cannot answer it |
 | Seen in the room (D14, US-205) | Every room message carries `ask` (null unless it is an ask): its id, state, reason, the agent asked, whether the asker waits, and the reply's message. A change of state sends the room's event for that message. The Rooms page shows each ask and its answer as one line that opens to the text |
-| Seen for one agent (D14) | `GET /api/rooms/asks?agent_id=&limit=&before=` lists an agent's asks, sent and received, newest first, with the other agent, the room, the state and the times. It answers only from rooms the caller is an active member of, whatever their role, and carries no ask text. Studio has the typed read; the agent page that shows it is `PRD-290` |
+| Seen for one agent (D14) | `GET /api/rooms/asks?agent_id=&limit=&before=` lists an agent's asks, sent and received, newest first, with the other agent, the room, the state and the times. It answers only from rooms the caller is an active member of, whatever their role, and carries no ask text. Studio has the typed read; the agent page that shows it is `PRD-291` |
 | Reaching the tools | When the room holds another agent able to answer, the room's note tells the agent it can ask with `platform_ask_agent` and how to call it when it is not attached as a tool of its own |
 | Audit | A row for every ask and every reply, with ids, state and reason only |
 | The migration | `prd289_w2_agent_asks_20261203`, chained onto Wave 4's. It bounds its lock waits and indexes every foreign key a delete follows |

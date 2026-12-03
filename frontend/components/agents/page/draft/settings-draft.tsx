@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — the settings part: one form for the fields General, Model and Tools share, saved as one
+ * PRD-291 §4.5 — the settings part: one form for the fields General, Model and Tools share, saved as one
  * part of the page's Save through the popup's two calls (the agent's update, then its model_config).
  *
  * The form is read once the agent and its model_config have loaded. While it holds no change, a newer read

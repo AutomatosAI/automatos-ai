@@ -8,7 +8,7 @@
  * change a box), so the page's Save sends `configuration.session_tool_groups` only when they did and an
  * untouched agent keeps "absent = every group".
  *
- * PRD-290 US-108: a viewer reads the gaps without their one-click fix, and each group as On or Off.
+ * PRD-291 US-108: a viewer reads the gaps without their one-click fix, and each group as On or Off.
  */
 
 import type { SessionToolGapEntry, SessionToolGroups } from '@/types/session-tools'

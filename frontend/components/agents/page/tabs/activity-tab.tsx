@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 (US-104) — the Activity tab, read-only for everyone (it has no draft part): Summary, Tasks and Usage
+ * PRD-291 §4.3 (US-104) — the Activity tab, read-only for everyone (it has no draft part): Summary, Tasks and Usage
  * from the performance read; Recent activity from the run feed filtered by agent (D13); Reports; and, only where
  * rooms are switched on, Asks (D17). Each section reads on its own, so one that fails says so with Retry and leaves
  * the others standing.

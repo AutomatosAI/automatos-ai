@@ -1,5 +1,5 @@
 /**
- * PRD-286 Wave 3 (US-301), PRD-290 §4.3 and US-113 — the agent page's Tools tab is the one agent screen that
+ * PRD-286 Wave 3 (US-301), PRD-291 §4.3 and US-113 — the agent page's Tools tab is the one agent screen that
  * draws the Tools picker (AgentToolsPicker), starting from the agent's assigned apps, with its ticks in the
  * page's settings form, which the page's Save sends as `tool_ids`. The three forms that drew it before are
  * deleted, and no file of the page keeps a copy of its own. The picker's behaviour is tested in

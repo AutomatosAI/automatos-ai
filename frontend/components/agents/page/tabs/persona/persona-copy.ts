@@ -1,4 +1,4 @@
-/** PRD-290 §4.3 — the Persona tab's words. */
+/** PRD-291 §4.3 — the Persona tab's words. */
 import type { PersonaMode } from './persona-model'
 
 export const PERSONA_TITLE = 'Persona'

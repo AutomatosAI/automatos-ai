@@ -6,7 +6,7 @@
  * `session_tool_gaps` from `GET /api/agents/{id}`, previews a new selection with `?groups=`, and
  * saves `configuration.session_tool_groups` only when the owner changed the boxes.
  *
- * PRD-290: moved from the configuration popup's wiring to the agent page's Model tab
+ * PRD-291: moved from the configuration popup's wiring to the agent page's Model tab
  * (`model-tab-stand-in.tsx`), with session mode on. The popup's create wizard had no agent and so no
  * picker; the page always has its agent, so that case has no screen left to test.
  */

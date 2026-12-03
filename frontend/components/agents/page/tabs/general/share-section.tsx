@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, US-106 — Share to Marketplace, moved from the Details popup's menu. It asks once, in place (no
+ * PRD-291 §4.3, US-106 — Share to Marketplace, moved from the Details popup's menu. It asks once, in place (no
  * box of its own): the button turns into the question with Share and Cancel. Share sends today's call
  * (`useSubmitToMarketplace`, `POST /api/marketplace/submit`), whose hook says how it went. Not drawn for a
  * viewer. No edition hides it today, and none does here.

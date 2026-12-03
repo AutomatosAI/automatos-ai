@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 (D17) — the words and links of one of an agent's asks, as `GET /api/rooms/asks?agent_id=` lists it
+ * PRD-291 §4.3 (D17) — the words and links of one of an agent's asks, as `GET /api/rooms/asks?agent_id=` lists it
  * (PRD-289 US-205). The four states read as the room reads them (lib/rooms/ask-copy.ts); a state this page does
  * not know shows as it came.
  */

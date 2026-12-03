@@ -1,4 +1,4 @@
-"""PRD-290 US-111 — a receipt that names an agent links to the agent page's own address."""
+"""PRD-291 US-111 — a receipt that names an agent links to the agent page's own address."""
 from __future__ import annotations
 
 from consumers.chatbot.receipts import AGENT_LINK, receipt

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-234 S4, PRD-290 §4.4 — the runtime fields of an agent: where it runs (an API model, or a session
+ * PRD-234 S4, PRD-291 §4.4 — the runtime fields of an agent: where it runs (an API model, or a session
  * of the person's own CLI on their machine) and, for a session, its CLI, model alias, workspace folder,
  * worktree choice, permission mode and tool groups. Pure helpers, the fields' shape, and the one read the
  * Roster shares (`useCliAvailability`). The fields are drawn by the agent page's Model tab

@@ -1,5 +1,5 @@
 /**
- * PRD-290 D9 — the status control's rules: two choices, anything but active reads Paused, Paused writes a
+ * PRD-291 D9 — the status control's rules: two choices, anything but active reads Paused, Paused writes a
  * value the update route takes, and the board's count of tickets in progress.
  */
 import { describe, expect, it } from 'vitest'

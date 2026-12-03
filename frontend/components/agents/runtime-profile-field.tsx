@@ -11,7 +11,7 @@
  *
  * The saved profile, and whether the agent is a system agent, come from the saved agent's read
  * (`use-saved-agent.ts`). The choice stays disabled until that read answers, when it fails, and
- * for a system agent. A viewer (PRD-290 US-108) reads the profile as text.
+ * for a system agent. A viewer (PRD-291 US-108) reads the profile as text.
  */
 
 import { Layers } from 'lucide-react'

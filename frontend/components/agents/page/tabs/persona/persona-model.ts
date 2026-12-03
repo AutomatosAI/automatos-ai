@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the Persona tab's choice as pure data: what the agent's persona read means, what the
+ * PRD-291 §4.3 — the Persona tab's choice as pure data: what the agent's persona read means, what the
  * page's Save sends (`PUT /api/agents/{id}/persona`, the Configure popup's exact payload), whether a draft
  * differs from what was saved, and when a draft cannot be saved at all.
  */

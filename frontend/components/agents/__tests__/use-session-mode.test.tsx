@@ -1,5 +1,5 @@
 /**
- * PRD-290 D19 — `useSessionModeOn()` reads `GET /health`'s `cli_runtime_enabled` through the shared
+ * PRD-291 D19 — `useSessionModeOn()` reads `GET /health`'s `cli_runtime_enabled` through the shared
  * `/health` query (hooks/use-backend-health.ts), the one Settings → Session mode reads: true, false, null
  * while the read is in flight, and false for a read that failed on every retry (reported as `failed`, so no
  * screen says the mode is off when it could not ask). The apiClient is a stand-in and the timers are fake.

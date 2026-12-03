@@ -64,7 +64,7 @@ def get_activity_feed(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return a unified activity feed merging chats, routines, and recipes (PRD-290 US-104: or one agent's)."""
+    """Return a unified activity feed merging chats, routines, and recipes (PRD-291 US-104: or one agent's)."""
     try:
         types = [t.strip() for t in type.split(",") if t.strip()] if type else None
 

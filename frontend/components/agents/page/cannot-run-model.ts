@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.2 — why an agent cannot run, from the two reads that say so, and the status word it reads as.
+ * PRD-291 §4.2 — why an agent cannot run, from the two reads that say so, and the status word it reads as.
  *
  * - Today's read: the agent list's `unavailable` sentence (`orchestrator/services/agent_availability.py`:
  *   the AI credit ran out, no CLI host is online). It has no one-press fix; its sentence says what to do.

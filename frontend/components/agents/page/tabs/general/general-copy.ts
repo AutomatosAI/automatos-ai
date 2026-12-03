@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the General tab's words and its few fixed values. Moved from the Configure popup's General
+ * PRD-291 §4.3 — the General tab's words and its few fixed values. Moved from the Configure popup's General
  * tab, the Details popup's Overview and its Share to Marketplace box, and the create wizard's Marketplace note.
  */
 

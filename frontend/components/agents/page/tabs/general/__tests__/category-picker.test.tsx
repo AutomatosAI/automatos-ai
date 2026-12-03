@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the closed Category picker shows the agent's category: one of `AGENT_CATEGORIES` with its
+ * PRD-291 §4.3 — the closed Category picker shows the agent's category: one of `AGENT_CATEGORIES` with its
  * word, a stored category the list does not have (a Marketplace one) by its own name, and the placeholder
  * only when there is none. Showing it changes nothing.
  */

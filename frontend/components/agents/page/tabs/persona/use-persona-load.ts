@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Persona tab's reads, as the Configure popup made them: the agent's persona
+ * PRD-291 §4.3 — the Persona tab's reads, as the Configure popup made them: the agent's persona
  * (`GET /api/agents/{id}/persona`) and the personas to choose from (`GET /api/personas`). Only the agent's
  * read decides whether the tab can edit: while it has not answered, or after it failed, the tab draws no
  * form and registers no part, so a default is never saved over a stored persona.

@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the Capabilities tab's reads, keyed as the routes key them (a plugin by `plugin_id`; a
+ * PRD-291 §4.3 — the Capabilities tab's reads, keyed as the routes key them (a plugin by `plugin_id`; a
  * workspace skill by `skill_id` and an agent's skill by `id`, both the skill's own id), and the switch sums.
  */
 import { describe, expect, it } from 'vitest'

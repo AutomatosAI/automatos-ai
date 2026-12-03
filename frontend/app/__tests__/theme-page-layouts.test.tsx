@@ -238,7 +238,7 @@ const LINKS: ReadonlyArray<readonly [string, string, boolean, Layout, string]> =
   ['/agents', 'agent=a1&panel=reports', true, AgentsLayout, '/agents'],
   ['/agents', 'agent=12', true, AgentsLayout, '/agents'],
   ['/agents', 'panel=reports', true, AgentsLayout, '/agents'],
-  // PRD-290 §4.1: global search's old link reaches the core page, which sends it to the agent's page.
+  // PRD-291 §4.1: global search's old link reaches the core page, which sends it to the agent's page.
   ['/agents', 'agent_id=31', true, AgentsLayout, '/agents'],
   ['/agents', 'tab=configuration', true, AgentsLayout, '/agents'],
   ['/agents', 'tab=roster', false, AgentsLayout, '/agents'],

@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.2, D9 — the status control's two choices and what each writes, as pure functions.
+ * PRD-291 §4.2, D9 — the status control's two choices and what each writes, as pure functions.
  *
  * The control offers Active and Paused. A stored status that is neither ('inactive', 'maintenance', …) reads
  * as Paused. Paused writes `inactive`: the update route (`PUT /api/agents/{id}`) takes only the values of the

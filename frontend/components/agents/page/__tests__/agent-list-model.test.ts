@@ -1,4 +1,4 @@
-/** PRD-290 US-102 — the agent list's search (name, job title, category, capabilities) and its order. */
+/** PRD-291 US-102 — the agent list's search (name, job title, category, capabilities) and its order. */
 import { describe, expect, it } from 'vitest'
 
 import { listRows, matchesQuery, searchWordsOf, sortForList } from '../agent-list-model'

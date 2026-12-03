@@ -84,7 +84,7 @@ export interface ActivityFeedFilters {
   period?: string
   limit?: number
   offset?: number
-  /** PRD-290 US-104: one agent's items only (its routines, Playbook runs and tickets; never chats). */
+  /** PRD-291 US-104: one agent's items only (its routines, Playbook runs and tickets; never chats). */
   agentId?: number
 }
 

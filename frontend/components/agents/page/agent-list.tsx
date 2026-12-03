@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the agent list (296 wide at 1280 and up): a link back to the Roster, a search box, the
+ * PRD-291 §4.2 — the agent list (296 wide at 1280 and up): a link back to the Roster, a search box, the
  * count, New agent, and one row per agent, those that need attention first, then A to Z. Only the rows
  * scroll. It folds to a 48 strip; the choice is remembered in this browser, as the Studio rail's is.
  * `AgentListBody` (the search and the rows) is also the 1024 switcher's popover.

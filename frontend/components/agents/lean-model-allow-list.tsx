@@ -3,7 +3,7 @@
 /**
  * PRD-287 D15 (US-408) — a lean agent's allowed models, under its runtime profile on the agent page's
  * Model tab. Drawn only while the profile shown is Lean (picked now, or saved), never for a system agent,
- * and only once the saved agent has been read. A viewer (PRD-290 US-108) gets the list locked
+ * and only once the saved agent has been read. A viewer (PRD-291 US-108) gets the list locked
  * (`AllowedModelsField`'s `disabled`: the chosen models, nothing to open).
  *
  * The list rides the page's settings form as `model_allow_list` (undefined until the person changes it),

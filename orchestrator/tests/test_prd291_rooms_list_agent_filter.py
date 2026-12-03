@@ -1,4 +1,4 @@
-"""PRD-290 §4.3 (General lists the rooms the agent is a member of): ``GET /api/rooms?agent_id=``.
+"""PRD-291 §4.3 (General lists the rooms the agent is a member of): ``GET /api/rooms?agent_id=``.
 
 * With ``agent_id`` the list is the caller's rooms in which that agent is an active member, and no others: a room
   of the workspace the caller is not in never comes back, though it holds the agent; a membership the agent left

@@ -2,7 +2,7 @@
 
 * ``rooms_of``: the caller's rooms in a workspace (active membership), most recent activity first, each
   with its counts and latest message; with an agent's id, only those the agent is an active member of
-  (PRD-290 §4.3, the agent page's General tab).
+  (PRD-291 §4.3, the agent page's General tab).
 * ``room_detail``: a room with its shown members (``services.rooms.roster``) and whether the caller muted it.
 * ``messages_page``: a room's messages, oldest first within a page, paged back by a ``before`` cursor.
 * ``search_messages``: messages that contain the words, over the rooms the caller is an active member of
@@ -84,7 +84,7 @@ def _holds_agent(workspace: uuid.UUID, agent_id: int) -> Any:
 def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int,
              agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """The person's rooms in this workspace, most recent activity first, at most ``limit``. With ``agent_id``,
-    only those in which that agent is an active member (PRD-290 §4.3): the filter is in the query, before the
+    only those in which that agent is an active member (PRD-291 §4.3): the filter is in the query, before the
     limit, and only narrows the caller's own rooms, so an agent of another workspace, an unknown id or an agent
     in none of them is the same empty list."""
     workspace = _uuid(workspace_id)

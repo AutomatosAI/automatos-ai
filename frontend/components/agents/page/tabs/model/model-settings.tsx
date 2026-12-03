@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.4 — an API agent's five model settings: Temperature, Max output tokens, then under Advanced
+ * PRD-291 §4.4 — an API agent's five model settings: Temperature, Max output tokens, then under Advanced
  * Top P, Frequency penalty and Presence penalty. Each change goes to the page's settings form
  * (`setModelConfig`); the page's Save sends the model_config. A viewer reads the values as text.
  * A session agent never gets here (D18).

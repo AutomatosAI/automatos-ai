@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 — what every part of the open agent reads: the agent, whether the person may change it, the open
+ * PRD-291 — what every part of the open agent reads: the agent, whether the person may change it, the open
  * tab, why it cannot run, a refetch, and the guarded navigation.
  */
 import { createContext, useContext, useMemo } from 'react'

@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-110 (§4.8) — the Roster: each card and each list row is a link to the agent's page, with no
+ * PRD-291 US-110 (§4.8) — the Roster: each card and each list row is a link to the agent's page, with no
  * "⋮" menu and no popup; the status reads Active, Paused or Error, with the reason sentence leading the
  * subtitle; a pinned agent carries the pin mark; the status pill filters; loading and empty still draw.
  */

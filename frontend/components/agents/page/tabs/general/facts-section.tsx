@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — Facts, read-only, moved from the Details popup's Overview: Type, Created, Last updated, and
+ * PRD-291 §4.3 — Facts, read-only, moved from the Details popup's Overview: Type, Created, Last updated, and
  * the agent id with Copy (the public id when the agent has one, as Details copied it). Copy works for a viewer.
  */
 import { Copy } from 'lucide-react'

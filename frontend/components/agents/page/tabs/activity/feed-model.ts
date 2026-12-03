@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 (US-104, D13) — Recent activity's rows, from the run feed filtered by agent
+ * PRD-291 §4.3 (US-104, D13) — Recent activity's rows, from the run feed filtered by agent
  * (`GET /api/activity/feed?agent_id=`). Each row opens its item through the same link builder as the
  * Command Center's feed (`feedItemHref`) and names a ticket by its number and its board status, as it does.
  */

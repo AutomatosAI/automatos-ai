@@ -1,7 +1,7 @@
 {
   "_comment": "PRD-261 PA-18: sha256 (CRLF read as LF) of every PAGE_SOURCES file under frontend/. Generated: python3 orchestrator/tests/test_prd261_core_pages_drift.py --write. Don't edit by hand.",
   "files": {
-    "app/agents/page.tsx": "cbdc1e02de8470249d8f1632bf3f812611d105ab705b07221d6d6a526823bfa2",
+    "app/agents/page.tsx": "77eb8fa04647bfedfb23ca6f1dc623dbd6c22ed6fe3221201544c9ae7e793d2b",
     "app/assignments/page.tsx": "b60e8d030a3772855c7a921052f6547cb904e4920c49fcacb5ad191d416800d2",
     "app/chat/page.tsx": "6aa8a56f6d73d0b446886b38640123092cd6b54583b05021adaca7e6124e1b58",
     "app/command-center/page.tsx": "659ffbfd0633626c02fa3f87aba4ee66539c2806acab84dc52e7da19f5515af2",
@@ -10,7 +10,7 @@
     "app/missions/[id]/page.tsx": "f254b860faa9566479ee3a53c8d12ddeaaba1295e932c0518cc33f8c8f2d0e89",
     "app/page.tsx": "da72491fc863f00521ac024f4c43c7e9810ac206cb7f61dcb619453adcbfe533",
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
-    "components/agents/studio/agent-management-studio.tsx": "296d297e67acb0b585bc46cef56847afac6175b54b77917ca710cf09ecb5c775",
+    "components/agents/studio/agent-management-studio.tsx": "39af4beaaca5a075729a1e754eadeb22cdb064935fca266e0900c2bc4d22f764",
     "components/chatbot/studio-chat-shell.tsx": "eb0aa1b42b3c6971037935b10b7a0e74e257758f7ed3c7a1ba728a0a4887b492",
     "components/command-center/command-center-shell.tsx": "353a60f71381dbce1979ca003422936b18e9e8063bcdf40b7cdc68a5f3998659",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",

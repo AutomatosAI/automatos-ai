@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-108 — the picker's read-only input: every tick box shows its state and is disabled, no
+ * PRD-291 US-108 — the picker's read-only input: every tick box shows its state and is disabled, no
  * row is hidden, and a click changes nothing.
  */
 import type { ReactNode } from 'react'

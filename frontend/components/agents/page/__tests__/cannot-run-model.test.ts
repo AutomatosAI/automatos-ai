@@ -1,4 +1,4 @@
-/** PRD-290 US-102, US-109 — why an agent cannot run, from both reads, its fixes, and the status word (D9). */
+/** PRD-291 US-102, US-109 — why an agent cannot run, from both reads, its fixes, and the status word (D9). */
 import { describe, expect, it } from 'vitest'
 
 import type { AgentCannotRun, CannotRunRead } from '@/components/settings/models/agents/agent-move-types'

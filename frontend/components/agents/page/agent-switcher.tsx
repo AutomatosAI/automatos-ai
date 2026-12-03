@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.9 — the agent list on narrower screens.
+ * PRD-291 §4.9 — the agent list on narrower screens.
  * - From 768 to 1279 (the 1024 frame): a bar above the head, "Roster / <open agent> ▾", whose button opens
  *   the list (search and rows) in a popover; New agent sits in it too.
  * - Below 768 (the 390 frame): a back arrow to the Roster and the open agent's name. The Roster is where

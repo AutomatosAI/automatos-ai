@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the paging Recent activity and Reports share: "Show more" adds one page, read by offset, so a
+ * PRD-291 §4.3 — the paging Recent activity and Reports share: "Show more" adds one page, read by offset, so a
  * page already shown is never asked again with a bigger limit (and never blanks while the next one loads).
  */
 

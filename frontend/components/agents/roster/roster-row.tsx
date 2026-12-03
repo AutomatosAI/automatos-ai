@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — one agent in the Roster's List view: a link to the agent's page, with its icon, name, pin
+ * PRD-291 §4.8 — one agent in the Roster's List view: a link to the agent's page, with its icon, name, pin
  * mark, status, subtitle, model and tasks.
  */
 import Link from 'next/link'

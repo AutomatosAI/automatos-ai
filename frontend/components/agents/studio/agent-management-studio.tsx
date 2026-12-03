@@ -4,7 +4,7 @@
  * PRD-244 W5a (D8) — Agent Management in the Studio style: the editorial head, in-page tabs (the hub's
  * pattern), the Studio toolbar, composing the same tab bodies the Classic page mounts.
  *
- * PRD-290 §4.8 — trimmed as Classic is: no number cards, no Configuration tab, no popups. A card opens the
+ * PRD-291 §4.8 — trimmed as Classic is: no number cards, no Configuration tab, no popups. A card opens the
  * agent's page and New agent opens the New agent form; the toolbar gains Needs attention.
  */
 import { useCallback } from 'react'

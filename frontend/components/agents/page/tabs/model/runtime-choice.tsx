@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.4 — the Runtime choice (an API model, or a session on the person's machine) and the note
+ * PRD-291 §4.4 — the Runtime choice (an API model, or a session on the person's machine) and the note
  * "What the choice changes" beside it. Drawn by the Model tab only while the server says session mode is
  * on (D19). A pick goes to the page's settings form (`setRuntimeField('runtime', …)`); Save sends it.
  * A viewer reads the runtime as text.

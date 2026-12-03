@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4, US-114 — a session agent's Model tab while session mode is on: the session line, CLI and
+ * PRD-291 §4.4, US-114 — a session agent's Model tab while session mode is on: the session line, CLI and
  * Model (optional), the workspace folder group and the session tools, each edit to the page's settings
  * form. Moved from the Runtime section's tests (`components/agents/__tests__/runtime-section.test.tsx`,
  * "RuntimeSection", "RuntimeSection session tool gaps" and the drawn half of "RuntimeSection gap tone"),

@@ -1,7 +1,7 @@
 /**
  * PRD-261 A-12d — SDK area `pages/agents`: the data a theme's own /agents page reads: the roster, which the
  * core /agents page lists (components/agents/roster/use-roster-data.ts), and the workspace's agent counts
- * (docs/theme-host/sdk-surface-map.md, A-10c). The core page has shown no counts since PRD-290 removed its
+ * (docs/theme-host/sdk-surface-map.md, A-10c). The core page has shown no counts since PRD-291 removed its
  * number cards; the counts stay in this area for the themes that draw them.
  *
  * The hooks are the host's own (hooks/use-agent-api.ts), called exactly as the core page calls them,

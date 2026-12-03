@@ -14,7 +14,7 @@
  * open for one too.
  *
  * A failed list shows the shared error state with a retry; the runtime profile above it keeps
- * working. A viewer (PRD-290 US-108) reads the profile's name as text.
+ * working. A viewer (PRD-291 US-108) reads the profile's name as text.
  */
 
 import { Brain } from 'lucide-react'

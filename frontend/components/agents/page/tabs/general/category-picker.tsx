@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Category picker, moved from the Configure popup's General tab: a list of every category of
+ * PRD-291 §4.3 — the Category picker, moved from the Configure popup's General tab: a list of every category of
  * `AGENT_CATEGORIES`, each with its icon (`category-icon.tsx`). The New agent form draws the same choices as
  * tiles (`new-agent/category-picker.tsx`), as the design has it.
  */

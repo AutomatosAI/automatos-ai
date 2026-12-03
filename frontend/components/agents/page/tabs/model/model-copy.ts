@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4 — the Model tab's words. The note "What the choice changes" is today's, moved from the
+ * PRD-291 §4.4 — the Model tab's words. The note "What the choice changes" is today's, moved from the
  * Runtime section; the two runtime options are the canvas's.
  */
 

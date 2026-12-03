@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Persona tab: No persona, Predefined or Custom, saved by the page's one Save (the part
+ * PRD-291 §4.3 — the Persona tab: No persona, Predefined or Custom, saved by the page's one Save (the part
  * "Persona"). Until the agent's persona has loaded, or when that read failed, the tab draws no form and
  * registers no part. A viewer reads the choice and its prompt as text.
  */

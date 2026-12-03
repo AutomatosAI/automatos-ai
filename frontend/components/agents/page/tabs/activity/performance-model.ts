@@ -1,10 +1,10 @@
 /**
- * PRD-290 §4.3 (US-104) — the numbers the Activity tab's Summary, Tasks and Usage show, read from
+ * PRD-291 §4.3 (US-104) — the numbers the Activity tab's Summary, Tasks and Usage show, read from
  * `GET /api/agents/{id}/performance` (the read the old Details popup used).
  *
  * Only the measured fields are read. The route also answers `uptime_percentage` (a fixed 99.8 for an active
  * agent), `average_memory_usage` and `average_cpu_usage` (fixed zeros); nothing measures them, so they are
- * never read here (PRD-290 D6, D14). "Tasks done" is `completed_tasks`, as Details showed it.
+ * never read here (PRD-291 D6, D14). "Tasks done" is `completed_tasks`, as Details showed it.
  */
 import { NO_VALUE } from './activity-copy'
 

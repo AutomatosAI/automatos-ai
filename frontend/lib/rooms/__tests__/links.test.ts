@@ -1,5 +1,5 @@
 /**
- * PRD-289 (US-108), PRD-290 §4.3 — one address for a room, used by the Rooms page and the agent page's rooms
+ * PRD-289 (US-108), PRD-291 §4.3 — one address for a room, used by the Rooms page and the agent page's rooms
  * and asks: `/rooms?room=<id>`, the id encoded; no room is the Rooms page.
  */
 import { describe, expect, it } from 'vitest'

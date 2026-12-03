@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — one agent in the Roster's Grid view. The whole card is a link to the agent's page (D5: its
+ * PRD-291 §4.8 — one agent in the Roster's Grid view. The whole card is a link to the agent's page (D5: its
  * "⋮" menu is gone; pin, pause and delete are on the page). It shows the icon, name, pin mark and subtitle,
  * the status and the model, the success rate, tasks and capabilities, and when it was created.
  */

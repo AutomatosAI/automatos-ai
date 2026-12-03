@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Capabilities tab: two lists of switches, Capabilities (the workspace's Marketplace
+ * PRD-291 §4.3 — the Capabilities tab: two lists of switches, Capabilities (the workspace's Marketplace
  * plugins) and Skills. Each switch saves at once through the Configure popup's routes and says "Saved"
  * beside the one that changed; it registers no draft part. A viewer reads On or Off and can press nothing.
  */

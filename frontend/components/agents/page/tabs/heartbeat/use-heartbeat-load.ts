@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Heartbeat tab's reads: the config (`/config`), the last result (`/last`). Only the config decides whether
+ * PRD-291 §4.3 — the Heartbeat tab's reads: the config (`/config`), the last result (`/last`). Only the config decides whether
  * the tab can edit: if it fails the tab shows no fields and registers no part. The last result is read again when the tab is opened again
  * (no polling runs while it is hidden).
  */

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, US-108 — the small pieces the tabs draw the same way: a section's heading, one value as a viewer
+ * PRD-291 §4.3, US-108 — the small pieces the tabs draw the same way: a section's heading, one value as a viewer
  * reads it (its label, then its value as text with a dashed edge, never a box that looks editable), and a tab's
  * read that failed, with Retry. The hook that made the read logs the failure; this says it plainly.
  */

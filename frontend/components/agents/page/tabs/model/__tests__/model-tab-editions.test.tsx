@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4, D19, US-114 — three editions, one page. The Runtime choice is drawn while the server says
+ * PRD-291 §4.4, D19, US-114 — three editions, one page. The Runtime choice is drawn while the server says
  * session mode is on (`GET /health`'s `cli_runtime_enabled`, read through the real shared `/health` query),
  * and in no edition does the edition's name decide it.
  *

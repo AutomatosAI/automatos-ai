@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.4 — a session agent's CLI and its model: the CLI from the host registry, saying which CLI no
+ * PRD-291 §4.4 — a session agent's CLI and its model: the CLI from the host registry, saying which CLI no
  * online host runs (`GET /api/v1/cli-hosts/health`), and Model (optional), the CLI's own word for a model.
  * Moved from the Runtime section. Edits go to the page's settings form; Save sends them. A viewer reads
  * both as text.

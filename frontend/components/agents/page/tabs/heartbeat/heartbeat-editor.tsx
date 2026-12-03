@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the loaded Heartbeat settings, editable. Mounted only once the config read answered, so
+ * PRD-291 §4.3 — the loaded Heartbeat settings, editable. Mounted only once the config read answered, so
  * the part it registers can never save defaults over stored settings. The page's Save runs the part:
  * `PUT /api/heartbeat/agents/{id}/config`, as the popup's own button did.
  */

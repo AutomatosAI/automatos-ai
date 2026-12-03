@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-106 — Delete keeps today's confirm, and the confirm shows the call in flight. On react-query 4 a
+ * PRD-291 US-106 — Delete keeps today's confirm, and the confirm shows the call in flight. On react-query 4 a
  * mutation in flight is `isLoading`: while the delete runs, the button reads "Deleting..." and cannot be
  * pressed again. (It read v5's `isPending`, which v4 does not have, so the button stayed live.)
  */

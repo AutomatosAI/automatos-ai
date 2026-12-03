@@ -1,5 +1,5 @@
 /**
- * PRD-290 — the words of the agent page's shell: the list, the head, the tab row, the states, the Save bar
+ * PRD-291 — the words of the agent page's shell: the list, the head, the tab row, the states, the Save bar
  * and the leave question. A tab keeps its own words in its own file.
  */
 import type { AgentPageTab } from '@/lib/agents/agent-address'

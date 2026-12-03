@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.2 — the words of the head's controls: the status control, its one question, Chat and Pin.
+ * PRD-291 §4.2 — the words of the head's controls: the status control, its one question, Chat and Pin.
  */
 import { MAX_PINNED } from '@/hooks/use-pinned-agents'
 import { STATUS_ACTIVE, STATUS_PAUSED } from '../agent-page-copy'

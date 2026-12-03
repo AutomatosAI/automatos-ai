@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.5 — whether leaving asks first, as pure functions.
+ * PRD-291 §4.5 — whether leaving asks first, as pure functions.
  *
  * With unsaved changes, going anywhere that is not this agent asks once: Save, Discard or Stay. Moving
  * between this agent's tabs does not ask (the tabs stay mounted, so nothing is lost), nor does a link that

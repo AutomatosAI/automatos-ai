@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 (D17) — Asks: what this agent asked other agents and what they asked it, read-only, from the rooms the
+ * PRD-291 §4.3 (D17) — Asks: what this agent asked other agents and what they asked it, read-only, from the rooms the
  * person is a member of (PRD-289 US-205; the read carries no ask text). Each row names the other agent (a link to its
  * page), whether this agent asked or was asked, the room (a link to it), the time and the state in words. Drawn only
  * where rooms are switched on (the tab decides).

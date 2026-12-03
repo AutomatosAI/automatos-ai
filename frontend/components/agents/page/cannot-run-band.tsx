@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the cannot-run band, under the head on every tab while the agent cannot run: each reason
+ * PRD-291 §4.2 — the cannot-run band, under the head on every tab while the agent cannot run: each reason
  * in the server's words and, where there is one, its fix. A model fix is PRD-287's one press ("Move to
  * <model>"), through its own hook; a missing or refused key links to the provider under Settings → Models.
  * Today's reasons (credit, CLI host) say in their own sentence what to do and carry no button.

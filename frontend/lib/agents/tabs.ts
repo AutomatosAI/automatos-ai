@@ -1,6 +1,6 @@
 /**
  * The Agents page's tabs — the values `?tab=` accepts and the Studio page tabs link to (PRD-244 W0).
- * PRD-290 D2: Configuration is gone; an old `?tab=configuration` link shows the Roster.
+ * PRD-291 D2: Configuration is gone; an old `?tab=configuration` link shows the Roster.
  */
 export const AGENT_TAB_VALUES = ['roster', 'org-chart', 'skills'] as const
 export type AgentTab = (typeof AGENT_TAB_VALUES)[number]

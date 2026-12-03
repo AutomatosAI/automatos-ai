@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, §4.4 — the Model tab: two runtimes, three editions, one page.
+ * PRD-291 §4.3, §4.4 — the Model tab: two runtimes, three editions, one page.
  *
  * - Runtime (an API model, or a session on the person's machine) is drawn only while the server says
  *   session mode is on (D19, `useSessionModeOn`), never by the edition's name, with the note "What the

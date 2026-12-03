@@ -1,4 +1,4 @@
-/** PRD-290 US-111 — an agent a suggestion cites opens the agent page at its own address. */
+/** PRD-291 US-111 — an agent a suggestion cites opens the agent page at its own address. */
 import { describe, it, expect } from 'vitest'
 import { evidenceHref } from '../evidence'
 

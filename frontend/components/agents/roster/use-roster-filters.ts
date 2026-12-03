@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — the Roster toolbar's state, the same in both styles: the search, the chosen pill and each
+ * PRD-291 §4.8 — the Roster toolbar's state, the same in both styles: the search, the chosen pill and each
  * pill's count. A chosen Needs attention whose count falls to zero hands back All, since its pill is gone, and
  * the pick becomes All: it does not come back when an agent later needs attention.
  */

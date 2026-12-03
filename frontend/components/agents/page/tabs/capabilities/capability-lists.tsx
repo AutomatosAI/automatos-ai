@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — the Capabilities list and the Skills list, each row as the Configure popup drew it. */
+/** PRD-291 §4.3 — the Capabilities list and the Skills list, each row as the Configure popup drew it. */
 import Link from 'next/link'
 import { ExternalLink, Sparkles, Terminal, Zap } from 'lucide-react'
 

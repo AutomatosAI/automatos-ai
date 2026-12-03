@@ -1,5 +1,5 @@
 /**
- * PRD-290 — the agent as the page reads it: `GET /api/agents/{id}` for the open agent and `GET /api/agents/`
+ * PRD-291 — the agent as the page reads it: `GET /api/agents/{id}` for the open agent and `GET /api/agents/`
  * for the list, both through the existing hooks (`useAgent`, `useAgents`), which add `premium_icon`.
  *
  * The hooks hand back untyped JSON, so it is checked here, where it enters the page: a record without a

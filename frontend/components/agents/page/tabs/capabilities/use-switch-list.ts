@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — one list of switches that save at once, as the Configure popup's did: a press turns the
+ * PRD-291 §4.5 — one list of switches that save at once, as the Configure popup's did: a press turns the
  * switch at once and calls the route; on success the row says "Saved", on failure the switch goes back and
  * the row says so (the popup only logged it). The list's switches are held while one saves, as in the popup,
  * so two presses never race on one route. No draft part: nothing here waits for the page's Save.

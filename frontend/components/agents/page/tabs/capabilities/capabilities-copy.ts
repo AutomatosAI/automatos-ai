@@ -1,4 +1,4 @@
-/** PRD-290 §4.3 — the Capabilities tab's words. */
+/** PRD-291 §4.3 — the Capabilities tab's words. */
 import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import { MARKETPLACE_PATH } from '@/lib/marketplace/return-after-sign-in'
 

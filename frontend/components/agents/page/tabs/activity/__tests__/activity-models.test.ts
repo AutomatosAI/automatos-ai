@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 (US-104, D13, D17) — the Activity tab's pure helpers: the performance numbers it reads (and the
+ * PRD-291 §4.3 (US-104, D13, D17) — the Activity tab's pure helpers: the performance numbers it reads (and the
  * unmeasured ones it never reads), their formats, the feed rows' words and links, the asks' words and links, the
  * reports' summary, and the paging the sections share.
  */

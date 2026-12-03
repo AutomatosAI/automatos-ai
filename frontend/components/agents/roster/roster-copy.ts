@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.8 — the Roster's words, shared by the Classic and Studio pages. The status words, the pin mark
+ * PRD-291 §4.8 — the Roster's words, shared by the Classic and Studio pages. The status words, the pin mark
  * and New agent are the agent page's own (`page/agent-page-copy.ts`), so both screens say the same thing.
  */
 import type { RosterFilter } from './roster-model'

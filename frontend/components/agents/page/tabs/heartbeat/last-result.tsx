@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — the last heartbeat result: when it ran, whether it worked, and what it said. */
+/** PRD-291 §4.3 — the last heartbeat result: when it ran, whether it worked, and what it said. */
 import { Label } from '@/components/ui/label'
 import { LAST_RESULT_LABEL, NO_DETAILS, SUCCESS_STATUS, UNKNOWN_TIME } from './heartbeat-copy'
 import type { HeartbeatResult } from './heartbeat-model'

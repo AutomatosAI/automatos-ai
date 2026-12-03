@@ -1,4 +1,4 @@
-"""PRD-290 Wave 1 (US-104, D13): the run feed takes ``agent_id`` (``GET /api/activity/feed?agent_id=``).
+"""PRD-291 Wave 1 (US-104, D13): the run feed takes ``agent_id`` (``GET /api/activity/feed?agent_id=``).
 
 * With it, only that agent's items come back: its routines (``heartbeat_results`` of ``source_type`` 'agent'),
   the Playbook runs it ran a step of (``recipe_executions.step_results[].agent_id``, as a number or as text,
@@ -90,12 +90,12 @@ def _ticket(db, ws, agent_id, hours, status="done") -> str:
 
 
 def _playbook_run(db, ws, step_agent_ids, hours, status="completed") -> str:
-    playbook = WorkflowTemplate(template_id=f"prd290-{uuid.uuid4().hex[:12]}", name="Weekly report",
+    playbook = WorkflowTemplate(template_id=f"prd291-{uuid.uuid4().hex[:12]}", name="Weekly report",
                                 description="Writes the weekly report", workspace_id=ws,
                                 template_definition={"steps": []})
     db.add(playbook)
     db.flush()
-    execution_id = f"prd290-run-{uuid.uuid4().hex[:12]}"
+    execution_id = f"prd291-run-{uuid.uuid4().hex[:12]}"
     steps = [{"order": i + 1, "agent_id": agent_id, "status": "completed"} for i, agent_id in enumerate(step_agent_ids)]
     db.add(RecipeExecution(execution_id=execution_id, recipe_id=playbook.id, workspace_id=ws, status=status,
                            step_results=steps, started_at=_hours_ago(hours)))
@@ -106,7 +106,7 @@ def _playbook_run(db, ws, step_agent_ids, hours, status="completed") -> str:
 def _chat_naming(db, ws, agent_id) -> str:
     tag = uuid.uuid4().hex[:10]
     person = db.execute(text("INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
-                        {"u": f"prd290-{tag}", "e": f"prd290-{tag}@example.invalid"}).scalar_one()
+                        {"u": f"prd291-{tag}", "e": f"prd291-{tag}@example.invalid"}).scalar_one()
     chat = Chat(user_id=person, workspace_id=ws, title="Plans", last_context={"agent_id": agent_id})
     db.add(chat)
     db.flush()

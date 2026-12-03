@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2, D9 — changing the agent's status from the head. It saves at once, through today's status
+ * PRD-291 §4.2, D9 — changing the agent's status from the head. It saves at once, through today's status
  * call (the agent's update with `{ status }`), not through the page's Save, then reads the agent again.
  *
  * Before writing, it counts the agent's tickets in progress on the board. With none, the change is made at

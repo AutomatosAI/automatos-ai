@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — Tags as a list: each tag a chip with ×, and a box that adds what is typed on Enter, a comma
+ * PRD-291 §4.3 — Tags as a list: each tag a chip with ×, and a box that adds what is typed on Enter, a comma
  * or leaving the box. Pasting "a, b, c" adds three. Backspace in an empty box removes the last tag.
  */
 import { useState } from 'react'

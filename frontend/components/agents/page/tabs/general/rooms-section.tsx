@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 "Rooms" (PRD-289) — the rooms this agent is a member of, read-only, each a link to the room.
+ * PRD-291 §4.3 "Rooms" (PRD-289) — the rooms this agent is a member of, read-only, each a link to the room.
  * Read with `GET /api/rooms?agent_id=` (`listAgentRooms`), which answers only from the rooms the reader is a
  * member of. The tab draws this section only where rooms are switched on. A failed read says so and leaves
  * the rest of the tab alone.

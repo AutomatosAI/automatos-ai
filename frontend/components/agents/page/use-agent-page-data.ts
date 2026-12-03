@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 — the agent page's reads, through the existing hooks only:
+ * PRD-291 — the agent page's reads, through the existing hooks only:
  * - the open agent, `useAgent` (`GET /api/agents/{id}`), and its model_config, `useAgentModelConfig`, the
  *   two reads the Configure popup made; the page draws once both have answered;
  * - the list, `useAgents` (`GET /api/agents/`), which also carries today's cannot-run sentence;

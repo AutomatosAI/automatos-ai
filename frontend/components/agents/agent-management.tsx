@@ -4,7 +4,7 @@
  * Agent Management in the Classic style: the head, the toolbar and the in-page tabs (Roster, Org Chart,
  * Skills), read from `?tab=` (PRD-244 W0).
  *
- * PRD-290 §4.8 — trimmed as Studio is: no number cards, no Configuration tab, no popups. A card opens the
+ * PRD-291 §4.8 — trimmed as Studio is: no number cards, no Configuration tab, no popups. A card opens the
  * agent's page and New agent opens the New agent form; the toolbar gains Needs attention.
  */
 import { useEffect, useState } from 'react'

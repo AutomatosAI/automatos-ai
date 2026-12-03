@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.6, O4 — the New agent form's text fields (Agent name, Description, Tags) and its Runtime
+ * PRD-291 §4.6, O4 — the New agent form's text fields (Agent name, Description, Tags) and its Runtime
  * choice, drawn only while session mode is on.
  */
 import { Input } from '@/components/ui/input'

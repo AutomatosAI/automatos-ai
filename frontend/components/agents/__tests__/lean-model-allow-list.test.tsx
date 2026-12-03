@@ -6,7 +6,7 @@
  * `configuration.model_allow_list` (through `PUT /api/agents/{id}`) only when the person changed it. The
  * several-at-once form is a stand-in here (it has its own tests in components/models): it adds one model.
  *
- * PRD-290: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
+ * PRD-291: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -100,7 +100,7 @@ describe('a lean agent’s allowed models', () => {
     expect(screen.queryByTestId('lean-model-allow-list')).toBeNull()
   })
 
-  it('a viewer (PRD-290 US-108) reads the list and has nothing to open', async () => {
+  it('a viewer (PRD-291 US-108) reads the list and has nothing to open', async () => {
     const mod = await load(apiMock({ configuration: LEAN }))
     renderModelTab(mod, { configuration: LEAN, sessionMode: HOSTED, canEdit: false })
     expect(await screen.findByTestId('allowed-models-list')).toHaveTextContent('claude-a on anthropic')

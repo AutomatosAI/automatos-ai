@@ -7,7 +7,7 @@
  * sent. A system agent is never lean (the backend says so), so its choice is fixed at Full and cannot be
  * saved. The Runtime choice is drawn only while session mode is on; the profile always is.
  *
- * PRD-290: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
+ * PRD-291: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { cleanup, screen, fireEvent, waitFor } from '@testing-library/react'

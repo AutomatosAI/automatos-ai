@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-110 (§4.8) — the Roster's entries: the page's status words (D9), the reasons from both reads,
+ * PRD-291 US-110 (§4.8) — the Roster's entries: the page's status words (D9), the reasons from both reads,
  * the pin, and the pills (Needs attention offered only above zero, and filtering to the agents that cannot run).
  */
 import { describe, expect, it } from 'vitest'

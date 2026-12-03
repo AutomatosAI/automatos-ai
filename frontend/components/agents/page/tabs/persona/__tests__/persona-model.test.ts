@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3, §4.5 — the Persona tab's pure rules: what the agent's read means, the Configure popup's exact
+ * PRD-291 §4.3, §4.5 — the Persona tab's pure rules: what the agent's read means, the Configure popup's exact
  * payload for each mode, when a draft differs from what was saved, and when Save refuses.
  */
 import { describe, expect, it } from 'vitest'

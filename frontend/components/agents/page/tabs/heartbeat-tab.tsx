@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Heartbeat tab: enable, interval, active hours, prompt, auto-act, report to, Run now
+ * PRD-291 §4.3 — the Heartbeat tab: enable, interval, active hours, prompt, auto-act, report to, Run now
  * and the last result. The settings are one part of the page's Save; Run now and the reads are the tab's own.
  */
 import { Activity } from 'lucide-react'

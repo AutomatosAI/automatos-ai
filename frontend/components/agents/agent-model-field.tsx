@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-287 §4.4 (US-303), PRD-290 §4.4 — the model part of the agent page's Model tab: the closed
+ * PRD-287 §4.4 (US-303), PRD-291 §4.4 — the model part of the agent page's Model tab: the closed
  * field, writing the `{ model_id, provider }` pair to the page's settings form, which the page's Save
  * sends. A session agent has no field: its model is set where the session runs, so one line stands in
  * its place. A viewer gets the field locked (`ModelField`'s `disabled`): it shows the model and who

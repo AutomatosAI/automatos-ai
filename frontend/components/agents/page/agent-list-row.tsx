@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — one row of the agent list: icon, name, job title, a pin mark when pinned to Chat, and the
+ * PRD-291 §4.2 — one row of the agent list: icon, name, job title, a pin mark when pinned to Chat, and the
  * status as a dot with its word (Error in the destructive colour). The open agent's row is marked
  * (`aria-current="page"`) and scrolled into view.
  */

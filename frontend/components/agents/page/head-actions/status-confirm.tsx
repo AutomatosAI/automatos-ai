@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the one question before changing the status of an agent that has tasks in progress: how
+ * PRD-291 §4.2 — the one question before changing the status of an agent that has tasks in progress: how
  * many it has, then Cancel or the change. Esc cancels.
  */
 import {

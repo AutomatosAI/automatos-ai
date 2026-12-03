@@ -1,4 +1,4 @@
-"""PRD-290 Wave 1 (US-104, D13): the run feed narrowed to one agent (``GET /api/activity/feed?agent_id=``).
+"""PRD-291 Wave 1 (US-104, D13): the run feed narrowed to one agent (``GET /api/activity/feed?agent_id=``).
 
 ``ActivityService.get_feed`` (``services/activity_service.py``, over 800 lines, only threads the id through)
 reads this. Each item type is tied to an agent by what its writer stores, never by a column's name:

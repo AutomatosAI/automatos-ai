@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4 — the five settings an API agent's model answers with, moved from the Configure popup's
+ * PRD-291 §4.4 — the five settings an API agent's model answers with, moved from the Configure popup's
  * Model tab with their ranges, their defaults and their help ids. Pure.
  *
  * A stored 0 is shown as 0: the popup read `value || default`, which showed a temperature of 0 as 0.7.

@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-106, US-108, D9 — the head's controls: the status control offers Active and Paused only, reads a
+ * PRD-291 US-106, US-108, D9 — the head's controls: the status control offers Active and Paused only, reads a
  * stored odd status as Paused, asks once only when the agent has tasks in progress (the board's count),
  * saves at once and reads the agent again, and keeps the old status when the change fails. Chat opens the
  * chat with the agent picked, for everyone; Pin and Unpin use the pinned-agents hook, off at six; a viewer

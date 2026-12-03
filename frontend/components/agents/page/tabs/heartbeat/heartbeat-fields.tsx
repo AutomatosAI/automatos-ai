@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — the Heartbeat fields an editor changes. Each takes the draft and one change handler. */
+/** PRD-291 §4.3 — the Heartbeat fields an editor changes. Each takes the draft and one change handler. */
 import Link from 'next/link'
 
 import { Checkbox } from '@/components/ui/checkbox'

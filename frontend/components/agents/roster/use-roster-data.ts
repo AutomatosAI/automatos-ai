@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — the Roster's reads, fed as the agent page feeds its list: `useAgentListData` (the agent
+ * PRD-291 §4.8 — the Roster's reads, fed as the agent page feeds its list: `useAgentListData` (the agent
  * list with today's cannot-run sentence, and PRD-287's cannot-run read), the workspace's role for the fixes,
  * and the pins. Refresh reads both again. The list hook's own `useAgents` and `useAgentsCannotRun` are the
  * same queries the page uses, so the answers are shared, not read twice.

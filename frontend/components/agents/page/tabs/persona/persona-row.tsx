@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — one predefined persona: chosen by its radio, opened to show its system prompt (read on
+ * PRD-291 §4.3 — one predefined persona: chosen by its radio, opened to show its system prompt (read on
  * demand: the list's summaries carry none), marked "Selected" when it is the chosen one.
  */
 import { Check } from 'lucide-react'

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.6 (US-107), D15, O4 — the New agent form, in place of the tabs at `/agents/new`: Category
+ * PRD-291 §4.6 (US-107), D15, O4 — the New agent form, in place of the tabs at `/agents/new`: Category
  * (required, first), Agent name (required), Description, Tags, the Runtime choice where session mode is on,
  * then Create agent. The agent opens on General with every tab available.
  *

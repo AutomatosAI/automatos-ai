@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-105 — the settings that General, Model and Tools share: the form read from the agent, which
+ * PRD-291 US-105 — the settings that General, Model and Tools share: the form read from the agent, which
  * tabs are dirty, and the agent update's body (the popup's, without the values nothing reads).
  */
 import { describe, expect, it, vi } from 'vitest'

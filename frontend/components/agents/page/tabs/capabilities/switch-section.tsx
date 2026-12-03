@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — a titled list of switches: its count, its lead, the popup's token estimate, and its states. */
+/** PRD-291 §4.3 — a titled list of switches: its count, its lead, the popup's token estimate, and its states. */
 import { Coins } from 'lucide-react'
 import type { ReactNode } from 'react'
 

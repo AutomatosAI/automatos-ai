@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 D19 — is session mode on for this install? The server says so: `GET /health`'s
+ * PRD-291 D19 — is session mode on for this install? The server says so: `GET /health`'s
  * `cli_runtime_enabled` (`orchestrator/main.py`, from `CLI_RUNTIME_ENABLED`), which a save of a session
  * agent also needs (`core/cli_runtime.py`). The page asks the server, not the edition's name: a local
  * install with session mode off must not offer a choice its own save refuses.

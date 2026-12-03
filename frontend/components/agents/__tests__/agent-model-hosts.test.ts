@@ -1,5 +1,5 @@
 /**
- * PRD-287 US-303, PRD-290 §4.4 and US-113 — the agent page's Model tab is the one agent screen that draws the
+ * PRD-287 US-303, PRD-291 §4.4 and US-113 — the agent page's Model tab is the one agent screen that draws the
  * model part (AgentModelField), bound to the model_config the page's Save sends. The three screens that drew
  * it before (the create popup, the configure popup, the Configuration tab) are deleted. The New agent form
  * draws no model and sends none: the create route gives a new agent the workspace's default model
@@ -26,7 +26,7 @@ function sourcesUnder(dir: string): string[] {
   })
 }
 
-describe('the agent page hosts the one model field (PRD-287 US-303, PRD-290 §4.4)', () => {
+describe('the agent page hosts the one model field (PRD-287 US-303, PRD-291 §4.4)', () => {
   it("the Model tab's API shape draws AgentModelField on the form's model_config", () => {
     const shape = sourceOf(PAGE, 'tabs', 'model', 'api-model-shape.tsx')
     const tab = sourceOf(PAGE, 'tabs', 'model-tab.tsx')

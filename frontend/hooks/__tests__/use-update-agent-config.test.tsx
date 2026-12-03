@@ -1,5 +1,5 @@
 /**
- * PRD-290 — the agent page's update (Save, and the status control): after it, the list is read again as
+ * PRD-291 — the agent page's update (Save, and the status control): after it, the list is read again as
  * well as the agent, and a read of the agent that was already on its way when the update started is
  * dropped, so it cannot put the old record back.
  */

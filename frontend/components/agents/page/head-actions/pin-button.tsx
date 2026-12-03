@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — Pin to Chat or Unpin from Chat, through today's pinned-agents hook (kept in the browser,
+ * PRD-291 §4.2 — Pin to Chat or Unpin from Chat, through today's pinned-agents hook (kept in the browser,
  * per workspace). With six agents pinned and this one not among them, the button is off and says why.
  */
 import { Pin, PinOff } from 'lucide-react'

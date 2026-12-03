@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.2 — the head's lines under the name: the job title and category, and the model line in mono.
+ * PRD-291 §4.2 — the head's lines under the name: the job title and category, and the model line in mono.
  * An API agent's line is its stored model and provider (PRD-287's words, "<model> on <provider>"); a session
  * agent's names the CLI it runs as, since its model is set where the session runs.
  */

@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4 — which shape the Model tab has, from two facts: the runtime on the page's settings form and
+ * PRD-291 §4.4 — which shape the Model tab has, from two facts: the runtime on the page's settings form and
  * whether the server says session mode is on (D19). No edition is named here: the edition reaches the tab
  * only through the server's answer. Pure.
  */

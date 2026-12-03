@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-103, US-105, US-108 — the Capabilities tab: a switch calls its route at once (the Configure
+ * PRD-291 US-103, US-105, US-108 — the Capabilities tab: a switch calls its route at once (the Configure
  * popup's PUT for plugins, POST or DELETE for skills), shows "Saved" beside itself, and goes back with a
  * sentence when the save fails; the empty state links to the Marketplace; a failed read says so; a viewer
  * reads On or Off and has no switch.

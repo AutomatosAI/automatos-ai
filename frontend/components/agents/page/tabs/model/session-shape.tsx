@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.4 — the Model tab of a session agent, while session mode is on: the line "This agent runs as a
+ * PRD-291 §4.4 — the Model tab of a session agent, while session mode is on: the line "This agent runs as a
  * session on your machine. Its model is set there.", then CLI and Model (optional), the workspace folder
  * group, and the session tools. No API model setting is drawn (D18): Temperature, Max output tokens and
  * the three Advanced values are left in the model_config untouched, and are there again when the agent

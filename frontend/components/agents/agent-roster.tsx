@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — the Roster, shared by the Classic and Studio pages: the agents in a grid of cards or a
+ * PRD-291 §4.8 — the Roster, shared by the Classic and Studio pages: the agents in a grid of cards or a
  * list, each a link to the agent's page, after the page's search and status pill. It opens no popup.
  * The page reads the agents (`roster/use-roster-data.ts`) and owns the search, the pill and the view.
  */

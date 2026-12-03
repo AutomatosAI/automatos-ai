@@ -106,7 +106,7 @@ class ActivityService:
             Time window — '1d', '7d', '30d', '90d'.
         limit / offset : pagination controls.
         agent_id : int or None
-            PRD-290 US-104: one agent's items only (``services.activity_agent_filter``).
+            PRD-291 US-104: one agent's items only (``services.activity_agent_filter``).
         """
         if agent_id is not None:
             types = agent_feed_types(self.db, self.workspace_id, agent_id, types)

@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.5 — the settings that General, Model and Tools share, as pure functions: the form read from
+ * PRD-291 §4.5 — the settings that General, Model and Tools share, as pure functions: the form read from
  * the agent, which fields and tabs differ from what was loaded, and the body of the agent's update.
  *
  * Moved from the Configure popup, with two of its calls (`PUT /api/agents/{id}`, then

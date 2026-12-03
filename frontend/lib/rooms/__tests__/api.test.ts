@@ -1,7 +1,7 @@
 /**
  * PRD-289 Wave 2 (D14) — one agent's asks are read through apiClient at `GET /api/rooms/asks?agent_id=`, with the
  * cursor of an older page when one is given; the answer is handed back as it came.
- * PRD-290 (§4.3) — the rooms one agent is a member of are read at `GET /api/rooms?agent_id=`; the body's `rooms`, or
+ * PRD-291 (§4.3) — the rooms one agent is a member of are read at `GET /api/rooms?agent_id=`; the body's `rooms`, or
  * an empty list when it has none.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.4, D19 — an agent stored as a session on an install where session mode is off. It shows the
+ * PRD-291 §4.4, D19 — an agent stored as a session on an install where session mode is off. It shows the
  * session line, says session mode is off here, and offers the one change that works: move the agent to an
  * API model. The button only changes the page's settings form (`runtime: 'api'`); the person then presses
  * Save. No session field is drawn and no session read is made: those routes answer 404 while it is off.

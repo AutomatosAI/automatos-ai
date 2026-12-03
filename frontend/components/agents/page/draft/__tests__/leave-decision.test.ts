@@ -1,4 +1,4 @@
-/** PRD-290 US-105 — which moves ask Save, Discard or Stay first, and which clicks are moves at all. */
+/** PRD-291 US-105 — which moves ask Save, Discard or Stay first, and which clicks are moves at all. */
 import { describe, expect, it } from 'vitest'
 
 import { asksBeforeLeaving, opensInPlace } from '../leave-decision'

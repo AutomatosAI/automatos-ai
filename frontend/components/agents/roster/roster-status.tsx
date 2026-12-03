@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — what a card and a list row say about an agent besides its name: the status as a dot with
+ * PRD-291 §4.8 — what a card and a list row say about an agent besides its name: the status as a dot with
  * the page's word (Active, Paused, Error), the pin mark when it is pinned to Chat, and the subtitle, which
  * leads with why the agent cannot run, as the Roster's subtitle always has.
  */

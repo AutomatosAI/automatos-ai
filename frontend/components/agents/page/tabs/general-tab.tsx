@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the General tab: About this agent (name, job title, description, category, tags, written to
+ * PRD-291 §4.3 — the General tab: About this agent (name, job title, description, category, tags, written to
  * the page's settings form and saved by the page's Save), Facts with the agent id's Copy, Share to
  * Marketplace (asks once, in place), the agent's rooms where rooms are switched on (PRD-289), and Delete
  * agent at the foot with today's confirm. A viewer (US-108) reads every value as text, can Copy, and gets no

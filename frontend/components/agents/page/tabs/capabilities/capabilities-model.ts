@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the Capabilities tab's reads as typed rows, and the switch arithmetic, as pure functions.
+ * PRD-291 §4.3 — the Capabilities tab's reads as typed rows, and the switch arithmetic, as pure functions.
  *
  * Keys, read from the routes (not assumed): `GET /api/workspaces/{ws}/plugins` and `GET /api/agents/{id}/plugins`
  * both key a plugin by `plugin_id` (a string). `GET /api/workspaces/{ws}/skills` keys a skill by `skill_id` and

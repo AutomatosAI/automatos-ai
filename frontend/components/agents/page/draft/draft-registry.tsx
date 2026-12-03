@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — the page's one registry of unsaved parts.
+ * PRD-291 §4.5 — the page's one registry of unsaved parts.
  *
  * `useDraftPart(part)` registers a part for as long as its caller is mounted (a tab stays mounted once
  * opened, so its part does too). `useDraft()` reads the whole page: whether anything is unsaved, which

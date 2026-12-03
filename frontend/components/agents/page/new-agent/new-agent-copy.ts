@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.6 — the words of the New agent form.
+ * PRD-291 §4.6 — the words of the New agent form.
  */
 import type { RuntimeKind } from '@/components/agents/runtime-section'
 import type { RequiredField } from './new-agent-model'

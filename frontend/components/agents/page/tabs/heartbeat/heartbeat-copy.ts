@@ -1,4 +1,4 @@
-/** PRD-290 §4.3 — the Heartbeat tab's words, as the configuration popup had them. */
+/** PRD-291 §4.3 — the Heartbeat tab's words, as the configuration popup had them. */
 export const HEARTBEAT_TITLE = 'Agent Heartbeat'
 export const HEARTBEAT_HINT = 'Configure periodic autonomous check-ins for this agent'
 

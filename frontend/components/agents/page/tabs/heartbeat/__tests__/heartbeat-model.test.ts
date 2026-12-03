@@ -1,4 +1,4 @@
-/** PRD-290 §4.3 — the Heartbeat tab's pure helpers. */
+/** PRD-291 §4.3 — the Heartbeat tab's pure helpers. */
 import { describe, expect, it } from 'vitest'
 
 import {

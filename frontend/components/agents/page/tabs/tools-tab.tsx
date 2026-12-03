@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Tools tab: the PRD-286 picker, unchanged. A tick changes the page's settings form
+ * PRD-291 §4.3 — the Tools tab: the PRD-286 picker, unchanged. A tick changes the page's settings form
  * (`assigned_tools`); the page's Save sends it as `tool_ids` with the agent's update. This tab calls nothing.
  */
 import { useMemo } from 'react'

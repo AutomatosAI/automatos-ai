@@ -18,7 +18,7 @@ export default function AgentsPage() {
   usePageAPI('agents')
   const isStudio = useIsStudio()
   const router = useRouter()
-  // PRD-290 §4.1: an old link to one agent (`?agent=`, `?agent_id=`) goes to the agent page, in place.
+  // PRD-291 §4.1: an old link to one agent (`?agent=`, `?agent_id=`) goes to the agent page, in place.
   const legacyHref = legacyAgentHref(useSearchParams())
 
   useEffect(() => {

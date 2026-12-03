@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — the predefined personas: a category filter and one row per persona. */
+/** PRD-291 §4.3 — the predefined personas: a category filter and one row per persona. */
 import { useState } from 'react'
 
 import { cn } from '@/lib/utils'

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — the Capabilities tab's two lists, with the Configure popup's reads and saves:
+ * PRD-291 §4.3 — the Capabilities tab's two lists, with the Configure popup's reads and saves:
  *
  * - Capabilities: `GET /api/workspaces/{ws}/plugins` and `GET /api/agents/{id}/plugins`; a switch sends
  *   `PUT /api/agents/{id}/plugins` with the full id list.

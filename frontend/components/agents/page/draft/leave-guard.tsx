@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — leaving with unsaved changes asks once: Save, Discard or Stay.
+ * PRD-291 §4.5 — leaving with unsaved changes asks once: Save, Discard or Stay.
  *
  * Next's app router has no way to block a route change, so the guard covers each way out on its own, and
  * only while something is unsaved:

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.5 — the Persona tab's unsaved choice, saved by the page's one Save as the part "Persona".
+ * PRD-291 §4.5 — the Persona tab's unsaved choice, saved by the page's one Save as the part "Persona".
  *
  * Only mounted once the agent's persona has loaded (see `usePersonaReads`), so the part never saves a
  * default over a stored persona. A failed save rejects, and the page names the part; the popup only logged.

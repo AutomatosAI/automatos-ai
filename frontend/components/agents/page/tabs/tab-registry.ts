@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — which component each tab is. The shell mounts a tab's component the first time the tab is
+ * PRD-291 §4.3 — which component each tab is. The shell mounts a tab's component the first time the tab is
  * opened and keeps it mounted, hidden, while another tab is open, until the page shows another agent.
  */
 import type { ComponentType } from 'react'

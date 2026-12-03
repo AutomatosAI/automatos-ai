@@ -1,4 +1,4 @@
-/** PRD-290 D2 — the Agents page's tabs: Roster, Org Chart and Skills; an old `configuration` link is the Roster. */
+/** PRD-291 D2 — the Agents page's tabs: Roster, Org Chart and Skills; an old `configuration` link is the Roster. */
 import { describe, expect, it } from 'vitest'
 
 import { AGENT_TAB_VALUES, agentTabOf } from '@/lib/agents/tabs'

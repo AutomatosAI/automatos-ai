@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — a General field's label (with its "Changed" mark) and its own message. */
+/** PRD-291 §4.3 — a General field's label (with its "Changed" mark) and its own message. */
 import type { ReactNode } from 'react'
 
 import { Label } from '@/components/ui/label'

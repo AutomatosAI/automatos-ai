@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3, §4.6 — a category's icon, as General's Category picker and the New agent form's both draw it: the
+ * PRD-291 §4.3, §4.6 — a category's icon, as General's Category picker and the New agent form's both draw it: the
  * host's icon for the category (`system_icon_mappings`) where it has one, else `AGENT_CATEGORIES`' own icon, in a
  * token colour (the old screens used fixed palette classes).
  */

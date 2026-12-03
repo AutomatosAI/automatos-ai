@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-274, PRD-290 §4.4 — a saved agent's two profile choices, at the foot of its Model tab under either
+ * PRD-274, PRD-291 §4.4 — a saved agent's two profile choices, at the foot of its Model tab under either
  * runtime: the runtime profile (Full / Lean) and the memory profile. So a product agent's whole setup is
  * one stop: open the agent, Runtime profile: Lean, Memory profile: a profile, Save. A lean agent also
  * shows the models a product may ask for (PRD-287 US-408, `lean-model-allow-list.tsx`).

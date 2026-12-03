@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — the Roster head's two actions in each style: Refresh, and New agent, a link to the New agent
+ * PRD-291 §4.8 — the Roster head's two actions in each style: Refresh, and New agent, a link to the New agent
  * form (it no longer opens a popup), in the primary style as the Roster-Grid frame draws it. A viewer gets
  * New agent disabled, with the reason, as before.
  */

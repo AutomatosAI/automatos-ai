@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 (US-104, D13, D17) — the Activity tab's words. The tab is read-only for everyone.
+ * PRD-291 §4.3 (US-104, D13, D17) — the Activity tab's words. The tab is read-only for everyone.
  */
 
 // Section headings

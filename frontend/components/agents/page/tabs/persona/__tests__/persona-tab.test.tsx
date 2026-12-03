@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-103, US-105, US-108 — the Persona tab: its three modes send the Configure popup's payloads
+ * PRD-291 US-103, US-105, US-108 — the Persona tab: its three modes send the Configure popup's payloads
  * through the page's one Save; the part is dirty only after a change and clean after Save and Discard; no
  * part while the agent's persona has not answered or failed; a blank custom prompt is refused; a failed save
  * names the part; Custom starts from the chosen persona's prompt; a viewer reads text and changes nothing.

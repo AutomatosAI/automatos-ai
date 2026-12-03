@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — what the Heartbeat card holds: loading, failed, a viewer's read, or the editor. */
+/** PRD-291 §4.3 — what the Heartbeat card holds: loading, failed, a viewer's read, or the editor. */
 import { LoadFailed } from '../../tab-parts'
 import { HeartbeatEditor } from './heartbeat-editor'
 import { LOAD_FAILED, LOADING } from './heartbeat-copy'

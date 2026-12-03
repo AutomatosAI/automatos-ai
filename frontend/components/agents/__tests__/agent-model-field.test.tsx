@@ -67,7 +67,7 @@ describe('the agent screens draw the closed field (PRD-287 US-303)', () => {
     expect(screen.queryByTestId('model-field')).toBeNull()
   })
 
-  it('PRD-290 US-108: a viewer gets the field locked, so its popup does not open', () => {
+  it('PRD-291 US-108: a viewer gets the field locked, so its popup does not open', () => {
     const { rerender } = render(<AgentModelField config={{ model_id: 'kimi-k3', provider: 'nvidia' }} sessionAgent={false} onFieldChange={vi.fn()} />)
     expect(screen.getByTestId('model-field')).toHaveAttribute('data-disabled', 'false')
     rerender(<AgentModelField config={{ model_id: 'kimi-k3', provider: 'nvidia' }} sessionAgent={false} onFieldChange={vi.fn()} readOnly />)

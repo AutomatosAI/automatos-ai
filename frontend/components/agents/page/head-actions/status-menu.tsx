@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2, D9 — the status pill an editor presses: the status word with its dot, which opens a short
+ * PRD-291 §4.2, D9 — the status pill an editor presses: the status word with its dot, which opens a short
  * list of the two choices, Active and Paused. Error is shown on the pill when the agent cannot run and is
  * never offered. Esc or a press outside closes the list.
  */

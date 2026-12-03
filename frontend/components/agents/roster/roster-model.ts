@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.8 — the Roster's entries, filters and lines, as pure functions.
+ * PRD-291 §4.8 — the Roster's entries, filters and lines, as pure functions.
  *
  * Each agent carries the status word the agent page gives it (D9: Active; Paused for any stored status that
  * is not active; Error while it cannot run, for either read of §4.2), its reasons, and whether it is pinned

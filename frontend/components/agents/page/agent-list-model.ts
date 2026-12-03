@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.2 — the agent list's search and order, as pure functions.
+ * PRD-291 §4.2 — the agent list's search and order, as pure functions.
  *
  * Search matches, as the person types, the agent's name, job title, category and capabilities (its assigned
  * tools, the apps its card shows as logos, its skills and its plugins, by name), ignoring case and the spaces

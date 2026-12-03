@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-290 §4.3 — Run now: `POST /api/heartbeat/agents/{id}/run`; it runs on the saved settings. */
+/** PRD-291 §4.3 — Run now: `POST /api/heartbeat/agents/{id}/run`; it runs on the saved settings. */
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 

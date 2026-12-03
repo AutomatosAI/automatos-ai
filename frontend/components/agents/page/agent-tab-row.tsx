@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the tab row (44 high): General, Persona, Capabilities, Model, Tools, Heartbeat, Activity,
+ * PRD-291 §4.2 — the tab row (44 high): General, Persona, Capabilities, Model, Tools, Heartbeat, Activity,
  * each a link to its address. A tab with unsaved changes carries a dot (and says so to a screen reader).
  * On a narrow screen the row scrolls sideways and the open tab scrolls into view (§4.9).
  */

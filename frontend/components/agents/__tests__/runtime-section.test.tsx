@@ -3,7 +3,7 @@
  * (runtime / provider / model / working_directory) with blanks saved as null, the CLI options, the
  * workspace folder's verdict, the session tool line and the skill gap lines.
  *
- * PRD-290: the drawn parts moved to the agent page's Model tab, and so did their tests
+ * PRD-291: the drawn parts moved to the agent page's Model tab, and so did their tests
  * (`page/tabs/model/__tests__/session-shape.test.tsx`): the session fields and their edits, the gap
  * lines and their tone. Whether the Runtime choice is drawn follows the server, not the edition
  * (`model-tab-editions.test.tsx`).

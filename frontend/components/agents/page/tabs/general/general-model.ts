@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.3 — the General tab's pure parts: tags as a list, the facts as words, the agent id the Details
+ * PRD-291 §4.3 — the General tab's pure parts: tags as a list, the facts as words, the agent id the Details
  * popup showed and copied, and the share request it sent.
  */
 import type { SubmitToMarketplaceRequest } from '@/hooks/use-marketplace-api'

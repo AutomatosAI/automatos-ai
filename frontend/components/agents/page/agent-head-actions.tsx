@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 (US-106) — the head's controls. Both take no props: they sit inside the open agent and read
+ * PRD-291 §4.2 (US-106) — the head's controls. Both take no props: they sit inside the open agent and read
  * `useAgentPage()`. The head places them and draws Save itself.
  * - `AgentStatusControl`, beside the name, for a person who may edit: the status (Error while the agent
  *   cannot run) and the two choices, Active and Paused (D9). It saves at once, apart from the page's Save,

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.8 — the Roster's status pills in each style: All, Active, Paused, and Needs attention, which is
+ * PRD-291 §4.8 — the Roster's status pills in each style: All, Active, Paused, and Needs attention, which is
  * drawn only while its count is above zero. Studio's pills carry their counts and sit beside Grid or List;
  * Classic's buttons sit beside the search, and Needs attention carries its count.
  */

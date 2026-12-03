@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.2 — the agent page: the agent list | the open agent (head, cannot-run band, tab row, the open
+ * PRD-291 §4.2 — the agent page: the agent list | the open agent (head, cannot-run band, tab row, the open
  * tab, the Save bar). `/agents/new` uses the same frame with the New agent form in place of the agent.
  *
  * Tabs stay mounted: a tab's component is mounted the first time the person opens it and then kept,

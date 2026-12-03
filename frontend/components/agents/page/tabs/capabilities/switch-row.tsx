@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 — one Capability or skill: its name, badges, description and meta line, the word On or Off,
+ * PRD-291 §4.3 — one Capability or skill: its name, badges, description and meta line, the word On or Off,
  * and, for an editor, the switch, with "Saved" or the failure beside the one that changed last.
  */
 import { Check, Shield } from 'lucide-react'

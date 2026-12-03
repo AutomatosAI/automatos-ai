@@ -1,5 +1,5 @@
 /**
- * PRD-290 §4.4, US-103, US-108, US-114 — the Model tab: its two shapes, D18 (a session agent shows no API
+ * PRD-291 §4.4, US-103, US-108, US-114 — the Model tab: its two shapes, D18 (a session agent shows no API
  * setting, and a change to a session and back keeps the stored values), D19 (the Runtime choice only while
  * session mode is on), a session agent where session mode is off, the profile fields under both shapes, and
  * a viewer. Every change goes to the page's settings form; the tab calls no route that writes.

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.7 (US-109) — the open agent's other states.
+ * PRD-291 §4.7 (US-109) — the open agent's other states.
  * - Loading holds the shape of the head and the tab row (the list holds its own, beside it).
  * - An agent that no longer exists, or an address whose id is not an agent's number, says so, with a link
  *   to the Roster.

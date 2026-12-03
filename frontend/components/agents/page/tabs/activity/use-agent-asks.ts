@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 (D17) — one agent's asks, page by page (`listAgentAsks`, `GET /api/rooms/asks?agent_id=`), newest
+ * PRD-291 §4.3 (D17) — one agent's asks, page by page (`listAgentAsks`, `GET /api/rooms/asks?agent_id=`), newest
  * first; the next page is read from the last page's `nextBefore` while it says `hasMore`. Mounted only while the
  * install has rooms switched on (the tab decides): otherwise the route answers 404, so the read is never sent.
  */

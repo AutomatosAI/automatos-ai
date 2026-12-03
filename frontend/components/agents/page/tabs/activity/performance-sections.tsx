@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-290 §4.3 (US-104) — Summary (success rate, tasks done, average response), Tasks (completed, failed) and
+ * PRD-291 §4.3 (US-104) — Summary (success rate, tasks done, average response), Tasks (completed, failed) and
  * Usage (tokens, cost, average tokens per task, requests), from the performance read the old Details popup used.
  * Uptime, memory, CPU and the "Current workload" card are left out: nothing measures them (D6, D14).
  */

@@ -1,5 +1,5 @@
 /**
- * PRD-290 US-103, US-108 — the Tools tab mounts the picker on the agent's own record, a tick goes to the
+ * PRD-291 US-103, US-108 — the Tools tab mounts the picker on the agent's own record, a tick goes to the
  * settings draft (`updateToolIds`) and to no route, and a viewer cannot tick.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'

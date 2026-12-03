@@ -7,7 +7,7 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | Route | Gate | |
 |---|---|---|
 | ``POST /api/rooms`` | ``rooms:create`` | make a room; the maker is its room owner (201) |
-| ``GET /api/rooms?agent_id=&limit=`` | ``rooms:read`` | the caller's rooms, most recent activity first; with ``agent_id``, those that agent is an active member of (PRD-290) |
+| ``GET /api/rooms?agent_id=&limit=`` | ``rooms:read`` | the caller's rooms, most recent activity first; with ``agent_id``, those that agent is an active member of (PRD-291) |
 | ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
 | ``GET /api/rooms/asks?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's asks, from the caller's rooms only (PRD-289 W2) |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role, whether they muted it |
@@ -95,7 +95,7 @@ def list_rooms(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """The caller's rooms in this workspace, most recent activity first; with ``agent_id``, only those the agent
-    is an active member of (PRD-290 §4.3). Never a room the caller is not in."""
+    is an active member of (PRD-291 §4.3). Never a room the caller is not in."""
     rooms = reads.rooms_of(db, ctx.workspace_id, the_person(db, ctx), limit, agent_id=agent_id)
     return {"rooms": rooms}
 
