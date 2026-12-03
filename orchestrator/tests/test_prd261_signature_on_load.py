@@ -329,9 +329,9 @@ def _count_verifies(monkeypatch):
     """Every ``signature_verify.verify`` call, by the payload's digest."""
     calls, real = [], signature_verify.verify
 
-    def counting(payload, signature, keys=None):
+    def counting(payload, signature, keys=None, *, kind):
         calls.append(payload["digest"])
-        return real(payload, signature, keys)
+        return real(payload, signature, keys, kind=kind)
 
     monkeypatch.setattr(signature_verify, "verify", counting)
     return calls

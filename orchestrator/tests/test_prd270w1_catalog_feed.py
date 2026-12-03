@@ -229,7 +229,7 @@ def test_every_item_verifies_as_a_local_install_checks_it(cat):
         hashes = {path: row["sha256"] for path, row in item["files"].items()}
         payload = signature_verify.payload_for(item["id"], item["version"], hashes)
         assert payload["digest"] == item["digest"]
-        verdict = signature_verify.verify(payload, envelope["signature"])
+        verdict = signature_verify.verify(payload, envelope["signature"], kind=signature_verify.SIGNS_THEMES)
         assert verdict.verified and verdict.key_id == envelope["keyId"] == hp.SIGNER["keyId"]
         checked = CheckedThemePackage(manifest, {}, item["files"], item["digest"])
         verified = signed_upload.check_upload_signature(cat.db, checked, json.dumps(envelope).encode("utf-8"))
