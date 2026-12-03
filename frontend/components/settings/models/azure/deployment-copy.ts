@@ -8,7 +8,8 @@ export const YOUR_DEPLOYMENTS_DESCRIPTION =
   'On Azure a model is called by the name of your deployment. Name each one and say which model it runs.'
 export const INSTALL_DEPLOYMENTS = 'This install’s deployments'
 export const INSTALL_DEPLOYMENTS_DESCRIPTION =
-  'Deployments on this install’s own Azure key. Every workspace of the install can choose them.'
+  'Deployments on this install’s own Azure key. Every workspace of the install can choose them. ' +
+  'The name is shown to every workspace on this install, so it should not carry a customer’s or a project’s private name.'
 export const NO_DEPLOYMENTS = 'No deployment named yet.'
 export const LOADING_DEPLOYMENTS = 'Loading deployments…'
 export const DEPLOYMENTS_FAILED = 'The deployments could not be loaded.'

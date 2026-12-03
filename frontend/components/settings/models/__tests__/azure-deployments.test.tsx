@@ -21,7 +21,7 @@ vi.mock('@/components/models/model-popup', () => ({ ModelPopup: () => null }))
 import { group } from '@/components/models/__tests__/model-fixtures'
 import type { ProviderGroupInfo } from '@/components/models/model-types'
 import { AzureSections } from '../azure/azure-sections'
-import { FIELD_MODEL, FIELD_NAME, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY, SAVE_DEPLOYMENT } from '../azure/deployment-copy'
+import { FIELD_MODEL, FIELD_NAME, INSTALL_DEPLOYMENTS_DESCRIPTION, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY, SAVE_DEPLOYMENT } from '../azure/deployment-copy'
 import { DEPLOYMENT, INSTALL_DEPLOYMENT, modelsRouteAnswer } from './models-world'
 
 const WAIT = { timeout: 3000 }
@@ -129,6 +129,14 @@ describe('this install’s deployments', () => {
     await waitFor(() => expect(within(section).getByTestId('deployment-row')).toHaveAttribute('data-deployment', INSTALL_DEPLOYMENT.model_id), WAIT)
     expect(within(section).getByRole('button', { name: NAME_A_DEPLOYMENT })).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/models/azure/deployments')
+  })
+
+  it('tell the admin the name is shown to every workspace on the install', async () => {
+    renderSections({ isSystemAdmin: true })
+    const section = await waitFor(() => screen.getByTestId('azure-deployments-install'), WAIT)
+
+    expect(section.textContent).toContain('The name is shown to every workspace on this install')
+    expect(section.textContent).toContain(INSTALL_DEPLOYMENTS_DESCRIPTION)
   })
 
   it('are not drawn, nor read, for anyone else', async () => {
