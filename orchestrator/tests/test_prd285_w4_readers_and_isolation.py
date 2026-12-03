@@ -6,8 +6,8 @@ may hold it too. A workspace must never see, install, change, remove, be judged 
 another workspace's row, by name or by row id, and a workspace on its own server never falls back to
 the install's row. In-memory SQLite over the real tables (``helpers_prd285_w1_own_server``):
 
-- the lists (the catalogue, Auto's ``platform_list_workspace_models``) and the registry give each
-  workspace its own server's row of the name, once;
+- the lists (the catalogue; Auto's own list of installed models went in PRD-287 US-501) and the registry
+  give each workspace its own server's row of the name, once;
 - a lookup by name (``route_for_workspace``, which the model saves use) reaches the caller's server's
   row only;
 - change and remove by row id reach only the caller's own row, and another workspace's agents never
@@ -20,7 +20,6 @@ the install's row. In-memory SQLite over the real tables (``helpers_prd285_w1_ow
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 
@@ -128,13 +127,9 @@ def _install_of(world, workspace, key):
 
 
 def test_every_list_gives_each_workspace_its_own_servers_row_once(world):
-    from modules.tools.discovery.handlers_marketplace import list_workspace_models
-
     for workspace, window in _everyone(world):
         client = _client(world, workspace)
         assert _windows_of_the_name(_catalogue(client)) == [window]
-        listed = asyncio.run(list_workspace_models(world.db, workspace, {}))["models"]
-        assert [m["context_length"] for m in listed if m["model_id"] == NAME] == [window]
         registry = ModelRegistry(world.db, workspace)
         assert registry.get_model(NAME, provider=OWN).context_window == window
         assert [m.context_window for m in registry.get_all_models() if m.model_id == NAME] == [window]

@@ -65,45 +65,6 @@ actions:
     source: authored
   - text: how big is my team in this workspace?
     source: authored
-  platform_list_workspace_models:
-  - text: what models do I have?
-    source: example
-  - text: list my models
-    source: example
-  - text: show installed models
-    source: example
-  - text: what LLMs are available in my workspace?
-    source: example
-  - text: my models
-    source: phrase_map
-  - text: workspace models
-    source: phrase_map
-  - text: installed models
-    source: phrase_map
-  - text: what models do i have
-    source: phrase_map
-  - text: enabled models
-    source: phrase_map
-  - text: which llms can i use right now?
-    source: authored
-  - text: show the models set up in this workspace
-    source: authored
-  - text: what are my model options and their costs?
-    source: authored
-  - text: list the llms i've got enabled
-    source: authored
-  - text: which models are ready to use here?
-    source: authored
-  - text: give me my installed models with context windows
-    source: authored
-  - text: what models can my agents run on?
-    source: authored
-  - text: show me every model available to me
-    source: authored
-  - text: compare the models i have installed
-    source: authored
-  - text: what's in my model lineup?
-    source: authored
   platform_list_workspace_plugins:
   - text: what plugins do I have?
     source: example

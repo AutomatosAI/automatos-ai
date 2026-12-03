@@ -4,8 +4,8 @@ Two workspaces each name a deployment ``claude-team`` on Azure, for different mo
 and prices); a third names none. In-memory SQLite over the real tables (``helpers_prd287_w2_azure``).
 One workspace never sees, changes, removes, calls, or is sized or priced by another's deployment:
 
-- every list (the deployments, the catalogue, Auto's list, the registry) gives each workspace its own
-  deployment of the name and nobody else's; a reader with no workspace lists none;
+- every list (the deployments, the catalogue, the registry) gives each workspace its own deployment of
+  the name and nobody else's; a reader with no workspace lists none;
 - a lookup by name (``route_for_workspace``, which the model saves use) reaches only the caller's own
   deployment;
 - change and remove by row id reach only the caller's own row (404 otherwise), and another workspace's
@@ -18,7 +18,6 @@ One workspace never sees, changes, removes, calls, or is sized or priced by anot
 """
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -86,14 +85,10 @@ def _catalogue(client) -> list:
 
 
 def test_every_list_gives_each_workspace_its_own_deployment_of_the_name_only(world):
-    from modules.tools.discovery.handlers_marketplace import list_workspace_models
-
     for workspace, window in _named(world):
         client = client_for(world.sessions, workspace)
         assert _windows_of_the_name(client.get(DEPLOYMENTS).json()) == [window]
         assert _windows_of_the_name(_catalogue(client)) == [window]
-        listed = asyncio.run(list_workspace_models(world.db, workspace, {}))["models"]
-        assert [m["context_length"] for m in listed if m["model_id"] == NAME] == [window]
         registry = ModelRegistry(world.db, workspace)
         assert registry.get_model(NAME, provider=AZURE).context_window == window
         assert [m.context_window for m in registry.get_all_models() if m.model_id == NAME] == [window]

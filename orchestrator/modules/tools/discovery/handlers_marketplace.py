@@ -279,75 +279,6 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
-# The ``source`` of a model the workspace added itself (its own server's model, or an Azure deployment it
-# named): its own catalogue row is the model, with no ``workspace_models`` row (PRD-287 US-306).
-ADDED_BY_THE_WORKSPACE = "added"
-
-
-def _model_entry(llm: Any, source: str, added_at: Any) -> Dict[str, Any]:
-    """One model as ``platform_list_workspace_models`` lists it."""
-    return {
-        "model_id": llm.model_id,
-        "display_name": llm.display_name,
-        "provider": llm.provider,
-        "input_cost_per_1k": llm.input_cost_per_1k_tokens,
-        "output_cost_per_1k": llm.output_cost_per_1k_tokens,
-        "context_length": llm.context_window,
-        "supports_tools": llm.supports_functions,
-        "supports_vision": llm.supports_vision,
-        "category": llm.category,
-        "source": source,
-        "installed_at": added_at.isoformat() if added_at else None,
-    }
-
-
-def _not_in(ids: set) -> Any:
-    from sqlalchemy import true
-
-    from core.models.core import LLMModel
-
-    return ~LLMModel.id.in_(ids) if ids else true()
-
-
-async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List the LLM models installed for this workspace, the models it added itself, and the default
-    models, each once. On your own model server only the rows of the server that serves this workspace
-    (PRD-285 §5.4, §5.12), as the catalogue lists them: a name there can be held by the install's list and
-    by this workspace's own server, with two sizes.
-
-    A model the workspace added itself (on its own server, or an Azure deployment it named) is its own
-    active catalogue row: it is listed with no ``workspace_models`` row (PRD-287 US-306)."""
-    from core.llm.own_server_models import ACTIVE, as_uuid, listed_clause
-    from core.models.core import LLMModel, WorkspaceModel
-
-    listed = listed_clause(db, workspace_id)
-    installed = (
-        db.query(WorkspaceModel, LLMModel)
-        .join(LLMModel, WorkspaceModel.model_id == LLMModel.id)
-        .filter(WorkspaceModel.workspace_id == workspace_id, WorkspaceModel.is_active.is_(True), listed)
-        .all()
-    )
-    seen = {llm.id for _, llm in installed}
-    owner = as_uuid(workspace_id)
-    added = [] if owner is None else (
-        db.query(LLMModel)
-        .filter(LLMModel.workspace_id == owner, LLMModel.status == ACTIVE, listed, _not_in(seen))
-        .all()
-    )
-    seen = seen | {llm.id for llm in added}
-    defaults = (
-        db.query(LLMModel)
-        .filter(LLMModel.is_default.is_(True), LLMModel.status == ACTIVE, listed, _not_in(seen))
-        .all()
-    )
-    models = (
-        [_model_entry(llm, wm.source, wm.installed_at) for wm, llm in installed]
-        + [_model_entry(llm, ADDED_BY_THE_WORKSPACE, llm.created_at) for llm in added]
-        + [_model_entry(llm, "default", None) for llm in defaults]
-    )
-    return {"success": True, "models": models, "count": len(models)}
-
-
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
     from core.models.marketplace_plugins import (
@@ -578,7 +509,9 @@ def _catalogue_route(db: Session, model_id: str, route: Optional[str]) -> Any:
 
 
 async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Install an LLM model for this workspace from the OpenRouter catalog."""
+    """Install an LLM model for this workspace from the OpenRouter catalog. No platform action calls it since
+    PRD-287 US-501 (a callable model is ready to choose); a package's or an agent's cascade still adds the
+    agent's model through it (``cascade_installer``, ``services.package_installer``)."""
     from core.models.core import LLMModel, WorkspaceModel
     from core.models.openrouter_cache import OpenRouterModelCache
 

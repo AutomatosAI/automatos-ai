@@ -98,6 +98,10 @@ actions:
     source: phrase_map
   - text: what would a key add
     source: phrase_map
+  - text: my models
+    source: phrase_map
+  - text: what models do i have
+    source: phrase_map
   - text: which models support reasoning
     source: authored
   - text: list free tier models i can use

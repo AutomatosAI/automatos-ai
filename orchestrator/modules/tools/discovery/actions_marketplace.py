@@ -172,29 +172,6 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
         ],
     ))
 
-    registry.register(ActionDefinition(
-        name="platform_list_workspace_models",
-        description=(
-            "List LLM models currently INSTALLED for this workspace with costs, capabilities, "
-            "and context windows. Use when the user asks what models are available or wants to "
-            "compare options. Includes both user-installed and default models."
-        ),
-        category="workspace",
-        parameters={
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-        permission_level="read",
-        tags=["workspace", "models", "llm", "inventory", "list"],
-        examples=[
-            "what models do I have?",
-            "list my models",
-            "show installed models",
-            "what LLMs are available in my workspace?",
-        ],
-    ))
-
     # ── Installation (write) ────────────────────────────────────────
 
     registry.register(ActionDefinition(

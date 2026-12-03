@@ -22,8 +22,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 
-from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER
-from core.llm.providers import openrouter_model_id
+from core.llm.defaults import DEFAULT_LLM_MODEL
 from core.models import Agent
 from modules.tools.discovery.handlers_agents import create_agent, update_agent
 
@@ -145,12 +144,11 @@ def test_create_agent_puts_a_retired_route_on_the_default_and_says_so(db, seed_w
 
 # ── the copy that taught the id ─────────────────────────────────────────────
 
-# create/update name the id as the workspace's model list does; install takes
-# OpenRouter's id, so its example is the default's OpenRouter twin (19 Oct 2026).
+# create/update name the id as platform_list_llms lists it (PRD-287 US-501 took the
+# install action away: a callable model is ready to choose).
 @pytest.mark.parametrize("name, example", [
     ("platform_create_agent", DEFAULT_LLM_MODEL),
     ("platform_update_agent", DEFAULT_LLM_MODEL),
-    ("platform_install_model", openrouter_model_id(DEFAULT_LLM_PROVIDER, DEFAULT_LLM_MODEL)),
 ])
 def test_the_tool_copy_names_a_model_openrouter_offers(name, example):
     from modules.tools.discovery.action_registry import get_action_registry

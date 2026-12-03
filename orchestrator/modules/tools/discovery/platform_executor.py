@@ -112,10 +112,8 @@ from modules.tools.discovery.handlers_marketplace import (
     browse_marketplace_skills,
     list_workspace_plugins,
     list_workspace_skills,
-    list_workspace_models,
     install_plugin,
     install_skill,
-    install_model,
     uninstall_plugin,  # PRD-143 S11
 )
 from modules.tools.discovery.handlers_packages import (  # PRD-230 US-006
@@ -1402,10 +1400,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_browse_marketplace_skills": browse_marketplace_skills,
     "platform_list_workspace_plugins": list_workspace_plugins,
     "platform_list_workspace_skills": list_workspace_skills,
-    "platform_list_workspace_models": list_workspace_models,
     "platform_install_plugin": install_plugin,
     "platform_install_skill": install_skill,
-    "platform_install_model": install_model,
     # PRD-230 US-006: package search/install (full-closure, workspace-owned)
     "platform_search_packages": search_packages,
     "platform_install_package": install_package_tool,
