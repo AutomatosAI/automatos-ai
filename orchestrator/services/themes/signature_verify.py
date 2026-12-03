@@ -1,22 +1,30 @@
 """PRD-261 C-05a — the Automatos theme signing keys, and the Ed25519 check of a signature.
 
 A signature vouches for one theme version. It is the Ed25519 signature, by an Automatos signing
-key, of the canonical text (``signing.canonical_text``) of the payload ``{id, version, digest,
-files}`` (``payload_for``): the theme id, the version, the package digest
-(``digest.package_digest``) and each file's sha256. The kit's sign workflow makes it
+key, of the canonical text (``digest.canonical_text``, re-exported as ``signing.canonical_text``)
+of the payload ``{id, version, digest, files}`` (``payload_for``): the theme id, the version, the
+package digest (``digest.package_digest``) and each file's sha256. The kit's sign workflow makes it
 (automatos-design-kit ``scripts/sign/``, C-05m); the orchestrator never holds a signing key, it checks a
-signature against the public keys it ships, and nothing here loads anything but a public key.
+signature against the public keys it ships, and nothing here loads anything but a public key. A
+module's signature is checked here too (``module_host/signature.py``), over the bytes
+``module_host/signed_bytes.py`` defines.
 
 The keys file, ``data/signing-keys.json`` (the same bytes as the kit's ``keys/theme-signing.json``)::
 
-    {"schema": 1, "keys": [{"keyId": ..., "spki": ..., "status": ..., "added": ...}]}
+    {"schema": 1, "keys": [{"keyId": ..., "spki": ..., "status": ..., "added": ..., "signs": [...]}]}
 
 ``spki`` is the public key's SubjectPublicKeyInfo DER in base64; ``keyId`` is derived from it
 (``key_id_of``: ``ed25519:`` and the first 16 hex of the DER's sha256); ``status`` is
-``active``, ``retired`` or ``revoked``; ``added`` a YYYY-MM-DD date. A file that breaks any of
-that, or names a keyId twice, is refused with a plain message (``SigningKeysError``) that echoes
-nothing from the file. It holds one key (C-05n): Automatos's theme-signing key,
-``ed25519:e138b6d0fa7aaaf3``, ``active``, added 2026-10-26. Only a signature that key made verifies.
+``active``, ``retired`` or ``revoked``; ``added`` a YYYY-MM-DD date. ``signs`` is optional and says
+what the key signs: a non-empty list of ``themes`` and ``modules``, each at most once. An entry
+without it signs themes only. A file that breaks any of that, or names a keyId twice, is refused
+with a plain message (``SigningKeysError``) that echoes nothing from the file. It holds one key
+(C-05n): Automatos's theme-signing key, ``ed25519:e138b6d0fa7aaaf3``, ``active``, added
+2026-10-26, with no ``signs``: it signs themes only.
+
+Every check names what it checks (``verify``'s required ``kind``: ``SIGNS_THEMES`` or
+``SIGNS_MODULES``), and only the keys that sign that kind are tried: a key that does not sign it
+counts as no key at all.
 
 Verdicts (``Verdict``): ``verified`` when an active key verifies the signature, with that key's
 id; ``invalid`` when no key does, or only a retired or revoked one does (that key's id is kept, so
@@ -53,6 +61,10 @@ KEYS_SCHEMA = 1
 STATUS_ACTIVE, STATUS_RETIRED, STATUS_REVOKED = "active", "retired", "revoked"
 KEY_STATUSES = (STATUS_ACTIVE, STATUS_RETIRED, STATUS_REVOKED)
 KEY_FIELDS = ("added", "keyId", "spki", "status")  # sorted
+SIGNS_FIELD = "signs"  # optional
+SIGNS_THEMES, SIGNS_MODULES = "themes", "modules"
+SIGN_KINDS = (SIGNS_THEMES, SIGNS_MODULES)
+SIGNS_DEFAULT = (SIGNS_THEMES,)  # an entry without "signs" signs themes only
 KEY_ID_PREFIX = "ed25519:"
 KEY_ID_HEX_CHARS = 16
 STATE_VERIFIED, STATE_INVALID, STATE_UNSIGNED = "verified", "invalid", "unsigned"
@@ -61,7 +73,9 @@ _ADDED_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 UNREADABLE = "The signing keys file can't be read as UTF-8 text."
 NOT_JSON = "The signing keys file isn't JSON."
 NOT_SCHEMA = 'The signing keys file must be {"schema": 1, "keys": [...]}.'
-KEY_SHAPE = "Key {number} in the signing keys file must have exactly keyId, spki, status and added."
+KEY_SHAPE = "Key {number} in the signing keys file must have keyId, spki, status and added, and may have signs."
+KEY_SIGNS = 'Key {number} in the signing keys file needs "signs" as a list of themes and modules, each once.'
+UNKNOWN_KIND = "A signature check must name what it checks: themes or modules."
 KEY_STATUS = "Key {number} in the signing keys file has a status other than active, retired or revoked."
 KEY_ADDED = 'Key {number} in the signing keys file needs "added" as a YYYY-MM-DD date.'
 KEY_SPKI = "Key {number} in the signing keys file has an spki that isn't an Ed25519 public key (SPKI DER, base64)."
@@ -80,6 +94,11 @@ class SigningKey:
     key_id: str
     status: str
     public_key: Ed25519PublicKey
+    signs: Tuple[str, ...] = SIGNS_DEFAULT
+
+    def signs_kind(self, kind: str) -> bool:
+        """True when this key signs ``kind`` (``SIGNS_THEMES`` or ``SIGNS_MODULES``)."""
+        return kind in self.signs
 
 
 @dataclass(frozen=True)
@@ -129,9 +148,21 @@ def _public_key(spki: Any) -> Tuple[Optional[bytes], Optional[Ed25519PublicKey]]
     return (der, key) if isinstance(key, Ed25519PublicKey) else (None, None)
 
 
+def _read_signs(raw: Mapping[str, Any], number: int) -> Tuple[str, ...]:
+    """An entry's ``signs``: ``SIGNS_DEFAULT`` when absent, else a non-empty list of known kinds, each once."""
+    if SIGNS_FIELD not in raw:
+        return SIGNS_DEFAULT
+    signs = raw[SIGNS_FIELD]
+    if not isinstance(signs, list) or not signs:
+        raise SigningKeysError(KEY_SIGNS.format(number=number))
+    if any(not isinstance(kind, str) or kind not in SIGN_KINDS for kind in signs) or len(set(signs)) != len(signs):
+        raise SigningKeysError(KEY_SIGNS.format(number=number))
+    return tuple(signs)
+
+
 def _read_key(raw: Any, number: int) -> SigningKey:
     """One entry of the keys file (``number`` counts from 1), or ``SigningKeysError``."""
-    if not isinstance(raw, dict) or tuple(sorted(raw)) != KEY_FIELDS:
+    if not isinstance(raw, dict) or tuple(sorted(set(raw) - {SIGNS_FIELD})) != KEY_FIELDS:
         raise SigningKeysError(KEY_SHAPE.format(number=number))
     if not isinstance(raw["status"], str) or raw["status"] not in KEY_STATUSES:
         raise SigningKeysError(KEY_STATUS.format(number=number))
@@ -142,7 +173,8 @@ def _read_key(raw: Any, number: int) -> SigningKey:
         raise SigningKeysError(KEY_SPKI.format(number=number))
     if raw["keyId"] != key_id_of(der):
         raise SigningKeysError(KEY_ID_MISMATCH.format(number=number))
-    return SigningKey(key_id=raw["keyId"], status=raw["status"], public_key=public_key)
+    signs = _read_signs(raw, number)
+    return SigningKey(key_id=raw["keyId"], status=raw["status"], public_key=public_key, signs=signs)
 
 
 def parse_keys(text: str) -> Tuple[SigningKey, ...]:
@@ -191,14 +223,19 @@ def _verifies(key: SigningKey, signature: bytes, message: bytes) -> bool:
 
 
 def verify(
-    payload: Mapping[str, Any], signature: Optional[str], keys: Optional[Sequence[SigningKey]] = None,
+    payload: Mapping[str, Any], signature: Optional[str], keys: Optional[Sequence[SigningKey]] = None, *,
+    kind: str,
 ) -> Verdict:
     """The verdict on ``signature`` (standard base64, as stored) over the payload's canonical text.
 
-    ``keys`` defaults to the keys file. Active keys are tried first, so ``verified`` names the
-    active key that verifies; a signature only a retired or revoked key verifies is ``invalid``
-    with that key's id; one no key verifies is ``invalid`` with none.
+    ``kind`` (``SIGNS_THEMES`` or ``SIGNS_MODULES``) is what is checked: only the keys that sign it
+    are tried, so a key that does not is treated as no key at all. ``keys`` defaults to the keys
+    file. Active keys are tried first, so ``verified`` names the active key that verifies; a
+    signature only a retired or revoked key verifies is ``invalid`` with that key's id; one no key
+    verifies is ``invalid`` with none.
     """
+    if kind not in SIGN_KINDS:
+        raise ValueError(UNKNOWN_KIND)
     if not signature:
         return UNSIGNED
     raw = _signature_bytes(signature) if isinstance(signature, str) else None
@@ -206,7 +243,7 @@ def verify(
         return Verdict(STATE_INVALID)
     message = canonical_bytes(payload)
     held = load_keys() if keys is None else keys
-    ordered = sorted(held, key=lambda key: key.status != STATUS_ACTIVE)
+    ordered = sorted((key for key in held if key.signs_kind(kind)), key=lambda key: key.status != STATUS_ACTIVE)
     signer = next((key for key in ordered if _verifies(key, raw, message)), None)
     if signer is None:
         return Verdict(STATE_INVALID)
@@ -214,7 +251,8 @@ def verify(
 
 
 def package_verdict(package: ThemePackage, keys: Optional[Sequence[SigningKey]] = None) -> Verdict:
-    """The verdict on a stored version's signature, over the payload rebuilt from its file list.
+    """The verdict on a stored theme version's signature, over the payload rebuilt from its file list,
+    by the keys that sign themes.
 
     A version whose file hashes don't add up to its digest can't be what was signed: ``invalid``.
     """
@@ -224,11 +262,12 @@ def package_verdict(package: ThemePackage, keys: Optional[Sequence[SigningKey]] 
         payload = signing.signing_payload(package)
     except signing.SigningError:
         return Verdict(STATE_INVALID)
-    return verify(payload, package.signature, keys)
+    return verify(payload, package.signature, keys, kind=SIGNS_THEMES)
 
 
 __all__ = [
-    "KEYS_PATH", "KEY_STATUSES", "STATE_INVALID", "STATE_UNSIGNED", "STATE_VERIFIED", "STATUS_ACTIVE",
-    "STATUS_RETIRED", "STATUS_REVOKED", "SigningKey", "SigningKeysError", "UNSIGNED", "Verdict",
+    "KEYS_PATH", "KEY_STATUSES", "SIGNS_DEFAULT", "SIGNS_MODULES", "SIGNS_THEMES", "SIGN_KINDS", "STATE_INVALID",
+    "STATE_UNSIGNED", "STATE_VERIFIED", "STATUS_ACTIVE", "STATUS_RETIRED", "STATUS_REVOKED", "SigningKey",
+    "SigningKeysError", "UNSIGNED", "Verdict",
     "canonical_bytes", "key_id_of", "load_keys", "package_verdict", "parse_keys", "payload_for", "verify",
 ]

@@ -6,13 +6,16 @@ Pinned:
 
 * no signature: refused in the ``automatos`` namespace, naming it and the module; any other namespace is taken,
   not reviewed;
-* a signature an active key verifies over ``{form, id, version, digest}``, by the key its ``keyId`` names, is
-  reviewed by that key, in every namespace (also through the keys file);
+* a signature an active key that signs modules verifies over ``{form, id, version, digest}``, by the key its
+  ``keyId`` names, is reviewed by that key, in every namespace (also through the keys file);
 * refused, in every namespace: another key's id in ``keyId``; a manifest changed after signing (its description,
   its version, a file's sha256); a theme-shaped payload ``{id, version, digest, files}`` or a payload without the
   form, signed by the same key; a retired or revoked key; a key the hosted feed revoked; bytes no key signed; an
   envelope off its shape (a key missing or extra, a theme's form, another algorithm, a keyId or signature that is no
   text); a keys file that doesn't load;
+* a key that verifies the signature but does not sign modules (an entry with no ``signs``, as the theme key has,
+  or one that lists themes only) counts as no key: refused exactly as a signature no active key verifies, in
+  every namespace; a key that signs both themes and modules is taken;
 * the check takes no caller, so no role can change its answer.
 """
 from __future__ import annotations
@@ -45,10 +48,10 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.models  # noqa: E402,F401  (every model mapped, as the app maps them)
 from config import config  # noqa: E402
 from core.models.themes import THEME_REVOCATION_SYNC_ROW_ID, ThemeRevocationSync  # noqa: E402
-from services.module_host.errors import ManifestRefused  # noqa: E402
+from services.module_host.errors import ManifestRefused, shown  # noqa: E402
 from services.module_host.manifest import manifest_digest, parse_manifest  # noqa: E402
 from services.module_host.signature import (  # noqa: E402
-    NOT_REVIEWED, SIGNATURE_FORM, SignatureVerdict, check_signature, signed_payload,
+    NOT_REVIEWED, NOT_VERIFIED, SIGNATURE_FORM, SignatureVerdict, check_signature, signed_payload,
 )
 from services.themes import revocation_sync_state, signature_verify, signing  # noqa: E402
 from tests.test_prd288_w1_manifest import module_manifest, sha  # noqa: E402
@@ -82,11 +85,13 @@ def _spki(private):
     return private.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
 
 
-def _key(status="active"):
-    """A fresh Ed25519 pair: the private half signs here, the public half is a trusted key of ``status``."""
+def _key(status="active", signs=(signature_verify.SIGNS_MODULES,)):
+    """A fresh Ed25519 pair: the private half signs here, the public half is a trusted key of ``status`` that
+    signs ``signs`` (modules, unless a test says otherwise)."""
     private = Ed25519PrivateKey.generate()
     key_id = signature_verify.key_id_of(_spki(private))
-    return private, signature_verify.SigningKey(key_id=key_id, status=status, public_key=private.public_key())
+    return private, signature_verify.SigningKey(key_id=key_id, status=status, public_key=private.public_key(),
+                                                signs=signs)
 
 
 def _sign(private, payload):
@@ -144,7 +149,7 @@ def test_a_good_signature_is_reviewed_by_its_key(db, module_id):
 def test_the_keys_file_is_the_default_list_of_trusted_keys(db, monkeypatch, tmp_path):
     private, key = _key()
     entry = {"keyId": key.key_id, "spki": base64.b64encode(_spki(private)).decode("ascii"), "status": "active",
-             "added": "2026-12-02"}
+             "added": "2026-12-02", "signs": ["modules"]}
     keys_file = tmp_path / "signing-keys.json"
     keys_file.write_text(json.dumps({"schema": 1, "keys": [entry]}), encoding="utf-8")
     monkeypatch.setattr(signature_verify, "KEYS_PATH", keys_file)
@@ -236,3 +241,30 @@ def test_an_envelope_off_its_shape_is_refused(db, case, module_id):
 
 def test_the_check_takes_no_caller_so_no_role_changes_it():
     assert list(inspect.signature(check_signature).parameters) == ["db", "manifest", "envelope", "keys"]
+
+
+THEMES_ONLY = {"default (no signs)": signature_verify.SIGNS_DEFAULT, "themes": (signature_verify.SIGNS_THEMES,)}
+
+
+@pytest.mark.parametrize("module_id", NAMESPACES)
+@pytest.mark.parametrize("case", sorted(THEMES_ONLY))
+def test_a_key_that_does_not_sign_modules_counts_as_no_key(db, module_id, case):
+    private, theme_key = _key(signs=THEMES_ONLY[case])
+    manifest, envelope = _signed(module_id, private, theme_key)
+    message = _refused(db, manifest, envelope, (theme_key,))
+    assert message == _refused(db, manifest, envelope, ()) == NOT_VERIFIED.format(
+        module=shown(manifest.id), version=shown(manifest.version))
+
+
+def test_a_keys_file_entry_without_signs_does_not_sign_modules(db, monkeypatch, tmp_path):
+    private, key = _key()
+    entry = {"keyId": key.key_id, "spki": base64.b64encode(_spki(private)).decode("ascii"), "status": "active",
+             "added": "2026-12-02"}
+    keys_file = tmp_path / "signing-keys.json"
+    monkeypatch.setattr(signature_verify, "KEYS_PATH", keys_file)
+    manifest, envelope = _signed(OURS, private, key)
+    keys_file.write_text(json.dumps({"schema": 1, "keys": [entry]}), encoding="utf-8")
+    _refused(db, manifest, envelope, None)
+    keys_file.write_text(json.dumps({"schema": 1, "keys": [{**entry, "signs": ["themes", "modules"]}]}),
+                         encoding="utf-8")
+    assert check_signature(db, manifest, envelope) == SignatureVerdict(True, key.key_id)

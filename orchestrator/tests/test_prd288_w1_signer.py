@@ -1,8 +1,9 @@
 """PRD-288 Wave 1 (§9.1, D13): the key that signed a stored package is asked about on every read.
 
-* ``reviewed`` is true while the stored key is an active key of the keys file that the feed has not
-  revoked; it is false once that key is retired or revoked in the keys file, once the feed revokes it,
-  and when the keys file can't be read.
+* ``reviewed`` is true while the stored key is an active key of the keys file that signs modules and that
+  the feed has not revoked; it is false once that key is retired or revoked in the keys file, once the
+  feed revokes it, once its entry no longer lists ``modules`` in ``signs``, and when the keys file can't
+  be read.
 * A module in the ``automatos`` namespace whose key no longer counts is not present, with the reason:
   it is not visible, and the gate refuses its key. A module in another namespace stays present, not
   reviewed.
@@ -55,17 +56,19 @@ def ws(db):
 
 @pytest.fixture
 def keys_file(tmp_path, monkeypatch):
-    """A key of the test's own in a keys file of the test's own; ``write(status)`` rewrites its status."""
+    """A key of the test's own in a keys file of the test's own; ``write(status, signs)`` rewrites its status and
+    what it signs (``None``: no ``signs`` field, so themes only)."""
     private = Ed25519PrivateKey.generate()
     spki = private.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     key_id = signature_verify.key_id_of(spki)
     path = tmp_path / "signing-keys.json"
     monkeypatch.setattr(signature_verify, "KEYS_PATH", path)
 
-    def write(status: str = "active") -> None:
+    def write(status: str = "active", signs=("modules",)) -> None:
         entry = {"keyId": key_id, "spki": base64.b64encode(spki).decode("ascii"), "status": status,
                  "added": "2026-12-02"}
-        path.write_text(json.dumps({"schema": 1, "keys": [entry]}), encoding="utf-8")
+        what = {} if signs is None else {"signs": list(signs)}
+        path.write_text(json.dumps({"schema": 1, "keys": [{**entry, **what}]}), encoding="utf-8")
 
     write()
     return SimpleNamespace(key_id=key_id, write=write, path=path)
@@ -134,3 +137,12 @@ def test_an_automatos_module_whose_key_no_longer_counts_is_hidden_and_its_key_re
         _resolve(db, key.secret)
     assert refused.value.status_code == 403 and UNTRUSTED_SIGNER in refused.value.detail
     assert module_key_gate.NOT_PRESENT.format(module=package.module_id, reason=UNTRUSTED_SIGNER) == refused.value.detail
+
+
+@pytest.mark.parametrize("signs", [None, ("themes",)], ids=["no signs field", "themes only"])
+def test_a_key_that_does_not_sign_modules_does_not_count(db, ws, keys_file, monkeypatch, signs):
+    package, _ = _signed_on(db, ws, monkeypatch, keys_file.key_id, "acme")
+    keys_file.write("active", signs)
+    assert state_of(db, ws, package).reviewed is False
+    keys_file.write("active", ("themes", "modules"))
+    assert state_of(db, ws, package).reviewed is True

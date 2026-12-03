@@ -239,7 +239,7 @@ def test_the_rebuilt_package_reads_to_the_row_s_digest_and_its_stored_signature_
     }
     hashes = {path: entry["sha256"] for path, entry in checked.file_manifest.items()}
     payload = signature_verify.payload_for(row.theme_id, row.version, hashes)
-    assert signature_verify.verify(payload, row.signature).verified
+    assert signature_verify.verify(payload, row.signature, kind=signature_verify.SIGNS_THEMES).verified
     envelope = {
         "form": signed_upload.ENVELOPE_FORM, "algorithm": signed_upload.ENVELOPE_ALGORITHM,
         "keyId": hp.SIGNER["keyId"], "id": row.theme_id, "version": row.version, "digest": row.digest,

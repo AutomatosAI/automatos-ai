@@ -9,9 +9,11 @@ Pins (plan §2.2.6, §2.6 C-05a):
 * with the keys path pointed at an RFC public key: a payload the RFC seed signs here is
   ``verified`` with that keyId; a flipped file hash, a flipped signature byte, a retired key, a
   revoked key are ``invalid``; no signature is ``unsigned``;
-* a keys file with a malformed key, a duplicate keyId or an unknown status fails with a plain
-  message; the shipped keys file loads and holds exactly Automatos's theme-signing key, active,
-  which no RFC seed's signature verifies against; a keys file with no key verifies nothing;
+* a keys file with a malformed key, a duplicate keyId, an unknown status or a malformed ``signs``
+  (not a list, empty, an unknown value, a value twice) fails with a plain message; the shipped keys
+  file loads and holds exactly Automatos's theme-signing key, active, with no ``signs`` (so it signs
+  themes only), which no RFC seed's signature verifies against; a keys file with no key verifies
+  nothing;
 * no private key anywhere under ``services/themes`` or ``tests/fixtures/themes``, and no new
   dependency.
 
@@ -67,6 +69,7 @@ SHIPPED_KEY = {
 }
 NO_PRIVATE_KEY_ROOTS = (_ORCH / "services" / "themes", _ORCH / "tests" / "fixtures" / "themes")
 PRIVATE_KEY_MARKER = b"PRIVATE KEY"
+THEMES = sv.SIGNS_THEMES  # what every check here checks: a theme's signature
 
 
 def _seed(case):
@@ -148,10 +151,10 @@ def test_signing_canonical_text_writes_each_canonical_case(case):
 def test_a_payload_the_rfc_seed_signed_is_verified_with_its_key_id(keys_at):
     keys_at(_key_entry(SIGNER), _key_entry(OTHER))
     payload = _payload()
-    verdict = sv.verify(payload, _signed(payload))
+    verdict = sv.verify(payload, _signed(payload), kind=THEMES)
     assert verdict == sv.Verdict("verified", SIGNER["keyId"]) and verdict.verified
     assert verdict.view() == {"state": "verified", "keyId": SIGNER["keyId"]}
-    assert sv.verify(payload, _signed(payload, OTHER)) == sv.Verdict("verified", OTHER["keyId"])
+    assert sv.verify(payload, _signed(payload, OTHER), kind=THEMES) == sv.Verdict("verified", OTHER["keyId"])
 
 
 def test_a_flipped_file_hash_is_invalid(keys_at):
@@ -161,9 +164,10 @@ def test_a_flipped_file_hash_is_invalid(keys_at):
     path = sorted(payload["files"])[0]
     flipped_sha = ("0" if payload["files"][path][0] != "0" else "1") + payload["files"][path][1:]
     files = {**payload["files"], path: flipped_sha}
-    assert sv.verify(sv.payload_for(payload["id"], payload["version"], files), signature) == sv.Verdict("invalid")
-    assert sv.verify({**payload, "files": files}, signature) == sv.Verdict("invalid")  # the old digest kept
-    assert sv.verify({**payload, "version": "1.0.1"}, signature) == sv.Verdict("invalid")
+    rebuilt = sv.payload_for(payload["id"], payload["version"], files)
+    assert sv.verify(rebuilt, signature, kind=THEMES) == sv.Verdict("invalid")
+    assert sv.verify({**payload, "files": files}, signature, kind=THEMES) == sv.Verdict("invalid")  # the old digest kept
+    assert sv.verify({**payload, "version": "1.0.1"}, signature, kind=THEMES) == sv.Verdict("invalid")
 
 
 def test_a_flipped_signature_byte_is_invalid(keys_at):
@@ -171,33 +175,33 @@ def test_a_flipped_signature_byte_is_invalid(keys_at):
     payload = _payload()
     raw = bytearray(base64.b64decode(_signed(payload)))
     raw[0] ^= 0x01
-    assert sv.verify(payload, base64.b64encode(bytes(raw)).decode("ascii")) == sv.Verdict("invalid")
+    assert sv.verify(payload, base64.b64encode(bytes(raw)).decode("ascii"), kind=THEMES) == sv.Verdict("invalid")
 
 
 @pytest.mark.parametrize("status", ["retired", "revoked"])
 def test_a_retired_or_revoked_key_is_invalid_and_named(keys_at, status):
     keys_at(_key_entry(SIGNER, status=status))
     payload = _payload()
-    verdict = sv.verify(payload, _signed(payload))
+    verdict = sv.verify(payload, _signed(payload), kind=THEMES)
     assert verdict == sv.Verdict("invalid", SIGNER["keyId"]) and not verdict.verified
 
 
 def test_a_signature_from_a_key_not_in_the_file_is_invalid(keys_at):
     keys_at(_key_entry(SIGNER))
     payload = _payload()
-    assert sv.verify(payload, _signed(payload, OTHER)) == sv.Verdict("invalid")
+    assert sv.verify(payload, _signed(payload, OTHER), kind=THEMES) == sv.Verdict("invalid")
 
 
 @pytest.mark.parametrize("text", ["not base64!", base64.b64encode(b"x" * 63).decode("ascii"), "QUJD"])
 def test_a_signature_that_is_not_64_bytes_of_base64_is_invalid(keys_at, text):
     keys_at(_key_entry(SIGNER))
-    assert sv.verify(_payload(), text) == sv.Verdict("invalid")
+    assert sv.verify(_payload(), text, kind=THEMES) == sv.Verdict("invalid")
 
 
 @pytest.mark.parametrize("signature", [None, ""])
 def test_no_signature_is_unsigned(keys_at, signature):
     keys_at(_key_entry(SIGNER))
-    assert sv.verify(_payload(), signature) == sv.UNSIGNED == sv.Verdict("unsigned")
+    assert sv.verify(_payload(), signature, kind=THEMES) == sv.UNSIGNED == sv.Verdict("unsigned")
 
 
 def _package(payload, signature):
@@ -247,6 +251,14 @@ BAD_KEYS = {
                                sv.KEY_ID_MISMATCH.format(number=2)),
     "a duplicate keyId": ({"schema": 1, "keys": [_key_entry(SIGNER), _key_entry(SIGNER, status="retired")]},
                           sv.KEY_TWICE.format(key_id=SIGNER["keyId"])),
+    "signs not a list": ({"schema": 1, "keys": [_key_entry(SIGNER, signs="themes")]}, sv.KEY_SIGNS.format(number=1)),
+    "signs empty": ({"schema": 1, "keys": [_key_entry(SIGNER, signs=[])]}, sv.KEY_SIGNS.format(number=1)),
+    "signs an unknown value": ({"schema": 1, "keys": [_key_entry(OTHER), _key_entry(SIGNER, signs=["widgets"])]},
+                               sv.KEY_SIGNS.format(number=2)),
+    "signs a value twice": ({"schema": 1, "keys": [_key_entry(SIGNER, signs=["modules", "modules"])]},
+                            sv.KEY_SIGNS.format(number=1)),
+    "signs a value that is not text": ({"schema": 1, "keys": [_key_entry(SIGNER, signs=[["themes"]])]},
+                                       sv.KEY_SIGNS.format(number=1)),
 }
 
 
@@ -257,13 +269,13 @@ def test_a_keys_file_that_breaks_the_contract_fails_with_a_plain_message(tmp_pat
     with pytest.raises(sv.SigningKeysError) as refused:
         sv.parse_keys(text)
     assert str(refused.value) == message
-    for echoed in ("expired", "20 Oct", "garbage", "not base64!"):
+    for echoed in ("expired", "20 Oct", "garbage", "not base64!", "widgets"):
         assert echoed not in str(refused.value)
     path = tmp_path / "keys.json"
     path.write_text(text, encoding="utf-8")
     monkeypatch.setattr(sv, "KEYS_PATH", path)
     with pytest.raises(sv.SigningKeysError):
-        sv.verify(_payload(), _signed(_payload()))
+        sv.verify(_payload(), _signed(_payload()), kind=THEMES)
 
 
 def test_a_keys_file_that_cannot_be_read_fails_with_a_plain_message(tmp_path):
@@ -277,6 +289,7 @@ def test_the_shipped_keys_file_holds_exactly_automatoss_theme_signing_key():
     assert sv.KEYS_PATH.read_text(encoding="utf-8") == json.dumps(shipped, separators=(",", ":")) + "\n"
     (key,) = sv.load_keys()
     assert (key.key_id, key.status) == (SHIPPED_KEY["keyId"], sv.STATUS_ACTIVE)
+    assert key.signs == sv.SIGNS_DEFAULT == ("themes",)  # no "signs" in the entry: it signs themes only
     assert isinstance(key.public_key, Ed25519PublicKey)
     der = base64.b64decode(SHIPPED_KEY["spki"])
     assert der.startswith(SPKI_PREFIX) and sv.key_id_of(der) == SHIPPED_KEY["keyId"]
@@ -286,7 +299,7 @@ def test_no_rfc_seed_signs_for_the_shipped_key():
     assert SHIPPED_KEY["keyId"] not in [case["keyId"] for case in RFC]
     payload = _payload()
     for case in RFC:
-        assert sv.verify(payload, _signed(payload, case)) == sv.Verdict("invalid")
+        assert sv.verify(payload, _signed(payload, case), kind=THEMES) == sv.Verdict("invalid")
 
 
 def test_a_keys_file_with_no_key_loads_and_nothing_verifies(keys_at):
@@ -294,7 +307,7 @@ def test_a_keys_file_with_no_key_loads_and_nothing_verifies(keys_at):
     assert sv.load_keys() == ()
     payload = _payload()
     for case in RFC:
-        assert sv.verify(payload, _signed(payload, case)) == sv.Verdict("invalid")
+        assert sv.verify(payload, _signed(payload, case), kind=THEMES) == sv.Verdict("invalid")
 
 
 # --- no private key, no new dependency -----------------------------------------------------
