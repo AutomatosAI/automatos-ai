@@ -74,7 +74,7 @@ def _workspace_agent(db, ws, name: str, **columns) -> Agent:
     row = Agent(**{"agent_type": "custom", "owner_type": "workspace", "owner_id": str(ws), "status": "active",
                    **columns, "name": name, "workspace_id": ws})
     db.add(row)
-    db.flush()
+    db.commit()  # committed (a savepoint released): a refused write's rollback keeps it
     return row
 
 
@@ -83,7 +83,7 @@ def _copy_of(db, ws, owner_type: str, owner_id: str) -> int:
     source = Agent(name="Source", agent_type="custom", owner_type=owner_type, owner_id=owner_id, workspace_id=None,
                    status="active")
     db.add(source)
-    db.flush()
+    db.commit()
     return _workspace_agent(db, ws, "Copy", cloned_from_id=source.id).id
 
 

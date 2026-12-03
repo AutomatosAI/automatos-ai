@@ -122,7 +122,7 @@ def module_agent(db, ws, module_id: str, name: str) -> Agent:
     row = Agent(name=name, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
                 status="active", cloned_from_id=source.id)
     db.add(row)
-    db.flush()
+    db.commit()  # committed (a savepoint released): a refused record write's rollback keeps both rows
     return row
 
 
@@ -138,7 +138,7 @@ def agent_named(db, ws, name: str, module_id: Optional[str] = None) -> int:
     row = Agent(name=name, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
                 status="active")
     db.add(row)
-    db.flush()
+    db.commit()
     return row.id
 
 
