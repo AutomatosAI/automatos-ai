@@ -36,7 +36,8 @@ describe('ToolsDashboard variants', () => {
     expect(studioHead).toContain('className="cc-h1"')
     expect(studioHead).not.toContain('<PageHeader')
     expect(header.slice(header.indexOf('export function ClassicToolsHead'))).toContain('<PageHeader')
-    for (const gone of ['cc-stats', 'StatsBar', 'Integration statistics', 'ToolsStats']) {
+    // `useToolsStats` (the catalogue's size and "Last synced") stays, so the two components are named in full.
+    for (const gone of ['cc-stats', 'StatsBar', 'Integration statistics', 'StudioToolsStats', 'ClassicToolsStats']) {
       expect(header, gone).not.toContain(gone)
     }
   })

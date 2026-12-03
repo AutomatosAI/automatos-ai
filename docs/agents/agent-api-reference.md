@@ -26,7 +26,7 @@ The following files were used as context for this page:
 
 This page lists the REST routes under `/api/agents`, their request and answer models, and which screens use them. The committed list of every route is `orchestrator/reports/route-manifest.json`. Auto's agent actions (`platform_list_agents`, `platform_get_agent` and the rest) are platform actions, not REST routes; they are described at the end.
 
-Every route reads the caller through `get_request_context_hybrid` (a signed-in session, or a workspace API key), and every query is scoped to the caller's workspace. Routes that change an agent also require a workspace permission (`agents:create`, `agents:update`, `agents:delete`, `agents:execute`).
+Every route reads the caller through `get_request_context_hybrid` (a signed-in session, or a workspace API key), and answers only for an agent of the caller's workspace. Routes that change an agent also require a workspace permission (`agents:create`, `agents:update`, `agents:delete`, `agents:execute`).
 
 ---
 

@@ -1,6 +1,6 @@
 # PRD-291: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
-**Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
+**Status:** In build. Waves 1 and 2 merged on 3 Dec 2026; Wave 3 is in two pull requests (§4.14). The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
@@ -304,6 +304,20 @@ Where the build differs from §4.10, or settles something it left open. The menu
 **The theme SDK**
 - SDK 1.8.0 adds two things. `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`, no `match`), and `navigation` gains `resolveActiveNavChildId(pathname)`. The roster agent's optional `priority_level` leaves the SDK's types in the same version.
 - The SDK's CDN workflow (`.github/workflows/theme-sdk-cdn.yml`) publishes the package for 1.8.0 when this change reaches `main`. It does so only if its five deploy secrets are set; without them it prints a notice and ends.
+
+### 4.14 As built in Wave 3
+
+Wave 3 is two pull requests. The first holds what needs no further decision. The second holds the three changes of §6 that wait for the owner's yes: deleting the old logs route, removing fields from the agents API's answers, and dropping two columns.
+
+**The first pull request**
+- Tools & Integrations has no number cards, in either style. Nothing else read the numbers that fed them. "Last synced", Sync, the no-key card and the "Needs connecting" section are as they were.
+- The Knowledge Base has no number cards, in either style. The team filter stays where it was.
+- The Processing tab's label carries one count: the documents that are not finished. One rule decides it (`components/documents/sections/document-status.ts`): `processed` and `completed` are finished; everything else counts, including a status the rule does not know, so a status added later cannot drop out of the count unseen.
+- The Processing tab's own page sorts documents by the same rule. Before, it looked for statuses the backend never writes, so a document waiting to be processed appeared in none of its lists and a `processed` one was missing from Completed. While its live queue has entries the page shows the live queue's count for "processing", so for that time the label and the page can differ.
+- The web app's own code for the old logs call is deleted: the hook, the client method, and a performance component that nothing mounted. The route itself is in the second pull request.
+- Words: the four agent docs are rewritten around the agent page; ten other docs, the design-system examples and the tooltips are corrected; Auto's platform skill names the new pages and addresses. The skill is written in the skills repository and seeded from a copy in core, so the same three lines change in both, with their versions.
+
+**Not in this PRD's repositories:** the public docs site is its own repository and still describes the old screens.
 
 ---
 
