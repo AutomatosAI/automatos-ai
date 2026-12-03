@@ -20,13 +20,14 @@ Lists and counts are in ``query.py``; this module exports them under the names t
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Dict, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
 from core.models.module_host import ModuleRecord
 from services.module_host.errors import shown
+from services.module_host.records import clock
 from services.module_host.records.audit import DONE_ACTION, DONE_CHANGED, DONE_CREATED, DONE_DELETED, Writer, record_row
 from services.module_host.records.declared import Action, Declared, RecordType
 from services.module_host.records.fields import FIELD_RECORD, fits
@@ -41,10 +42,6 @@ NOT_THIS_RECORD = "The record is not one of this module's {type} records in this
 NOT_THIS_ACTION = "The action {action} does not act on {type} records."
 KEPT = ("{type} records are kept for {days} days after they are made (keep_days), so this one cannot be deleted "
         "until {day}.")
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _iso(moment: Optional[datetime]) -> Optional[str]:
@@ -114,7 +111,7 @@ def create_record(db: Session, module_id: str, declared: Declared, record_type: 
     ``RecordRefused("data")`` naming the field when the data breaks the type."""
     checked = new_data(record_type, data)
     _check_links(db, writer.workspace_id, module_id, declared, record_type, checked)
-    now = _now()
+    now = clock.now()
     record = ModuleRecord(id=uuid.uuid4(), workspace_id=as_uuid(writer.workspace_id), module_id=module_id,
                           type=record_type.name, data=checked, created_by=writer.user_id, created_by_key=writer.key_id,
                           updated_by=writer.user_id, updated_by_key=writer.key_id, created_at=now, updated_at=now)
@@ -150,7 +147,7 @@ def _apply(db: Session, module_id: str, declared: Declared, record_type: RecordT
     after = changed_data(record_type, before, changes)
     _check_links(db, writer.workspace_id, module_id, declared, record_type, after)
     record.data = after
-    record.updated_at = _now()
+    record.updated_at = clock.now()
     record.updated_by, record.updated_by_key = writer.user_id, writer.key_id
     done = DONE_CHANGED if action is None else DONE_ACTION
     db.add(record_row(writer, done, module_id, record.type, record.id, changed_fields(before, after), action))
@@ -163,7 +160,7 @@ def delete_record(db: Session, module_id: str, record_type: RecordType, record: 
     naming the rule and the day it ends (D37)."""
     _check_owned(record, module_id, record_type, writer)
     until = kept_until(record_type, record.created_at)
-    if until is not None and _now() < until:
+    if until is not None and clock.now() < until:
         raise RecordRefused(REFUSED_KEPT, KEPT.format(type=record_type.label, days=record_type.keep_days,
                                                       day=until.date().isoformat()))
     db.add(record_row(writer, DONE_DELETED, module_id, record.type, record.id, ()))

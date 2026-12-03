@@ -16,12 +16,13 @@ platform jobs (``audit.retention_sweep`` among them), every ``MODULE_RECORD_RETE
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
 from core.models.module_host import ModulePackage, ModuleRecord
+from services.module_host.records import clock
 from services.module_host.records.audit import DONE_REMOVED_BY_AGE, summary_row
 from services.module_host.records.declared import RecordType, declared_for
 
@@ -35,7 +36,7 @@ def remove_expired_records(db: Session, *, now: Optional[datetime] = None,
     """Remove every record older than its type's ``remove_after_days`` across the install (module docstring), each
     batch committed. ``{"removed": n, "groups": n}``: the records removed, and the (workspace, module, type)
     groups that lost any, each with its audit row."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or clock.now()
     packages = db.query(ModulePackage).filter(ModulePackage.all_files_stored.is_(True)).all()
     removed = groups = 0
     for package in packages:

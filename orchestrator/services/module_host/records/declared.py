@@ -7,7 +7,8 @@ in the manifest's order, in two steps, as ``manifest.py`` reads a manifest:
   which refuses a key the format does not have at any depth, a wrong type and every cap; the refusal keeps the
   format's own message, after the file's path;
 * its **meaning**: each name on its grammar; a type's and an action's name once in the module, across all its
-  records files, and a field's once in its type; ``title`` names a ``text`` field; ``choices`` only on a
+  records files, and a field's once in its type and never one a record keeps for itself (``id``, ``type``,
+  ``created_at``, ``updated_at``); ``title`` names a ``text`` field; ``choices`` only on a
   ``choice`` field and ``of`` only on a ``record`` one, naming a type of this module; each key a name the
   manifest's ``permissions`` lists as ``<module id>:<name>``; ``remove_after_days`` not less than
   ``keep_days``; 30 types and 30 actions in the module; an action names a type of the module and sets at least
@@ -61,6 +62,9 @@ DAYS_MIN, DAYS_MAX = 1, 36_500
 TYPES_MAX = 30
 ACTIONS_MAX = 30
 FIELDS_MAX = 40
+# A record's own keys in its answer (``{id, type, data, ..., created_at, updated_at}``) and its own sort: never a
+# field's name, so ``sort=created_at`` always means the record's own time.
+RESERVED_FIELD_NAMES = frozenset({"id", "type", "created_at", "updated_at"})
 DEFAULT_READ_KEY = "read"
 DEFAULT_CHANGE_KEY = "manage"
 DECLARED_CACHE_SIZE = 512
@@ -85,6 +89,8 @@ KEY_NOT_LISTED = ("The records file {path} guards {owner} with the key {value}, 
                   "do not list as {key}.")
 REMOVED_BEFORE_KEPT = ("The records file {path} removes {owner} records after {remove} days but keeps them for {keep}: "
                        "remove_after_days is not less than keep_days.")
+RESERVED_NAME = ("The records file {path} names a field of {owner} {name}, a name a record keeps for itself: a field "
+                 "is never called id, type, created_at or updated_at.")
 SETS_NOTHING = "The records file {path} has the action {name}, which sets no field: an action sets at least one."
 NOT_A_FIELD = "The records file {path} has the action {name} set {value}, which is not a field of {owner}."
 SET_REQUIRED_EMPTY = "The records file {path} has the action {name} empty the field {value}, which {owner} requires."
@@ -271,6 +277,8 @@ def _checked_days(path: str, item: Mapping[str, Any]) -> Tuple[Optional[int], Op
 def _field(path: str, owner: str, raw: Mapping[str, Any], type_names: frozenset) -> Field:
     """One field: its type known, ``choices`` only on a choice field, ``of`` only on a record field."""
     name, kind = raw["name"], raw["type"]
+    if name in RESERVED_FIELD_NAMES:
+        raise _refused(RESERVED_NAME, path=path, owner=owner, name=name)
     if kind not in FIELD_TYPES:
         raise _refused(NOT_A_FIELD_TYPE, {"allowed": ", ".join(FIELD_TYPES)}, path=path, name=name, owner=owner,
                        value=kind)

@@ -115,7 +115,7 @@ def _datetime(field: Field, value: Any) -> Any:
         raise Unfit(IS_DATETIME)
     try:
         return utc_text(moment)
-    except OverflowError:  # a moment near year 1 or 9999 that leaves the calendar in UTC
+    except (OverflowError, ValueError):  # a moment near year 1 or 9999 that leaves the calendar in UTC
         raise Unfit(IS_DATETIME) from None
 
 

@@ -3,7 +3,8 @@
 * ``parse_query`` reads a request's query string: ``limit`` (1 to 100, 25 when left out), ``cursor``, ``sort``
   (a ``text``, ``number``, ``date`` or ``datetime`` field, or ``created_at``, the default), ``order`` (``asc``
   or ``desc``, the default) and ``where.<field>=<value>`` filters on ``choice``, ``boolean``, ``record`` and
-  ``text`` fields. ``parse_where`` checks a ``where`` map alone (a count, a page document's tile).
+  ``text`` fields. ``parse_where`` checks a ``where`` map alone (a count, a page document's tile). A sensitive
+  field is never a filter or a sort (D36), so a cursor only ever holds a value a reader may see.
 * ``list_records`` pages with a keyset on (the sort value, the id) and an opaque cursor, so a page never skips
   or repeats a record however the list changes in between. A record with no value in the sorted field comes
   after every record with one, in either order. A ``number`` sorts as a number (a stored value that is no longer
@@ -54,6 +55,7 @@ BAD_SORT = "sort {value} is not a field this list can be sorted by: use created_
 BAD_ORDER = "order {value} is not an order: use asc or desc."
 BAD_FILTER = "where.{name} is not a filter of this list: filter on a choice, boolean, record or text field."
 BAD_FILTER_VALUE = "The filter on {name} {reason}."
+SENSITIVE = "You cannot filter or sort on {label}: it is a sensitive field."
 BAD_CURSOR = "The cursor is not one this list gave: start the list again without it."
 
 
@@ -128,6 +130,7 @@ def _check_sort(record_type: RecordType, sort: str) -> None:
     field = record_type.field(sort)
     if field is None or field.type not in SORTABLE:
         raise _refused(BAD_SORT, value=shown(sort))
+    _not_sensitive(field)
 
 
 def parse_where(record_type: RecordType, where: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -139,8 +142,15 @@ def parse_where(record_type: RecordType, where: Mapping[str, Any]) -> Mapping[st
         field = record_type.field(name) if isinstance(name, str) else None
         if field is None or field.type not in FILTERABLE:
             raise _refused(BAD_FILTER, name=shown(name))
+        _not_sensitive(field)
         checked[name] = _where_value(field, value)
     return MappingProxyType(checked)
+
+
+def _not_sensitive(field: Field) -> None:
+    """Nobody filters, counts or sorts on a sensitive field (D36): so no answer, count or cursor reveals one."""
+    if field.sensitive:
+        raise _refused(SENSITIVE, label=shown(field.label))
 
 
 def _where_value(field: Field, value: Any) -> Any:

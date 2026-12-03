@@ -9,10 +9,12 @@
   ``workspace_modules.records_exported_at`` with that moment (making the row if the workspace has none), and
   leaves one audit row. A record changed after the export started is newer than the stamp, so it counts as not
   exported.
-* ``delete_all`` (D39) is refused unless an export finished after the newest change to the module's records here.
-  It deletes every one of them that the export holds (changed no later than the export started) except those a
+* ``delete_all`` (D39) is refused unless the last export's stamp is at or after the newest change to the module's
+  records here. It deletes every one of them that the export holds (changed no later than its stamp) except those a
   type's ``keep_days`` still holds, which stay; one audit row with the counts; never an audit row deleted. It
   works from the records alone: a type the installed package no longer declares keeps nothing.
+
+Every time is ``clock.now()`` (Python's clock), never the database's, which stands still in a transaction.
 
 Who may call them (a manager; the workspace's owner after a fresh sign-in for ``delete_all``) is the route's.
 None commits.
@@ -22,7 +24,7 @@ from __future__ import annotations
 import base64
 import json
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import and_, func, or_, true
@@ -30,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from core.models.module_host import ModuleRecord, WorkspaceModule
+from services.module_host.records import clock
 from services.module_host.records.audit import DONE_DELETED_ALL, DONE_EXPORTED, Writer, summary_row
 from services.module_host.records.declared import Declared
 from services.module_host.records.query import as_uuid
@@ -46,10 +49,6 @@ CHANGED_SINCE = ("A record of this module changed after the last export finished
                  "delete them.")
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _scope(workspace_id: Any, module_id: str) -> Tuple[Any, ...]:
     return ModuleRecord.workspace_id == as_uuid(workspace_id), ModuleRecord.module_id == module_id
 
@@ -63,7 +62,7 @@ def export_page(db: Session, workspace_id: Any, module_id: str, version: str, de
     type's name to its records on this page, ``exported_at`` is when this export started. The page with no
     ``next_cursor`` stamps ``workspace_modules.records_exported_at``. ``RecordRefused("data")`` for a cursor this
     export did not give."""
-    started, after = _read_cursor(cursor) if cursor else (_now(), None)
+    started, after = _read_cursor(cursor) if cursor else (clock.now(), None)
     rows = db.query(ModuleRecord).filter(*_scope(workspace_id, module_id))
     if after is not None:
         rows = rows.filter(_after(*after))
@@ -152,11 +151,11 @@ def delete_all(db: Session, workspace_id: Any, module_id: str, declared: Declare
     newest = db.query(func.max(ModuleRecord.updated_at)).filter(*_scope(workspace_id, module_id)).scalar()
     if newest is not None and stamp is None:
         raise RecordRefused(REFUSED_EXPORT, NEVER_EXPORTED)
-    if newest is not None and newest >= stamp:
+    if newest is not None and newest > stamp:
         raise RecordRefused(REFUSED_EXPORT, CHANGED_SINCE)
-    now = _now()
+    now = clock.now()
     deleted = (db.query(ModuleRecord)
-               .filter(*_scope(workspace_id, module_id), ModuleRecord.updated_at < (stamp or now),
+               .filter(*_scope(workspace_id, module_id), ModuleRecord.updated_at <= (stamp or now),
                        _not_kept(declared, now))
                .delete(synchronize_session=False))
     kept = db.query(func.count(ModuleRecord.id)).filter(*_scope(workspace_id, module_id)).scalar() or 0

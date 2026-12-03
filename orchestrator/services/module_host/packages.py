@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.module_host import ModulePackage, WorkspaceModule
 from core.workspaces.audit import AuditLog
+from services.module_host.content import check_content
 from services.module_host.core_version import check_core_version
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, check_files, files_complete, parse_manifest
@@ -146,10 +147,6 @@ def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePac
     if files:
         check_files(manifest, files)
         if files_complete(manifest, files):
-            # Imported when used, so that the page defaults content.py reads may read stored packages through
-            # this module without an import cycle.
-            from services.module_host.content import check_content
-
             check_content(manifest, files)
     _fits_size(request.manifest, files)
     # Only an absent signature is unsigned: an empty object is a signature off its shape, refused.
