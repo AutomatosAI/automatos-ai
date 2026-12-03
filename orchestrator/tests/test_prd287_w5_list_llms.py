@@ -159,3 +159,15 @@ def test_it_never_reads_openrouters_cache(world):
     list_llms(db, world.workspace, {"what_a_key_would_add": True, "capability": "tools"})
     db.close()
     assert seen and not [statement for statement in seen if "openrouter_model_cache" in statement]
+
+
+def test_the_listing_runs_off_the_event_loop(world, monkeypatch):
+    ran = []
+
+    async def threaded(function, *args, **kwargs):
+        ran.append(function.__name__)
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(handlers_tools_llms, "run_in_threadpool", threaded)
+    assert asyncio.run(handlers_tools_llms.list_llms(world.db, world.workspace, {}))["success"] is True
+    assert ran == ["list_llms"]

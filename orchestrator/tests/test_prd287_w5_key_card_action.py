@@ -202,3 +202,17 @@ def test_on_a_shared_install_full_autonomy_still_shows_no_card_to_an_editor(team
 def test_on_a_shared_install_a_call_made_for_nobody_shows_no_card(team, monkeypatch):
     _shared_install(monkeypatch)
     assert _show({"provider": "openai"}, db=team.db, workspace=team.ws)["error"] == MAY_NOT_ADD
+
+
+def test_the_key_card_reads_run_off_the_event_loop(world, monkeypatch):
+    from modules.tools.discovery import handlers_model_keys
+
+    ran = []
+
+    async def threaded(function, *args, **kwargs):
+        ran.append(function.__name__)
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(handlers_model_keys, "run_in_threadpool", threaded)
+    assert _show({"provider": "openai"})["success"] is True
+    assert ran == ["_for_a_person_who_may_not", "_reason_for"]
