@@ -32,12 +32,6 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  RadarChart,
-  Radar,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  Legend,
   Cell,
 } from 'recharts'
 import {
@@ -875,7 +869,7 @@ export function AnalyticsCosts({ days }: Props) {
             {selectedModelIds.length === 0 ? (
               <div className="text-center py-12">
                 <GitCompare className="w-10 h-10 mx-auto mb-3 text-muted-foreground/30" />
-                <p className="text-sm text-muted-foreground">Select models above to compare cost, performance, and capabilities</p>
+                <p className="text-sm text-muted-foreground">Select models above to compare cost and performance</p>
               </div>
             ) : comparisonLoading ? (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -926,89 +920,9 @@ export function AnalyticsCosts({ days }: Props) {
                           ))}
                         </tr>
                       ))}
-                      <tr>
-                        <td className="p-3 text-xs text-muted-foreground">Capabilities</td>
-                        {comparisonData.map(m => (
-                          <td key={m.model_id} className="p-3 text-right">
-                            <div className="flex flex-wrap gap-1 justify-end">
-                              {m.capabilities && Object.entries(m.capabilities)
-                                .filter(([, v]) => v === true || (typeof v === 'number' && v > 0))
-                                .map(([cap]) => (
-                                  <Badge key={cap} variant="outline" className="text-[10px] px-1.5 py-0">
-                                    {cap}
-                                  </Badge>
-                                ))}
-                              {(!m.capabilities || Object.keys(m.capabilities).length === 0) && (
-                                <span className="text-xs text-muted-foreground">--</span>
-                              )}
-                            </div>
-                          </td>
-                        ))}
-                      </tr>
                     </tbody>
                   </table>
                 </div>
-
-                {/* Radar Chart */}
-                {(() => {
-                  const allCaps = new Set<string>()
-                  comparisonData.forEach(m => {
-                    if (m.capabilities) {
-                      Object.entries(m.capabilities).forEach(([k, v]) => {
-                        if (typeof v === 'number' || v === true) allCaps.add(k)
-                      })
-                    }
-                  })
-                  const capsList = Array.from(allCaps)
-                  if (capsList.length < 3) return null
-
-                  const radarData = capsList.map(cap => {
-                    const entry: Record<string, any> = { capability: cap }
-                    comparisonData.forEach(m => {
-                      const val = m.capabilities?.[cap]
-                      entry[m.model_id] = typeof val === 'number' ? val : val === true ? 1 : 0
-                    })
-                    return entry
-                  })
-
-                  return (
-                    <div className="mt-4">
-                      <p className="text-xs text-muted-foreground mb-2 uppercase tracking-wider">Capability Comparison</p>
-                      <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RadarChart data={radarData}>
-                            <PolarGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
-                            <PolarAngleAxis
-                              dataKey="capability"
-                              tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
-                            />
-                            <PolarRadiusAxis tick={{ fontSize: 9, fill: 'hsl(var(--muted-foreground))' }} />
-                            {comparisonData.map((m, idx) => (
-                              <Radar
-                                key={m.model_id}
-                                name={m.display_name || shortenModelName(m.model_id)}
-                                dataKey={m.model_id}
-                                stroke={COMPARISON_COLORS[idx]}
-                                fill={COMPARISON_COLORS[idx]}
-                                fillOpacity={0.1}
-                                strokeWidth={2}
-                              />
-                            ))}
-                            <Legend wrapperStyle={{ fontSize: '11px' }} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: 'hsl(var(--card))',
-                                border: '1px solid hsl(var(--border))',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                              }}
-                            />
-                          </RadarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  )
-                })()}
               </>
             ) : (
               <div className="text-center py-8">
