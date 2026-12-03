@@ -47,9 +47,8 @@ AGENT_NOT_HERE = ("A room's Watch is kept by an agent in the room that can answe
 NO_TICKET = "No board_task '{target_id}' found in this workspace"
 ALREADY_WATCHED = "That ticket is already watched, so a second Watch was not set. Nothing was set."
 ROOM_FULL = "This room already has {cap} live Watches. Cancel one first. Nothing was set."
-# Outside a room, a room's Watch already on the target is answered in this shape: no room-written text.
+# Outside a room, a room's Watch already on the target is answered with this title and nothing of its row.
 NEUTRAL_TITLE = "A Watch on this target"
-ROOM_WRITTEN = {"title": NEUTRAL_TITLE, "success_criteria": None, "final_verdict": None}
 # What a model may pass that the room sets for itself.
 SET_BY_THE_ROOM = ("_created_by", "created_by", "allowed_actions", "action_budget")
 
@@ -158,16 +157,33 @@ def _set_and_audited(db: Any, workspace_id: Any, turn: RoomTurn, result: Any) ->
     return {"success": False, "error": NOT_SAVED}
 
 
+class _NoWatch:
+    """A Watch with nothing in it: every field it is asked for is None (``neutral_watch``)."""
+
+    def __getattr__(self, name: str) -> Any:
+        return None
+
+
+def neutral_watch(params: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer's Watch when a room's Watch is already on the target: the keys of a Watch's view, read from the
+    view itself (``handlers_watches.watch_to_dict``) so the two cannot drift, every value None but a fixed
+    neutral title and the target the caller named. Nothing of the room's row."""
+    from modules.tools.discovery.handlers_watches import watch_to_dict
+
+    keys = watch_to_dict(_NoWatch())
+    return {**{key: None for key in keys}, "title": NEUTRAL_TITLE, "target_type": params.get("target_type"),
+            "target_id": params.get("target_id")}
+
+
 async def _set_elsewhere(create: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """Outside a room's live turn a Watch is set as before, except that a room's Watch already on the target is
-    answered with the keys of a Watch and none of the room's words (PRD-289 §5.11): a fixed neutral title, and no
-    criteria or verdict (``ROOM_WRITTEN``)."""
+    answered with the keys of a Watch and nothing of the room's row (PRD-289 §5.11: ``neutral_watch``)."""
     from services.rooms.later_work_changes import a_rooms_watch_id
 
     result = await create(db, workspace_id, params)
     shown = result.get("watch") if isinstance(result, dict) and result.get("existing") else None
     if isinstance(shown, dict) and await run_in_threadpool(a_rooms_watch_id, db, workspace_id, shown.get("id")):
-        return {**result, "watch": {**shown, **ROOM_WRITTEN}}
+        return {**result, "watch": neutral_watch(params)}
     return result
 
 
@@ -255,6 +271,7 @@ __all__ = [
     "ROOM_FULL",
     "WATCH_NOT_FOUND",
     "cancelled_from_its_room",
+    "neutral_watch",
     "not_found_elsewhere",
     "the_rooms_params",
     "watch_not_found",

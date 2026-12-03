@@ -177,10 +177,16 @@ def test_outside_a_room_a_watch_set_on_a_rooms_ticket_does_not_show_the_rooms_wo
     on_plain = _run(None, handlers_watches.create_watch(world.db, world.home, {**call, "target_id": plain.target_id}))
 
     assert (on_rooms["success"], on_rooms["existing"]) == (True, True)
-    shown = on_rooms["watch"]
+    shown, row = on_rooms["watch"], handlers_watches.watch_to_dict(rooms, include_lineage=True)
+    named = {"target_type": "board_task", "target_id": rooms.target_id}
     assert set(shown) == set(handlers_watches.watch_to_dict(rooms))
-    assert (shown["title"], shown["success_criteria"], shown["final_verdict"]) == (NEUTRAL_TITLE, None, None)
-    assert TITLE not in json.dumps(shown) and CRITERIA not in json.dumps(shown)
+    assert {key: value for key, value in shown.items() if value is not None} == {"title": NEUTRAL_TITLE, **named}
+    rooms_values = {json.dumps(value, default=str) for key, value in row.items()
+                    if value is not None and key not in named}
+    assert [key for key, value in shown.items()
+            if key not in named and json.dumps(value, default=str) in rooms_values] == []
+    assert TITLE not in json.dumps(on_rooms) and CRITERIA not in json.dumps(on_rooms)
+    assert str(rooms.id) not in json.dumps(on_rooms)
     assert on_plain["existing"] is True and on_plain["watch"]["id"] == str(plain.id)
     assert on_plain["watch"]["title"] == TITLE
 
