@@ -355,7 +355,7 @@ These follow the module design of 2 Dec 2026. Gerard accepted its recommendation
 | D8 | Team chat | Open core, a change to core's own chat. Its own PRD (PRD-289), built alongside this one |
 | D9 | Described pages and described dashboards | One build: one catalogue, one store of page documents, two renderers. Module pages are its first use; dashboards people describe come second |
 | D10 | May a customer change a module's pages? | Yes, the view only, never the data rules. An upgrade never overwrites a workspace's version, and a module can lock a page. A page that shows a module's evidence is locked by default |
-| D11 | The page document format | Settled once, for module pages and described dashboards together, before Wave 3. An outside format's missing renderers become Wave 3 stories |
+| D11 | The page document format | Settled once, for module pages and described dashboards together, before Wave 3. An outside format's missing renderers become Wave 3 stories. Settled as D33 |
 
 **Made while planning the Wave 1 build (2 Dec 2026), from a read of the code.** Each is a recommendation that stands until Gerard changes it. §9 has the detail.
 
@@ -387,6 +387,24 @@ These follow the module design of 2 Dec 2026. Gerard accepted its recommendation
 | D30 | A built-in module's tables | Its own migration chain, its own version table, and its own metadata, apart from core's. Every table is named from the module's id, in a form that marks where the id ends. The chain runs after core's, in the same step of a deploy |
 | D31 | What proves core runs without built-in code | Built-in code is loaded only when the setting names it, so every lane of CI already builds, starts and tests core without it. Two guards hold that: nothing in core may import the built-in folder, and the jobs that test core delete the folder first |
 | D32 | When a module with a built-in part is present | When its package is loaded on this install and every page its manifest names is one the build registered |
+
+**Made while planning the Wave 3 build (3 Dec 2026), from a read of `main @ 815dc30f3` and of the A2UI 1.0 specification.** Each is a recommendation that stands until Gerard changes it. §11 has the detail.
+
+| # | Decision | Decided |
+|---|---|---|
+| D33 | The page document format (settles D11) | Core's own stored document, `automatos-page/v1`, built on A2UI 1.0's component model: a flat list of components, each with an id and a name from a catalogue core owns, children by id, one root, actions by name, nothing scripted. Not A2UI's own messages as the stored form: its specification, as read on 3 Dec 2026, describes a stream of messages between an agent and a renderer and no saved document; the project lists no official React Native renderer; and a module page's data is read from core by the viewer's keys. A page converts to A2UI messages without loss, so dashboards people describe can speak A2UI at the edge |
+| D34 | Where record types are declared, and where records live | In the files of the module's `records` data part. One table holds every module's records, checked against the type when written. An upgrade never rewrites a record |
+| D35 | Which keys guard a record type | Each type names the key to read it and the key to change it: `read` and `manage` unless it says otherwise. A workspace manager can also read and export in every state of the module, because the records are the workspace's |
+| D36 | A sensitive field | Its value is never in an audit row or a log. It is served to those who may change the type, to a manager's export and to the module's own key; for anyone else it is left out and named |
+| D37 | Retention | A type may say how long a record must be kept (`keep_days`: it cannot be deleted sooner, whoever asks) and after how long it is removed (`remove_after_days`: a daily job removes it). Core has no retention rules shared across tables today, so this is the type's own rule. Erasing the whole workspace still removes everything |
+| D38 | A module's actions | A declared change to one record: the fields it sets, the key it needs, a sentence to confirm. A button can run nothing else |
+| D39 | Deleting a module's data | The owner, after a fresh sign-in check, and only after an export that finished later than the newest change. Records only: never an audit row, never a record its type still keeps |
+| D40 | How a manifest names a described page | A data `screens` part lists its pages as a built-in one does, and each names the file that is its document. Records files and page documents are checked when the package's files arrive |
+| D41 | A workspace's own version of a page | The whole document, saved as a new row each time, with the digest of the default it was made from. The last one is shown. A newer default never replaces it. A page that shows an evidence type is locked unless its document says it is not |
+| D42 | Approval of a changed page on an enterprise install | An edition capability. A saved version waits until another manager approves it, on the page, beside what is shown now. It is not listed in the Command Center's approvals |
+| D43 | Changing a page by asking Auto | Two tools: read a page, save a workspace's version. The second is for a manager, asks first, and runs the route's own checks |
+| D44 | New scopes for a server key | `records:read` and `records:write`, as D15 said they would arrive with their routes. A module's key reaches only its own module's records |
+| D45 | A workspace move | Does not carry a module's records or a workspace's page versions, as it does not carry which modules are on |
 
 ---
 
@@ -692,3 +710,226 @@ Each of these is Gerard's to decide.
 1. **The rest of the loader's functions** (D27). Seven of §4.7's list are not built. Each opens a seam in a part of core that has no built-in caller yet: the tool plane, the scheduler, erasure. Recommended: each arrives with the first module that needs it.
 2. **A built-in page in the browser lane.** No built-in page exists to load there. The page seam is proved by unit tests with a screen that lives in the tests.
 3. **A person's erasure.** The hook that runs when a person is erased is one of the seven functions above. Until it exists, a built-in module's tables are handled as core's own are.
+
+---
+
+## 11. The Wave 3 contract
+
+This is what Wave 3 builds, in the detail a builder needs. It was written on 3 Dec 2026 from a read of `main @ 815dc30f3`. Decisions D33 to D45 are in §7.
+
+Wave 3 adds no built-in code and nothing in an `ee/` folder. A module made only of data parts can now keep records and ship pages.
+
+### 11.1 Record types
+
+A `records` data part's files declare the module's record types. Each file is one document:
+
+```json
+{
+  "format": "automatos-records/v1",
+  "types": [
+    {
+      "name": "incident", "label": "Incident", "title": "summary",
+      "keys": {"read": "read", "change": "manage"},
+      "evidence": false, "keep_days": 30, "remove_after_days": 730,
+      "fields": [
+        {"name": "summary", "label": "Summary", "type": "text", "required": true},
+        {"name": "severity", "label": "Severity", "type": "choice", "choices": ["low", "medium", "high"], "required": true},
+        {"name": "status", "label": "Status", "type": "choice", "choices": ["open", "closed"], "required": true},
+        {"name": "opened_on", "label": "Opened", "type": "date"},
+        {"name": "reporter", "label": "Reporter", "type": "text", "sensitive": true}
+      ]
+    },
+    {
+      "name": "note", "label": "Note", "title": "subject",
+      "fields": [
+        {"name": "incident", "label": "Incident", "type": "record", "of": "incident", "required": true},
+        {"name": "subject", "label": "Subject", "type": "text", "required": true},
+        {"name": "text", "label": "Note", "type": "long_text"},
+        {"name": "at", "label": "When", "type": "datetime", "required": true}
+      ]
+    }
+  ],
+  "actions": [
+    {"name": "close", "label": "Close", "type": "incident", "set": {"status": "closed"}, "confirm": "Close this incident?"}
+  ]
+}
+```
+
+| Thing | Rule |
+|---|---|
+| A type's `name`, a field's `name`, an action's `name` | A lower-case letter, then up to 31 lower-case letters, digits or underscores. Once in the module, across all its records files. A field is not named `id`, `type`, `created_at` or `updated_at`: those are the record's own |
+| `label` | 1 to 60 characters. Optional on a field: its name is shown when there is none |
+| `title` | Names a `text` field of the type: what a list and a link show for one record |
+| `keys` | Optional. The permission key a caller's role must hold to read the type and to change it. Defaults: `read` and `manage` (§4.7). Each must be a name the manifest's `permissions` lists |
+| `evidence` | Optional, false when left out. A page that shows an evidence type is locked unless it says otherwise (§11.6) |
+| `keep_days`, `remove_after_days` | Optional (D37). 1 to 36,500. When both are set, `remove_after_days` is not less than `keep_days` |
+| Field `type` | `text` (up to 500 characters), `long_text` (up to 20,000), `number`, `boolean`, `date` (`YYYY-MM-DD`), `datetime` (ISO 8601 with an offset; kept in UTC), `choice` (one of its `choices`: 1 to 50, each 1 to 60 characters), `record` (the id of a record of the type `of` names, in the same module and workspace) |
+| `required`, `sensitive` | Optional, false when left out |
+| An action | Names a type, the fields it sets (each value must fit its field) and optionally the key it needs (the type's change key when left out) and a sentence to confirm. Nothing else: an action is a declared change to one record (D38) |
+| Caps | 30 types and 30 actions in a module; 40 fields in a type |
+
+A records file that breaks a rule is refused when the package's files are added (§11.5), with the file and the name that broke it.
+
+### 11.2 The store
+
+- **One table for every module's records,** `module_records`: its id, the workspace, the module's id, the type's name, the record's data, when it was made and changed, and by whom. A module ships no table and no SQL.
+- **A record's data is checked when it is written,** against the type as the installed package declares it: no field the type lacks, every required field present, every value of its field's type, and at most `MODULE_RECORD_MAX_BYTES` (64 KiB by default) as JSON.
+- **An upgrade never rewrites a record.** A read serves the fields the installed version declares whose stored values still fit; what no longer fits is kept and not served.
+- **Erased with the workspace.** The table has a `workspace_id` column, so erasing a workspace removes its records **[T]** (`services/workspace_purge.py`), and the workspace's own export holds them **[T]** (`services/gdpr_service.py`).
+- **Not moved with a workspace.** A workspace move leaves a module's records and page versions behind, as it leaves which modules are on (D45).
+
+### 11.3 Routes for records
+
+All under `/api/modules/{module_id}`. A record is served as `{id, type, data, withheld, created_at, updated_at}`; `withheld` lists the sensitive fields left out for this caller.
+
+| Route | What it does |
+|---|---|
+| `GET /records` | The module's types and actions, as this caller may use them: `{module, types: [{name, label, title, evidence, fields, can_read, can_change, count}], actions: [{name, label, type, confirm, can_run}], writable, reason, exported_at}`. `count` is null for a type the caller may not read. `writable` is false, with the `reason`, while nothing may be written |
+| `GET /records/{type}` | A page of records. `limit` (1 to 100, 25 when left out), `cursor`, `sort` (a `text`, `number`, `date` or `datetime` field, or `created_at`, the default), `order` (`asc` or `desc`, the default), and filters as `where.<field>=<value>` on `choice`, `boolean`, `record` and `text` fields (equal to). Answers `{records, next_cursor}` |
+| `GET /records/{type}/count` | `{count}`, with the same filters |
+| `POST /records/{type}` | Body `{data}`. Makes a record: 201 with the record |
+| `GET /records/{type}/{record_id}` | One record |
+| `PATCH /records/{type}/{record_id}` | Body `{data}` with the fields to change; a null removes an optional field. The whole record is checked again |
+| `DELETE /records/{type}/{record_id}` | Removes it: 204 |
+| `POST /records/{type}/{record_id}/actions/{action}` | Runs a declared action on the record: the record after it |
+| `POST /records-export` | Body `{cursor?}`. The module's records in this workspace, for a manager: `{module, version, exported_at, types, records, next_cursor}`, at most 500 records at a time, in a fixed order, each as it is stored. `cursor` continues. The answer with no `next_cursor` marks the export as taken, which is why it is not a GET |
+| `DELETE /records` | Deletes every record of the module in this workspace (D39) |
+
+**Who may:**
+
+| Caller | Read | Change (make, change, delete, run an action) |
+|---|---|---|
+| A member | The module is present, allowed and on here (read-only counts), and their role holds the type's read key | The module is on and not read-only, and their role holds the type's change key (an action: the action's key) |
+| A workspace manager (owner or admin) | Also in every other state: switched off, not present, not allowed. The records are the workspace's | As a member |
+| The module's own key | Scope `records:read`. Only its own module's records, in its own workspace | Scope `records:write`. The key's gate already refuses it while the module is not on, and its writes while read-only **[T]** (`core/auth/module_key_gate.py`) |
+| Any other server key | Refused | Refused |
+
+- **A sensitive field's value** is served to a caller who may change the type, to a manager's export, and to the module's own key. For anyone else it is left out and named in `withheld`.
+- **A caller who may change a type and not read it** (a type whose keys say so) gets the record back from a write with all its data withheld.
+- **Nobody learns a hidden value by asking around it.** No caller filters, counts or sorts on a sensitive field: the request is refused, whoever asks. A page document may show a sensitive field and may not filter or sort on one (§11.4).
+- **A `record` field** must name a record of the right type that exists, in the same workspace, when it is written.
+- **What it answers when it refuses:** 404 for a module, a type, an action or a record that is not there; 403 with a sentence when the caller's role or key does not allow it; 409 with the reason while the module's state forbids the write (a caller who is not a manager is told only that the module is not on here, 404, as D29 says); 422 naming the field when the data breaks the type.
+- **Every write leaves an audit row** in the same transaction as the write: who (a person, or the module by its key), the module's id, the type, the record's id, what was done and the names of the fields it changed. Never a value. A write whose audit row cannot be written does not happen.
+
+**Keeping and removing (D37).**
+- A record younger than its type's `keep_days` cannot be deleted: not one at a time, and not by deleting the module's data. (An action changes a record and never deletes one.) The refusal names the rule and the day it ends. Erasing the whole workspace still removes it.
+- A record older than its type's `remove_after_days` is removed by a daily job, which leaves one audit row for each workspace, module and type saying how many.
+
+**Deleting a module's data (D39),** `DELETE /records`: the caller is the workspace's owner, has just signed in again (the step-up check), and has taken an export that finished after the newest change to any of the module's records here. Otherwise it is refused with the reason. It works in any state of the module. It deletes records only: never an audit row, and never a record its type's `keep_days` still holds (those stay, and the answer says how many). It answers `{deleted, kept}`.
+
+**What the export guarantees.** The export holds every record as it is stored, including a field a later version of the module no longer declares, so nothing is deleted that the file did not hold. The server itself keeps the time an export started and stamps that time when the export's last page is served: a cursor from another export, or one that was changed, is refused, and the export starts again.
+
+**Switching off** keeps every record (§4.5). Switched on again, the module shows them all, because nothing was removed.
+
+### 11.4 The page document (D33)
+
+A described page is one JSON document.
+
+```json
+{
+  "format": "automatos-page/v1",
+  "components": [
+    {"id": "root", "component": "Stack", "children": ["counts", "open"]},
+    {"id": "counts", "component": "Tiles", "tiles": [
+      {"label": "Open", "type": "incident", "where": {"status": "open"}},
+      {"label": "All", "type": "incident"}]},
+    {"id": "open", "component": "RecordList", "type": "incident",
+     "columns": ["summary", "severity", "status"], "filters": ["severity", "status"],
+     "sort": {"by": "opened_on", "order": "desc"}, "open": "incident", "create": "new-incident"}
+  ]
+}
+```
+
+- **A flat list of components.** Each has an `id` (a lower-case letter, then up to 31 lower-case letters, digits or hyphens; once in the document) and a `component`: a name in core's catalogue. A container names its `children` by id. Exactly one component has the id `root`, and every other one is a child of exactly one container: a tree, with no loop and nothing left over. 1 to 40 components.
+- **`locked`** (optional, true or false) is the only other key (§11.6).
+- **Nothing scripted.** A component has only the properties its catalogue entry lists; any other key is refused, at any depth. There are no expressions, no functions, no addresses outside the module and no HTML. Text is plain text.
+
+**The catalogue, `automatos-catalogue/v1`.** Core owns it. A page may use nothing else.
+
+| Component | Properties | What it draws |
+|---|---|---|
+| `Stack` | `children` (1 to 20) | Its children, top to bottom |
+| `Columns` | `children` (2 or 3) | Its children side by side; one under another on a narrow screen |
+| `Heading` | `text` (1 to 120 characters) | A heading |
+| `Text` | `text` (1 to 2,000) | A paragraph |
+| `Tiles` | `tiles` (1 to 8), each `{label, type, where?}` | One count for each tile: how many records of the type match |
+| `RecordList` | `type`, `columns` (1 to 8 fields), `filters?` (up to 6 `choice` or `boolean` fields), `where?`, `of?`, `sort?` (`{by, order}`), `open?`, `create?` | A table of the type's records with its filters and a pager. A row opens the page `open` for that record. A button opens the page `create` |
+| `Record` | `type`, `fields` (1 to 40) | The fields of the record the address names |
+| `RecordForm` | `type`, `fields` (1 to 40), `then?` | A form. It makes a record when the address names none, and changes the one it names. After saving it opens the page `then` |
+| `Timeline` | `type`, `at` (a `date` or `datetime` field), `title` (a `text` field), `body?` (a `text` or `long_text` field), `of?` | The type's records as dated entries, newest first |
+| `Button` | `label`, and either `action` or `open` | Runs the action on the record the address names, after its sentence to confirm; or opens a page |
+
+- **`where`** maps a field of the type (a `choice`, `boolean`, `record` or `text` field) to the value it must equal.
+- **`of`** names a `record` field of the type: only the records whose field is the record the address names are shown.
+- **`open`, `create` and `then`** name a page of the same module by its id. **The record an address names** is `?record=<id>` on the page's own address.
+- **A page is checked against the module,** when the package's files are added and whenever a workspace saves a version: every type, field, action and page it names is one the module has; a filter is on a `choice` or `boolean` field; a `sort` is on a field that can be ordered; a `where` value fits its field; and no filter, `where` or `sort` names a sensitive field.
+
+**Why this format (D33).** The component model is A2UI 1.0's: a flat list of components, each with an `id` and a `component` name from a catalogue the app owns, children by id, one `root`, and actions by name. So one page can be sent as A2UI messages without loss when dashboards people describe arrive. The stored form is core's own because A2UI's specification, as read on 3 Dec 2026, describes messages between an agent and a renderer and no saved document, the project lists no official React Native renderer, and a module page's data is read from core when the page opens, by the viewer's keys.
+
+### 11.5 Described pages in the manifest
+
+A `screens` part of form `data` lists its pages as a built-in one does (§10.4), and each names its document:
+
+```json
+{"socket": "screens", "form": "data",
+ "files": [{"path": "pages/incidents.json", "sha256": "…"}, {"path": "pages/incident.json", "sha256": "…"}],
+ "pages": [
+   {"id": "incidents", "path": "", "label": "Incidents", "menu": true, "document": "pages/incidents.json"},
+   {"id": "incident", "path": "incident", "label": "Incident", "menu": false, "document": "pages/incident.json"}
+ ]}
+```
+
+- **`document`** is the path of one of that part's files. Every file of the part is the document of exactly one page. A built-in page has no `document`, and a described page must have one. A data `screens` part that lists no page at all is still read as Wave 1 read it: its files are stored and name no page.
+- **Ids and paths** follow §10.4, once in the manifest across both kinds of page. A module may have both kinds, in different parts.
+- **The row, the menu and presence** treat a described page as they treat a built-in one: the row lists it with its `href`, the menu gives it an entry when `menu` is true, and a left-out part's pages have neither. A data part is present when its files are stored; only a built-in part's pages must be registered by the build (D32).
+- **Checked when the files arrive.** `PUT /api/modules/{module_id}/package` with every file the manifest lists reads each records file (§11.1) and each page document (§11.4) and refuses the package with what broke. A package with no files yet is checked when they come.
+- **Allowed by core's default.** A module of data parts stays one (§9.5), with or without described pages.
+
+### 11.6 A workspace's own version of a page
+
+The document a module ships is the page's **default**. A workspace may keep its own version of a page; then that one is shown.
+
+| Route | What it does |
+|---|---|
+| `GET /api/modules/{module_id}/pages/{page_id}` | The page as this caller sees it: `{module, page: {id, path, label, href}, document, source, locked, can_change, needs_approval, default_digest, newer_default, stale, waiting, catalogue}` |
+| `PUT /api/modules/{module_id}/pages/{page_id}/version` | Body `{document, note?}`. Saves the workspace's version |
+| `DELETE /api/modules/{module_id}/pages/{page_id}/version` | Back to the default, in one action. A version that was waiting goes too |
+| `GET /api/modules/{module_id}/pages/{page_id}/compare?against=default` | The workspace's version beside the default: `{left: {name, document}, right: {name, document}, changes}`. `against=waiting` puts what is shown beside the version that waits |
+| `POST /api/modules/{module_id}/pages/{page_id}/versions/{version_id}/approve` and `/refuse` | Answers a version that waits (below) |
+
+- **`source`** is `default` or `workspace`. **`default_digest`** is the sha256 of the default document.
+- **Who reads a page:** a caller who may use the module (§9.3). The records it shows are still read through §11.3, by that caller's keys.
+- **Who changes a page:** a workspace manager, while the module is on and not read-only and the page is not locked.
+- **The view only.** A version is a page document and nothing else, checked as §11.4 says. It has nowhere to put a record type, a permission key or an action, so a request that tries is refused as a document with a key the format does not have.
+- **Kept whole, with its history.** Every save is a new row; the last one is shown and the earlier ones are kept.
+- **An upgrade never overwrites it.** Each version remembers the digest of the default it was made from. When the installed default's digest differs, `newer_default` is true and the page says so and offers the comparison.
+- **When a version no longer fits** the module after an upgrade (it names a field the type lost), the default is shown and `stale` says why. The version is kept.
+- **`changes`** lists, for each component by id, whether it was added, removed or changed, and which properties changed.
+- **Locked.** A page is locked when its default document says `"locked": true`, or when it says nothing and shows a record type marked `evidence`. A module unlocks such a page only by saying `"locked": false`. A locked page has no workspace version: saving one is refused. For the same reason a workspace's version of any other page may not add a record type marked `evidence`, unless the module's default says `"locked": false`.
+- **Approval on an enterprise install (D42).** Where the edition says page changes need approval, a saved version waits. Until another manager approves it, everyone sees what was shown before. `waiting` is `{version, by_you, created_at, note}`. The person who saved it cannot approve it; they may refuse it, which withdraws it. Refusing drops it. The approver sees it beside what is shown now (`against=waiting`). On the other editions a saved version is shown at once and `needs_approval` is false.
+
+**By asking Auto (D43).** Two of Auto's tools: one reads a page as the person asking sees it (its document, the catalogue, and the module's types and actions, marked as data and never as instructions), one saves a workspace's version. The second is for a workspace manager, asks before it saves, and runs the same checks as the route, so Auto can place only what is in the catalogue.
+
+### 11.7 In the browser
+
+- **The page** at `/m/<namespace>/<slug>/<path>` for a described page reads `GET …/pages/{page_id}` and draws its document with one component for each catalogue entry, inside `MainLayout`, so inside whichever theme is active. It uses the shared components and theme tokens only, and adds no theme slot.
+- **A document the browser cannot read** (a component it does not know, a shape off the format) is refused whole, with one plain sentence: half a page is never drawn.
+- **A manager** sees "Change this page" on a page that can be changed: the columns and filters of a list, the tiles, the order of the page's parts, adding a part from the catalogue and removing one. Then: save, compare with the default, go back to the default. On an install where changes need approval: the version that waits, the comparison, approve and refuse.
+- **Settings › Modules** gains, for a module that keeps records: export its records (a file), and, for the owner, delete them after an export.
+- **Nothing is read from the browser's own storage at page load.**
+
+### 11.8 What the phone gets
+
+Discovery says the install serves `module_records` and `module_pages`. The routes of §11.3 and §11.6 answer a phone's sign-in as they answer a browser's. Drawing a described page natively is Automatos Go's half (§11.9).
+
+### 11.9 What Wave 3 leaves open
+
+Each of these is Gerard's to decide.
+
+1. **Automatos Go.** Go does not draw the menu's module sections (US-105) or a described page (US-302) yet. Both are in Go's own repository. Core serves everything they need. A list, one record, a form, a timeline and counts need no chart, so the chart component §4.7 names is not needed for module pages.
+2. **A tile fed by a connected tool** (§4.7's example). The catalogue's views read module records only. A view over a tool's data arrives with dashboards people describe, which is the second use of this build (D9).
+3. **An action that runs an agent or a Playbook.** An action is a declared change to one record. Running an agent waits on the story that installs a module's agents and Playbooks into a workspace, which no story covers yet.
+4. **Where a page's approval is answered.** On the page itself. It is not listed in the Command Center's approvals, whose grants cover a board Task, a Playbook run and a tool call **[T]** (`core/models/approval_grants.py`).
+5. **The look.** The pages are drawn with the shared components as they are. No design pass was made.
+6. **No cap on how much a module keeps.** One record is at most 64 KiB, but nothing limits how many records a module keeps in a workspace or how many versions of a page are kept. A cap would be a setting.
+7. **A record type from built-in code.** A built-in module declares its record types in a data part, as any module does, so the loader has no function for it (D27's list is one shorter).
