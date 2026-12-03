@@ -54,7 +54,7 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 from core.models.themes import ThemePackage
 from services.themes import signing
-from services.themes.digest import package_digest
+from services.themes.digest import CANONICAL_TEXT_ENCODING, package_digest
 
 KEYS_PATH = Path(__file__).resolve().parent / "data" / "signing-keys.json"
 KEYS_SCHEMA = 1
@@ -133,7 +133,7 @@ def payload_for(theme_id: str, version: str, file_hashes: Mapping[str, str]) -> 
 
 def canonical_bytes(payload: Mapping[str, Any]) -> bytes:
     """The signed bytes: ``signing.canonical_text`` of the payload, as ASCII."""
-    return signing.canonical_text(payload).encode("ascii")
+    return signing.canonical_text(payload).encode(CANONICAL_TEXT_ENCODING)
 
 
 def _public_key(spki: Any) -> Tuple[Optional[bytes], Optional[Ed25519PublicKey]]:

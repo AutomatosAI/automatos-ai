@@ -27,6 +27,7 @@ DIGEST_HEX_CHARS = 64
 PATH_SEPARATOR = "\0"
 LINE_END = "\n"
 CANONICAL_SEPARATORS = (",", ":")
+CANONICAL_TEXT_ENCODING = "ascii"  # how a signed payload's canonical text becomes the signed bytes
 
 
 def sha256_hex(data: bytes) -> str:

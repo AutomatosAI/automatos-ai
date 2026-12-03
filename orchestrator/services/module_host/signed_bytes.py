@@ -19,10 +19,10 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from services.module_host.manifest import Manifest, manifest_digest
-from services.themes.digest import canonical_text
+from services.themes.digest import CANONICAL_TEXT_ENCODING, canonical_text
 
 SIGNATURE_FORM = "automatos-module-signature/v1"
-SIGNED_TEXT_ENCODING = "ascii"
+SIGNED_TEXT_ENCODING = CANONICAL_TEXT_ENCODING
 
 
 def signed_payload(manifest: Manifest) -> Dict[str, Any]:
