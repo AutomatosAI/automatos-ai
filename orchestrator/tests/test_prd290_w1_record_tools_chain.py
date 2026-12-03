@@ -42,6 +42,7 @@ from services.rooms import ask_jobs
 from services.rooms.turn_input import ASKED
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_records_http as r
+from tests import helpers_prd290_w1_brings as b
 
 LIST, GET = "platform_list_module_records", "platform_get_module_record"
 CREATE, CHANGE = "platform_create_module_record", "platform_change_module_record"
@@ -73,7 +74,7 @@ def room(db, monkeypatch):
     ws = h.workspace(db)
     mod = r.module_on(db, ws)
     _ctx, root = h.member(db, ws, "owner")
-    auto, watch = _agent(db, ws, "Auto"), _agent(db, ws, "Watchkeeper")
+    auto, watch = b.auto(db, ws).id, b.module_agent(db, ws, mod.id, "Watchkeeper").id
     db.commit()
     monkeypatch.setattr(ask_jobs, "SessionLocal", MagicMock)  # plan_for reads only the asked agent's name
     monkeypatch.setattr(ask_jobs, "names_of", lambda _db, _users, agents: ({}, {watch: "Watchkeeper"}))

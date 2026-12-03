@@ -111,6 +111,20 @@ def auto(db, ws) -> Agent:
     return row
 
 
+def module_agent(db, ws, module_id: str, name: str) -> Agent:
+    """The workspace's copy of an agent the module ``module_id`` brought, as switching it on leaves it: the module's
+    source row (``owner_type`` ``module``, no workspace) and the workspace's row cloned from it."""
+    source = Agent(name=name, agent_type="custom", owner_type="module", owner_id=module_id, workspace_id=None,
+                   status="active")
+    db.add(source)
+    db.flush()
+    row = Agent(name=name, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
+                status="active", cloned_from_id=source.id)
+    db.add(row)
+    db.flush()
+    return row
+
+
 def copies(db, ws, module_id: str):
     """The workspace's copies of the module's agents, by name."""
     rows = db.execute(text(

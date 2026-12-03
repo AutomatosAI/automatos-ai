@@ -1,10 +1,14 @@
 """Module-record handlers for PlatformActionExecutor (PRD-290 §5.3, US-104).
 
-An agent lists, makes and changes a module's records as the person who asked (D6), through the same service the
-records routes call (``services.module_host.records.reach``): the route's checks, with that person's role, and
-nothing of the agent's own. The person comes from ``_driving_user_id`` (and ``_driving_super_admin``), which the
-executor sets from the server's context and never from anything the model wrote; a call made for nobody is
-refused. Two rules are the tools' own, and only narrow what the route allows:
+An agent lists a module's records as the person who asked (D6), and the module's own agents and Auto make and
+change them as that person, through the same service the records routes call (``services.module_host.records.reach``):
+the route's checks, with that person's role, and nothing of the agent's own. The person comes from
+``_driving_user_id`` (and ``_driving_super_admin``), which the executor sets from the server's context and never from
+anything the model wrote; a call made for nobody is refused. Three rules are the tools' own, and only narrow what the
+route allows:
+
+* **Who writes** (D6): a create or a change is made only by one of the module's own agents or by Auto
+  (``module_record_writers``); any other agent's is refused before the module is read or the write is counted.
 
 * **Only while the module is on** in the workspace (read-only counts): a manager reaches the records of a module
   switched off on the route, an agent does not (§5.3).
@@ -30,6 +34,7 @@ from config import config
 from core.models.core import Agent
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.discovery.module_record_turns import take_a_record_write
+from modules.tools.discovery.module_record_writers import require_record_writer
 from modules.tools.discovery.record_tool_agent import AGENT_PARAM
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
@@ -209,6 +214,7 @@ def _committed(db: Session, write: Callable[[], Dict[str, Any]]) -> Dict[str, An
 def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     def write() -> Dict[str, Any]:
         caller = asker_or_problem(db, workspace_id, params)
+        require_record_writer(db, workspace_id, params, address[0])
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
         writer = _writer(db, workspace_id, params)
@@ -220,7 +226,8 @@ def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
 
 
 async def create_module_record(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Make one record of a type for the person the call is made for, and commit."""
+    """Make one record of a type for the person the call is made for, by one of the module's own agents or Auto,
+    and commit."""
     address = address_of(params)
     if address is None:
         return refusal(NEEDS_ADDRESS)
@@ -232,6 +239,7 @@ async def create_module_record(db: Session, workspace_id: UUID, params: Dict[str
 def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     """A change of fields, or a declared action, as ``PATCH`` or ``POST …/actions/{action}`` makes it."""
     caller = asker_or_problem(db, workspace_id, params)
+    require_record_writer(db, workspace_id, params, address[0])
     action_name = text_param(params, "action")
     if action_name is None:
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
@@ -257,7 +265,8 @@ def _change(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
 
 
 async def change_module_record(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Change one record's fields, or run a declared action on it, for the person the call is made for."""
+    """Change one record's fields, or run a declared action on it, for the person the call is made for, by one of
+    the module's own agents or Auto."""
     address = address_of(params)
     if address is None:
         return refusal(NEEDS_ADDRESS)
