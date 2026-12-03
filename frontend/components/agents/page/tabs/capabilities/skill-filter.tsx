@@ -16,7 +16,7 @@ export interface SkillFilterProps {
 
 export function SkillFilter({ text, onOnly, onText, onOnlyChange }: SkillFilterProps) {
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-testid="skill-filter">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
       <Input
         type="search" value={text} placeholder={SKILL_FILTER_PLACEHOLDER} aria-label={SKILL_FILTER_PLACEHOLDER}
         onChange={(event) => onText(event.target.value)} className="h-9 min-w-[12rem] max-w-sm flex-1"

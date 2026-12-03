@@ -29,6 +29,8 @@ export interface SwitchSectionProps<R, K> {
   readonly lead: string
   readonly list: SwitchListRead<R, K>
   count(rows: number): string
+  /** The count's test id: each list on a page has its own. The count is a status, announced as it changes. */
+  readonly countTestId: string
   /** The tokens of the rows that are on. */
   tokens(rows: readonly R[], on: ReadonlySet<K>): number
   readonly failedText: string
@@ -52,53 +54,48 @@ function Estimate({ tokens, assigned }: { tokens: number; assigned: number }) {
   )
 }
 
-function ViewBody<R, K>({ view, rows, on, children }: {
-  view: SwitchSectionView<R, K>; rows: readonly R[]; on: ReadonlySet<K>; children: SwitchSectionProps<R, K>['children']
-}) {
-  const shown = view.rows(rows, on)
-  if (shown.length === 0) return <p className="text-sm text-muted-foreground" data-testid="no-match">{view.noMatch}</p>
-  return <TileGrid as="ul" tile="medium">{children(shown, on)}</TileGrid>
-}
+/** The props, with the rows the view shows, worked out once per render. */
+type BodyProps<R, K> = SwitchSectionProps<R, K> & { readonly shown: readonly R[] }
 
-function Body<R, K>({ list, failedText, empty, onRetry, view, children }: SwitchSectionProps<R, K>) {
+function Body<R, K>({ list, failedText, empty, onRetry, view, children, shown }: BodyProps<R, K>) {
   if (list.state === 'loading') return <p role="status" className="text-sm text-muted-foreground">{LOADING}</p>
   if (list.state === 'failed') {
     return <LoadFailed message={failedText} onRetry={onRetry} />
   }
   if (list.rows.length === 0) return <>{empty}</>
+  if (!view) return <ul className="overflow-hidden rounded-lg border border-border bg-card">{children(list.rows, list.on)}</ul>
   return (
     <>
-      {view?.toolbar}
-      {view ? (
-        <ViewBody view={view} rows={list.rows} on={list.on}>{children}</ViewBody>
-      ) : (
-        <ul className="overflow-hidden rounded-lg border border-border bg-card">{children(list.rows, list.on)}</ul>
-      )}
+      {view.toolbar}
+      {shown.length === 0
+        ? <p className="text-sm text-muted-foreground">{view.noMatch}</p>
+        : <TileGrid as="ul" tile="small">{children(shown, list.on)}</TileGrid>}
     </>
   )
 }
 
-function countOf<R, K>({ list, count, view }: SwitchSectionProps<R, K>): string | null {
+function countOf<R, K>({ list, count, view }: SwitchSectionProps<R, K>, shown: readonly R[]): string | null {
   if (list.state !== 'ready') return null
   if (!view?.active) return count(list.rows.length)
-  return view.count(view.rows(list.rows, list.on).length, list.rows.length)
+  return view.count(shown.length, list.rows.length)
 }
 
 export function SwitchSection<R, K>(props: SwitchSectionProps<R, K>) {
-  const { title, lead, list, tokens } = props
+  const { title, lead, list, tokens, view, countTestId } = props
   const headingId = `agent-capabilities-${title.toLowerCase()}`
-  const count = countOf(props)
+  const shown = list.state === 'ready' && view ? view.rows(list.rows, list.on) : []
+  const count = countOf(props, shown)
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id={headingId} className={SECTION_HEADING}>{title}</h2>
-        {count !== null && <span className="text-xs text-muted-foreground" data-testid="capability-count">{count}</span>}
+        {count !== null && <span role="status" className="text-xs text-muted-foreground" data-testid={countTestId}>{count}</span>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className={`text-xs text-muted-foreground ${READABLE_CLASS}`}>{lead}</p>
         {list.state === 'ready' && <Estimate tokens={tokens(list.rows, list.on)} assigned={list.on.size} />}
       </div>
-      <Body {...props} />
+      <Body {...props} shown={shown} />
     </section>
   )
 }

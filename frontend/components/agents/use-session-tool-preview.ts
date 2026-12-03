@@ -53,34 +53,9 @@ function previewKey(draft: string[] | undefined, saved: SessionToolPreview): str
   return saved.gaps === null ? saved.groups.enabled.join(',') : null
 }
 
-export function useSessionToolPreview(
-  agentId: number | null,
-  draft: string[] | undefined,
-  enabled: boolean,
-): SessionToolPreviewRead {
-  const [saved, setSaved] = useState<SessionToolPreview>(UNKNOWN)
-  const [status, setStatus] = useState<SessionToolPreviewStatus>('loading')
+/** The gaps of the selection on screen, asked after a pause; null when there is nothing to ask. */
+function usePreviewGaps(key: string | null, agentId: number | null): SessionToolGapEntry[] | null {
   const [previewGaps, setPreviewGaps] = useState<SessionToolGapEntry[] | null>(null)
-  const active = enabled && agentId !== null
-
-  useEffect(() => {
-    if (!active || agentId === null) return
-    let cancelled = false
-    const settle = (view: SessionToolPreview, next: SessionToolPreviewStatus) => {
-      setSaved(view)
-      setStatus(next)
-    }
-    setStatus('loading')
-    readAgentTools(agentDetailPath(agentId, null)).then(
-      (view) => !cancelled && settle(view, 'ready'),
-      () => !cancelled && settle(UNKNOWN, 'failed'),
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [active, agentId])
-
-  const key = active ? previewKey(draft, saved) : null
   useEffect(() => {
     if (key === null || agentId === null) {
       setPreviewGaps(null)
@@ -98,6 +73,42 @@ export function useSessionToolPreview(
       clearTimeout(timer)
     }
   }, [key, agentId])
+  return previewGaps
+}
+
+export function useSessionToolPreview(
+  agentId: number | null,
+  draft: string[] | undefined,
+  enabled: boolean,
+): SessionToolPreviewRead {
+  const [saved, setSaved] = useState<SessionToolPreview>(UNKNOWN)
+  const [status, setStatus] = useState<SessionToolPreviewStatus>('loading')
+  const active = enabled && agentId !== null
+
+  useEffect(() => {
+    if (!active || agentId === null) {
+      // Back to the first state (the same constants, so React bails out when nothing changed): when this is
+      // enabled again, the first render must not return the previous answer.
+      setSaved(UNKNOWN)
+      setStatus('loading')
+      return
+    }
+    let cancelled = false
+    const settle = (view: SessionToolPreview, next: SessionToolPreviewStatus) => {
+      setSaved(view)
+      setStatus(next)
+    }
+    setStatus('loading')
+    readAgentTools(agentDetailPath(agentId, null)).then(
+      (view) => !cancelled && settle(view, 'ready'),
+      () => !cancelled && settle(UNKNOWN, 'failed'),
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [active, agentId])
+
+  const previewGaps = usePreviewGaps(active ? previewKey(draft, saved) : null, agentId)
 
   return active ? { groups: saved.groups, gaps: previewGaps ?? saved.gaps, status } : { ...UNKNOWN, status: 'loading' }
 }

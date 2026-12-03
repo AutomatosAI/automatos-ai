@@ -63,7 +63,8 @@ the area beside the agent list, up to 1,600 pixels. Inside it a tab arranges its
   `flex-wrap`, or an auto-fit / auto-fill grid.
 - **A paragraph or a hint keeps to `READABLE_CLASS`,** however wide its column.
 - **Stacked order is document order:** main first, then side, each in today's order. Nothing uses CSS `order`.
-- **No width cap of a tab's own.** The tab body has one; a tab adds none.
+- **No width cap of a tab's own.** The tab body has one; a tab adds none. Two caps exist: a main drawn alone
+  (`side={null}`) is at most 48rem, and Persona's custom prompt is at most 60rem.
 - These parts draw no colour; colour stays with the sections, by the semantic tokens.
 
 ```ts
@@ -76,10 +77,10 @@ import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
 | `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. `side={null}` when the tab has nothing for the side: the main alone, up to 48rem, with no side area, and the main stays mounted. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side` (absent with `side={null}`). |
 | `TabPair({ children, of?, testId? })` | Two or more equal areas side by side, stacked otherwise. `of="section"` (default): each at least 26rem. `of="field"`: two fields of one form, each at least 15rem. Test id `tab-pair`. |
 | `TileGrid({ children, tile?, as?, className?, testId? })` | Tiles that fill the width: as many equal columns as fit at the tile's minimum. Test id `tile-grid`. |
-| `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph, a hint or a long text field. |
+| `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph or a hint, not on a text field (a field fills its column). |
 
 Types: `TabColumnsProps`, `TabPairProps`, `TileGridProps`, `TabSideWidth` (`'narrow' \| 'wide'`), `TileSize`
-(`'small' \| 'medium' \| 'large'`).
+(`'xsmall' \| 'small' \| 'medium' \| 'large'`).
 
 **`TabColumns`.** Pass the sections themselves (a fragment), not one wrapper around them: each column stacks
 what it is given with the tab's section gap (`gap-10`), the same gap as between the two columns when they
@@ -112,10 +113,10 @@ itself from its content, so a long word or a wide table inside cannot push the c
 
 **`TabPair`.** Use it for two sections of the same weight that read well beside each other (Activity's Recent
 activity and Reports; Asks and Replies in rooms). Each child is one area. The pair stands side by side from a
-tab about 865 pixels wide and stacks, in document order, below. Its gap is `gap-8`.
+tab about 865 pixels wide and stacks, in document order, below. Its gap is `gap-8` for sections and `gap-5` with `of="field"`.
 
 **`TileGrid`.** Use it for a list of like things: personas, apps, skills, a row of numbers. `tile` is the
-smallest a tile may be: `'small'` 15rem (a number, a short chip), `'medium'` 20rem (the default: a card with a
+smallest a tile may be: `'xsmall'` 10rem (a picker of short labels inside a side column), `'small'` 15rem (a number, a short chip), `'medium'` 20rem (the default: a card with a
 name and a line), `'large'` 24rem (a card with a description and controls). The grid fills its width with as
 many equal columns as fit, and one column when the area is narrower than a tile. `as="ul"` when the children
 are `<li>`; `className` is merged (so `gap-4` replaces the default `gap-3`). A tile's own content should carry

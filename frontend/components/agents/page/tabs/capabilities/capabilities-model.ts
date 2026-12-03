@@ -132,14 +132,15 @@ export function isFiltering(text: string, onOnly: boolean): boolean {
 /**
  * The rows the Skills filter shows (D31): those whose name or description holds the text, anywhere, whatever
  * the case and the spaces around it; and, with `onOnly`, only the ones that are on. A view only: it changes
- * nothing about which rows are on.
+ * nothing about which rows are on. A row in `held` (one the person switched off while "On only" was active)
+ * stays, like one that is on, so its "Saved" note is seen and keyboard focus stays on its switch.
  */
 export function filterRows<K, R extends Filterable<K>>(
-  rows: readonly R[], on: ReadonlySet<K>, text: string, onOnly: boolean,
+  rows: readonly R[], on: ReadonlySet<K>, text: string, onOnly: boolean, held: ReadonlySet<K> = new Set<K>(),
 ): readonly R[] {
   const needle = text.trim().toLowerCase()
   return rows.filter((row) => {
-    if (onOnly && !on.has(row.id)) return false
+    if (onOnly && !on.has(row.id) && !held.has(row.id)) return false
     if (needle === '') return true
     return row.name.toLowerCase().includes(needle) || (row.description ?? '').toLowerCase().includes(needle)
   })

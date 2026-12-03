@@ -99,7 +99,6 @@ function AboutEditable() {
         <FieldLabel htmlFor={IDS.description} changed={changed('description')}>{copy.DESCRIPTION_LABEL}</FieldLabel>
         <Textarea
           id={IDS.description}
-          className={READABLE_CLASS}
           value={form.description}
           rows={copy.DESCRIPTION_ROWS}
           placeholder={copy.DESCRIPTION_PLACEHOLDER}

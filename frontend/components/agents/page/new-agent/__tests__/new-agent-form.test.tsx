@@ -73,13 +73,31 @@ afterEach(() => {
 })
 
 describe('the New agent form', () => {
-  it('offers Category first, then Agent name, Description and Tags', () => {
+  it('offers Agent name, Description and Tags, then Category, then Runtime, then Create', () => {
+    world.session = true
     renderForm()
     const form = screen.getByTestId('new-agent-form')
     expect(within(form).getAllByRole('radio').length).toBeGreaterThan(0)
-    expect(screen.getByLabelText(/Agent name/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Description')).toBeInTheDocument()
-    expect(screen.getByLabelText('Tags')).toBeInTheDocument()
+    const ordered = [
+      screen.getByLabelText(/Agent name/),
+      screen.getByLabelText('Description'),
+      screen.getByLabelText('Tags'),
+      screen.getByTestId('new-agent-category'),
+      screen.getByTestId('new-agent-runtime'),
+      screen.getByRole('button', { name: 'Create agent' }),
+    ]
+    ordered.slice(1).forEach((element, index) => {
+      expect(ordered[index].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+  })
+
+  it('has a narrow side, a 10rem category tile, and a Description field that fills its column', () => {
+    renderForm()
+    expect(screen.getByTestId('tab-side')).toHaveClass('basis-[22rem]')
+    expect(screen.getByTestId('tab-side')).not.toHaveClass('basis-[28rem]')
+    const grid = within(screen.getByTestId('new-agent-category')).getByTestId('tile-grid')
+    expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, minmax(min(100%, 10rem), 1fr))')
+    expect(screen.getByLabelText('Description')).not.toHaveClass('max-w-prose')
   })
 
   it('puts the fields in the main column and the category in the side, with Create after both inside the form', () => {

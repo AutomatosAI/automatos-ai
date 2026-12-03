@@ -150,6 +150,7 @@ describe('TabPair', () => {
 
 describe('TileGrid', () => {
   it.each([
+    ['xsmall', '10rem'],
     ['small', '15rem'],
     ['medium', '20rem'],
     ['large', '24rem'],

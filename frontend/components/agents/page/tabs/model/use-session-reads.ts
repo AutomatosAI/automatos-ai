@@ -90,7 +90,11 @@ async function readSessionTools(): Promise<SessionTool[]> {
 export function useSessionTools(enabled: boolean): SessionToolsRead {
   const [read, setRead] = useState<SessionToolsRead>(TOOLS_NOT_READ)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) {
+      // The same constant, so React bails out when nothing changed; enabled again, the first render is not-read.
+      setRead(TOOLS_NOT_READ)
+      return
+    }
     let cancelled = false
     setRead(TOOLS_NOT_READ)
     void readSessionTools().then((tools) => !cancelled && setRead({ tools, loaded: true }))

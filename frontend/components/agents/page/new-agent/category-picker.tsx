@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-291 §4.6 — Category, required and first: the create wizard's choices (`AGENT_CATEGORIES`, each with its
+ * PRD-291 §4.6 — Category, required, after the text fields: the create wizard's choices (`AGENT_CATEGORIES`, each with its
  * icon from `category-icon.tsx`), drawn as a set of radio tiles with the required sentence. General draws the same
  * choices as a list (`tabs/general/category-picker.tsx`), as the design has it.
  */
@@ -29,15 +29,15 @@ export function CategoryPicker({ value, error, onChange }: CategoryPickerProps) 
         {CATEGORY_LABEL} <span aria-hidden="true">*</span>
         <span className="text-xs font-normal text-muted-foreground">{CATEGORY_HINT}</span>
       </legend>
-      <TileGrid tile="small" className="gap-2">
+      <TileGrid tile="xsmall" className="gap-2">
         {AGENT_CATEGORIES.map((category) => (
           <label key={category.id}
-            className={cn('relative flex h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-md border px-3 text-sm text-foreground focus-within:ring-2 focus-within:ring-ring',
+            className={cn('relative flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm text-foreground focus-within:ring-2 focus-within:ring-ring',
               value === category.id ? 'border-foreground bg-card' : 'border-border')}>
             <input type="radio" name={RADIO_NAME} value={category.id} checked={value === category.id}
               onChange={() => onChange(category.id)} className="absolute opacity-0" />
             <CategoryIcon fallback={category.icon} premium={icons[category.id]} />
-            {category.name}
+            <span className="min-w-0 break-words leading-tight">{category.name}</span>
           </label>
         ))}
       </TileGrid>

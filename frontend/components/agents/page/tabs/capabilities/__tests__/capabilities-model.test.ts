@@ -94,6 +94,15 @@ describe('filterRows (the Skills filter, D31)', () => {
     expect(ids(filterRows(rows, on, 'approval', true))).toEqual([2])
   })
 
+  it('with On only keeps a held row that is off, still subject to the text, and ignores held without On only', () => {
+    const held = new Set([1])
+    expect(ids(filterRows(rows, on, '', true, held))).toEqual([1, 2, 3])
+    expect(ids(filterRows(rows, on, 'brand', true, held))).toEqual([2])
+    expect(ids(filterRows(rows, on, 'policy', true, held))).toEqual([1])
+    expect(ids(filterRows(rows, on, '', false, held))).toEqual([1, 2, 3])
+    expect([...held]).toEqual([1])
+  })
+
   it('returns nothing when nothing matches, and never changes its arguments', () => {
     expect(filterRows(rows, on, 'zzz', false)).toEqual([])
     expect([...on]).toEqual([2, 3])

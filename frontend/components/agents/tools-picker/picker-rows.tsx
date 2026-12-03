@@ -35,7 +35,7 @@ function AppText({ app, badge }: { app: PickerApp; badge: ReactNode }) {
           <span className="flex shrink-0 items-center justify-center">
             <ToolLogo name={app.displayName} logo={app.logo} size={20} showBackground={false} />
           </span>
-          <span className="min-w-0 break-words">{app.displayName}</span>
+          <span className="min-w-0 break-words leading-snug">{app.displayName}</span>
         </span>
         {badge}
       </div>

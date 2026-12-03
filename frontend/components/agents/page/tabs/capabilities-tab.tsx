@@ -27,7 +27,7 @@ export default function CapabilitiesTab() {
     <div className="flex flex-col gap-10" data-testid="agent-tab-capabilities">
       <TabColumns
         sideAt="start"
-        sideWidth="wide"
+        sideWidth="narrow"
         side={<PluginList switches={plugins} canEdit={canEdit} />}
         main={<SkillList switches={skills} canEdit={canEdit} />}
       />

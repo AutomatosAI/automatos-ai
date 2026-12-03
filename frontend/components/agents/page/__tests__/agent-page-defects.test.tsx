@@ -83,6 +83,34 @@ describe('the tab row: a focus ring for the keyboard only', () => {
     expect(document.activeElement).toBe(model)
   })
 
+  it.each([
+    ['mouse', 1, false],
+    ['pen', 1, false],
+    ['touch', 1, true],
+    ['', 0, true],
+  ] as const)('a click of pointerType %j (detail %d) keeps focus on the tab: %s', (pointerType, detail, keeps) => {
+    renderRow('tools')
+    const model = tabLinks().find((link) => link.getAttribute('data-tab') === 'model')
+    if (!model) throw new Error('no Model tab')
+    model.addEventListener('click', (event) => event.preventDefault()) // jsdom does not navigate
+    // jsdom may have no PointerEvent: a MouseEvent with the pointer's type defined on it, as a browser's click has.
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail })
+    Object.defineProperty(click, 'pointerType', { value: pointerType })
+    model.focus()
+    fireEvent(model, click)
+    expect(document.activeElement === model).toBe(keeps)
+  })
+
+  it('a click with no pointerType and a detail above 0 drops focus (a browser without PointerEvent clicks)', () => {
+    renderRow('tools')
+    const model = tabLinks().find((link) => link.getAttribute('data-tab') === 'model')
+    if (!model) throw new Error('no Model tab')
+    model.addEventListener('click', (event) => event.preventDefault())
+    model.focus()
+    fireEvent(model, new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    expect(document.activeElement).not.toBe(model)
+  })
+
   it('nothing in the row calls focus when the open tab changes', () => {
     const focus = vi.spyOn(HTMLElement.prototype, 'focus')
     const { rerender } = renderRow('tools')

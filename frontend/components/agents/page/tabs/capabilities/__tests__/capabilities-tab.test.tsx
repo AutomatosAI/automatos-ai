@@ -221,6 +221,15 @@ describe('CapabilitiesTab, layout (PRD-291 §4.9a)', () => {
     expect(side.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('holds the side to 22rem beside the skills, which are 15rem tiles', async () => {
+    await renderTab()
+    const side = screen.getByTestId('tab-side')
+    expect(side).toHaveClass('basis-[22rem]')
+    expect(side).not.toHaveClass('basis-[28rem]')
+    expect(within(screen.getByTestId('tab-main')).getByTestId('tile-grid').style.gridTemplateColumns)
+      .toBe('repeat(auto-fill, minmax(min(100%, 15rem), 1fr))')
+  })
+
   it('draws the skills as a tile grid, keeps the footnote after both, and has no 720px cap', async () => {
     await renderTab()
     expect(within(screen.getByTestId('tab-main')).getByTestId('tile-grid').tagName).toBe('UL')
@@ -276,5 +285,81 @@ describe('CapabilitiesTab, the Skills filter (D31)', () => {
     await press('Brand voice')
     expect(within(row('Brand voice')).getByText(NOT_SAVED)).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'false')
+  })
+})
+
+describe('CapabilitiesTab, "On only" holds a skill just switched off', () => {
+  const filterBox = () => screen.getByRole('searchbox', { name: 'Filter skills' })
+
+  it('keeps the row, says Saved, and leaves focus on the same switch; changing the text then drops it', async () => {
+    await renderTab()
+    fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
+    const approval = screen.getByRole('switch', { name: 'Approval policy' })
+    approval.focus()
+    await press('Approval policy')
+    expect(world.api.delete).toHaveBeenCalledWith('/api/agents/12/skills/7')
+    expect(within(row('Approval policy')).getByText('Saved')).toBeInTheDocument()
+    expect(within(row('Approval policy')).getByTestId('capability-word')).toHaveTextContent('Off')
+    expect(screen.getByRole('switch', { name: 'Approval policy' })).toBe(approval)
+    expect(document.activeElement).toBe(approval)
+    fireEvent.change(filterBox(), { target: { value: 'policy' } })
+    expect(screen.queryByText('Approval policy')).toBeNull()
+  })
+
+  it('drops the held row when "On only" is turned off and on again', async () => {
+    await renderTab()
+    const onOnly = screen.getByRole('switch', { name: 'On only' })
+    fireEvent.click(onOnly)
+    await press('Approval policy')
+    expect(screen.getByText('Approval policy')).toBeInTheDocument()
+    fireEvent.click(onOnly)
+    fireEvent.click(onOnly)
+    expect(screen.queryByText('Approval policy')).toBeNull()
+  })
+
+  it('shows a failed save in the row, with the switch back On, on the same switch', async () => {
+    world.api.delete.mockRejectedValue(new Error('down'))
+    await renderTab()
+    fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
+    const approval = screen.getByRole('switch', { name: 'Approval policy' })
+    approval.focus()
+    await press('Approval policy')
+    expect(within(row('Approval policy')).getByText(NOT_SAVED)).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Approval policy' })).toBe(approval)
+    expect(approval).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(approval)
+  })
+})
+
+describe('CapabilitiesTab, counts and skill tiles', () => {
+  it('announces each count as a status, under its own test id, reading "N of M" while filtering', async () => {
+    await renderTab()
+    const plugins = screen.getByTestId('capability-count')
+    const skills = screen.getByTestId('skill-count')
+    expect(plugins).not.toBe(skills)
+    expect(plugins).toHaveAttribute('role', 'status')
+    expect(skills).toHaveAttribute('role', 'status')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('1 of 2')
+    expect(screen.getByTestId('capability-count')).not.toHaveTextContent('2 from the Marketplace')
+  })
+
+  it('draws a skill tile with the same foot row before and after a save', async () => {
+    await renderTab()
+    const foot = within(row('Brand voice')).getByTestId('capability-foot')
+    expect(foot.children).toHaveLength(2)
+    expect(foot.firstElementChild).toHaveTextContent('')
+    expect(within(foot).getByRole('switch', { name: 'Brand voice' })).toBeInTheDocument()
+    await press('Brand voice')
+    const after = within(row('Brand voice')).getByTestId('capability-foot')
+    expect(after).toBe(foot)
+    expect(foot.children).toHaveLength(2)
+    expect(foot.firstElementChild).toHaveTextContent('Saved')
+    expect(within(foot).getByTestId('capability-word')).toHaveTextContent('On')
+  })
+
+  it('has no foot row on a plugin row', async () => {
+    await renderTab()
+    expect(within(row('Converter')).queryByTestId('capability-foot')).toBeNull()
   })
 })

@@ -25,11 +25,17 @@ export const TAB_FOCUS_CLASS = 'outline-none focus-visible:ring-2 focus-visible:
 /**
  * A tab opened with a pointer does not keep focus, so it shows no ring in any browser. The press itself is left
  * alone: focus leaves the field the person was in as usual (the Tags field keeps what was typed when it loses
- * focus), and the link can still be dragged. A click made with the keyboard (Enter) has `detail` 0 and keeps
- * focus on the tab, so Tab, Shift+Tab and Enter work as before.
+ * focus), and the link can still be dragged. Only a mouse or a pen gives focus up. The click's `pointerType` says
+ * which: `'touch'` (a tap) and `''` (a click made by the keyboard or by assistive technology) keep focus on the
+ * tab, so Tab, Shift+Tab, Enter and a screen reader's activation work as before. A browser whose click carries
+ * no `pointerType` falls back to `detail`: more than 0 for a pointer, 0 for the keyboard.
  */
+const POINTERS_THAT_DROP_FOCUS: readonly string[] = ['mouse', 'pen']
+
 export function dropPointerFocus(event: MouseEvent<HTMLAnchorElement>): void {
-  if (event.detail > 0) event.currentTarget.blur()
+  const pointer = (event.nativeEvent as Partial<PointerEvent>).pointerType
+  const byPointer = pointer ? POINTERS_THAT_DROP_FOCUS.includes(pointer) : event.detail > 0
+  if (byPointer) event.currentTarget.blur()
 }
 
 export interface AgentTabRowProps {

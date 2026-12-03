@@ -129,7 +129,7 @@ describe('the source badge stays inside its tile (US-405)', () => {
     expect(head).toHaveClass('flex', 'flex-wrap', 'min-w-0')
     expect(nameBox).toHaveClass('min-w-0')
     const nameText = within(nameBox).getByText(display)
-    expect(nameText).toHaveClass('min-w-0', 'break-words')
+    expect(nameText).toHaveClass('min-w-0', 'break-words', 'leading-snug')
     expect(nameText).not.toHaveClass('truncate')
     expect(badge).toHaveTextContent(badgeText)
     expect(badge).toHaveClass('shrink-0', 'max-w-full')

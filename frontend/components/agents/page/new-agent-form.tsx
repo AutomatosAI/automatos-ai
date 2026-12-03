@@ -62,7 +62,7 @@ function CreatingForm() {
     <form noValidate className="flex flex-col gap-6 pt-7" data-testid="new-agent-form"
       onSubmit={(event) => { event.preventDefault(); void form.submit() }}>
       <TabColumns
-        sideWidth="wide"
+        sideWidth="narrow"
         main={<NewAgentFields values={values} nameError={errorOf('name')} setValue={setValue} />}
         side={(
           <>

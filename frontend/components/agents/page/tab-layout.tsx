@@ -54,7 +54,7 @@ const SIDE_BASIS_CLASS = { narrow: 'basis-[22rem]', wide: 'basis-[28rem]' } as c
 /** The smallest an area of a pair is before the pair stacks: a section needs more room than a form field. */
 const PAIR_MIN_WIDTH = { section: '26rem', field: '15rem' } as const
 /** The smallest a tile is, by size. */
-const TILE_MIN_WIDTH = { small: '15rem', medium: '20rem', large: '24rem' } as const
+const TILE_MIN_WIDTH = { xsmall: '10rem', small: '15rem', medium: '20rem', large: '24rem' } as const
 
 /** Equal tracks no narrower than `min` (or the whole width, when that is less): as many as fit. */
 function fluidTracks(repeat: 'auto-fit' | 'auto-fill', min: string): string {
@@ -139,7 +139,10 @@ export function TabPair({ children, of = 'section', testId = 'tab-pair' }: TabPa
 
 export interface TileGridProps {
   readonly children: ReactNode
-  /** The smallest tile: `small` 15rem, `medium` 20rem (default), `large` 24rem. */
+  /**
+   * The smallest tile: `xsmall` 10rem (a picker of short labels inside a side column), `small` 15rem,
+   * `medium` 20rem (default), `large` 24rem.
+   */
   readonly tile?: TileSize
   /** `'ul'` when the children are `<li>` rows; `'div'` by default. */
   readonly as?: 'div' | 'ul'

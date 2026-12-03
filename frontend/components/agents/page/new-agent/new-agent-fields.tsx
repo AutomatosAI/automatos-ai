@@ -48,7 +48,7 @@ export function NewAgentFields({ values, nameError, setValue }: NewAgentFieldsPr
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor={DESCRIPTION_ID} className="text-[13px]">{DESCRIPTION_LABEL}</Label>
-        <Textarea id={DESCRIPTION_ID} className={`${FIELD_CLASS} ${READABLE_CLASS}`} rows={DESCRIPTION_ROWS} placeholder={DESCRIPTION_PLACEHOLDER}
+        <Textarea id={DESCRIPTION_ID} className={FIELD_CLASS} rows={DESCRIPTION_ROWS} placeholder={DESCRIPTION_PLACEHOLDER}
           value={values.description} onChange={(e) => setValue('description', e.target.value)} />
       </div>
       <div className="flex flex-col gap-2">
