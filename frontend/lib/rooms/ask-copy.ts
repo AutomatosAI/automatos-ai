@@ -23,7 +23,8 @@ export const UNANSWERED_STATES: ReadonlySet<string> = new Set<string>(['refused'
 /**
  * The reason codes the room knows (PRD-289 §5.5's limits), each as the sentence it shows. The backend sets them on a
  * refused or timed-out ask: past the hop limit (`AGENT_ASK_MAX_HOPS`), past the chain limit (`AGENT_ASK_MAX_TURNS`),
- * an agent asked that is not in the room, an agent asked that cannot answer now, and no reply in the time waited.
+ * an agent asked that is not in the room, an agent asked that cannot answer now, no reply in the time waited, the
+ * person the ask was for no longer able to post in the room, and an agent asked that could not answer.
  */
 export const ASK_REASONS: ReadonlyMap<string, string> = new Map([
   ['hop_limit', 'It had been passed on too many times.'],
@@ -31,6 +32,8 @@ export const ASK_REASONS: ReadonlyMap<string, string> = new Map([
   ['not_in_room', 'The agent asked is not in this room.'],
   ['agent_unavailable', 'The agent asked cannot answer now.'],
   ['no_reply', 'No answer came in time.'],
+  ['person_left', 'The person this was for can no longer post in this room.'],
+  ['could_not_answer', 'The agent asked could not answer.'],
 ])
 
 /** The state's label, or null for a state this page does not know. */

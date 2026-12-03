@@ -145,4 +145,12 @@ describe('ask copy', () => {
     expect(askReason('refused', null)).toBeNull()
     expect(askReason('refused', 'toString')).toBeNull()
   })
+
+  it('knows the seven codes the backend sets, each as a plain sentence', () => {
+    expect([...ASK_REASONS.keys()]).toEqual([
+      'hop_limit', 'chain_limit', 'not_in_room', 'agent_unavailable', 'no_reply', 'person_left', 'could_not_answer',
+    ])
+    expect(askReason('refused', 'person_left')).toBe('The person this was for can no longer post in this room.')
+    expect(askReason('timed_out', 'could_not_answer')).toBe('The agent asked could not answer.')
+  })
 })
