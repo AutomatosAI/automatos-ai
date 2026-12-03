@@ -24,6 +24,7 @@ from core.llm import new_agent_model
 from core.llm import providers as registry
 from core.llm.no_key import provider_label
 from core.models import Agent
+from core.models.openrouter_cache import OpenRouterModelCache
 from modules.tools.discovery import cascade_installer as ci
 from services.package_installer import InstallManifest, _absorb_cascade
 from tests.helpers_prd287_w3_read import add_model
@@ -46,6 +47,8 @@ DEFAULT_WORDS = aim.route_words(*DEFAULT)
 @pytest.fixture
 def world(monkeypatch):
     made = limit_world(monkeypatch)
+    # A model with no row on OpenRouter is looked for in OpenRouter's cached list (the catalogue's own lookup).
+    OpenRouterModelCache.__table__.create(bind=made.db.get_bind(), checkfirst=True)
     monkeypatch.setattr(new_agent_model, "default_route", lambda: ("anthropic", "claude-x"))
     monkeypatch.setattr(agent_quota, "require_agent_room", lambda _db, _ws: None)
     monkeypatch.setattr(config, "CLI_RUNTIME_ENABLED", False)
