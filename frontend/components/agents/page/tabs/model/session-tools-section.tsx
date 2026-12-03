@@ -6,16 +6,19 @@
  * groups to pick, and one line for each skill of this agent that a session works differently on (the
  * warning tone when the skill calls a tool a session cannot use, PRD-256 F430).
  *
- * The reads behind it (`/api/v1/cli-hosts/settings`, the agent's tool preview) are session reads, so the
- * Model tab mounts this only while session mode is on.
+ * PRD-291 §4.9a: the Model tab's side column for a session agent (a list ticked once, and lines to read),
+ * beside the main column's CLI and folder. Its picks ride the same settings form, saved by the page's Save.
+ * The reads behind it (`/api/v1/cli-hosts/settings`, the agent's tool preview) are made by the Model tab
+ * (`useSessionToolReads`), only while session mode is on, so the tab can tell whether the side has anything
+ * to draw; this section draws what they answered, with a line while they load and one when the saved
+ * agent's read failed.
  */
 import { GAP_NOTE_CLASS, GAP_WARNING_CLASS, sessionGapLines, type RuntimeFields, type SessionTool } from '@/components/agents/runtime-section'
 import { SessionToolsPanel } from '@/components/agents/session-tools-panel'
-import { useSessionToolPreview } from '@/components/agents/use-session-tool-preview'
 import type { SessionToolGapEntry } from '@/types/session-tools'
-import { SESSION_TOOLS_LABEL } from './model-copy'
-import type { SetRuntimeField } from './model-tab-model'
-import { useSessionTools } from './use-session-reads'
+import { SESSION_TOOLS_FAILED, SESSION_TOOLS_LABEL, SESSION_TOOLS_LOADING } from './model-copy'
+import type { SessionSide, SetRuntimeField } from './model-tab-model'
+import type { SessionToolReads } from './use-session-reads'
 
 function SessionToolsLine({ tools }: { tools: SessionTool[] }) {
   return (
@@ -47,29 +50,43 @@ function SkillGapLines({ gaps }: { gaps: readonly SessionToolGapEntry[] | null }
   )
 }
 
+/** The line while the reads are out, or when the saved agent's read failed; nothing otherwise. */
+function ReadStateLine({ state }: { state: SessionSide }) {
+  if (state === 'loading') {
+    return <p className="text-xs text-muted-foreground" data-testid="session-tools-loading">{SESSION_TOOLS_LOADING}</p>
+  }
+  if (state === 'failed') {
+    return <p className="text-xs text-[hsl(var(--warning))]" data-testid="session-tools-failed">{SESSION_TOOLS_FAILED}</p>
+  }
+  return null
+}
+
 export interface SessionToolsSectionProps {
-  readonly agentId: number
   readonly value: RuntimeFields
   readonly onChange: SetRuntimeField
   readonly canEdit: boolean
   /** The saved agent's `session_tool_gaps`, from the page's read of the agent. */
   readonly savedGaps: readonly SessionToolGapEntry[] | null
+  /** The Model tab's two reads (`useSessionToolReads`). */
+  readonly reads: SessionToolReads
+  /** Where they stand (`sessionSideOf`); the tab draws no section for `nothing`. */
+  readonly state: SessionSide
 }
 
-export function SessionToolsSection({ agentId, value, onChange, canEdit, savedGaps }: SessionToolsSectionProps) {
-  const sessionTools = useSessionTools()
-  const preview = useSessionToolPreview(agentId, value.cli_session_tool_groups, true)
+export function SessionToolsSection({ value, onChange, canEdit, savedGaps, reads, state }: SessionToolsSectionProps) {
+  const { preview, sessionTools } = reads
   return (
     <div className="space-y-3" data-testid="session-tools-section">
+      <ReadStateLine state={state} />
       <SessionToolsPanel
         preview={preview}
         value={value}
         onChange={onChange}
-        sessionTools={sessionTools}
+        sessionTools={sessionTools.tools}
         savedGaps={savedGaps}
         canEdit={canEdit}
       />
-      {!preview.groups && sessionTools.length > 0 && <SessionToolsLine tools={sessionTools} />}
+      {!preview.groups && sessionTools.tools.length > 0 && <SessionToolsLine tools={sessionTools.tools} />}
       <SkillGapLines gaps={savedGaps} />
     </div>
   )

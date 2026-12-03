@@ -14,6 +14,7 @@ import {
   FOLDER_CHECK_FAILED, FOLDER_CHECKING, FOLDER_DEFAULT, FOLDER_HINT, FOLDER_LABEL, FOLDER_PLACEHOLDER, OFF, ON,
   OPEN_IN_CANVAS, PERMISSION_MODE_DEFAULT, PERMISSION_MODE_LABEL, WORKTREE_HINT, WORKTREE_LABEL,
 } from './model-copy'
+import { READABLE_CLASS } from '../../tab-layout'
 import { ReadOnlyValue } from '../../tab-parts'
 import type { SetRuntimeField } from './model-tab-model'
 import { useWorkspaceCheck } from './use-session-reads'
@@ -86,8 +87,8 @@ export function WorkspaceFolderField({ value, onChange, canEdit }: WorkspaceFold
         value={value.cli_working_directory}
         onChange={(e) => onChange('cli_working_directory', e.target.value)}
       />
-      <p className="text-xs text-muted-foreground">{FOLDER_HINT}</p>
-      <label className="flex items-start gap-2 text-xs text-muted-foreground" data-testid="cli-worktree">
+      <p className={`text-xs text-muted-foreground ${READABLE_CLASS}`}>{FOLDER_HINT}</p>
+      <label className={`flex items-start gap-2 text-xs text-muted-foreground ${READABLE_CLASS}`} data-testid="cli-worktree">
         <input
           type="checkbox"
           className="mt-0.5"

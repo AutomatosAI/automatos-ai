@@ -54,3 +54,12 @@ export const SKILLS_MANAGED_ON = 'skills are managed on'
 export const SKILLS_LINK = 'Skills'
 
 export const MARKETPLACE_HREF = MARKETPLACE_PATH
+
+export const SKILL_FILTER_PLACEHOLDER = 'Filter skills'
+export const ON_ONLY_LABEL = 'On only'
+export const NO_SKILL_MATCHES = 'No skill matches.'
+
+/** The Skills count while a filter is active. */
+export function filteredSkillCount(shown: number, total: number): string {
+  return `${shown} of ${total}`
+}

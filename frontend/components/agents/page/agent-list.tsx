@@ -26,6 +26,13 @@ import type { AgentListData } from './use-agent-page-data'
 /** Where the folded choice is kept (per browser, like the Studio rail's). */
 export const LIST_FOLDED_KEY = 'automatos-agent-page-list-folded'
 
+/**
+ * PRD-291 US-406: the magnifier sits over the search box's left padding. The box (`Input`) has `backdrop-blur`,
+ * which makes it a stacking context painted above an earlier positioned sibling of z-index auto, so without a
+ * z-index of its own the icon was painted under the box and showed only as a blurred square.
+ */
+export const LIST_SEARCH_ICON_CLASS = 'pointer-events-none absolute left-2.5 top-2.5 z-10 h-4 w-4 text-muted-foreground'
+
 export interface AgentListBodyProps {
   readonly data: AgentListData
   readonly openAgentId: number | null
@@ -44,7 +51,7 @@ export function AgentListBody({ data, openAgentId, pinnedIds, onOpen }: AgentLis
       <div className="flex flex-col gap-2.5 border-b border-border px-3 pb-3">
         <label className="relative block">
           <span className="sr-only">{SEARCH_PLACEHOLDER}</span>
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Search className={LIST_SEARCH_ICON_CLASS} aria-hidden="true" data-testid="agent-list-search-icon" />
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={SEARCH_PLACEHOLDER}
             className="h-9 pl-8 text-sm" data-testid="agent-list-search" />
         </label>

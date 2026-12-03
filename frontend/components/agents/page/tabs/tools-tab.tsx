@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * PRD-291 §4.3 — the Tools tab: the PRD-286 picker, unchanged. A tick changes the page's settings form
+ * PRD-291 §4.3 — the Tools tab: the PRD-286 picker. A tick changes the page's settings form
  * (`assigned_tools`); the page's Save sends it as `tool_ids` with the agent's update. This tab calls nothing.
+ * §4.9a (US-405): no side column; the picker's `wide` lays the apps out as tiles that fill the tab's width.
  */
 import { useMemo } from 'react'
 import { Wrench } from 'lucide-react'
@@ -12,6 +13,7 @@ import { agentToolsOf } from '@/components/agents/tools-picker/agent-tool'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
+import { READABLE_CLASS } from '../tab-layout'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
 export default function ToolsTab() {
@@ -26,7 +28,7 @@ export default function ToolsTab() {
             <Wrench className="h-5 w-5 text-[hsl(var(--info))]" />
             {TOOLS_TITLE}
           </CardTitle>
-          <p className="text-sm text-muted-foreground">{TOOLS_HINT}</p>
+          <p className={`text-sm text-muted-foreground ${READABLE_CLASS}`} data-testid="tools-hint">{TOOLS_HINT}</p>
         </CardHeader>
         <CardContent>
           <AgentToolsPicker

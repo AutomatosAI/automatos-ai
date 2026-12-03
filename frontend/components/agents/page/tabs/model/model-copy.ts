@@ -55,6 +55,9 @@ export const PERMISSION_MODE_LABEL = 'Permission mode'
 export const PERMISSION_MODE_DEFAULT = "The workspace's default"
 
 export const SESSION_TOOLS_LABEL = 'Tickets for this agent can use these Automatos tools:'
+/** PRD-291 §4.9a: the side column of a session agent while its session tools are read, and when that read failed. */
+export const SESSION_TOOLS_LOADING = 'Loading session tools…'
+export const SESSION_TOOLS_FAILED = 'Could not read the session tools right now.'
 export const ADVANCED_TITLE = 'Advanced'
 
 export const ON = 'On'

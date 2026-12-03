@@ -9,11 +9,16 @@
  * Polling pauses while the tab is hidden: the sections (and so their reads and polls) are mounted only while the
  * tab is the open one. What the person chose (how many pages of activity and of reports) is kept here, and the read
  * cache keeps the answers, so coming back shows them at once.
+ *
+ * §4.9a (US-405), laid out from the tab's own width with no side column: the numbers in one wrapping row; Recent
+ * activity beside Reports; and, where rooms are on, Asks beside Replies in rooms. Each pair stacks, in that order,
+ * when the tab cannot give each section 26rem.
  */
 import { useState } from 'react'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { useAgentPage } from '../agent-page-context'
+import { TabPair } from '../tab-layout'
 import { AsksSection } from './activity/asks-section'
 import { PerformanceSections } from './activity/performance-sections'
 import { RecentActivity } from './activity/recent-activity'
@@ -32,10 +37,16 @@ export default function ActivityTab({ active }: AgentTabProps) {
       {active && (
         <>
           <PerformanceSections agentId={agentId} />
-          <RecentActivity agentId={agentId} pages={feedPages} onMore={() => setFeedPages((n) => n + 1)} />
-          <ReportsSection agentId={agentId} pages={reportPages} onMore={() => setReportPages((n) => n + 1)} />
-          {roomsOn && <AsksSection agentId={agentId} />}
-          {roomsOn && <RepliesSection agentId={agentId} />}
+          <TabPair>
+            <RecentActivity agentId={agentId} pages={feedPages} onMore={() => setFeedPages((n) => n + 1)} />
+            <ReportsSection agentId={agentId} pages={reportPages} onMore={() => setReportPages((n) => n + 1)} />
+          </TabPair>
+          {roomsOn && (
+            <TabPair>
+              <AsksSection agentId={agentId} />
+              <RepliesSection agentId={agentId} />
+            </TabPair>
+          )}
         </>
       )}
     </div>

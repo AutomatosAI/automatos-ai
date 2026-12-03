@@ -13,6 +13,7 @@ import {
   DESCRIPTION_LABEL, DESCRIPTION_PLACEHOLDER, NAME_LABEL, REQUIRED_HINT, RUNTIME_HINT, RUNTIME_LABEL, RUNTIME_WORDS,
   TAGS_LABEL, TAGS_PLACEHOLDER,
 } from './new-agent-copy'
+import { READABLE_CLASS } from '../tab-layout'
 import type { NewAgentValues } from './new-agent-model'
 
 const NAME_ID = 'new-agent-name'
@@ -80,7 +81,7 @@ export function RuntimeChoice({ value, onChange }: RuntimeChoiceProps) {
           </label>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">{RUNTIME_HINT}</p>
+      <p className={`text-xs text-muted-foreground ${READABLE_CLASS}`}>{RUNTIME_HINT}</p>
     </fieldset>
   )
 }

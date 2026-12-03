@@ -5,6 +5,8 @@
  * shown with rooms on, its four states in words and "Show more" sending `before`; each section's empty and failed
  * states leave the others standing; nothing is read while the tab is hidden; the old logs route is never called.
  */
+import { readdirSync, readFileSync, statSync } from 'fs'
+import path from 'path'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -47,6 +49,7 @@ vi.mock('@/components/activity/report-viewer', () => ({
 }))
 
 import ActivityTab from '../../activity-tab'
+import { READABLE_CLASS } from '../../../tab-layout'
 
 const PERFORMANCE = {
   success_rate: 96.4, average_response_time: 3.8, total_tasks: 1284, completed_tasks: 1238, failed_tasks: 46,
@@ -338,5 +341,100 @@ describe('the tab as a whole', () => {
     renderTab()
     await waitFor(() => expect(world.get).toHaveBeenCalled())
     expect(calledPaths().some((path) => path.includes('/logs'))).toBe(false)
+  })
+})
+
+// PRD-291 §4.9a (US-405): laid out from the tab's own width, with no side column. jsdom has no layout, so these
+// read structure, classes and inline styles, and the sources for viewport breakpoint classes.
+const VIEWPORT_BREAKPOINT = /(?:^|\s|["'`])(?:sm|md|lg|xl|2xl):/
+const TABS_DIR = path.resolve(__dirname, '..', '..')
+
+/** The Activity tab's own sources: activity-tab.tsx and every source file under activity/, tests left out. */
+function activitySources(dir: string = path.join(TABS_DIR, 'activity')): readonly string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) return name === '__tests__' ? [] : activitySources(full)
+    return /\.tsx?$/.test(name) ? [full] : []
+  })
+}
+
+function breakpointClassesUnder(root: Element): readonly string[] {
+  return [root, ...Array.from(root.querySelectorAll('*'))]
+    .flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/))
+    .filter((c) => /^(?:sm|md|lg|xl|2xl):/.test(c))
+}
+
+describe('the layout (§4.9a)', () => {
+  it('puts Summary, Tasks and Usage in one wrapping row, in that order, each group growing with its count', () => {
+    renderTab()
+    const row = within(section('summary')).getByTestId('activity-numbers')
+    expect(row).toHaveClass('flex', 'flex-wrap')
+    const groups = Array.from(row.children) as HTMLElement[]
+    expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual(['stat-row-summary', 'stat-row-tasks', 'stat-row-usage'])
+    expect(groups.map((group) => group.style.flexGrow)).toEqual(['3', '2', '4'])
+    expect(groups.map((group) => within(group).getAllByTestId('stat-cell').length)).toEqual([3, 2, 4])
+    expect(within(groups[1]).getByText('Tasks')).toBeTruthy()
+    expect(within(groups[2]).getByText('Usage')).toBeTruthy()
+  })
+
+  it("fills a group with its numbers, which wrap inside the group, and keeps a label and value inside its cell", () => {
+    renderTab()
+    const usage = within(section('summary')).getByTestId('stat-row-usage')
+    expect(within(usage).getByTestId('stat-cells')).toHaveClass('flex', 'flex-wrap')
+    for (const cell of within(usage).getAllByTestId('stat-cell')) {
+      expect(cell).toHaveClass('min-w-0', 'grow')
+    }
+    expect(within(usage).getByText('Total tokens used')).toHaveClass('break-words')
+    expect(within(usage).getByText('4.1M')).toHaveClass('break-words')
+  })
+
+  it('shares one pair between Recent activity and Reports; with rooms off there is no second pair', () => {
+    renderTab()
+    const pairs = screen.getAllByTestId('tab-pair')
+    expect(pairs).toHaveLength(1)
+    expect(Array.from(pairs[0].children)).toEqual([section('recent'), section('reports')])
+    expect(screen.queryByTestId('activity-section-asks')).toBeNull()
+  })
+
+  it('with rooms on, puts Asks beside Replies in rooms in a second pair, after the first', async () => {
+    world.rooms = true
+    renderTab()
+    const pairs = screen.getAllByTestId('tab-pair')
+    expect(pairs).toHaveLength(2)
+    expect(Array.from(pairs[0].children)).toEqual([section('recent'), section('reports')])
+    expect(Array.from(pairs[1].children)).toEqual([section('asks'), section('replies')])
+    expect(pairs[0].compareDocumentPosition(pairs[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await waitFor(() => expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4))
+  })
+
+  it('draws no side column, and its section hints are held to the readable measure', async () => {
+    world.rooms = true
+    renderTab()
+    expect(screen.queryByTestId('tab-columns')).toBeNull()
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+    const captions = screen.getAllByTestId('activity-caption')
+    expect(captions.length).toBeGreaterThanOrEqual(4)
+    for (const caption of captions) expect(caption).toHaveClass(READABLE_CLASS)
+    await waitFor(() => expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4))
+  })
+
+  it('draws nothing, and so no pair, while it is hidden', () => {
+    world.rooms = true
+    renderTab(false)
+    expect(screen.queryByTestId('tab-pair')).toBeNull()
+    expect(screen.queryByTestId('activity-numbers')).toBeNull()
+    expect(screen.getByTestId('agent-tab-activity').children).toHaveLength(0)
+  })
+
+  it('uses no viewport breakpoint class, in what it draws or in its sources', async () => {
+    world.rooms = true
+    renderTab()
+    await waitFor(() => expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4))
+    expect(breakpointClassesUnder(screen.getByTestId('agent-tab-activity'))).toEqual([])
+    const files = [path.join(TABS_DIR, 'activity-tab.tsx'), ...activitySources()]
+    const withBreakpoints = files
+      .filter((file) => VIEWPORT_BREAKPOINT.test(readFileSync(file, 'utf8')))
+      .map((file) => path.relative(TABS_DIR, file))
+    expect(withBreakpoints).toEqual([])
   })
 })

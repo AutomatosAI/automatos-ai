@@ -3,16 +3,19 @@
 /** PRD-291 §4.3 — the Capabilities list and the Skills list, each row as the Configure popup drew it. */
 import Link from 'next/link'
 import { ExternalLink, Sparkles, Terminal, Zap } from 'lucide-react'
+import { useState } from 'react'
 
 import {
   BROWSE_MARKETPLACE, EMPTY_PLUGINS_TEXT, EMPTY_PLUGINS_TITLE, EMPTY_SKILLS_HINT, EMPTY_SKILLS_TEXT,
-  MARKETPLACE_HREF, PLUGINS_FAILED, PLUGINS_LEAD, PLUGINS_TITLE, SKILLS_FAILED, SKILLS_LEAD, SKILLS_TITLE,
-  pluginCount, pluginMeta, skillCount, tokenEstimate,
+  MARKETPLACE_HREF, NO_SKILL_MATCHES, PLUGINS_FAILED, PLUGINS_LEAD, PLUGINS_TITLE, SKILLS_FAILED, SKILLS_LEAD,
+  SKILLS_TITLE, filteredSkillCount, pluginCount, pluginMeta, skillCount, tokenEstimate,
 } from './capabilities-copy'
-import { assignedTokens } from './capabilities-model'
+import { assignedTokens, filterRows, isFiltering } from './capabilities-model'
 import type { WorkspacePlugin, WorkspaceSkill } from './capabilities-model'
+import { SkillFilter } from './skill-filter'
 import { SwitchRow } from './switch-row'
 import { SwitchSection } from './switch-section'
+import type { SwitchSectionView } from './switch-section'
 import type { SwitchList } from './use-switch-list'
 
 interface ListProps<R, K> {
@@ -52,7 +55,7 @@ function NoSkills() {
 export function PluginList({ switches, canEdit }: ListProps<WorkspacePlugin, string>) {
   return (
     <SwitchSection
-      title={PLUGINS_TITLE} lead={PLUGINS_LEAD} list={switches.list} count={pluginCount}
+      title={PLUGINS_TITLE} lead={PLUGINS_LEAD} list={switches.list} count={pluginCount} countTestId="capability-count"
       tokens={assignedTokens} failedText={PLUGINS_FAILED} empty={<NoPlugins />} onRetry={switches.retry}
     >
       {(rows, on) => rows.map((plugin) => (
@@ -79,18 +82,42 @@ function skillMeta(skill: WorkspaceSkill) {
   )
 }
 
+const NO_HELD: ReadonlySet<number> = new Set<number>()
+
 export function SkillList({ switches, canEdit }: ListProps<WorkspaceSkill, number>) {
+  const [text, setText] = useState('')
+  const [onOnly, setOnOnly] = useState(false)
+  // Skills toggled while "On only" is active stay shown until the filter changes (text, or On only turned off).
+  const [held, setHeld] = useState<ReadonlySet<number>>(NO_HELD)
+  // View state only (D31): never saved, never in the page's draft, never changes which skills are on.
+  const view: SwitchSectionView<WorkspaceSkill, number> = {
+    rows: (rows, on) => filterRows(rows, on, text, onOnly, held),
+    active: isFiltering(text, onOnly),
+    count: filteredSkillCount,
+    toolbar: (
+      <SkillFilter
+        text={text} onOnly={onOnly}
+        onText={(next) => { setText(next); setHeld(NO_HELD) }}
+        onOnlyChange={(next) => { setOnOnly(next); setHeld(NO_HELD) }}
+      />
+    ),
+    noMatch: NO_SKILL_MATCHES,
+  }
+  const toggle = (id: number) => {
+    if (onOnly) setHeld((current) => new Set(current).add(id))
+    void switches.toggle(id)
+  }
   return (
     <SwitchSection
-      title={SKILLS_TITLE} lead={SKILLS_LEAD} list={switches.list} count={skillCount}
+      title={SKILLS_TITLE} lead={SKILLS_LEAD} list={switches.list} count={skillCount} view={view} countTestId="skill-count"
       tokens={assignedTokens} failedText={SKILLS_FAILED} empty={<NoSkills />} onRetry={switches.retry}
     >
       {(rows, on) => rows.map((skill) => (
         <SwitchRow
-          key={skill.id} rowId={`skill-${skill.id}`} name={skill.name} version={skill.version}
+          key={skill.id} rowId={`skill-${skill.id}`} name={skill.name} version={skill.version} tile
           category={skill.category} description={skill.description} meta={skillMeta(skill)}
           on={on.has(skill.id)} saved={savedOf(switches, skill.id)} canEdit={canEdit}
-          disabled={switches.saving} onToggle={() => { void switches.toggle(skill.id) }}
+          disabled={switches.saving} onToggle={() => toggle(skill.id)}
         />
       ))}
     </SwitchSection>

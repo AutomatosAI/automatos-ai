@@ -40,8 +40,11 @@ function SelectedChip() {
 export function PersonaRow({ persona, selected, open, prompt, onSelect, onToggleOpen }: PersonaRowProps) {
   const promptId = `persona-prompt-${persona.id}`
   return (
-    <li className={cn('rounded-lg border', selected ? 'border-foreground bg-card' : 'border-border')} data-testid="persona-row">
-      <div className="flex items-center gap-3 px-4 py-3.5">
+    <li
+      className={cn('min-w-0 self-start rounded-lg border', open && 'col-span-full', selected ? 'border-foreground bg-card' : 'border-border')}
+      data-testid="persona-row"
+    >
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
         <input
           type="radio"
           name="persona-choice"
@@ -50,8 +53,8 @@ export function PersonaRow({ persona, selected, open, prompt, onSelect, onToggle
           aria-label={persona.name}
           className="accent-foreground"
         />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+        <div className="min-w-[10rem] flex-1">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-foreground">{persona.name}</span>
             {persona.category && <Badge variant="outline" className="text-xs">{persona.category}</Badge>}
           </div>

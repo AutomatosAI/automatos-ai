@@ -26,7 +26,7 @@ vi.mock('../../../draft/settings-draft', () => ({
 vi.mock('@/components/agents/tools-picker/agent-tools-picker', () => ({
   AgentToolsPicker: (props: {
     selectedIds: readonly number[]; onChange: (u: (ids: readonly number[]) => number[]) => void
-    agentTools: readonly unknown[]; readOnly?: boolean
+    agentTools: readonly unknown[]; readOnly?: boolean; wide?: boolean
   }) => {
     world.picker(props)
     return (
@@ -38,6 +38,7 @@ vi.mock('@/components/agents/tools-picker/agent-tools-picker', () => ({
   },
 }))
 
+import { READABLE_CLASS } from '../../../tab-layout'
 import ToolsTab from '../../tools-tab'
 
 beforeEach(() => {
@@ -75,5 +76,16 @@ describe('ToolsTab', () => {
     expect(world.picker.mock.calls[0][0].readOnly).toBe(true)
     expect(screen.getByLabelText('Gmail')).toBeDisabled()
     expect(world.updateToolIds).not.toHaveBeenCalled()
+  })
+
+  // PRD-291 §4.9a (US-405): the apps fill the tab's width as tiles (the picker's `wide`, proved in
+  // tools-picker/__tests__/agent-tools-picker-tiles.test.tsx); the tab has no side column; its hint is held to
+  // the readable measure.
+  it('asks the picker for tiles that fill the width, draws no side column, and holds the hint to a readable width', () => {
+    render(<ToolsTab />)
+    expect(world.picker.mock.calls[0][0].wide).toBe(true)
+    expect(screen.queryByTestId('tab-columns')).toBeNull()
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+    expect(screen.getByTestId('tools-hint')).toHaveClass(READABLE_CLASS)
   })
 })

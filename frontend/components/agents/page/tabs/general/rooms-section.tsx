@@ -14,6 +14,7 @@ import { useQuery } from '@tanstack/react-query'
 import { listAgentRooms } from '@/lib/rooms/api'
 import { roomHref } from '@/lib/rooms/links'
 import type { RoomSummary } from '@/lib/rooms/types'
+import { READABLE_CLASS } from '../../tab-layout'
 import { SECTION_HEADING } from '../../tab-parts'
 import * as copy from './general-copy'
 
@@ -72,7 +73,7 @@ export function RoomsSection({ agentId, active }: RoomsSectionProps) {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="agent-general-rooms" data-testid="agent-rooms">
       <h2 id="agent-general-rooms" className={SECTION_HEADING}>{copy.ROOMS_HEADING}</h2>
-      <p className="text-xs text-muted-foreground">{copy.ROOMS_HELP}</p>
+      <p className={`text-xs text-muted-foreground ${READABLE_CLASS}`}>{copy.ROOMS_HELP}</p>
       <RoomsBody rooms={data} loading={isLoading} failed={isError} />
     </section>
   )

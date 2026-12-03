@@ -12,20 +12,30 @@ import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { ToolLogo } from '@/components/ui/tool-logo'
+import { cn } from '@/lib/utils'
 import type { PickerApp } from './agent-tool'
 import { NOT_CONNECTED } from './picker-copy'
 
-const ROW_CLASS = 'flex items-start space-x-3 p-3 bg-background/50 rounded-lg border border-border/50'
+const ROW_CLASS = 'flex min-w-0 items-start space-x-3 p-3 bg-background/50 rounded-lg border border-border/50'
+
+/**
+ * PRD-291 US-405: nothing leaves the tile at any tile width. The name may shrink (`min-w-0`) and wraps inside the
+ * room it has; the badge never shrinks; when the two cannot share a line the head wraps and the badge goes on the
+ * line below the name.
+ */
+const HEAD_CLASS = 'flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1'
+const NAME_CLASS = 'flex min-w-0 items-center gap-2 font-medium'
+const BADGE_FIT_CLASS = 'shrink-0 max-w-full'
 
 function AppText({ app, badge }: { app: PickerApp; badge: ReactNode }) {
   return (
-    <div className="flex flex-col space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium flex items-center gap-2">
-          <span className="flex items-center justify-center">
+    <div className="flex min-w-0 flex-col space-y-1">
+      <div className={HEAD_CLASS} data-testid="picker-app-head">
+        <span className={NAME_CLASS} data-testid="picker-app-name">
+          <span className="flex shrink-0 items-center justify-center">
             <ToolLogo name={app.displayName} logo={app.logo} size={20} showBackground={false} />
           </span>
-          {app.displayName}
+          <span className="min-w-0 break-words leading-snug">{app.displayName}</span>
         </span>
         {badge}
       </div>
@@ -50,9 +60,11 @@ interface AppTickRowProps {
 }
 
 function RowBadge({ app, notConnected, expired }: { app: PickerApp; notConnected: boolean; expired: boolean }) {
-  if (!notConnected) return <Badge variant="outline" className="text-xs scale-90">{app.provider}</Badge>
+  if (!notConnected) {
+    return <Badge variant="outline" className={`text-xs scale-90 ${BADGE_FIT_CLASS}`} data-testid="picker-app-badge">{app.provider}</Badge>
+  }
   return (
-    <Badge variant="outline" className="text-xs scale-90 border-warning/40 text-warning">
+    <Badge variant="outline" className={`text-xs scale-90 border-warning/40 text-warning ${BADGE_FIT_CLASS}`} data-testid="picker-app-badge">
       {expired ? SIGN_IN_EXPIRED : NOT_CONNECTED}
     </Badge>
   )
@@ -70,7 +82,7 @@ export function AppTickRow({ app, inputId, checked, onToggle, notConnected = fal
     >
       <Checkbox id={inputId} checked={checked} onCheckedChange={() => onToggle(app)} disabled={disabled} className="mt-1" aria-label={app.displayName} />
       <div className="flex-1 min-w-0 space-y-2">
-        <Label htmlFor={inputId} className={disabled ? undefined : 'cursor-pointer'}>
+        <Label htmlFor={inputId} className={cn('block min-w-0', !disabled && 'cursor-pointer')}>
           <AppText app={app} badge={badge} />
         </Label>
         {connect}

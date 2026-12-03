@@ -6,6 +6,8 @@
  */
 import type { ReactNode } from 'react'
 
+import { TileGrid } from '@/components/agents/page/tab-layout'
+import type { TileSize } from '@/components/agents/page/tab-layout'
 import { cn } from '@/lib/utils'
 import type { PickerApp } from './agent-tool'
 import { NO_MATCHES, SEARCHING, SEARCH_FAILED, SEARCH_HINT } from './picker-copy'
@@ -16,6 +18,8 @@ import type { PickerSearch } from './use-picker-search'
 interface SearchResultsProps {
   readonly search: PickerSearch
   readonly connectFor: (app: PickerApp) => ReactNode
+  /** The matches' tile size: the same as the apps' (PRD-291 §4.9a). */
+  readonly tile: TileSize
 }
 
 function SearchLine({ text }: { text: string }) {
@@ -30,15 +34,15 @@ const SEARCH_LINES = {
 } as const
 
 /** Nothing until a letter is typed; a hint for one; then searching, the matches, or why there are none. */
-export function SearchResults({ search, connectFor }: SearchResultsProps) {
+export function SearchResults({ search, connectFor, tile }: SearchResultsProps) {
   if (search.state === 'empty') return null
   if (search.state !== 'matches') return <SearchLine text={SEARCH_LINES[search.state]} />
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="picker-matches">
+    <TileGrid tile={tile} testId="picker-matches">
       {search.matches.map((app) => (
         <MatchRow key={app.name} app={app} connect={connectFor(app)} />
       ))}
-    </div>
+    </TileGrid>
   )
 }
 

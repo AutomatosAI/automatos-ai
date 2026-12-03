@@ -2,10 +2,11 @@
  * PRD-291 US-103, US-105, US-108 — the Heartbeat tab over the page's real draft registry and a double of
  * apiClient: the part is dirty only after a change, Save sends the drawn fields and no channel_id (D22: the
  * API no longer carries it), a failed load registers nothing and Retry reads again, Run now succeeds or says
- * it failed, and a viewer reads text and changes nothing.
+ * it failed, and a viewer reads text and changes nothing. §4.9a (US-403): the settings are the main column,
+ * Run now and the last result the side, for an editor and a viewer; no side is drawn when it would be empty.
  */
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const world = vi.hoisted(() => ({
@@ -47,6 +48,9 @@ vi.mock('../../../agent-page-context', () => ({
 
 import { DraftProvider, useDraft } from '../../../draft/draft-registry'
 import HeartbeatTab from '../../heartbeat-tab'
+
+/** The main column's cap when it has no side (`tab-layout.tsx`). */
+const MAIN_ALONE_CAP = 'max-w-[48rem]'
 
 const STORED = {
   enabled: true, interval_minutes: 60, inherit_active_hours: true, active_hours_start: '08:00',
@@ -221,6 +225,88 @@ describe('Run now', () => {
     expect(await screen.findByText(/uses the saved settings/)).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
     expect(await screen.findByRole('alert')).toHaveTextContent('did not run')
+  })
+})
+
+// PRD-291 §4.9a, US-403: the settings in the main column (the card), Run now and the last result in the side.
+describe('main and side', () => {
+  const main = () => screen.getByTestId('tab-main')
+  const side = () => screen.getByTestId('tab-side')
+  const enableSwitch = () => screen.getByRole('switch', { name: 'Enable Heartbeat' })
+
+  it('an editor: the card and every field in main; Run now and the last result in the side', async () => {
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(within(main()).getByTestId('heartbeat-editor')).toBeInTheDocument()
+    expect(within(main()).getByText('Agent Heartbeat')).toBeInTheDocument()
+    for (const label of ['Enable Heartbeat', 'Heartbeat Prompt', 'Auto-Act on Findings']) {
+      expect(within(main()).getByLabelText(label)).toBeInTheDocument()
+    }
+    for (const label of ['Interval', 'Active Hours', 'Report To']) {
+      expect(within(main()).getByText(label)).toBeInTheDocument()
+    }
+    expect(within(main()).getByRole('option', { name: 'Auto (assign task)' })).toBeInTheDocument()
+    expect(within(main()).getByTestId('heartbeat-report-help')).toBeInTheDocument()
+    expect(within(side()).getByText('Run Now')).toBeInTheDocument()
+    expect(await within(side()).findByTestId('heartbeat-last-result')).toHaveTextContent('All quiet')
+    expect(within(main()).queryByText('Run Now')).toBeNull()
+    expect(within(main()).queryByTestId('heartbeat-last-result')).toBeNull()
+  })
+
+  it('a viewer: the read view in main, the last result in the side, and no Run now', async () => {
+    world.canEdit = false
+    renderTab()
+    expect(await within(await screen.findByTestId('tab-main')).findByTestId('heartbeat-read-view')).toHaveTextContent('check mail')
+    expect(within(side()).getByTestId('heartbeat-last-result')).toHaveTextContent('All quiet')
+    expect(screen.queryByText('Run Now')).toBeNull()
+  })
+
+  it('a viewer of a heartbeat that never ran: the columns with the card alone, held to a card width, no side', async () => {
+    world.canEdit = false
+    world.last = null
+    renderTab()
+    const readView = await screen.findByTestId('heartbeat-read-view')
+    await waitFor(() => expect(world.api.get).toHaveBeenCalledWith('/api/heartbeat/agents/12/last'))
+    expect(screen.getByTestId('tab-columns')).toContainElement(main())
+    expect(main()).toContainElement(readView)
+    expect(main()).toHaveClass(MAIN_ALONE_CAP)
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+  })
+
+  it('off and never run: no side; turning it on puts Run now in the side, beside the same card, keeping focus', async () => {
+    world.config = { ...STORED, enabled: false }
+    world.last = null
+    renderTab()
+    const editor = await screen.findByTestId('heartbeat-editor')
+    expect(main()).toContainElement(editor)
+    expect(main()).toHaveClass(MAIN_ALONE_CAP)
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+    expect(screen.queryByText('Run Now')).toBeNull()
+    const toggle = enableSwitch()
+    toggle.focus()
+    fireEvent.click(toggle)
+    expect(within(await screen.findByTestId('tab-side')).getByText('Run Now')).toBeInTheDocument()
+    expect(within(main()).getByLabelText('Heartbeat Prompt')).toBeInTheDocument()
+    expect(screen.getByTestId('heartbeat-editor')).toBe(editor)
+    expect(enableSwitch()).toBe(toggle)
+    expect(toggle).toHaveFocus()
+    expect(main()).not.toHaveClass(MAIN_ALONE_CAP)
+    expect(dirty()).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(screen.queryByTestId('tab-side')).toBeNull())
+    expect(enableSwitch()).toBe(toggle)
+    expect(toggle).toHaveFocus()
+  })
+
+  it('loading and a failed read are drawn once, in the card, with no side', async () => {
+    world.configFails = true
+    renderTab()
+    expect(screen.getAllByText('Loading heartbeat settings')).toHaveLength(1)
+    expect(screen.getByTestId('tab-main')).toHaveClass(MAIN_ALONE_CAP)
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+    expect(await screen.findAllByTestId('heartbeat-load-failed')).toHaveLength(1)
+    expect(screen.getByText('Agent Heartbeat')).toBeInTheDocument()
+    expect(screen.queryByTestId('tab-side')).toBeNull()
   })
 })
 

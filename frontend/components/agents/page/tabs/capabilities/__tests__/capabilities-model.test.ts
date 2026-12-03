@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  assignedPluginIdsOf, assignedSkillIdsOf, assignedTokens, itemsOf, toggled, workspacePluginsOf, workspaceSkillsOf,
+  assignedPluginIdsOf, assignedSkillIdsOf, assignedTokens, filterRows, isFiltering, itemsOf, toggled,
+  workspacePluginsOf, workspaceSkillsOf,
 } from '../capabilities-model'
 
 describe('the plugin reads', () => {
@@ -66,5 +67,52 @@ describe('toggled', () => {
     expect([...toggled(before, 'b2')]).toEqual(['a1', 'b2'])
     expect([...toggled(before, 'a1')]).toEqual([])
     expect([...before]).toEqual(['a1'])
+  })
+})
+
+describe('filterRows (the Skills filter, D31)', () => {
+  const rows = [
+    { id: 1, name: 'Approval policy', description: 'Who signs what.' },
+    { id: 2, name: 'Brand voice', description: 'Tone of every APPROVAL letter' },
+    { id: 3, name: 'Tax rules', description: null },
+  ]
+  const on = new Set([2, 3])
+  const ids = (found: readonly { id: number }[]) => found.map((row) => row.id)
+
+  it('shows every row with no text and On only off', () => {
+    expect(ids(filterRows(rows, on, '', false))).toEqual([1, 2, 3])
+    expect(ids(filterRows(rows, on, '   ', false))).toEqual([1, 2, 3])
+  })
+
+  it('matches the name or the description, anywhere, whatever the case and the spaces around it', () => {
+    expect(ids(filterRows(rows, on, '  APPROVAL ', false))).toEqual([1, 2])
+    expect(ids(filterRows(rows, on, 'ax ru', false))).toEqual([3])
+  })
+
+  it('with On only shows just the rows that are on, and with both applies both', () => {
+    expect(ids(filterRows(rows, on, '', true))).toEqual([2, 3])
+    expect(ids(filterRows(rows, on, 'approval', true))).toEqual([2])
+  })
+
+  it('with On only keeps a held row that is off, still subject to the text, and ignores held without On only', () => {
+    const held = new Set([1])
+    expect(ids(filterRows(rows, on, '', true, held))).toEqual([1, 2, 3])
+    expect(ids(filterRows(rows, on, 'brand', true, held))).toEqual([2])
+    expect(ids(filterRows(rows, on, 'policy', true, held))).toEqual([1])
+    expect(ids(filterRows(rows, on, '', false, held))).toEqual([1, 2, 3])
+    expect([...held]).toEqual([1])
+  })
+
+  it('returns nothing when nothing matches, and never changes its arguments', () => {
+    expect(filterRows(rows, on, 'zzz', false)).toEqual([])
+    expect([...on]).toEqual([2, 3])
+    expect(rows).toHaveLength(3)
+  })
+
+  it('says a filter is active only for some text or On only', () => {
+    expect(isFiltering('', false)).toBe(false)
+    expect(isFiltering('  ', false)).toBe(false)
+    expect(isFiltering('a', false)).toBe(true)
+    expect(isFiltering('', true)).toBe(true)
   })
 })

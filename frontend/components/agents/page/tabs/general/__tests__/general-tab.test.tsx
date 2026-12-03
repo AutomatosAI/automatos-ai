@@ -282,3 +282,77 @@ describe('the General tab: rooms', () => {
     expect(screen.getByLabelText('Agent name')).toHaveValue('Invoice Desk')
   })
 })
+
+/** The ids of the test-id'd sections inside an area, in document order. */
+function sectionsIn(area: HTMLElement): string[] {
+  return Array.from(area.querySelectorAll<HTMLElement>('section')).map((section) => section.getAttribute('aria-labelledby') ?? '')
+}
+
+describe('the General tab: main and side columns (PRD-291 §4.9a)', () => {
+  it('puts About in the main column and Facts, Share, Rooms, Delete in the side, in that order', async () => {
+    world.rooms = true
+    renderTab()
+    await screen.findByText('This agent is not in any of your rooms.')
+    expect(sectionsIn(screen.getByTestId('tab-main'))).toEqual(['agent-general-about'])
+    expect(sectionsIn(screen.getByTestId('tab-side'))).toEqual([
+      'agent-general-facts', 'agent-general-share', 'agent-general-rooms', 'agent-general-delete',
+    ])
+    expect(within(screen.getByTestId('tab-main')).getByLabelText('Agent name')).toBeInTheDocument()
+  })
+
+  it('leaves Rooms out of the side while rooms are off', () => {
+    renderTab()
+    expect(sectionsIn(screen.getByTestId('tab-side'))).toEqual([
+      'agent-general-facts', 'agent-general-share', 'agent-general-delete',
+    ])
+  })
+
+  it('gives a viewer Facts, and Rooms where rooms are on, with no Share and no Delete', async () => {
+    world.canEdit = false
+    world.rooms = true
+    renderTab()
+    await screen.findByText('This agent is not in any of your rooms.')
+    expect(sectionsIn(screen.getByTestId('tab-main'))).toEqual(['agent-general-about'])
+    expect(sectionsIn(screen.getByTestId('tab-side'))).toEqual(['agent-general-facts', 'agent-general-rooms'])
+  })
+
+  it('gives a viewer only Facts while rooms are off', () => {
+    world.canEdit = false
+    renderTab()
+    expect(sectionsIn(screen.getByTestId('tab-side'))).toEqual(['agent-general-facts'])
+  })
+
+  it('pairs Name with Job title and Category with Tags by the main column\'s room, not the window\'s', () => {
+    renderTab()
+    const identity = within(screen.getByTestId('agent-general-identity-pair'))
+    expect(identity.getByLabelText('Agent name')).toBeInTheDocument()
+    expect(identity.getByLabelText('Job title')).toBeInTheDocument()
+    const filing = within(screen.getByTestId('agent-general-filing-pair'))
+    expect(filing.getByRole('option', { name: 'Research' })).toBeInTheDocument()
+    expect(filing.getByLabelText('Tags')).toBeInTheDocument()
+    const about = screen.getByTestId('tab-main')
+    expect(about.innerHTML).not.toMatch(/(?:^|[\s"])(?:sm|md|lg|xl|2xl):/)
+  })
+
+  it('reads Facts as rows with no viewport breakpoint, every fact and the id with its Copy', () => {
+    renderTab()
+    const facts = screen.getByTestId('agent-facts')
+    expect(facts.outerHTML).not.toMatch(/(?:^|[\s"])(?:sm|md|lg|xl|2xl):/)
+    const within_ = within(facts)
+    for (const label of ['Type', 'Created', 'Last updated', 'Agent ID']) {
+      expect(within_.getByText(label)).toBeInTheDocument()
+    }
+    const id = screen.getByTestId('agent-id')
+    expect(id).toHaveAttribute('title', 'agt_7f3c9a21')
+    expect(within_.getByRole('button', { name: 'Copy agent ID' })).toBeInTheDocument()
+  })
+
+  it('stacks Share and Delete: no viewport breakpoint, the button after the words', () => {
+    renderTab()
+    for (const id of ['agent-share', 'agent-delete']) {
+      const section = screen.getByTestId(id)
+      expect(section.className).not.toMatch(/(?:^|\s)(?:sm|md|lg|xl|2xl):/)
+      expect(section).toHaveClass('flex-col')
+    }
+  })
+})

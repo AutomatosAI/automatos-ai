@@ -6,6 +6,7 @@
  */
 import { useMemo } from 'react'
 
+import { READABLE_CLASS } from '../../tab-layout'
 import { PREDEFINED_TIP } from './persona-copy'
 import { personaRefusal } from './persona-model'
 import type { AgentPersonaRead, PersonaChoice } from './persona-model'
@@ -50,7 +51,7 @@ export function PersonaForm({ agentId, read, list, refetch }: PersonaFormProps) 
         <div className="flex flex-col gap-3">
           <PersonaList list={list} selectedId={draft.personaId} prompts={prompts} onSelect={choosePersona} />
           {refusal && <p role="alert" className="text-xs text-destructive">{refusal}</p>}
-          {draft.personaId && <p className="text-xs italic text-muted-foreground">{PREDEFINED_TIP}</p>}
+          {draft.personaId && <p className={`text-xs italic text-muted-foreground ${READABLE_CLASS}`}>{PREDEFINED_TIP}</p>}
         </div>
       )}
       {draft.mode === 'custom' && (

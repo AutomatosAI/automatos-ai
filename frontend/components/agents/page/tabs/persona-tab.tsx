@@ -12,7 +12,7 @@ import { PersonaForm } from './persona/persona-form'
 import { PersonaReadView } from './persona/persona-read-view'
 import { usePersonaReads } from './persona/use-persona-load'
 
-const TAB_BODY = 'flex max-w-[720px] flex-col gap-6'
+const TAB_BODY = 'flex flex-col gap-6'
 
 /** Takes the tab's `AgentTabProps` and reads none of them: nothing on it polls. */
 export default function PersonaTab() {
