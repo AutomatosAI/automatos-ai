@@ -436,7 +436,7 @@ def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
     provider the lock holds (Bedrock, or the install's own model server).
 
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
-    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Models
     page sends only the override it switches, so another stale override left on never blocks it.
     The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
     """

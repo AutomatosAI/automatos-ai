@@ -98,7 +98,7 @@ def forget_every_check(monkeypatch) -> None:
 
 def add_workspace(db: Any, *, own_server: bool = False, name: str = "Studio", address: str = SAVED) -> UUID:
     """A workspace; with ``own_server`` it has saved its own model server (an active key with an
-    address, the override switched on), as Settings → Model keys saves it."""
+    address, the override switched on), as Settings → Models saves it."""
     workspace_id = uuid4()
     settings = {"byok_overrides": {OWN: True}} if own_server else {}
     db.add(Workspace(id=workspace_id, name=name, slug=f"ws-{workspace_id.hex[:8]}", is_active=True, settings=settings))

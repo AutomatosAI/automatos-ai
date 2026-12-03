@@ -60,7 +60,7 @@ TOO_MANY = (f"This workspace has named {MAX_DEPLOYMENTS_PER_WORKSPACE} deploymen
             "Remove one it no longer uses first.")
 BASE_MODEL_REQUIRED = "Say which model this deployment runs, for example gpt-4o."
 # A deployment is named only on the workspace's own Azure key: its name and its model are the resource owner's.
-NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Model keys, with Use my key on, first."
+NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Models, with Use my key on, first."
 NO_OWN_KEY_KEYS_KEPT_TO_INSTALL = ("A deployment is named on a workspace's own Azure OpenAI key, and this "
                                    "install's administrator sets the keys.")
 

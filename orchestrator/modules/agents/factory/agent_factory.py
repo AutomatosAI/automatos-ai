@@ -50,7 +50,7 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
         return ValueError(not_set_up)
     return ValueError(
         f"No API key available for {provider}. "
-        f"Add one in Settings → Model keys, or set platform fallback "
+        f"Add one in Settings → Models, or set platform fallback "
         f"({provider.upper()}_API_KEY env var on the API service)."
     )
 

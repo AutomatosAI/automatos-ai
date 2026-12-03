@@ -17,7 +17,7 @@ in the catalogue read (``GET /api/marketplace/llm/catalog``) and in both saves
 - no query is added per model.
 
 In-memory SQLite over the real tables, the real callable rule (``helpers_prd287_w3_read``), the workspace's
-Azure key as Settings → Model keys saves it (``helpers_prd287_w2_azure``), the install's Azure key and
+Azure key as Settings → Models saves it (``helpers_prd287_w2_azure``), the install's Azure key and
 endpoint (``helpers_prd287_w3_install_azure``).
 """
 from __future__ import annotations

@@ -56,8 +56,8 @@ MAX_SIZE_TOKENS = 10_000_000
 # added is never refused because of it: only a found model is remembered.
 FOUND_TTL_SECONDS = 30.0
 
-NO_SERVER = "Add your model server in Settings → Model keys first."
-KEY_UNREADABLE = "Your model server's key could not be read. Save it again in Settings → Model keys."
+NO_SERVER = "Add your model server in Settings → Models first."
+KEY_UNREADABLE = "Your model server's key could not be read. Save it again in Settings → Models."
 CHECK_FAILED = "The models on your own model server could not be checked just now. Try again."
 NOT_YOURS = "That model is not on your own model server."
 NAME_FIXED = "A model's name can't be changed. Remove it and add it again under the new name."
@@ -65,9 +65,9 @@ ALREADY_ADDED = "{model_id} is already added."
 NO_WORKSPACE = "A model on a workspace's own model server needs that workspace's id."
 NAME_HAS_CONTROL_CHARACTERS = "A model's name can't contain control characters such as line breaks or tabs."
 NOT_NAMED = ("{model_id} has not been named for {label} in this workspace. Name it, and say which model it "
-             "runs, in Settings → Model keys.")
+             "runs, in Settings → Models.")
 NOT_ON_OWN_KEY = ("{model_id} is a deployment this workspace named on its own {label} key, and that key is "
-                  "not in use. Add it, with Use my key on, in Settings → Model keys.")
+                  "not in use. Add it, with Use my key on, in Settings → Models.")
 NAMED_CHECK_FAILED = ("Whether {model_id} is a deployment this workspace named could not be checked just now. "
                       "Try again.")
 CONTROL_CATEGORY = "Cc"  # Unicode's control characters
@@ -252,7 +252,7 @@ def not_added_sentence(model_id: str, on_workspace_server: bool) -> str:
     """Why a call or a save for ``model_id`` is refused: it has no row for its server."""
     if on_workspace_server:
         return (f"The model {model_id} has not been added to your own model server. "
-                "Add it in Settings → Model keys → Models.")
+                "Add it in Settings → Models → Your own model server → Models.")
     return f"The model {model_id} is not in this install's list of models on its own server (OWN_MODEL_MODELS)."
 
 

@@ -68,7 +68,7 @@ def azure_callable(monkeypatch, is_callable: bool = True) -> None:
 
 
 def give_own_azure_key(db: Any, workspace_id: Any, *, switched_on: bool = True, provider: str = AZURE) -> None:
-    """The workspace's own key for ``provider`` with its endpoint, as Settings → Model keys saves it, and
+    """The workspace's own key for ``provider`` with its endpoint, as Settings → Models saves it, and
     its "use my key" switch set to ``switched_on``."""
     db.add(UserApiKey(workspace_id=workspace_id, provider=provider, encrypted_key=AZURE_KEY_VALUE,
                       base_url=AZURE_ENDPOINT, display_name="Our Azure", is_active=True))
