@@ -51,6 +51,7 @@ import ActivityTab from '../../activity-tab'
 const PERFORMANCE = {
   success_rate: 96.4, average_response_time: 3.8, total_tasks: 1284, completed_tasks: 1238, failed_tasks: 46,
   average_tokens_per_task: 3190, total_tokens_used: 4_100_000, total_cost: 38.2, total_requests: 2977,
+  // The API no longer sends these three (US-304). They stay here: the test below proves the tab draws none of them.
   uptime_percentage: 99.8, average_memory_usage: 0, average_cpu_usage: 0,
 }
 

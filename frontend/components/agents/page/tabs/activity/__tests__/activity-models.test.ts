@@ -26,6 +26,7 @@ const ANSWER = {
   total_tokens_used: 4_100_000,
   total_cost: 38.2,
   total_requests: 2977,
+  // The API no longer sends these three (US-304). They stay here: they are what "and nothing else" is proved against.
   uptime_percentage: 99.8,
   average_memory_usage: 0,
   average_cpu_usage: 0,
