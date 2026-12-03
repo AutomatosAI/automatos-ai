@@ -21,7 +21,12 @@ from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
-from core.services.api_key_service import ApiKeyService, KeyTakesNoModelList, ModuleKeyRevokeRefused
+from core.services.api_key_service import (
+    ApiKeyService,
+    KeyTakesNoModelList,
+    ModuleKeyListRefused,
+    ModuleKeyRevokeRefused,
+)
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -274,7 +279,7 @@ def update_api_key_model_list(
 ) -> ApiKeyListItem:
     """PRD-287 US-408: replace a server key's model allow-list (null clears it). Gated as creating a key is: the
     list widens what a standing credential may ask for. Another workspace's key, a revoked key and an unknown id
-    are the same 404; a key that is not a server key is 422. Nothing else on the key changes."""
+    are the same 404; a key that is not a server key is 422; a module's key is 409. Nothing else on the key changes."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
@@ -284,6 +289,8 @@ def update_api_key_model_list(
         )
     except KeyTakesNoModelList as refused:
         raise HTTPException(422, refused.message) from None
+    except ModuleKeyListRefused as refused:  # PRD-288 D17: the module sets its key's list, as it revokes it
+        raise HTTPException(409, refused.message) from None
     if updated is None:
         raise HTTPException(404, "API key not found")
 

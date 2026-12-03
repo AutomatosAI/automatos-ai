@@ -44,6 +44,8 @@ KEY_TAKES_NO_MODEL_LIST = "Only a server key has a model allow-list; this key is
 # PRD-288 D17: a module's key is revoked by switching its module off, never on its own.
 MODULE_KEY_REVOKE_REFUSED = ("This key belongs to the module {module}. Switch the module off in Settings › Modules "
                              "to revoke it.")
+# PRD-288 D17, PRD-287 US-408: a module's key keeps the list its module gave it.
+MODULE_KEY_LIST_REFUSED = "This key belongs to the module {module}, which sets its list of models."
 
 
 def _hash_key(raw_key: str) -> str:
@@ -107,6 +109,15 @@ class ModuleKeyRevokeRefused(Exception):
     def __init__(self, module_id: str) -> None:
         self.module_id = module_id
         self.message = MODULE_KEY_REVOKE_REFUSED.format(module=module_id)
+        super().__init__(self.message)
+
+
+class ModuleKeyListRefused(Exception):
+    """A module's key asked to take another model allow-list: its module sets it (PRD-288 D17, PRD-287 US-408)."""
+
+    def __init__(self, module_id: str) -> None:
+        self.module_id = module_id
+        self.message = MODULE_KEY_LIST_REFUSED.format(module=module_id)
         super().__init__(self.message)
 
 
@@ -315,7 +326,8 @@ class ApiKeyService:
 
         Only a key of *workspace_id* that is still active is found: another workspace's key, a revoked key and
         an unknown id all answer None, and nothing changes. A key that is not a server key raises
-        ``KeyTakesNoModelList``. Nothing else on the key is written. Returns the key as the list shows it.
+        ``KeyTakesNoModelList``, and a key a module owns raises ``ModuleKeyListRefused``, as its revoke is
+        refused. Nothing else on the key is written. Returns the key as the list shows it.
         """
         record: Optional[SdkApiKey] = (
             db.query(SdkApiKey)
@@ -328,6 +340,8 @@ class ApiKeyService:
         )
         if record is None:
             return None
+        if record.module_id:
+            raise ModuleKeyListRefused(record.module_id)
         if record.key_type != SERVER_KEY_TYPE:
             raise KeyTakesNoModelList(record.key_type)
 

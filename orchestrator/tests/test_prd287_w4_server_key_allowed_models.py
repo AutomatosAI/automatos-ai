@@ -40,7 +40,11 @@ from consumers.chatbot.lean_request import (
     ALLOW_LIST_MODEL_ID_MAX_CHARS,
     ALLOW_LIST_PROVIDER_MAX_CHARS,
 )
-from core.services.api_key_service import KEY_TAKES_NO_MODEL_LIST, ApiKeyService
+from core.services.api_key_service import (
+    KEY_TAKES_NO_MODEL_LIST,
+    MODULE_KEY_LIST_REFUSED,
+    ApiKeyService,
+)
 
 ORCH = Path(__file__).resolve().parents[1]
 KEYS = "/api/api-keys"
@@ -236,6 +240,22 @@ def test_a_key_that_is_not_a_server_key_takes_no_list(new_session, workspaces, c
     refused = _patch(new_session, _clerk(workspaces.ws), public, {"model_allow_list": HAIKU})
     assert (refused.status_code, refused.json()["detail"]) == (422, KEY_TAKES_NO_MODEL_LIST.format(key_type="public"))
     assert _stored(new_session, public)["model_allow_list"] is None
+
+
+def test_a_key_a_module_owns_keeps_its_list(new_session, workspaces, caller):
+    key_id = _mint(new_session, workspaces.ws)
+    s = new_session()
+    try:
+        s.execute(text("UPDATE sdk_api_keys SET module_id = 'crew' WHERE id = CAST(:id AS uuid)"), {"id": key_id})
+        s.commit()
+    finally:
+        s.close()
+    before = _stored(new_session, key_id)
+
+    refused = _patch(new_session, _clerk(workspaces.ws), key_id, {"model_allow_list": SONNET})
+
+    assert (refused.status_code, refused.json()["detail"]) == (409, MODULE_KEY_LIST_REFUSED.format(module="crew"))
+    assert _stored(new_session, key_id) == before
 
 
 @pytest.mark.parametrize("body", [
