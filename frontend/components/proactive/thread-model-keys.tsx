@@ -37,7 +37,7 @@ export interface ThreadModelKeysProps {
   readonly className?: string
 }
 
-interface Notice {
+export interface Notice {
   kind: string
   title: string
   line: string
