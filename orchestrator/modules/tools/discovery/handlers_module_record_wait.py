@@ -1,7 +1,7 @@
 """``platform_get_module_record``: read one record, and wait for a field to leave a value (PRD-290 §5.3, US-104).
 
 The read is ``GET /records/{type}/{record_id}`` as the person who asked (``reach.readable``, ``reach.record_of``,
-``reach.shown_record``), while the module is on in the workspace. With ``wait_seconds`` and ``field`` it reads the
+``reach.shown_one``), while the module is on in the workspace. With ``wait_seconds`` and ``field`` it reads the
 record again every ``POLL_SECONDS`` until that field leaves ``while_value`` (by default the value it held on the
 first read), or until the wait, cut to ``config.MODULE_RECORD_WAIT_MAX_SECONDS``, runs out; the answer says which
 happened, in a sentence.
@@ -110,7 +110,7 @@ def _read_once(bind: Any, workspace_id: Any, params: Mapping[str, Any], address:
         target, record_type = reach.readable(session, workspace_id, caller, address[0], address[1])
         require_on(target)
         record = reach.record_of(session, target, record_type, params.get("record_id"))
-        shown = reach.shown_record(target, record_type, record)
+        shown = reach.shown_one(session, target, record_type, record)
         if wait is not None:
             _seen_field(target, record_type, shown, wait.field)
         return shown

@@ -2,7 +2,7 @@
 
 /**
  * PRD-288 §11.4 and §11.7 — what every component of a described page needs besides its own properties:
- * the module's id and row, its records answer (null when it could not be read), its pages by id, the
+ * the module's id and row, the page's id, its records answer (null when it could not be read), its pages by id, the
  * record the address names, and the document's components by id. Given once by the page
  * (./described-page.tsx); each component reads it with `useDescribedPage`.
  */
@@ -15,6 +15,8 @@ import type { ModulePartPage, ModuleRow } from '@/lib/modules/types'
 
 export interface DescribedPageScope {
   readonly moduleId: string
+  /** The page's id: a room or ticket button asks the server what it opens on this page (PRD-290 §5.6). */
+  readonly pageId: string
   readonly row: ModuleRow
   readonly records: RecordsAnswer | null
   readonly pages: ReadonlyMap<string, ModulePartPage>

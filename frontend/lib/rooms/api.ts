@@ -7,9 +7,11 @@ import { apiClient } from '@/lib/api-client'
 import type {
   AgentAsksPage,
   CreateRoomInput,
+  CreatedRoom,
   MemberType,
   NewRoomMember,
   Room,
+  RoomKindOption,
   RoomMessagesPage,
   RoomSearchResult,
   RoomSummary,
@@ -52,8 +54,14 @@ export function getRoomMessages(roomId: string, before: string | null = null): P
   return apiClient.get<RoomMessagesPage>(`${roomMessagesPath(roomId)}${query}`)
 }
 
-export function createRoom(input: CreateRoomInput): Promise<Room> {
-  return apiClient.post<Room>(ROOMS_PATH, { title: input.title, roomKind: input.roomKind, members: input.members })
+export function createRoom(input: CreateRoomInput): Promise<CreatedRoom> {
+  return apiClient.post<CreatedRoom>(ROOMS_PATH, { title: input.title, roomKind: input.roomKind, members: input.members })
+}
+
+/** PRD-290 §5.4 — the kinds a room can be made of here: core's, then those of the modules on in the workspace. */
+export async function listRoomKinds(): Promise<readonly RoomKindOption[]> {
+  const answer = await apiClient.get<{ kinds: RoomKindOption[] }>(`${ROOMS_PATH}/kinds`)
+  return answer?.kinds ?? []
 }
 
 export function renameRoom(roomId: string, title: string): Promise<Room> {

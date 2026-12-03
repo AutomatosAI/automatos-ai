@@ -418,5 +418,6 @@ def test_a_type_is_viewed_with_its_fields():
     assert {key: view[key] for key in ("name", "label", "title", "evidence")} == {
         "name": "incident", "label": "Incident", "title": "summary", "evidence": False}
     assert view["fields"][1] == {"name": "severity", "label": "Severity", "type": "choice", "required": True,
-                                 "sensitive": False, "choices": ["low", "medium", "high"], "of": None}
+                                 "sensitive": False, "choices": ["low", "medium", "high"], "of": None,
+                                 "written_by": None}
     assert store.served is served

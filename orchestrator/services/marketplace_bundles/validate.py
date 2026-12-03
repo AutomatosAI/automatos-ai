@@ -194,6 +194,20 @@ def _check_scalars(value: Any, spec: Spec, where: str) -> None:
         _check_scalar(item, spec, f"{where}[{index}]")
 
 
+# The JSON type each spec kind takes, for ``either``: its variant is the first whose kind takes the value's type.
+_EITHER_TYPES: Mapping[str, type] = MappingProxyType({"text": str, "choice": str, "object": dict, "tagged": dict,
+                                                      "map": dict, "list": list})
+
+
+def _check_either(value: Any, spec: Spec, where: str) -> None:
+    for variant in spec["variants"]:
+        taken = _EITHER_TYPES.get(variant["kind"])
+        if taken is not None and isinstance(value, taken):
+            _walk(value, variant, where)
+            return
+    raise BundleError("type", f"{where} has the wrong type.")
+
+
 def _check_steps(playbook: Mapping[str, Any]) -> None:
     """A document step names no agent; any other step names an agent of the Playbook's ``agents``
     and carries its prompt_template (core.py PLAYBOOK_STEP_FIELDS), so the import writes a step
@@ -225,4 +239,5 @@ _CHECKS: Mapping[str, Callable[[Any, Spec, str], None]] = MappingProxyType({
     "ref": _check_ref,
     "local_id": _check_local_id,
     "scalars": _check_scalars,
+    "either": _check_either,
 })

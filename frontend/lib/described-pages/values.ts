@@ -2,14 +2,18 @@
  * PRD-288 §11.1, §11.3 and §11.4 — a record's values, as a described page shows them and as its forms
  * read and send them. Pure functions: nothing here keeps state.
  *
- * - A value is shown as plain text: a choice as its own string, a boolean as Yes or No, nothing as a dash.
+ * - A value is shown as plain text: a choice as its own string, a boolean as Yes or No, nothing as a dash,
+ *   who made a record (a `maker` field) as "Kube for Ana Silva", "Ana Silva" or "the module".
+ * - A form has no input for a field the person may not write: a `maker` field (core fills it) and a
+ *   field `written_by` the module (PRD-290 US-204).
  * - A form keeps each input as a string (or a boolean for a switch) and turns it into the field's value
  *   only when it sends: an empty input is no value, a `datetime` is sent as ISO 8601 with the browser's
  *   offset, and a number that is not one is sent as typed, so the server's 422 names the field.
  */
-import { NO, NO_VALUE, YES } from './labels'
+import { MADE_BY_MODULE, NO, NO_VALUE, UNNAMED_AGENT, UNNAMED_PERSON, YES, agentForPerson } from './labels'
 import type {
   FieldValue,
+  MakerValue,
   ModuleRecord,
   RecordActionView,
   RecordField,
@@ -60,12 +64,26 @@ function shownDatetime(value: string): string {
   return Number.isNaN(moment.getTime()) ? value : moment.toLocaleString()
 }
 
+/** Who made a record, as plain text: the names the server gave, else words that name nobody. */
+export function makerText(maker: MakerValue): string {
+  if (maker.by === 'module') return MADE_BY_MODULE
+  const person = maker.names?.person ?? UNNAMED_PERSON
+  if (maker.by === 'person') return person
+  return agentForPerson(maker.names?.agent ?? UNNAMED_AGENT, person)
+}
+
 /** A value as plain text. */
 export function shownValue(field: RecordField | undefined, value: FieldValue | undefined): string {
   if (value === null || value === undefined || value === '') return NO_VALUE
+  if (typeof value === 'object') return makerText(value)
   if (typeof value === 'boolean') return value ? YES : NO
   if (field?.type === 'datetime' && typeof value === 'string') return shownDatetime(value)
   return String(value)
+}
+
+/** Whether a person may give the field a value in a form: never a `maker` field, nor one the module writes. */
+export function isFormField(field: RecordField): boolean {
+  return field.type !== 'maker' && field.written_by !== 'module'
 }
 
 function pad(value: number): string {
@@ -99,7 +117,9 @@ export function fromDatetimeLocal(local: string): string | null {
 /** What an input starts with: the record's value, or for a new record nothing (a required choice: its first). */
 export function initialFormValue(field: RecordField, value: FieldValue | undefined): FormValue {
   if (field.type === 'boolean') return value === true
-  if (value === null || value === undefined) return field.type === 'choice' && field.required ? field.choices[0] ?? '' : ''
+  if (value === null || value === undefined || typeof value === 'object') {
+    return field.type === 'choice' && field.required ? field.choices[0] ?? '' : ''
+  }
   if (field.type === 'datetime' && typeof value === 'string') return toDatetimeLocal(value)
   return String(value)
 }

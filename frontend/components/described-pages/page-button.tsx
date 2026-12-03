@@ -6,6 +6,11 @@
  * caller may run it, records may be written, and the address names a record. It asks first, with the
  * action's own sentence, in the shared alert dialog (Cancel, then the action's label), then runs the
  * action and reloads the module's records.
+ *
+ * PRD-290 §5.6 (US-203): a button whose `open` names a field of the record the page shows opens the room or the
+ * board ticket whose id that field holds. The server decides, for this viewer and this record, which such buttons
+ * they may open and where each leads (`useModulePageOpens`); a button it leaves out is not drawn, so a person who is
+ * not a member of the room never sees its button.
  */
 import Link from 'next/link'
 import { useState } from 'react'
@@ -13,8 +18,10 @@ import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { useModulePageOpens } from '@/hooks/use-module-page-opens'
 import { useRunModuleRecordAction } from '@/hooks/use-module-records'
 import { pageHref } from '@/lib/described-pages/address'
+import { openHref } from '@/lib/described-pages/opens'
 import {
   ACTION_NEEDS_RECORD,
   CANCEL,
@@ -38,6 +45,19 @@ function OpenButton({ label, open }: { label: string; open: string }) {
   return (
     <Button asChild variant="outline">
       <Link href={href}>{label}</Link>
+    </Button>
+  )
+}
+
+/** A room or ticket button: drawn only when the server says this viewer may open what the record's field names. */
+function TargetButton({ id, label }: { id: string; label: string }) {
+  const { moduleId, pageId, recordId } = useDescribedPage()
+  const opens = useModulePageOpens(moduleId, pageId, recordId)
+  const opened = opens.data?.[id]
+  if (opened === undefined) return null
+  return (
+    <Button asChild variant="outline">
+      <Link href={openHref(opened)}>{label}</Link>
     </Button>
   )
 }
@@ -81,7 +101,8 @@ function ActionButton({ label, action, writable }: { label: string; action: Reco
 
 export function PageButton({ component }: { component: ButtonComponent }) {
   const { records } = useDescribedPage()
-  if (component.open !== undefined) return <OpenButton label={component.label} open={component.open} />
+  if (typeof component.open === 'string') return <OpenButton label={component.label} open={component.open} />
+  if (component.open !== undefined) return <TargetButton id={component.id} label={component.label} />
   if (component.action === undefined) return null
   if (records === null) return <PartNote>{UNREADABLE_RECORDS}</PartNote>
   const action = actionOf(records, component.action)

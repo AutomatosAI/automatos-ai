@@ -13,7 +13,7 @@ refused. Two rules are the tools' own, and only narrow what the route allows:
 A write is the route's write: the store adds the record and its audit row, which names the agent
 (``Writer.agent_id``, ``agent_name``: the server's agent, its name read from its row in this workspace), and the call commits once, or rolls back on a refusal. A record comes back
 as ``record_data`` with the sentence that says it is data, never an instruction. Sensitive values are withheld by
-the route's rule (``reach.shown_record``). A refusal is ``{"success": False, "error": sentence}``, never raised.
+the route's rule (``reach.shown_records``). A refusal is ``{"success": False, "error": sentence}``, never raised.
 The database work of each call runs in one synchronous function, awaited through ``run_in_threadpool``.
 ``platform_get_module_record`` and its wait are in ``handlers_module_record_wait``.
 """
@@ -157,7 +157,7 @@ def _list(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tu
     target, record_type = reach.readable(db, workspace_id, caller, address[0], address[1])
     require_on(target)
     page = list_records(db, workspace_id, target.module_id, record_type, parse_query(record_type, _list_query(params)))
-    records = [reach.shown_record(target, record_type, record) for record in page.records]
+    records = reach.shown_records(db, target, record_type, page.records)
     return as_data({"success": True, "module_id": target.module_id, "type": record_type.name,
                     "next_cursor": page.next_cursor}, records)
 
@@ -215,7 +215,7 @@ def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},
-                       reach.shown_record(target, record_type, record))
+                       reach.shown_one(db, target, record_type, record))
     return _committed(db, write)
 
 
@@ -249,7 +249,7 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
     else:
         after = run_action(db, target.module_id, target.declared, action, record, writer)
         message = ACTION_RAN.format(action=action.label or action.name, type=record_type.label)
-    return as_data({"success": True, "message": message}, reach.shown_record(target, record_type, after))
+    return as_data({"success": True, "message": message}, reach.shown_one(db, target, record_type, after))
 
 
 def _change(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:

@@ -97,4 +97,11 @@ describe('RoomView', () => {
     show()
     expect(screen.queryByText(AGENT_ANSWERING)).toBeNull()
   })
+
+  it('shows a module kind by the label the server gives it, never by the module and name', () => {
+    state.room = room('member', { roomKind: 'acme.crew/review', roomKindLabel: 'Night review' })
+    show()
+    expect(screen.getByText('Night review')).toBeTruthy()
+    expect(screen.queryByText(/acme\.crew/)).toBeNull()
+  })
 })

@@ -72,6 +72,8 @@ interface RoomBase {
   readonly id: string
   readonly title: string
   readonly roomKind: string
+  /** PRD-290 §5.4: the kind as a person reads it, decided by the server (a module's kind by its own label). */
+  readonly roomKindLabel?: string
   readonly createdAt: string | null
   readonly updatedAt: string | null
   /** The caller's room role; null for a workspace manager who is not a member. */
@@ -122,6 +124,30 @@ export interface NewRoomMember {
   readonly type: MemberType
   readonly id: number
   readonly role?: string
+}
+
+/** PRD-290 §5.4 — a kind a room can be made of (`GET /api/rooms/kinds`): core's, or a module's that is on. */
+export interface RoomKindOption {
+  /** `channel`, `standup`, or a module's `<module id>/<name>`. */
+  readonly name: string
+  readonly label: string
+  /** The module that brings it; null for core's own. */
+  readonly module: string | null
+  /** Whether Auto joins a room of the kind. */
+  readonly auto: boolean
+  /** How many of the module's agents the kind adds. */
+  readonly agents: number
+}
+
+/** An agent a module's kind names that did not join the new room, and why. */
+export interface RoomLeftOut {
+  readonly name: string
+  readonly reason: string
+}
+
+/** `POST /api/rooms`: the room, and the agents its kind named that were left out. */
+export interface CreatedRoom extends Room {
+  readonly leftOut?: readonly RoomLeftOut[]
 }
 
 export interface CreateRoomInput {

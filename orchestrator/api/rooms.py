@@ -6,7 +6,8 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 
 | Route | Gate | |
 |---|---|---|
-| ``POST /api/rooms`` | ``rooms:create`` | make a room; the maker is its room owner (201) |
+| ``POST /api/rooms`` | ``rooms:create`` | make a room; the maker is its room owner (201). A module's kind adds its agents; ``leftOut`` names those that did not join, and why (PRD-290 §5.4) |
+| ``GET /api/rooms/kinds`` | ``rooms:create`` | the kinds a room can be made of here: core's, then those of the modules on in the workspace (PRD-290 §5.4) |
 | ``GET /api/rooms?agent_id=&limit=`` | ``rooms:read`` | the caller's rooms, most recent activity first; with ``agent_id``, those that agent is an active member of (PRD-291) |
 | ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
 | ``GET /api/rooms/asks?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's asks, from the caller's rooms only (PRD-289 W2) |
@@ -20,7 +21,7 @@ Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hyb
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
 by ``room_for_member``). A room the caller may not open is 404 "Room not found", never 403.
 
-``/search``, ``/asks`` and ``/replies`` are declared before ``/{room_id}``: routes match in declaration order, so below it
+``/search``, ``/asks``, ``/kinds`` and ``/replies`` are declared before ``/{room_id}``: routes match in declaration order, so below it
 ``/api/rooms/search`` would resolve as ``room_id="search"`` (the ``api/chat.py`` PRD-220 lesson).
 """
 from __future__ import annotations
@@ -40,6 +41,8 @@ from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
 from services.board_events import notify_room_event
 from services.notification_events import room_mention
 from services.rooms import manage, reads
+from services.rooms.kind_rooms import make_room
+from services.rooms.kinds import KindRefused, offered_kinds
 from services.rooms.access import room_for_member
 from services.rooms.ask_views import AskCursorRefused, agent_asks_page
 from services.rooms.audit import RoomNotSaved
@@ -80,15 +83,28 @@ def create_room(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Make a room with its first members; the maker is its room owner. 422 (nothing made) for a member
-    who may not join or a room past a limit."""
+    who may not join, a room past a limit, or a module's kind whose module is not on. A module's kind adds its
+    agents and Auto (PRD-290 §5.4); ``leftOut`` lists, by name and with the reason, those that did not join."""
     creator = the_person(db, ctx)
     members = [manage.NewMember(kind=member.type, id=member.id, role=member.role) for member in body.members]
     try:
-        room = manage.create_room(db, workspace_id=ctx.workspace_id, creator_id=creator, title=body.title,
-                                  room_kind=body.room_kind, members=members)
-    except (JoinRefused, MemberRefused, RoomNotSaved) as refused:
+        made = make_room(db, workspace_id=ctx.workspace_id, creator_id=creator, title=body.title,
+                         room_kind=body.room_kind, members=members)
+    except (JoinRefused, MemberRefused, RoomNotSaved, KindRefused) as refused:
         raise refusal(refused) from None
-    return reads.room_detail(db, room, MEMBER_ROLE_OWNER)
+    detail = reads.room_detail(db, made.room, MEMBER_ROLE_OWNER)
+    return {**detail, "leftOut": [item.view() for item in made.left_out]}
+
+
+@router.get("/kinds")
+def list_room_kinds(
+    ctx: RequestContext = Depends(require_workspace_permission(CREATE_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """The kinds a room can be made of in this workspace: core's, then those of the modules on in it, each
+    ``{name, label, module, auto, agents}`` (``agents``: how many agents the kind names)."""
+    the_person(db, ctx)
+    return {"kinds": offered_kinds(db, ctx.workspace_id)}
 
 
 @router.get("")

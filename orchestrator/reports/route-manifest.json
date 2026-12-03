@@ -1,5 +1,5 @@
 {
-  "route_count": 1102,
+  "route_count": 1104,
   "routes": [
     {
       "method": "GET",
@@ -2146,6 +2146,10 @@
       "path": "/api/modules/{module_id}/pages/{page_id}/compare"
     },
     {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}/opens"
+    },
+    {
       "method": "DELETE",
       "path": "/api/modules/{module_id}/pages/{page_id}/version"
     },
@@ -2452,6 +2456,10 @@
     {
       "method": "GET",
       "path": "/api/rooms/asks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/kinds"
     },
     {
       "method": "GET",

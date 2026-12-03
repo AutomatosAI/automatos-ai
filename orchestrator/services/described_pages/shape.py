@@ -9,7 +9,8 @@
    type, cap and form at any depth, and no key a spec does not list at any depth (a tile's or a sort's). Its
    message names the place by the format's path; here the component is named by its id instead of its place;
 4. every component's id once in the document;
-5. a ``Button`` gives exactly one of ``action`` and ``open``;
+5. a ``Button`` gives exactly one of ``action`` and ``open``, and an ``open`` that is a target (PRD-290 §5.6) names
+   exactly one of ``room`` and ``ticket``;
 6. a ``Button``'s label and each tile's label show something and hold no control character (``labels.py``, the rule
    a page's label in a manifest follows).
 """
@@ -20,7 +21,7 @@ from typing import Any, List, Mapping, Optional, Sequence, Set
 
 from services.described_pages.catalogue import (
     CATALOGUE, COMPONENT_KEY, COMPONENT_NAMES, COMPONENTS_KEY, COMPONENTS_MAX, DOCUMENT_KEYS, DOCUMENT_SPEC, ID_KEY,
-    Component,
+    OPEN_KEY, Component,
 )
 from services.described_pages.errors import PageRefused, component_label
 from services.described_pages.labels import HOLDS_CONTROL, label_problem
@@ -50,6 +51,8 @@ BUTTON_BOTH = ("{where}: the component {label} gives both action and open: a But
                "a page, so it gives exactly one of them.")
 BUTTON_NEITHER = ("{where}: the component {label} gives neither action nor open: a Button either runs an action or "
                   "opens a page, so it gives exactly one of them.")
+BUTTON_TARGETS = ("{where}: the open of the component {label} names {count} targets: a Button opens one room or one "
+                  "ticket, so its open gives exactly one of room and ticket.")
 LABEL_SHOWS_NOTHING = ("{where}: {subject} is empty or shows nothing: a label is plain text with at least one letter, "
                        "digit, punctuation mark or symbol.")
 LABEL_HOLDS_CONTROL = "{where}: {subject} holds a control character: a label is plain text a person can read."
@@ -121,7 +124,7 @@ def _check_ids_once(components: Sequence[Mapping[str, Any]], where: str) -> None
 
 
 def _check_button(item: Mapping[str, Any], index: int, where: str) -> None:
-    """A Button gives exactly one of action and open."""
+    """A Button gives exactly one of action and open; an open that is a target names exactly one."""
     if item[COMPONENT_KEY] != BUTTON:
         return
     given: List[str] = [key for key in BUTTON_CHOICES if key in item]
@@ -129,6 +132,10 @@ def _check_button(item: Mapping[str, Any], index: int, where: str) -> None:
         raise PageRefused(SHAPE, BUTTON_BOTH.format(where=where, label=component_label(item, index)))
     if not given:
         raise PageRefused(SHAPE, BUTTON_NEITHER.format(where=where, label=component_label(item, index)))
+    target = item.get(OPEN_KEY)
+    if isinstance(target, dict) and len(target) != 1:
+        raise PageRefused(SHAPE, BUTTON_TARGETS.format(where=where, label=component_label(item, index),
+                                                       count=len(target)))
 
 
 def _check_labels(item: Mapping[str, Any], index: int, where: str) -> None:

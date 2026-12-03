@@ -2,6 +2,9 @@
 
 * ``GET /api/modules/{module_id}/pages/{page_id}``: the page as this caller sees it, for a member who may use the
   module (``members:read``, then the module's own rule in the service).
+* ``GET …/opens?record=<id>``: for the record ``record`` names, each of the page's room and ticket buttons this
+  caller may open, by the button's id, with the room's or the ticket's id (PRD-290 §5.6,
+  ``services/module_host/page_opens.py``); a button the caller may not open is not in the answer, so it is not shown.
 * ``PUT …/version`` (body ``{document, note?}``) saves the workspace's version; ``DELETE …/version`` goes back to
   the default. A workspace manager (``workspace:manage``).
 * ``GET …/compare?against=default|waiting``: the two documents side by side, with what changed. A manager.
@@ -30,6 +33,7 @@ from services.module_host.module_pages import (
     PageCaller, PageProblem, compare_page, decide_page_version, page_back_to_default, read_page,
     save_page_version,
 )
+from services.module_host.page_opens import page_opens
 from services.module_host.visible import SERVER_KEY_LANE, caller_role
 
 router = APIRouter(prefix="/api/modules", tags=["modules"])
@@ -38,6 +42,7 @@ MEMBER = "members:read"
 MANAGE = "workspace:manage"
 FORBIDDEN = 403
 PAGE_PATH = "/{module_id}/pages/{page_id}"
+RECORD_ID_MAX = 64  # a record's id is a UUID; anything longer is no record
 SERVER_KEY_REFUSED = "A server key can't read or change a module's page. A person in the workspace can."
 
 
@@ -89,6 +94,16 @@ def get_module_page(module_id: str, page_id: str, ctx: RequestContext = Depends(
                     db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The page as this caller sees it: its document, where it came from, and what the caller may do with it."""
     return _read(lambda: read_page(db, _caller(db, ctx), module_id, page_id))
+
+
+@router.get(f"{PAGE_PATH}/opens", dependencies=[NO_KEY, Depends(require_workspace_permission(MEMBER))])
+def get_module_page_opens(module_id: str, page_id: str,
+                          record: str = Query(..., min_length=1, max_length=RECORD_ID_MAX),
+                          ctx: RequestContext = Depends(get_request_context_hybrid),
+                          db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """``{"opens": {<button id>: {"room": <id>} | {"ticket": <id>}}}``: what the page's room and ticket buttons open
+    for the record ``record``, only those this caller may open."""
+    return _read(lambda: {"opens": page_opens(db, ctx, module_id, page_id, record)})
 
 
 @router.put(f"{PAGE_PATH}/version", dependencies=[NO_KEY, Depends(require_workspace_permission(MANAGE))])
