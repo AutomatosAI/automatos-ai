@@ -59,6 +59,8 @@ export interface InstallRegistration {
   name: string
   status: string
   workspace_owned: boolean
+  /** The plain sentence a model's answer gives: the model an agent copy was given, or what a model member needs (PRD-287 US-404). */
+  message?: string | null
 }
 
 /** The install response — a success manifest, or an honest non-install payload

@@ -8,9 +8,9 @@ of everything registered plus the apps that still need connecting.
 
 REUSE, not reinvent (Hard NO: no parallel registration mechanism). Every
 registration rides an EXISTING pattern:
-  - agent   → ``clone_agent_to_workspace`` (owner_type='workspace' copy — D3) then
-              ``cascade_agent_dependencies`` (LLM → ``workspace_models``, skills →
-              ``workspace_enabled_skills``, plugins → ``workspace_enabled_plugins`` +
+  - agent   → ``clone_agent_to_workspace`` (owner_type='workspace' copy — D3, on the model
+              ``services.agent_install_model`` gives it) then ``cascade_agent_dependencies``
+              (that model reported, nothing installed for it; skills → ``workspace_enabled_skills``, plugins → ``workspace_enabled_plugins`` +
               ``agent_assigned_plugins``, tools → ``agent_app_assignments``).
   - playbook→ clone the ``workflow_recipes`` row (owner swap — D3) then
               ``cascade_recipe_dependencies`` (member agents + their closures).
@@ -52,8 +52,9 @@ class Registration:
     type: str            # agent | skill | plugin | llm | playbook | tool
     ref: str             # the workspace artifact ref (cloned id / enabled id / name)
     name: str
-    status: str          # installed | already_installed | reactivated | cloned | failed
+    status: str          # installed | already_installed | reactivated | cloned | failed, or a model's code
     workspace_owned: bool = True
+    message: Optional[str] = None   # the plain sentence a model's answer gives (PRD-287 US-404)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -106,7 +107,7 @@ class InstallManifest:
         return {
             "registrations": [
                 {"type": r.type, "ref": r.ref, "name": r.name, "status": r.status,
-                 "workspace_owned": r.workspace_owned}
+                 "workspace_owned": r.workspace_owned, "message": r.message}
                 for r in self.registrations
             ],
             "required_connects": list(self.required_connects),
@@ -118,6 +119,13 @@ class InstallManifest:
 # --------------------------------------------------------------------------- #
 # Cascade → manifest
 # --------------------------------------------------------------------------- #
+
+
+def _dep_ref(dep: dict, name: str) -> str:
+    """A dependency's ref: its name, or for the model an agent copy was given, that agent's (each copy's
+    answer is its own, so two agents on one model are two rows)."""
+    agent_id = dep.get("agent_id") if dep.get("type") == "model" else None
+    return f"agent:{agent_id}" if agent_id is not None else name
 
 
 def _absorb_cascade(manifest: InstallManifest, cascade: Any) -> None:
@@ -134,7 +142,7 @@ def _absorb_cascade(manifest: InstallManifest, cascade: Any) -> None:
         status = dep.get("status", "installed")
         status = {"assigned": "installed"}.get(status, status)
         name = dep.get("name") or ""
-        manifest.add(Registration(dtype, name, name, status))
+        manifest.add(Registration(dtype, _dep_ref(dep, name), name, status, message=dep.get("message")))
         if dep.get("type") == "tool" and dep.get("oauth_required"):
             manifest.add_required_connect(name, needs_oauth=True)
     manifest.warnings.extend(getattr(cascade, "warnings", []) or [])

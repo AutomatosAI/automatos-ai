@@ -356,7 +356,18 @@ def _marketplace_agent(**overrides):
     return SimpleNamespace(**values)
 
 
-def test_a_clone_keeps_the_marketplace_agents_persona():
+def model_as_the_template(monkeypatch):
+    """The copy's model rule (``services.agent_install_model``, PRD-287 US-404) reads a real session; these
+    clone tests' sessions are mocks, so here the copy keeps the template's configuration and model."""
+    import services.agent_install_model as aim
+
+    monkeypatch.setattr(aim, "installed_agent", lambda db, ws, template, configuration: aim.InstalledAgent(
+        dict(configuration), template.model_config,
+        aim.ModelOutcome(code=aim.CODE_TEMPLATE_MODEL, provider=None, model_id=None, message="")))
+
+
+def test_a_clone_keeps_the_marketplace_agents_persona(monkeypatch):
+    model_as_the_template(monkeypatch)
     persona_id = uuid.uuid4()
     cloned, _name = ci.clone_agent_to_workspace(MagicMock(), uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
     assert cloned.custom_persona_prompt == AGENTS[DIRECTOR]["custom_persona_prompt"]

@@ -251,17 +251,17 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                     {result.registrations && result.registrations.length > 0 && (
                       <ul className="space-y-1 mb-3" data-testid="install-registrations">
                         {result.registrations.map((r, idx) => (
-                          <li
-                            key={idx}
-                            className="flex items-center justify-between text-xs text-muted-foreground"
-                          >
-                            <span>
-                              {r.name}{' '}
-                              <span className="opacity-70">({r.type})</span>
-                            </span>
-                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                              {r.status}
-                            </Badge>
+                          <li key={idx} className="text-xs text-muted-foreground">
+                            <div className="flex items-center justify-between">
+                              <span>
+                                {r.name}{' '}
+                                <span className="opacity-70">({r.type})</span>
+                              </span>
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                {r.status}
+                              </Badge>
+                            </div>
+                            {r.message && <p data-testid="install-registration-message">{r.message}</p>}
                           </li>
                         ))}
                       </ul>

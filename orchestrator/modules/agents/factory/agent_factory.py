@@ -28,7 +28,7 @@ from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
 from core.llm.providers import (
-    model_is_deployment_name, never_rerouted, platform_key_allowed, runs_on_workload_identity, stored_provider_enum,
+    model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
 )
 from core.models import Agent, Base, PriorityLevel, Skill
@@ -612,9 +612,9 @@ class AgentFactory:
 
     @staticmethod
     def _stays_put(provider: str) -> bool:
-        """Is a keyless call for ``provider`` never moved to OpenRouter: one the install's role
-        signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?"""
-        return runs_on_workload_identity(provider) or never_rerouted(provider)
+        """Is a keyless call for ``provider`` never moved to OpenRouter? The registry's one rule
+        (``providers.stays_put``), which an installed agent's model also asks (PRD-287 US-404)."""
+        return stays_put(provider)
 
     async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
         """Verify LLM connection with minimal test."""

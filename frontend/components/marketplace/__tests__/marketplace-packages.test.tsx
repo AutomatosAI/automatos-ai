@@ -155,7 +155,10 @@ describe('PackageDetailModal (US-007)', () => {
       added_count: 7,
       registrations: [
         { type: 'agent', ref: '101', name: 'Store Manager', status: 'cloned', workspace_owned: true },
-        { type: 'llm', ref: 'gpt', name: 'GPT', status: 'installed', workspace_owned: true },
+        {
+          type: 'llm', ref: 'gpt', name: 'GPT', status: 'needs_key', workspace_owned: true,
+          message: 'No API key for OpenAI GPT: add an OpenAI key in Settings → Model keys.',
+        },
       ],
       required_connects: [{ app_name: 'SHOPIFY', app_type: 'ECOMMERCE', needs_oauth: true }],
       warnings: [],
@@ -172,6 +175,8 @@ describe('PackageDetailModal (US-007)', () => {
     expect(within(result).getByText(/7 registered to your workspace/)).toBeInTheDocument()
     const regs = screen.getByTestId('install-registrations')
     expect(within(regs).getByText(/Store Manager/)).toBeInTheDocument()
+    // A model's answer shows its sentence (PRD-287 US-404): the package installed nothing for it.
+    expect(within(regs).getByTestId('install-registration-message')).toHaveTextContent(/No API key for OpenAI GPT/)
     // The required-connect surfaces as a guided next step (FR-4).
     expect(within(result).getByText('Next: connect these apps')).toBeInTheDocument()
   })

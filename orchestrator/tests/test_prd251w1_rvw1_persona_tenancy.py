@@ -71,6 +71,7 @@ from tests.test_prd251w1_socials_package import (  # noqa: E402
     _rolled_back,
     _skills_manifest,
     _workspace,
+    model_as_the_template,
 )
 
 DIRECTOR_PERSONA = next(s["custom_persona_prompt"] for s in SOCIALS_AGENTS if s["slug"] == DIRECTOR)
@@ -102,6 +103,7 @@ def _session_finding(row):
 def test_a_clone_drops_a_persona_that_is_not_a_shared_one(monkeypatch):
     # The shared-persona lookup finds nothing: a workspace's own persona, or none at all.
     monkeypatch.setattr(agent_quota, "require_agent_room", lambda db, workspace_id: None)
+    model_as_the_template(monkeypatch)
     marketplace = _marketplace_agent(persona_id=uuid.uuid4())
     cloned, name = ci.clone_agent_to_workspace(_session_finding(None), uuid.uuid4(), marketplace)
     assert cloned.persona_id is None
@@ -112,6 +114,7 @@ def test_a_clone_drops_a_persona_that_is_not_a_shared_one(monkeypatch):
 
 def test_a_clone_keeps_a_shared_persona(monkeypatch):
     monkeypatch.setattr(agent_quota, "require_agent_room", lambda db, workspace_id: None)
+    model_as_the_template(monkeypatch)
     persona_id = uuid.uuid4()
     db = _session_finding(SimpleNamespace(id=persona_id))
     cloned, _name = ci.clone_agent_to_workspace(db, uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
