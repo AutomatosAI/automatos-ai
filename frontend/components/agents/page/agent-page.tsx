@@ -26,6 +26,7 @@ import { useDraft } from './draft/draft-registry'
 import { SaveBar } from './draft/save-bar'
 import { SettingsDraftProvider } from './draft/settings-draft'
 import { NewAgentForm } from './new-agent-form'
+import { TAB_BODY_CLASS } from './tab-layout'
 import { AGENT_TAB_COMPONENTS } from './tabs/tab-registry'
 import { useOpenAgent } from './use-agent-page-data'
 import type { OpenAgentLoad } from './use-agent-page-data'
@@ -45,7 +46,7 @@ function TabBodies({ agentId, tab }: { readonly agentId: number; readonly tab: A
   return (
     <>
       <AgentTabRow agentId={agentId} tab={tab} dirtyTabs={dirtyTabs} />
-      <div className="w-full max-w-[720px] flex-1 px-4 pb-16 pt-8 md:px-10">
+      <div className={TAB_BODY_CLASS}>
         {opened.map((id) => {
           const Tab = AGENT_TAB_COMPONENTS[id]
           return (
@@ -117,7 +118,7 @@ export function NewAgentPage() {
   const frame = useAgentPageFrameData()
   return (
     <AgentPageFrame frame={frame} openAgentId={null} title={NEW_AGENT} agentName="">
-      <div className="w-full max-w-[720px] px-4 pb-16 pt-8 md:px-10">
+      <div className={TAB_BODY_CLASS}>
         <NewAgentForm canEdit={frame.canEdit} />
       </div>
     </AgentPageFrame>

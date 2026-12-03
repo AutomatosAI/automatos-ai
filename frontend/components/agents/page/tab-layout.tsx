@@ -1,0 +1,136 @@
+/**
+ * PRD-291 §4.9a (US-401, D30) — the parts every tab is laid out with. A tab is laid out from its own width,
+ * never the window's: the app's sidebar may be open or closed and the agent list shown or hidden, so nothing
+ * here (and nothing inside a tab's body) uses a viewport breakpoint class to arrange columns. Two columns sit
+ * side by side when the tab has room for both and stack, in document order, when it has not: by flex-wrap
+ * (TabColumns) or by an auto-fit / auto-fill grid (TabPair, TileGrid). These parts draw no colour.
+ */
+import type { ReactNode } from 'react'
+
+import { cn } from '@/lib/utils'
+
+/** The widest a tab's body grows, so a line of cards does not run across a very wide monitor. */
+const TAB_BODY_MAX_WIDTH_CLASS = 'max-w-[1600px]'
+
+/**
+ * The box every tab is drawn in (the shell's; a tab does not use it). The page's padding, as wide as the area
+ * beside the agent list, up to the named maximum. Left-aligned, under the head and the tab row.
+ */
+export const TAB_BODY_CLASS = `w-full ${TAB_BODY_MAX_WIDTH_CLASS} flex-1 px-4 pb-16 pt-8 md:px-10`
+
+/** Holds a paragraph or a hint to a readable measure (65 characters), however wide its column is. */
+export const READABLE_CLASS = 'max-w-prose'
+
+/**
+ * The gap between a tab's main and side columns, across and, when they stack, down; and between the sections
+ * inside each column, so a stacked tab reads as one column of evenly spaced sections.
+ */
+const COLUMNS_GAP_CLASS = 'gap-10'
+/** Each column stacks its sections. */
+const AREA_STACK_CLASS = `flex flex-col ${COLUMNS_GAP_CLASS}`
+/** The gap between the areas of a pair, across and down. */
+const PAIR_GAP_CLASS = 'gap-8'
+/** The gap between tiles. */
+const TILE_GAP_CLASS = 'gap-3'
+
+/**
+ * The main column: a zero basis and a very large grow, so it takes all the room the side does not, with a
+ * minimum of 55% of the tab. When the main could not keep that share beside the side, the side wraps to a row
+ * of its own. The percentage minimum replaces flex's content-sized minimum, so long content cannot widen it.
+ */
+const MAIN_AREA_CLASS = 'min-w-[55%] grow-[9999] basis-0'
+/** The side column: a fixed basis; it grows only to fill a row of its own once wrapped. */
+const SIDE_AREA_CLASS = 'min-w-0 grow'
+/** The side column's basis: `narrow` for facts and actions, `wide` for rows with a description and a switch. */
+const SIDE_BASIS_CLASS = { narrow: 'basis-[22rem]', wide: 'basis-[28rem]' } as const
+
+/** The smallest an area of a pair is before the pair stacks. */
+const PAIR_MIN_WIDTH = '26rem'
+/** The smallest a tile is, by size. */
+const TILE_MIN_WIDTH = { small: '15rem', medium: '20rem', large: '24rem' } as const
+
+/** Equal tracks no narrower than `min` (or the whole width, when that is less): as many as fit. */
+function fluidTracks(repeat: 'auto-fit' | 'auto-fill', min: string): string {
+  return `repeat(${repeat}, minmax(min(100%, ${min}), 1fr))`
+}
+
+export type TabSideWidth = keyof typeof SIDE_BASIS_CLASS
+export type TileSize = keyof typeof TILE_MIN_WIDTH
+
+export interface TabColumnsProps {
+  /** What the person edits. */
+  readonly main: ReactNode
+  /** What they read or do once: facts, the last result, Share, Delete. */
+  readonly side: ReactNode
+  /** `'end'` (default): main first and on the left. `'start'`: side first and on the left, and on top stacked. */
+  readonly sideAt?: 'end' | 'start'
+  /** `'narrow'` (default, 22rem) for facts and actions; `'wide'` (28rem) for rows with a description and a switch. */
+  readonly sideWidth?: TabSideWidth
+  /** The container's test id; `tab-columns` by default. */
+  readonly testId?: string
+}
+
+/**
+ * A tab's main and side columns, side by side when the tab has room for both, stacked when it has not. Each
+ * column stacks the sections given to it with the tab's section gap: pass sections, not a wrapper of them.
+ * Document order is reading order (no CSS `order`): with `sideAt='end'` the main comes first, with `'start'`
+ * the side does, so keyboard and screen-reader order follow what is seen.
+ */
+export function TabColumns({ main, side, sideAt = 'end', sideWidth = 'narrow', testId = 'tab-columns' }: TabColumnsProps) {
+  const mainArea = <div key="main" className={`${AREA_STACK_CLASS} ${MAIN_AREA_CLASS}`} data-testid="tab-main">{main}</div>
+  const sideArea = (
+    <div key="side" className={`${AREA_STACK_CLASS} ${SIDE_AREA_CLASS} ${SIDE_BASIS_CLASS[sideWidth]}`} data-testid="tab-side">
+      {side}
+    </div>
+  )
+  return (
+    <div className={`flex w-full flex-wrap items-start ${COLUMNS_GAP_CLASS}`} data-testid={testId}>
+      {sideAt === 'start' ? [sideArea, mainArea] : [mainArea, sideArea]}
+    </div>
+  )
+}
+
+export interface TabPairProps {
+  /** Two or more areas, each one child. */
+  readonly children: ReactNode
+  /** The grid's test id; `tab-pair` by default. */
+  readonly testId?: string
+}
+
+/**
+ * Equal areas side by side when each can be at least 26rem wide, stacked in document order otherwise. For two
+ * sections of the same weight (Activity's Recent activity beside Reports, Asks beside Replies in rooms).
+ */
+export function TabPair({ children, testId = 'tab-pair' }: TabPairProps) {
+  return (
+    <div className={`grid w-full items-start ${PAIR_GAP_CLASS}`} style={{ gridTemplateColumns: fluidTracks('auto-fit', PAIR_MIN_WIDTH) }}
+      data-testid={testId}>
+      {children}
+    </div>
+  )
+}
+
+export interface TileGridProps {
+  readonly children: ReactNode
+  /** The smallest tile: `small` 15rem, `medium` 20rem (default), `large` 24rem. */
+  readonly tile?: TileSize
+  /** `'ul'` when the children are `<li>` rows; `'div'` by default. */
+  readonly as?: 'div' | 'ul'
+  /** Classes added to the grid (merged, so a caller's gap replaces the default one). */
+  readonly className?: string
+  /** The grid's test id; `tile-grid` by default. */
+  readonly testId?: string
+}
+
+/**
+ * Tiles that fill the width they are given: as many columns as fit at the tile's minimum, equal widths. For a
+ * list of personas, apps, skills or numbers.
+ */
+export function TileGrid({ children, tile = 'medium', as: Tag = 'div', className, testId = 'tile-grid' }: TileGridProps) {
+  return (
+    <Tag className={cn('grid w-full', TILE_GAP_CLASS, className)}
+      style={{ gridTemplateColumns: fluidTracks('auto-fill', TILE_MIN_WIDTH[tile]) }} data-testid={testId}>
+      {children}
+    </Tag>
+  )
+}

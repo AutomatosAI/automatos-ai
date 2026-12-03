@@ -42,10 +42,90 @@ cannot-run-band.tsx       the band; cannot-run-model.ts holds the reasons, the f
 use-agent-page-data.ts    the reads (existing hooks only)
 draft/                    the registry, the settings part, the Save bar, the leave guard
 tab-parts.tsx             SECTION_HEADING, ReadOnlyValue (a viewer's value), LoadFailed (a read with Retry)
+tab-layout.tsx            how a tab is laid out: TAB_BODY_CLASS, TabColumns, TabPair, TileGrid, READABLE_CLASS
 category-icon.tsx         a category's icon, for General's Category list and the New agent form's tiles
 tabs/                     one file per tab (`<id>-tab.tsx`, its parts in `<id>/`), and tab-registry.ts
 new-agent-form.tsx        NewAgentForm; its parts are in new-agent/
 ```
+
+## Laying out a tab
+
+PRD-291 §4.9a (D30). The shell draws every tab in one box, `TAB_BODY_CLASS`: the page's padding, as wide as
+the area beside the agent list, up to 1,600 pixels. Inside it a tab arranges itself with the parts in
+`tab-layout.tsx`. The rules:
+
+- **Main and side, from the tab's own width.** What the person edits is in the main column; what they read or
+  do once (facts, the last result, Share, Delete) is in the side column. The two sit side by side when the tab
+  has room for both and stack when it has not. The sidebar may be open or closed and the agent list shown or
+  hidden, so the window's width says nothing about the tab's.
+- **No viewport breakpoint classes inside a tab's body** (`sm:`, `md:`, `lg:`, `xl:`, `2xl:`) to arrange
+  columns or grids: a `sm:grid-cols-3` inside a 22rem side column is three crushed columns. Use these parts,
+  `flex-wrap`, or an auto-fit / auto-fill grid.
+- **A paragraph or a hint keeps to `READABLE_CLASS`,** however wide its column.
+- **Stacked order is document order:** main first, then side, each in today's order. Nothing uses CSS `order`.
+- **No width cap of a tab's own.** The tab body has one; a tab adds none.
+- These parts draw no colour; colour stays with the sections, by the semantic tokens.
+
+```ts
+import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
+```
+
+| Export | What it is |
+|---|---|
+| `TAB_BODY_CLASS` | The box every tab is drawn in. The shell's (open agent, New agent form, loading); a tab never uses it. |
+| `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side`. |
+| `TabPair({ children, testId? })` | Two or more equal areas side by side, each at least 26rem, stacked otherwise. Test id `tab-pair`. |
+| `TileGrid({ children, tile?, as?, className?, testId? })` | Tiles that fill the width: as many equal columns as fit at the tile's minimum. Test id `tile-grid`. |
+| `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph, a hint or a long text field. |
+
+Types: `TabColumnsProps`, `TabPairProps`, `TileGridProps`, `TabSideWidth` (`'narrow' \| 'wide'`), `TileSize`
+(`'small' \| 'medium' \| 'large'`).
+
+**`TabColumns`.** Pass the sections themselves (a fragment), not one wrapper around them: each column stacks
+what it is given with the tab's section gap (`gap-10`), the same gap as between the two columns when they
+stack. `sideAt` is `'end'` by default (main on the left and first; stacked, main on top) or `'start'` (side on
+the left and first; stacked, side on top). `sideWidth` is `'narrow'` by default (a 22rem side, for facts and
+actions) or `'wide'` (28rem, for rows with a description and a switch).
+
+```tsx
+<TabColumns
+  main={<AboutFields canEdit={canEdit} />}
+  side={<><FactsSection agent={agent} />{canEdit && <DeleteSection />}</>}
+/>
+```
+
+How it decides, for reading the result in a browser: the main never takes less than 55% of the tab, so the
+columns stand side by side from a tab about 870 pixels wide (narrow side) or 1,085 (wide side), counted inside
+the tab body's padding. Below that the side wraps under the main and takes the full width. Neither column sizes
+itself from its content, so a long word or a wide table inside cannot push the columns apart; give such content
+`min-w-0` / `break-words` / `overflow-x-auto` inside its section.
+
+**`TabPair`.** Use it for two sections of the same weight that read well beside each other (Activity's Recent
+activity and Reports; Asks and Replies in rooms). Each child is one area. The pair stands side by side from a
+tab about 865 pixels wide and stacks, in document order, below. Its gap is `gap-8`.
+
+**`TileGrid`.** Use it for a list of like things: personas, apps, skills, a row of numbers. `tile` is the
+smallest a tile may be: `'small'` 15rem (a number, a short chip), `'medium'` 20rem (the default: a card with a
+name and a line), `'large'` 24rem (a card with a description and controls). The grid fills its width with as
+many equal columns as fit, and one column when the area is narrower than a tile. `as="ul"` when the children
+are `<li>`; `className` is merged (so `gap-4` replaces the default `gap-3`). A tile's own content should carry
+`min-w-0` where it holds long text, so it truncates or wraps inside the tile.
+
+### Which sections go where (§4.9a)
+
+| Tab | Main | Side |
+|---|---|---|
+| General | Name, job title, description, category, tags | Facts; Share to Marketplace; Rooms; Delete |
+| Persona | The way of choosing across the top; the personas as a grid of tiles; a custom persona's text at a readable width | none |
+| Capabilities | Skills, in columns, with a filter (D31) | Capabilities from the Marketplace, on the left |
+| Model | Where it runs, the model, the profile | The sliders |
+| Tools | The apps as tiles that fill the width | none |
+| Heartbeat | The schedule, where it reports, what it is asked | The last result and Run now |
+| Activity | The numbers in one row; Recent activity beside Reports; Asks beside Replies in rooms | none |
+| New agent | The fields | The category and, where session mode is on, the runtime |
+
+"On the left" (Capabilities) is `sideAt="start"`. A tab with no side column draws no `TabColumns`: it uses
+`TabPair` and `TileGrid` directly. Every field, switch and action is kept (D6): only where it sits changes.
 
 ## A tab
 

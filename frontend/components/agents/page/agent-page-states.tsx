@@ -2,7 +2,9 @@
 
 /**
  * PRD-291 §4.7 (US-109) — the open agent's other states.
- * - Loading holds the shape of the head and the tab row (the list holds its own, beside it).
+ * - Loading holds the shape of the head and the tab row (the list holds its own, beside it); its body is the tab
+ *   body's box (TAB_BODY_CLASS), so the page does not move when the agent arrives, and its rows keep to the
+ *   readable measure.
  * - An agent that no longer exists, or an address whose id is not an agent's number, says so, with a link
  *   to the Roster.
  * - A failed load says that nothing was changed, with Retry.
@@ -16,6 +18,7 @@ import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import {
   FAILED_BODY, FAILED_TITLE, GO_TO_ROSTER, LOADING_AGENT, NOT_FOUND_BODY, NOT_FOUND_TITLE, RETRY,
 } from './agent-page-copy'
+import { READABLE_CLASS, TAB_BODY_CLASS } from './tab-layout'
 
 const SKELETON_FIELD_OPACITIES = [1, 0.7, 0.45] as const
 
@@ -31,9 +34,9 @@ export function AgentPageLoading() {
         </div>
       </div>
       <Skeleton className="mx-4 h-11 rounded-none md:mx-10" />
-      <div className="flex max-w-[720px] flex-col gap-4 px-4 py-8 md:px-10">
+      <div className={`${TAB_BODY_CLASS} flex flex-col gap-4`}>
         {SKELETON_FIELD_OPACITIES.map((opacity) => (
-          <Skeleton key={opacity} className="h-10 rounded-lg" style={{ opacity }} />
+          <Skeleton key={opacity} className={`h-10 rounded-lg ${READABLE_CLASS}`} style={{ opacity }} />
         ))}
         <span role="status" className="text-xs text-muted-foreground">{LOADING_AGENT}</span>
       </div>
