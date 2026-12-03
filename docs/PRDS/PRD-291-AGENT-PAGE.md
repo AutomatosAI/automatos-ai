@@ -202,6 +202,28 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 - **At 1024** the sidebar is the rail and the agent list becomes a switcher above the head: a button with the open agent's name that opens the list.
 - **At 390** the Roster leads to the agent page, which has a back arrow. The tab row scrolls sideways, and the Save bar is fixed at the foot.
 
+### 4.9a Wide screens (Wave 4)
+
+Waves 1 to 3 drew every tab as one column 720 pixels wide, as the design frames had it. On a wide screen that leaves half the page empty, and more with the sidebar closed. From Wave 4 a tab uses the room it has (D30).
+
+- **One rule for every tab: a main column and a side column.** What the person edits is in the main column. What they read or do once (facts, the last result, Share, Delete) is in the side column, at a fixed comfortable width. Lists and grids of tiles fill the width they are given.
+- **The room that counts is the tab's own,** not the window's: the sidebar may be open or closed and the agent list shown or hidden. So the two columns sit side by side when the tab is wide enough for both and stack, main first, when it is not. Nothing in a tab asks how wide the window is.
+- **A line of text stays readable.** A paragraph or a hint is never wider than a comfortable measure, however wide the tab is.
+- **Narrow screens are as §4.9 has them:** one column, in today's order.
+
+| Tab | Main | Side |
+|---|---|---|
+| General | Name, job title, description, category, tags | Facts; Share to Marketplace; Rooms; Delete |
+| Persona | The way of choosing across the top; the personas as a grid of tiles; a custom persona's text at a readable width | none |
+| Capabilities | Skills, in columns, with a filter (D31) | Capabilities from the Marketplace, on the left |
+| Model | Where it runs, the model, the profile | The sliders |
+| Tools | The apps as tiles that fill the width | none |
+| Heartbeat | The schedule, where it reports, what it is asked | The last result and Run now |
+| Activity | The numbers in one row; Recent activity beside Reports; Asks beside Replies in rooms | none |
+| New agent | The fields | The category and, where session mode is on, the runtime |
+
+Every field, switch and action of Waves 1 to 3 is kept (D6). Only where they sit changes.
+
 ### 4.10 Sub-entries in the menu (Wave 2)
 
 `automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. An entry without sub-entries carries no `children` key, so every entry served today is unchanged. A reader that does not know the field ignores it: the web app's own parser builds each entry from the fields it names (`frontend/lib/menu/parse.ts`) **[T]**, so it has to be taught the field.
@@ -414,6 +436,17 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | US-310 Widget conversations and phone calls | A widget conversation and a phone call record the agent that answered. Neither reply waits for the record. An opening line the agent sends unasked is not an answer and records nothing. |
 | US-311 Agent-creation code nothing calls | The two methods and what only they used are deleted. Nothing live changes. |
 
+### Wave 4 — Wide screens
+
+| Story | Done when |
+|---|---|
+| US-401 The two columns | One shared part draws a tab's main and side columns from the tab's own width, with no question about the window. The tab body is no longer held to 720 pixels. Its README says how a tab uses it. |
+| US-402 General and New agent | §4.9a's rows for both. Facts read as rows at any width. |
+| US-403 Model and Heartbeat | §4.9a's rows for both, for an API model and for a session agent, and for a viewer. |
+| US-404 Capabilities and Persona | §4.9a's rows for both. Skills have a filter box and an "on only" switch, and the count says how many are shown of how many (D31). |
+| US-405 Tools and Activity | The app tiles fill the width, and a tile's source badge stays inside its tile. Activity is §4.9a's row. |
+| US-406 Three defects | The magnifier shows in the list's and the apps' search boxes. A tab clicked with the mouse shows no focus ring; a tab reached with the keyboard does. |
+
 ---
 
 ## 6. Changes that need the maintainer's yes
@@ -455,6 +488,9 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | D27 | The run feed lists the reader's own chats and the workspace's visitor conversations. A chat row links to the chat only for the person whose chat it is (3 Dec 2026). |
 | D28 | Widget conversations and phone calls record the agent that answered, as chats in the app do, so they are in that agent's Recent activity (3 Dec 2026). |
 | D29 | `AgentFactory.create_agent` and `AgentService.create_agent`, which nothing calls, are deleted with what only they used (3 Dec 2026). |
+| D30 | On a wide screen a tab has a main column and a side column (§4.9a), chosen by the owner over a grid of cards and over one wider column, after seeing Waves 1 to 3 on a wide screen (3 Dec 2026). Built from this plan, with no new design frames. |
+| D31 | The Skills list on the Capabilities tab gains a filter box and an "on only" switch (3 Dec 2026). |
+| D32 | The New agent form gets the same arrangement, and three defects seen on the built page are fixed in the same wave (3 Dec 2026). |
 
 **The author's, standing unless the owner changes them:**
 
