@@ -42,7 +42,7 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { get: vi.fn(() => Promise.rejec
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), loading: vi.fn() } }))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
-vi.mock('@/hooks/use-pinned-agents', () => ({ usePinnedAgents: () => ({ pinnedIds: [] }) }))
+vi.mock('@/hooks/use-pinned-agents', () => ({ MAX_PINNED: 6, usePinnedAgents: () => ({ pinnedIds: [] }) }))
 vi.mock('@/components/shared', () => ({ PremiumIcon: () => <span data-testid="icon" /> }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: { id: 'ws-1', role: world.role }, canEdit: world.canEdit }),
