@@ -5,6 +5,8 @@
 
 - [.github/workflows/sign-module.yml](../../.github/workflows/sign-module.yml)
 - [orchestrator/scripts/sign_module.py](../../orchestrator/scripts/sign_module.py)
+- [orchestrator/scripts/module_signer.py](../../orchestrator/scripts/module_signer.py)
+- [orchestrator/scripts/module-signer-requirements.txt](../../orchestrator/scripts/module-signer-requirements.txt)
 - [orchestrator/services/module_host/signed_bytes.py](../../orchestrator/services/module_host/signed_bytes.py)
 - [orchestrator/services/module_host/signature.py](../../orchestrator/services/module_host/signature.py)
 - [orchestrator/services/themes/signature_verify.py](../../orchestrator/services/themes/signature_verify.py)
@@ -16,18 +18,31 @@ A module in the `automatos` namespace is taken only with Automatos's signature (
 
 ## What the workflow does
 
-It takes one input: the module's manifest, the text of its `module.json`. It runs two jobs.
+It takes the module's manifest (the text of its `module.json`) and, optionally, `expect_digest`: the digest the manifest must have. It runs three jobs.
 
 1. **Read the manifest** runs with no secrets and a read-only token. It reads the manifest with core's own check (`parse_manifest`) and refuses, with one sentence:
    - text that is not a module's manifest: a theme's `theme.json`, any other bundle, or anything that is not JSON;
-   - a module outside the namespaces Automatos signs for (today only `automatos`).
+   - a module outside the namespaces Automatos signs for (today only `automatos`);
+   - a digest other than `expect_digest`, when it is given.
 
-   Otherwise it writes the module's id, its version, its digest and the exact text the signature will sign to the run's summary.
-2. **Sign the manifest** runs only from `main`, in the `module-signing` environment, so it waits for a required reviewer. Once approved, it:
-   - reads the manifest again and refuses it if its digest is not the one the first job showed;
-   - signs it with the `MODULE_SIGNING_KEY` secret (only this step reads it, and it is never printed);
-   - checks the signature with core's own check against `orchestrator/services/themes/data/signing-keys.json`. A key that is not in that file, is not active, or is not marked to sign modules fails the run, and nothing is written;
-   - uploads the result as the `module-signature` artifact and writes it to the run's summary.
+   Otherwise its summary shows:
+   - who started the run;
+   - the module's id, version and digest;
+   - what the module asks for: its publisher, the modules it needs (hard and optional), its permission keys, its scopes, and every part with its files' paths and sha256;
+   - the exact text the signature will sign.
+2. **Sign the text** runs only from `main`, in the `module-signing` environment, so it waits for a required reviewer. The key is never in a job that installed or imported Automatos's own code:
+   - the job checks out only the signer (`orchestrator/scripts/module_signer.py`) and its requirements file;
+   - it installs only `cryptography` and what it needs, each pinned and hash-checked as in `requirements.lock`;
+   - it runs the signer with `python -I`. The signer signs the first job's text only if it is canonical JSON of exactly `{form, id, version, digest}`, with the module signature's form, an `automatos` id and the digest the reviewer saw;
+   - only the Sign step reads `MODULE_SIGNING_KEY`, and the key is never printed. The step's answer, `{keyId, signature}`, goes to the next job.
+3. **Check the signature** runs with no secrets. It reads the manifest again and refuses it unless:
+   - its digest is the one the reviewer saw;
+   - its signed text is exactly the text that was signed;
+   - core's own check verifies the signature against `orchestrator/services/themes/data/signing-keys.json`, by the key the answer names. A key that is not in that file, is not active, or is not marked to sign modules is refused.
+
+   Only then does it upload the `module-signature` artifact and write it to the run's summary. When anything is refused, nothing is published.
+
+**This repository is public.** A run's inputs, its summaries and its artifacts are public too. Dispatch only a manifest that is ready to publish.
 
 The signed text is the canonical JSON of `{form, id, version, digest}`. The digest is the sha256 of the manifest's canonical bytes, and the manifest lists each file's sha256, so the signature covers every file.
 
@@ -52,6 +67,8 @@ The signed text is the canonical JSON of `{form, id, version, digest}`. The dige
    ```
 
    The key never goes in a repository, a ticket or a chat.
+
+   - [ ] `MODULE_SIGNING_KEY` exists **only** as a secret of the `module-signing` environment. There is no repository-level or organization-level secret of that name (Settings › Secrets and variables › Actions, and the organization's own page).
 4. **Publish the public half** in a core pull request. Add an entry to `orchestrator/services/themes/data/signing-keys.json`, beside the theme key:
 
    ```json
@@ -72,7 +89,14 @@ The workflow can be run only once it is on `main`.
    gh workflow run sign-module.yml --repo AutomatosAI/automatos-ai --ref main -F manifest=@module.json
    ```
 
-2. Read the first job's summary: the module's id, its version and the digest. If they are what you meant to sign, approve the `module-signing` deployment. If not, reject it.
+   Add `-f expect_digest=<digest>` to have the first job refuse any other manifest.
+2. Read the first job's summary before you approve:
+   - who started the run;
+   - the module's id and version;
+   - what it asks for: its needs, permission keys, scopes and files;
+   - the digest. Compare it with the digest in the reviewed enterprise release or pull request the manifest comes from. They must be equal.
+
+   If all of it is what you meant to sign, approve the `module-signing` deployment. If not, reject it.
 3. Download the result:
 
    ```bash
