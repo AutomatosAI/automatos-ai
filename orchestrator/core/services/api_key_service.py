@@ -35,9 +35,12 @@ from core.models.sdk_api_keys import SdkApiKey
 _FINGERPRINT_SALT = b"automatos/sdk-api-key/v1"
 _FINGERPRINT_ITERATIONS = 100_000
 PUBLIC_KEY_TYPE = "public"
+SERVER_KEY_TYPE = "server"
 PUBLIC_KEY_PREFIX = "ak_pub_"
 SERVER_KEY_PREFIX = "ak_srv_"
 PREFIX_SECRET_CHARS = 4  # the display prefix shows this many characters of the secret
+# PRD-287 US-408: only a server key's chat turns read a model allow-list.
+KEY_TAKES_NO_MODEL_LIST = "Only a server key has a model allow-list; this key is a {key_type} key."
 # PRD-288 D17: a module's key is revoked by switching its module off, never on its own.
 MODULE_KEY_REVOKE_REFUSED = ("This key belongs to the module {module}. Switch the module off in Settings › Modules "
                              "to revoke it.")
@@ -87,6 +90,15 @@ def new_key_material(key_type: str) -> KeyMaterial:
     raw_key = f"{prefix}{secrets.token_hex(32)}"
     return KeyMaterial(raw_key=raw_key, key_prefix=raw_key[: len(prefix) + PREFIX_SECRET_CHARS],
                        key_hash=_hash_key(raw_key))
+
+
+class KeyTakesNoModelList(Exception):
+    """A model allow-list was asked of a key that is not a server key: only a server key's chat turns read one
+    (``api/chat_server_key.py``), so a list on any other key would claim a limit nothing applies (PRD-287 US-408)."""
+
+    def __init__(self, key_type: str) -> None:
+        self.message = KEY_TAKES_NO_MODEL_LIST.format(key_type=key_type)
+        super().__init__(self.message)
 
 
 class ModuleKeyRevokeRefused(Exception):
@@ -287,23 +299,42 @@ class ApiKeyService:
             .all()
         )
 
-        return [
-            {
-                "id": str(r.id),
-                "name": r.name,
-                "key_prefix": f"{r.key_prefix}...",
-                "key_type": r.key_type,
-                "permissions": r.permissions,
-                "default_agent_id": r.default_agent_id,
-                "team": getattr(r, "team", None),
-                "is_active": r.is_active,
-                "module_id": r.module_id,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-                "expires_at": r.expires_at.isoformat() if r.expires_at else None,
-                "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
-            }
-            for r in records
-        ]
+        return [_listed(r) for r in records]
+
+    # ------------------------------------------------------------------
+    # Model allow-list (PRD-287 US-408)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def set_model_allow_list(
+        db: Session,
+        key_id: UUID,
+        workspace_id: UUID,
+        model_allow_list: Optional[list[dict[str, str]]],
+    ) -> Optional[dict[str, Any]]:
+        """Replace an active server key's model allow-list; an empty list or None clears it, as on create.
+
+        Only a key of *workspace_id* that is still active is found: another workspace's key, a revoked key and
+        an unknown id all answer None, and nothing changes. A key that is not a server key raises
+        ``KeyTakesNoModelList``. Nothing else on the key is written. Returns the key as the list shows it.
+        """
+        record: Optional[SdkApiKey] = (
+            db.query(SdkApiKey)
+            .filter(
+                SdkApiKey.id == key_id,
+                SdkApiKey.workspace_id == workspace_id,
+                SdkApiKey.is_active.is_(True),
+            )
+            .first()
+        )
+        if record is None:
+            return None
+        if record.key_type != SERVER_KEY_TYPE:
+            raise KeyTakesNoModelList(record.key_type)
+
+        record.model_allow_list = [dict(entry) for entry in model_allow_list] if model_allow_list else None
+        db.commit()
+        db.refresh(record)
+        return _listed(record)
 
     # ------------------------------------------------------------------
     # Domain check
@@ -373,3 +404,23 @@ class ApiKeyService:
         from modules.policy.roles import has_permission
 
         return has_permission(api_key.permissions, permission)
+
+
+def _listed(r: SdkApiKey) -> dict[str, Any]:
+    """One key as the list shows it: masked, never the key itself. ``module_id`` names the module a key belongs
+    to (PRD-288), or is None; ``model_allow_list`` is the models its requests may name (PRD-287 US-408)."""
+    return {
+        "id": str(r.id),
+        "name": r.name,
+        "key_prefix": f"{r.key_prefix}...",
+        "key_type": r.key_type,
+        "permissions": r.permissions,
+        "default_agent_id": r.default_agent_id,
+        "team": getattr(r, "team", None),
+        "is_active": r.is_active,
+        "module_id": r.module_id,
+        "model_allow_list": r.model_allow_list,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+        "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
+    }

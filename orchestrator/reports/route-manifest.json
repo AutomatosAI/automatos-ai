@@ -1,5 +1,5 @@
 {
-  "route_count": 1081,
+  "route_count": 1082,
   "routes": [
     {
       "method": "GET",
@@ -627,6 +627,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/api-keys/{key_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/api-keys/{key_id}"
     },
     {
