@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from config import config
+from core.security.room_turn import in_a_later_room_run
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
     DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run, one_shot_time,
@@ -562,6 +563,10 @@ class ScheduledTaskService:
             # hears that it is queued (the factory refuses cli agents by design).
             from services.cli_ticket_lane import file_cli_ticket, is_cli_agent, queued_line, source_id_for
             if is_cli_agent(db, agent_id):
+                if in_a_later_room_run():  # PRD-289 §5.11: a room's later run files no ticket and starts nothing
+                    logger.warning("[ScheduledTask] task %s: no ticket for cli agent %d in a room's later run",
+                                   task_id, agent_id)
+                    return
                 from datetime import datetime as _dt, timezone as _tz
                 _first = str(message).strip().splitlines()[0][:80] if str(message).strip() else "task"
                 ticket = file_cli_ticket(
