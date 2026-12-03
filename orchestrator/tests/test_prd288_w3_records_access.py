@@ -113,14 +113,14 @@ def test_reading_a_type_needs_its_read_key_unless_a_manager_or_the_module_s_key(
 
 
 def test_a_change_needs_the_module_on_and_not_read_only_with_the_state_s_own_reason():
-    cases = {
-        None: access.PACKAGE_GONE.format(module=MID),
-        OFF: access.STATE_STOPS.format(module=MID, reason=states.SWITCHED_OFF),
-        READ_ONLY: access.STATE_STOPS.format(module=MID, reason=ENDED),
-        NOT_ALLOWED: access.STATE_STOPS.format(module=MID, reason=ON_PLAN),
-        NOT_PRESENT: access.STATE_STOPS.format(module=MID, reason=MISSING),
-    }
-    for state, sentence in cases.items():
+    cases = (
+        (None, access.PACKAGE_GONE.format(module=MID)),
+        (OFF, access.STATE_STOPS.format(module=MID, reason=states.SWITCHED_OFF)),
+        (READ_ONLY, access.STATE_STOPS.format(module=MID, reason=ENDED)),
+        (NOT_ALLOWED, access.STATE_STOPS.format(module=MID, reason=ON_PLAN)),
+        (NOT_PRESENT, access.STATE_STOPS.format(module=MID, reason=MISSING)),
+    )
+    for state, sentence in cases:
         assert _refusal(access.may_change(person("owner"), MID, state, "manage", "Incident")) == (False, 409, sentence)
     assert access.write_block(ON, MID) is None
 

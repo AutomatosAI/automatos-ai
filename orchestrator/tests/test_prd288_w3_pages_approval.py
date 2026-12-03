@@ -85,7 +85,7 @@ def _decide(client, mid, version, decision):
     return client.post(p.page_url(mid, tail=f"/versions/{version}/{decision}"))
 
 
-def test_the_capability_is_on_here_and_the_code_reads_it():
+def test_the_capability_is_on_here_and_the_code_reads_it(db):
     assert editions.current().page_changes_need_approval is True
     assert [name for name in editions.KNOWN_EDITIONS
             if editions.capabilities_for(name).page_changes_need_approval] == ["enterprise"]
