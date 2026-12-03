@@ -117,10 +117,10 @@ def _query(db: Session, read: Any, filters: Dict[str, Any]) -> Any:
     query = catalog_read.narrowed(_apply_filters(
         db.query(LLMModel).filter(LLMModel.status == "active", read.listed),
         provider=filters["provider"], vendor=None, category=None, price_tier=filters["tier"], min_context=None,
-        max_cost=None, capability=None, supports_tools=None, supports_vision=None, search=filters["search"],
+        max_cost=None, supports_tools=None, supports_vision=None, search=filters["search"],
     ), read)
     ordered = query.order_by(LLMModel.is_suggested.desc()) if filters["sort_by"] == "suggested" else query
-    return query, _apply_sort(ordered, None if filters["sort_by"] == "suggested" else filters["sort_by"])
+    return query, _apply_sort(ordered, None if filters["sort_by"] == "suggested" else filters["sort_by"], read)
 
 
 def closed_providers(db: Session, workspace_id: Any, read: Any) -> Optional[List[Dict[str, Any]]]:
