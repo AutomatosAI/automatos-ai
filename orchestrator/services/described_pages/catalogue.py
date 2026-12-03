@@ -194,6 +194,8 @@ RULES: Tuple[str, ...] = (
     f"Exactly one component has the id \"{ROOT_ID}\". Every other one is a child of exactly one "
     f"{' or '.join(CONTAINER_NAMES)}: a tree, with no loop and nothing left over.",
     "Every type, field, action and page a component names is one the module has.",
+    "A page may show a sensitive field, but a filter, a where, a sort, an of and a timeline's at never name one: "
+    "the records are never chosen or ordered by a value some viewers may not see.",
     "Text is plain text. Nothing is run: no script, expression, function, HTML or address outside the module.",
     "A page that shows a record type marked evidence is locked unless it says \"locked\": false; a locked page "
     "keeps the module's own version.",

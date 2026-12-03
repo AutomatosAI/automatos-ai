@@ -11,6 +11,12 @@ Run on a document whose shape and tree passed. ``check_meaning`` refuses the fir
 * a ``where`` names choice, boolean, record or text fields, the ones the record routes filter on (§11.3), and each
   value fits its field: a choice is one of its choices, a boolean is true or false, a text is text of up to 500
   characters, a record is a record's id;
+* no property that chooses or orders the records names a ``sensitive`` field: a ``filters`` entry, a key of a
+  ``where`` (a list's or a tile's), ``sort.by``, an ``of`` (a list's or a timeline's: it filters on the field) and
+  a timeline's ``at`` (it orders by the field). The records routes refuse to filter or sort on a sensitive field
+  for a caller who is not served its value, so such a page would fail for that caller. A page may still SHOW a
+  sensitive field (a column, a field of a Record or a RecordForm, a timeline's title or body): the server leaves
+  its value out for whoever may not see it;
 * ``open``, ``create`` and ``then`` are ids of the module's pages; a Button's ``action`` is an action the module
   declares.
 """
@@ -49,6 +55,9 @@ SORT_WRONG_KIND = ("{where}: sort.by of the component {label} names the field {v
                    "sorted by a text, number, date or datetime field, or by created_at.")
 BAD_VALUE = ("{where}: {prop} of the component {label} gives the field {value} a value that does not fit it: the "
              "value must be {fits}.")
+SENSITIVE = ("{where}: {prop} of the component {label} names the field {value}, which is sensitive: a page may show "
+             "a sensitive field but not filter or sort on it, because a viewer who may not see its value could not "
+             "use the page.")
 NO_PAGE = "{where}: {prop} of the component {label} names the page {value}, which the module does not have."
 NO_ACTION = "{where}: action of the component {label} names the action {value}, which the module does not declare."
 
@@ -101,13 +110,16 @@ def _typed(item: Mapping[str, Any], at: _At, prop: str = TYPE_KEY) -> _At:
     return _At(scope=at.scope, label=at.label, record_type=record_type)
 
 
-def _field(at: _At, prop: str, name: str, kinds: Optional[Tuple[str, ...]]) -> Field:
-    """The field ``name`` of ``at``'s type, of one of ``kinds`` (any kind when None)."""
+def _field(at: _At, prop: str, name: str, kinds: Optional[Tuple[str, ...]], *, selects: bool = False) -> Field:
+    """The field ``name`` of ``at``'s type, of one of ``kinds`` (any kind when None). When the property ``selects``
+    (it filters or orders the records), the field must not be sensitive."""
     field = at.record_type.field(name)
     if field is None:
         raise _refuse(at, NO_FIELD, prop=prop, value=shown(name), type=shown(at.record_type.name))
     if kinds is not None and field.type not in kinds:
         raise _refuse(at, WRONG_KIND, prop=prop, value=shown(name), kind=field.type, kinds=_words(kinds))
+    if selects and field.sensitive:
+        raise _refuse(at, SENSITIVE, prop=prop, value=shown(name))
     return field
 
 
@@ -116,16 +128,17 @@ def _words(kinds: Tuple[str, ...]) -> str:
     return kinds[0] if len(kinds) == 1 else f"{', '.join(kinds[:-1])} or {kinds[-1]}"
 
 
-def _fields(item: Mapping[str, Any], at: _At, prop: str, kinds: Optional[Tuple[str, ...]] = ANY_KIND) -> None:
-    """Each name of the list ``item[prop]``, when given, is a field of ``kinds``."""
+def _fields(item: Mapping[str, Any], at: _At, prop: str, kinds: Optional[Tuple[str, ...]] = ANY_KIND, *,
+            selects: bool = False) -> None:
+    """Each name of the list ``item[prop]``, when given, is a field of ``kinds`` (not sensitive when it ``selects``)."""
     for name in item.get(prop, ()):
-        _field(at, prop, name, kinds)
+        _field(at, prop, name, kinds, selects=selects)
 
 
-def _one_field(item: Mapping[str, Any], at: _At, prop: str, kinds: Tuple[str, ...]) -> None:
-    """``item[prop]``, when given, is a field of ``kinds``."""
+def _one_field(item: Mapping[str, Any], at: _At, prop: str, kinds: Tuple[str, ...], *, selects: bool = False) -> None:
+    """``item[prop]``, when given, is a field of ``kinds`` (not sensitive when it ``selects``)."""
     if prop in item:
-        _field(at, prop, item[prop], kinds)
+        _field(at, prop, item[prop], kinds, selects=selects)
 
 
 def _fits(field: Field, value: Any) -> bool:
@@ -149,9 +162,9 @@ def _is_record_id(value: str) -> bool:
 
 
 def _where(where_map: Optional[Mapping[str, Any]], at: _At, prop: str) -> None:
-    """Each key of ``where_map`` is a field ``where`` takes, and its value fits the field."""
+    """Each key of ``where_map`` is a field ``where`` takes, not sensitive, and its value fits the field."""
     for name, value in (where_map or {}).items():
-        field = _field(at, prop, name, WHERE_KINDS)
+        field = _field(at, prop, name, WHERE_KINDS, selects=True)
         if not _fits(field, value):
             raise _refuse(at, BAD_VALUE, prop=prop, value=shown(name), fits=FITS[field.type])
 
@@ -174,9 +187,9 @@ def _tiles(item: Mapping[str, Any], at: _At) -> None:
 def _record_list(item: Mapping[str, Any], at: _At) -> None:
     typed = _typed(item, at)
     _fields(item, typed, "columns")
-    _fields(item, typed, "filters", FILTER_KINDS)
+    _fields(item, typed, "filters", FILTER_KINDS, selects=True)
     _where(item.get("where"), typed, "where")
-    _one_field(item, typed, "of", OF_KINDS)
+    _one_field(item, typed, "of", OF_KINDS, selects=True)
     _sort(item, typed)
     _page(item, typed, "open")
     _page(item, typed, "create")
@@ -187,7 +200,7 @@ def _sort(item: Mapping[str, Any], at: _At) -> None:
     if "sort" not in item or item["sort"]["by"] == SORT_BY_CREATED:
         return
     name = item["sort"]["by"]
-    field = _field(at, "sort.by", name, ANY_KIND)
+    field = _field(at, "sort.by", name, ANY_KIND, selects=True)
     if field.type not in SORT_KINDS:
         raise _refuse(at, SORT_WRONG_KIND, value=shown(name), kind=field.type)
 
@@ -204,10 +217,10 @@ def _record_form(item: Mapping[str, Any], at: _At) -> None:
 
 def _timeline(item: Mapping[str, Any], at: _At) -> None:
     typed = _typed(item, at)
-    _one_field(item, typed, "at", AT_KINDS)
+    _one_field(item, typed, "at", AT_KINDS, selects=True)
     _one_field(item, typed, "title", TITLE_KINDS)
     _one_field(item, typed, "body", BODY_KINDS)
-    _one_field(item, typed, "of", OF_KINDS)
+    _one_field(item, typed, "of", OF_KINDS, selects=True)
 
 
 def _button(item: Mapping[str, Any], at: _At) -> None:
