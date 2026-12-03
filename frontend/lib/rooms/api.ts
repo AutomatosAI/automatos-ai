@@ -67,6 +67,16 @@ export function leaveRoom(roomId: string): Promise<{ left: boolean; newOwnerUser
   return apiClient.post<{ left: boolean; newOwnerUserId: number | null }>(`${roomPath(roomId)}/leave`)
 }
 
+/** PRD-289 Wave 4 (D12): mute the room for this person only, so a mention of them sends no push; idempotent. */
+export function muteRoom(roomId: string): Promise<{ muted: boolean }> {
+  return apiClient.post<{ muted: boolean }>(`${roomPath(roomId)}/mute`)
+}
+
+/** Unmute the room for this person; idempotent. */
+export function unmuteRoom(roomId: string): Promise<{ muted: boolean }> {
+  return apiClient.delete<{ muted: boolean }>(`${roomPath(roomId)}/mute`)
+}
+
 /** Messages holding the words, newest first, over the person's rooms only. */
 export async function searchRooms(words: string): Promise<readonly RoomSearchResult[]> {
   const answer = await apiClient.get<{ results: RoomSearchResult[] }>(`${ROOMS_PATH}/search?q=${encodeURIComponent(words)}`)

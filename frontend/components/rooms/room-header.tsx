@@ -3,7 +3,8 @@
 /**
  * PRD-289 Wave 1 (US-108) — the open room's header: its name, its kind, who is in it, and what this person may do:
  * see the members (and add, remove or leave), rename and delete (the room's owner or a workspace manager; delete asks
- * first). A refusal shows the backend's sentence.
+ * first). A refusal shows the backend's sentence. A member also mutes the room for themselves (PRD-289 Wave 4, D12:
+ * `MuteToggle`, beside Members).
  */
 import { useState } from 'react'
 import { ArrowLeft, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react'
@@ -18,6 +19,7 @@ import { roomErrorMessage } from '@/lib/rooms/errors'
 import type { RoomAbilities } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
 import { MembersDialog } from './members-dialog'
+import { MuteToggle } from './mute-toggle'
 import { RenameRoomDialog } from './rename-room-dialog'
 
 export const DELETE_FAILED = 'The room could not be deleted.'
@@ -64,6 +66,7 @@ export function RoomHeader({ room, abilities, me, workspaceId, onBack, onChanged
         <p className="text-xs text-muted-foreground">{`${room.peopleCount} people · ${room.agentCount} agents`}</p>
       </div>
       <Badge variant="secondary">{ROOM_KIND_LABELS[room.roomKind] ?? room.roomKind}</Badge>
+      {room.myRole != null && <MuteToggle room={room} onChanged={onChanged} />}
       <Button variant="ghost" size="sm" onClick={() => setOpen('members')}>
         <Users aria-hidden className="mr-2 h-4 w-4" />
         Members

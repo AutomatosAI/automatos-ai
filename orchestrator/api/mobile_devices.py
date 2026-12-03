@@ -243,6 +243,15 @@ class RegisterDeviceRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=NAME_LENGTH)
     push_categories: List[PushCategory] = Field(default_factory=list, max_length=len(OPTIONAL_PUSH_TYPES))
 
+    @field_validator("push_categories")
+    @classmethod
+    def _each_category_once(cls, value: List[str]) -> List[str]:
+        # PRD-289 Wave 4: two optional types now (suggestion, room_mention), so the length alone no
+        # longer refuses one named twice.
+        if len(set(value)) != len(value):
+            raise ValueError("push_categories may name each push type once")
+        return value
+
 
 class UpdateDeviceRequest(BaseModel):
     """``PATCH /devices/{device_id}``: only these three; any other field is 422."""

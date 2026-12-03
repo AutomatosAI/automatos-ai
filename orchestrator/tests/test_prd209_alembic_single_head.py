@@ -223,7 +223,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-03: messages_chat_created_index_20261203 chains onto prd289_w1_rooms_20261202 —
 # ix_messages_chat_created on messages (chat_id, created_at, id), built CONCURRENTLY: a chat's messages
 # read without scanning the table. No column, no row.
-EXPECTED_HEAD = "messages_chat_created_index_20261203"
+# 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto it — chat_members.muted
+# (BOOLEAN NOT NULL DEFAULT false) and the push-type CHECK widened to room_mention.
+EXPECTED_HEAD = "prd289_w4_room_mute_20261203"
 
 
 def _literal(node: ast.AST):

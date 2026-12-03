@@ -31,14 +31,15 @@ from sqlalchemy import text
 
 ORCH = Path(__file__).resolve().parents[1]
 MIGRATION = ORCH / "alembic" / "versions" / "prd266_w2_push.py"
-# The newest revision that sets the push-type CHECK: PRD-268 W2 widens it to suggestion (K19).
-CHECK_MIGRATION = ORCH / "alembic" / "versions" / "prd268_w2_delivery.py"
+# The newest revision that sets the push-type CHECK: PRD-268 W2 widened it to suggestion (K19), and
+# PRD-289 W4 to room_mention.
+CHECK_MIGRATION = ORCH / "alembic" / "versions" / "prd289_w4_room_mute_20261203.py"
 OLD_HEAD = "prd261_revocation_feed"
 TABLES = ("mobile_push_tickets", "mobile_digest_posts")
 
 TICKET_COLUMNS = ("ticket_id", "device_id", "workspace_id", "push_type", "created_at")
 DIGEST_COLUMNS = ("workspace_id", "user_id", "local_date", "posted_at")
-PUSH_TYPES = ("needs_answer", "review", "auto_message", "suggestion")
+PUSH_TYPES = ("needs_answer", "review", "auto_message", "suggestion", "room_mention")
 TICKET_INDEX = ("ix_mobile_push_tickets_created_at", ["created_at"])
 TICKET_CHECK = "ck_mobile_push_tickets_push_type"
 DAY = date(2026, 10, 24)

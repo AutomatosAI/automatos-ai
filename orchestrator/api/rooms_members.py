@@ -5,6 +5,8 @@
 | ``POST /api/rooms/{room_id}/members`` | the room's owner, or ``rooms:manage`` | add a person or an agent (201) |
 | ``DELETE /api/rooms/{room_id}/members?type=&id=`` | the room's owner, or ``rooms:manage`` | remove one |
 | ``POST /api/rooms/{room_id}/leave`` | a member | leave |
+| ``POST /api/rooms/{room_id}/mute`` | a member | mute the room for themselves: no push when mentioned |
+| ``DELETE /api/rooms/{room_id}/mute`` | a member | unmute it |
 | ``PATCH /api/rooms/{room_id}`` | the room's owner, or ``rooms:manage`` | rename |
 | ``DELETE /api/rooms/{room_id}`` | the room's owner, or ``rooms:manage`` | delete, with its messages |
 
@@ -13,6 +15,9 @@ room (``services.rooms.access.room_for_manager``). A room's owner manages it wha
 role; a holder of ``rooms:manage`` manages any room of the workspace, member or not; a non-member without
 it gets 404 "Room not found", and a member who is neither 403. Like every room route: 404 while
 ``ROOMS_ENABLED`` is off, and refused to a server key and a widget key.
+
+Muting (PRD-289 Wave 4, D12) sets the caller's own membership only, answers ``{"muted": bool}`` and is
+idempotent; a non-member gets 404 "Room not found", as for a room that does not exist.
 
 Reading a room always needs membership. Adding, removing and renaming answer a member with the room as it
 is now (its title and roster); a holder of ``rooms:manage`` who is not a member gets the same status with
@@ -25,16 +30,17 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from api.rooms_common import READ_ROOMS, my_role, refusal, rooms_enabled
+from api.rooms_common import READ_ROOMS, my_membership, refusal, rooms_enabled
 from api.rooms_models import AddMemberRequest, MemberType, RenameRoomRequest
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from core.models.rooms import ChatMember
 from services.rooms import manage, reads
 from services.rooms.access import caller_person_id, room_for_manager, room_for_member
 from services.rooms.audit import RoomNotSaved
 from services.rooms.eligibility import JoinRefused
-from services.rooms.members import MemberRefused
+from services.rooms.members import MemberRefused, set_muted
 
 router = APIRouter(prefix="/api/rooms", tags=["Rooms"], dependencies=[Depends(rooms_enabled)])
 
@@ -42,11 +48,12 @@ NOT_A_MEMBER = "Not a member of this room."
 MEMBER_ID_MAX = 2**31 - 1  # users.id and agents.id are INTEGER
 
 
-def _answer(db: Session, room: Any, role: Optional[str], changed: Dict[str, Any]) -> Dict[str, Any]:
-    """The room as it is now to a member (``role``); to a manager who is none, its id and what changed."""
-    if role is None:
+def _answer(db: Session, room: Any, member: Optional[ChatMember], changed: Dict[str, Any]) -> Dict[str, Any]:
+    """The room as it is now to a member (``member``, their membership); to a manager who is none, its id and
+    what changed."""
+    if member is None:
         return {"id": str(room.id), **changed}
-    return reads.room_detail(db, room, role)
+    return reads.room_detail(db, room, member.role, member.muted)
 
 
 @router.post("/{room_id}/members", status_code=status.HTTP_201_CREATED)
@@ -66,7 +73,7 @@ def add_room_member(
     except (JoinRefused, MemberRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None
     added = {"type": body.type, "id": body.id, "role": body.role}
-    return _answer(db, managed.room, my_role(db, managed.room, actor), {"member": added})
+    return _answer(db, managed.room, my_membership(db, managed.room, actor), {"member": added})
 
 
 @router.delete("/{room_id}/members")
@@ -87,7 +94,7 @@ def remove_room_member(
     if departure is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_A_MEMBER)
     removed = {"type": member_type, "id": member_id}
-    return _answer(db, managed.room, my_role(db, managed.room, actor), {"removed": removed})
+    return _answer(db, managed.room, my_membership(db, managed.room, actor), {"removed": removed})
 
 
 @router.post("/{room_id}/leave")
@@ -106,6 +113,34 @@ def leave_room(
     return {"left": True, "newOwnerUserId": departure.new_owner_user_id if departure else None}
 
 
+def _set_mute(db: Session, ctx: RequestContext, room_id: str, muted: bool) -> Dict[str, bool]:
+    """Set the caller's own membership of the room muted or not; 404 for a non-member."""
+    opened = room_for_member(db, ctx, room_id)
+    now = set_muted(db, opened.member, muted)
+    db.commit()
+    return {"muted": now}
+
+
+@router.post("/{room_id}/mute")
+def mute_room(
+    room_id: str,
+    ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, bool]:
+    """Mute the room for the caller: a mention of them in it sends no push. Muting it again changes nothing."""
+    return _set_mute(db, ctx, room_id, True)
+
+
+@router.delete("/{room_id}/mute")
+def unmute_room(
+    room_id: str,
+    ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, bool]:
+    """Unmute the room for the caller. Unmuting a room that is not muted changes nothing."""
+    return _set_mute(db, ctx, room_id, False)
+
+
 @router.patch("/{room_id}")
 def rename_room(
     room_id: str,
@@ -119,8 +154,7 @@ def rename_room(
         manage.rename_room(db, managed.room, actor_id=caller_person_id(db, ctx), title=body.title)
     except RoomNotSaved as failed:
         raise refusal(failed) from None
-    role = managed.member.role if managed.member else None
-    return _answer(db, managed.room, role, {"title": managed.room.title})
+    return _answer(db, managed.room, managed.member, {"title": managed.room.title})
 
 
 @router.delete("/{room_id}")

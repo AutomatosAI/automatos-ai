@@ -50,6 +50,8 @@ interface RoomBase {
   readonly updatedAt: string | null
   /** The caller's room role; null for a workspace manager who is not a member. */
   readonly myRole: string | null
+  /** PRD-289 Wave 4 (D12): the person muted the room (no push when they are mentioned); false for a non-member. */
+  readonly myMuted?: boolean
   readonly memberCount: number
   readonly peopleCount: number
   readonly agentCount: number

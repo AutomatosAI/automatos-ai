@@ -129,6 +129,10 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # PRD-286 Wave 5 (US-505, D5): an app's sign-in ended at the provider; one per expiry, linked to
         # the app (link_type app_connection), a push type (needs_answer) (core/composio/expiry_notice.py).
         "app_sign_in_expired",
+        # PRD-289 Wave 4 (US-402): a person mentioned in a room; a 'push' row only, the person's
+        # switch for that push (services/push/preferences.py). The mention never comes through
+        # here: services/notification_events/room_mention.py hands it to the push fan-out alone.
+        "room_mention",
         "agent_error",
     }
 )

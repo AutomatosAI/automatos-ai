@@ -8,6 +8,9 @@ to the caller to commit, so a route can make a room, its members and its audit r
 here checks a limit, a permission, or that the person or agent belongs to the room's workspace: the
 routes do (``ROOM_MAX_MEMBERS``, ``ROOM_MAX_AGENT_MEMBERS``, the role table). The table's own rules
 hold: exactly one of a person or an agent, a known role, one active row per member.
+
+A membership is also muted or not (PRD-289 Wave 4, D12: ``set_muted``). Muting is the member's own: it
+holds on their row, so a member who leaves and is added again has a new row and starts unmuted.
 """
 from __future__ import annotations
 
@@ -84,6 +87,15 @@ def add_member(db: Any, room: Any, *, user_id: Optional[int] = None, agent_id: O
     return row
 
 
+def set_muted(db: Any, member: ChatMember, muted: bool) -> bool:
+    """Mute or unmute one active membership (the member's own row only); the state it now holds. Setting
+    the state it already holds changes nothing. Flushed, not committed."""
+    if member.muted != muted:
+        member.muted = muted
+        db.flush()
+    return bool(member.muted)
+
+
 def _why(refused: IntegrityError) -> str:
     """An active member's second row breaks a unique index; anything else, a foreign key."""
     said = str(getattr(refused, "orig", refused))
@@ -117,4 +129,5 @@ __all__ = [
     "is_active_person",
     "mark_left",
     "person_membership",
+    "set_muted",
 ]

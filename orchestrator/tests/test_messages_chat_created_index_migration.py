@@ -2,7 +2,8 @@
 
 * The revision chains onto ``prd289_w1_rooms_20261202`` and sits under the one head: it is the head,
   or an ancestor of it (another revision may chain onto it later; then only the head pins move). Both
-  head pins name it in their history.
+  head pins name it in their history. PRD-289 Wave 4's ``prd289_w4_room_mute_20261203`` (``CHILD``) is
+  the one revision that chains onto it.
 * Its upgrade runs nothing in the transaction: in an ``autocommit_block``, under a session-level
   advisory lock on one fixed key (two runners never check and build at once), it builds
   ``ix_messages_chat_created ON messages (chat_id, created_at, id)`` ``CONCURRENTLY IF NOT EXISTS``,
@@ -45,6 +46,7 @@ from core.models.core import Message
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "messages_chat_created_index_20261203", "prd289_w1_rooms_20261202"
+CHILD = "prd289_w4_room_mute_20261203"  # PRD-289 Wave 4's room mute, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 INDEX = "ix_messages_chat_created"
 COLUMNS = ("chat_id", "created_at", "id")
@@ -149,6 +151,7 @@ def test_the_revision_chains_onto_prd289_w1_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1
     (head,) = heads

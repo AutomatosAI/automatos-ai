@@ -50,10 +50,10 @@ def refusal(refused: Exception) -> HTTPException:
     return HTTPException(status_code=code, detail=message)
 
 
-def my_role(db: Any, room: Any, user_id: Optional[int]) -> Optional[str]:
-    """The person's room role now, or None when they are not a member."""
-    member = person_membership(db, room.id, user_id) if user_id is not None else None
-    return member.role if member is not None else None
+def my_membership(db: Any, room: Any, user_id: Optional[int]) -> Any:
+    """The person's active membership of the room now (its role, whether it is muted), or None when they
+    are not a member."""
+    return person_membership(db, room.id, user_id) if user_id is not None else None
 
 
 __all__ = [
@@ -61,7 +61,7 @@ __all__ = [
     "PEOPLE_ONLY",
     "POST_IN_ROOMS",
     "READ_ROOMS",
-    "my_role",
+    "my_membership",
     "refusal",
     "rooms_enabled",
     "the_person",

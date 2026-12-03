@@ -94,7 +94,9 @@ def _case() -> dict:
 
 def test_suggestion_ready_raises_the_fourth_push_type():
     assert PUSH_TYPE_EVENTS["suggestion"] == (EVENT,) and push_type_for(EVENT) == "suggestion"
-    assert set(PUSH_TYPE_EVENTS) == set(PUSH_TYPES) == {"needs_answer", "review", "auto_message", "suggestion"}
+    # PRD-289 W4 added room_mention, the fifth.
+    assert set(PUSH_TYPE_EVENTS) == set(PUSH_TYPES) == {"needs_answer", "review", "auto_message", "suggestion",
+                                                        "room_mention"}
     assert push_payload.CHANNEL_BY_TYPE["suggestion"] == "suggestions"
     assert push_payload.GENERIC_LINES[EVENT] == LINE_EN
     assert push_payload.SUGGESTION_CATEGORY == "automatos.suggestion"

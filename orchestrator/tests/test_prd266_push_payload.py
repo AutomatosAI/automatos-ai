@@ -57,7 +57,8 @@ from services.push.sender import PRIORITY_DEFAULT, PRIORITY_HIGH, PushMessage
 
 VECTORS = Path(__file__).resolve().parent / "fixtures" / "prd266_push_signature_vectors.json"
 FIVE = {"question_pending", "approval_pending", "mission_plan_ready", "review_pending", "auto_message",
-        "suggestion_ready", "app_sign_in_expired"}  # PRD-286 W5: an app's sign-in expired
+        "suggestion_ready", "app_sign_in_expired",  # PRD-286 W5: an app's sign-in expired
+        "room_mention"}  # PRD-289 W4: a person mentioned in a room
 PUSH_KEY = "pk-test1"  # under 10 characters: gitleaks' generic-api-key never matches it
 TOKEN = "ExpoTok1"
 WS = uuid.UUID("5b0c4c8e-2f6a-4d3e-9a7b-1c2d3e4f5a6b")
