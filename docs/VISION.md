@@ -170,11 +170,11 @@ Auto's full-screen canvas. The terminal of Automatos.
 
 The crew.
 
-**Tabs:** `Roster` · `Org Chart` · `Skills`
+**Pages:** `Roster` · `Org Chart` · `Skills`, each a sub-entry under Agent Management in the menu (`/agents`, `/agents/org-chart`, `/agents/skills`)
 **Hidden (feature-flagged):** `Coordination` (teams, collaborative reasoning — returns when ready)
-**Removed:** `Configuration` (redundant — slide-over edit from Roster is canonical)
+**One page per agent:** `/agents/<id>`, with seven tabs (General · Persona · Capabilities · Model · Tools · Heartbeat · Activity) and one Save. A Roster card opens it; `/agents/new` creates an agent. The Configuration tab and the Details, Configure and Create popups are gone.
 
-**Skills tab on Agents:** user-local skills library. View installed, fork, edit locally. No global publish yet — trust-gated. Import from Marketplace.
+**Skills page on Agents:** user-local skills library. View installed, fork, edit locally. No global publish yet — trust-gated. Import from Marketplace.
 
 **Playbooks are not here.** They move to Assignments.
 
@@ -231,13 +231,13 @@ Workspace integrations. One page, one view.
 
 **Tools stays its own page** — not merged into Agents. Has its own lifecycle (OAuth, per-feature toggles) that warrants room. "Don't re-architect what works."
 
-**Triggers discovered here, configured in Settings → Channels.** Discovery vs. operation split. The KPI card "98 Triggers" deep-links to Settings to activate.
+**Triggers discovered here, configured in Settings → Channels.** Discovery vs. operation split. The page has no number cards: its head keeps "Last synced" and Sync, for system admins.
 
 #### 7. Knowledge Bases
 
 Inputs. The datacentre, filing room, library.
 
-**Tabs:** `Documents` · `Databases` · `CodeGraph` · `Knowledge Graph` · `Memory`
+**Sections:** `Documents` · `Database` · `CodeGraph` · `Knowledge Graph` · `Memory`, each a sub-entry under Knowledge Base in the menu (`/documents`, `/documents/database`, `/documents/codegraph`, `/documents/knowledge-graph`, `/documents/memory`). The page has no number cards; the Documents section's Processing tab counts the documents that are not finished.
 
 - **Documents** — RAG. Uploaded + synced from storage tools (Google Drive, Dropbox, Notion, Automatos Storage). Source filter chip. Library table with RAG query counts, last-accessed, tags (merged from former Analytics > Documents). Upload button top-right. Search bar does vector search + RAG inline. Sub-tabs collapsed: Processing = filter, Multimodal = filter, Upload = button, Search + RAG Test = unified.
 - **Databases** — NL2SQL connections. Schema browse, query playground.

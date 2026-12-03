@@ -1314,7 +1314,8 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "   - Agent table: ID, Name, Job Title, Team, Model, Skills, Tools\n"
                     "   - Playbook summary table: ID, Name, Steps, Schedule\n"
                     "   - Recommendations for future hires or improvements\n\n"
-                    "This document will be shown in the Org Chart tab."
+                    "The Org Chart page (Agent Management → Org Chart) draws the hierarchy itself "
+                    "from each agent's reports_to; this document records the review."
                 ),
                 required_tools=[
                     "platform_list_agents",

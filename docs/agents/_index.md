@@ -3,25 +3,22 @@
 <details>
 <summary>Relevant source files</summary>
 
-The following files were used as context for generating this wiki page:
+The following files were used as context for this page:
 
-- [frontend/components/agents/agent-configuration-modal.tsx](frontend/components/agents/agent-configuration-modal.tsx)
-- [frontend/components/agents/agent-configuration.tsx](frontend/components/agents/agent-configuration.tsx)
-- [frontend/components/agents/agent-details-modal.tsx](frontend/components/agents/agent-details-modal.tsx)
-- [frontend/components/agents/agent-management.tsx](frontend/components/agents/agent-management.tsx)
-- [frontend/components/agents/agent-performance.tsx](frontend/components/agents/agent-performance.tsx)
+- [frontend/app/agents/page.tsx](frontend/app/agents/page.tsx)
+- [frontend/app/agents/[agentId]/layout.tsx](frontend/app/agents/[agentId]/layout.tsx)
+- [frontend/app/agents/new/page.tsx](frontend/app/agents/new/page.tsx)
+- [frontend/app/agents/org-chart/page.tsx](frontend/app/agents/org-chart/page.tsx)
+- [frontend/app/agents/skills/page.tsx](frontend/app/agents/skills/page.tsx)
+- [frontend/components/agents/page/README.md](frontend/components/agents/page/README.md)
+- [frontend/components/agents/roster/use-roster-data.ts](frontend/components/agents/roster/use-roster-data.ts)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
 - [frontend/components/agents/agent-skills.tsx](frontend/components/agents/agent-skills.tsx)
-- [frontend/components/agents/agent-status-control-modal.tsx](frontend/components/agents/agent-status-control-modal.tsx)
-- [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/agents/create-skill-modal.tsx](frontend/components/agents/create-skill-modal.tsx)
 - [frontend/components/agents/skill-configuration-modal.tsx](frontend/components/agents/skill-configuration-modal.tsx)
-- [frontend/components/documents/document-management.tsx](frontend/components/documents/document-management.tsx)
-- [frontend/components/tools/tools-dashboard.tsx](frontend/components/tools/tools-dashboard.tsx)
-- [frontend/components/workflows/active-workflows-panel.tsx](frontend/components/workflows/active-workflows-panel.tsx)
-- [frontend/components/workflows/workflow-management.tsx](frontend/components/workflows/workflow-management.tsx)
 - [frontend/hooks/use-agent-api.ts](frontend/hooks/use-agent-api.ts)
 - [frontend/lib/agent-constants.ts](frontend/lib/agent-constants.ts)
+- [frontend/lib/agents/agent-address.ts](frontend/lib/agents/agent-address.ts)
 - [orchestrator/alembic/versions/add_job_title_to_agents.py](orchestrator/alembic/versions/add_job_title_to_agents.py)
 - [orchestrator/api/agents.py](orchestrator/api/agents.py)
 
@@ -31,37 +28,39 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This document provides a high-level overview of the **Agent Management System** within Automatos AI. Agents are autonomous entities responsible for executing tasks, orchestrating workflows, maintaining state, and interacting with external tools and services. 
+This document provides a high-level overview of the **Agent Management System** within Automatos AI. Agents are autonomous entities responsible for executing tasks, orchestrating workflows, maintaining state, and interacting with external tools and services.
+
+In the app, **Agent Management** has three pages, each a sub-entry under Agent Management in the menu: **Roster** (`/agents`), **Org Chart** (`/agents/org-chart`) and **Skills** (`/agents/skills`). Each agent has its own page, `/agents/<id>`, with seven tabs (General, Persona, Capabilities, Model, Tools, Heartbeat, Activity) and one Save; `/agents/new` creates an agent.
 
 This is a parent page. For detailed technical specifications, implementation flows, and code hooks, refer to the child pages:
-- [Creating Agents](#5.1) — Agent creation flow via `CreateAgentModal`, templates, basic info, and capabilities assignment
-- [Agent Configuration](#5.2) — General settings, resources, priority, runtime validation, and configuration modal tabs
-- [Agent Personas](#5.3) — Persona system, predefined vs custom prompts, the Auto CTO soul seeds, and voice profiles
-- [Agent Plugins & Skills](#5.4) — Plugin and skill assignment, skill loader/materializer, workspace-enabled items, portability and L1/L3 skill execution
-- [Agent Factory & Runtime](#5.5) — `AgentLifecycle`, `create_agent`, `activate_agent`, `execute_with_prompt`, tool loop with deduplication
-- [LLM Provider Management](#5.6) — `LLMManager` initialization, embeddings/rerank managers, 3-tier API key resolution (BYOK, credential store, env), provider auto-detection, LLM marketplace
-- [Agent API Reference](#5.7) — Backend API endpoints for agent CRUD, status, execution, plugins, model-config, assembled-context
+- [Creating Agents](creating-agents.md) — The New agent form at `/agents/new`, the create route, and what a new agent is given
+- [The Agent Page](agent-configuration.md) — The agent's page: its addresses, head, seven tabs, one Save and runtime validation
+- [Agent Personas](agent-personas.md) — Persona system, predefined vs custom prompts, the Auto CTO soul seeds, and voice profiles
+- [Agent Plugins & Skills](agent-plugins-skills.md) — Plugin and skill assignment, skill loader/materializer, workspace-enabled items, portability and L1/L3 skill execution
+- [Agent Factory & Runtime](agent-factory-runtime.md) — `AgentLifecycle`, `create_agent`, `activate_agent`, `execute_with_prompt`, tool loop with deduplication
+- [LLM Provider Management](llm-provider-management.md) — `LLMManager` initialization, embeddings/rerank managers, 3-tier API key resolution (BYOK, credential store, env), provider auto-detection, LLM marketplace
+- [Agent API Reference](agent-api-reference.md) — Backend API endpoints for agent CRUD, status, execution, plugins, model-config, assembled-context
 
 Sources:
-- [orchestrator/api/agents.py:1-32]()
-- [frontend/components/agents/create-agent-modal.tsx:1-65]()
+- [orchestrator/api/agents.py]()
+- [frontend/components/agents/page/README.md]()
 
 ---
 
 ## Agent Entity Model
 
-Agents are represented by the `Agent` SQLAlchemy model [orchestrator/api/agents.py:13](). Every workspace is provisioned with a default system agent named **Auto**, which serves as the workspace's primary orchestrator and settings anchor. Agents track performance metrics, model usage configurations, and workspace-specific metadata.
+Agents are represented by the `Agent` SQLAlchemy model (`orchestrator/core/models/core.py`). Every workspace is provisioned with a default system agent named **Auto**, which serves as the workspace's primary orchestrator and settings anchor. Agents track performance metrics, model usage configurations, and workspace-specific metadata.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | Integer | Primary key [orchestrator/api/agents.py:69]() |
+| `id` | Integer | Primary key |
 | `name` | String | Agent display name (e.g., "Auto") |
-| `agent_type` | String | Role classification (e.g., `assistant`, `support`, `custom`) [orchestrator/api/agents.py:25]() |
-| `status` | String | Operational state: `active`, `idle`, `maintenance` [orchestrator/api/agents.py:25]() |
-| `configuration` | JSONB | Execution priority, max tasks, and heartbeat settings |
+| `agent_type` | String | Role classification (e.g., `assistant`, `support`, `custom`) |
+| `status` | String | Stored as `active`, `inactive` or `training`. The app shows **Active** or **Paused** (anything but `active`), and **Error** when the agent cannot run. |
+| `configuration` | JSONB | The category, the runtime and session fields, a Lean agent's allowed models, and the heartbeat settings |
 | `performance_metrics` | JSONB | Success rate, total tasks, and execution time stats |
 | `workspace_id` | UUID | Multi-tenant isolation foreign key |
-| `job_title` | String | Agent's specific job title [frontend/components/agents/agent-roster.tsx:140]() |
+| `job_title` | String | Agent's specific job title |
 
 ### Agent Data Model Relationships
 
@@ -88,69 +87,70 @@ graph TD
 ```
 
 Sources:
-- [orchestrator/api/agents.py:13-17]()
-- [orchestrator/api/agents.py:175-176]()
-- [frontend/components/agents/agent-roster.tsx:140]()
+- [orchestrator/api/agents.py]()
+- [orchestrator/core/models/core.py]()
+
+---
+
+## The Roster
+
+The Roster (`/agents`) lists the workspace's agents as cards or rows, with search, the status pills (All, Active, Paused and, when an agent cannot run, Needs attention) and Grid or List. Its head has Refresh and **New agent**. A card opens the agent's page; a pinned agent carries a pin mark. It has no number cards, no Configuration tab and no card menu. The Roster reads the agent list (`GET /api/agents/`) and the agents that cannot run (`GET /api/models/agents/cannot-run`) through `useRosterData`.
+
+Sources:
+- [frontend/components/agents/roster/use-roster-data.ts]()
 
 ---
 
 ## Creating Agents
 
-Agent creation is managed through `CreateAgentModal` in the frontend [frontend/components/agents/create-agent-modal.tsx:67-79](), guiding users through basic identity setup, model configuration, and capability binding. The backend API endpoint `/api/agents` (POST) handles the actual agent creation, including LLM connection verification and triggering knowledge graph updates [orchestrator/api/agents.py:300-370](). The modal allows selection of agent categories like 'Analytics', 'Business', 'Development', etc., which map to database `agent_type` values [frontend/lib/agent-constants.ts:25-42]().
+**New agent** opens `/agents/new`: Category (required), Agent name (required), Description and Tags, then **Create agent** (`POST /api/agents/`). The agent starts on the workspace's default model and opens on its General tab; everything else is set on its tabs. Categories like 'Analytics', 'Business' and 'Development' map to database `agent_type` values through `CATEGORY_TO_DB_MAP` (`frontend/lib/agent-constants.ts`).
 
-For details, see [Creating Agents](#5.1).
+For details, see [Creating Agents](creating-agents.md).
 
 Sources:
-- [frontend/components/agents/create-agent-modal.tsx:67-79]()
-- [orchestrator/api/agents.py:300-370]()
-- [frontend/lib/agent-constants.ts:25-42]()
+- [frontend/components/agents/page/new-agent/new-agent-model.ts]()
+- [frontend/lib/agent-constants.ts]()
 
 ---
 
-## Agent Configuration
+## The Agent Page
 
-Agents expose granular settings managed via `AgentConfigurationModal` [frontend/components/agents/agent-configuration-modal.tsx:98-171]() and `AgentConfiguration` [frontend/components/agents/agent-configuration.tsx:40-77](). These settings include general parameters, resource limits, execution priority levels, and runtime validation rules organized into intuitive tabs. The `_reject_invalid_runtime` function validates runtime fields such as `cli` session mode configurations [orchestrator/api/agents.py:38-54](). The configuration also includes settings for heartbeat, which enables proactive checks and suggestions [frontend/components/agents/agent-configuration-modal.tsx:155-171]().
+Each agent's settings are on its page, `/agents/<id>`: General, Persona, Capabilities, Model, Tools, Heartbeat and Activity, saved together by one **Save**. The head holds the status control (Active or Paused), Chat, Pin to Chat and Save. The `_reject_invalid_runtime` function validates runtime fields such as `cli` session mode configurations (`orchestrator/api/agents.py`).
 
-For details, see [Agent Configuration](#5.2).
+For details, see [The Agent Page](agent-configuration.md).
 
 Sources:
-- [frontend/components/agents/agent-configuration-modal.tsx:98-171]()
-- [frontend/components/agents/agent-configuration.tsx:40-77]()
-- [orchestrator/api/agents.py:38-54]()
+- [frontend/components/agents/page/README.md]()
+- [orchestrator/api/agents.py]()
 
 ---
 
 ## Agent Personas
 
-Agent personas define specialized behavioral constraints, system prompts, and voice profiles across modes like `none`, `predefined`, and `custom` [frontend/components/agents/create-agent-modal.tsx:57-58](). Predefined soul seeds such as the "Auto CTO" provide ready-to-use configurations for common engineering and operational roles. The `AgentConfigurationModal` manages persona state, including selection, custom prompts, and category filtering [frontend/components/agents/agent-configuration-modal.tsx:140-153](). Personas are fetched from `/api/personas` [frontend/components/agents/create-agent-modal.tsx:136]().
+Agent personas define specialized behavioral constraints and system prompts across modes like `none`, `predefined`, and `custom`. Predefined soul seeds such as the "Auto CTO" provide ready-to-use configurations for common engineering and operational roles. An agent's persona is chosen on its **Persona** tab, which reads the personas from `/api/personas` and saves with `PUT /api/agents/{id}/persona`.
 
-For details, see [Agent Personas](#5.3).
+For details, see [Agent Personas](agent-personas.md).
 
 Sources:
-- [frontend/components/agents/agent-configuration-modal.tsx:140-153]()
-- [frontend/components/agents/create-agent-modal.tsx:44-57]()
-- [frontend/components/agents/create-agent-modal.tsx:136]()
+- [frontend/components/agents/page/tabs/persona-tab.tsx]()
 
 ---
 
 ## Agent Plugins & Skills
 
-Agents can be assigned portable skills and plugins via workspace association tables (`agent_skills`, `AgentAssignedPlugin`) [orchestrator/api/agents.py:13-17](). The skill loader materializes these capabilities into active execution contexts during prompt assembly, utilizing functions like `_fetch_attachable_skills` to guarantee proper workspace scoping [orchestrator/api/agents.py:104-123](). The frontend components `AgentConfigurationModal` and `AgentConfiguration` manage the assignment and display of these plugins and skills [frontend/components/agents/agent-configuration-modal.tsx:128-139](). Plugins are fetched from `/api/workspaces/{workspaceId}/plugins` and assigned plugins from `/api/agents/{selectedAgentId}/plugins` [frontend/components/agents/agent-configuration.tsx:108-109]().
+Agents can be assigned portable skills and plugins via workspace association tables (`agent_skills`, `AgentAssignedPlugin`). The skill loader materializes these capabilities into active execution contexts during prompt assembly, utilizing functions like `_fetch_attachable_skills` to guarantee proper workspace scoping (`orchestrator/api/agents.py`). On the agent's page, the **Capabilities** tab switches them: plugins from `/api/workspaces/{workspaceId}/plugins` against `/api/agents/{agentId}/plugins`, and skills from `/api/workspaces/{workspaceId}/skills` against `/api/agents/{agentId}/skills`. The workspace's skills are managed on **Agent Management → Skills** (`/agents/skills`).
 
-For details, see [Agent Plugins & Skills](#5.4).
+For details, see [Agent Plugins & Skills](agent-plugins-skills.md).
 
 Sources:
-- [orchestrator/api/agents.py:13-17]()
-- [orchestrator/api/agents.py:104-123]()
-- [frontend/components/agents/agent-configuration-modal.tsx:128-139]()
-- [frontend/components/agents/agent-configuration.tsx:57-67]()
-- [frontend/components/agents/agent-configuration.tsx:108-109]()
+- [orchestrator/api/agents.py]()
+- [frontend/components/agents/page/tabs/capabilities/use-capabilities.ts]()
 
 ---
 
 ## Agent Factory & Runtime
 
-The execution runtime centers around `AgentLifecycle` and related services. The factory manages agent instance creation, while the lifecycle handles activation, execution loops, tool call deduplication, and periodic health checks. The `_reindex_agent_embedding` function triggers semantic re-embedding for agents in the background [orchestrator/api/agents.py:61-90](). Agent runtime configurations can specify `api` or `cli` modes, with `cli` mode requiring specific provider and model shapes [orchestrator/api/agents.py:45-47]().
+The execution runtime centers around `AgentLifecycle` and related services. The factory manages agent instance creation, while the lifecycle handles activation, execution loops, tool call deduplication, and periodic health checks. The `_reindex_agent_embedding` function triggers semantic re-embedding for agents (`orchestrator/api/agents.py`). Agent runtime configurations can specify `api` or `cli` modes, with `cli` mode requiring specific provider and model shapes.
 
 The following diagram maps the logical runtime pipeline from UI initiation down to core factory execution classes in the codebase.
 
@@ -158,7 +158,7 @@ The following diagram maps the logical runtime pipeline from UI initiation down 
 
 ```mermaid
 graph TD
-    UI["CreateAgentModal<br/>frontend/components/agents/create-agent-modal.tsx"]
+    UI["New agent form<br/>frontend/components/agents/page/new-agent-form.tsx"]
     API_CreateAgent["POST /api/agents<br/>orchestrator/api/agents.py"]
     API_GetAgentStatus["GET /api/agents/{agent_id}<br/>orchestrator/api/agents.py"]
     AgentModel["Agent<br/>core.models.Agent"]
@@ -169,43 +169,39 @@ graph TD
     API_CreateAgent -->|"2. Validates runtime config"| RuntimeValidator
     RuntimeValidator -- "If valid" --> API_CreateAgent
     API_CreateAgent -->|"3. Creates Agent record"| AgentModel
-    AgentModel -->|"4. Triggers background re-embedding"| SemanticIndexer
+    AgentModel -->|"4. Triggers re-embedding"| SemanticIndexer
     SemanticIndexer -->|"5. Updates agent embedding"| AgentModel
     API_CreateAgent -->|"6. Returns agent details"| UI
     API_GetAgentStatus -->|"7. Retrieves agent data"| AgentModel
 ```
 
-For details, see [Agent Factory & Runtime](#5.5).
+For details, see [Agent Factory & Runtime](agent-factory-runtime.md).
 
 Sources:
-- [orchestrator/api/agents.py:61-90]()
-- [orchestrator/api/agents.py:300-370]()
-- [orchestrator/api/agents.py:45-47]()
+- [orchestrator/api/agents.py]()
 
 ---
 
 ## LLM Provider Management
 
-`LLMManager` coordinates multi-model access. A call's key comes from one resolver: the workspace's own key while its "use my key" switch is on, then the operator workspace's key, the credential store, the environment key and the pod's cloud role [orchestrator/core/llm/key_resolver.py](). A model can be chosen when its provider can be called by the workspace (`orchestrator/services/provider_access.py`). The three agent screens choose it with one closed model field, `AgentModelField` [frontend/components/agents/agent-model-field.tsx](), which opens the model popup (`frontend/components/models/`); a new agent starts on the workspace's default model, the model Auto runs on (`useWorkspaceModelConfig`) [frontend/components/agents/use-workspace-model-config.ts]().
+`LLMManager` coordinates multi-model access. A call's key comes from one resolver: the workspace's own key while its "use my key" switch is on, then the operator workspace's key, the credential store, the environment key and the pod's cloud role [orchestrator/core/llm/key_resolver.py](). A model can be chosen when its provider can be called by the workspace (`orchestrator/services/provider_access.py`). An agent's model is chosen on its **Model** tab with the closed model field, `AgentModelField` [frontend/components/agents/agent-model-field.tsx](), which opens the model popup (`frontend/components/models/`). A new agent starts on the workspace's default model, the model Auto runs on, which the create route gives it (`new_agent_model_within_limit`).
 
-For details, see [LLM Provider Management](#5.6).
+For details, see [LLM Provider Management](llm-provider-management.md).
 
 Sources:
 - [frontend/components/agents/agent-model-field.tsx]()
-- [frontend/components/agents/create-agent-modal.tsx:82]()
-- [frontend/components/agents/create-agent-modal.tsx:6]()
+- [orchestrator/api/agents.py]()
 
 ---
 
 ## Agent API Reference
 
-Backend endpoints under `/api/agents` (`orchestrator/api/agents.py`) manage agent CRUD operations, performance metrics retrieval, semantic re-indexing, and tool ID resolution [orchestrator/api/agents.py:35](). Key functions include `_resolve_tool_ids_to_app_names` for mapping tool IDs to connected application names and `_fetch_attachable_skills` for skill visibility [orchestrator/api/agents.py:104-176](). The API also handles agent status updates (start/stop) [frontend/hooks/use-agent-api.ts:58-59]() and provides statistics [frontend/hooks/use-agent-api.ts:160-166]().
+Backend endpoints under `/api/agents` (`orchestrator/api/agents.py`, `agent_endpoints.py`, `agent_plugins.py`, `agent_execute.py`) manage agent CRUD operations, status, performance, skills, plugins, model configuration, semantic re-indexing, and tool ID resolution. Key functions include `_resolve_tool_ids_to_app_names` for mapping tool IDs to connected application names and `_fetch_attachable_skills` for skill visibility. Pausing an agent stores `status: inactive` through `PUT /api/agents/{id}`.
 
-For details, see [Agent API Reference](#5.7).
+For details, see [Agent API Reference](agent-api-reference.md).
 
 Sources:
-- [orchestrator/api/agents.py:1-176]()
-- [frontend/hooks/use-agent-api.ts:58-59]()
-- [frontend/hooks/use-agent-api.ts:160-166]()
+- [orchestrator/api/agents.py]()
+- [frontend/hooks/use-agent-api.ts]()
 
 ---

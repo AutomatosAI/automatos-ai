@@ -44,6 +44,12 @@ Sources: [orchestrator/api/documents.py:78-172]()
 
 ---
 
+## Where it is in the app
+
+The **Knowledge Base** has five sections, each a sub-entry under Knowledge Base in the menu and each its own address: **Documents** (`/documents`), **Database** (`/documents/database`), **CodeGraph** (`/documents/codegraph`), **Knowledge Graph** (`/documents/knowledge-graph`) and **Memory** (`/documents/memory`). The sections are drawn by `frontend/app/documents/page.tsx` (Documents) and one catch-all route, `frontend/app/documents/[...section]/page.tsx`; an address under `/documents` that names no section shows Documents.
+
+The page's head has **Import Graph** and **Upload Documents**. It has no number cards. The Documents section keeps its own tab row: Library, Processing, Multimodal, Search, RAG Test and Upload. The Processing tab's label carries one count, the documents that are not finished (still being processed, or failed). The Database section keeps its own tab row too: SQL Explorer, Semantic Layer, Query Templates, Training, Schema Browser and Audit History. The section components are in `frontend/components/documents/sections/`.
+
 ## 1. Document Management UI and query hooks
 
 The frontend document API hooks use React Query for document lists, individual document details, statistics, processing status, and search. `useDocuments(team)` includes the optional team value in its query key and calls `apiClient.getDocuments(team)`. `useDocument(documentId)` is enabled only when an ID is present and calls `apiClient.getDocument`. [frontend/hooks/use-document-api.ts:12-27]()[frontend/hooks/use-document-api.ts:39-62]()

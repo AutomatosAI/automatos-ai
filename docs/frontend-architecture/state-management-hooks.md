@@ -5,15 +5,13 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/agents/agent-configuration-modal.tsx](frontend/components/agents/agent-configuration-modal.tsx)
-- [frontend/components/agents/agent-configuration.tsx](frontend/components/agents/agent-configuration.tsx)
-- [frontend/components/agents/agent-details-modal.tsx](frontend/components/agents/agent-details-modal.tsx)
+- [frontend/components/agents/page/README.md](frontend/components/agents/page/README.md)
+- [frontend/components/agents/page/draft/settings-draft.tsx](frontend/components/agents/page/draft/settings-draft.tsx)
+- [frontend/components/agents/page/draft/draft-registry.tsx](frontend/components/agents/page/draft/draft-registry.tsx)
 - [frontend/components/agents/agent-management.tsx](frontend/components/agents/agent-management.tsx)
-- [frontend/components/agents/agent-performance.tsx](frontend/components/agents/agent-performance.tsx)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
+- [frontend/components/agents/roster/use-roster-data.ts](frontend/components/agents/roster/use-roster-data.ts)
 - [frontend/components/agents/agent-skills.tsx](frontend/components/agents/agent-skills.tsx)
-- [frontend/components/agents/agent-status-control-modal.tsx](frontend/components/agents/agent-status-control-modal.tsx)
-- [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/agents/create-skill-modal.tsx](frontend/components/agents/create-skill-modal.tsx)
 - [frontend/components/agents/skill-configuration-modal.tsx](frontend/components/agents/skill-configuration-modal.tsx)
 - [frontend/components/documents/document-management.tsx](frontend/components/documents/document-management.tsx)
@@ -62,7 +60,7 @@ graph TB
         AnalyticsPage["AnalyticsPage"]
         BoardView["BoardView"]
         AgentManagement["AgentManagement"]
-        AgentConfigurationModal["AgentConfigurationModal"]
+        AgentPage["Agent page (/agents/id)"]
     end
 
     QueryClient["QueryClient"]
@@ -71,7 +69,7 @@ graph TB
     AnalyticsPage --> AnalyticsHook
     BoardView --> BoardTaskHook
     AgentManagement --> AgentHook
-    AgentConfigurationModal --> AgentDetailHook
+    AgentPage --> AgentDetailHook
 
     AnalyticsHook --> AnalyticsKeys
     BoardTaskHook --> BoardKeys
@@ -88,17 +86,17 @@ graph TB
     AgentDetailHook --> ApiClient
 ```
 
-Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts:23-87](), [frontend/components/agents/agent-management.tsx:41-65](), [frontend/components/agents/agent-configuration-modal.tsx:55-62]()
+Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts](), [frontend/components/agents/agent-management.tsx](), [frontend/components/agents/page/use-agent-page-data.ts]()
 
 ### Server State and UI State
 
 | State category | Examples | Ownership |
 |---|---|---|
 | Server state | Agents, agent configuration, analytics metrics, and board tasks | React Query hooks and its query cache [frontend/hooks/use-agent-api.ts:89-175](), [frontend/hooks/use-board-tasks.ts:50-134]() |
-| Component-local state | Active tabs, selected agent IDs, filters, modal state, and form values | React `useState` and related component effects [frontend/components/agents/agent-management.tsx:45-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-116]() |
-| Persistent UI preference | View mode per page | `useViewMode`, consumed by agent-management and agent-roster [frontend/components/agents/agent-management.tsx:28-29](), [frontend/components/agents/agent-roster.tsx:39-40]() |
+| Component-local state | Filters, search, open dialogs, and the agent page's unsaved form values | React `useState`, the Roster's filter hook and the agent page's draft (`useSettingsDraft`, `useDraftPart`) [frontend/components/agents/roster/use-roster-filters.ts](), [frontend/components/agents/page/draft/settings-draft.tsx]() |
+| Persistent UI preference | View mode per page | `useViewMode`, consumed by agent-management [frontend/components/agents/agent-management.tsx]() |
 
-Sources: [frontend/hooks/use-agent-api.ts:89-175](), [frontend/hooks/use-board-tasks.ts:50-134](), [frontend/components/agents/agent-management.tsx:28-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-116](), [frontend/components/agents/agent-roster.tsx:39-40]()
+Sources: [frontend/hooks/use-agent-api.ts](), [frontend/hooks/use-board-tasks.ts:50-134](), [frontend/components/agents/agent-management.tsx](), [frontend/components/agents/page/draft/settings-draft.tsx]()
 
 ---
 
@@ -142,15 +140,15 @@ Sources: [frontend/hooks/use-board-tasks.ts:50-181]()
 | Hook or key | Role and behavior |
 |---|---|
 | `agentQueryKeys.agents` | Base key for agent lists. [frontend/hooks/use-agent-api.ts:63-68]() |
-| `agentQueryKeys.agent(id)` | Key for one agent; other keys cover stats, types, logs, metrics, and performance. [frontend/hooks/use-agent-api.ts:66-72]() |
+| `agentQueryKeys.agent(id)` | Key for one agent; other keys cover stats, types, metrics, performance and the fleet. [frontend/hooks/use-agent-api.ts]() |
 | `agentQueryKeys.agentSkills(agentId)` | Key for an agent’s skills. [frontend/hooks/use-agent-api.ts:78-80]() |
 | `useAgents(options)` | Fetches up to 100 agents, incorporates sorted system-icon keys and the system-agent inclusion option into its query key, and maps icon data onto the returned agents. Automatic refetching is disabled; the result has a 30-second stale time. [frontend/hooks/use-agent-api.ts:94-125]() |
 | `useAssignableAgents()` | Calls `useAgents()` with `includeWorkspaceSystem: true`, making it suitable for assignment pickers that should include workspace system agents. [frontend/hooks/use-agent-api.ts:128-136]() |
 | `useAgent(agentId)` | Fetches a single agent when an ID is present, includes icon keys in the query key, and polls every 10 seconds. [frontend/hooks/use-agent-api.ts:138-156]() |
-| `useAgentStats()` | Fetches agent statistics, polls every 30 seconds, and uses a 15-second stale time. [frontend/hooks/use-agent-api.ts:159-167]() |
-| `useAgentTypes()` | Fetches agent types with a five-minute stale time. [frontend/hooks/use-agent-api.ts:169-175]() |
+| `useAgentStats()` | Fetches agent statistics, polls every 30 seconds, and uses a 15-second stale time. No core screen reads it; the theme SDK's `useAgentStats` does. [frontend/hooks/use-agent-api.ts]() |
+| `useAgentTypes()` | Fetches agent types with a five-minute stale time. [frontend/hooks/use-agent-api.ts]() |
 
-The management page consumes `useAgents`, `useAgentStats`, and `useAgentTypes`; the roster also consumes `useAgents` and uses `useStartAgent` and `useStopAgent`. [frontend/components/agents/agent-management.tsx:41-65](), [frontend/components/agents/agent-roster.tsx:47-51]()
+The Roster (both styles) reads its agents through `useRosterData`: `useAgents`, the agents that cannot run (`useAgentsCannotRun`) and the pinned agents. It shows no number cards. The agent page reads one agent with `useAgent` and its model with `useAgentModelConfig`; its status control saves through `useUpdateAgentConfig`. [frontend/components/agents/roster/use-roster-data.ts](), [frontend/components/agents/page/use-agent-page-data.ts]()
 
 ### Diagram: Workspace Scope and Query-Key Resolution
 
@@ -270,47 +268,45 @@ Sources: [frontend/components/tools/tools-header.tsx](), [frontend/hooks/use-too
 
 ## Client-Side Stores & Local Storage
 
-The supplied components show transient UI state held in React component state, and a shared `useViewMode` hook used for remembered display preferences. These examples do not establish a global Zustand store; no Zustand store implementation is present in the supplied file excerpts. [frontend/components/agents/agent-management.tsx:45-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-116](), [frontend/components/agents/agent-roster.tsx:218-220]()
+The components below hold transient UI state in React component state, and a shared `useViewMode` hook keeps remembered display preferences. There is no global Zustand store for these screens. [frontend/components/agents/agent-management.tsx](), [frontend/components/agents/page/draft/settings-draft.tsx]()
 
 | Component or hook | Local state examples |
 |---|---|
-| `AgentManagement` | Active tab, selected agent, modal visibility, search term, and status filter. [frontend/components/agents/agent-management.tsx:45-92]() |
-| `AgentConfigurationModal` | Active tab, dirty-state flag, form data, and original agent type. [frontend/components/agents/agent-configuration-modal.tsx:98-116]() |
-| `CreateAgentModal` | Multi-step form state, agent fields, model configuration, runtime fields, and persona selection. [frontend/components/agents/create-agent-modal.tsx:67-105]() |
-| `useViewMode` | Shared view-mode preference consumed by agent-management and agent-roster. [frontend/components/agents/agent-management.tsx:28-29](), [frontend/components/agents/agent-roster.tsx:39-40](), [frontend/components/agents/agent-roster.tsx:218-220]() |
+| `AgentManagement` (the Classic Roster) | Search term and status filter (`useRosterFilters`), and the view mode. [frontend/components/agents/agent-management.tsx]() |
+| The agent page's draft | General, Model and Tools share one settings form (`useSettingsDraft`: the form as edited and as last saved, the changed fields and tabs). Persona and Heartbeat each register a part (`useDraftPart`). The page's one Save runs every changed part. [frontend/components/agents/page/draft/settings-draft.tsx](), [frontend/components/agents/page/draft/draft-registry.tsx]() |
+| `NewAgentForm` | Category, name, description, tags and, where session mode is on, the runtime. [frontend/components/agents/page/new-agent/use-new-agent.ts]() |
+| `useViewMode` | Shared view-mode preference consumed by agent-management. [frontend/components/agents/agent-management.tsx]() |
 | `ToolsDashboard` | Assembles the page; its state is held by `useToolsPage`: search, sort, category and view, plus which app's details or Disconnect dialog is open. The search box is debounced for the catalogue query (`useToolsCatalogue`, an infinite query that loads more apps as the person scrolls) and filters Your apps and Needs connecting in the browser. [frontend/components/tools/use-tools-page.ts]() |
 
-The configuration modal uses React Query hooks for agent and model data while keeping editable form values in component state. A ref marks whether the form has been initialized, preventing polling refetches from overwriting in-progress edits. [frontend/components/agents/agent-configuration-modal.tsx:98-116](), [frontend/components/agents/agent-configuration-modal.tsx:173-178]()
+The agent page uses React Query hooks for agent and model data while keeping editable values in its draft. The form waits for the stored model before it is built, and a save sends only what changed. [frontend/components/agents/page/draft/settings-draft.tsx]()
 
-### Diagram: Agent Configuration Data Flow
+### Diagram: Agent Page Data Flow
 
 ```mermaid
 flowchart LR
-    AgentConfigurationModal["AgentConfigurationModal"]
+    AgentPage["Agent page (/agents/id)"]
     UseAgent["useAgent"]
-    UseAgentConfig["useAgentConfig"]
     UseAgentModelConfig["useAgentModelConfig"]
     QueryCache["React Query cache"]
-    FormState["formData and hasChanges"]
+    FormState["useSettingsDraft and useDraftPart"]
     UpdateConfig["useUpdateAgentConfig"]
     UpdateModel["useUpdateAgentModelConfig"]
     ApiClient["apiClient"]
 
-    AgentConfigurationModal --> UseAgent
-    AgentConfigurationModal --> UseAgentConfig
-    AgentConfigurationModal --> UseAgentModelConfig
+    AgentPage --> UseAgent
+    AgentPage --> UseAgentModelConfig
     UseAgent --> QueryCache
-    UseAgentConfig --> QueryCache
     UseAgentModelConfig --> QueryCache
-    QueryCache --> AgentConfigurationModal
-    AgentConfigurationModal --> FormState
+    QueryCache --> AgentPage
+    AgentPage --> FormState
     FormState --> UpdateConfig
     FormState --> UpdateModel
+    FormState --> ApiClient
     UpdateConfig --> ApiClient
     UpdateModel --> ApiClient
 ```
 
-Sources: [frontend/components/agents/agent-configuration-modal.tsx:55-62](), [frontend/components/agents/agent-configuration-modal.tsx:98-123](), [frontend/components/agents/agent-configuration-modal.tsx:173-178]()
+Sources: [frontend/components/agents/page/README.md](), [frontend/components/agents/page/draft/settings-draft.tsx]()
 
 ---
 
@@ -329,10 +325,10 @@ Sources: [frontend/components/agents/agent-configuration-modal.tsx:55-62](), [fr
 | `useAgents` | [frontend/hooks/use-agent-api.ts:94-125]() | Fetches and decorates agent lists; supports optional system-agent inclusion. |
 | `useAssignableAgents` | [frontend/hooks/use-agent-api.ts:128-136]() | Provides the agent-list variant that includes workspace system agents. |
 | `useAgent` | [frontend/hooks/use-agent-api.ts:138-156]() | Fetches one agent and polls for updates. |
-| `AgentManagement` | [frontend/components/agents/agent-management.tsx:45-65]() | Combines agent queries with local page and selection state. |
-| `AgentConfigurationModal` | [frontend/components/agents/agent-configuration-modal.tsx:98-123]() | Combines query-backed data with locally edited configuration state. |
+| `AgentManagement` | [frontend/components/agents/agent-management.tsx]() | The Classic Roster: the Roster's data and filters with the view mode. |
+| `useSettingsDraft` | [frontend/components/agents/page/draft/settings-draft.tsx]() | The agent page's shared form for General, Model and Tools, saved as one part by Save. |
 | `ToolsDashboard` | [frontend/components/tools/tools-dashboard.tsx]() | Puts the page together from `useToolsPage` (catalogue, connected apps and Needs connecting queries, plus local UI state) and `useToolsConnect` (the connect flow, built on `useConnectApp`); `useSyncToolsCache` invalidates the tools queries after Sync. |
 
-Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts:63-175](), [frontend/components/agents/agent-management.tsx:45-65](), [frontend/components/agents/agent-configuration-modal.tsx:98-123](), [frontend/components/tools/tools-dashboard.tsx]()
+Sources: [frontend/hooks/use-unified-analytics.ts:34-125](), [frontend/hooks/use-board-tasks.ts:50-181](), [frontend/hooks/use-agent-api.ts:63-175](), [frontend/components/agents/agent-management.tsx](), [frontend/components/agents/page/draft/settings-draft.tsx](), [frontend/components/tools/tools-dashboard.tsx]()
 
 ---
