@@ -1,5 +1,6 @@
 /**
- * PRD-287 §4.5 — one provider's block, rendered on its own: the region Bedrock's block states.
+ * PRD-287 §4.5 — one provider's block, rendered on its own: the region Bedrock's block states, and the
+ * controls (the "use my key" switch, Test, Delete) only a person who manages keys is given.
  */
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +22,7 @@ function savedKey(provider: string): ApiKeyOut {
   }
 }
 
-function renderBlock(provider: string, label: string, regionOf: string | null) {
+function renderBlock(provider: string, label: string, regionOf: string | null, access: KeyAccess = MANAGER) {
   return render(
     <ProviderBlock
       row={{
@@ -29,7 +30,7 @@ function renderBlock(provider: string, label: string, regionOf: string | null) {
         testingKeyId: null, onToggleByok: vi.fn(), onTest: vi.fn(), onDelete: vi.fn(),
       }}
       group={group({ provider, label, region: regionOf })}
-      access={MANAGER}
+      access={access}
       addressLabel="Endpoint"
       syncable={false}
       syncing={false}
@@ -52,5 +53,27 @@ describe('the region on Bedrock’s block', () => {
     renderBlock('anthropic', 'Anthropic', null)
 
     expect(screen.queryByTestId('bedrock-region')).toBeNull()
+  })
+})
+
+describe('the controls on a key', () => {
+  it('an owner or admin has the switch, Test and Delete', () => {
+    renderBlock('anthropic', 'Anthropic', null)
+
+    expect(screen.getByRole('switch', { name: 'Use your Anthropic key' })).toBeInTheDocument()
+    expect(screen.getByTitle('Test key')).toBeInTheDocument()
+    expect(screen.getByTitle('Delete key')).toBeInTheDocument()
+    expect(screen.getByTitle('Replace key')).toBeInTheDocument()
+  })
+
+  it('anyone else reads the key’s state and has none of them', () => {
+    renderBlock('anthropic', 'Anthropic', null, { ...MANAGER, canManage: false })
+
+    expect(screen.getByText('sk-...0001')).toBeInTheDocument()
+    expect(screen.getByText('Using: Your Key')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByTitle('Test key')).toBeNull()
+    expect(screen.queryByTitle('Delete key')).toBeNull()
+    expect(screen.queryByTitle('Replace key')).toBeNull()
   })
 })

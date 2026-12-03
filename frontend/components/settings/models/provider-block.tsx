@@ -3,8 +3,8 @@
 /**
  * PRD-287 §4.5, section 4 — one provider's block: how many of its models this workspace can use, who pays,
  * the state of the workspace's own key, then the key row as it was on the Model keys tab (the saved key
- * masked, the "use my key" switch, Test and Delete; `ApiKeyProviderRow`), with **Add key** and **Replace**
- * for an owner or admin. Azure OpenAI carries its endpoint and its deployments; your own model server its
+ * masked, and for an owner or admin the "use my key" switch, Test and Delete; `ApiKeyProviderRow`), with
+ * **Add key** and **Replace** for an owner or admin; everyone else reads the key's state only. Azure OpenAI carries its endpoint and its deployments; your own model server its
  * address and "Models on your server" (the row's Models button). A system admin can update the provider's
  * list here when it has one.
  * Bedrock's block also says which region the install's Bedrock calls go to.
@@ -86,7 +86,7 @@ export function ProviderBlock(props: ProviderBlockProps) {
   const address = row.keys[0]?.base_url ?? null
   return (
     <div className="space-y-2 rounded-2xl border border-border/30 bg-secondary/10 p-2" data-testid="provider-block" data-provider={row.provider.value}>
-      <ApiKeyProviderRow {...row} onReplace={mayReplace ? onReplace : undefined} />
+      <ApiKeyProviderRow {...row} canManage={access.canManage} onReplace={mayReplace ? onReplace : undefined} />
       <BlockFacts group={group} />
       {address && <p className="px-1 text-xs text-muted-foreground" data-testid="key-address">{keyAddress(addressLabel, address)}</p>}
       {group?.region && <p className="px-1 text-xs text-muted-foreground" data-testid="bedrock-region">{bedrockRegion(group.region)}</p>}
