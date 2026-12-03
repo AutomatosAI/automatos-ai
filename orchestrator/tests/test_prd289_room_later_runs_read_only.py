@@ -242,6 +242,7 @@ def test_a_fetch_and_a_wait_are_refused_in_a_later_run_and_called_in_the_live_tu
         reached.append(action)
         return {"success": True}
 
+    assert read_by_its_registry(name), "a read by its registry: refused by name, not as a write"
     with room_turn(LATER):
         later = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
     with room_turn(LIVE):
