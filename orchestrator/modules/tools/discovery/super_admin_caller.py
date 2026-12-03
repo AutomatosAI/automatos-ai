@@ -12,9 +12,11 @@ def caller_is_super_admin(caller_context: Optional[Dict[str, Any]]) -> bool:
     """PRD-143's super-admin predicate: only a literal system_role ==
     'super_admin' passes. There is no fallback, and no caller_context refuses.
     The gate and platform_list_tools' listing (F122) both read this one. A
-    public widget turn never passes, whatever its context names (F155)."""
+    public widget turn never passes, whatever its context names (F155), nor
+    does a room's later run, which has nobody's authority (PRD-289)."""
+    from core.security.room_turn import in_a_later_room_run
     from core.security.surface import widget_turn
 
-    if widget_turn():
+    if widget_turn() or in_a_later_room_run():
         return False
     return (caller_context or {}).get("system_role") == "super_admin"

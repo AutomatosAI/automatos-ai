@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from core.models.core import Agent, BoardTask
 from modules.proactive.locale import request_locale
+from services.activity_schedule_reader import ScheduleForReader
 from services.activity_service import ActivityService
 from services.digest_feedback import STATE_HASH_MAX_LENGTH, rater_of, rating_of, record_rating
 from services.digest_service import generate_digest
@@ -158,7 +159,8 @@ def get_activity_schedule(
         days_map = {"7d": 7, "14d": 14, "30d": 30}
         range_days = days_map.get(range, 7)
 
-        svc = ActivityService(db, ctx.workspace_id)
+        # PRD-289 §5.11: a room's scheduled task is on the calendar of its room's members alone.
+        svc = ScheduleForReader(db, ctx.workspace_id, caller_person_id(db, ctx))
         return svc.get_schedule(range_days=range_days)
     except Exception as e:
         logger.error("Activity schedule error: %s", e, exc_info=True)

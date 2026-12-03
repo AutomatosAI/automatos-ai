@@ -23,6 +23,12 @@ person         workspace role   in the room ``room``
 
 and an agent ``scout`` (a member), a second room ``other_room`` (``outsider`` owns it; ``ed`` is not in
 it). In ``away``: ``stranger`` (its owner), whose context is ``away``'s, and an agent ``elsewhere``.
+
+``agent_scheduled_tasks`` is raw DDL (alembic prd77 and the columns added after it) that the test schema's
+``create_all`` never builds, and a real install always has: a room's delete cancels the room's tasks in it
+(``services.rooms.schedules.cancel_the_rooms_tasks``). ``world`` makes a temporary table of the migrations' shape
+(``scheduled_tasks_table``), which shadows any real one and goes with the test's transaction. ``watches`` is a
+model table: ``create_all`` builds it.
 """
 from __future__ import annotations
 
@@ -49,6 +55,20 @@ from core.models.rooms import (
 from services.rooms import members
 
 HELLO = [{"type": "text", "text": "hello room"}]
+# ``agent_scheduled_tasks`` as the migrations leave it (prd77, calendar_scheduled_board_tasks, prd205_auto_speaks,
+# prd268_w3_follow_ups), as a temporary table; the foreign keys are left out.
+SCHEDULED_TASKS = """
+    CREATE TEMP TABLE agent_scheduled_tasks (
+        id SERIAL PRIMARY KEY, workspace_id UUID NOT NULL, created_by_agent_id INTEGER,
+        target_agent_id INTEGER, task_type VARCHAR(20) NOT NULL DEFAULT 'one_shot',
+        description TEXT NOT NULL, schedule VARCHAR(100) NOT NULL, max_runs INTEGER,
+        run_count INTEGER NOT NULL DEFAULT 0, status VARCHAR(20) NOT NULL DEFAULT 'active',
+        last_run_at TIMESTAMPTZ, next_run_at TIMESTAMPTZ, last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_by_user_id VARCHAR(255), deliver_as VARCHAR(20) NOT NULL DEFAULT 'chat', payload JSONB,
+        origin_chat_id UUID, for_user_id INTEGER,
+        CONSTRAINT ck_scheduled_task_deliver_as CHECK (deliver_as IN ('chat', 'board_task', 'follow_up')))
+"""
 FIRST_JOINED = datetime(2020, 1, 1, 9, 0, tzinfo=timezone.utc)  # before any test's own now()
 
 
@@ -69,6 +89,12 @@ def db_session(test_engine):
 def settle(db) -> None:
     """Release the seed's savepoint: a route's rollback never reaches it."""
     db.commit()
+
+
+def scheduled_tasks_table(db) -> None:
+    """A fresh temporary ``agent_scheduled_tasks`` (``SCHEDULED_TASKS``) on ``db``'s connection."""
+    db.execute(text("DROP TABLE IF EXISTS pg_temp.agent_scheduled_tasks"))
+    db.execute(text(SCHEDULED_TASKS))
 
 
 @pytest.fixture
@@ -163,6 +189,7 @@ def _people(db, home, away) -> NS:
 def world(db_session, seed_workspace, rooms_on) -> NS:
     """The two workspaces, their people, agents and rooms (see the module docstring)."""
     db = db_session
+    scheduled_tasks_table(db)
     home, away = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
     w = NS(db=db, home=home, away=away, **vars(_people(db, home, away)))
     w.scout, w.elsewhere = agent(db, home, "Scout"), agent(db, away, "Elsewhere")
@@ -193,6 +220,7 @@ def count(db, sql: str, **params) -> int:
 
 __all__ = [
     "HELLO",
+    "SCHEDULED_TASKS",
     "agent",
     "as_",
     "clerk_ctx",
@@ -202,6 +230,7 @@ __all__ = [
     "make_room",
     "person",
     "rooms_on",
+    "scheduled_tasks_table",
     "server_key_ctx",
     "settle",
     "stagger",

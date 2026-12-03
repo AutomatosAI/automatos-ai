@@ -214,12 +214,16 @@ def _safe_cost(
 # ---------------------------------------------------------------------------
 
 def _watches_source(db: Session, workspace_id: UUID) -> List[Any]:
-    """Live watches in the workspace (raw query, isolated for fail-soft)."""
+    """Live watches in the workspace (raw query, isolated for fail-soft). PRD-289 §5.11: a room's Watch is read
+    by its room's members alone, so fleet state never counts one, for anyone (``no_rooms_watch``)."""
+    from services.rooms.listed import no_rooms_watch
+
     return (
         db.query(Watch)
         .filter(
             Watch.workspace_id == workspace_id,
             Watch.status.in_(_LIVE_WATCH_STATUS_VALUES),
+            no_rooms_watch(),
         )
         .all()
     )

@@ -42,14 +42,14 @@ from consumers.chatbot.turn_errors import STOPPED, UNFINISHED, TurnError
 from consumers.chatbot.turn_notes import save_turn_note
 from core.database.database import SessionLocal
 from core.models.core import Chat, Message
-from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT
+from core.models.rooms import MENTION_AGENT
 from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
 from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
-from services.rooms.roster import Roster, room_roster
+from services.rooms.roster import Roster, asker_may_post, room_roster
 from services.rooms.turn_input import Asked, room_turn_messages
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,6 @@ ASKER_GONE = "{agent} did not reply: the person who asked can no longer post in 
 CODE_ROOM_BUSY = "room_busy"
 ROOM_BUSY = "The room is busy. Try again in a moment."
 BUSY_NOTE = "{agent} did not reply: the room was busy. Try again in a moment."
-ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may post may ask (api/rooms.py)
 
 
 @dataclass(frozen=True)
@@ -143,16 +142,11 @@ def save_note(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, progress:
     return save_turn_note(replies, str(room.id), str(room.workspace_id), err)
 
 
-def _asker_may_post(roster: Roster, asker_id: int) -> bool:
-    entry = next((e for e in roster.people if e.id == asker_id), None)
-    return entry is not None and entry.role in ASKERS_ROLES
-
-
 def why_not(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, roster: Roster) -> Optional[TurnError]:
     """Why the agent does not answer now, read when its turn comes (``roster`` is the room's now); None
     when it does. The asker must still be a member who may post (a shown member: active in the workspace
     too); the agent a shown member, and able to answer (``services.rooms.eligibility.check_agent``)."""
-    if not _asker_may_post(roster, plan.asker_id):
+    if not asker_may_post(roster, plan.asker_id):
         return TurnError(CODE_ASKER_NOT_IN_ROOM, ASKER_GONE.format(agent=call.name))
     if not roster.holds(MENTION_AGENT, call.agent_id):
         return TurnError(CODE_AGENT_NOT_IN_ROOM, AGENT_GONE.format(agent=call.name))

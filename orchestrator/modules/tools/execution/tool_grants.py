@@ -105,11 +105,33 @@ def asked_in_a_room() -> list:
     """PRD-289 §5.6: in a room's turn, the room and the asker, so the same call another member's mention
     makes there raises its own card and is never answered by, or run on, theirs; [] in any other turn,
     whose key is unchanged. The resume of a room's card runs under the same mark
-    (``services.rooms.approvals.runs_in_its_room``), so its retry lands on its own card."""
+    (``services.rooms.approvals.runs_in_its_room``), so its retry lands on its own card. A room's later run is
+    keyed apart again (``later``): a yes given in the live turn is never consumed by work that runs later, which
+    raises no card of its own (``no_one_to_ask``)."""
     from core.security.room_turn import current_room_turn
 
     turn = current_room_turn()
-    return [] if turn is None else [f"room:{turn.room_id}", f"asker:{turn.asker_id}"]
+    if turn is None:
+        return []
+    return [f"room:{turn.room_id}", f"asker:{turn.asker_id}", *(["later"] if turn.later else [])]
+
+
+def no_one_to_ask() -> bool:
+    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``). Nobody is
+    there to answer a card or a question, so no call is parked on one: every card for a tool call is raised
+    through ``attach_ask_grant`` or ``issue_tool_grant``, and both refuse here."""
+    from core.security.room_turn import in_a_later_room_run
+
+    return in_a_later_room_run()
+
+
+def refused_with_no_one_to_ask(action: str) -> Dict[str, Any]:
+    """The answer of a call that would wait for a person's yes in a room's later run: refused, nothing parked."""
+    from core.security.room_turn import NO_ONE_TO_ASK, NO_ONE_TO_ASK_REASON
+    from modules.tools.execution.owner_reasons import refused
+
+    logger.info("[tool_grants] %s refused in a room's later run: no one is there to say yes", action)
+    return {**refused(NO_ONE_TO_ASK, NO_ONE_TO_ASK_REASON), "action": action}
 
 
 def _risk_class_for(action: str, permission_level: Optional[str]) -> str:
@@ -161,8 +183,11 @@ def issue_tool_grant(
 
     Returns the grant, or ``None`` on any failure — the caller returns the ask
     either way (the ask is the floor). Never raises. Caller owns the txn
-    (mirrors the PRD-181 service: stage + flush, never commit).
+    (mirrors the PRD-181 service: stage + flush, never commit). PRD-289: never in a
+    room's later run, which nobody is there to answer (``no_one_to_ask``).
     """
+    if no_one_to_ask():
+        return None
     try:
         from core.models.approval_grants import SUBJECT_TOOL_CALL
         from core.services.approval_grants import create_grant
@@ -299,7 +324,11 @@ def attach_ask_grant(
     question_md: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Issue the grant and return the enriched ask; on ANY failure return the
-    ask unchanged. The single fail-safe entry the confirmation gate calls."""
+    ask unchanged. The single fail-safe entry the confirmation gate calls. PRD-289:
+    in a room's later run the call is refused instead, and no grant is made
+    (``no_one_to_ask``)."""
+    if no_one_to_ask():
+        return refused_with_no_one_to_ask(action)
     try:
         grant = issue_tool_grant(
             db,
@@ -526,6 +555,8 @@ __all__ = [
     "consume_tool_grant",
     "enrich_ask_with_grant",
     "issue_tool_grant",
+    "no_one_to_ask",
     "params_hash",
+    "refused_with_no_one_to_ask",
     "tool_call_subject_id",
 ]

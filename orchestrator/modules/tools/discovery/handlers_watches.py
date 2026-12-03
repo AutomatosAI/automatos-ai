@@ -17,6 +17,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.room_watches import cancelled_from_its_room, watched_from_its_room
+from services.rooms.later_work_changes import kept_watches
+from services.rooms.listed import watches_kept
+
 logger = logging.getLogger(__name__)
 
 _VALID_TARGET_TYPES = ("mission", "playbook_execution", "scheduled_playbook", "board_task")
@@ -198,6 +202,7 @@ def _resolve_target(
 # ---------------------------------------------------------------------------
 
 
+@watched_from_its_room  # PRD-289 §5.11: in a room's live turn, a report-only Watch on a ticket, as the room allows
 async def create_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_create_watch."""
     from core.models.watch_enums import WatchPolicy
@@ -320,6 +325,7 @@ async def list_watches(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             watch_type=params.get("watch_type"),
             include_closed=bool(params.get("include_closed", False)),
             limit=limit,
+            kept=watches_kept(None),  # PRD-289 §5.11: a room's Watches, in its own turn alone
         )
     except Exception as e:
         logger.error("[Watches] list_watches failed: %s", e, exc_info=True)
@@ -345,7 +351,7 @@ async def get_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
         watch = WatchService.get_watch(db, workspace_id, str(watch_id))
     except Exception:
         watch = None
-    if watch is None:
+    if watch is None or not kept_watches(db, workspace_id, [watch]):  # PRD-289 §5.11: as list_watches
         return {"success": False, "error": f"Watch {watch_id} not found"}
 
     events = (
@@ -372,6 +378,7 @@ async def get_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     }
 
 
+@cancelled_from_its_room  # PRD-289 §5.11: in a room's live turn, only a Watch set in this room
 async def cancel_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_cancel_watch."""
     from services.orchestration_state import InvalidTransitionError
