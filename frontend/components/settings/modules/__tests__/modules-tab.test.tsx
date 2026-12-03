@@ -66,7 +66,11 @@ async function renderTab(role = 'owner') {
 }
 
 function buttonsIn(element: HTMLElement): string[] {
-  return within(element).queryAllByRole('button').map((button) => button.textContent ?? '')
+  // the module's data actions (Wave 3) are tested in module-data.test.tsx
+  return within(element)
+    .queryAllByRole('button')
+    .filter((button) => !button.closest('[data-testid="module-data"]'))
+    .map((button) => button.textContent ?? '')
 }
 
 beforeEach(() => {
