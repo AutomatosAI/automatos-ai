@@ -37,7 +37,7 @@ This is a parent page. For detailed technical specifications, implementation flo
 - [The Agent Page](agent-configuration.md) — The agent's page: its addresses, head, seven tabs, one Save and runtime validation
 - [Agent Personas](agent-personas.md) — Persona system, predefined vs custom prompts, the Auto CTO soul seeds, and voice profiles
 - [Agent Plugins & Skills](agent-plugins-skills.md) — Plugin and skill assignment, skill loader/materializer, workspace-enabled items, portability and L1/L3 skill execution
-- [Agent Factory & Runtime](agent-factory-runtime.md) — `AgentLifecycle`, `create_agent`, `activate_agent`, `execute_with_prompt`, tool loop with deduplication
+- [Agent Factory & Runtime](agent-factory-runtime.md) — `AgentLifecycle`, `activate_agent`, `execute_with_prompt`, tool loop with deduplication
 - [LLM Provider Management](llm-provider-management.md) — `LLMManager` initialization, embeddings/rerank managers, 3-tier API key resolution (BYOK, credential store, env), provider auto-detection, LLM marketplace
 - [Agent API Reference](agent-api-reference.md) — Backend API endpoints for agent CRUD, status, execution, plugins, model-config, assembled-context
 

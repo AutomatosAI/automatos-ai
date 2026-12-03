@@ -16,7 +16,7 @@
   without it, and the agent's other configuration is kept.
 * The registry's availability arithmetic gives the numbers it gave before: a full load of 5 tasks for every
   agent, whatever attribute an agent object carries.
-* The seeds and the agent factory pass none of the three.
+* The seeds and the agents module pass none of the three.
 
 No database: the routes are called with doubles of the session, as the neighbouring suites call them.
 """
@@ -303,8 +303,10 @@ def test_the_marketplace_seeds_write_none_of_the_three(script):
         assert f'"{key}"' not in source
 
 
-def test_the_agent_factory_passes_none_of_the_three_to_the_model():
-    factory_module = _real("modules.agents.factory.agent_factory")
-    source = inspect.getsource(factory_module.AgentFactory.create_agent)
-    for key in GONE:
-        assert f"{key}=" not in source
+def test_nothing_in_the_agents_module_passes_the_three_to_the_agent_model():
+    sources = sorted((ORCH / "modules" / "agents").rglob("*.py"))
+    assert sources, "the agents module has no source files to read"
+    for path in sources:
+        text = path.read_text(encoding="utf-8")
+        for key in GONE:
+            assert f"{key}=" not in text, f"{path.name} passes {key}"
