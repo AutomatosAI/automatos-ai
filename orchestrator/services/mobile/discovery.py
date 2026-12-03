@@ -36,7 +36,10 @@ app binary can talk to hosted Studio and to a self-hosted install alike:
   ``CALIBRATION_ENABLED`` is on (PRD-268 K15, K21: it ships off); ``turn_timing`` only while
   ``CHAT_TURN_TIMING_ENABLED`` is on, so turning it off also stops phones sending ``turnRef``;
   ``spoken_unit_ends`` only while ``SPOKEN_MODE_UNIT_ENDS`` is on, and ``tts_first_clause`` only
-  with ``VOICE_TTS_URL`` and while ``VOICE_TTS_FIRST_CLAUSE`` is on (both ship off).
+  with ``VOICE_TTS_URL`` and while ``VOICE_TTS_FIRST_CLAUSE`` is on (both ship off); ``rooms``
+  only while ``ROOMS_ENABLED`` is on (PRD-289 Wave 4, US-401: every room route answers 404 while it is
+  off). A capability whose feature spans several routes names them all in ``CAPABILITY_ROUTE_SETS``
+  (a test checks each against the app's routes); ``CAPABILITY_ROUTES`` holds the first.
 
 Names and capabilities only, never a secret: the publishable key is the one key in the body,
 and it is public by design (the web app ships it in its bundle). A misconfigured address or
@@ -85,6 +88,11 @@ def spoken_unit_ends_enabled() -> bool:
     return config.SPOKEN_MODE_UNIT_ENDS
 
 
+def rooms_enabled() -> bool:
+    """Whether this install has rooms switched on (PRD-289): the room routes answer 404 while it is off."""
+    return bool(config.ROOMS_ENABLED)
+
+
 def first_clause_enabled() -> bool:
     """Whether phones may ask the server voice for a long first sentence's first clause alone."""
     return voice_tts_configured() and config.VOICE_TTS_FIRST_CLAUSE
@@ -121,6 +129,9 @@ def first_clause_enabled() -> bool:
 # the caller may see. modules: the modules this install knows, with their states for the caller's
 # workspace (US-101). Both are listed in every edition; which modules an install has is told only
 # to a signed-in member, through those routes, never here (D22).
+# rooms: team chat with people and agents (PRD-289 Wave 4, US-401): the person's rooms, a room with its
+# members, its messages, posting, the members, leaving and muting (CAPABILITY_ROUTE_SETS["rooms"]). Listed
+# only while ROOMS_ENABLED is on. The app registers the room_mention push category only when this is listed.
 CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "approval_view": ("GET", "/api/v1/approval-grants/{grant_id}/view"),
     "brief": ("POST", "/api/proactive/brief/open"),
@@ -134,6 +145,7 @@ CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "readiness": ("GET", "/api/readiness"),
     # PRD-266 §4.8 US-016a: "Report this" on an AI reply; the app offers it only when this is listed.
     "report_content": ("POST", "/api/v1/reports"),
+    "rooms": ("GET", "/api/rooms"),
     "spoken_mode": ("POST", "/api/chat"),
     "spoken_unit_ends": ("POST", "/api/chat"),
     "suggestion_push": ("POST", "/api/v1/mobile/devices"),
@@ -147,12 +159,31 @@ CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
 # check that says it is. The others are listed whenever this build runs.
 CONFIGURED_CAPABILITIES: Mapping[str, Callable[[], bool]] = MappingProxyType({
     "calibration": calibration_enabled,
+    "rooms": rooms_enabled,
     "spoken_unit_ends": spoken_unit_ends_enabled,
     "suggestion_push": suggestion_push_enabled,
     "tts": voice_tts_configured,
     "tts_first_clause": first_clause_enabled,
     "turn_timing": turn_clock.enabled,
 })
+
+
+# The room routes the app calls (api/rooms.py, api/rooms_members.py), in the (method, path) shape of
+# CAPABILITY_ROUTES: the list, a room (its members are in it), its messages, posting, adding and removing
+# a member, leaving, and muting and unmuting.
+ROOM_ROUTES: Tuple[Tuple[str, str], ...] = (
+    ("GET", "/api/rooms"),
+    ("GET", "/api/rooms/{room_id}"),
+    ("GET", "/api/rooms/{room_id}/messages"),
+    ("POST", "/api/rooms/{room_id}/messages"),
+    ("POST", "/api/rooms/{room_id}/members"),
+    ("DELETE", "/api/rooms/{room_id}/members"),
+    ("POST", "/api/rooms/{room_id}/leave"),
+    ("POST", "/api/rooms/{room_id}/mute"),
+    ("DELETE", "/api/rooms/{room_id}/mute"),
+)
+# A capability whose feature spans several routes -> every route it names, its CAPABILITY_ROUTES entry first.
+CAPABILITY_ROUTE_SETS: Mapping[str, Tuple[Tuple[str, str], ...]] = MappingProxyType({"rooms": ROOM_ROUTES})
 
 
 class DiscoveryUnavailable(RuntimeError):
@@ -247,7 +278,9 @@ def build_discovery(request_base_url: str) -> Dict[str, Any]:
 
 __all__ = [
     "CAPABILITY_ROUTES",
+    "CAPABILITY_ROUTE_SETS",
     "CONFIGURED_CAPABILITIES",
+    "ROOM_ROUTES",
     "DISCOVERY_SCHEMA",
     "DiscoveryUnavailable",
     "build_discovery",
