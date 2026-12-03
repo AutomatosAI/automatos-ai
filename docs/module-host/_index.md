@@ -405,5 +405,4 @@ The document a module ships is the page's **default**. A workspace may keep its 
 | `MODULE_PACKAGE_MAX_BYTES` | The most a package may hold: its manifest and its files together |
 | `MODULES_CONTACT` | The sentence shown under "Ask for it" |
 | `MODULE_RECORD_MAX_BYTES` | The most one record may hold, as JSON. 64 KiB by default |
-
-TODO(lead): retention interval setting name
+| `MODULE_RECORD_RETENTION_INTERVAL_SECONDS` | How often the job runs that removes records older than their type's `remove_after_days`. One day by default |
