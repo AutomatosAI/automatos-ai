@@ -84,6 +84,8 @@ export interface ActivityFeedFilters {
   period?: string
   limit?: number
   offset?: number
+  /** PRD-290 US-104: one agent's items only (its routines, Playbook runs and tickets; never chats). */
+  agentId?: number
 }
 
 export interface ScheduleRecurrence {
@@ -183,6 +185,9 @@ export function useActivityFeed(filters?: ActivityFeedFilters) {
   }
   if (filters?.offset) {
     params.set('offset', String(filters.offset))
+  }
+  if (filters?.agentId !== undefined) {
+    params.set('agent_id', String(filters.agentId))
   }
 
   const queryString = params.toString()

@@ -27,6 +27,9 @@ from core.models.core import (
     RecipeExecution,
     WorkflowTemplate,
 )
+from services.activity_agent_filter import (
+    agent_feed_types, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
+)
 from services.activity_scheduled_task_items import scheduled_task_items
 from services.activity_social_items import social_post_items
 from services.needs_you import needs_you_counts
@@ -89,6 +92,7 @@ class ActivityService:
         period: str = "7d",
         limit: int = 20,
         offset: int = 0,
+        agent_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Return a unified activity feed sorted by started_at DESC.
 
@@ -101,7 +105,13 @@ class ActivityService:
         period : str
             Time window — '1d', '7d', '30d', '90d'.
         limit / offset : pagination controls.
+        agent_id : int or None
+            PRD-290 US-104: one agent's items only (``services.activity_agent_filter``).
         """
+        if agent_id is not None:
+            types = agent_feed_types(self.db, self.workspace_id, agent_id, types)
+            if not types:
+                return empty_feed(limit, offset)
         since = self._period_start(period)
         items: List[Dict[str, Any]] = []
 
@@ -112,13 +122,13 @@ class ActivityService:
             items.extend(self._fetch_chats(since, limit + offset))
 
         if want_all or "routine" in want_types:
-            items.extend(self._fetch_routines(since, limit + offset))
+            items.extend(self._fetch_routines(since, limit + offset, agent_id))
 
         if want_all or "recipe" in want_types:
-            items.extend(self._fetch_recipes(since, limit + offset))
+            items.extend(self._fetch_recipes(since, limit + offset, agent_id))
 
         if want_all or "task" in want_types:
-            items.extend(self._fetch_board_tasks(since, limit + offset))
+            items.extend(self._fetch_board_tasks(since, limit + offset, agent_id))
 
         # Apply status filter after merge
         if status:
@@ -271,8 +281,9 @@ class ActivityService:
 
     # ── Routine (Heartbeat) Fetching ──────────────────────────────
 
-    def _fetch_routines(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent heartbeat executions as routine activity items."""
+    def _fetch_routines(self, since: datetime, max_rows: int,
+                        agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent heartbeat executions as routine activity items (one agent's, given ``agent_id``)."""
         try:
             rows = self.db.execute(
                 text("""
@@ -292,10 +303,13 @@ class ActivityService:
                     WHERE hr.workspace_id = :ws_id
                       AND hr.source_type IN ('agent', 'orchestrator')
                       AND hr.created_at >= :since
+                      AND (CAST(:agent_id AS text) IS NULL
+                           OR (hr.source_type = 'agent' AND hr.source_id = CAST(:agent_id AS text)))
                     ORDER BY hr.created_at DESC
                     LIMIT :lim
                 """),
-                {"ws_id": self._ws_str, "since": since, "lim": max_rows},
+                {"ws_id": self._ws_str, "since": since, "lim": max_rows,
+                 "agent_id": routine_agent_param(agent_id)},
             ).fetchall()
 
             items: List[Dict[str, Any]] = []
@@ -348,14 +362,16 @@ class ActivityService:
 
     # ── Recipe Execution Fetching ─────────────────────────────────
 
-    def _fetch_recipes(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent recipe executions as activity items."""
+    def _fetch_recipes(self, since: datetime, max_rows: int,
+                       agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent recipe executions as activity items (one agent's, given ``agent_id``)."""
         try:
             executions = (
                 self.db.query(RecipeExecution)
                 .filter(
                     RecipeExecution.workspace_id == self.workspace_id,
                     RecipeExecution.started_at >= since,
+                    *recipe_agent_filter(agent_id),
                 )
                 .order_by(desc(RecipeExecution.started_at))
                 .limit(max_rows)
@@ -435,10 +451,11 @@ class ActivityService:
 
     # ── Board Task Fetching ───────────────────────────────────────
 
-    def _fetch_board_tasks(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
+    def _fetch_board_tasks(self, since: datetime, max_rows: int,
+                           agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
         """
         Fetch recent board tasks (kanban) as activity items so completions and
-        in-flight work surface alongside heartbeats and chats.
+        in-flight work surface alongside heartbeats and chats (one agent's, given ``agent_id``).
         """
         try:
             tasks = (
@@ -455,6 +472,7 @@ class ActivityService:
                     # Only show tasks an agent has actually touched. inbox/assigned
                     # tasks aren't "activity" yet — they're queued.
                     BoardTask.status.in_(("in_progress", "review", "done", "blocked")),
+                    *task_agent_filter(agent_id),
                 )
                 .order_by(desc(BoardTask.updated_at))
                 .limit(max_rows)

@@ -1,0 +1,233 @@
+"""PRD-290 Wave 1 (US-104, D13): the run feed takes ``agent_id`` (``GET /api/activity/feed?agent_id=``).
+
+* With it, only that agent's items come back: its routines (``heartbeat_results`` of ``source_type`` 'agent'),
+  the Playbook runs it ran a step of (``recipe_executions.step_results[].agent_id``, as a number or as text,
+  a run of several agents is each one's) and the tickets assigned to it. A chat carries no agent and is left out.
+* Without it, the feed is what it was: every type, every agent, the workspace watch and chats.
+* Another workspace's agent, or an unknown id, gives an empty feed of the same shape, even where a row of the
+  caller's workspace names that agent.
+* It combines with the type, status and period filters, and paging neither repeats nor skips.
+
+Real Postgres (the schema ``create_all`` built), inside the suite's rolled-back transaction (``db_session``).
+``heartbeat_results`` and ``agent_reports`` are made by migrations only: where the test database lacks one, it
+is made here as a temporary table with the columns the feed reads, and rolled back with the rest.
+Not run locally: CI is the first run.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as NS
+
+import pytest
+from sqlalchemy import func, text
+
+from api.activity import get_activity_feed
+from core.models.core import Agent, BoardTask, Chat, Message, RecipeExecution, WorkflowTemplate
+from services.activity_service import ActivityService
+
+MIGRATION_ONLY = {
+    "heartbeat_results": """
+        CREATE TEMP TABLE heartbeat_results (
+            id SERIAL PRIMARY KEY, source_type VARCHAR(20) NOT NULL, source_id VARCHAR(255) NOT NULL,
+            workspace_id UUID NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'success', findings JSONB DEFAULT '[]',
+            tokens_used INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT NOW())
+    """,
+    "agent_reports": """
+        CREATE TEMP TABLE agent_reports (
+            id SERIAL PRIMARY KEY, heartbeat_result_id INTEGER, file_path VARCHAR(1024) NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())
+    """,
+}
+FEED_KEYS = {"items", "total", "limit", "offset"}
+WIDE_PAGE = 50
+NOW = datetime.utcnow().replace(microsecond=0)
+
+
+def _hours_ago(hours: float) -> datetime:
+    return NOW - timedelta(hours=hours)
+
+
+def _agent(db, ws, name):
+    agent = Agent(name=name, agent_type="custom", workspace_id=ws, status="active")
+    db.add(agent)
+    db.flush()
+    return agent
+
+
+def _routine(db, ws, source_type, source_id, hours, status="success") -> str:
+    row_id = db.execute(text(
+        "INSERT INTO heartbeat_results (source_type, source_id, workspace_id, status, created_at) "
+        "VALUES (:st, :sid, CAST(:ws AS uuid), :status, :at) RETURNING id"),
+        {"st": source_type, "sid": str(source_id), "ws": str(ws), "status": status, "at": _hours_ago(hours)},
+    ).scalar_one()
+    return f"routine-{row_id}"
+
+
+def _ticket(db, ws, agent_id, hours, status="done") -> str:
+    at = _hours_ago(hours).replace(tzinfo=timezone.utc)
+    task = BoardTask(workspace_id=ws, title=f"A {status} ticket", status=status, priority="medium",
+                     assigned_agent_id=agent_id, started_at=at, updated_at=at)
+    db.add(task)
+    db.flush()
+    return f"task-{task.id}"
+
+
+def _playbook_run(db, ws, step_agent_ids, hours, status="completed") -> str:
+    playbook = WorkflowTemplate(template_id=f"prd290-{uuid.uuid4().hex[:12]}", name="Weekly report",
+                                description="Writes the weekly report", workspace_id=ws,
+                                template_definition={"steps": []})
+    db.add(playbook)
+    db.flush()
+    execution_id = f"prd290-run-{uuid.uuid4().hex[:12]}"
+    steps = [{"order": i + 1, "agent_id": agent_id, "status": "completed"} for i, agent_id in enumerate(step_agent_ids)]
+    db.add(RecipeExecution(execution_id=execution_id, recipe_id=playbook.id, workspace_id=ws, status=status,
+                           step_results=steps, started_at=_hours_ago(hours)))
+    db.flush()
+    return f"recipe-{execution_id}"
+
+
+def _chat_naming(db, ws, agent_id) -> str:
+    tag = uuid.uuid4().hex[:10]
+    person = db.execute(text("INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
+                        {"u": f"prd290-{tag}", "e": f"prd290-{tag}@example.invalid"}).scalar_one()
+    chat = Chat(user_id=person, workspace_id=ws, title="Plans", last_context={"agent_id": agent_id})
+    db.add(chat)
+    db.flush()
+    db.add(Message(chat_id=chat.id, workspace_id=ws, role="user", parts=[{"type": "text", "text": "plans"}]))
+    db.flush()
+    return str(chat.id)
+
+
+@pytest.fixture
+def world(db_session, seed_workspace):
+    """Workspace W with agents A and B, and workspace V with agent C.
+
+    A: routines at 1h, 3h (error) and 30h; tickets at 2h (done) and 5h (in progress); Playbook runs at 4h
+    (A's step, a number) and 6h (failed; B's step, then A's as text). B: a routine at 1.5h, a blocked ticket
+    at 2.5h, a run at 3.5h, and its step in the 6h run. W also holds the workspace watch's routine, a chat
+    naming A and a ticket assigned to C. V holds C's own routine and ticket.
+    """
+    db = db_session
+    for table, ddl in MIGRATION_ONLY.items():
+        if not db.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar():
+            db.execute(text(ddl))
+    w, v = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
+    a, b, c = _agent(db, w, "Analyst"), _agent(db, w, "Builder"), _agent(db, v, "Elsewhere")
+    mine = NS(
+        r1=_routine(db, w, "agent", a.id, 1), t1=_ticket(db, w, a.id, 2), r2=_routine(db, w, "agent", a.id, 3, "error"),
+        x1=_playbook_run(db, w, [a.id], 4), t2=_ticket(db, w, a.id, 5, "in_progress"),
+        x2=_playbook_run(db, w, [b.id, str(a.id)], 6, "failed"), r_old=_routine(db, w, "agent", a.id, 30),
+    )
+    theirs = NS(r=_routine(db, w, "agent", b.id, 1.5), t=_ticket(db, w, b.id, 2.5, "blocked"),
+                x=_playbook_run(db, w, [b.id], 3.5))
+    others = NS(watch=_routine(db, w, "orchestrator", w, 0.5), chat=_chat_naming(db, w, a.id),
+                c_ticket_here=_ticket(db, w, c.id, 0.25))
+    _routine(db, v, "agent", c.id, 1)
+    _ticket(db, v, c.id, 1)
+    return NS(db=db, w=w, a=a, b=b, c=c, mine=mine, theirs=theirs, others=others,
+              svc=ActivityService(db, w), ctx=NS(workspace_id=w))
+
+
+def _ids(feed) -> list:
+    return [item["id"] for item in feed["items"]]
+
+
+def _route(world, agent_id=None, **asked):
+    return get_activity_feed(type=asked.get("type"), status=asked.get("status"), period=asked.get("period", "7d"),
+                             limit=asked.get("limit", WIDE_PAGE), offset=asked.get("offset", 0),
+                             agent_id=agent_id, db=world.db, ctx=world.ctx)
+
+
+# --------------------------------------------------------------------------- one agent's items
+
+
+def test_with_agent_id_only_that_agents_items_of_each_linked_type_come_back(world):
+    m = world.mine
+    feed = _route(world, agent_id=world.a.id)
+
+    assert set(feed) == FEED_KEYS
+    assert _ids(feed) == [m.r1, m.t1, m.r2, m.x1, m.t2, m.x2, m.r_old]
+    assert feed["total"] == 7
+    assert {item["type"] for item in feed["items"]} == {"routine", "task", "recipe"}
+
+
+def test_a_playbook_run_of_several_agents_is_each_ones(world):
+    feed = _route(world, agent_id=world.b.id)
+
+    assert _ids(feed) == [world.theirs.r, world.theirs.t, world.theirs.x, world.mine.x2]
+
+
+def test_a_chat_is_never_an_agents_item_even_when_it_names_the_agent(world):
+    assert world.others.chat not in _ids(_route(world, agent_id=world.a.id))
+    assert _ids(_route(world, agent_id=world.a.id, type="chat")) == []
+
+
+# --------------------------------------------------------------------------- without the filter
+
+
+def test_without_agent_id_the_feed_is_unchanged(world):
+    everything = {*vars(world.mine).values(), *vars(world.theirs).values(), *vars(world.others).values()}
+
+    unfiltered = _route(world)
+
+    assert set(unfiltered) == FEED_KEYS
+    assert set(_ids(unfiltered)) == everything
+    assert unfiltered["total"] == len(everything)
+    assert unfiltered == world.svc.get_feed(limit=WIDE_PAGE)
+
+
+# --------------------------------------------------------------------------- scoping
+
+
+def test_another_workspaces_agent_gives_an_empty_feed(world):
+    """W holds a ticket assigned to C: it still does not show, and the answer is the one an idle agent gets."""
+    feed = _route(world, agent_id=world.c.id)
+
+    assert feed == {"items": [], "total": 0, "limit": WIDE_PAGE, "offset": 0}
+
+
+def test_an_unknown_agent_id_gives_an_empty_feed(world):
+    unknown = (world.db.query(func.max(Agent.id)).scalar() or 0) + 1000
+
+    assert _route(world, agent_id=unknown) == {"items": [], "total": 0, "limit": WIDE_PAGE, "offset": 0}
+
+
+# --------------------------------------------------------------------------- with the other filters
+
+
+@pytest.mark.parametrize("asked, expected", [
+    ("task", ["t1", "t2"]),
+    ("routine,chat", ["r1", "r2", "r_old"]),
+    ("recipe,task", ["t1", "x1", "t2", "x2"]),
+])
+def test_the_agent_filter_combines_with_the_type_filter(world, asked, expected):
+    assert _ids(_route(world, agent_id=world.a.id, type=asked)) == [getattr(world.mine, k) for k in expected]
+
+
+@pytest.mark.parametrize("status, expected", [
+    ("attention", ["r2", "x2"]),
+    ("done", ["r1", "t1", "x1", "r_old"]),
+    ("working", ["t2"]),
+])
+def test_the_agent_filter_combines_with_the_status_filter(world, status, expected):
+    """B's blocked ticket is in attention too, and stays out."""
+    assert _ids(_route(world, agent_id=world.a.id, status=status)) == [getattr(world.mine, k) for k in expected]
+
+
+def test_the_agent_filter_combines_with_the_period_filter(world):
+    m = world.mine
+    assert _ids(_route(world, agent_id=world.a.id, period="1d")) == [m.r1, m.t1, m.r2, m.x1, m.t2, m.x2]
+
+
+# --------------------------------------------------------------------------- paging
+
+
+def test_paging_one_agents_feed_neither_repeats_nor_skips(world):
+    whole = _ids(_route(world, agent_id=world.a.id))
+    pages = [_route(world, agent_id=world.a.id, limit=2, offset=offset) for offset in (0, 2, 4, 6)]
+
+    assert [len(page["items"]) for page in pages] == [2, 2, 2, 1]
+    assert [item_id for page in pages for item_id in _ids(page)] == whole
+    assert [(page["limit"], page["offset"]) for page in pages] == [(2, 0), (2, 2), (2, 4), (2, 6)]
+    assert pages[-1]["total"] == len(whole)
