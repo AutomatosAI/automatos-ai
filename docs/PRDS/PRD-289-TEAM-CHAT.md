@@ -497,16 +497,18 @@ Written on 3 Dec 2026. Where this section and §5.8 disagree, this section says 
 | The summary (US-302) | `platform_room_summary` keeps the summary an agent has just written as an entry of kind `summary`. It is offered only in a room's turn on an install whose field store is there. The room's note tells the agent to keep a summary it is asked for |
 | Less transcript (US-303) | When the room's field has live entries the agent is given `ROOM_CONTEXT_MESSAGES_WITH_FIELD` (8) recent messages, not 20, and is told it can search the field and the room's history for the rest. A failed read of the field counts as "no entries" |
 | In a later run | A room's scheduled task or Watch keeps nothing in the field and cannot search it: the search reinforces what it returns, so the registry marks it a write, and a later run writes nothing (§12). It can read the field's stability |
-| Deleting a room | Deletes its field first, under the room's row lock. If the store does not take the delete the room is kept and the route answers 503. §5.8 says a closed room's field is left to fade: there is no "closed" state, only delete, and a deleted room leaves no field behind |
+| Deleting a room | Deletes its field first, under the room's row lock, when the room has one (see the mark, below). If the store does not take the delete the room is kept and the route answers 503. A room that never kept anything is deleted without the store being asked, so an install with no vector store running can delete its rooms. §5.8 says a closed room's field is left to fade: there is no "closed" state, only delete, and a deleted room leaves no field behind |
 | Erasing a person | Clears the field of every room they wrote in, and removes every entry their own turns wrote in any room. Erasing a workspace removes its rooms' entries |
-| A hint, not a record | The chat row carries a hint that the room's field may hold entries (`chats.last_context`). It is used only to choose the shorter window. Deleting and erasing always ask the store |
+| The room's mark | The chat row records that the room's field may hold entries (`chats.last_context`, no new column). It is committed before the first entry is written, in a step of its own, so a room with no mark has no entries. Deleting a room and erasing a person ask the store only for marked rooms. The mark also chooses the shorter window |
 
 ### 13.2 Known gaps
 
 - **Nothing was run before the pull request's CI,** and no test uses a real vector store.
 - **The workspace export and the workspace move include a room's entries,** as they include its messages. Whoever may export the workspace reads them without being a member.
 - **The vector store's snapshots keep deleted entries** for their retention period (seven days by default).
-- **A room whose store cannot be reached cannot be deleted** until it returns. With the store configured off the room is deleted and a warning is logged.
+- **A room that has kept entries cannot be deleted while its store cannot be reached.** With the store configured off the room is deleted and a warning is logged. A room that never kept anything does not need the store.
+- **A turn in flight when its person is erased** can still keep an entry after the erasure has run. The entry names that person's id and stays until the room or the workspace is deleted.
+- **A database restored from a backup older than a room's first entry** loses that room's mark while the entries remain in the store.
 - **Erasure is by room and by whose turn wrote the entry.** An entry another person's turn wrote about someone, in a room that person never wrote in, stays.
 - **An install with no vector store has no room fields.** The tools say so and the summary action is not offered.
 

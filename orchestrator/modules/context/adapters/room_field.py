@@ -18,7 +18,9 @@ person removes it (``delete_asked_by``). It is deleted with its room (``delete``
 (``VectorFieldSharedContext.erase_workspace``).
 
 A write is two steps (``ready``, then ``put``) so the embedding is made before the caller locks the room's row,
-and only the store's write runs under that lock.
+and only the store's write runs under that lock. Between them the caller commits the room's mark
+(``modules.tools.discovery.handlers_room_field._written``), so a room with no mark has no entries: a room's
+delete and a person's erasure call ``delete`` and ``delete_asked_by`` only where a room is marked.
 """
 from __future__ import annotations
 
@@ -256,8 +258,8 @@ class RoomField:
         return {"pattern_count": len(patterns), "active_patterns": active, "avg_strength": mean}
 
     async def delete(self, room_id: str) -> int:
-        """Delete every entry of the room's field; how many there were. Raises when the store does not take
-        the delete (the caller keeps the room)."""
+        """Delete every entry of the room's field (asked for a marked room only); how many there were. Raises
+        when the store does not take the delete (the caller keeps the room)."""
         flt = room_filter(room_id)
         count = await self._inner._count_by_filter(flt)
         await self._inner._client.delete(collection_name=SHARED_COLLECTION, points_selector=FilterSelector(filter=flt))

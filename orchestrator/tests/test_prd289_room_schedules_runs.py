@@ -209,8 +209,9 @@ def test_a_task_with_no_recorded_person_does_not_run(tasks, quiet, ran):
 @pytest.fixture
 def asking_probe(monkeypatch, tasks):
     """A read allowed in a room that must be confirmed before it runs (its card's kind: the confirmation
-    gate), and one only the owner's click runs (the owner-only gate). Reads: a later run refuses every write by
-    its name before any card (``test_prd289_room_later_runs_read_only``)."""
+    gate), and one only the owner's click runs (the owner-only gate). Reads on the later run's list
+    (``room_reads.READ_IN_A_LATER_RUN``): a later run refuses every other action by its name before any card
+    (``test_prd289_room_later_runs_read_only``), so only a listed read can reach a card's gate."""
     from modules.tools.discovery import owner_only, room_reads
     from modules.tools.discovery.action_registry import ActionDefinition, get_action_registry
 
@@ -221,6 +222,7 @@ def asking_probe(monkeypatch, tasks):
             name=name, description="PRD-289 probe", category="t", permission_level="read",
             parameters={"type": "object", "properties": {}, "required": []}, requires_confirmation=confirm))
     monkeypatch.setattr(room_reads, "ALLOWED_IN_A_ROOM", room_reads.ALLOWED_IN_A_ROOM | {PROBE, PROBE + "_owner"})
+    monkeypatch.setattr(room_reads, "READ_IN_A_LATER_RUN", room_reads.READ_IN_A_LATER_RUN | {PROBE, PROBE + "_owner"})
     monkeypatch.setattr(owner_only, "OWNER_ONLY_ACTIONS", owner_only.OWNER_ONLY_ACTIONS | {PROBE + "_owner"})
     return tasks
 
