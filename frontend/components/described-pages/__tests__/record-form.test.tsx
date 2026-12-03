@@ -80,7 +80,7 @@ const FORM: ComponentOf<'RecordForm'> = {
 }
 const STAY: ComponentOf<'RecordForm'> = { ...FORM, then: undefined }
 
-function type(label: string, value: string) {
+function enter(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
 
@@ -98,9 +98,9 @@ describe('making a record', () => {
     expect(Array.from(severity.options).map((option) => option.value)).toEqual(['low', 'medium', 'high'])
     expect(screen.getByLabelText('Opened')).toHaveAttribute('type', 'date')
     expect(screen.getByLabelText('Cost')).toHaveAttribute('type', 'number')
-    type('Summary', 'Disk full')
-    type('Severity', 'high')
-    type('Cost', '12')
+    enter('Summary', 'Disk full')
+    enter('Severity', 'high')
+    enter('Cost', '12')
     fireEvent.click(screen.getByLabelText('Urgent'))
     save()
 
@@ -136,9 +136,9 @@ describe('making a record', () => {
     expect(Array.from(incident.options).map((option) => option.text)).toEqual(['Choose a record', 'Disk full', 'Slow login'])
     expect(screen.getByLabelText('Note').tagName).toBe('TEXTAREA')
     expect(screen.getByLabelText('When')).toHaveAttribute('type', 'datetime-local')
-    type('Incident', RECORD_ONE)
-    type('Note', 'Called the vendor.')
-    type('When', '2026-12-03T10:30')
+    enter('Incident', RECORD_ONE)
+    enter('Note', 'Called the vendor.')
+    enter('When', '2026-12-03T10:30')
     save()
 
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
@@ -158,7 +158,7 @@ describe('changing the record the address names', () => {
     await waitFor(() => expect(screen.getByLabelText('Summary')).toHaveValue('Disk full'))
     expect(api.getModuleRecord).toHaveBeenCalledWith(MODULE_ID, 'incident', RECORD_ONE)
     expect(screen.getByLabelText('Severity')).toHaveValue('high')
-    type('Summary', 'Disk almost full')
+    enter('Summary', 'Disk almost full')
     save()
 
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
