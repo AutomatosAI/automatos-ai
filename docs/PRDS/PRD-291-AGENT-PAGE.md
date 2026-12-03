@@ -402,7 +402,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 | # | Decision | Reason |
 |---|---|---|
-| D9 | The status control offers Active and Paused. A stored status that is neither reads as Paused. No data is changed. Paused is stored as `inactive`, as today's Pause stores it: the update route accepts `active`, `inactive` and `training` only (`orchestrator/core/models/core.py`, `AgentStatus`) **[T]**. | The backend tests only for active (§2). |
+| D9 | The status control offers Active and Paused. A stored status that is neither reads as Paused. No data is changed. Paused is stored as `inactive`, as today's Pause stores it (`orchestrator/core/models/core.py`, `AgentStatus`) **[T]**. Since `PRD-290` the backend also stores `paused`: a module sets it on its agents while it is off, and the update route refuses it from a person on any other agent, so the control never writes it. An agent stored `paused` reads as Paused like any other status that is not active. | The backend tests only for active (§2). |
 | D10 | The address carries the agent's number. | Names change and repeat. |
 | D11 | Knowledge Base stays under `/documents`. | No address in use changes. |
 | D12 | One agent page for both styles and all widths. | It is new, and built on tokens. |

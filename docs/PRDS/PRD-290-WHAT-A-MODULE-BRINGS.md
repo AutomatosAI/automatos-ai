@@ -266,3 +266,18 @@ Each recommendation stands unless the owner changes it.
 - How a plugin's skills reach Auto. The path that gives a system agent a workspace's skill was not read.
 - The quota check's wording and where it runs for a package install.
 - Whether the Rooms page and the page renderer need anything from the theme SDK for §5.4 and §5.6.
+
+---
+
+## 11. As built: Wave 1 (3 Dec 2026)
+
+Where the build differs from §5 and §8, this section holds. The owner may change any of it.
+
+- **A module's skill travels as a `SKILL.md` file, not a plugin document** (changes §5.2 and US-102's plugin box). A plugin document carries no skill text, and its required `scan` is Automatos Cloud's verdict, which a module author cannot honestly write. So a `marketplace-item` part lists agent and Playbook bundle documents (JSON) and `SKILL.md` files. A file is a skill when the last segment of its path is exactly `SKILL.md`. Its frontmatter: `name` (required), `description`, `version`, `category`, `tags`, and `agents`: the externalIds of the module's own agent documents and/or `auto`. Core's static scan runs when the package is added; a critical finding refuses the package, naming the file. A plugin document in a module is refused.
+- **On switch-on** a skill becomes a workspace skill (`skill_source` `module`, the module's id in its metadata), enabled and given to the agents it names. A name the workspace already holds refuses the switch with a sentence. **Switched off,** the module's skills are switched off too, and switching on again turns back on only the ones the module turned off.
+- **Pausing.** An agent copy's status becomes `paused` (a new value of the agent status). One setter changes an agent's status for every writer, and it refuses any runnable status for a copy whose module is off or gone. A Playbook copy has no status: it cannot start while its module is off. Guarded run paths: an agent chosen in chat, a ticket's assignee (create and change), the board's claim, heartbeat, proactive check-ins, scheduled tasks, every Playbook start, and the agent factory's activation.
+- **A migration** widens the owner checks on `agents` and `workflow_recipes` to allow `module` (`prd290_w1_module_owner_20261203`). Its downgrade deletes nothing.
+- **Shown first** lists, per agent, the apps and plugins it carries and whether it brings its own prompt; per skill, the agents it is given to, saying so when it is Auto.
+- **A newer default** is replaced through `POST /api/modules/{module_id}/defaults/{kind}/{key}/replace`, for a workspace manager with step-up, only while the module is on.
+- **The record tools** act only for a person: a run with no person (board dispatch, a Mission, a heartbeat) is refused, and a room's later run refuses all four, reads included. An agent answering another agent's ask in a room acts as the person whose message started the chain. Writes are counted per agent turn; a run with no turn is counted per person over ten minutes.
+- **The operator's list** reaches the module list as a reason: `provider`, `plan`, `operator` or `data_only`.

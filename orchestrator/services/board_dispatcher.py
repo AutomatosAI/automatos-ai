@@ -39,6 +39,7 @@ from services.agent_last_run import refreshes_the_flag
 from services.board_events import notify_board_event
 from services.notification_events.review_pending import announce as announce_review_pending
 from services.daily_spend_guard import release_spend_holds
+from services.module_host.module_paused import NOT_PAUSED_SQL
 from services.pasted_data import pasted_data_rule
 from services.ticket_owner_ask import ticket_answers_block
 from services.ticket_redo import redo_block
@@ -179,9 +180,12 @@ def claim_tasks(
     runtime_sql_t = runtime_predicate_sql(runtime, alias="t")
     # Recipe-mirror tickets of API agents are driven by the recipe executor, never
     # the board — but a session agent's playbook step IS a ticket its host must
-    # claim (PRD-239 S3): the exclusion applies to the API runtime only.
-    recipe_sql = recipe_exclusion_sql(runtime, alias="board_tasks") + " " + mission_mirror_exclusion_sql(runtime, "board_tasks")
-    recipe_sql_t = recipe_exclusion_sql(runtime, alias="t") + " " + mission_mirror_exclusion_sql(runtime, "t")
+    # claim (PRD-239 S3): the exclusion applies to the API runtime only. A ticket of an agent its module paused
+    # stays assigned until the module is on again (PRD-290 US-103).
+    recipe_sql = (recipe_exclusion_sql(runtime, alias="board_tasks") + " " + mission_mirror_exclusion_sql(runtime, "board_tasks")
+                  + " AND " + NOT_PAUSED_SQL.format(alias="board_tasks"))
+    recipe_sql_t = (recipe_exclusion_sql(runtime, alias="t") + " " + mission_mirror_exclusion_sql(runtime, "t")
+                    + " AND " + NOT_PAUSED_SQL.format(alias="t"))
     ws_sql = "AND workspace_id = CAST(:ws AS uuid)" if workspace_id is not None else ""
     ws_sql_t = "AND t.workspace_id = CAST(:ws AS uuid)" if workspace_id is not None else ""
     ws_params = {"ws": str(workspace_id)} if workspace_id is not None else {}

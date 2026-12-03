@@ -56,7 +56,7 @@ Agents are represented by the `Agent` SQLAlchemy model (`orchestrator/core/model
 | `id` | Integer | Primary key |
 | `name` | String | Agent display name (e.g., "Auto") |
 | `agent_type` | String | Role classification (e.g., `assistant`, `support`, `custom`) |
-| `status` | String | Stored as `active`, `inactive` or `training`. The app shows **Active** or **Paused** (anything but `active`), and **Error** when the agent cannot run. |
+| `status` | String | Stored as `active`, `inactive`, `training` or `paused` (set by a module on its agents while it is off). The app shows **Active** or **Paused** (anything but `active`), and **Error** when the agent cannot run. |
 | `configuration` | JSONB | The category, the runtime and session fields, a Lean agent's allowed models, and the heartbeat settings |
 | `performance_metrics` | JSONB | Success rate, total tasks, and execution time stats |
 | `workspace_id` | UUID | Multi-tenant isolation foreign key |

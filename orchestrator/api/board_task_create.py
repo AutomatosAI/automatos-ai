@@ -41,6 +41,7 @@ from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
 from services.module_host.module_keys import is_host_tag, module_tag
+from services.module_host.module_paused import agent_pause_refusal
 from services.ticket_numbers import ticket_number
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,9 @@ def _assignee(db: Session, workspace_id: Any, raw: Any) -> Optional[int]:
     agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
     if not agent:
         raise HTTPException(status_code=404, detail=NO_SUCH_AGENT)
+    paused = agent_pause_refusal(db, agent)  # PRD-290 US-103: an agent its module paused takes no ticket
+    if paused is not None:
+        raise HTTPException(status_code=409, detail=paused)
     return agent_id
 
 

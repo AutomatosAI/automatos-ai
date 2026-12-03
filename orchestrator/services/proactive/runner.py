@@ -48,8 +48,9 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
-from core.models.proactive import RUN_ERROR, RUN_SILENT, RUN_SUGGESTED
+from core.models.proactive import RUN_ERROR, RUN_SILENT, RUN_SKIPPED_PAUSED, RUN_SUGGESTED
 from modules.proactive import check_in_window
+from services.module_host.module_paused import agent_pause_refusal
 from services.proactive.delivery import deliver_run
 from services.proactive.expiry import expire_lapsed
 from services.proactive.failing_streaks import held_back, note_run
@@ -73,6 +74,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "AGENT_NOT_FOUND",
+    "AGENT_PAUSED",
     "CHECK_IN_PURPOSE",
     "CheckInResult",
     "heartbeat_llm",
@@ -90,6 +92,7 @@ CHECK_IN_PURPOSE = "check_in"
 # The service whose settings choose the model: orchestrator_llm (core/llm/manager.py).
 HEARTBEAT_SERVICE = "heartbeat"
 AGENT_NOT_FOUND = "agent_not_found"
+AGENT_PAUSED = "agent_paused"  # its module is off in the workspace (PRD-290 US-103)
 # Auto, as its workspace check-in's identity (as the orchestrator heartbeat names it).
 AUTO = SimpleNamespace(id=None, name="Auto", agent_type="orchestrator", use_custom_persona=False, persona=None,
                        description="Auto's workspace check-in: what changed, and what the owner should look at")
@@ -192,6 +195,8 @@ def _prepare_agent(db: Session, record: RunRecord, hb_config: Dict[str, Any],
     agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
     if agent is None:
         return record_error(db, record, AGENT_NOT_FOUND)
+    if agent_pause_refusal(db, agent) is not None:  # PRD-290 US-103: its module is off; nothing runs
+        return record_refusal(db, record, Refusal(RUN_SKIPPED_PAUSED, AGENT_PAUSED))
     since = check_in_window(last_success(db, workspace_id, KIND_AGENT, agent_id), now)
     open_titles, hidden_titles = known_titles(db, workspace_id, owner, now)
     task = agent_task(hb_config.get("prompt"), since, now, open_titles, hidden_titles)

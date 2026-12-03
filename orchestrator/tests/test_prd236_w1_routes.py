@@ -511,7 +511,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # the agent_asks table; the guard follows it.
     agent_asks = (versions / "prd289_w2_agent_asks_20261203.py").read_text()
     assert 'down_revision = "prd289_w4_room_mute_20261203"' in agent_asks
-    assert 'EXPECTED_HEAD = "prd289_w2_agent_asks_20261203"' in guard
+    # 2026-12-03 (PRD-290 Wave 1, US-102): prd290_w1_module_owner_20261203 chains onto the agent asks revision —
+    # the owner_type rules widened to a module's own rows; the guard follows it.
+    module_owner = (versions / "prd290_w1_module_owner_20261203.py").read_text()
+    assert 'down_revision = "prd289_w2_agent_asks_20261203"' in module_owner
+    assert 'EXPECTED_HEAD = "prd290_w1_module_owner_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

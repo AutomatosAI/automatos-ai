@@ -12,7 +12,7 @@ The only manual step left is connecting apps that need a sign-in (PRD-286 §4.2,
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import func, text
@@ -500,12 +500,14 @@ def _marketplace_agent_named(db: Session, agent_name: str):
 
 async def _install_recommended_agent(
     db: Session, workspace_id: UUID, agent_name: str, user_id_int: Optional[int],
-    result: CascadeResult, clones: _Clones,
+    result: CascadeResult, clones: _Clones, helper_named: Optional[Callable[[Session, str], Any]] = None,
 ) -> None:
     """Clone one recommended agent (or reuse the workspace's clone of it, as a package
     installs its agents first) and cascade its own dependencies. A refusal (the plan's
-    agent limit) is a warning, and the helper is remembered as refused."""
-    marketplace_agent = _marketplace_agent_named(db, agent_name)
+    agent limit) is a warning, and the helper is remembered as refused. ``helper_named``
+    finds the agent by name: the Marketplace's by default, a module's own for a module's
+    Playbook (PRD-290 §5.2)."""
+    marketplace_agent = (helper_named or _marketplace_agent_named)(db, agent_name)
     if not marketplace_agent:
         result.warnings.append(f"Recommended agent '{agent_name}' not found in marketplace — skipped.")
         return
@@ -587,6 +589,7 @@ async def cascade_recipe_dependencies(
     cloned_recipe,
     user_id_int: Optional[int] = None,
     remap_steps: bool = True,
+    helper_named: Optional[Callable[[Session, str], Any]] = None,
 ) -> CascadeResult:
     """
     After cloning a marketplace recipe, auto-install its dependencies:
@@ -598,11 +601,12 @@ async def cascade_recipe_dependencies(
          A step still naming an agent the workspace does not have (its clone was
          refused) is left with no helper (F223)
       4. Warn about OAuth connections for required_tools
+    ``helper_named`` finds a recommended agent by name (the Marketplace's by default).
     """
     result = CascadeResult()
     clones = _Clones()
     for agent_name in _recommended_agent_names(marketplace_recipe):
-        await _install_recommended_agent(db, workspace_id, agent_name, user_id_int, result, clones)
+        await _install_recommended_agent(db, workspace_id, agent_name, user_id_int, result, clones, helper_named)
 
     if remap_steps and (clones.by_name or clones.by_marketplace_id) and cloned_recipe.steps:
         _remap_recipe_steps(db, cloned_recipe, clones.by_name, clones.by_marketplace_id)

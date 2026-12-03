@@ -20,6 +20,13 @@ either.
 for a module the workspace may use and the install does not have (``services/module_host/
 install_request.py``), and answers ``{task_id, number, already_filed}``; asking again while it is open
 answers the same ticket. Any other module is a 409 with the reason.
+
+``POST /api/modules/{module_id}/defaults/{kind}/{key}/replace`` (``workspace:manage`` and a fresh sign-in, as
+switching on: the newer document's cascade adds apps, plugins and skills) replaces the workspace's copy of the
+module's agent or Playbook (``kind``: ``agent`` or ``playbook``; ``key``: its document's externalId) with its newer
+default, writing an audit row (PRD-290 US-103, ``services/module_host/replacing.py``), and answers
+``{"module": row, "replaced": {kind, key, copy_id, from_version, to_version, fields, added}}``. A copy with no newer
+default, or a module not allowed or not on in the workspace, is a 409 with the reason.
 Every read is scoped to the caller's workspace. Plain ``def`` routes: FastAPI runs them in its
 threadpool, off the event loop.
 """
@@ -27,7 +34,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -40,7 +47,9 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.module_host.ids import is_module_id
 from services.module_host.install_request import InstallRequestRefused, request_install
+from services.module_host.module_defaults import DefaultRefused
 from services.module_host.packages import Actor, package_of
+from services.module_host.replacing import replace_with_default
 from services.module_host.rows import module_row
 from services.module_host.states import ModuleState, state_of, states_for_workspace
 from services.module_host.switching import (
@@ -56,6 +65,7 @@ NOT_FOUND, CONFLICT = 404, 409
 # Switching on mints a key: a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes (core/auth/step_up.py).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 UNKNOWN_MODULE = "This install does not know that module."
+REPLACEABLE_KINDS = "^(agent|playbook)$"
 
 
 def module_state(db: Session, ctx: RequestContext, module_id: str) -> Optional[ModuleState]:
@@ -140,3 +150,23 @@ def request_module_install(module_id: str, ctx: RequestContext = Depends(get_req
     except InstallRequestRefused as refused:
         raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
     return filed.as_answer()
+
+
+@router.post("/{module_id}/defaults/{kind}/{key}/replace",
+             dependencies=[Depends(require_workspace_permission(MANAGE)), Depends(STEP_UP)])
+def replace_module_default(module_id: str, key: str, kind: str = Path(..., pattern=REPLACEABLE_KINDS),
+                           ctx: RequestContext = Depends(get_request_context_hybrid),
+                           db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Replace this workspace's copy of the module's agent or Playbook with its newer default; 409 with the reason
+    when there is none."""
+    module_state_or_404(db, ctx, module_id)
+    try:
+        replaced = replace_with_default(db, _actor(db, ctx), module_id, kind, key)
+    except DefaultRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    details = replaced.as_dict()
+    return {"module": module_row(db, ctx, module_state_or_404(db, ctx, module_id)),
+            "replaced": {"kind": kind, "key": key, "copy_id": details["copy_id"],
+                         "from_version": details["copy_version"], "to_version": details["new_version"],
+                         "fields": [change["field"] for change in details["fields"]],
+                         "added": [dict(item) for item in replaced.added]}}

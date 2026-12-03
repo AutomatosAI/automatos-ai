@@ -37,6 +37,7 @@ import type {
 } from './socials-results-types'
 import type {
   ModuleInstallRequestResult,
+  ModuleReplaceDefaultResult,
   ModuleRow,
   ModuleSwitchOffResult,
   ModuleSwitchOnResult,
@@ -4098,6 +4099,21 @@ class ApiClient {
   async requestModuleInstall(moduleId: string): Promise<ModuleInstallRequestResult> {
     return this.request<ModuleInstallRequestResult>(
       `/api/modules/${encodeURIComponent(moduleId)}/install-request`,
+      { method: 'POST' },
+    )
+  }
+
+  /**
+   * POST /api/modules/{id}/defaults/{kind}/{key}/replace: replace this workspace's copy of the module's agent or
+   * Playbook with its newer default (manage, PRD-290 US-103). 409 when there is no newer default.
+   */
+  async replaceModuleDefault(
+    moduleId: string,
+    kind: 'agent' | 'playbook',
+    key: string,
+  ): Promise<ModuleReplaceDefaultResult> {
+    return this.request<ModuleReplaceDefaultResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/defaults/${encodeURIComponent(kind)}/${encodeURIComponent(key)}/replace`,
       { method: 'POST' },
     )
   }
