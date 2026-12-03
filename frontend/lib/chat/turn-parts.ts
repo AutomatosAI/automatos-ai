@@ -35,6 +35,8 @@ export const MODEL_KEY_PART = 'model_key@1'
 const PROVIDER_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/
 /** The longest provider label a `model_key@1` part is drawn with. */
 export const MODEL_KEY_LABEL_MAX = 80
+/** The longest reason line a `model_key@1` part is drawn with: the server's bound (`key_card.REASON_MAX`). */
+export const MODEL_KEY_REASON_MAX = 160
 /** An app name as Composio spells it (GMAIL, GOOGLE_DRIVE): the connect route takes it in its path. */
 const APP_NAME = /^[A-Za-z0-9_-]{1,64}$/
 /** The `tool-data` key the backend puts the turn's parts under (consumers/chatbot/turn_parts.py LIVE_KEY). */
@@ -90,7 +92,7 @@ function modelKeyOfPart(value: unknown): TurnModelKey | undefined {
     provider,
     label: (trimmedTextOf(part.label) ?? provider).slice(0, MODEL_KEY_LABEL_MAX),
     needsAddress: part.needs_address === true,
-    reason: trimmedTextOf(part.reason) ?? null,
+    reason: trimmedTextOf(part.reason)?.slice(0, MODEL_KEY_REASON_MAX) ?? null,
   }
 }
 

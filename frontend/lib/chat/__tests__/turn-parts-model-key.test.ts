@@ -22,6 +22,7 @@ vi.mock('@/lib/chat/hooks', () => ({
 
 import {
   MODEL_KEY_LABEL_MAX,
+  MODEL_KEY_REASON_MAX,
   MODEL_KEY_PART,
   liveTurnPartsFromToolData,
   modelKeysOfMessage,
@@ -45,6 +46,12 @@ describe('the model_key@1 part', () => {
     expect(turnPartsOf([OPENAI_PART, AZURE_PART, { ...OPENAI_PART, label: 'Open AI' }])).toEqual({
       modelKeys: [OPENAI, AZURE],
     })
+  })
+
+  it("cuts the reason to the server's bound, as it cuts the label", () => {
+    const part = { type: 'model_key@1', provider: 'openai', label: 'OpenAI', reason: ` ${'R'.repeat(200)} ` }
+    expect(turnPartsOf([part]).modelKeys?.[0].reason).toBe('R'.repeat(MODEL_KEY_REASON_MAX))
+    expect(MODEL_KEY_REASON_MAX).toBe(160)
   })
 
   it('trims, lower-cases the provider, cuts the label, and ignores unknown fields', () => {
