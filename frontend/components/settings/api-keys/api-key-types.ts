@@ -52,6 +52,8 @@ export interface SdkApiKey {
   created_at: string;
   last_used_at: string | null;
   is_active: boolean;
+  /** PRD-287 US-408: the models a request through a server key may name; null when it names none. */
+  model_allow_list?: ModelRoute[] | null;
 }
 
 export interface CreateKeyPayload {

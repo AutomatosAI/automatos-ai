@@ -3,8 +3,8 @@
  * several-at-once form for a server key, and Create Key sends the list as `model_allow_list` with
  * `POST /api/api-keys`. A public key, or a server key with none chosen, sends none.
  *
- * No route reads or changes a key's list once the key is made (`GET /api/api-keys` does not return it,
- * and there is no update route), so the list is set here only. The several-at-once form is a stand-in
+ * Reading and changing the list afterwards (`GET` and `PATCH /api/api-keys`) is
+ * api-key-allowed-models-edit.test.tsx's. The several-at-once form is a stand-in
  * (it has its own tests in components/models): it adds one model. Step-up is a pass-through.
  */
 import React from 'react'

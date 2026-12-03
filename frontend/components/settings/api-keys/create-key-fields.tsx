@@ -253,10 +253,10 @@ export function ExpiryField({ form }: FieldProps) {
   );
 }
 
-/** PRD-287 US-408: the server key's own list is set here, when the key is made; no route changes it later. */
+/** PRD-287 US-408: the server key's own list, first set here; "Edit allowed models" on its row changes it later. */
 export const KEY_MODELS_LABEL = "Models a request may ask for";
 export const KEY_MODELS_HELP =
-  "A request through this key may name one of these models for a lean agent's turn; the model must be on the agent's own list too. The list is set now: it cannot be read or changed once the key is made.";
+  "A request through this key may name one of these models for a lean agent's turn; the model must be on the agent's own list too. You can change the list later from the key's row.";
 export const KEY_MODELS_EMPTY = "None: every turn answers on the agent's own model.";
 
 /** A server key's allowed models, with the several-at-once form (PRD-287 US-408, D15). */
