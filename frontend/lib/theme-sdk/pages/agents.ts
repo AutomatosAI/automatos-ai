@@ -28,7 +28,7 @@ export interface RosterAgent {
   readonly job_title?: string | null
   readonly team?: string | null
   readonly agent_type: string
-  /** 'active', 'inactive', 'error', … as the backend reports it. */
+  /** 'active', 'inactive' or 'training', as the backend stores it. 'error' is never stored: the screens work it out from why an agent cannot run. */
   readonly status: string
   readonly tags?: readonly string[]
   readonly is_system_agent?: boolean

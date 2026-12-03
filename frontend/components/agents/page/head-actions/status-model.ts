@@ -1,8 +1,9 @@
 /**
  * PRD-291 §4.2, D9 — the status control's two choices and what each writes, as pure functions.
  *
- * The control offers Active and Paused. A stored status that is neither ('inactive', 'maintenance', …) reads
- * as Paused. Paused writes `inactive`: the update route (`PUT /api/agents/{id}`) takes only the values of the
+ * The control offers Active and Paused. The backend stores only `active`, `inactive` and `training` for an
+ * agent; any stored value but `active` reads as Paused. ("Error" on the screens is worked out from why an
+ * agent cannot run; nothing stores it.) Paused writes `inactive`: the update route (`PUT /api/agents/{id}`) takes only the values of the
  * backend's `AgentStatus` (`active`, `inactive`, `training`) and refuses `paused` with a 422, and `inactive` is
  * what today's Pause action ends on (`apiClient.stopAgent`). Every run path tests `status == 'active'` alone,
  * so any other stored value behaves the same.

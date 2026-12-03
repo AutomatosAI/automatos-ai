@@ -26,7 +26,6 @@ export const systemConfigQueryKeys = {
   agentStatus: (agentId: string) => ['system', 'agent-status', agentId] as const,
   performanceBaseline: ['system', 'performance-baseline'] as const,
   activities: ['system', 'activities'] as const,
-  agentLogs: (agentId: string) => ['system', 'agent-logs', agentId] as const,
   agentStats: (agentId: string) => ['system', 'agent-stats', agentId] as const,
 }
 
@@ -178,16 +177,6 @@ export function useSystemAgentStatistics() {
   })
 }
 
-// Get system agent status
-export function useSystemAgentStatus(agentId: string | null) {
-  return useQuery({
-    queryKey: systemConfigQueryKeys.agentStatus(agentId!),
-    queryFn: () => apiClient.getSystemAgentStatus(agentId!),
-    enabled: !!agentId,
-    refetchInterval: 10000,
-  })
-}
-
 // Get system performance baseline
 export function useSystemPerformanceBaseline() {
   return useQuery({
@@ -205,16 +194,6 @@ export function useSystemActivities(limit: number = 10) {
     queryFn: () => apiClient.getSystemActivities(limit),
     refetchInterval: 30000,
     staleTime: 15000,
-  })
-}
-
-// Get system agent logs
-export function useSystemAgentLogs(agentId: string | null) {
-  return useQuery({
-    queryKey: systemConfigQueryKeys.agentLogs(agentId!),
-    queryFn: () => apiClient.getAgentLogs(agentId!),
-    enabled: !!agentId,
-    refetchInterval: 5000,
   })
 }
 

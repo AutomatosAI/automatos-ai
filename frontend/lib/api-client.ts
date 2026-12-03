@@ -1741,10 +1741,6 @@ class ApiClient {
     return this.request('/api/system/agent-statistics')
   }
 
-  async getSystemAgentStatus(agentId: string) {
-    return this.request(`/api/system/agent/${agentId}/status`)
-  }
-
   async getSystemPerformanceBaseline() {
     return this.request('/api/system/performance-baseline')
   }
@@ -2753,11 +2749,6 @@ class ApiClient {
   async getSystemActivities(limit = 10) {
     // Will use mock fallback automatically if endpoint fails
     return this.request(`/api/system/activities?limit=${limit}`)
-  }
-
-  async getAgentLogs(id: string) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/agents/${id}/logs`)
   }
 
   async getAgentStats(id: string) {

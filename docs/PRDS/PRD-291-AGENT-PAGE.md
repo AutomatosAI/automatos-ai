@@ -225,7 +225,7 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 ### 4.11 Plain heads and clean-up (Wave 3)
 
 - **Tools & Integrations:** the number cards are removed in both styles. "Last synced" and **Sync** stay in the head. "Needs connecting" is already its own section.
-- **Knowledge Base:** the number cards are removed. Documents still being processed, and documents that failed, show as counts on the Processing tab.
+- **Knowledge Base:** the number cards are removed. The Documents section's Processing tab, which exists today, carries one count on its label: the documents that are not finished, that is still being processed or failed. The tab's own page already lists the two apart. A tab label holds one number **[T]** (`components/shared/filter-tabs.tsx`), so the two are not shown as two numbers on the label. One rule says which statuses count, and it includes `uploaded`, which the cards' rule missed although the backend writes it **[T]**.
 - **Recent activity.** Wave 1 gives the run feed its `agent_id` filter and the Activity tab reads it, so the new tab does not open on a list that is always empty. Wave 3 deletes the old logs route and its client call.
 - **Deleted with their code:** the resource limits and logging level; Priority Level and Auto Start, in the API's answers, the list filter and the seeds; the fixed uptime, memory and CPU values; the heartbeat's Slack channel id; the two statuses nothing sets apart from Paused, in the screens.
 - **Auto's ops skill, the API description and the docs** are brought in line with the new places.
