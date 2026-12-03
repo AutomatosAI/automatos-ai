@@ -196,6 +196,7 @@ from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
     change_module_record, create_module_record, list_module_records,
 )
 from modules.tools.discovery.handlers_module_record_wait import get_module_record  # PRD-290 US-104
+from modules.tools.discovery.record_tool_agent import agent_of_the_call  # PRD-290 US-104
 from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
     field_query, field_inject, field_stability, room_summary,
@@ -1022,6 +1023,7 @@ class PlatformActionExecutor:
         params = _carried_from_the_chat(action_name, params, caller_context)
         params = _kept_with_the_memory(action_name, params, caller_context)
         params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        params = agent_of_the_call(action_name, params, caller_context)  # PRD-290: a record's agent, the server's
         return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(

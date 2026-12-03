@@ -25,6 +25,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from config import config
+from core.models.core import Agent
 from core.models.module_host import ModuleRecord
 from core.workspaces.audit import AuditLog
 from modules.tools.discovery import handlers_module_record_wait as waits
@@ -37,7 +38,7 @@ from services.module_host.records.audit import ACTOR_PERSON, MODULE_RECORD_RESOU
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_records_http as r
 
-AGENT_ID, AGENT_NAME = 4242, "Scout"
+AGENT_NAME = "Scout"
 
 
 @pytest.fixture
@@ -60,12 +61,25 @@ def mod(db, ws):
     return r.module_on(db, ws)
 
 
+def _scout(db, ws) -> int:
+    """The workspace's agent Scout, made the first time."""
+    found = db.query(Agent.id).filter(Agent.workspace_id == ws, Agent.name == AGENT_NAME).first()
+    if found is not None:
+        return found.id
+    row = Agent(name=AGENT_NAME, agent_type="custom", owner_type="workspace", owner_id=str(ws), workspace_id=ws,
+                status="active")
+    db.add(row)
+    db.flush()
+    return row.id
+
+
 def _person(db, ws, role):
-    """A member with ``role``: the route's client as them, and the params the executor gives their agent's call."""
+    """A member with ``role``: the route's client as them, and the params the executor gives their agent's call
+    (the agent's id from the server; its name is read from its row)."""
     ctx, pk = h.member(db, ws, role)
-    said = {"_driving_user_id": pk, "_agent_id": AGENT_ID, "_agent_name": AGENT_NAME,
-            "_turn_id": f"turn-{uuid.uuid4().hex}"}
-    return SimpleNamespace(client=r.client(db, ctx), pk=pk, said=said)
+    agent_id = _scout(db, ws)
+    said = {"_driving_user_id": pk, "_agent_id": agent_id, "_turn_id": f"turn-{uuid.uuid4().hex}"}
+    return SimpleNamespace(client=r.client(db, ctx), pk=pk, said=said, agent_id=agent_id)
 
 
 def _call(handler, db, ws, person, **params):
@@ -175,7 +189,7 @@ def test_a_create_and_a_change_write_what_the_route_writes_and_the_audit_names_t
         assert len(rows) == 1, done
         row = rows[0]
         assert (row.actor_type, row.user_id, row.resource_id) == (ACTOR_PERSON, admin.pk, record["id"])
-        assert (row.details["agent_id"], row.details["agent_name"]) == (AGENT_ID, AGENT_NAME)
+        assert (row.details["agent_id"], row.details["agent_name"]) == (admin.agent_id, AGENT_NAME)
 
 
 def test_a_write_is_refused_where_the_route_refuses_it_and_writes_nothing(db, ws, mod):

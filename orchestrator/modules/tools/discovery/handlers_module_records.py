@@ -11,7 +11,7 @@ refused. Two rules are the tools' own, and only narrow what the route allows:
 * **Bounded:** a turn makes at most ``config.MODULE_RECORD_TOOL_WRITES_PER_TURN`` writes (``module_record_turns``).
 
 A write is the route's write: the store adds the record and its audit row, which names the agent
-(``Writer.agent_id``, ``agent_name``), and the call commits once, or rolls back on a refusal. A record comes back
+(``Writer.agent_id``, ``agent_name``: the server's agent, its name read from its row in this workspace), and the call commits once, or rolls back on a refusal. A record comes back
 as ``record_data`` with the sentence that says it is data, never an instruction. Sensitive values are withheld by
 the route's rule (``reach.shown_record``). A refusal is ``{"success": False, "error": sentence}``, never raised.
 The database work of each call runs in one synchronous function, awaited through ``run_in_threadpool``.
@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from config import config
+from core.models.core import Agent
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.discovery.module_record_turns import take_a_record_write
+from modules.tools.discovery.record_tool_agent import AGENT_PARAM
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.reach import RecordsProblem, Target
@@ -170,16 +172,21 @@ async def list_module_records(db: Session, workspace_id: UUID, params: Dict[str,
 
 # ── create and change ─────────────────────────────────────────────────────────
 
-def _writer(workspace_id: Any, params: Mapping[str, Any]) -> Writer:
-    """The asker as the writer, with the agent that writes for them; ``RecordsProblem`` when no person asked."""
+def _writer(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Writer:
+    """The asker as the writer, with the agent that writes for them; ``RecordsProblem`` when no person asked.
+
+    The agent is the one the executor put back from the server's context (``record_tool_agent``), read in this
+    workspace with its name from its row: a ``_agent_name`` parameter is never read, and an agent of another
+    workspace names none."""
     user_id = params.get("_driving_user_id")
     if user_id is None:
         raise RecordsProblem(FORBIDDEN, NO_ASKER)
-    agent_id = params.get("_agent_id")
-    agent_name = params.get("_agent_name")
-    return Writer(workspace_id=workspace_id, user_id=int(user_id),
-                  agent_id=int(agent_id) if agent_id is not None else None,
-                  agent_name=str(agent_name) if agent_name else None)
+    agent_id = params.get(AGENT_PARAM)
+    agent = None
+    if isinstance(agent_id, int) and not isinstance(agent_id, bool):
+        agent = db.query(Agent.id, Agent.name).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
+    return Writer(workspace_id=workspace_id, user_id=int(user_id), agent_id=agent.id if agent else None,
+                  agent_name=agent.name if agent else None)
 
 
 def _take_a_write(params: Mapping[str, Any]) -> None:
@@ -204,7 +211,7 @@ def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
         caller = asker_or_problem(db, workspace_id, params)
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
-        writer = _writer(workspace_id, params)
+        writer = _writer(db, workspace_id, params)
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},
@@ -234,7 +241,7 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
         action = reach.runnable_action(target, record_type, action_name)
     require_on(target)
     record = reach.record_of(db, target, record_type, params.get("record_id"), lock=True)
-    writer = _writer(workspace_id, params)
+    writer = _writer(db, workspace_id, params)
     _take_a_write(params)
     if action_name is None:
         after = change_record(db, target.module_id, target.declared, record_type, record, params["data"], writer)
