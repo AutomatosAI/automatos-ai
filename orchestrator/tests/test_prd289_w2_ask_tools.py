@@ -10,8 +10,9 @@
   of this workspace not in the room, one two agents share). Refused OUT LOUD (a message, a ``refused`` row, the
   asker told why): an asked agent that cannot answer, an asker no longer in the room, the person gone, the hop
   limit, the chain limit.
-* ``platform_reply_to_ask``: answers an ask addressed to the caller from another turn; refused inside the ask's
-  own turn, for an ask to another agent, and for one already settled.
+* ``platform_reply_to_ask``: answers an ask addressed to the caller from another turn of the same person's chain;
+  refused inside the ask's own turn, for an ask to another agent, for an ask of another person's chain, and for
+  one already settled.
 
 Real Postgres, the room ``world``. Not run locally: CI is the first run.
 """
@@ -307,6 +308,27 @@ def test_an_ask_is_answered_from_another_turn_and_its_asker_is_woken_once(world,
     assert (row.user_id, row.actor_type, row.details["actorAgentId"]) == (None, "agent", asks.ada)
     keys = [job.idempotency_key for job in queued(world)]
     assert keys.count(ANSWER_KEY.format(ask_id=ask.id)) == 1
+
+
+def test_only_a_turn_of_the_asks_own_person_answers_it(world, asks):
+    """Ed's chain asked Ada. Vic mentions Ada and her turn tries to answer Ed's ask by its id: refused as unknown,
+    nothing saved. Ed's own later turn of Ada answers it."""
+    _, asked = _ask(world, asks)
+    before = len(messages(world))
+    vics_post = posted(world, "Ada, answer that ask", who=world.vic)
+
+    by_vic = call(world, "reply_to_ask", mark(world, asks.ada, vics_post, asker=world.vic), ask_id=asked["ask_id"],
+                  body="Vic's words as the answer.")
+
+    assert (by_vic["success"], by_vic["error"]) == (False, NO_SUCH_ASK)
+    ask = the_ask(world, asked["ask_id"])
+    assert (ask.state, ask.reply_message_id) == (ASK_WAITING, None)
+    assert len(messages(world)) == before + 1 and audit_rows(world, ROOM_AGENT_REPLIED) == []
+
+    by_ed = call(world, "reply_to_ask", mark(world, asks.ada, posted(world, "Ada, answer Scout")),
+                 ask_id=asked["ask_id"], body="Ten euros.")
+
+    assert by_ed["success"] is True and the_ask(world, asked["ask_id"]).state == ASK_ANSWERED
 
 
 def test_inside_the_asks_own_turn_the_reply_is_the_answer(world, asks):

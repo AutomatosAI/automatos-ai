@@ -1,10 +1,13 @@
 """An agent answers an ask from a turn other than the ask's own (PRD-289 Wave 2, §5.5, US-202).
 
 ``answer_ask`` is ``platform_reply_to_ask``'s write: the ask must be addressed to the calling agent (the mark's),
-in this room (the mark's), not yet answered (``waiting`` or ``timed_out``), and the turn must not be the ask's own
-(there, the turn's reply is the answer). In one transaction: the reply message (the caller's, answering the ask's
-message), the room's event for it, and the ask answered (``ask_states.mark_answered``: its audit row, the room's
-event for the ask's message and, when its asker does not wait, the asker's follow-up turn queued).
+in this room (the mark's), of the chain of the person the turn acts for (the ask's ``root_user_id`` is the mark's
+``asker_id``: a turn another member started never answers an ask of someone else's chain, whose ids every member
+can see), not yet answered (``waiting`` or ``timed_out``), and the turn must not be the ask's own (there, the
+turn's reply is the answer). An ask of another person's chain is answered as an ask that does not exist. In one
+transaction: the reply message (the caller's, answering the ask's message), the room's event for it, and the ask
+answered (``ask_states.mark_answered``: its audit row, the room's event for the ask's message and, when its asker
+does not wait, the asker's follow-up turn queued).
 """
 from __future__ import annotations
 
@@ -27,12 +30,19 @@ def _refused(db: Any, said: str) -> AskNotMade:
     return AskNotMade(said)
 
 
+def _same_person(ask: Any, mark: Any) -> bool:
+    """Whether the ask belongs to the chain of the person the turn acts for (``ask_store.chain_of``'s test)."""
+    return ask.root_user_id is not None and int(ask.root_user_id) == int(mark.asker_id)
+
+
 def answer_ask(db: Any, room: Any, mark: Any, ask_id: Any, body: str) -> Message:
     """The calling agent's reply to the ask ``ask_id``, saved with the ask answered (see the module docstring); the
-    reply. ``AskNotMade`` (nothing saved) for an ask that is not the caller's in this room, the turn's own, or
-    already settled; ``RoomNotSaved`` when its audit row could not be written (nothing saved either)."""
+    reply. ``AskNotMade`` (nothing saved) for an ask that is not the caller's in this room and this person's chain,
+    the turn's own, or already settled; ``RoomNotSaved`` when its audit row could not be written (nothing saved
+    either)."""
     ask = locked_ask(db, ask_id)
-    if ask is None or str(ask.chat_id) != str(room.id) or int(ask.to_agent_id) != int(mark.agent_id):
+    if (ask is None or str(ask.chat_id) != str(room.id) or int(ask.to_agent_id) != int(mark.agent_id)
+            or not _same_person(ask, mark)):
         raise _refused(db, NO_SUCH_ASK)
     if str(ask.message_id) == str(mark.message_id):
         raise _refused(db, YOUR_REPLY_IS_THE_ANSWER)
