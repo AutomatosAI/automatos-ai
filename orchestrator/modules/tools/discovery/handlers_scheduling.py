@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.agent_refs import resolve_active_agent, takes_the_agent_id
 from modules.tools.discovery.board_task_numbers import numbers_its_tickets
 from modules.tools.discovery.brief_sends import REVIEW_MODE, reviewed_by_a_person, says_it_is_reviewed
+from modules.tools.discovery.room_schedules import cancelled_in_its_room, room_schedule_payload, scheduled_in_its_room
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ def answer_table(columns: List[Any], rows: List[Dict[str, Any]], row_count: int)
 
 
 @takes_the_agent_id(TARGET_NAME)  # P256-FIX-RVW-23: agent_id beside the name; an id wins
+@scheduled_in_its_room  # PRD-289 §5.11: in a room's live turn, set only as the room allows
 async def schedule_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Schedule a follow-up task for self or another agent.
 
@@ -80,7 +82,7 @@ async def schedule_task(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": refusal}
 
     held = False
-    payload = None
+    payload = room_schedule_payload()  # PRD-289: in a room's live turn, the person it is for (the mark's); else None
     if deliver_as == DELIVER_BOARD_TASK:
         params, held = reviewed_by_a_person(params)  # FX-010 (D7): a brief that sends or orders
         payload = _ticket(params, description)
@@ -162,6 +164,7 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
     )
 
 
+@cancelled_in_its_room  # PRD-289 §5.11: in a room's live turn, only a task set in this room
 async def cancel_scheduled_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Cancel a scheduled task by ID."""
     from services.scheduled_task_service import ScheduledTaskService

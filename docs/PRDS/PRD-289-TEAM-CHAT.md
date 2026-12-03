@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Wave 1 is built, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. Waves 2 to 4 are not started. Decisions D1 to D13 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D14 is the owner's, 3 Dec 2026.
+**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later. Waves 2 to 4 are not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -21,7 +21,7 @@ This PRD adds **rooms**. A room is a chat with members, who are people and agent
 
 Personal chat does not change. Every rule here applies to rooms only.
 
-The product name is open (D13). This document says "room" for the thing and "team chat" for the feature.
+The product name is Rooms (D13). This document says "room" for the thing and "team chat" for the feature.
 
 ---
 
@@ -356,7 +356,7 @@ Each recommendation stands unless the owner changes it.
 | D10 | Rooms on `local` | Yes: one person and several agents |
 | D11 | A reply streamed to every member | No. The person who asked sees it written; the others see it complete |
 | D12 | Push | Only when a person is mentioned, and a room can be muted |
-| D13 | The name | Open. "Rooms" in this document |
+| D13 | The name | **Rooms (the owner, 3 Dec 2026)** |
 | D14 | Whether asks between agents are seen | **Yes (the owner, 3 Dec 2026).** Each ask and reply shows as a line in its room, and one read lists an agent's asks for the agent page. A reader sees only the rooms they are a member of |
 
 ---
@@ -401,7 +401,7 @@ Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagre
 | 5.3 | The room is held for one agent's turn at a time, not for a whole post. Agents of two posts may interleave. Each post's agents still answer in the order mentioned | A second post would wait behind up to three turns and time out |
 | 5.3 | Stop names the message it stops, and belongs to the person who asked and to the room's owner | Two posts can overlap in a room |
 | 5.3 | A room message is text only | Chat's message parts carry addresses and attachment ids the client supplies, and in a room every member reads them |
-| 5.3, 5.11 | **Not built: work started from a room that runs later.** A scheduled task, a Watch, a Mission, a Playbook run or a ticket cannot be started from a room turn. A background post is accepted into a room only from a run that carries that room's mark, and in Wave 1 nothing outside a turn carries it | The later run would read under the ordinary rules, not the room's, and post what it read into the room. See 11.3 |
+| 5.3, 5.11 | **Not built: work started from a room that runs later.** A scheduled task, a Watch, a Mission, a Playbook run or a ticket cannot be started from a room turn. A background post is accepted into a room only from a run that carries that room's mark, and in Wave 1 nothing outside a turn carries it | The later run would read under the ordinary rules, not the room's, and post what it read into the room. Built since for a scheduled task and for a report-only Watch on a board ticket: §12 |
 | 5.4 | Only the mentioning message is given to the agent as a request. The room's title, its members' names and the earlier messages are quoted data inside one marked block | A name, a title or an earlier message must not read as an instruction |
 | 5.6 | A room turn has no memory viewer at all, not even the person who asked | One rule: nothing private to one person |
 | 5.6 | A room turn writes no durable memory, and answering a room's card writes none | §5.6 covers reads only. Without this, what is said in a room reaches agents and people outside it through the workspace's memory |
@@ -425,14 +425,55 @@ Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagre
 - **A card's question and reason** go to the model that judges decisions, and a preview is stored with the decision, for a room's card as for any other.
 - **Making a document in a room.** `generate_document` works, but its copy into the workspace's files is skipped without telling the person. The PDF and Office converters fail in a room, because they read their source from those files.
 - **The Rooms page:** a person cannot reply to a named message, a search result opens the room and not the message, and unread marks are lost on reload.
-- **No index on `messages (chat_id)` exists.** Every read of a chat's messages scans the table, in personal chat too. Rooms add more of those reads.
+- **No index on `messages (chat_id)` existed.** Closed on 3 Dec 2026: migration `messages_chat_created_index_20261203` adds `messages (chat_id, created_at, id)`, built without blocking writes.
 - **A manual downgrade** of the migration validates a constraint on `chats` under a blocking lock.
+- **The room's lock lives in one process.** "One agent's turn at a time" holds inside one API process. An install that runs several API processes, or the job worker in a process of its own, can have two turns in a room at once. Each message is still saved whole.
 
 ### 11.3 Open for the owner
 
-1. **The name** (D13). The label is one constant on each side: `ROOMS_LABEL` in `orchestrator/services/core_menu/entries.py` and in `frontend/lib/rooms/constants.ts`.
-2. **Work started from a room that runs later.** §5.3 and §5.11 say a scheduled task, a Watch or a Mission posts back into its room. That needs room-born work to run under the room's rule: carry the room and the person on the work, as `core/security/surface.py` does for a widget turn, enter the mark again in each runner, and check the person again on each run. Build it before rooms are switched on, or leave it refused.
+1. **The name** (D13). Closed on 3 Dec 2026: Rooms. The label is one constant on each side: `ROOMS_LABEL` in `orchestrator/services/core_menu/entries.py` and in `frontend/lib/rooms/constants.ts`.
+2. **Work started from a room that runs later.** §5.3 and §5.11 say a scheduled task, a Watch or a Mission posts back into its room. The owner's call on 3 Dec 2026: build it for a scheduled task and for a report-only Watch on a board ticket. §12 says what was built. A Mission, a Playbook run and a ticket stay refused (12.3).
 3. **The workspace's files and commands in a room turn.** Refused in Wave 1. The other way is to keep limited spreadsheets out of the shared files, which changes existing uploads.
 4. **Files in a room message.** Chat's uploads live seven days and no route serves them to a person. A room needs durable storage, an ownership check and a route that serves a file after a membership check.
-5. **An index on `messages (chat_id, created_at, id)`,** built without blocking writes.
+5. **An index on `messages (chat_id, created_at, id)`.** Closed on 3 Dec 2026 (11.2).
 6. **`ROOMS_ENABLED` on by default.**
+
+---
+
+## 12. Work set from a room that runs later, as built
+
+Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts back into it. Wave 1 refused all of it (11.1). This section says what is built now, for two kinds of work: a scheduled task, and a Watch on a board ticket that only reports.
+
+### 12.1 What it does
+
+| Part | As built |
+|---|---|
+| Setting it | In a room's live turn an agent can call `platform_schedule_task`, `platform_cancel_scheduled_task`, `platform_create_watch` and `platform_cancel_watch`. These four are their own class in `room_reads.py` (`STARTED_FROM_A_LIVE_TURN`). The classes are now 106 allowed, 12 narrowed, 4 allowed in the live turn only, 96 refused |
+| What the server writes | The room, the person the turn ran for and the agent are written by the server from the room's mark. No model parameter reaches them. A task carries the person in its payload under one key (`origin_room`). A Watch carries a mark in its first lineage entry, which keeps it the room's when the room is gone |
+| A scheduled task | Chat delivery only, into its own room. Setting one raises a card that only the person who asked reads and answers, as every card in a room (11.1). Cancelling one raises a card too |
+| A Watch | Its target is a board ticket of the workspace. Its policy only reports: no allowed actions and no action budget. One live Watch for each ticket. Setting or cancelling one raises no card |
+| Limits | `ROOM_MAX_SCHEDULED_TASKS` (10) and `ROOM_MAX_WATCHES` (10) for each room, counting active and paused, counted and added while the room's row is locked. A recurring task never fires twice within `ROOM_SCHEDULE_MIN_INTERVAL_MINUTES` (15). A room's tasks also count toward the workspace's own limits |
+| Each run is checked again | Before anything is read: the room still exists; the person it was set for can still post in the room (room owner or member, active in the workspace) and still holds `agents:execute`; the agent is still a member able to answer. For a Watch, its ticket is still on the workspace's board. When the check fails nothing runs: a task is paused with the reason, a Watch is closed, and the agent says so in the room while it is still a member |
+| What a later run may do | It reads and it reports. A platform action runs only when the action registry marks it a read and a room may call it. Two reads are refused all the same: `platform_web_fetch`, because a request to an address the model chose can carry the room's text out with nobody watching, and `platform_wait_for_task`. Five search tools whose reads are already narrowed to the room run. Every other tool is refused at the one place all tools pass (`UnifiedToolExecutor.execute_tool`), app actions included, and a tool added later is refused until it is listed. A later run holds no admin or super-admin authority, raises no card, files no ticket and waits for no one |
+| Its one output | A post into its own room. The check is read again at the room's door just before any post made by a later run is saved, a Watch's included. If the room is gone by then the post lands nowhere: it never falls back to a person's own chat. A room's task or Watch rings no bell and sends no push or channel message |
+| Who sees it | A room's tasks and Watches are listed and read by the room's members only, through the list routes, the routes for one row, the activity feed and the tools. The rule is in the list's query, so a page and its total agree. Changing one (cancel, pause, resume) needs a room role that may post. Anyone else is answered as for a row that does not exist. Fleet state counts no room's Watch, for anyone |
+| A card's answer | A room's card is answered only by the person who asked while they may still post in the room. Someone made a room viewer, or removed, can no longer grant or revoke it. This holds for every card in a room, not only for later work |
+| A room deleted | Its live tasks and Watches are cancelled in the same transaction |
+| Audit | `room:schedule_set`, `room:schedule_cancelled`, `room:schedule_paused`, `room:schedule_resumed`, `room:watch_set`, `room:watch_cancelled`. Never the task's words or the Watch's title |
+
+### 12.2 Known gaps
+
+- **Nothing was run before the pull request's CI,** as for Wave 1.
+- **App actions are all refused in a later run.** The platform holds no reliable mark of which app actions only read.
+- **`search_knowledge` is refused in a later run.** One of its scopes reads the board's finished cards, which no room rule narrows.
+- **A scheduled task has no default limit on how many times it runs.** The interval floor and the per-room cap bound it.
+- **A cancel made by a tool in a room commits before its audit row.** When the audit row cannot be written the change is put back. A cancel made through a route commits both together.
+- **Web pages are not fetched in a later run.** A scheduled task that needs a page read each time cannot have it. It is open for the owner (12.3).
+- **A ticket a room watches can be told from one nobody watches.** Setting a second Watch on it from outside the room answers "already watched", with nothing of the room's Watch.
+- **Ids are read strictly, in and out of rooms.** A scheduled task's id given to the cancel tool as `"+12"` or `12.0` now answers "not found". A Watch's id must be a uuid in its usual form.
+
+### 12.3 Open for the owner
+
+1. **A Mission, a Playbook run or a ticket started from a room,** and a Watch on any of them. Still refused. A Mission's tasks write to the workspace's files, which a room turn may not use (11.3, item 3), so this waits on that decision.
+2. **App actions in a later run.** Allowing some needs a list of the ones that only read, kept by hand.
+3. **Fetching a web page in a later run.** Refused, because nobody is present and the address is the model's choice. Allowing it for addresses the person wrote into the task is one way to open it.

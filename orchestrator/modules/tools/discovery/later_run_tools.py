@@ -1,0 +1,79 @@
+"""PRD-289 §5.11: in a room's later run every tool is refused unless it is known to only read.
+
+A room's later run reads and reports, and does nothing else (``core.security.room_turn``). The platform executor
+holds a platform action to that (``room_reads.writes_in_a_later_run``: only what its registry marks a read), but
+many tools never reach it: app actions, partner-pack tools, the document makers, the database and file tools, the
+shell, HTTP and SSH tools. Every one of them passes ``UnifiedToolExecutor.execute_tool``, so in a later run that
+one seam (``reads_only_in_a_later_run``) refuses a tool by its name, before anything routes it, unless it is:
+
+* **a platform action** (``platform_*``, and the ``platform_execute`` dispatcher, whose action the platform
+  executor judges by its own name; a ``workspace_*`` action it dispatches reaches ``WorkspaceClient``, which
+  refuses every call in a room's turn); or
+* **on ``READS_NARROWED_TO_THE_ROOM``**: a tool that only reads, and whose reads are already narrowed to what a
+  room may read. ``semantic_search`` reads the documents through ``modules.rag.retrieval_filters`` (shared only
+  in a room's turn); the four multimodal searches read knowledge items through
+  ``MultimodalKnowledgeTools._scope`` (``ROOM_ITEMS_CLAUSE`` in a room's turn). ``search_knowledge`` is not on
+  it: its ``past_work`` scope reads the board's done cards, which no room rule narrows.
+
+Any tool added later is refused in a later run until it is listed here. The refusal is
+``room_reads.LATER_READS_ONLY``. A room's live turn and every turn outside a room run as before.
+
+The memory tool never reaches this seam (the agent factory runs it itself); it refuses every command in any
+room's turn (``modules.memory.memory_tool``).
+"""
+from __future__ import annotations
+
+import functools
+import inspect
+import logging
+from typing import Any, Awaitable, Callable, Dict
+
+from core.security.room_turn import in_a_later_room_run
+
+logger = logging.getLogger(__name__)
+
+PLATFORM_PREFIX = "platform_"
+READS_NARROWED_TO_THE_ROOM = frozenset({
+    "semantic_search",
+    "search_multimodal",
+    "search_tables",
+    "search_images",
+    "search_formulas",
+})
+
+ExecuteTool = Callable[..., Awaitable[Dict[str, Any]]]
+
+
+def _resolved(tool_name: Any) -> Any:
+    """The tool ``execute_tool`` runs for ``tool_name`` (its F088 alias resolved), by name."""
+    from modules.tools.execution.unified_executor import TOOL_ALIASES
+
+    return TOOL_ALIASES.get(tool_name, tool_name) if isinstance(tool_name, str) else tool_name
+
+
+def known_to_only_read(tool_name: Any) -> bool:
+    """Whether a later run may call ``tool_name``: a platform action (its registry then judges it) or a tool on
+    ``READS_NARROWED_TO_THE_ROOM``. Decided by the name alone."""
+    name = _resolved(tool_name)
+    return isinstance(name, str) and (name.startswith(PLATFORM_PREFIX) or name in READS_NARROWED_TO_THE_ROOM)
+
+
+def reads_only_in_a_later_run(execute_tool: ExecuteTool) -> ExecuteTool:
+    """Wrap ``UnifiedToolExecutor.execute_tool``: in a room's later run a tool not ``known_to_only_read`` is
+    refused before anything routes it; anywhere else the call runs as before."""
+    signature = inspect.signature(execute_tool)
+
+    @functools.wraps(execute_tool)
+    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        if in_a_later_room_run():
+            tool_name = signature.bind(self, *args, **kwargs).arguments.get("tool_name")
+            if not known_to_only_read(tool_name):
+                from modules.tools.discovery.room_reads import LATER_READS_ONLY
+
+                logger.info("[rooms] tool %s refused in a room's later run: not known to only read", tool_name)
+                return {"success": False, "error": LATER_READS_ONLY, "tool": tool_name}
+        return await execute_tool(self, *args, **kwargs)
+    return wrapped
+
+
+__all__ = ["PLATFORM_PREFIX", "READS_NARROWED_TO_THE_ROOM", "known_to_only_read", "reads_only_in_a_later_run"]

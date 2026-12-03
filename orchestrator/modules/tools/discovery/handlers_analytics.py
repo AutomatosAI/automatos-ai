@@ -332,17 +332,23 @@ def _recently_finished(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
 
 
 def _scheduled(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
-    """What is scheduled. PRD-268 K8: a person's follow-up is theirs alone, never listed here."""
+    """What is scheduled. PRD-268 K8: a person's follow-up is theirs alone, never listed here; PRD-289 §5.11: nor
+    is a room's task, outside that room's own turn."""
     from sqlalchemy import text as sa_text
 
     from services.scheduled_task_steps import DELIVER_FOLLOW_UP
 
+    from services.rooms.later_work import kept_rows
+    from services.rooms.schedules import records_a_room
+
     sched = db.execute(sa_text("""
-        SELECT id, description, schedule, next_run_at
+        SELECT id, description, schedule, next_run_at, origin_chat_id, payload
         FROM agent_scheduled_tasks
         WHERE workspace_id = :ws AND status = 'active' AND deliver_as <> :follow_up
         ORDER BY next_run_at NULLS LAST LIMIT :n
     """), {"ws": str(workspace_id), "n": BOARD_SNAPSHOT_RECENT, "follow_up": DELIVER_FOLLOW_UP}).fetchall()
+    # PRD-289 §5.11: a room's scheduled task is listed in its own room's turn alone (services.rooms.later_work).
+    sched = kept_rows(db, workspace_id, sched, reader_id=None, marked_of=records_a_room)
     return [{
         "id": r.id, "what": (r.description or "")[:100], "schedule": r.schedule,
         "next_run_at": r.next_run_at.isoformat() if r.next_run_at else None,

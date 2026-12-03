@@ -26,13 +26,22 @@ and the platform executor reads the mark, never a parameter the model can write:
   the room the mark names, and no other (``handlers_room_field``).
 * **Read as no one** (``read_as_the_room`` in ``_server_params``): a call that reads more for the person
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
-  ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person.
+  ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person; in a room's
+  later run, no call is handed one.
+* **Work set from the room's live turn** (``STARTED_FROM_A_LIVE_TURN``): a scheduled task, or a report-only Watch
+  on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
+  ``room_watches``), and is refused in a later run, which starts no more work.
+* **A later run reads and reports** (``LATER_READS_ONLY``): in a room's later run an allowed action runs only when
+  the action registry marks it a read (``read_by_its_registry``, by the action's name) and it is not one of the
+  reads a later run does not make (``NOT_READ_IN_A_LATER_RUN``: a fetch of an address, a wait); every write is
+  refused with one sentence, and no admin, owner or super-admin judgement admits anyone (``asker_is_an_admin``).
 * **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
   no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
 * **Actions follow the asker.** Every other call keeps the person the turn was run for, the asker, as its
   driving user with their super-admin flag: the admin gates judge the asker, never the room's creator or
-  another member (``asker_is_an_admin``: the full-autonomy dial makes no one an admin in a room). No one's
+  another member (``asker_is_an_admin``: the full-autonomy dial makes no one an admin in a room, and in a later
+  run no one is one). No one's
   instruction is a confirmation's approval in a room, and the dial skips no card there
   (``no_instruction_is_approval``, ``the_dial_skips_no_card``).
 * **The owner's words are the asker's.** The rules that judge a call by what the person it is made for said in
@@ -43,9 +52,14 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
-from core.security.room_turn import current_room_turn, in_a_room_turn
+from modules.tools.discovery.room_schedules import kept_to_this_rooms_work
+
+from core.security.room_turn import current_room_turn, in_a_later_room_run, in_a_room_turn
+
+logger = logging.getLogger(__name__)
 
 # ── Every platform action, classified for a room's turn ───────────────────────────────────────────────────────
 # Each key of ``platform_executor.PLATFORM_HANDLERS`` is in exactly one of the sets below
@@ -129,6 +143,13 @@ KEPT_OUT_OF_A_ROOM = frozenset({
     "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up",
     "platform_suggest_next_step",
 })
+# Allowed in a room's live turn, refused in its later run: work set from the room that runs later under the
+# room's rule and posts back into it (``core.security.room_turn``'s ``later``), and its cancelling. What such a call
+# may set, and which of it a room may cancel, the server decides from the mark (``room_schedules``). A later run
+# sets and cancels none: no chains.
+STARTED_FROM_A_LIVE_TURN = frozenset({"platform_schedule_task", "platform_cancel_scheduled_task",
+                                      # a report-only Watch on a board ticket (``room_watches``)
+                                      "platform_create_watch", "platform_cancel_watch"})
 # Refused: the graph's communities (their titles and summaries describe documents a room may not read).
 NOT_READ_IN_A_ROOM = frozenset({"platform_graph_communities"})
 # Refused: reads whose answer can cross the room's rule: the workspace's chats (the activity feed; a Mission's
@@ -140,7 +161,7 @@ READS_ACROSS_THE_ROOM = frozenset({
 })
 # Refused: work that runs later, or as another agent's run or a job, outside this turn and the room's rule.
 STARTS_WORK_ELSEWHERE = frozenset({
-    "platform_schedule_task", "platform_create_watch", "platform_create_mission", "platform_execute_playbook",
+    "platform_create_mission", "platform_execute_playbook",
     "platform_schedule_playbook", "platform_create_task",
     # a ticket handed to, moved for, re-opened for or filed for an agent starts that agent's run
     "platform_assign_task", "platform_update_task", "platform_update_task_status", "platform_notify_owner",
@@ -169,8 +190,7 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
-    # autonomy dial, power mode, channels, workspace, system and reporting settings; a schedule, Mission or
-    # Watch stopped
+    # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",
     "platform_create_template", "platform_update_template", "platform_connect_app", "platform_disconnect_app",
     "platform_install_plugin", "platform_install_skill", "platform_install_model", "platform_uninstall_plugin",
@@ -178,8 +198,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_assign_skill_to_agent", "platform_assign_plugin_to_agent", "platform_unassign_skill_from_agent",
     "platform_unassign_tool_from_agent", "platform_set_autonomy_level", "platform_set_power_mode",
     "platform_stop_channel", "platform_update_workspace_settings", "platform_update_system_setting",
-    "platform_update_auto_reporting_prefs", "platform_cancel_scheduled_task", "platform_pause_mission",
-    "platform_cancel_mission", "platform_cancel_watch",
+    "platform_update_auto_reporting_prefs", "platform_pause_mission",
+    "platform_cancel_mission",
     # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives)
     "platform_delete_agent", "platform_revoke_api_key",
 })
@@ -205,13 +225,24 @@ NOT_KEPT_FOR_LATER = ("That cannot be changed from a room yet: it would change w
                       "Nothing ran. Ask me in your own chat.")
 NOT_ON_THE_WORKSPACE = ("The workspace's files and commands are not used in a room: the workspace holds copies of "
                         "files the room may not read. Nothing ran. Ask me in your own chat.")
+NOT_FROM_A_LATER_RUN = ("Work that runs later from a room cannot set or cancel more work. Nothing ran. Ask me in "
+                        "the room.")
 NOT_CLEARED = "That has not been cleared for use in a room yet. Nothing ran. Ask me in your own chat."
+# A room's later run reads what the room may read and posts its one reply: any action its registry does not mark a
+# read is refused with this sentence (``read_by_its_registry``).
+LATER_READS_ONLY = "A schedule can read and report. It cannot change anything. Ask me in the room."
+READ_LEVEL = "read"  # an ActionDefinition's permission_level for a read
+# Reads its registry marks a read that a later run still does not make, refused with ``LATER_READS_ONLY``: a
+# request to an address the model chose can carry the room's words out with nobody watching, and a later run waits
+# for nothing. The room's live turn calls them as before.
+NOT_READ_IN_A_LATER_RUN = frozenset({"platform_web_fetch", "platform_wait_for_task"})
 NOT_READABLE = ("That call's details could not be read as named values, so it is not run in a room. Nothing ran. "
                 "Send them as an object.")
 
 # Each class by name, the allowed ones first (the classification test reads it).
 ROOM_CLASSES = {
     "allowed": ALLOWED_IN_A_ROOM, "allowed, reads narrowed": NARROWED_IN_A_ROOM,
+    "allowed in the live turn, refused in a later run": STARTED_FROM_A_LIVE_TURN,
     "refused: writes memory or one person's own things": KEPT_OUT_OF_A_ROOM,
     "refused: reads what is not the room's (graph communities)": NOT_READ_IN_A_ROOM,
     "refused: reads what is not the room's": READS_ACROSS_THE_ROOM,
@@ -222,13 +253,17 @@ ROOM_CLASSES = {
 # Each refused class's sentence (an action no class names: NOT_CLEARED).
 _SAID = ((KEPT_OUT_OF_A_ROOM, NOT_IN_A_ROOM), (NOT_READ_IN_A_ROOM, NOT_READ_HERE),
          (READS_ACROSS_THE_ROOM, NOT_READ_ACROSS), (STARTS_WORK_ELSEWHERE, NOT_STARTED_HERE),
-         (KEPT_FOR_LATER_RUNS, NOT_KEPT_FOR_LATER), (RUNS_ON_THE_WORKSPACE, NOT_ON_THE_WORKSPACE))
+         (KEPT_FOR_LATER_RUNS, NOT_KEPT_FOR_LATER), (RUNS_ON_THE_WORKSPACE, NOT_ON_THE_WORKSPACE),
+         (STARTED_FROM_A_LIVE_TURN, NOT_FROM_A_LATER_RUN))
 
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 
 def allowed_in_a_room(action_name: str) -> bool:
-    """Whether ``action_name`` is classified as allowed in a room's turn (with or without narrowed reads)."""
+    """Whether ``action_name`` is classified as allowed in a room's turn (with or without narrowed reads); one
+    started from a live turn only in the live turn, never in a later run."""
+    if action_name in STARTED_FROM_A_LIVE_TURN:
+        return not in_a_later_room_run()
     return action_name in ALLOWED_IN_A_ROOM or action_name in NARROWED_IN_A_ROOM
 
 
@@ -239,6 +274,27 @@ def refused_in_a_room(action_name: str) -> bool:
     if not in_a_room_turn():
         return False
     return not allowed_in_a_room(action_name)
+
+
+def read_by_its_registry(action_name: str) -> bool:
+    """Whether the action registry marks ``action_name`` a read (its ``permission_level``), by its name alone. An
+    action with no definition, or whose definition cannot be read, is not a read."""
+    try:
+        from modules.tools.discovery import get_action_registry
+
+        definition = get_action_registry().get(action_name)
+    except Exception:  # noqa: BLE001 -- fails closed: not a read, so refused in a later run
+        logger.exception("[rooms] could not read the definition of %s; not a read", action_name)
+        return False
+    return definition is not None and getattr(definition, "permission_level", None) == READ_LEVEL
+
+
+def writes_in_a_later_run(action_name: str) -> bool:
+    """Whether this is a room's later run and ``action_name`` is not a read by its registry, or is one of the reads
+    a later run does not make (``NOT_READ_IN_A_LATER_RUN``): refused there."""
+    if not in_a_later_room_run():
+        return False
+    return action_name in NOT_READ_IN_A_LATER_RUN or not read_by_its_registry(action_name)
 
 
 def _said_for(action_name: str) -> str:
@@ -287,11 +343,12 @@ def runs_off_the_room(run: Execute) -> Execute:
 def kept_to_the_room(execute: Execute) -> Execute:
     """Wrap ``PlatformActionExecutor.execute``: in a room's turn, the params are decoded once
     (``decoded_in_a_room``) and that same value is both judged and passed on; a call ``room_refusal`` refuses is
-    refused before anything else runs."""
+    refused before anything else runs, and so is a cancel of later work that is not this room's
+    (``room_schedules.kept_to_this_rooms_work``: never named on a card)."""
     @functools.wraps(execute)
     async def wrapped(self: Any, action_name: str, params: Any, caller_context: Any = None) -> Dict[str, Any]:
         params = decoded_in_a_room(params)
-        refusal = room_refusal(action_name, params)
+        refusal = room_refusal(action_name, params) or await kept_to_this_rooms_work(self, action_name, params)
         if refusal is not None:
             return refusal
         return await execute(self, action_name, params, caller_context)
@@ -300,7 +357,8 @@ def kept_to_the_room(execute: Execute) -> Execute:
 
 def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     """In a room's turn, the refusal a platform call answers with before anything runs: ``params`` that are not
-    an object (``NOT_READABLE``), or an action ``refused_in_a_room``; None when it runs, and on any other turn."""
+    an object (``NOT_READABLE``), an action ``refused_in_a_room``, or in a later run one that is not a read
+    (``LATER_READS_ONLY``); None when it runs, and on any other turn."""
     if not in_a_room_turn():
         return None
     from modules.tools.execution.owner_reasons import refused
@@ -309,6 +367,8 @@ def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
         return refused(NOT_READABLE, NOT_IN_A_ROOM_REASON)
     if refused_in_a_room(action_name):
         return refused(_said_for(action_name), NOT_IN_A_ROOM_REASON)
+    if writes_in_a_later_run(action_name):
+        return refused(LATER_READS_ONLY, NOT_IN_A_ROOM_REASON)
     return None
 
 
@@ -326,9 +386,10 @@ def the_dial_skips_no_card() -> bool:
 def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
     """In a room's turn, whether the asker (the mark's, never a parameter) is an active owner or admin of the
     workspace, or a super admin (the server-built caller context's ``system_role``, built for the asker). The
-    full-autonomy dial makes no one an admin in a room. False on any other turn."""
+    full-autonomy dial makes no one an admin in a room. False on any other turn, and in a room's later run: nobody
+    is there, so no one's authority is lent to it."""
     turn = current_room_turn()
-    if turn is None:
+    if turn is None or turn.later:
         return False
     from core.security.driving_user import driver_is_workspace_admin
 
@@ -338,8 +399,11 @@ def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
 
 
 def read_as_the_room(action_name: str, params: Any) -> Any:
-    """``params`` for the handler: in a room's turn, a call in ``READ_AS_NO_ONE`` carries no person."""
-    if not (in_a_room_turn() and action_name in READ_AS_NO_ONE and isinstance(params, dict)):
+    """``params`` for the handler: in a room's turn, a call in ``READ_AS_NO_ONE`` carries no person; in a room's
+    later run no call does (no person drives it, so a person key it carries was not set by the server)."""
+    if not (in_a_room_turn() and isinstance(params, dict)):
+        return params
+    if action_name not in READ_AS_NO_ONE and not in_a_later_room_run():
         return params
     return {key: value for key, value in params.items() if key not in PERSON_PARAMS}
 
@@ -378,9 +442,9 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["LATER_READS_ONLY", "NOT_READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",
-           "STARTS_WORK_ELSEWHERE", "kept_off_the_workspace", "kept_to_the_room",
+           "STARTED_FROM_A_LIVE_TURN", "STARTS_WORK_ELSEWHERE", "NOT_FROM_A_LATER_RUN", "kept_off_the_workspace", "kept_to_the_room",
            "read_as_the_room", "refused_in_a_room", "runs_off_the_room", "seen_in_a_room", "the_askers_words"]

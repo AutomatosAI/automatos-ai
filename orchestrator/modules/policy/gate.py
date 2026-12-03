@@ -41,7 +41,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from core.security.room_turn import in_a_room_turn
+from core.security.room_turn import NO_ONE_TO_ASK, current_room_turn, in_a_later_room_run, in_a_room_turn
 from modules.policy import budget as _budget
 from modules.policy import policy_document as _policy_doc
 from modules.policy import pricing as _pricing
@@ -49,6 +49,45 @@ from modules.policy import roles as _roles
 from modules.policy.types import Decision, PolicyError, Verdict
 
 logger = logging.getLogger(__name__)
+
+
+# PRD-289 §5.11: what a room's later run answers where the gate would ask: nobody is there to approve.
+NO_ONE_TO_ASK_CODE = "no_one_to_ask"
+
+
+def _as_the_asker(caller_context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The context the admin gate judges: in a room's live turn, the person the turn is for (the mark's asker), as
+    the platform executor judges them (``room_reads.asker_is_an_admin``). A room's later run never reaches here: no
+    one is an admin there (``_no_admin_in_a_later_run``). Unchanged on any other turn."""
+    turn = current_room_turn()
+    if turn is None:
+        return caller_context
+    return {**(caller_context or {}), "driving_user_id": turn.asker_id}
+
+
+def _system_role(caller_context: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The caller's server-side system role, as the super-admin gate reads it: none in a room's later run, which
+    runs with nobody's authority (PRD-289: a later run reads and reports)."""
+    if in_a_later_room_run():
+        return None
+    return (caller_context or {}).get("system_role")
+
+
+def _no_admin_in_a_later_run(tool_name: str) -> Verdict:
+    """In a room's later run no one is an admin: refused before any judgement or fallback (``agents_inherit_admin``,
+    the full-autonomy dial)."""
+    return Verdict.deny(PolicyError(
+        code="admin_required",
+        message_for_model=f"Action '{tool_name}' requires admin. A room's scheduled run has no one's admin authority.",
+        remediation="Ask in the room, where a person can do this.", retryable=False))
+
+
+def _no_one_to_ask_later(verdict: Verdict) -> Verdict:
+    """In a room's later run an ask is a refusal: no card is waited on, nobody is there to answer it."""
+    if verdict.decision is not Decision.ASK or not in_a_later_room_run():
+        return verdict
+    return Verdict.deny(PolicyError(code=NO_ONE_TO_ASK_CODE, message_for_model=NO_ONE_TO_ASK,
+                                    remediation="Ask in the room, where a person can say yes.", retryable=False))
 
 
 @dataclass(frozen=True)
@@ -104,7 +143,7 @@ class PolicyGate:
 
         # 1) super-admin gate (fail-closed) — highest precedence.
         if action_def is not None and getattr(action_def, "super_admin_only", False):
-            role = (call.caller_context or {}).get("system_role")
+            role = _system_role(call.caller_context)
             if not _roles.is_super_admin(role):
                 return Verdict.deny(
                     PolicyError(
@@ -132,12 +171,14 @@ class PolicyGate:
 
         # 4) act-vs-ask routing under the workspace posture (Balanced by default).
         route_verdict = self._route_gate(call, doc, action_def, is_composio)
-        return route_verdict
+        return _no_one_to_ask_later(route_verdict)
 
     # -- gate stages -------------------------------------------------------
 
     def _admin_gate(self, call: ToolCall, doc: _policy_doc.PolicyDocument) -> Verdict:
-        ctx = call.caller_context
+        if in_a_later_room_run():
+            return _no_admin_in_a_later_run(call.tool_name)
+        ctx = _as_the_asker(call.caller_context)
         # Full autonomy: Auto runs as admin (the existing dial). Kept here so the
         # gate matches platform_executor's admin path when the flag is on.
         # PRD-289 §5.6: in a room's turn the dial makes no one an admin.
