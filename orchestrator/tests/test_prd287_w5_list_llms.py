@@ -101,7 +101,13 @@ def test_asked_what_a_key_would_add_it_names_the_providers_a_key_opens(world):
     closed = {group["provider"]: group for group in answer["providers_a_key_would_open"]}
     assert set(closed) == {ANTHROPIC}
     assert closed[ANTHROPIC]["models_a_key_would_add"] == 1
-    assert closed[ANTHROPIC]["why_closed"]
+    assert closed[ANTHROPIC]["why_closed"] and closed[ANTHROPIC]["key_card"] is True
+
+
+def test_where_the_install_keeps_keys_no_provider_offers_the_key_card(world, monkeypatch):
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", False)
+    closed = list_llms(world.db, world.workspace, {"what_a_key_would_add": True})["providers_a_key_would_open"]
+    assert closed and not any(group["key_card"] for group in closed)
 
 
 def test_with_nothing_callable_it_names_what_a_key_would_open(monkeypatch):

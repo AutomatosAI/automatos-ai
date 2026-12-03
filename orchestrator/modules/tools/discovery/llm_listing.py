@@ -124,9 +124,11 @@ def _query(db: Session, read: Any, filters: Dict[str, Any]) -> Any:
 
 
 def closed_providers(db: Session, workspace_id: Any, read: Any) -> Optional[List[Dict[str, Any]]]:
-    """The providers this workspace cannot call now that have models a key would add, with how many and
-    why each is closed; None under the install lock, which leaves no key to add."""
+    """The providers this workspace cannot call now that have models a key would add, with how many, why
+    each is closed and whether the key card would open it (``key_card``: the person could add a key there,
+    ``platform_show_key_card``); None under the install lock, which leaves no key to add."""
     from api.llm_marketplace import _browse_catalog_counts
+    from modules.tools.discovery.agent_model_checks import key_card_offer
     from services import model_catalog_read as catalog_read
 
     counts, _vendors = _browse_catalog_counts(db, None, read.listed)
@@ -135,7 +137,8 @@ def closed_providers(db: Session, workspace_id: Any, read: Any) -> Optional[List
         return None
     return [
         {"provider": group.provider, "label": group.label, "models_a_key_would_add": group.models_a_key_would_add,
-         "why_closed": group.reason.message if group.reason else None}
+         "why_closed": group.reason.message if group.reason else None,
+         "key_card": key_card_offer(group.provider, read.access.get(group.provider)) is not None}
         for group in groups if not group.is_callable and group.models_a_key_would_add
     ]
 
