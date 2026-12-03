@@ -5,6 +5,8 @@ chat it posts back to is a room, the post goes through here instead of the perso
 
 * **only a run that carries THIS room's mark posts into it** (``core.security.room_turn``): work run
   outside a room turn read under the ordinary rules, so what it made never reaches a room, whatever chat id it was given;
+* a room's scheduled run is re-checked again here, just before its post (``later_runs.refused_before_its_post``):
+  when the room's rule no longer lets it run, nothing is posted;
 * it is saved through ``services.rooms.messages.save_room_message`` with the producing agent as its
   author (``author_agent_id``, role ``assistant``) and the same ``source`` provenance a chat post carries;
 * the agent must be an ACTIVE member of the room when it posts; a post with no agent, or by an agent
@@ -26,6 +28,7 @@ import logging
 from typing import Any, Dict, List, Mapping, Optional
 
 from core.security.room_turn import current_room_turn
+from services.rooms.later_runs import refused_before_its_post
 from services.rooms.members import is_active_agent, is_active_person
 from services.rooms.messages import save_room_message
 
@@ -43,6 +46,9 @@ def refusal(db: Any, room: Any, author_agent_id: Optional[int], person_id: Optio
     turn = current_room_turn()
     if turn is None or str(turn.room_id) != str(room.id):
         return NOT_THIS_ROOMS_RUN
+    rechecked = refused_before_its_post(db, room.id)
+    if rechecked is not None:
+        return rechecked
     if author_agent_id is None:
         return NO_AGENT
     if not is_active_agent(db, room.id, int(author_agent_id)):

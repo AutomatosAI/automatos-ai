@@ -12,8 +12,9 @@ Each seam below changes nothing for a Watch that is no room's (``services.rooms.
 * **Its notices** (``told_in_its_room_only``, on ``watch_notifications.dispatch_watch_notification``): a room's
   Watch rings no bell, and so sends no push, Telegram or Slack message (all of them leave the
   ``NotificationDispatcher``); its verdicts, actions and escalations are posted into the room alone.
-* **No work from a later run** (``no_rerun_in_a_later_run``, ``no_action_in_a_later_run``): in a room's later run a
-  Playbook re-run, a Mission action and a ticket re-run do nothing, say why, and park no grant.
+* **No work from a later run** (``no_rerun_in_a_later_run``, ``no_action_in_a_later_run``,
+  ``no_escalation_in_a_later_run``): in a room's later run a Playbook re-run, a Mission action, a ticket re-run and
+  an escalation do nothing, say why, and park no grant, card or status change.
 """
 from __future__ import annotations
 
@@ -182,6 +183,19 @@ def no_action_in_a_later_run(act: Callable[..., Awaitable[Any]]) -> Callable[...
     return wrapped
 
 
+def no_escalation_in_a_later_run(escalate: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """Wrap ``watch_actions.escalate_watch_now(db, watch, *, reason)``: in a room's later run no board card is
+    raised, no notice is sent and the Watch's status does not change; on any other run it escalates as before."""
+    @functools.wraps(escalate)
+    async def wrapped(db: Any, watch: Any, *, reason: str) -> None:
+        if not in_a_later_room_run():
+            return await escalate(db, watch, reason=reason)
+        logger.info("[Watch] no escalation for watch %s in a room's later run: %s", getattr(watch, "id", "?"),
+                    reason)
+        return None
+    return wrapped
+
+
 __all__ = [
     "CLOSED_NOTE",
     "CLOSED_VERDICT",
@@ -190,6 +204,7 @@ __all__ = [
     "UNREPORTED_NOTE",
     "checked_in_its_room",
     "no_action_in_a_later_run",
+    "no_escalation_in_a_later_run",
     "no_rerun_in_a_later_run",
     "said_in_its_room",
     "told_in_its_room_only",

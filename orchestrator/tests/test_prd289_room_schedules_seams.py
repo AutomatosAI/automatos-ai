@@ -8,7 +8,7 @@
   made: the card's two entries (``attach_ask_grant``, ``issue_tool_grant``) refuse; a yes given in the live turn
   is keyed apart, so it is never consumed by a later run; an owner-only call and an app send ask there
   (``asks_its_person``) and are refused by the same entries.
-* The policy gate's ask is a refusal in a later run, and its admin gate judges the room's asker.
+* The policy gate's ask is a refusal in a later run, and its admin gate judges no one there: it refuses.
 
 No database: the seams are called directly, and what would write a grant is recorded. Not run locally: CI is
 the first run.
@@ -209,10 +209,10 @@ def test_an_app_send_the_gate_would_ask_about_is_refused_in_a_later_run(gate):
     assert outside.decision is Decision.ASK
 
 
-def test_the_admin_gate_judges_the_person_a_later_run_is_for(gate):
+def test_the_admin_gate_judges_no_one_in_a_later_run(gate):
     from modules.policy.types import Decision
 
     later = _check(gate, "platform_prd289_admin", LATER)
 
     assert later.decision is Decision.DENY and later.error.code == "admin_required"
-    assert gate.admins_seen == [LATER.asker_id]
+    assert gate.admins_seen == []

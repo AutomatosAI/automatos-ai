@@ -14,15 +14,20 @@ again before anything is read or run, and runs under the room's mark with ``late
 * **The mark** (``LaterRun.mark``): the room, the recorded person, the agent, ``later``.
 * **The note** (``note_in_the_room``): one short line in the room, as the agent, under the mark, when work does
   not run; nothing when the agent is no longer a member (the door would refuse it) or the room is gone.
+* **The re-check before the post** (``checked_before_its_post``, ``refused_before_its_post``): a run can take a
+  while, so the same re-check is read again at the room's door, just before the run's post is saved. Once it
+  fails, nothing more is posted for that run, and the run's owner reads why (``PostCheck.refused``).
 
 Nothing here writes but the note.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
-from dataclasses import dataclass
-from typing import Any, Optional
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any, Iterator, List, Optional
 
 from core import editions
 from core.auth import person as people
@@ -133,6 +138,53 @@ def why_it_does_not_run(db: Any, run: LaterRun) -> Optional[str]:
     return None
 
 
+@dataclass(frozen=True)
+class PostCheck:
+    """The re-check a run's post is read against at the room's door: the run, and the reasons it failed there
+    (empty while it passes). Once one is recorded, every later post of the run is refused for it."""
+
+    run: LaterRun
+    failures: List[str] = field(default_factory=list)
+
+    @property
+    def refused(self) -> Optional[str]:
+        """Why the run's post was refused at the door, or None when it never was."""
+        return self.failures[0] if self.failures else None
+
+    def again(self, db: Any) -> Optional[str]:
+        """The re-check read now (``why_it_does_not_run``); once it has failed, its first reason, unread."""
+        if self.failures:
+            return self.failures[0]
+        reason = why_it_does_not_run(db, self.run)
+        if reason is not None:
+            self.failures.append(reason)
+        return reason
+
+
+_POST_CHECK: ContextVar[Optional[PostCheck]] = ContextVar("room_later_post_check", default=None)
+
+
+@contextlib.contextmanager
+def checked_before_its_post(run: LaterRun) -> Iterator[PostCheck]:
+    """Inside, a post into ``run``'s room is saved only after the re-check passes again
+    (``refused_before_its_post``); the check yielded tells the caller whether it failed."""
+    check = PostCheck(run=run)
+    token = _POST_CHECK.set(check)
+    try:
+        yield check
+    finally:
+        _POST_CHECK.reset(token)
+
+
+def refused_before_its_post(db: Any, room_id: Any) -> Optional[str]:
+    """Why a post into ``room_id`` is refused by the run's re-check, read now; None when it passes or when no run
+    of that room is being checked (``checked_before_its_post``)."""
+    check = _POST_CHECK.get()
+    if check is None or str(check.run.room_id) != str(room_id):
+        return None
+    return check.again(db)
+
+
 def note_in_the_room(db: Any, run: LaterRun, text: str, *, origin: str, link_type: str, link_id: str) -> None:
     """``text`` in the run's room, as its agent, under the run's mark; nothing when the room is gone or the agent
     is no longer an active member of it."""
@@ -154,12 +206,15 @@ __all__ = [
     "ASKER_MAY_NOT_RUN_AGENTS",
     "LaterRun",
     "NO_ASKER",
+    "PostCheck",
     "ROOM_GONE",
     "RUN_AGENTS",
     "agent_answers_here",
+    "checked_before_its_post",
     "is_a_room",
     "may_run_agents",
     "note_in_the_room",
+    "refused_before_its_post",
     "the_room",
     "why_it_does_not_run",
 ]

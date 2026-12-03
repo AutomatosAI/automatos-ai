@@ -15,7 +15,9 @@ an origin chat that is a room of its workspace. Any other row runs exactly as be
 read: the task is paused (``update_task_status``, so the scheduler stops firing it) with the reason in
 ``last_error``, and the agent says so in the room when it is still a member. When it passes, the agent's run and
 its post both run under the room's mark, ``later`` set: the room's rules hold for the run, and the room's door
-accepts the post. The agent is told, beside the task's own words, that its reply is read by the whole room.
+accepts the post. The agent is told, beside the task's own words, that its reply is read by the whole room. The
+re-check is read again at the door just before the post (``later_runs.checked_before_its_post``): when it fails
+there, nothing is posted and the task is paused with the reason.
 
 **A room deleted** (``cancel_the_rooms_tasks``): its live tasks are cancelled in the deleting transaction.
 """
@@ -29,7 +31,8 @@ from sqlalchemy import text
 from config import config
 from core.security.room_turn import room_turn
 from services.rooms.audit import RoomNotSaved, commit_audited
-from services.rooms.later_runs import LaterRun, is_a_room, note_in_the_room, the_room, why_it_does_not_run
+from services.rooms.later_runs import (LaterRun, checked_before_its_post, is_a_room, note_in_the_room, the_room,
+                                      why_it_does_not_run)
 
 logger = logging.getLogger(__name__)
 
@@ -151,32 +154,36 @@ def room_prompt(task: Any, task_id: int, room: Any) -> str:
     return f"[Scheduled task {task_id}] {task.description}\n\n{ROOM_RUN_NOTE.format(title=title)}"
 
 
-async def _paused(db: Any, task: Any, task_id: int, run: LaterRun, reason: str) -> None:
-    """The task paused with ``reason`` (the scheduler stops firing it), and the agent's note in the room."""
+async def _paused(db: Any, task: Any, task_id: int, run: LaterRun, reason: str, *, noted: bool = True) -> None:
+    """The task paused with ``reason`` (the scheduler stops firing it), and, when ``noted``, the agent's note in the
+    room."""
     from services.scheduled_task_service import ScheduledTaskService
 
     logger.warning("[ScheduledTask] room task %d paused, not run: %s", task_id, reason)
     await ScheduledTaskService(db, task.workspace_id).update_task_status(task_id, PAUSED)
     db.execute(_LAST_ERROR_SQL, {"id": task_id, "error": PAUSED_ERROR.format(reason=reason)})
     db.commit()
-    note_in_the_room(db, run, PAUSED_NOTE.format(task_id=task_id, reason=reason), origin=ORIGIN,
-                     link_type=ORIGIN, link_id=str(task_id))
+    if noted:
+        note_in_the_room(db, run, PAUSED_NOTE.format(task_id=task_id, reason=reason), origin=ORIGIN,
+                         link_type=ORIGIN, link_id=str(task_id))
 
 
 async def runs_in_its_room(db: Any, task: Any, task_id: int, trigger: Trigger) -> None:
     """Run a room's task (``trigger``: ``ScheduledTaskService._trigger_agent_chat``) under the room's mark,
     ``later`` set, around both the agent's run and its post; or, when the re-check fails, pause it and run
-    nothing."""
+    nothing. When the re-check fails again just before the post, nothing is posted and the task is paused."""
     run = the_later_run(task)
     reason = why_it_does_not_run(db, run)
     if reason is not None:
         await _paused(db, task, task_id, run, reason)
         return
     room = the_room(db, run.workspace_id, run.room_id)
-    with room_turn(run.mark()):
+    with room_turn(run.mark()), checked_before_its_post(run) as check:
         await trigger(workspace_id=str(task.workspace_id), agent_id=task.target_agent_id,
                       message=room_prompt(task, task_id, room), db=db,
                       origin_chat_id=getattr(task, "origin_chat_id", None), task_id=task_id)
+    if check.refused is not None:
+        await _paused(db, task, task_id, run, check.refused, noted=False)
 
 
 __all__ = [
