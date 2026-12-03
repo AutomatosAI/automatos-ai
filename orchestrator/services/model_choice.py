@@ -194,13 +194,19 @@ def _provider(model: Any, rules: ChoiceRules) -> Optional[Reason]:
     access = rules.access.get(model.serving_provider)
     if access is not None and access.is_callable:
         return None
-    code = _closed_code(access)
-    return Reason(code=code, message=reason_message(code))
+    return Reason(code=_closed_code(access), message=_closed_message(access))
 
 
 def _closed_code(access: Optional[ProviderAccess]) -> str:
     """The access answer's reason, or ``no_key`` for a provider it does not answer for."""
     return access.reason if access is not None and access.reason else REASON_NO_KEY
+
+
+def _closed_message(access: Optional[ProviderAccess]) -> Optional[str]:
+    """The sentence for a provider that cannot be called: the access answer's own where it has one (a
+    refused key is named by the name it was saved under, D26), else the reason's."""
+    own_sentence = access.message if access is not None else None
+    return own_sentence or reason_message(_closed_code(access))
 
 
 # The rules that bar a model, in the order the saves apply them.
@@ -269,7 +275,7 @@ def refusal_sentence(model: Any, access: Optional[ProviderAccess]) -> str:
     code = _closed_code(access)
     if code in (REASON_NO_KEY, REASON_OWN_KEY_ONLY) and registry.workspace_keys_allowed():
         return no_key_sentence(model.serving_provider, model.model_id)
-    return f"{provider_label(model.serving_provider)} {model.model_id}: {reason_message(code)}"
+    return f"{provider_label(model.serving_provider)} {model.model_id}: {_closed_message(access)}"
 
 
 def limit_change_refusal(db: Session, workspace_id: Any, model: Any, *, current: Route,

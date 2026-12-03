@@ -37,6 +37,7 @@ from core.llm import own_server_models as own
 from core.llm.byok_endpoint import endpoint_client
 from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
+from services.credits.routing import CreditsExhaustedError
 from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
@@ -95,9 +96,13 @@ def _require_own_server(db: Session, workspace_id: Any) -> None:
 
 
 def _workspace_server(db: Session, workspace_id: Any) -> Tuple[str, str]:
-    """The address and key of this workspace's own server; 409 when it has none."""
+    """The address and key of this workspace's own server; 409 when it has none, or when its key was refused
+    where the edition bills (PRD-287 D26), with the sentence that names the key."""
     _require_own_server(db, workspace_id)
-    resolved = key_resolver.resolve_provider_key(db, own.OWN_SERVER, workspace_id=workspace_id, own_keys_only=True)
+    try:
+        resolved = key_resolver.resolve_provider_key(db, own.OWN_SERVER, workspace_id=workspace_id, own_keys_only=True)
+    except CreditsExhaustedError as stopped:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(stopped)) from stopped
     if resolved is None or not resolved.base_url:
         raise HTTPException(status.HTTP_409_CONFLICT, own.NO_SERVER)
     return resolved.base_url, resolved.api_key or NO_KEY_PLACEHOLDER

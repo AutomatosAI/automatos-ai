@@ -141,6 +141,35 @@ def test_where_it_bills_the_callable_rule_says_not_callable_with_the_code_and_th
     assert provider_access.provider_lanes(world.db, world.workspace)[PROVIDER].install is None
 
 
+def test_where_it_bills_a_model_row_and_a_refused_save_name_the_key(world, monkeypatch):
+    """What the popup shows on a model of the provider, and what a save of one is refused with, is the
+    access answer's own sentence: the key by the name it was saved under, not the words for no key."""
+    from services import model_choice
+
+    _bills(world, monkeypatch)
+    _key(world, world.workspace, KEY_REFUSED)
+    access = _access(world)
+    model = SimpleNamespace(id=1, model_id="some/model", serving_provider=PROVIDER, workspace_id=None)
+    rules = model_choice.ChoiceRules(purpose=model_choice.PURPOSE_LIST, access={PROVIDER: access})
+
+    reason = model_choice.not_choosable_reason(model, rules)
+
+    assert (reason.code, reason.message) == (provider_access.REASON_KEY_REFUSED, SENTENCE)
+    assert model_choice.refusal_sentence(model, access) == f"OpenRouter some/model: {SENTENCE}"
+
+
+def test_a_provider_the_answer_does_not_name_keeps_the_no_key_words(world):
+    from services import model_choice
+
+    model = SimpleNamespace(id=1, model_id="some/model", serving_provider="anthropic", workspace_id=None)
+    rules = model_choice.ChoiceRules(purpose=model_choice.PURPOSE_LIST, access={})
+
+    reason = model_choice.not_choosable_reason(model, rules)
+
+    assert reason.code == provider_access.REASON_NO_KEY
+    assert reason.message == provider_access.reason_message(provider_access.REASON_NO_KEY)
+
+
 def test_where_it_bills_the_factory_never_routes_the_call_through_openrouter(world, monkeypatch):
     from modules.agents.factory.agent_factory import AgentFactory
 
@@ -238,3 +267,25 @@ def test_another_workspaces_refused_key_changes_nothing_here(world, monkeypatch)
     assert _access(world).is_callable is True
     with pytest.raises(OwnKeyRefusedError):
         _resolve(world, world.other)
+
+
+# ── the routes that reach a workspace's own model server ────────────────────
+
+
+def test_the_own_server_routes_answer_a_refused_key_with_its_sentence(monkeypatch):
+    """``_workspace_server`` is the one place the own-server routes resolve the workspace's key: a refused
+    key where the edition bills is a 409 with the sentence, not an unhandled error."""
+    from fastapi import HTTPException
+
+    import api.own_server_models as osm
+
+    def _refused(*_args, **_kwargs):
+        raise OwnKeyRefusedError(SENTENCE, provider=osm.own.OWN_SERVER)
+
+    monkeypatch.setattr(osm, "_require_own_server", lambda _db, _workspace_id: None)
+    monkeypatch.setattr(osm.key_resolver, "resolve_provider_key", _refused)
+
+    with pytest.raises(HTTPException) as answered:
+        osm._workspace_server(None, "workspace")
+
+    assert (answered.value.status_code, answered.value.detail) == (409, SENTENCE)
