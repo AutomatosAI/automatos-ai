@@ -341,7 +341,7 @@ describe('CapabilitiesTab, counts and skill tiles', () => {
     expect(skills).toHaveAttribute('role', 'status')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
     expect(screen.getByTestId('skill-count')).toHaveTextContent('1 of 2')
-    expect(screen.getByTestId('capability-count')).not.toHaveTextContent('2 from the Marketplace')
+    expect(screen.getByTestId('capability-count')).toHaveTextContent('2 from the Marketplace') // the filter is the skills' alone
   })
 
   it('draws a skill tile with the same foot row before and after a save', async () => {
