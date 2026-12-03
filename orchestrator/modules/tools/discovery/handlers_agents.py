@@ -11,6 +11,7 @@ from modules.tools.discovery.agent_listing import (
     assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
 )
 from modules.tools.discovery.agent_made_by import describes_the_agent, lists_the_team
+from modules.tools.discovery.agent_model_checks import model_change_refusal, model_not_offered, validate_update_model
 from modules.tools.discovery.agent_profiles import profiles_of
 from modules.tools.discovery.agent_runtime import sets_the_runtime_on_create, sets_the_runtime_on_update
 from services.session_capability_gaps import agent_session_view
@@ -150,23 +151,6 @@ def _described(db: Session, agent: Any) -> Dict[str, Any]:
     }
 
 
-def _model_not_offered(route: Any, model_id: str) -> Optional[str]:
-    """Why an agent cannot run on ``model_id``, given its catalog ``route``; None when it can.
-
-    F141: every chat writer of an agent's model asks what the Model tab asks. An
-    id the catalog does not have (PRD-223 W1) or a route its provider no longer
-    offers (PRD-239 S5) never becomes an agent's model: every turn on it fails.
-    """
-    if route is None:
-        return f"Model '{model_id}' is not in the catalog"
-    if (getattr(route, "status", None) or "active") == "deprecated":
-        from core.llm import providers as registry
-
-        spec = registry.get_spec(route.serving_provider)
-        return f"Model '{model_id}' is no longer offered by {spec.label if spec else route.serving_provider}"
-    return None
-
-
 def _namesakes_refusal(namesakes: List[Any]) -> str:
     """Every active agent already carrying the name, by id, with its team and job
     title when set, so Auto can pick the right one instead of making another."""
@@ -213,20 +197,21 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
     """Build a new agent's ``model_config``. PRD-223 W1: the catalog is the sole
     authority on an explicit ``model_id``; an unknown or retired one falls back
     to the workspace default instead of failing the create (F141 told in the
-    result, not silently). Returns ``(model_config, model_note, error)`` —
-    ``error`` is a ready-to-return failure dict, or ``None``."""
+    result, not silently). A named model then passes the policy gate and the save's
+    own rule (PRD-287 US-501: inside the owner's limit, on a provider this workspace
+    can call). Returns ``(model_config, model_note, error)``: ``error`` is a
+    ready-to-return failure dict, or ``None``."""
     from services.workspace_default_model import workspace_new_agent_model_config
 
     model_config: Dict[str, Any] = workspace_new_agent_model_config(db, workspace_id)  # PRD-287 D23: Auto's model
     model_id = params.get("model_id") or params.get("model")  # back-compat
-    model_note = None
+    model_note, named = None, False
     if model_id:
         from api.llm_marketplace import route_for_workspace
-        from core.llm.model_policy import check_model_for_agent
 
         # PRD-285: a model on your own model server only through the row for the server serving this workspace
         resolved = route_for_workspace(db, model_id, params.get("provider"), workspace_id)
-        not_offered = _model_not_offered(resolved, model_id)
+        not_offered = model_not_offered(resolved, model_id)
         if not_offered:
             default_id = model_config.get("model_id")
             logger.warning(
@@ -235,22 +220,33 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
             )
             model_note = f"{not_offered} — the agent uses the workspace default ({default_id}) instead."
         else:
-            allowed, reason = check_model_for_agent(
-                db, workspace_id, model_id, orchestrator_seat=False,
-                provider=resolved.serving_provider,
-            )
-            if not allowed:
-                return None, None, {"success": False, "error": f"Model rejected: {reason}"}
-            model_config["model_id"] = model_id
-            model_config["provider"] = resolved.serving_provider  # PRD-236 W1: the route, never the vendor
-    from services.model_limit import refusal as outside_the_limit  # PRD-287 US-401: named or the default
-    outside = outside_the_limit(db, workspace_id, model_config.get("provider"), model_config.get("model_id"))
-    if outside:
-        return None, None, {"success": False, "error": outside}
+            error = _named_model_refusal(db, workspace_id, model_id, resolved, params.get("provider"))
+            if error:
+                return None, None, error
+            model_config.update(model_id=model_id, provider=resolved.serving_provider)  # PRD-236 W1: the route
+            named = True
+    if not named:
+        from services.model_limit import refusal as outside_the_limit  # PRD-287 US-401: the default too
+        outside = outside_the_limit(db, workspace_id, model_config.get("provider"), model_config.get("model_id"))
+        if outside:
+            return None, None, {"success": False, "error": outside}
     temperature = params.get("temperature")
     if temperature is not None:
         model_config["temperature"] = max(0.0, min(2.0, float(temperature)))
     return model_config, model_note, None
+
+
+def _named_model_refusal(db: Session, workspace_id: UUID, model_id: str, route: Any,
+                         requested_provider: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Why a new agent may not be made on the model it names: the policy gate (PRD-223), then the save's
+    own rule for a new model (``agent_model_checks.model_change_refusal``), which may offer the key card."""
+    from core.llm.model_policy import check_model_for_agent
+
+    allowed, reason = check_model_for_agent(db, workspace_id, model_id, orchestrator_seat=False,
+                                            provider=route.serving_provider)
+    if not allowed:
+        return {"success": False, "error": f"Model rejected: {reason}"}
+    return model_change_refusal(db, workspace_id, route, current=(None, None), requested_provider=requested_provider)
 
 
 def _create_agent_success_response(agent: Any, name: str, model_config: Dict[str, Any],
@@ -354,41 +350,6 @@ async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     return _create_agent_success_response(agent, name, model_config, system_prompt, model_note)
 
 
-def _validate_update_model(db: Session, workspace_id: UUID, agent: Any, params: Dict[str, Any]):
-    """F141: a new model is checked before anything changes, as create_agent and
-    the Model tab check it (previously stored any string, provider guessed by
-    substring). Returns ``(route, error)`` — ``error`` is a ready-to-return
-    failure dict, or ``None`` when there is no ``model_id`` edit or it passes."""
-    model_id = params.get("model_id")
-    if not model_id:
-        return None, None
-    from api.llm_marketplace import route_for_workspace
-    from core.llm.model_policy import check_model_for_agent
-
-    route = route_for_workspace(db, model_id, params.get("provider"), workspace_id)  # PRD-285: the serving server's row
-    not_offered = _model_not_offered(route, model_id)
-    if not_offered:
-        current = (agent.model_config or {}).get("model_id") or "the default model"
-        return None, {
-            "success": False,
-            "error": (f"{not_offered}, so '{agent.name}' keeps {current}. "
-                      "Use a model that platform_list_workspace_models lists."),
-        }
-    allowed, reason = check_model_for_agent(
-        db, workspace_id, model_id,
-        orchestrator_seat=agent.name == "Auto" and bool(getattr(agent, "is_system_agent", False)),
-        provider=route.serving_provider,
-    )
-    if not allowed:
-        return None, {"success": False, "error": f"Model rejected: {reason}"}
-    from services.model_choice import current_route, limit_change_refusal  # PRD-287 US-401, as the saves
-    outside = limit_change_refusal(db, workspace_id, route, current=current_route(agent.model_config),
-                                   requested_provider=params.get("provider"))
-    if outside:
-        return None, {"success": False, "error": outside}
-    return route, None
-
-
 def _validate_update_manager(db: Session, workspace_id: UUID, agent: Any, params: Dict[str, Any]):
     """#831: a bad manager (cross-workspace, self, or a cycle) is also checked
     before anything changes — same rule the REST API uses, for the same
@@ -485,7 +446,7 @@ async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         return err
 
     model_id = params.get("model_id")
-    route, model_error = _validate_update_model(db, workspace_id, agent, params)
+    route, model_error = validate_update_model(db, workspace_id, agent, params)
     if model_error:
         return model_error
 

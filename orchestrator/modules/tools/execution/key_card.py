@@ -1,0 +1,90 @@
+"""The key card (PRD-287 US-501, US-502): what Auto's ``platform_show_key_card`` leaves on its reply.
+
+A successful ``platform_show_key_card`` makes the reply carry one ``model_key@1`` part for its provider:
+the provider's slug, its label, whether its key needs an address, and a reason line. The web chat draws
+the card from it, and the card saves through ``POST /api/keys``, the Settings form's own route.
+
+No key passes through the chat. The action takes none and the part carries none: not a key, not a key's
+last characters. A string that looks like a key (``looks_like_a_key``) refuses the call, and is never
+echoed, logged or kept in a part. The part is checked again where it is built (``key_card_part``), so a
+key the answer might somehow carry never reaches a saved message.
+
+Stdlib only: the chat's seams import it.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Mapping, Optional
+
+SHOW_KEY_CARD = "platform_show_key_card"
+MODEL_KEY_PART = "model_key@1"
+KEY_CARD_NAME = "the key card"   # the answer's ``name``: what a receipt names, never a parameter
+REASON_MAX = 160
+LABEL_MAX = 80
+# A provider's slug as the registry writes them (openai, aws_bedrock, own_server…).
+_SLUG = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+# A key's usual openings, then the body of a key. Any long run of letters and digits mixing both reads
+# as one too: no word, sentence or model id holds twenty of them without a break.
+_KEY_PREFIXES = re.compile(
+    r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|xai-|nvapi-|hf_|gsk_|ghp_|AKIA|ASIA|r8_)[A-Za-z0-9_\-]{10,}")
+_LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
+_MIN_LETTERS = 2
+_MIN_DIGITS = 2
+KEY_IN_A_PARAMETER = ("I can't take a key in the chat. The key card asks for it and saves it straight to "
+                      "Settings; call this again with only the provider and a reason.")
+
+
+def _mixed(run: str) -> bool:
+    letters = sum(1 for char in run if char.isalpha())
+    return letters >= _MIN_LETTERS and len(run) - letters >= _MIN_DIGITS
+
+
+def looks_like_a_key(text: Any) -> bool:
+    """Whether ``text`` holds something shaped like a secret key: a known key opening followed by a key's
+    body, or a run of twenty or more letters and digits mixing both."""
+    if not isinstance(text, str) or not text:
+        return False
+    if _KEY_PREFIXES.search(text):
+        return True
+    return any(_mixed(run) for run in _LONG_RUN.findall(text))
+
+
+def key_shaped_parameter(params: Mapping[str, Any]) -> Optional[str]:
+    """The name of the first caller-given string parameter that looks like a key, or None. Parameters the
+    executor injects (a leading underscore) are its own, never the caller's."""
+    for name, value in params.items():
+        if str(name).startswith("_"):
+            continue
+        if looks_like_a_key(value) or looks_like_a_key(str(name)):
+            return str(name)
+    return None
+
+
+def one_line(text: Any, limit: int) -> Optional[str]:
+    """``text`` on one line, its spacing collapsed, cut to ``limit`` characters; None when empty."""
+    if not isinstance(text, str):
+        return None
+    flat = " ".join(text.split())
+    if not flat:
+        return None
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def key_card_part(card: Any) -> Optional[Dict[str, Any]]:
+    """The ``model_key@1`` part of a key card an answer carries, or None when it is not one: a slug the
+    registry's shape allows, a label, whether an address is needed, and a reason line, each checked;
+    nothing in it shaped like a key."""
+    if not isinstance(card, Mapping):
+        return None
+    provider, label = card.get("provider"), one_line(card.get("label"), LABEL_MAX)
+    needs_address, reason = card.get("needs_address"), one_line(card.get("reason"), REASON_MAX)
+    if not isinstance(provider, str) or not _SLUG.match(provider) or label is None:
+        return None
+    if not isinstance(needs_address, bool) or looks_like_a_key(label) or looks_like_a_key(reason):
+        return None
+    return {"type": MODEL_KEY_PART, "provider": provider, "label": label, "needs_address": needs_address,
+            "reason": reason}
+
+
+__all__ = ["KEY_CARD_NAME", "KEY_IN_A_PARAMETER", "LABEL_MAX", "MODEL_KEY_PART", "REASON_MAX", "SHOW_KEY_CARD",
+           "key_card_part", "key_shaped_parameter", "looks_like_a_key", "one_line"]

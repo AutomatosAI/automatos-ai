@@ -216,13 +216,30 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
 
 
 def _workspace_key_provider(body: ApiKeyCreate) -> str:
+    """The lower-cased provider a workspace saves its own key for (``_key_provider``)."""
+    return _key_provider(body.provider)
+
+
+def _key_provider(typed: str) -> str:
     """The lower-cased provider a workspace saves its own key for: 400 when unsupported, 422 when
     an install lock refuses it (PRD-284, PRD-285 §5.9), before its endpoint is looked at."""
-    provider = body.provider.lower()
+    provider = typed.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
     return provider
+
+
+def key_save_refusal(provider: str) -> Optional[str]:
+    """Why ``POST /api/keys`` would refuse a key for ``provider`` before reading one, or None: the install
+    keeps keys to itself (D14), the provider takes no saved key, or an install lock refuses it. The route's
+    own checks, in its order, so Auto's key card (PRD-287 US-501) is offered only where the save would run."""
+    try:
+        refuse_when_keys_kept_to_install()
+        _key_provider(provider)
+    except HTTPException as refused:
+        return str(refused.detail)
+    return None
 
 
 # PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in

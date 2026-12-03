@@ -34,8 +34,9 @@ def _agent_properties(example_model: str) -> Dict[str, Any]:
         "model_id": {
             "type": "string",
             "description": (
-                "LLM model ID, as platform_list_workspace_models lists it "
-                f"(e.g. '{example_model}'). {OMIT_MODEL_ID}"
+                "LLM model ID, as platform_list_llms lists it "
+                f"(e.g. '{example_model}'). A model this workspace cannot call is refused; the answer "
+                f"says when the key card would open it. {OMIT_MODEL_ID}"
             ),
         },
         "system_prompt": {

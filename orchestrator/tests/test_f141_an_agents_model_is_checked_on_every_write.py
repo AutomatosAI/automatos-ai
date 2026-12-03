@@ -29,16 +29,22 @@ from modules.tools.discovery.handlers_agents import create_agent, update_agent
 DEAD = "anthropic/claude-sonnet-4-20250514"
 LIVE = "anthropic/claude-sonnet-4"
 RETIRED = "openai/gpt-4-32k"
-KEEPS = "Use a model that platform_list_workspace_models lists."
+KEEPS = "Use a model that platform_list_llms lists."
 
 
 @pytest.fixture
-def db(db_session):
+def db(db_session, monkeypatch):
     """The real session, with a catalog this test controls (rolled back with it).
-    The test database has no openrouter_models_cache, so its model's DDL makes one."""
+    The test database has no openrouter_models_cache, so its model's DDL makes one.
+    PRD-287 US-501: the tools refuse a change to a model the workspace cannot call, as the
+    Model tab's save does; the install's (made-up) OpenRouter key lets it call these."""
     from sqlalchemy.schema import CreateTable
 
+    from config import config
     from core.models.openrouter_cache import OpenRouterModelCache
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "or-k1")
 
     db_session.execute(text("CREATE TEMP TABLE llm_models (LIKE public.llm_models INCLUDING DEFAULTS)"))
     cache = str(CreateTable(OpenRouterModelCache.__table__).compile(dialect=db_session.bind.dialect))
