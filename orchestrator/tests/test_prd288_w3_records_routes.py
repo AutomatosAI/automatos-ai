@@ -5,7 +5,8 @@ its files and switched on through the real services. People stand in through the
 
 * the ten routes are plain ``def``, mounted, ``…/count`` is declared before ``…/{record_id}``, and each
   carries the gate it should: reads a key's ``records:read``, writes ``members:read`` or a key's
-  ``records:write``, deleting the module's data ``workspace:delete`` and the fresh sign-in check;
+  ``records:write``, the export (a POST: it stamps what deleting everything checks) ``workspace:manage``,
+  deleting the module's data ``workspace:delete`` and the fresh sign-in check;
 * each route's happy path and answer shape; a viewer reads and cannot change; an editor changes a type
   whose change key is ``write`` and not one whose key is ``manage``; a sensitive value is withheld and
   named; nobody, a manager included, filters, counts or sorts on a sensitive field (the store's 422);
@@ -42,12 +43,13 @@ from tests import helpers_prd288_w3_records_http as r
 BASE = "/api/modules/{module_id}"
 RECORDS = BASE + "/records"
 ONE = RECORDS + "/{type}/{record_id}"
-READS = {("GET", RECORDS), ("GET", RECORDS + "/{type}"), ("GET", RECORDS + "/{type}/count"), ("GET", ONE),
-         ("GET", BASE + "/records-export")}
+READS = {("GET", RECORDS), ("GET", RECORDS + "/{type}"), ("GET", RECORDS + "/{type}/count"), ("GET", ONE)}
+# The export stamps what deleting everything checks, so it is a POST, and a manager's (workspace:manage).
+EXPORT = ("POST", BASE + "/records-export")
 WRITES = {("POST", RECORDS + "/{type}"), ("PATCH", ONE), ("DELETE", ONE), ("POST", ONE + "/actions/{action}")}
 # Deleting a module's data asks for a fresh sign-in; test_prd261_c1_wire.py pins the app-wide set.
 RECORDS_STEP_UP_ROUTES = {("DELETE", RECORDS)}
-TEN_ROUTES = READS | WRITES | RECORDS_STEP_UP_ROUTES
+TEN_ROUTES = READS | WRITES | RECORDS_STEP_UP_ROUTES | {EXPORT}
 ANSWER_KEYS = ["module", "types", "actions", "writable", "reason", "exported_at"]
 TYPE_KEYS = {"name", "label", "title", "evidence", "fields", "can_read", "can_change", "count"}
 RECORD_KEYS = {"id", "type", "data", "withheld", "created_at", "updated_at"}
@@ -101,7 +103,7 @@ def _export_all(client, mid):
     """Every page of the export, in order, until one has no ``next_cursor``."""
     pages, cursor = [], None
     for _ in range(100):
-        page = client.get(r.url(mid, "-export"), params={"cursor": cursor} if cursor else {})
+        page = client.post(r.url(mid, "-export"), json={"cursor": cursor})
         assert page.status_code == 200, page.text
         pages.append(page.json())
         cursor = page.json()["next_cursor"]
@@ -146,6 +148,8 @@ def test_each_route_carries_its_gate():
     for key in TEN_ROUTES:
         expected = [config.STEP_UP_MAX_AGE_MINUTES] if key in RECORDS_STEP_UP_ROUTES else []
         assert _markers(routes[key], step_up.STEP_UP_MARKER_ATTR) == expected, key
+    assert _markers(routes[EXPORT], PERMISSION_MARKER_ATTR) == [module_records.MANAGE]
+    assert _markers(routes[EXPORT], KEY_SCOPE_MARKER_ATTR) == []
     (delete_all,) = RECORDS_STEP_UP_ROUTES
     assert _markers(routes[delete_all], PERMISSION_MARKER_ATTR) == [module_records.OWNER_ONLY]
     assert _markers(routes[delete_all], KEY_SCOPE_MARKER_ATTR) == []
@@ -322,7 +326,7 @@ def test_after_the_package_is_removed_a_manager_reads_and_exports_and_nobody_els
         assert len(_exported(_export_all(manager, mod.id))) == 2, role
     for role in ("editor", "viewer"):
         member = _as(db, ws, role)
-        assert member.get(r.url(mod.id)).status_code == 404 and member.get(r.url(mod.id, "-export")).status_code == 404
+        assert member.get(r.url(mod.id)).status_code == 404 and member.post(r.url(mod.id, "-export")).status_code == 403
     assert owner.get(r.url(mod.id, "/incident")).status_code == 404  # no type is declared any more
 
 
@@ -356,7 +360,9 @@ def test_the_export_pages_to_the_end_and_stamps_exported_at(db, ws, mod, monkeyp
     pages, cursor = [], None
     while True:
         assert owner.get(r.url(mod.id)).json()["exported_at"] is None  # not taken until the last page
-        page = owner.get(r.url(mod.id, "-export"), params={"cursor": cursor} if cursor else {})
+        # The first page with no body at all, as a first page may be asked; then by the cursor.
+        page = (owner.post(r.url(mod.id, "-export"), json={"cursor": cursor}) if cursor
+                else owner.post(r.url(mod.id, "-export")))
         assert page.status_code == 200
         assert {"module", "version", "exported_at", "types", "records", "next_cursor"} <= set(page.json())
         pages.append(page.json())
@@ -373,8 +379,9 @@ def test_the_export_pages_to_the_end_and_stamps_exported_at(db, ws, mod, monkeyp
 
 @pytest.mark.parametrize("role", ["editor", "viewer"])
 def test_only_a_manager_exports(db, ws, mod, role):
-    answer = _as(db, ws, role).get(r.url(mod.id, "-export"))
-    assert (answer.status_code, answer.json()["detail"]) == (403, access.EXPORT_MANAGERS_ONLY.format(module=mod.id))
+    answer = _as(db, ws, role).post(r.url(mod.id, "-export"), json={})
+    assert answer.status_code == 403 and isinstance(answer.json()["detail"], str)
+    assert _as(db, ws, "owner").get(r.url(mod.id)).json()["exported_at"] is None
 
 
 def test_deleting_the_module_s_data_is_the_owner_s_after_an_export(db, ws, mod):

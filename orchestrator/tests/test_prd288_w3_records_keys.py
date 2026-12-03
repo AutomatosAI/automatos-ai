@@ -144,8 +144,7 @@ def test_the_key_in_another_workspace_sees_nothing_of_this_one(db, ws, mod, owne
 def test_the_key_never_exports_and_never_deletes_the_module_s_data(db, ws, mod, owner):
     _incident(owner, mod.id)
     key = r.client(db, secret=mod.key.secret)
-    exported = key.get(r.url(mod.id, "-export"))
-    assert (exported.status_code, exported.json()["detail"]) == (403, access.KEY_NEVER_EXPORTS)
+    assert key.post(r.url(mod.id, "-export"), json={}).status_code == 403
     assert key.delete(r.url(mod.id)).status_code == 403
     assert owner.get(r.url(mod.id, "/incident/count")).json() == {"count": 1}
 
