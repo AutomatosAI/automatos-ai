@@ -1,0 +1,239 @@
+# The agent page
+
+PRD-290. One page shows, edits and creates an agent, in both styles and at every width. This file is the
+contract for the code that fills its tabs and its head. The shell (the list, the head, the tab row, the
+cannot-run band, Save and the leave question) is built; each tab is its own component in `tabs/`.
+
+## Addresses
+
+`lib/agents/agent-address.ts`:
+
+| Export | What it is |
+|---|---|
+| `AGENT_PAGE_TABS` | `['general', 'persona', 'capabilities', 'model', 'tools', 'heartbeat', 'activity']` |
+| `type AgentPageTab` | one of those |
+| `DEFAULT_AGENT_TAB` | `'general'` |
+| `agentHref(id: number \| string, tab?: AgentPageTab): string` | `/agents/12`, `/agents/12/heartbeat` (General has no tab segment) |
+| `ROSTER_HREF`, `NEW_AGENT_HREF` | `/agents`, `/agents/new` |
+| `parseAgentId(segment): number \| null` | the agent's number, or null (the page says the agent does not exist) |
+| `parseAgentTab(segments): AgentPageTab` | the tab; anything unknown is General |
+| `agentSegmentOf(pathname): string \| null` | the agent segment of a path under `/agents/` |
+| `isAgentPageTab(value)` | type guard |
+| `legacyAgentHref(searchParams): string \| null` | where an old `/agents?agent=<id>[&panel=reports][&tab=heartbeat]` or `?agent_id=<id>` link goes; `app/agents/page.tsx` replaces the address with it |
+
+The page is drawn by `app/agents/[agentId]/layout.tsx`, not by the tab's page, so it stays mounted while
+the person moves between tabs. Another agent is another segment: the page starts afresh for it.
+
+## Where things are
+
+```
+agent-page.tsx            AgentPage (the open agent), NewAgentPage; the mounting of the tabs
+agent-page-frame.tsx      the frame both addresses share: DraftProvider, LeaveGuard, the list, the switcher
+agent-page-context.tsx    AgentPageProvider, useAgentPage()
+agent-page-types.ts       PageAgent, asPageAgent(), asPageAgents()
+agent-page-copy.ts        the shell's words (AGENT_TAB_LABELS, joinWords, …)
+agent-page-states.tsx     loading, not found, failed
+agent-head.tsx            the head (StatusPill and ReadOnlyLine are exported for reuse)
+agent-head-actions.tsx    AgentStatusControl, AgentHeadActions            (to build)
+agent-tab-row.tsx         the tab row and its unsaved marks
+agent-list*.tsx/.ts       the list, its rows, its pure search and order
+agent-switcher.tsx        the list at 768 to 1279 (a switcher) and below 768 (a back arrow)
+cannot-run-band.tsx       the band; cannot-run-model.ts holds the reasons, the fixes and the status word
+use-agent-page-data.ts    the reads (existing hooks only)
+draft/                    the registry, the settings part, the Save bar, the leave guard
+tabs/                     one file per tab, and tab-registry.ts                (to build)
+new-agent-form.tsx        NewAgentForm                                      (to build)
+```
+
+## A tab
+
+A tab is the default export of `tabs/<id>-tab.tsx`, registered in `tabs/tab-registry.ts`
+(`AGENT_TAB_COMPONENTS`). It receives one prop:
+
+```ts
+export interface AgentTabProps {
+  readonly active: boolean   // true while this tab is the open one
+}
+```
+
+**Mounting rule.** A tab's component is mounted the first time the person opens the tab and then stays
+mounted, hidden, while another tab is open, until the page shows another agent. So a tab may keep its own
+state (a form, a filter, an expanded row) across tab switches without losing it. A tab that was never
+opened is not mounted and has no unsaved changes. A hidden tab may pause a poll while `active` is false.
+
+The stubs in `tabs/` render their tab's name. Replace the stub's body; keep the file name and the default
+export. Each tab stays under 400 lines; split helpers into files beside it.
+
+## Reading the agent: `useAgentPage()`
+
+```ts
+import { useAgentPage } from '../agent-page-context'
+
+interface AgentPageContextValue {
+  readonly agentId: number
+  readonly agent: PageAgent              // agent-page-types.ts; `raw` holds the whole API record
+  readonly canEdit: boolean              // false for a workspace viewer
+  readonly tab: AgentPageTab             // the tab the address names
+  readonly cannotRun: readonly CannotRunReason[]
+  readonly status: AgentStatusView       // { word: 'Active' | 'Paused' | 'Error', tone }
+  refetch(): void                        // reads the agent and its model_config again
+  navigate(href: string): void           // the guarded navigation (see Links)
+}
+```
+
+`agent` is `GET /api/agents/{id}` (polled every 10 s by `useAgent`), checked by `asPageAgent`, with the
+list's `unavailable` sentence added. After a tab saves through a call of its own, call `refetch()` or let the
+mutation's own invalidation do it.
+
+**Read-only.** `canEdit` is the workspace's `canEdit` (`components/workspace-provider.tsx`, PRD-195): false
+when the person's workspace role is `viewer`. A viewer opens every tab and changes nothing: fields read as
+text, switches read On or Off, and there is no Save, status control, Pin, Share or Delete. The shell already
+hides Save and the bar and shows "You have read-only access."; each tab draws its own fields read-only.
+
+```tsx
+const { canEdit } = useAgentPage()
+return canEdit ? <Input value={value} onChange={…} /> : <p className="text-sm">{value || '—'}</p>
+```
+
+## The settings shared by General, Model and Tools: `useSettingsDraft()`
+
+General, Model and Tools write one payload, so their fields live in one page-level form, saved as one part
+by the page's Save (the agent's update, `PUT /api/agents/{id}`, then its model_config,
+`PUT /api/agents/{id}/model-config`, each only when one of its fields changed). Do not save these fields
+from a tab.
+
+```ts
+import { useSettingsDraft } from '../draft/settings-draft'
+
+interface SettingsForm {
+  readonly name: string
+  readonly description: string
+  readonly job_title: string
+  readonly tags: readonly string[]
+  readonly agent_type: string                 // the category id (AGENT_CATEGORIES); Save maps it to the stored type
+  readonly model_config: AgentModelConfig     // { provider, model_id, temperature, max_tokens, top_p, frequency_penalty, presence_penalty, … }
+  readonly assigned_tools: readonly number[]  // the Tools picker's ticked ids
+  readonly runtime_fields: RuntimeFields      // components/agents/runtime-section.tsx
+}
+
+interface SettingsDraft {
+  readonly form: SettingsForm                 // as the person has it now
+  readonly saved: SettingsForm                // as last loaded or saved
+  readonly dirtyFields: readonly SettingsField[]  // keyof SettingsForm, to mark a field "Changed"
+  readonly dirtyTabs: readonly AgentPageTab[]
+  setField<K extends SettingsField>(key: K, value: SettingsForm[K]): void
+  setRuntimeField<K extends keyof RuntimeFields>(key: K, value: RuntimeFields[K]): void   // RuntimeSection's onChange
+  setModelConfig(key: string, value: unknown): void                                      // AgentModelField's onFieldChange
+  updateToolIds: ToolIdsUpdate                                                           // AgentToolsPicker's onChange
+}
+```
+
+Which tab each field marks is `SETTINGS_FIELD_TABS` (`draft/settings-draft-model.ts`): name, description,
+job title, tags and category mark General; `model_config` and `runtime_fields` mark Model;
+`assigned_tools` marks Tools. A field changed back to its saved value is no longer dirty.
+
+```tsx
+const { form, setField, dirtyFields } = useSettingsDraft()
+<Input value={form.job_title} onChange={(e) => setField('job_title', e.target.value)} />
+<RuntimeSection value={form.runtime_fields} onChange={setRuntimeField} sessionToolGaps={agent.session_tool_gaps} />
+<AgentModelField config={form.model_config} sessionAgent={form.runtime_fields.runtime === 'cli'} onFieldChange={setModelConfig} />
+```
+
+A blank name is refused by Save ("Agent name is required"); General should also say so beside the field.
+The values nothing reads (priority level, auto start, resource limits, logging level and the rest of the old
+Resources tab) are not in the form and are never sent.
+
+## A tab's own part: `useDraftPart()`
+
+A tab that saves through its own call (Persona, Heartbeat) registers a part. The page's one Save runs every
+dirty part, one after another, does not stop at a failure, leaves a failed part dirty, and names it:
+"Persona was not saved." (with the server's own sentence when it refused the change, a 4xx).
+
+```ts
+import { useDraftPart } from '../draft/draft-registry'
+import { DraftRefusal } from '../draft/draft-model'
+
+interface DraftPart {
+  readonly id: string                                   // unique on the page
+  readonly tab: AgentPageTab | readonly AgentPageTab[]  // where its changes are; a list for a part spanning tabs
+  readonly label: string                                // named in "<label> was not saved."
+  readonly dirty: boolean
+  save(): Promise<void>       // reject when it failed; on success, make `dirty` false
+  discard(): void             // back to what was last loaded or saved
+}
+```
+
+```tsx
+const [saved, setSaved] = useState(loaded)
+const [draft, setDraft] = useState(loaded)
+useDraftPart({
+  id: 'persona', tab: 'persona', label: 'Persona',
+  dirty: !samePersona(draft, saved),
+  save: async () => {
+    if (draft.mode === 'custom' && !draft.prompt.trim()) throw new DraftRefusal('A custom persona needs a prompt')
+    await apiClient.request(`/api/agents/${agentId}/persona`, { method: 'PUT', body: payloadOf(draft) })
+    setSaved(draft)
+  },
+  discard: () => setDraft(saved),
+})
+```
+
+Register the part only once the tab's own read has answered (a part that cannot load must not save
+defaults over the agent's settings). A switch that saves at once (Capabilities) registers no part.
+
+`useDraft()` reads the page as a whole: `{ dirty, dirtyTabs, saving, failure, saveAll(): Promise<boolean>,
+discardAll() }`.
+
+## Links
+
+Use an ordinary link for a move the person clicks: every in-app link on the page and in the app's chrome is
+guarded already. With unsaved changes, a link that leaves this agent asks once (Save, Discard or Stay);
+a link to another of this agent's tabs never asks.
+
+```tsx
+import Link from 'next/link'
+import { agentHref } from '@/lib/agents/agent-address'
+<Link href={agentHref(agentId, 'heartbeat')}>Open Heartbeat</Link>
+```
+
+For a move made from code, use `navigate(href)` from `useAgentPage()` (or `useLeaveNavigate()` outside an
+open agent), never `router.push`, so the question is asked:
+
+```ts
+const { navigate } = useAgentPage()
+onDeleted = () => navigate(ROSTER_HREF)
+```
+
+The browser's Back button and closing or reloading the tab are guarded too.
+
+## The head's controls: `agent-head-actions.tsx`
+
+Two components, both without props; they read `useAgentPage()`.
+
+| Export | Placed | Holds |
+|---|---|---|
+| `AgentStatusControl()` | beside the name, only when `canEdit` (a viewer gets the head's read-only `StatusPill`) | the status, offering Active and Paused (D9) |
+| `AgentHeadActions()` | on the right, before Save | Chat (`/chat?agent=<id>`); Pin to Chat or Unpin from Chat, for an editor |
+
+Save is the head's own. The status word comes from `status` (Error while the agent cannot run).
+
+## The New agent form: `new-agent-form.tsx`
+
+```ts
+export interface NewAgentFormProps {
+  readonly canEdit: boolean   // false for a viewer
+}
+export function NewAgentForm(props: NewAgentFormProps): JSX.Element
+```
+
+It is drawn at `/agents/new` in place of the open agent, inside the page's `DraftProvider` and `LeaveGuard`
+but outside any open agent: `useDraftPart` and `useLeaveNavigate` work, `useAgentPage` and
+`useSettingsDraft` do not. After creating, send the person to `agentHref(newId)` with `useLeaveNavigate()`
+(once the form's own part is clean, so nothing is asked).
+
+## Why an agent cannot run
+
+`cannotRun` carries both reads: today's (the list's `unavailable`, the AI credit or the CLI host) and
+PRD-287 §4.7's (`GET /api/models/agents/cannot-run`). Each reason is `{ source, code, message, fixes }`; the
+band under the head draws them on every tab. A tab that needs to know only whether the agent can run reads
+`cannotRun.length > 0` or `status.tone === 'error'`.
