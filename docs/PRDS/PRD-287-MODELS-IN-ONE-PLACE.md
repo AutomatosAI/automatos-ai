@@ -502,8 +502,9 @@ Every story ships with the test that fails without it. CI is the gate.
     deleted (the backend allows several keys for one provider). A passing key switches "use my key" on, as a
     first key does. Azure: "Your deployments" (workspace routes, writable on the workspace's own Azure key)
     and, for a system admin, "This install's deployments" (US-307). All models: the popup's list and details
-    read only (`READ_ONLY` pick mode, the one change in `components/models/`); `?model=` opens one. Not drawn:
-    Bedrock's region (no read exposes it). Sections 2 and 5 are Wave 4's. Nothing was run: the tests run in CI.
+    read only (`READ_ONLY` pick mode, the one change in `components/models/`); `?model=` opens one. Bedrock's
+    block says the region the install's Bedrock calls go to (`region` on its `provider_groups` entry, from
+    `bedrock_list_sync.install_region`; null for other providers). Sections 2 and 5 are Wave 4's. Nothing was run: the tests run in CI.
 - **US-305: The Marketplace loses LLMs** (D4).
   - [x] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
   - [x] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.

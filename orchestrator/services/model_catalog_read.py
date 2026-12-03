@@ -31,6 +31,7 @@ from sqlalchemy import String, and_, case, cast, or_, true
 from sqlalchemy.orm import Session
 
 from core.llm import key_resolver
+from core.llm.bedrock_catalog import SERVING_PROVIDER as BEDROCK
 from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.model_policy_install import InstallModelPolicy, current_install_policy
@@ -107,6 +108,7 @@ class ProviderGroup:
     key_state: Optional[str]          # the workspace's own key: works | refused | not_checked; None: no key
     model_count: int
     models_a_key_would_add: int       # its models this workspace cannot call now
+    region: Optional[str] = None      # Bedrock only: the region the install's Bedrock calls go to
 
 
 def lock_clause(lock: InstallModelPolicy) -> Any:
@@ -206,11 +208,19 @@ def key_states(db: Session, workspace_id: Any) -> Dict[str, str]:
     return {row.provider: row.check_status or KEY_NOT_CHECKED for row in reversed(rows)}
 
 
+def bedrock_region() -> str:
+    """The region the install's Bedrock calls and its Bedrock list read go to (one read of it, shared)."""
+    from core.services.bedrock_list_sync import install_region
+
+    return install_region()
+
+
 def _group(slug: str, access: provider_access.ProviderAccess, count: int,
            key_state: Optional[str]) -> ProviderGroup:
     spec = registry.get_spec(slug)
     reason = None if access.is_callable else Reason(code=access.reason, message=access.message)
     return ProviderGroup(
+        region=bedrock_region() if slug == BEDROCK else None,
         provider=slug, label=spec.label if spec else slug, is_callable=access.is_callable, who_pays=access.pays,
         reason=reason, key_state=key_state, model_count=count,
         models_a_key_would_add=0 if access.is_callable else count,

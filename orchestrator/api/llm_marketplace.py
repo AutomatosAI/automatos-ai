@@ -115,6 +115,7 @@ class ProviderGroupOut(BaseModel):
     key_state: Optional[str] = None    # the workspace's own key: works | refused | not_checked; None: no key
     model_count: int
     models_a_key_would_add: int
+    region: Optional[str] = None       # Bedrock only: the region the install's Bedrock calls go to
 
 
 class CatalogOut(BaseModel):

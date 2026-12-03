@@ -199,6 +199,16 @@ def test_a_closed_provider_says_why_and_what_a_key_would_add(world):
     assert (groups[DEEPSEEK]["model_count"], groups[DEEPSEEK]["models_a_key_would_add"]) == (0, 0)
 
 
+def test_only_bedrock_carries_the_region_the_installs_calls_go_to(world, monkeypatch):
+    from config import config
+
+    monkeypatch.setattr(config, "AWS_REGION", "eu-west-1")
+    groups = {g["provider"]: g for g in catalog(world.sessions, world.workspace)["provider_groups"]}
+
+    assert groups["bedrock"]["region"] == "eu-west-1"
+    assert [g["provider"] for g in groups.values() if g["region"] is not None] == ["bedrock"]
+
+
 def test_the_key_state_is_the_callers_own_and_never_the_providers_words(world):
     other = add_workspace(world.db, name="Other")
     own_key(world.db, other, DEEPSEEK, active=False, check_status="refused")

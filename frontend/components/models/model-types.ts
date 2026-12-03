@@ -76,6 +76,8 @@ export interface ProviderGroupInfo {
   key_state?: string | null
   model_count: number
   models_a_key_would_add: number
+  /** Bedrock only: the region the install's Bedrock calls go to; null for every other provider. */
+  region?: string | null
 }
 
 /** `GET /api/marketplace/llm/catalog`, as far as the popup reads it. */

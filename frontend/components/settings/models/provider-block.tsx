@@ -7,8 +7,7 @@
  * for an owner or admin. Azure OpenAI carries its endpoint and its deployments; your own model server its
  * address and "Models on your server" (the row's Models button). A system admin can update the provider's
  * list here when it has one.
- *
- * Bedrock's region is not drawn: no read the screens make says which region the install uses.
+ * Bedrock's block also says which region the install's Bedrock calls go to.
  */
 import { Loader2, RefreshCw } from 'lucide-react'
 
@@ -19,7 +18,7 @@ import { AddApiKeyDialog } from '../AddApiKeyDialog'
 import { ApiKeyProviderRow } from '../ApiKeyProviderRow'
 import type { ApiKeyProviderRowProps } from '../ApiKeyProviderRow'
 import { AZURE_PROVIDER, AzureSections } from './azure/azure-sections'
-import { ADD_KEY, ASK_FOR_A_KEY, KEY_STATE_WORDS, UPDATE_LIST, keyAddress, updateListFor } from './models-copy'
+import { ADD_KEY, ASK_FOR_A_KEY, KEY_STATE_WORDS, UPDATE_LIST, bedrockRegion, keyAddress, updateListFor } from './models-copy'
 
 /** Who may do what with this provider's key, as the tab worked it out. */
 export interface KeyAccess {
@@ -90,6 +89,7 @@ export function ProviderBlock(props: ProviderBlockProps) {
       <ApiKeyProviderRow {...row} onReplace={mayReplace ? onReplace : undefined} />
       <BlockFacts group={group} />
       {address && <p className="px-1 text-xs text-muted-foreground" data-testid="key-address">{keyAddress(addressLabel, address)}</p>}
+      {group?.region && <p className="px-1 text-xs text-muted-foreground" data-testid="bedrock-region">{bedrockRegion(group.region)}</p>}
       <KeyActions row={row} access={access} syncable={props.syncable} syncing={props.syncing} onSync={props.onSync} />
       {row.provider.value === AZURE_PROVIDER && (
         <AzureSections group={group} canManage={access.canManage} keysKept={access.keysKept} isSystemAdmin={access.isSystemAdmin} />

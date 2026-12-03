@@ -92,6 +92,11 @@ export function failedKeyNotRemoved(message: string): string {
 
 export const NEW_KEY_NOT_CHECKED = 'The new key could not be checked.'
 
+// The region the install's Bedrock calls go to
+export function bedrockRegion(region: string): string {
+  return `Region: ${region}`
+}
+
 // Address of a key (Azure's endpoint, your own model server's address)
 export function keyAddress(label: string, address: string): string {
   return `${label}: ${address}`
