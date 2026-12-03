@@ -88,16 +88,25 @@ class RoomAccess:
     member: ChatMember
 
 
-def room_for_member(db: Any, ctx: Any, chat_id: Any) -> RoomAccess:
-    """The room ``chat_id`` names and the caller's active membership; 404 "Room not found" unless the
-    room is in the caller's workspace, the caller is a person with an active membership of it, and that
-    person is still an active member of the workspace."""
+def room_open_to(db: Any, ctx: Any, chat_id: Any) -> Optional[RoomAccess]:
+    """The room ``chat_id`` names and the caller's active membership, when the caller may open it: the room is in
+    the caller's workspace, the caller is a person with an active membership of it, and that person is still an
+    active member of the workspace. None otherwise (a described page's room button asks it, PRD-290 §5.6)."""
     user_id = _persons_id(db, ctx)
     room = _room_in_workspace(db, getattr(ctx, "workspace_id", None), chat_id) if user_id is not None else None
     member = person_membership(db, room.id, user_id) if room is not None else None
     if member is None or not workspace_permission_granted(db, ctx, ACTIVE_IN_WORKSPACE):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROOM_NOT_FOUND)
+        return None
     return RoomAccess(room=room, member=member)
+
+
+def room_for_member(db: Any, ctx: Any, chat_id: Any) -> RoomAccess:
+    """The room ``chat_id`` names and the caller's active membership (``room_open_to``); 404 "Room not found"
+    when the caller may not open it."""
+    opened = room_open_to(db, ctx, chat_id)
+    if opened is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROOM_NOT_FOUND)
+    return opened
 
 
 @dataclass(frozen=True)
@@ -173,4 +182,5 @@ __all__ = [
     "personal_chat_or_none",
     "room_for_manager",
     "room_for_member",
+    "room_open_to",
 ]

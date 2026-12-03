@@ -32,12 +32,13 @@ from services.module_host.errors import shown
 from services.module_host.records import clock
 from services.module_host.records.audit import DONE_ACTION, DONE_CHANGED, DONE_CREATED, DONE_DELETED, Writer, record_row
 from services.module_host.records.declared import Action, Declared, RecordType
-from services.module_host.records.fields import FIELD_RECORD, fits
+from services.module_host.records.fields import FIELD_MAKER, FIELD_RECORD, fits
 from services.module_host.records.query import (
     Query, RecordPage, as_uuid, count_records, list_records, parse_query, parse_where,
 )
 from services.module_host.records.refusals import REFUSED_DATA, REFUSED_KEPT, REFUSED_MISSING, RecordRefused
 from services.module_host.records.rules import changed_data, changed_fields, new_data
+from services.module_host.records.written import change_data, create_data
 
 NOT_LINKED = "The field {name} names no {type} record of this module in this workspace."
 NOT_THIS_RECORD = "The record is not one of this module's {type} records in this workspace."
@@ -96,10 +97,12 @@ def _answer(record: ModuleRecord, data: Dict[str, Any], withheld: list) -> Dict[
 
 
 def type_view(record_type: RecordType) -> Dict[str, Any]:
-    """``{name, label, title, evidence, fields: [{name, label, type, required, sensitive, choices, of}]}``: what
-    ``GET /records`` and the export list for a type (the route adds can_read, can_change and count)."""
+    """``{name, label, title, evidence, fields: [{name, label, type, required, sensitive, choices, of,
+    written_by}]}``: what ``GET /records`` and the export list for a type (the route adds can_read, can_change and
+    count). ``written_by`` is ``"module"`` for a field only the module's key writes, else None (PRD-290 US-204)."""
     fields = [{"name": field.name, "label": field.label, "type": field.type, "required": field.required,
-               "sensitive": field.sensitive, "choices": list(field.choices), "of": field.of}
+               "sensitive": field.sensitive, "choices": list(field.choices), "of": field.of,
+               "written_by": field.written_by}
               for field in record_type.fields]
     return {"name": record_type.name, "label": record_type.label, "title": record_type.title,
             "evidence": record_type.evidence, "fields": fields}
@@ -110,16 +113,19 @@ def type_view(record_type: RecordType) -> Dict[str, Any]:
 
 def create_record(db: Session, module_id: str, declared: Declared, record_type: RecordType, data: Mapping[str, Any],
                   writer: Writer) -> ModuleRecord:
-    """Make a record of the type in the writer's workspace, with its audit row, in ``db``'s transaction.
-    ``RecordRefused("data")`` naming the field when the data breaks the type."""
-    checked = new_data(record_type, data)
+    """Make a record of the type in the writer's workspace, with its audit row, in ``db``'s transaction: each
+    default where the data leaves a field out, each ``maker`` field filled from the writer (``written.py``; the
+    audit row carries the maker value). ``RecordRefused("data")`` naming the field when the data breaks the type
+    or names a field the writer may not write."""
+    checked = new_data(record_type, create_data(record_type, data, writer, module_id))
     _check_links(db, writer.workspace_id, module_id, declared, record_type, checked)
     now = clock.now()
     record = ModuleRecord(id=uuid.uuid4(), workspace_id=as_uuid(writer.workspace_id), module_id=module_id,
                           type=record_type.name, data=checked, created_by=writer.user_id, created_by_key=writer.key_id,
                           updated_by=writer.user_id, updated_by_key=writer.key_id, created_at=now, updated_at=now)
     db.add(record)
-    db.add(record_row(writer, DONE_CREATED, module_id, record_type.name, record.id, tuple(checked)))
+    maker = next((checked[field.name] for field in record_type.fields if field.type == FIELD_MAKER), None)
+    db.add(record_row(writer, DONE_CREATED, module_id, record_type.name, record.id, tuple(checked), maker=maker))
     db.flush()
     return record
 
@@ -127,7 +133,8 @@ def create_record(db: Session, module_id: str, declared: Declared, record_type: 
 def change_record(db: Session, module_id: str, declared: Declared, record_type: RecordType, record: ModuleRecord,
                   changes: Mapping[str, Any], writer: Writer) -> ModuleRecord:
     """Change the fields ``changes`` names (a null removes an optional one); the whole record is checked again.
-    The audit row names the fields that changed. ``RecordRefused("data")`` naming the field."""
+    The audit row names the fields that changed. ``RecordRefused("data")`` naming the field, also for a field the
+    writer may not write (a ``maker`` field, or a ``written_by: module`` one for anyone but the module's key)."""
     return _apply(db, module_id, declared, record_type, record, changes, writer, None)
 
 
@@ -144,10 +151,12 @@ def run_action(db: Session, module_id: str, declared: Declared, action: Action, 
 
 def _apply(db: Session, module_id: str, declared: Declared, record_type: RecordType, record: ModuleRecord,
            changes: Mapping[str, Any], writer: Writer, action: Optional[str]) -> ModuleRecord:
-    """A change (or an action's): the new data checked, the links it changes, then the row and its audit row."""
+    """A change (or an action's): the fields the writer may write (an action's own ``set`` may name a
+    ``written_by`` field), the new data checked, the links it changes, then the row and its audit row."""
     _check_owned(record, module_id, record_type, writer)
     before = dict(record.data or {})
-    after = changed_data(record_type, before, changes)
+    after = changed_data(record_type, before, change_data(record_type, before, changes,
+                                                          writer if action is None else None))
     changed = changed_fields(before, after)
     relinked = {name: after[name] for name in changed if name in after}
     _check_links(db, writer.workspace_id, module_id, declared, record_type, relinked)
