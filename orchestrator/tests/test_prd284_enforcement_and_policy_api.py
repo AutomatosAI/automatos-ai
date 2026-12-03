@@ -473,9 +473,10 @@ class TestRuntimeGatesAndCallerDisposition:
         assert openrouter_key_available(None, None) is False
 
     @pytest.mark.asyncio
-    async def test_marketplace_install_and_the_model_save_enforce_policy(self, lock_enabled):
+    async def test_the_catalogue_lookup_and_the_model_save_enforce_policy(self, lock_enabled):
+        """Auto's install-a-model action went with PRD-287 US-501 (a model is never installed), so the lock
+        is proved on the two paths that remain: the catalogue lookup and the model save."""
         from api.llm_marketplace import _get_or_create_from_cache
-        from modules.tools.discovery.handlers_marketplace import install_model as tool_install_model
 
         db = MagicMock()
         q = db.query.return_value
@@ -485,10 +486,6 @@ class TestRuntimeGatesAndCallerDisposition:
         assert _get_or_create_from_cache(db, "openai/gpt-4o", "openrouter") is None
 
         from fastapi import HTTPException
-
-        tool_res = await tool_install_model(db, uuid4(), {"model_id": "openai/gpt-4o", "provider": "openrouter"})
-        assert tool_res["success"] is False
-        assert tool_res["status_code"] == 422
 
         from api.agent_model_config import _refuse_a_model_the_policy_bars  # the model-config save's check
 
