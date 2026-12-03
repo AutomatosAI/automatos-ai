@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy import text
@@ -188,6 +189,21 @@ def test_an_agent_the_room_does_not_hold_is_refused_and_nothing_is_saved(world, 
     loner = agent(world.db, world.home, "Loner")
     settle(world.db)
     to = {"loner-by-id": str(loner), "elsewhere-by-id": str(world.elsewhere)}.get(named, named)
+    root = posted(world)
+    before = len(messages(world))
+
+    answer = call(world, "ask_agent", mark(world, world.scout, root), to=to, body=BODY)
+
+    assert answer["success"] is False and answer["error"].startswith("No agent of this room is")
+    assert nothing_saved(world, before)
+
+
+@pytest.mark.parametrize("to", ["²", "٢", "２"], ids=["superscript two", "arabic-indic two",
+                                                                  "fullwidth two"])
+def test_an_id_is_ascii_digits_only(world, asks, to):
+    entries = [NS(id=2, name="Ada")]
+
+    assert parts.resolved(entries, to)["success"] is False
     root = posted(world)
     before = len(messages(world))
 

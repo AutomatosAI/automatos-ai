@@ -85,9 +85,11 @@ def checked_body(params: Dict[str, Any]) -> Any:
 
 
 def resolved(entries: Sequence[Any], to: Any) -> Any:
-    """The roster entry ``to`` names, by id or exact name, or the refusal for none or for a shared name."""
+    """The roster entry ``to`` names, by id or exact name, or the refusal for none or for a shared name. An id is
+    ASCII digits only (``isdigit`` also takes digits ``int`` refuses, such as a superscript two)."""
     named = str(to).strip() if isinstance(to, (str, int)) and not isinstance(to, bool) else ""
-    by_id = [e for e in entries if named.isdigit() and e.id == int(named)]
+    is_id = named.isascii() and named.isdecimal()
+    by_id = [e for e in entries if is_id and e.id == int(named)]
     found = by_id or [e for e in entries if named and e.name == named]
     if len(found) == 1:
         return found[0]
