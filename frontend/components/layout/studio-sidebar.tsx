@@ -3,11 +3,15 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { resolveActiveEntryId } from '@/lib/menu/active';
+import { activeMenuIds, type ActiveMenuIds } from '@/lib/menu/active';
 import { menuIcon } from '@/lib/menu/icons';
 import { useMenuState } from '@/lib/menu/store';
 import type { MenuEntry, MenuSection } from '@/lib/menu/types';
 import { StudioMenuUnavailable } from './menu-unavailable';
+import { NO_ACTIVE_IDS, navEntryViews, type NavEntryView, type OpenChoices } from './nav-sub-entries/model';
+import { RailSubMenu } from './nav-sub-entries/rail-sub-menu';
+import { CurrentSectionNote, SubEntryGroup, type SubEntryLook } from './nav-sub-entries/sub-entry-group';
+import { useOpenChoices, type SetGroupOpen } from './nav-sub-entries/use-open-choices';
 
 /**
  * StudioSidebar — SIDE-B (labelled rail, 232px) per CD's shell delivery.
@@ -17,7 +21,12 @@ import { StudioMenuUnavailable } from './menu-unavailable';
  * external + Settings). Core already applied the edition, role and plan rules. Workspace switcher
  * above the menu.
  *
- * Supports collapse to 56px icon-rail via `collapsed` + `onToggle`. State is
+ * PRD-291 §4.10: an entry with sub-entries draws them (nav-sub-entries/). Expanded, its name goes
+ * to its first sub-entry and opens the group, a chevron only opens or closes it, and the
+ * sub-entries hang under it; collapsed, its icon carries a corner mark and opens a small menu of
+ * them beside the rail. Which entry and sub-entry are active comes only from `activeMenuIds`.
+ *
+ * Supports collapse to the 60px icon-rail via `collapsed` + `onToggle`. State is
  * owned by MainLayout (persisted to localStorage).
  *
  * Renders under `.studio` scope only (gated by MainLayout). Wire workspace
@@ -34,43 +43,107 @@ export interface StudioSidebarProps {
   onToggle?: () => void;
 }
 
+/** PRD-291 §4.10: Studio's look for a group's chevron and sub-entries (the `.sh-*` rules in globals.css). */
+const STUDIO_SUB_ENTRY_LOOK: SubEntryLook = {
+  row: 'sh-entry-row',
+  toggle: 'sh-chev',
+  toggleIcon: 'sh-chev-ic',
+  list: 'sh-subs',
+  item: 'sh-sub',
+  itemPage: 'active',
+  itemRest: '',
+};
+
+type Alert = string | number | undefined;
+
+interface StudioEntryLinkProps {
+  view: NavEntryView;
+  collapsed: boolean;
+  alert: Alert;
+  onClick?: () => void;
+}
+
+/**
+ * An entry's link: the whole entry when it has no sub-entries, its name when it has some. The
+ * entry that is the page has the fill; one that holds the page is marked (`holds`), with no fill.
+ */
+function StudioEntryLink({ view, collapsed, alert, onClick }: StudioEntryLinkProps) {
+  const { entry: m, isPage, holdsPage } = view;
+  const Icon = menuIcon(m.icon);
+  return (
+    <Link
+      href={view.href}
+      className={`sh-item${isPage ? ' active' : ''}${holdsPage ? ' holds' : ''}`}
+      aria-current={isPage ? 'page' : undefined}
+      title={collapsed ? m.label : m.description ?? undefined}
+      onClick={onClick}
+    >
+      <Icon className="sh-ic" strokeWidth={1.6} />
+      {!collapsed && <span>{m.label}</span>}
+      <CurrentSectionNote holdsPage={holdsPage} />
+      {!collapsed && alert != null && (
+        <span className={`sh-ct${typeof alert === 'string' && alert === '!' ? ' alert' : ''}`}>{alert}</span>
+      )}
+    </Link>
+  );
+}
+
+interface StudioNavEntryProps {
+  view: NavEntryView;
+  collapsed: boolean;
+  alert: Alert;
+  onOpenChange: SetGroupOpen;
+}
+
+/** One entry: a plain link, a group with its sub-entries, or (collapsed) an icon opening their menu. */
+function StudioNavEntry({ view, collapsed, alert, onOpenChange }: StudioNavEntryProps) {
+  if (!view.hasSubEntries) return <StudioEntryLink view={view} collapsed={collapsed} alert={alert} />;
+  if (collapsed) {
+    const Icon = menuIcon(view.entry.icon);
+    const lit = view.isPage || view.holdsPage;
+    return (
+      <RailSubMenu
+        view={view}
+        triggerClassName={`sh-item${lit ? ' active' : ''}`}
+        icon={<Icon className="sh-ic" strokeWidth={1.6} aria-hidden />}
+      />
+    );
+  }
+  const openGroup = () => onOpenChange(view.entry.id, true);
+  return (
+    <SubEntryGroup
+      view={view}
+      look={STUDIO_SUB_ENTRY_LOOK}
+      onOpenChange={onOpenChange}
+      name={<StudioEntryLink view={view} collapsed={false} alert={alert} onClick={openGroup} />}
+    />
+  );
+}
+
 interface StudioNavGroupProps {
   section: MenuSection;
   collapsed: boolean;
-  activeId: string | null;
+  ids: ActiveMenuIds;
+  choices: OpenChoices;
   alerts: Record<string, string | number>;
+  onOpenChange: SetGroupOpen;
 }
 
 /** One served section: its heading (a rule when collapsed), then its entries. */
-function StudioNavGroup({ section, collapsed, activeId, alerts }: StudioNavGroupProps) {
+function StudioNavGroup({ section, collapsed, ids, choices, alerts, onOpenChange }: StudioNavGroupProps) {
   return (
     <div>
       {!collapsed && <div className="sh-group">{section.label}</div>}
       {collapsed && <div className="sh-group-rule" aria-hidden />}
-      {section.entries.map((m) => {
-        const Icon = menuIcon(m.icon);
-        const isActive = activeId === m.id;
-        const alert = alerts[m.id];
-        return (
-          <Link
-            key={m.id}
-            href={m.href}
-            className={`sh-item${isActive ? ' active' : ''}`}
-            aria-current={isActive ? 'page' : undefined}
-            title={collapsed ? m.label : m.description ?? undefined}
-          >
-            <Icon className="sh-ic" strokeWidth={1.6} />
-            {!collapsed && <span>{m.label}</span>}
-            {!collapsed && alert != null && (
-              <span
-                className={`sh-ct${typeof alert === 'string' && alert === '!' ? ' alert' : ''}`}
-              >
-                {alert}
-              </span>
-            )}
-          </Link>
-        );
-      })}
+      {navEntryViews(section.entries, ids, choices).map((view) => (
+        <StudioNavEntry
+          key={view.entry.id}
+          view={view}
+          collapsed={collapsed}
+          alert={alerts[view.entry.id]}
+          onOpenChange={onOpenChange}
+        />
+      ))}
     </div>
   );
 }
@@ -130,7 +203,8 @@ export function StudioSidebar({
 }: StudioSidebarProps) {
   const pathname = usePathname();
   const { status, menu } = useMenuState();
-  const activeId = pathname && menu ? resolveActiveEntryId(menu, pathname) : null;
+  const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS;
+  const [choices, setGroupOpen] = useOpenChoices(pathname, ids.entryId);
   const mark = workspaceMark ?? workspaceName.slice(0, 1).toUpperCase();
 
   return (
@@ -181,7 +255,15 @@ export function StudioSidebar({
       {/* Primary menu — the served sections, grouped */}
       <nav style={{ flex: 1, overflow: 'hidden auto' }} aria-label="Main">
         {menu?.sections.map((section) => (
-          <StudioNavGroup key={section.id} section={section} collapsed={collapsed} activeId={activeId} alerts={alerts} />
+          <StudioNavGroup
+            key={section.id}
+            section={section}
+            collapsed={collapsed}
+            ids={ids}
+            choices={choices}
+            alerts={alerts}
+            onOpenChange={setGroupOpen}
+          />
         ))}
         {status === 'failed' && <StudioMenuUnavailable collapsed={collapsed} />}
       </nav>
@@ -189,7 +271,7 @@ export function StudioSidebar({
       {/* Footer — the served footer (Docs external + Settings) */}
       <div className="sh-footer">
         {menu?.footer.map((m) => (
-          <StudioFooterItem key={m.id} m={m} collapsed={collapsed} isActive={activeId === m.id} />
+          <StudioFooterItem key={m.id} m={m} collapsed={collapsed} isActive={ids.entryId === m.id} />
         ))}
         {/* PRD-180 S2 (F038): removed the fabricated mini-stats block
             (tick 5s / $/dec $0.0027 / cache 68%). Those numbers were hardcoded
