@@ -1,7 +1,8 @@
 """The room routes' reads (PRD-289 Wave 1, US-103, §5.11). Nothing here writes.
 
 * ``rooms_of``: the caller's rooms in a workspace (active membership), most recent activity first, each
-  with its counts and latest message.
+  with its counts and latest message; with an agent's id, only those the agent is an active member of
+  (PRD-290 §4.3, the agent page's General tab).
 * ``room_detail``: a room with its shown members (``services.rooms.roster``) and whether the caller muted it.
 * ``messages_page``: a room's messages, oldest first within a page, paged back by a ``before`` cursor.
 * ``search_messages``: messages that contain the words, over the rooms the caller is an active member of
@@ -16,8 +17,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select, text, true, tuple_
-from sqlalchemy.orm import load_only
+from sqlalchemy import exists, select, text, true, tuple_
+from sqlalchemy.orm import aliased, load_only
 
 from core.models.core import Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM, ChatMember
@@ -72,13 +73,28 @@ def _latest_messages(db: Any, room_ids: List[Any]) -> Dict[Any, Any]:
     return {row.chat_id: row for row in rows}
 
 
-def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int) -> List[Dict[str, Any]]:
-    """The person's rooms in this workspace, most recent activity first, at most ``limit``."""
+def _holds_agent(workspace: uuid.UUID, agent_id: int) -> Any:
+    """The room (``Chat``, correlated) holds the agent as an active member: the definition
+    ``services.rooms.members.agent_membership`` reads (its row, ``left_at`` NULL), in the room's workspace."""
+    held = aliased(ChatMember)
+    return exists().where(held.chat_id == Chat.id, held.agent_id == agent_id, held.left_at.is_(None),
+                          held.workspace_id == workspace).correlate(Chat)
+
+
+def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int,
+             agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The person's rooms in this workspace, most recent activity first, at most ``limit``. With ``agent_id``,
+    only those in which that agent is an active member (PRD-290 §4.3): the filter is in the query, before the
+    limit, and only narrows the caller's own rooms, so an agent of another workspace, an unknown id or an agent
+    in none of them is the same empty list."""
     workspace = _uuid(workspace_id)
-    rows = db.query(Chat, ChatMember.role, ChatMember.muted).join(ChatMember, ChatMember.chat_id == Chat.id).filter(
+    query = db.query(Chat, ChatMember.role, ChatMember.muted).join(ChatMember, ChatMember.chat_id == Chat.id).filter(
         ChatMember.user_id == user_id, ChatMember.left_at.is_(None), ChatMember.workspace_id == workspace,
         Chat.workspace_id == workspace, Chat.kind == CHAT_KIND_ROOM,
-    ).order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit).all()
+    )
+    if agent_id is not None:
+        query = query.filter(_holds_agent(workspace, agent_id))
+    rows = query.order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit).all()
     room_ids = [room.id for room, _role, _muted in rows]
     members = shown_rows_by_room(db, workspace, room_ids)
     latest = _latest_messages(db, room_ids)
