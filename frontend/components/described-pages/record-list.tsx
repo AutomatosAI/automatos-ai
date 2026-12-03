@@ -89,8 +89,9 @@ function RecordListBody({ component, type }: { component: RecordListComponent; t
 }
 
 export function RecordList({ component }: { component: RecordListComponent }) {
-  const { records } = useDescribedPage()
+  const { records, recordId } = useDescribedPage()
   const gate = gateType(records, component.type, true)
   if ('note' in gate) return <PartNote>{gate.note}</PartNote>
-  return <RecordListBody component={component} type={gate.type} />
+  // keyed on the record in the address: a cursor walked for one record never goes with another's filter
+  return <RecordListBody key={recordId ?? ''} component={component} type={gate.type} />
 }

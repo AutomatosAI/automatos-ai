@@ -25,13 +25,13 @@ function change<T extends PageComponent>(
   matches: (component: PageComponent) => component is T,
   edit: (component: T) => PageComponent,
 ): PageDocument {
-  const found = doc.components.some((component) => component.id === id && matches(component))
-  if (!found) return doc
+  const target = doc.components.find((component) => component.id === id)
+  if (!target || !matches(target)) return doc
+  const edited = edit(target)
+  if (edited === target) return doc
   return {
     ...doc,
-    components: doc.components.map((component) =>
-      component.id === id && matches(component) ? edit(component) : component,
-    ),
+    components: doc.components.map((component) => (component === target ? edited : component)),
   }
 }
 
@@ -109,7 +109,7 @@ export function setText(doc: PageDocument, id: string, text: string): PageDocume
     (c): c is Extract<PageComponent, { readonly text: string }> => c.component === 'Heading' || c.component === 'Text',
     (component) => {
       const max = component.component === 'Heading' ? MAX_HEADING_LENGTH : MAX_TEXT_LENGTH
-      return text.length > max ? component : { ...component, text }
+      return [...text].length > max ? component : { ...component, text }
     },
   )
 }
@@ -149,4 +149,19 @@ function canonical(value: unknown): string {
 /** True when the two documents say the same: "nothing changed". */
 export function sameDocument(a: PageDocument, b: PageDocument): boolean {
   return canonical(a) === canonical(b)
+}
+
+/** The document without the `locked` key: a workspace's version never carries it (a module's default may). */
+export function withoutLocked(doc: PageDocument): PageDocument {
+  const { locked: _locked, ...rest } = doc
+  return rest
+}
+
+/** True when a `Heading`, a `Text` or a tile label holds no text: the server refuses such a document. */
+export function hasEmptyText(doc: PageDocument): boolean {
+  return doc.components.some((component) => {
+    if (component.component === 'Heading' || component.component === 'Text') return component.text === ''
+    if (component.component === 'Tiles') return component.tiles.some((tile) => tile.label === '')
+    return false
+  })
 }

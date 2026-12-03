@@ -6,6 +6,7 @@
  */
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MAX_TILE_LABEL_LENGTH } from '@/lib/described-pages/edit/caps'
 import { addTile, canAddTile, canRemoveTile, changeTile, removeTile } from '@/lib/described-pages/edit/document-edits'
 import {
   ADD_TILE,
@@ -59,7 +60,7 @@ function TileWhere({ list, tile, index, types, apply }: TileRowProps) {
   const { field, value } = whereOf(tile)
   const fieldOptions: SelectOption[] = [
     { value: NO_FIELD, label: TILE_ANY_FIELD },
-    ...(type?.fields ?? []).filter((f) => FILTER_TYPES.has(f.type)).map((f) => ({ value: f.name, label: f.label })),
+    ...(type?.fields ?? []).filter((f) => FILTER_TYPES.has(f.type) && (!f.sensitive || f.name === field)).map((f) => ({ value: f.name, label: f.label })),
   ]
   const valueOptions: SelectOption[] = [
     { value: '', label: TILE_ANY_VALUE },
@@ -94,7 +95,7 @@ function TileRow(props: TileRowProps & { readonly total: number }) {
           {REMOVE_TILE}
         </Button>
       </div>
-      <Input aria-label={TILE_LABEL} value={tile.label}
+      <Input aria-label={TILE_LABEL} value={tile.label} maxLength={MAX_TILE_LABEL_LENGTH}
         onChange={(event) => apply((doc) => changeTile(doc, list.id, index, { ...tile, label: event.target.value }))} />
       <NativeSelect label={TILE_TYPE} value={tile.type}
         options={types.map((t) => ({ value: t.name, label: t.label }))}

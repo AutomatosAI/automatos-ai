@@ -30,6 +30,15 @@ describe('describeChanges', () => {
       'gone: removed',
     ])
   })
+
+  it('says a changed lock in plain words', () => {
+    const comparison: PageComparison = {
+      left: { name: 'Your version', document: DOCUMENT },
+      right: { name: 'Default', document: DOCUMENT },
+      changes: [{ component: '(page)', change: 'changed', props: ['locked'] }],
+    }
+    expect(describeChanges(comparison)).toEqual(['The page: whether it is locked changed'])
+  })
 })
 
 describe('export file', () => {
@@ -60,6 +69,14 @@ describe('export file', () => {
 
 describe('downloadJson', () => {
   afterEach(() => vi.restoreAllMocks())
+  // jsdom's Blob has no text(): read it with a FileReader
+  const readBlob = (blob: Blob) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
   it('hands a blob to a temporary link', async () => {
     let blob: Blob | undefined
     URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return 'blob:x' })
@@ -67,7 +84,7 @@ describe('downloadJson', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
     downloadJson('f.json', { a: 1 })
     expect(click).toHaveBeenCalled()
-    expect(JSON.parse(await blob!.text())).toEqual({ a: 1 })
+    expect(JSON.parse(await readBlob(blob!))).toEqual({ a: 1 })
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x')
   })
 })

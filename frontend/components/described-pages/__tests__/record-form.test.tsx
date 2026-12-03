@@ -124,6 +124,22 @@ describe('making a record', () => {
     expect(navigation.router.push).not.toHaveBeenCalled()
   })
 
+  it('empties the form after a save that stays, so a second Save does not make a duplicate', async () => {
+    api.createModuleRecord.mockResolvedValueOnce(INCIDENT_ONE).mockRejectedValueOnce(refusal(422, 'Summary is required.'))
+    renderDescribed(api, documentOf(STAY), { pageId: 'new-incident' })
+
+    await screen.findByTestId('dp-form')
+    enter('Summary', 'Disk full')
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+    expect(screen.getByLabelText('Summary')).toHaveValue('')
+
+    save()
+    await waitFor(() => expect(api.createModuleRecord).toHaveBeenCalledTimes(2))
+    const made = api.createModuleRecord.mock.calls.filter((call) => (call[2] as { summary?: string }).summary === 'Disk full')
+    expect(made).toHaveLength(1)
+  })
+
   it('offers a record field’s choices by title, and sends a date and time with the browser’s offset', async () => {
     const note: ComponentOf<'RecordForm'> = { id: 'note', component: 'RecordForm', type: 'note', fields: ['incident', 'text', 'at'] }
     api.listModuleRecords.mockResolvedValue({ records: [INCIDENT_ONE, INCIDENT_TWO], next_cursor: null })

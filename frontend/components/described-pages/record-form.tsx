@@ -60,7 +60,10 @@ function FormBody({ component, type, records, record }: FormBodyProps) {
       router.push(next)
       return
     }
-    setInitial(values)
+    // a made record leaves an empty form (a second Save must not make a duplicate); a changed one stays
+    const kept = record === null ? initialFormValues(fields, null) : values
+    setInitial(kept)
+    setValues(kept)
     setSaved(true)
   }
   const submit = (event: FormEvent<HTMLFormElement>) => {

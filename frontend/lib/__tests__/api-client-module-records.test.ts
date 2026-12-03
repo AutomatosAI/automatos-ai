@@ -142,6 +142,14 @@ describe('the page methods (§11.6)', () => {
     ])
   })
 
+  it('leaves `locked` out of the document it saves', async () => {
+    const spy = answering(wire(ANSWER))
+    await apiClient.saveModulePageVersion(MODULE, 'incidents', { ...ANSWER.document, locked: false })
+    const sent = JSON.parse((spy.mock.calls[0][1] as { body: string }).body) as { document: Record<string, unknown> }
+    expect('locked' in sent.document).toBe(false)
+    expect(sent.document.components).toEqual(wire(ANSWER.document.components))
+  })
+
   it('refuses a page whose document is off the catalogue with the one sentence a page shows', async () => {
     const [root, counts, list] = EXAMPLE_DOCUMENT.components
     const document = { ...EXAMPLE_DOCUMENT, components: [root, { ...counts, component: 'Chart' }, list] }

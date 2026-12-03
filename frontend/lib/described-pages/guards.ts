@@ -30,9 +30,11 @@ export function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-/** A string of `min` to `max` characters. */
+/** A string of `min` to `max` characters, counted as code points as the server counts them (not UTF-16 units). */
 export function isText(value: unknown, min: number, max: number): value is string {
-  return isString(value) && value.length >= min && value.length <= max
+  if (!isString(value)) return false
+  const length = [...value].length
+  return length >= min && length <= max
 }
 
 /** Every item parsed, or null when the value is not an array or any item is refused. */

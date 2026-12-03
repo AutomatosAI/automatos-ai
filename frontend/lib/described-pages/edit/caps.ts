@@ -14,5 +14,6 @@ export const MIN_LIST_COLUMNS = 1
 export const MAX_LIST_FILTERS = 6
 export const MAX_HEADING_LENGTH = 120
 export const MAX_TEXT_LENGTH = 2000
+export const MAX_TILE_LABEL_LENGTH = 60
 export const ROOT_ID = 'root'
 export const MAX_ID_LENGTH = 32

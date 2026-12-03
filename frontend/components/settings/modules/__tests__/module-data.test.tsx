@@ -29,6 +29,15 @@ const exportPage = (over: Record<string, unknown>) => ({
   module: MODULE_ID, version: '0.1.0', exported_at: '2026-12-03T10:00:00Z', types: [], records: {}, next_cursor: null, ...over,
 })
 
+// jsdom's Blob has no text(): read it with a FileReader
+const readBlob = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+
 let blobs: Blob[]
 let names: string[]
 
@@ -67,7 +76,7 @@ describe('export', () => {
     await waitFor(() => expect(names).toEqual([`${MODULE_ID}-records-2026-12-03.json`]))
     expect(api.exportModuleRecords.mock.calls).toEqual([[MODULE_ID, null], [MODULE_ID, 'c1']])
     expect(blobs).toHaveLength(1)
-    const file = JSON.parse(await blobs[0].text())
+    const file = JSON.parse(await readBlob(blobs[0]))
     expect(file.records.incident.map((r: { id: string }) => r.id)).toEqual(['1', '2'])
     expect(file.exported_at).toBe('2026-12-03T10:05:00Z')
     expect(await screen.findByTestId('module-data-result')).toHaveTextContent('Exported 2 records')

@@ -63,8 +63,10 @@ export const TILE_OPEN = 1
 
 const INCIDENT_FIELDS = [SUMMARY_FIELD, SEVERITY_FIELD, STATUS_FIELD]
 
-/** The statuses a clean-up call may answer when a half-run test left the module absent or the data unexportable. */
-const TOLERATED_REFUSALS: readonly number[] = [404, 409]
+/** The statuses the export call of the clean-up may answer when a half-run test left the module absent or the data unexportable. */
+const TOLERATED_EXPORT_REFUSALS: readonly number[] = [404, 409]
+/** The only status the delete call may answer without failing the clean-up: the module is not there. A 409 would hide records left behind. */
+const MODULE_ABSENT = 404
 
 interface PageEntry {
   readonly id: string
@@ -158,13 +160,13 @@ function textOf(document: Record<string, unknown>): string {
  */
 export function newRecordsLaneModule(): LaneModule {
   const base = newLaneModule()
-  const recordsPath = 'records/incidents.json'
+  const recordsFile = 'records/incidents.json'
   const pageFiles: Readonly<Record<string, string>> = {
     'pages/incidents.json': textOf(listDocument()),
     'pages/incident.json': textOf(recordDocument()),
     'pages/new-incident.json': textOf(formDocument()),
   }
-  const files: Readonly<Record<string, string>> = { [recordsPath]: textOf(recordsDocument()), ...pageFiles }
+  const files: Readonly<Record<string, string>> = { [recordsFile]: textOf(recordsDocument()), ...pageFiles }
   const listed = (paths: readonly string[]) => paths.map((path) => ({ path, sha256: sha256Of(files[path]) }))
   const pages: readonly PageEntry[] = [
     { id: LIST_PAGE_ID, path: '', label: LIST_PAGE_LABEL, menu: true, document: 'pages/incidents.json' },
@@ -172,7 +174,7 @@ export function newRecordsLaneModule(): LaneModule {
     { id: FORM_PAGE_ID, path: FORM_PAGE_PATH, label: `New ${INCIDENT_LABEL}`, menu: false, document: 'pages/new-incident.json' },
   ]
   const parts = [
-    { socket: RECORDS_SOCKET, form: DATA_FORM, files: listed([recordsPath]) },
+    { socket: RECORDS_SOCKET, form: DATA_FORM, files: listed([recordsFile]) },
     { socket: SCREENS_SOCKET, form: DATA_FORM, files: listed(Object.keys(pageFiles)), pages },
   ]
   const manifest = {
@@ -207,17 +209,17 @@ async function exportedPage(request: APIRequestContext, lane: LaneModule, cursor
 /**
  * Deletes every record the module holds in the lane's workspace: reads its export to the last page (the
  * route refuses the delete until an export finished), then calls DELETE /records. A module a half-run test
- * left absent, or an export or delete the module's state refuses (404, 409), is not an error here.
+ * left absent, or an export the module's state refuses (404, 409), is not an error here; a delete is only when the module is absent (404).
  */
 export async function deleteLaneRecords(request: APIRequestContext, lane: LaneModule): Promise<void> {
   let cursor: string | null = null
   do {
     const page = await exportedPage(request, lane, cursor)
-    if (TOLERATED_REFUSALS.includes(page.status)) return
+    if (TOLERATED_EXPORT_REFUSALS.includes(page.status)) return
     expect(page.status, `POST /api/modules/${lane.id}/records-export answered ${page.status}`).toBe(200)
     cursor = page.next
   } while (cursor !== null)
   const response = await request.delete(`${MODULES_URL}/${lane.id}/records`)
-  if (TOLERATED_REFUSALS.includes(response.status())) return
+  if (response.status() === MODULE_ABSENT) return
   expect(response.ok(), `DELETE /api/modules/${lane.id}/records answered ${response.status()}: ${await response.text()}`).toBe(true)
 }

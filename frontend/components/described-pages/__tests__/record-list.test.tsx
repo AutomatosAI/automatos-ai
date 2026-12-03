@@ -44,6 +44,9 @@ vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
 }))
 
 import { refusal } from '@/components/settings/modules/__tests__/modules-fixtures'
+import { QueryClientProvider } from '@tanstack/react-query'
+
+import { DescribedPage } from '@/components/described-pages/described-page'
 import { MODULE_ID } from '@/lib/modules/__tests__/module-row-fixture'
 
 import { renderDescribed } from './render-described'
@@ -65,9 +68,11 @@ import {
   INCIDENT_TWO,
   RECORD_ONE,
   RECORD_TWO,
+  DESCRIBED_PAGES,
   documentOf,
   moduleRecord,
   recordsWith,
+  rowWithDescribedPages,
 } from '@/lib/described-pages/__tests__/page-fixtures'
 
 const LIST: ComponentOf<'RecordList'> = {
@@ -201,6 +206,30 @@ describe('a list of what belongs to the record the address names', () => {
 
     await screen.findByText(NO_RECORDS)
     expect(api.listModuleRecords).toHaveBeenCalledWith(MODULE_ID, 'note', { limit: 25, where: { incident: RECORD_ONE } })
+  })
+
+  it('starts again from the first page when the address names another record', async () => {
+    address(RECORD_ONE)
+    api.listModuleRecords.mockImplementation((_module: string, _type: string, query: { cursor?: string }) =>
+      Promise.resolve({ records: [INCIDENT_ONE], next_cursor: query.cursor === undefined ? 'c-2' : null }),
+    )
+    const view = renderDescribed(api, documentOf(NOTES), { pageId: 'incident' })
+
+    await screen.findByTestId(`dp-row-${RECORD_ONE}`)
+    fireEvent.click(screen.getByRole('button', { name: NEXT_PAGE }))
+    await waitFor(() =>
+      expect(api.listModuleRecords).toHaveBeenLastCalledWith(MODULE_ID, 'note', { limit: 25, where: { incident: RECORD_ONE }, cursor: 'c-2' }),
+    )
+
+    address(RECORD_TWO)
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <DescribedPage row={rowWithDescribedPages()} page={DESCRIBED_PAGES[1]} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      expect(api.listModuleRecords).toHaveBeenLastCalledWith(MODULE_ID, 'note', { limit: 25, where: { incident: RECORD_TWO } }),
+    )
   })
 
   it('asks nothing, and says so, while the address names no record', async () => {

@@ -64,7 +64,7 @@ export function useExportModuleRecords(moduleId: string) {
 /** Deletes the module's records in this workspace (owner, step-up, after an export). */
 export function useDeleteModuleRecords(moduleId: string) {
   const reload = useReloadTypes(moduleId)
-  const remove = useStepUp(apiClient.deleteModuleRecords.bind(apiClient))
+  const remove = useStepUp((id: string) => apiClient.deleteModuleRecords(id))
   return useMutation<DeleteResult, unknown, void>({
     mutationFn: () => remove(moduleId),
     onSuccess: async () => {

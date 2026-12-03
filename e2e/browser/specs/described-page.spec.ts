@@ -169,7 +169,7 @@ async function expectListShowsRecord(page: Page, lane: LaneModule): Promise<void
 
 /** Opens the row and closes the record with its action; the list's open tile then says 0. */
 async function closeRecord(page: Page, lane: LaneModule): Promise<void> {
-  await rows(page).first().click()
+  await rows(page).first().getByRole('link').click()
   const record = page.getByTestId(`dp-${RECORD_ID}`)
   await expect(record).toContainText(STATUS_OPEN)
   const ran = answerToPostEnding(page, recordsPath(lane), '/actions/close')

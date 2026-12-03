@@ -29,6 +29,7 @@ export const CLOSE = 'Close'
 export const EDITOR_TITLE = 'Change this page'
 export const EDITOR_HINT =
   'You are changing the way this page shows the module’s records. Nothing is saved until you save this version.'
+export const EMPTY_TEXT_SENTENCE = 'A heading, a paragraph or a tile label has no text. Write something or remove it before saving.'
 export const NOTE_LABEL = 'Note (optional)'
 export const NOTE_MAX_LENGTH = 500
 export const ADD_TO_PAGE = 'Add to this page'

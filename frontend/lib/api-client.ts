@@ -4123,14 +4123,14 @@ class ApiClient {
 
   /** GET /api/modules/{id}/records: the module's types and actions, as this caller may use them. */
   async getModuleRecordTypes(moduleId: string): Promise<RecordsAnswer> {
-    const answer = await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/records`)
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records`)
     return readAnswer(answer, parseRecordsAnswer, UNREADABLE_RECORDS)
   }
 
   /** GET /api/modules/{id}/records/{type}: a page of records (limit, cursor, sort, order, where.<field>). */
   async listModuleRecords(moduleId: string, type: string, query?: RecordsQuery): Promise<RecordsPage> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}${recordsSearch(query)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}${recordsSearch(query)}`,
     )
     return readAnswer(answer, parseRecordsPage, UNREADABLE_RECORD_PAGE)
   }
@@ -4138,7 +4138,7 @@ class ApiClient {
   /** GET /api/modules/{id}/records/{type}/count: how many records match the filters. */
   async countModuleRecords(moduleId: string, type: string, where?: Where): Promise<number> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}/count${whereSearch(where)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/count${whereSearch(where)}`,
     )
     return readAnswer(answer, parseCount, UNREADABLE_COUNT)
   }
@@ -4146,7 +4146,7 @@ class ApiClient {
   /** GET /api/modules/{id}/records/{type}/{record_id}: one record. */
   async getModuleRecord(moduleId: string, type: string, recordId: string): Promise<ModuleRecordData> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
     )
     return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
   }
@@ -4154,7 +4154,7 @@ class ApiClient {
   /** POST /api/modules/{id}/records/{type}: makes a record (201); 422 names the field the data breaks. */
   async createModuleRecord(moduleId: string, type: string, data: Record<string, FieldValue>): Promise<ModuleRecordData> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}`,
       { method: 'POST', body: JSON.stringify({ data }) },
     )
     return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
@@ -4163,7 +4163,7 @@ class ApiClient {
   /** PATCH /api/modules/{id}/records/{type}/{record_id}: the fields to change; a null removes an optional one. */
   async changeModuleRecord(moduleId: string, type: string, recordId: string, data: Record<string, FieldValue>): Promise<ModuleRecordData> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
       { method: 'PATCH', body: JSON.stringify({ data }) },
     )
     return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
@@ -4172,7 +4172,7 @@ class ApiClient {
   /** DELETE /api/modules/{id}/records/{type}/{record_id}: 204; refused while the type's keep_days holds it. */
   async deleteModuleRecord(moduleId: string, type: string, recordId: string): Promise<void> {
     await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
       { method: 'DELETE' },
     )
   }
@@ -4180,7 +4180,7 @@ class ApiClient {
   /** POST /api/modules/{id}/records/{type}/{record_id}/actions/{action}: the record after the action. */
   async runModuleRecordAction(moduleId: string, type: string, recordId: string, action: string): Promise<ModuleRecordData> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}/actions/${this.segment(action)}`,
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}/actions/${this.segment(action)}`,
       { method: 'POST' },
     )
     return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
@@ -4188,7 +4188,7 @@ class ApiClient {
 
   /** POST /api/modules/{id}/records-export: at most 500 records; the page with no next_cursor marks the export taken. */
   async exportModuleRecords(moduleId: string, cursor?: string | null): Promise<RecordsExportPage> {
-    const answer = await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/records-export`, {
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records-export`, {
       method: 'POST',
       body: JSON.stringify({ cursor: cursor ?? null }),
     })
@@ -4197,23 +4197,25 @@ class ApiClient {
 
   /** DELETE /api/modules/{id}/records: every record of the module here (owner, step-up, after an export). */
   async deleteModuleRecords(moduleId: string): Promise<{ deleted: number; kept: number }> {
-    const answer = await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/records`, { method: 'DELETE' })
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records`, { method: 'DELETE' })
     return readAnswer(answer, parseDeleted, UNREADABLE_DELETED)
   }
 
   /** GET /api/modules/{id}/pages/{page_id}: the page as this caller sees it; refused whole when unreadable. */
   async getModulePage(moduleId: string, pageId: string): Promise<ModulePageAnswer> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/pages/${this.segment(pageId)}`,
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}`,
     )
     return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
   }
 
   /** PUT /api/modules/{id}/pages/{page_id}/version: saves the workspace's version (manager). */
   async saveModulePageVersion(moduleId: string, pageId: string, document: PageDocument, note?: string): Promise<ModulePageAnswer> {
-    const body = note === undefined ? { document } : { document, note }
+    // a workspace's version never carries `locked` (only a module's default does), so it is left out
+    const { locked: _locked, ...workspaceDocument } = document
+    const body = note === undefined ? { document: workspaceDocument } : { document: workspaceDocument, note }
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/pages/${this.segment(pageId)}/version`,
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,
       { method: 'PUT', body: JSON.stringify(body) },
     )
     return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
@@ -4222,7 +4224,7 @@ class ApiClient {
   /** DELETE /api/modules/{id}/pages/{page_id}/version: back to the default; a waiting version goes too. */
   async removeModulePageVersion(moduleId: string, pageId: string): Promise<ModulePageAnswer> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/pages/${this.segment(pageId)}/version`,
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,
       { method: 'DELETE' },
     )
     return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
@@ -4231,7 +4233,7 @@ class ApiClient {
   /** GET /api/modules/{id}/pages/{page_id}/compare?against=default|waiting. */
   async compareModulePage(moduleId: string, pageId: string, against: 'default' | 'waiting'): Promise<PageComparison> {
     const answer = await this.request<unknown>(
-      `/api/modules/${encodeURIComponent(moduleId)}/pages/${this.segment(pageId)}/compare?against=${encodeURIComponent(against)}`,
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/compare?against=${encodeURIComponent(against)}`,
     )
     return readAnswer(answer, parseComparison, UNREADABLE_COMPARISON)
   }
@@ -4245,8 +4247,8 @@ class ApiClient {
   ): Promise<ModulePageAnswer> {
     const [page, version] = [this.segment(pageId), this.segment(versionId)]
     const answer = decision === 'approve'
-      ? await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/pages/${page}/versions/${version}/approve`, { method: 'POST' })
-      : await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}/pages/${page}/versions/${version}/refuse`, { method: 'POST' })
+      ? await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/approve`, { method: 'POST' })
+      : await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/refuse`, { method: 'POST' })
     return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
   }
 }

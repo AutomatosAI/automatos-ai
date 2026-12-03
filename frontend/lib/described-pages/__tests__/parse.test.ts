@@ -75,6 +75,20 @@ describe('the page document (§11.4)', () => {
     expect(parsePageDocument(wire(document))).toEqual(document)
   })
 
+  it('counts a heading in characters as the server does: 100 emoji are 100, not 200', () => {
+    const heading = '😀'.repeat(100)
+    const document = {
+      format: 'automatos-page/v1',
+      components: [
+        { id: 'root', component: 'Stack', children: ['title'] },
+        { id: 'title', component: 'Heading', text: heading },
+      ],
+    }
+    expect(parsePageDocument(wire(document))).toEqual(document)
+    const tooLong = { ...document, components: [document.components[0], { id: 'title', component: 'Heading', text: '😀'.repeat(121) }] }
+    expect(parsePageDocument(wire(tooLong))).toBeNull()
+  })
+
   it.each([
     ['a component the catalogue does not have', withComponent('counts', (c) => ({ ...c, component: 'Chart' }))],
     ['a key the entry does not list', withComponent('open', (c) => ({ ...c, onClick: 'alert(1)' }))],

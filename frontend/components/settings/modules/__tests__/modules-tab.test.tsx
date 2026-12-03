@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   switchModuleOn: vi.fn(),
   switchModuleOff: vi.fn(),
   requestModuleInstall: vi.fn(),
+  getModuleRecordTypes: vi.fn(),
+  deleteModuleRecords: vi.fn(),
+  exportModuleRecords: vi.fn(),
 }))
 const workspaceState = vi.hoisted(() => ({ role: 'owner' }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -73,10 +76,14 @@ function buttonsIn(element: HTMLElement): string[] {
     .map((button) => button.textContent ?? '')
 }
 
+// what the module's data actions read (Wave 3): one answer, the same object on every call
+const NO_RECORD_TYPES = { module: MODULE_ID, types: [], actions: [], writable: true, reason: null, exported_at: null }
+
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset()
   toast.success.mockReset()
   toast.error.mockReset()
+  api.getModuleRecordTypes.mockResolvedValue(NO_RECORD_TYPES)
   serve(moduleRow())
 })
 

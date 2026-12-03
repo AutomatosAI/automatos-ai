@@ -6,6 +6,10 @@
 import type { PageChange, PageComparison, PageDocument } from '../types'
 import { CHANGE_WORDS, COMPONENT_NAMES, joinWords, propName } from './labels'
 
+/** The server's name for a change to the page itself, not to one of its parts. */
+const PAGE_ITSELF = '(page)'
+const LOCK_CHANGED = 'The page: whether it is locked changed'
+
 function nameOf(id: string, documents: readonly PageDocument[]): string {
   for (const document of documents) {
     const found = document.components.find((component) => component.id === id)
@@ -16,6 +20,9 @@ function nameOf(id: string, documents: readonly PageDocument[]): string {
 
 /** One change as a sentence. `changed` names the properties; `added` and `removed` need none. */
 export function describeChange(change: PageChange, documents: readonly PageDocument[]): string {
+  if (change.component === PAGE_ITSELF && change.props.length === 1 && change.props[0] === 'locked') {
+    return LOCK_CHANGED
+  }
   const name = nameOf(change.component, documents)
   const word = CHANGE_WORDS[change.change] ?? change.change
   if (change.change === 'changed' && change.props.length > 0) {

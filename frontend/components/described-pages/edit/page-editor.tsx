@@ -12,11 +12,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useSaveModulePageVersion } from '@/hooks/use-module-page-edit'
-import { sameDocument } from '@/lib/described-pages/edit/document-edits'
+import { hasEmptyText, sameDocument, withoutLocked } from '@/lib/described-pages/edit/document-edits'
 import { outline, removeComponent } from '@/lib/described-pages/edit/document-tree'
 import {
   CANCEL,
   EDITOR_HINT,
+  EMPTY_TEXT_SENTENCE,
   EDITOR_TITLE,
   NEEDS_APPROVAL_NOTICE,
   NOTE_LABEL,
@@ -40,11 +41,13 @@ interface PageEditorProps {
 const NO_TYPES: RecordsAnswer['types'] = []
 
 export function PageEditor({ moduleId, answer, records, onClose }: PageEditorProps) {
-  const [draft, setDraft] = useState<PageDocument>(() => answer.document)
+  const [draft, setDraft] = useState<PageDocument>(() => withoutLocked(answer.document))
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const save = useSaveModulePageVersion(moduleId, answer.page.id)
   const types = records?.types ?? NO_TYPES
+  const emptyText = hasEmptyText(draft)
+  const unchanged = sameDocument(draft, withoutLocked(answer.document))
   const apply: ApplyEdit = (edit) => {
     setProblem(null)
     setDraft((current) => edit(current))
@@ -81,10 +84,11 @@ export function PageEditor({ moduleId, answer, records, onClose }: PageEditorPro
           <Input value={note} maxLength={NOTE_MAX_LENGTH} onChange={(event) => setNote(event.target.value)} />
         </label>
         {answer.needs_approval && <p className="text-sm text-muted-foreground" data-testid="page-editor-approval">{NEEDS_APPROVAL_NOTICE}</p>}
+        {emptyText && <p className="text-sm text-muted-foreground" data-testid="page-editor-empty-text">{EMPTY_TEXT_SENTENCE}</p>}
         {problem && <p role="alert" className="text-sm text-destructive" data-testid="page-editor-problem">{problem}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={save.isLoading}>{CANCEL}</Button>
-          <Button onClick={submit} disabled={save.isLoading || sameDocument(draft, answer.document)}>{SAVE_VERSION}</Button>
+          <Button onClick={submit} disabled={save.isLoading || unchanged || emptyText}>{SAVE_VERSION}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

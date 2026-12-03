@@ -24,11 +24,12 @@ vi.mock('sonner', () => ({ toast }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 import { refusal, renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { DOCUMENT, MODULE, RECORDS, pageAnswer } from '@/lib/described-pages/edit/__tests__/page-fixtures'
+import { DOCUMENT, INCIDENT, MODULE, RECORDS, pageAnswer } from '@/lib/described-pages/edit/__tests__/page-fixtures'
 import {
   BACK_CONFIRM,
   BACK_TO_DEFAULT,
   CANCEL,
+  EMPTY_TEXT_SENTENCE,
   CHANGE_THIS_PAGE,
   COMPARE,
   COMPARE_WITH_DEFAULT,
@@ -107,6 +108,20 @@ describe('what the bar shows', () => {
   })
 })
 
+describe('who sees what', () => {
+  it('shows a viewer neither the newer-default sentence nor Compare', () => {
+    workspaceState.workspace.role = 'viewer'
+    renderBar(pageAnswer({ source: 'workspace', can_change: false, newer_default: true }))
+    expect(screen.queryByText(NEWER_DEFAULT)).toBeNull()
+    expect(screen.queryByRole('button', { name: COMPARE })).toBeNull()
+  })
+
+  it('lets a manager withdraw their own waiting version with Back to the default', () => {
+    renderBar(pageAnswer({ can_change: false, waiting: { version: 'v1', by_you: true, created_at: 'now', note: null } }))
+    expect(button(BACK_TO_DEFAULT)).toBeInTheDocument()
+  })
+})
+
 describe('a version that waits for you', () => {
   const waiting = { version: 'v1', by_you: false, created_at: 'now', note: 'Wider list' }
 
@@ -128,6 +143,7 @@ describe('a version that waits for you', () => {
 
     fireEvent.click(button('Approve'))
     await waitFor(() => expect(api.decideModulePageVersion).toHaveBeenCalledWith(MODULE, 'home', 'v1', 'approve'))
+    await waitFor(() => expect(button('Refuse')).toBeEnabled())
     fireEvent.click(button('Refuse'))
     await waitFor(() => expect(api.decideModulePageVersion).toHaveBeenCalledWith(MODULE, 'home', 'v1', 'refuse'))
   })
@@ -263,5 +279,83 @@ describe('the editor', () => {
     const sent = api.saveModulePageVersion.mock.calls[0][2] as PageDocument
     expect(sent.components.find((c) => c.id === 'counts')).toMatchObject({ tiles: [{ label: 'Still open' }, { label: 'All' }] })
     expect('sort' in (sent.components.find((c) => c.id === 'open') as object)).toBe(false)
+  })
+})
+
+describe('the editor keeps to what the server accepts', () => {
+  const render = (records: typeof RECORDS, document: PageDocument = DOCUMENT) =>
+    renderWithQuery(<PageChangeBar moduleId={MODULE} answer={pageAnswer({ document })} records={records} />)
+  const open = () => fireEvent.click(button(CHANGE_THIS_PAGE))
+  const editor = () => screen.getByTestId('page-editor')
+  const field = (name: string, label: string, type: 'choice' | 'number', choices: string[]) => ({
+    name, label, type, required: false, sensitive: true, choices, of: null,
+  })
+  const withSensitive = {
+    ...RECORDS,
+    types: [{
+      ...INCIDENT,
+      fields: [...INCIDENT.fields, field('reporter', 'Reporter', 'choice', ['ann', 'bob']), field('cost', 'Cost', 'number', [])],
+    }],
+  }
+  const optionNames = (select: HTMLElement) =>
+    within(select).queryAllByRole('option').map((option) => option.textContent)
+
+  it('saves a default that carries `locked` without that key, and starts with Save off', async () => {
+    api.saveModulePageVersion.mockResolvedValue(pageAnswer({ source: 'workspace' }))
+    renderBar(pageAnswer({ document: { ...DOCUMENT, locked: false } }))
+    open()
+    expect(button(SAVE_VERSION)).toBeDisabled()
+    fireEvent.change(within(editor()).getByRole('textbox', { name: 'Text' }), { target: { value: 'Changed' } })
+    fireEvent.click(button(SAVE_VERSION))
+    await waitFor(() => expect(api.saveModulePageVersion).toHaveBeenCalled())
+    const sent = api.saveModulePageVersion.mock.calls[0][2] as PageDocument
+    expect('locked' in sent).toBe(false)
+  })
+
+  it('does not offer a sensitive field as a filter, the sort or a tile condition, but as a column', () => {
+    render(withSensitive)
+    open()
+    const list = screen.getByTestId('editor-row-open')
+    const filters = within(list).getByRole('group', { name: 'Filters' })
+    expect(within(filters).queryByRole('checkbox', { name: 'Reporter' })).toBeNull()
+    expect(within(list).getByRole('group', { name: 'Columns' })).toHaveTextContent('Reporter')
+    expect(optionNames(within(list).getByRole('combobox', { name: 'Sort by' }))).not.toContain('Cost')
+    const where = within(screen.getByTestId('editor-row-counts')).getAllByRole('combobox', { name: 'Only where field' })[0]
+    expect(optionNames(where)).not.toContain('Reporter')
+  })
+
+  it('keeps a sensitive field the page already uses, so it can be turned off', () => {
+    const document: PageDocument = {
+      ...DOCUMENT,
+      components: DOCUMENT.components.map((c) => {
+        if (c.id === 'open' && c.component === 'RecordList') return { ...c, filters: ['reporter'], sort: { by: 'cost', order: 'asc' as const } }
+        if (c.id === 'counts' && c.component === 'Tiles') return { ...c, tiles: [{ label: 'Ann', type: 'incident', where: { reporter: 'ann' } }] }
+        return c
+      }),
+    }
+    render(withSensitive, document)
+    open()
+    const list = screen.getByTestId('editor-row-open')
+    expect(within(within(list).getByRole('group', { name: 'Filters' })).getByRole('checkbox', { name: 'Reporter' })).toBeChecked()
+    expect(optionNames(within(list).getByRole('combobox', { name: 'Sort by' }))).toContain('Cost')
+    const where = within(screen.getByTestId('editor-row-counts')).getByRole('combobox', { name: 'Only where field' })
+    expect(optionNames(where)).toContain('Reporter')
+  })
+
+  it('will not save while a text or a tile label is empty, says why, and limits the inputs', () => {
+    renderBar(pageAnswer())
+    open()
+    const text = within(editor()).getByRole('textbox', { name: 'Text' })
+    const label = within(editor()).getAllByRole('textbox', { name: 'Tile label' })[0]
+    expect(text).toHaveAttribute('maxlength', '2000')
+    expect(label).toHaveAttribute('maxlength', '60')
+    fireEvent.change(text, { target: { value: '' } })
+    expect(button(SAVE_VERSION)).toBeDisabled()
+    expect(screen.getByText(EMPTY_TEXT_SENTENCE)).toBeInTheDocument()
+    fireEvent.change(text, { target: { value: 'Back' } })
+    expect(button(SAVE_VERSION)).toBeEnabled()
+    fireEvent.change(label, { target: { value: '' } })
+    expect(button(SAVE_VERSION)).toBeDisabled()
+    expect(screen.getByText(EMPTY_TEXT_SENTENCE)).toBeInTheDocument()
   })
 })

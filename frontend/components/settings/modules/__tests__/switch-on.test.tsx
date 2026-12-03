@@ -19,6 +19,9 @@ const api = vi.hoisted(() => ({
   switchModuleOn: vi.fn(),
   switchModuleOff: vi.fn(),
   requestModuleInstall: vi.fn(),
+  getModuleRecordTypes: vi.fn(),
+  deleteModuleRecords: vi.fn(),
+  exportModuleRecords: vi.fn(),
 }))
 const clerk = vi.hoisted(() => ({ openReverification: vi.fn() }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -90,12 +93,16 @@ function confirm(dialog: HTMLElement) {
   fireEvent.click(within(dialog).getByRole('button', { name: SWITCH_ON_CONFIRM }))
 }
 
+// what the module's data actions read (Wave 3): one answer, the same object on every call
+const NO_RECORD_TYPES = { module: MODULE_ID, types: [], actions: [], writable: true, reason: null, exported_at: null }
+
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset()
   clerk.openReverification.mockReset()
   clerk.openReverification.mockResolvedValue(undefined)
   toast.success.mockReset()
   toast.error.mockReset()
+  api.getModuleRecordTypes.mockResolvedValue(NO_RECORD_TYPES)
 })
 
 describe('what the key may do, shown first', () => {

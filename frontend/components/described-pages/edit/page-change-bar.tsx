@@ -34,24 +34,26 @@ interface PageChangeBarProps {
   readonly records: RecordsAnswer | undefined
 }
 
-function Actions({ answer, moduleId, onEdit, onCompare }: {
+function Actions({ answer, moduleId, manager, onEdit, onCompare }: {
   readonly answer: ModulePageAnswer
   readonly moduleId: string
+  readonly manager: boolean
   readonly onEdit: () => void
   readonly onCompare: (against: CompareAgainst) => void
 }) {
   const changeable = answer.can_change && !answer.locked
+  const withdrawable = !!answer.waiting?.by_you
   return (
     <div className="flex flex-wrap gap-2">
-      {answer.newer_default && (
+      {answer.newer_default && manager && (
         <Button size="sm" variant="outline" onClick={() => onCompare('default')}>{COMPARE}</Button>
       )}
       {changeable && <Button size="sm" onClick={onEdit}>{CHANGE_THIS_PAGE}</Button>}
       {changeable && answer.source === 'workspace' && (
-        <>
-          <Button size="sm" variant="outline" onClick={() => onCompare('default')}>{COMPARE_WITH_DEFAULT}</Button>
-          <BackToDefault moduleId={moduleId} pageId={answer.page.id} />
-        </>
+        <Button size="sm" variant="outline" onClick={() => onCompare('default')}>{COMPARE_WITH_DEFAULT}</Button>
+      )}
+      {((changeable && answer.source === 'workspace') || withdrawable) && (
+        <BackToDefault moduleId={moduleId} pageId={answer.page.id} />
       )}
     </div>
   )
@@ -61,6 +63,7 @@ export function PageChangeBar({ moduleId, answer, records }: PageChangeBarProps)
   const role = useWorkspace().workspace?.role
   const [editing, setEditing] = useState(false)
   const [comparing, setComparing] = useState<CompareAgainst | null>(null)
+  const manager = answer.can_change || (!!role && MANAGER_ROLES.has(role))
   const lockedForManager = answer.locked && !!role && MANAGER_ROLES.has(role)
   const quiet = !answer.can_change && !answer.waiting && !answer.stale && answer.source === 'default' && !lockedForManager
   if (quiet) return null
@@ -70,12 +73,12 @@ export function PageChangeBar({ moduleId, answer, records }: PageChangeBarProps)
         <span data-testid="page-source">{answer.source === 'workspace' ? SOURCE_WORKSPACE : SOURCE_DEFAULT}</span>
       </p>
       {answer.stale && <p className="text-sm text-foreground" data-testid="page-stale">{answer.stale}</p>}
-      {answer.newer_default && <p className="text-sm text-foreground">{NEWER_DEFAULT}</p>}
+      {answer.newer_default && manager && <p className="text-sm text-foreground">{NEWER_DEFAULT}</p>}
       {lockedForManager && <p className="text-sm text-foreground">{LOCKED_SENTENCE}</p>}
       {answer.waiting && (
         <WaitingNotice moduleId={moduleId} pageId={answer.page.id} waiting={answer.waiting} onCompare={() => setComparing('waiting')} />
       )}
-      <Actions answer={answer} moduleId={moduleId} onEdit={() => setEditing(true)} onCompare={setComparing} />
+      <Actions answer={answer} moduleId={moduleId} manager={manager} onEdit={() => setEditing(true)} onCompare={setComparing} />
       {editing && <PageEditor moduleId={moduleId} answer={answer} records={records} onClose={() => setEditing(false)} />}
       {comparing && <PageCompare moduleId={moduleId} pageId={answer.page.id} against={comparing} onClose={() => setComparing(null)} />}
     </div>

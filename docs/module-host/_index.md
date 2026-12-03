@@ -273,12 +273,13 @@ A field is optional unless it says `required`. A field marked `sensitive` is cov
 | Any other server key | Refused | Refused |
 
 - **A sensitive field's value** is served to a caller who may change the type, to a manager's export and to the module's own key. For anyone else it is left out of the record and named in its `withheld` list.
+- **A caller who may change a type but not read it** gets the record back with its data withheld: the record's id, type and times, and every field named in `withheld`.
 - **Every write leaves an audit row** in the same transaction: who (a person, or the module by its key), the module's id, the type, the record's id, what was done and the names of the fields it changed. Never a value. A write whose audit row cannot be written does not happen.
 - **A refusal** is a 404 for a module, a type, an action or a record that is not there; a 403 with a sentence when the role or key does not allow it; a 409 with the reason while the module's state forbids the write; a 422 naming the field when the data breaks the type.
 
 ### Keeping and removing
 
-- A record younger than its type's `keep_days` cannot be deleted: not one at a time, not by an action, not by deleting the module's data. The refusal names the rule and the day it ends. Erasing the whole workspace still removes it.
+- A record younger than its type's `keep_days` cannot be deleted: not one at a time, not by deleting the module's data. The refusal names the rule and the day it ends. Erasing the whole workspace still removes it.
 - A record older than its type's `remove_after_days` is removed by a daily job. It leaves one audit row for each workspace, module and type, saying how many.
 - Both are 1 to 36,500 days. When both are set, `remove_after_days` is not less than `keep_days`.
 
@@ -296,12 +297,12 @@ All under `/api/modules/{module_id}`.
 | `PATCH /records/{type}/{record_id}` | Changes the fields in `{data}`; a null removes an optional field. The whole record is checked again |
 | `DELETE /records/{type}/{record_id}` | Removes it |
 | `POST /records/{type}/{record_id}/actions/{action}` | Runs a declared action on the record |
-| `POST /records-export` | Body `{cursor?}`. The module's records in this workspace, for a manager, at most 500 at a time in a fixed order; `cursor` continues. The last page marks the export as taken |
+| `POST /records-export` | Body `{cursor?}`. The module's records in this workspace, for a manager, at most 500 at a time in a fixed order; `cursor` continues, and a cursor from another export is refused. The last page marks the export as taken |
 | `DELETE /records` | Deletes every record of the module in this workspace |
 
 ### Export, and deleting a module's data
 
-- **The export** answers `{module, version, exported_at, types, records, next_cursor}`. The answer with no `next_cursor` marks the export as taken.
+- **The export** answers `{module, version, exported_at, types, records, next_cursor}`. It holds every record as it is stored, sensitive values included. The server remembers when an export started, and a cursor from another export is refused. The answer with no `next_cursor` marks the export as taken.
 - **`DELETE /records`** is for the workspace's owner, who has just signed in again, and who has taken an export that finished after the newest change to any of the module's records here. Otherwise it is refused with the reason.
 - It works in any state of the module. It deletes records only: never an audit row, and never a record its type's `keep_days` still holds. The answer is `{deleted, kept}`.
 - Settings → Modules offers the export, and, to the owner, the delete after an export.

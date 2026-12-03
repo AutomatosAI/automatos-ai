@@ -36,8 +36,9 @@ const SORTABLE_TYPES: ReadonlySet<string> = new Set(['text', 'number', 'date', '
 const CREATED_AT = 'created_at'
 const DEFAULT_ORDER = 'desc'
 
-function sortOptions(type: RecordTypeView): readonly SelectOption[] {
-  const fields = type.fields.filter((field) => SORTABLE_TYPES.has(field.type))
+/** A sensitive field is not offered to filter or sort by, unless the page already uses it there (so it can be turned off). */
+function sortOptions(type: RecordTypeView, current: string): readonly SelectOption[] {
+  const fields = type.fields.filter((field) => SORTABLE_TYPES.has(field.type) && (!field.sensitive || field.name === current))
   return [
     { value: NO_SORT_VALUE, label: SORT_NONE },
     { value: CREATED_AT, label: SORT_BY_ADDED },
@@ -82,7 +83,9 @@ function Columns({ list, type, apply }: ControlsProps) {
 
 function Filters({ list, type, apply }: ControlsProps) {
   const filters = list.filters ?? []
-  const fields = type.fields.filter((field) => FILTER_TYPES.has(field.type))
+  const fields = type.fields.filter(
+    (field) => FILTER_TYPES.has(field.type) && (!field.sensitive || filters.includes(field.name)),
+  )
   if (fields.length === 0) return null
   return (
     <fieldset className="space-y-1">
@@ -121,7 +124,7 @@ function Sort({ list, type, apply }: ControlsProps) {
     <div className="space-y-1">
       <p className="text-xs font-medium text-foreground">{SORT_HEADING}</p>
       <div className="flex flex-wrap gap-2">
-        <NativeSelect label={SORT_HEADING} value={by} options={sortOptions(type)} onChange={choose} className="w-48" />
+        <NativeSelect label={SORT_HEADING} value={by} options={sortOptions(type, by)} onChange={choose} className="w-48" />
         <NativeSelect
           label="Sort order"
           value={order}
