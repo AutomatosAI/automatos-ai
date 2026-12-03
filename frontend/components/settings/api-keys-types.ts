@@ -39,7 +39,8 @@ export interface ApiKeyOut extends KeyFollowUpFields {
 export interface AddKeyPayload {
   provider: string
   api_key: string
-  display_name: string
+  /** Optional: the key card sends none (the route names the key itself). */
+  display_name?: string
   /** The key's own endpoint, for providers that take one (Azure, #873). */
   base_url?: string
   /** The workspace an organization-level Anthropic key bills (wrkspc_…). */

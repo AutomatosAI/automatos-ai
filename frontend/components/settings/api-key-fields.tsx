@@ -52,6 +52,8 @@ interface ApiKeyFieldProps {
   onChange: (value: string) => void
   /** The provider's trial, rate-limit and setup notes, shown under the key. */
   notes: string[]
+  /** The input's test id (the key card's own, PRD-287 D12). */
+  testId?: string
 }
 
 /** The key input, labelled optional where the provider's key may be empty, with the provider's notes. */
@@ -66,6 +68,8 @@ export function ApiKeyField(props: ApiKeyFieldProps) {
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         autoComplete="off"
+        spellCheck={false}
+        data-testid={props.testId}
       />
       {props.notes.length > 0 && (
         <div className="space-y-1" data-testid="provider-notes">
