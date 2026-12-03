@@ -71,7 +71,6 @@ from tests.test_prd251w1_socials_package import (  # noqa: E402
     _rolled_back,
     _skills_manifest,
     _workspace,
-    model_as_the_template,
 )
 
 DIRECTOR_PERSONA = next(s["custom_persona_prompt"] for s in SOCIALS_AGENTS if s["slug"] == DIRECTOR)
@@ -91,6 +90,16 @@ def _marketplace_agent(**overrides):
     )
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+def model_as_the_template(monkeypatch):
+    """The copy's model rule (``services.agent_install_model``, PRD-287 US-404) reads a real session; these
+    clone tests' sessions are mocks, so here the copy keeps the template's configuration and model."""
+    import services.agent_install_model as aim
+
+    monkeypatch.setattr(aim, "installed_agent", lambda db, ws, template, configuration: aim.InstalledAgent(
+        dict(configuration), template.model_config,
+        aim.ModelOutcome(code=aim.CODE_TEMPLATE_MODEL, provider=None, model_id=None, message="")))
 
 
 def _session_finding(row):
@@ -119,6 +128,17 @@ def test_a_clone_keeps_a_shared_persona(monkeypatch):
     db = _session_finding(SimpleNamespace(id=persona_id))
     cloned, _name = ci.clone_agent_to_workspace(db, uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
     assert cloned.persona_id == persona_id
+
+
+def test_a_clone_keeps_the_marketplace_agents_persona(monkeypatch):
+    # Moved from test_prd251w1_socials_package: any db mock, the persona lookup answers a row.
+    monkeypatch.setattr(agent_quota, "require_agent_room", lambda db, workspace_id: None)
+    model_as_the_template(monkeypatch)
+    persona_id = uuid.uuid4()
+    cloned, _name = ci.clone_agent_to_workspace(MagicMock(), uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
+    assert cloned.custom_persona_prompt == DIRECTOR_PERSONA
+    assert cloned.use_custom_persona is True and cloned.persona_id == persona_id
+    assert cloned.owner_type == "workspace" and cloned.cloned_from_id == 11
 
 
 # ---------------------------------------------------------------------------
