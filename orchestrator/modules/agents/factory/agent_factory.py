@@ -60,6 +60,15 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
 from core.agent_statuses import INACTIVE_AGENT_STATUSES, MODULE_PAUSED_STATUS  # noqa: E402 (one definition: PRD-286's app lists read it too)
 
 
+def _paused_by_its_module(db_agent: Any) -> bool:
+    """PRD-290 D4: an agent its module paused is never activated (activation writes ``active``, which would undo
+    the pause); its run is refused by ``_inactive_refusal``."""
+    paused = str(db_agent.status or "").strip().lower() == MODULE_PAUSED_STATUS
+    if paused:
+        logger.warning("Agent %s is paused while its module is off; not activated", db_agent.id)
+    return paused
+
+
 # Lazy imports (avoid circular deps)
 
 def get_monitoring_service():
@@ -764,10 +773,7 @@ class AgentFactory:
             if not db_agent:
                 self.logger.error(f"Agent {agent_id} not found in database")
                 return None
-            if str(db_agent.status or "").strip().lower() == MODULE_PAUSED_STATUS:  # PRD-290 D4: never un-paused here
-                self.logger.warning("Agent %s is paused while its module is off; not activated", agent_id)
-                return None
-            if self._runs_as_cli_session(db_agent, agent_id):
+            if _paused_by_its_module(db_agent) or self._runs_as_cli_session(db_agent, agent_id):
                 return None
 
             effective_ws_id = self._effective_workspace(workspace_id, db_agent)
