@@ -546,7 +546,7 @@ Every story ships with the test that fails without it. CI is the gate.
 - **US-401: The owner's limit** (D2).
   - [x] Off by default; with it off, no save reads `workspace_models` for choosing.
   - [x] With it on, the model saves and Auto's tools refuse a model outside the list, and the popup lists only the list.
-  - [x] With it on, a call by an agent on a model outside the list is refused with the reason (D21). The check is `model_limit_call.refuse_outside_the_limit`; its one line in `LLMManager._credit_gate` lands when the Wave 4 lanes are combined.
+  - [x] With it on, a call by an agent on a model outside the list is refused with the reason (D21). The check is `model_limit_call.refuse_outside_the_limit`, which `LLMManager._credit_gate` asks through `core/llm/call_checks.py`, beside the check for a model with no row.
   - [x] Switching it on, and taking a model off the list, name the agents that would stop and offer to move them first.
   - [x] An editor cannot change the switch or the list.
 - **US-402: A first key moves Auto** (D8, R13, R14).
