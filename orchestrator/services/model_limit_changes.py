@@ -30,8 +30,8 @@ from core.llm.own_server_models import as_uuid
 from core.models import Agent
 from core.models.workspaces import Workspace
 from services import model_limit, model_limit_call
-from services.model_choice import CONFIG_MODEL_ID, CONFIG_PROVIDER, current_route
-from services.workspace_default_model import workspace_default_route
+from services.model_choice import CONFIG_MODEL_ID, CONFIG_PROVIDER
+from services.workspace_default_model import agent_runs_on, runs_on_own_model, workspace_default_route
 
 logger = logging.getLogger(__name__)
 
@@ -83,14 +83,6 @@ class Plan:
     agents: Tuple[Any, ...]
 
 
-def agent_route(agent: Any) -> model_limit.Route:
-    """The route ``agent`` runs on: its own model, else the install's default (as the factory gives it)."""
-    provider, model_id = current_route(getattr(agent, "model_config", None))
-    if not model_id:
-        provider, model_id = new_agent_model.default_route()
-    return model_limit.route_of(provider, model_id)
-
-
 def stopping_agents(db: Session, workspace_id: Any,
                     allowed: Optional[FrozenSet[model_limit.Route]]) -> List[Tuple[Any, AgentOnModel]]:
     """This workspace's agents that would stop under ``allowed`` (None: the limit is off, nobody stops),
@@ -99,9 +91,10 @@ def stopping_agents(db: Session, workspace_id: Any,
         return []
     agents = (db.query(Agent).filter(Agent.workspace_id == as_uuid(workspace_id))
               .order_by(Agent.name, Agent.id).all())
+    default = new_agent_model.default_route() if any(not runs_on_own_model(a.model_config) for a in agents) else None
     stopping = []
     for agent in agents:
-        provider, model_id = agent_route(agent)
+        provider, model_id = model_limit.route_of(*agent_runs_on(agent.model_config, default))
         if is_cli_agent(agent.configuration) or model_limit.allows(allowed, provider, model_id):
             continue
         stopping.append((agent, AgentOnModel(agent_id=agent.id, name=agent.name, provider=provider,
@@ -208,6 +201,6 @@ def carry_out(db: Session, workspace_id: Any, plan: Plan, move_agents: bool,
 
 __all__ = [
     "AgentOnModel", "DefaultModel", "LimitChangeRefused", "MOVE_FAILED", "MoveRefused", "NOTHING_CHANGED",
-    "NO_MOVE", "Plan", "StopPreview", "agent_route", "carry_out", "move_agent", "plan_for", "plan_removal",
+    "NO_MOVE", "Plan", "StopPreview", "carry_out", "move_agent", "plan_for", "plan_removal",
     "plan_switch", "set_switch", "stopping_agents",
 ]

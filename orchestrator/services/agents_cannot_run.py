@@ -36,9 +36,10 @@ from core.llm.own_server_models import as_uuid
 from core.models import Agent
 from core.models.core import LLMModel
 from services import model_limit, provider_access
-from services.model_choice import Reason, current_route, refusal_sentence
+from services.model_choice import Reason, refusal_sentence
 from services.model_fallback import CallState, call_state
 from services.orchestrator_auto_agent import is_workspace_auto
+from services.workspace_default_model import agent_runs_on, runs_on_own_model
 
 REASON_NOT_CALLABLE = "not_callable"
 REASON_KEY_REFUSED = provider_access.REASON_KEY_REFUSED
@@ -102,19 +103,13 @@ def workspace_agents(db: Session, workspace_id: Any) -> List[Tuple[Any, AgentMod
         return []
     rows = db.query(Agent).filter(Agent.workspace_id == workspace).order_by(Agent.name, Agent.id).all()
     rows = [agent for agent in rows if not is_cli_agent(agent.configuration)]
-    default = new_agent_model.default_route() if any(not _own_route(agent)[1] for agent in rows) else None
+    needs_default = any(not runs_on_own_model(agent.model_config) for agent in rows)
+    default = new_agent_model.default_route() if needs_default else None
     return [(agent, _named(agent, default)) for agent in rows]
 
 
-def _own_route(agent: Any) -> model_limit.Route:
-    provider, model_id = current_route(getattr(agent, "model_config", None))
-    return provider or "", model_id or ""
-
-
 def _named(agent: Any, default: Optional[Tuple[str, str]]) -> AgentModel:
-    provider, model_id = _own_route(agent)
-    if not model_id and default is not None:
-        provider, model_id = default
+    provider, model_id = agent_runs_on(agent.model_config, default)
     slug, name = model_limit.route_of(provider, model_id)
     return AgentModel(agent_id=agent.id, name=agent.name, is_auto=is_workspace_auto(agent), provider=slug,
                       model_id=name)
