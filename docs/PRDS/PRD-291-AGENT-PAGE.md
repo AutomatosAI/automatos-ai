@@ -348,7 +348,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | Story | Done when |
 |---|---|
 | US-301 Tools & Integrations | No number cards, in both styles. |
-| US-302 Knowledge Base | No number cards. The Processing tab carries the two counts. |
+| US-302 Knowledge Base | No number cards. The Processing tab's label carries one count, the documents that are not finished, and the tab's own page lists them by the same rule (§4.11). |
 | US-303 The old logs route | `GET /api/agents/{id}/logs` and its client call are deleted. Nothing reads them after Wave 1. |
 | US-304 Dead fields | §4.11's list is gone from the screens, the API, the schemas and the seeds. |
 | US-305 Words | Auto's ops skill, the API description and the docs name the new places. |

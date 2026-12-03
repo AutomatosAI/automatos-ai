@@ -13,7 +13,4 @@ export interface BackendDocument {
   // F086: how much of the file's text the knowledge base holds
   kept_pct?: number
   partial?: boolean
-  // read by the Last Sync card
-  created_at?: string
-  updated_at?: string
 }

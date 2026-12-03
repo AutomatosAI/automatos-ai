@@ -16,8 +16,8 @@ import { keptOneOf, useKeptChoice } from './use-kept-choice'
 interface DocumentsSectionProps {
   /** The documents under the page's team filter. */
   readonly documents: BackendDocument[]
-  /** Studio's number cards and team filter, drawn at the top of this section; null where Classic draws them above. */
-  readonly overview: ReactNode
+  /** Studio's team filter, drawn at the top of this section; null where Classic draws it above the sections. */
+  readonly teamFilterBar: ReactNode
   readonly upload: DocumentUpload
   readonly onOpenUpload: () => void
   /** False for a viewer (workspace-provider's read-only flag). */
@@ -30,7 +30,7 @@ interface DocumentsSectionProps {
  * it was while the page stayed mounted; a kept tab that is not one of the six opens Library. The provider opened and
  * the search result picked live here, so they hold while the person stays in the section and reset on a move.
  */
-export function DocumentsSection({ documents, overview, upload, onOpenUpload, canEdit }: DocumentsSectionProps) {
+export function DocumentsSection({ documents, teamFilterBar, upload, onOpenUpload, canEdit }: DocumentsSectionProps) {
   const [keptTab, setTab] = useKeptChoice('documents-tab', useWorkspace().workspace?.id)
   const tab = keptOneOf(keptTab, DOCUMENT_TAB_IDS, DEFAULT_DOCUMENT_TAB)
   const [provider, setProvider] = useState<OpenedProvider | null>(null)
@@ -39,8 +39,8 @@ export function DocumentsSection({ documents, overview, upload, onOpenUpload, ca
 
   return (
     <div className="space-y-6">
-      {/* Studio (PRD-244): the Documents section owns the stats and the team filter that describe it. */}
-      {overview}
+      {/* Studio (PRD-244): the Documents section owns the team filter that scopes it. */}
+      {teamFilterBar}
       {provider !== null ? (
         <DocumentProviderView
           provider={provider}

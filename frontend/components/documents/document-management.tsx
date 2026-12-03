@@ -11,7 +11,7 @@ import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useDocuments } from '@/hooks/use-document-api'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 
-import { DocumentsOverview } from './sections/documents-overview'
+import { DocumentsTeamFilter } from './sections/documents-team-filter'
 import { KnowledgeHeadActions } from './sections/knowledge-head-actions'
 import { KnowledgeSectionBody } from './sections/knowledge-section-body'
 import { KnowledgeSectionRow } from './sections/knowledge-section-row'
@@ -30,8 +30,9 @@ const KNOWLEDGE_AREA = 'knowledge-base'
  * Knowledge Graph and Memory is navigation. The row of the five sections is drawn only where the chrome on screen
  * does not draw the menu's sub-entries (O2, US-206); where it is drawn, each is a link to its address.
  *
- * This shell draws the head, the documents' number cards and team filter (Classic above the sections, Studio inside
- * Documents, PRD-244), the optional row and the section. Each section's body is its own file under `./sections/`.
+ * This shell draws the head, the documents' team filter (Classic above the sections, Studio inside Documents, PRD-244),
+ * the optional row and the section. Each section's body is its own file under `./sections/`. The page has no number
+ * cards (PRD-291 §4.11, D1): the Documents section's Processing tab carries the count of unfinished documents.
  * The page mounts again on every move between sections, so the chosen team, the open tab inside Documents and inside
  * Database, and the chosen database source are kept per workspace for as long as the app is open
  * (`./sections/use-kept-choice.ts`), as they were while the page stayed mounted; and the sections' entrance plays on
@@ -57,8 +58,8 @@ export function DocumentManagement() {
   // The sections' entrance plays on arriving in the Knowledge Base, not on a move between its sections.
   const entrance = useAreaEntrance(KNOWLEDGE_AREA)
 
-  const documentsOverview = (
-    <DocumentsOverview documents={typedDocuments} teamFilter={teamFilter} onTeamFilterChange={setTeamFilter} />
+  const teamFilterBar = (
+    <DocumentsTeamFilter documents={typedDocuments} teamFilter={teamFilter} onTeamFilterChange={setTeamFilter} />
   )
 
   return (
@@ -84,8 +85,8 @@ export function DocumentManagement() {
         />
       </div>
 
-      {/* Classic keeps its order: the page's stats and the team filter above the sections. */}
-      {!isStudio && documentsOverview}
+      {/* Classic keeps its order: the team filter above the sections. */}
+      {!isStudio && teamFilterBar}
 
       <motion.div
         initial={entrance ? { opacity: 0, y: 20 } : false}
@@ -97,7 +98,7 @@ export function DocumentManagement() {
         <KnowledgeSectionBody
           section={section}
           documents={typedDocuments}
-          overview={isStudio ? documentsOverview : null}
+          teamFilterBar={isStudio ? teamFilterBar : null}
           upload={upload}
           onOpenUpload={openUpload}
           canEdit={canEdit}
