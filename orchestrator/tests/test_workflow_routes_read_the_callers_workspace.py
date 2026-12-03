@@ -9,7 +9,10 @@ request context and touch only the caller's workspace's runs and workflows: a ru
 of another workspace is not found. ``POST /{id}/execute-advanced`` runs a named
 agent only when it may serve the caller's workspace, and with none named picks the
 workspace's own first active agent. ``GET /stats/dashboard`` counts only the
-caller's workspace's workflows and agents.
+caller's workspace's workflows and agents, and ``GET /templates/recommended`` is
+built from them alone. A new workflow's name and a duplicate's name are checked
+against the caller's workspace's names, and a new workflow's named agents are the
+workspace's own agents or the platform's system agents.
 
 The route-table tests are database-free. The others run on Postgres
 (``db_session``, rolled back after each test), because their subject is which rows
@@ -45,6 +48,7 @@ ROUTES_READING_THE_CALLER = (
     ("GET", "/api/workflows/executions/{execution_id}"),
     ("POST", "/api/workflows/executions/{execution_id}/cancel"),
     ("DELETE", "/api/workflows/cleanup/old"),
+    ("GET", "/api/workflows/templates/recommended"),
 )
 
 
@@ -227,3 +231,58 @@ def test_the_dashboard_counts_only_the_callers_workflows_and_agents(shops):
     assert (overview["draft_workflows"], overview["archived_workflows"]) == (0, 0)
     assert [(t["type"], t["count"]) for t in stats["workflow_types"]] == [("General", 1)]
     assert stats["performance"]["agent_utilization"] == 50.0
+
+
+# ── the recommended templates ───────────────────────────────────────────────
+
+def test_the_recommended_templates_read_only_the_callers_workflows(shops):
+    for name in ("Rival intake", "Rival returns"):
+        _workflow(shops.db, shops.theirs, name, category="Rival")
+
+    answer = workflows.get_recommended_workflow_templates(ctx=_ctx(shops.ours), db=shops.db)
+
+    insights = answer["usage_insights"]
+    assert (insights["total_workflows"], insights["most_popular_category"]) == (1, "General")
+    assert answer["recommended_templates"] == []
+
+
+# ── creating and duplicating workflows ──────────────────────────────────────
+
+def _create(shops, body):
+    return workflows.create_workflow(ctx=_ctx(shops.ours), workflow_data=body, db=shops.db)
+
+
+def test_a_new_workflow_may_take_a_name_only_another_workspace_uses(shops):
+    created = _create(shops, {"name": "Rival stock check"})
+    assert created["name"] == "Rival stock check"
+
+
+def test_a_new_workflow_may_not_take_a_name_its_own_workspace_uses(shops):
+    with pytest.raises(HTTPException) as refused:
+        _create(shops, {"name": "Weekly stock check"})
+    assert refused.value.status_code == 400
+
+
+def test_a_named_agent_of_another_workspace_is_not_attached(shops):
+    their_agent = _agent(shops.db, shops.theirs, "Rival Stock Clerk")
+    our_agent = _agent(shops.db, shops.ours, "Stock Clerk")
+    system_agent = shops.db.execute(text(
+        "INSERT INTO agents (name, agent_type, workspace_id, status, is_system_agent, configuration) "
+        "VALUES ('Harbour Ledger Helper', 'system', NULL, 'active', TRUE, CAST('{}' AS json)) RETURNING id")).scalar()
+
+    created = _create(shops, {"name": "Nightly till report",
+                              "agents": ["Rival Stock Clerk", "Stock Clerk", {"name": "Harbour Ledger Helper"}]})
+
+    attached = {row[0] for row in shops.db.execute(
+        text("SELECT agent_id FROM workflow_agents WHERE workflow_id = :w"), {"w": created["id"]})}
+    assert their_agent not in attached
+    assert attached == {our_agent, system_agent}
+
+
+def test_a_duplicate_takes_the_first_copy_name_its_own_workspace_does_not_use(shops):
+    _workflow(shops.db, shops.theirs, "Weekly stock check (Copy)")
+
+    duplicate = workflows.duplicate_workflow(workflow_id=shops.our_workflow, duplicate_data=None,
+                                             ctx=_ctx(shops.ours), db=shops.db)
+
+    assert duplicate["name"] == "Weekly stock check (Copy)"

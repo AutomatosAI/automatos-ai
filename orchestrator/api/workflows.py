@@ -637,7 +637,11 @@ def _create_workflow_row(db: Session, ctx: RequestContext, workflow_data: Dict[s
 
 
 def _create_workflow_agents(db: Session, workflow: Workflow, agents: List[Any]) -> None:
-    """Associate the named agents with the new workflow (create_workflow)."""
+    """Associate the named agents with the new workflow (create_workflow).
+
+    A name matches the agents that may serve the workflow's workspace: the workspace's own
+    agents and the platform's system agents (the rule of ``core.security.workspace_scope``).
+    """
     # Handle both string names and dict objects
     agent_names = []
     for agent in agents:
@@ -648,7 +652,11 @@ def _create_workflow_agents(db: Session, workflow: Workflow, agents: List[Any]) 
     
     if agent_names:
         # Get agent objects by name
-        agent_objects = db.query(Agent).filter(Agent.name.in_(agent_names)).all()
+        agent_objects = db.query(Agent).filter(
+            Agent.name.in_(agent_names),
+            or_(Agent.workspace_id == workflow.workspace_id,
+                and_(Agent.workspace_id.is_(None), Agent.is_system_agent.is_(True))),
+        ).all()
         workflow.agents.extend(agent_objects)
         db.commit()
 
@@ -679,8 +687,8 @@ def create_workflow(
         if not name:
             raise HTTPException(status_code=400, detail="Workflow name is required")
 
-        # Check if workflow with this name already exists
-        existing = db.query(Workflow).filter(Workflow.name == name).first()
+        # Check if this workspace already has a workflow with this name
+        existing = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id, Workflow.name == name).first()
         if existing:
             raise HTTPException(status_code=400, detail=f"Workflow with name '{name}' already exists")
 
@@ -705,13 +713,14 @@ def create_workflow(
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Error creating workflow: {e}")
+    except Exception:
+        logger.exception("Error creating workflow")
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
 
 def _duplicate_workflow_name(db: Session, original: Workflow, duplicate_data: Optional[Dict[str, Any]]) -> str:
-    """The duplicate's name: the one asked for, else the first free "<name> (Copy[ n])" (duplicate_workflow)."""
+    """The duplicate's name: the one asked for, else the first "<name> (Copy[ n])" the original's
+    workspace does not use yet (duplicate_workflow)."""
     # Generate new name
     if duplicate_data and duplicate_data.get("name"):
         new_name = duplicate_data["name"]
@@ -724,7 +733,9 @@ def _duplicate_workflow_name(db: Session, original: Workflow, duplicate_data: Op
         
         counter = 1
         new_name = f"{base_name} (Copy)"
-        while db.query(Workflow).filter(Workflow.name == new_name).first():
+        while db.query(Workflow).filter(
+            Workflow.workspace_id == original.workspace_id, Workflow.name == new_name
+        ).first():
             counter += 1
             new_name = f"{base_name} (Copy {counter})"
     return new_name
@@ -1320,11 +1331,12 @@ async def execute_workflow_with_progress(execution_id: int, options: Dict[str, A
 
 
 @router.get("/templates/recommended")
-def get_recommended_workflow_templates(db: Session = Depends(get_db)):
-    """Get recommended workflow templates based on system usage"""
+def get_recommended_workflow_templates(ctx: RequestContext = Depends(get_request_context_hybrid),
+                                       db: Session = Depends(get_db)):
+    """Recommended workflow templates, built from the caller's workspace's own workflows"""
     try:
-        # Get existing workflows to analyze patterns
-        workflows = db.query(Workflow).all()
+        # Get this workspace's workflows to analyze patterns
+        workflows = db.query(Workflow).filter(Workflow.workspace_id == ctx.workspace_id).all()
         
         # Analyze common patterns
         common_agents = {}
@@ -1375,6 +1387,6 @@ def get_recommended_workflow_templates(db: Session = Depends(get_db)):
             "last_updated": datetime.now().isoformat()
         }
         
-    except Exception as e:
-        logger.error(f"Error getting recommended templates: {e}")
+    except Exception:
+        logger.exception("Error getting recommended templates")
         raise HTTPException(status_code=500, detail="Internal server error")
