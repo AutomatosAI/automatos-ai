@@ -30,6 +30,9 @@ name: browser-e2e
 # button, and the Play specs check it and the host's AI label (and its copy in the host's own layer).
 # PRD-288 Wave 2 added the module host and the menu core serves (the module page, lib/menu, lib/modules, the
 # modules components, the module and menu routes and services): the @smoke reload spec and the @modules spec read them.
+# PRD-288 Wave 3 added the records and described-page code (components and lib of described-pages, the records
+# and pages routes, services/described_pages; the hooks fall under hooks/use-*.ts, services/module_host is listed
+# already): specs/described-page.spec.ts (@modules) reads them.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -102,6 +105,8 @@ on:
       - "frontend/lib/theme-sdk/**"
       - "frontend/lib/menu/**"
       - "frontend/lib/modules/**"
+      - "frontend/components/described-pages/**"
+      - "frontend/lib/described-pages/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -129,9 +134,12 @@ on:
       - "orchestrator/api/admin_themes.py"
       - "orchestrator/api/modules.py"
       - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/module_records.py"
+      - "orchestrator/api/module_pages.py"
       - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
+      - "orchestrator/services/described_pages/**"
       - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
@@ -179,6 +187,8 @@ on:
       - "frontend/lib/theme-sdk/**"
       - "frontend/lib/menu/**"
       - "frontend/lib/modules/**"
+      - "frontend/components/described-pages/**"
+      - "frontend/lib/described-pages/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -206,9 +216,12 @@ on:
       - "orchestrator/api/admin_themes.py"
       - "orchestrator/api/modules.py"
       - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/module_records.py"
+      - "orchestrator/api/module_pages.py"
       - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
+      - "orchestrator/services/described_pages/**"
       - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
