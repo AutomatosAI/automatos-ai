@@ -2,6 +2,8 @@
 
 /** PRD-291 §4.3 — the Custom persona's prompt, with its character count and, when Save would refuse, why. */
 import { Textarea } from '@/components/ui/textarea'
+import { READABLE_CLASS } from '../../tab-layout'
+import { PROMPT_WIDTH_CLASS } from './persona-layout'
 import { CUSTOM_HINT, CUSTOM_LABEL, CUSTOM_PLACEHOLDER, characterCount, startsFrom } from './persona-copy'
 
 const FIELD_ID = 'agent-custom-persona'
@@ -21,9 +23,9 @@ export interface CustomPersonaFieldProps {
 export function CustomPersonaField({ value, startedFrom, refusal, onChange }: CustomPersonaFieldProps) {
   const describedBy = refusal ? `${HINT_ID} ${REFUSAL_ID}` : HINT_ID
   return (
-    <div className="flex flex-col gap-2">
+    <div className={`flex flex-col gap-2 ${PROMPT_WIDTH_CLASS}`}>
       <label htmlFor={FIELD_ID} className="text-[13px] font-medium text-foreground">{CUSTOM_LABEL}</label>
-      <p id={HINT_ID} className="text-xs text-muted-foreground">{CUSTOM_HINT}</p>
+      <p id={HINT_ID} className={`text-xs text-muted-foreground ${READABLE_CLASS}`}>{CUSTOM_HINT}</p>
       <Textarea
         id={FIELD_ID}
         rows={FIELD_ROWS}

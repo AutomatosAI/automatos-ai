@@ -116,3 +116,31 @@ export function toggled<T>(ids: ReadonlySet<T>, id: T): ReadonlySet<T> {
 export function assignedTokens<K>(rows: readonly { readonly id: K; readonly tokens: number }[], on: ReadonlySet<K>): number {
   return rows.filter((row) => on.has(row.id)).reduce((sum, row) => sum + row.tokens, 0)
 }
+
+/** What the Skills filter reads of a row. */
+interface Filterable<K> {
+  readonly id: K
+  readonly name: string
+  readonly description: string | null
+}
+
+/** True when the filter would hide something: some text once trimmed, or "On only". */
+export function isFiltering(text: string, onOnly: boolean): boolean {
+  return onOnly || text.trim() !== ''
+}
+
+/**
+ * The rows the Skills filter shows (D31): those whose name or description holds the text, anywhere, whatever
+ * the case and the spaces around it; and, with `onOnly`, only the ones that are on. A view only: it changes
+ * nothing about which rows are on.
+ */
+export function filterRows<K, R extends Filterable<K>>(
+  rows: readonly R[], on: ReadonlySet<K>, text: string, onOnly: boolean,
+): readonly R[] {
+  const needle = text.trim().toLowerCase()
+  return rows.filter((row) => {
+    if (onOnly && !on.has(row.id)) return false
+    if (needle === '') return true
+    return row.name.toLowerCase().includes(needle) || (row.description ?? '').toLowerCase().includes(needle)
+  })
+}

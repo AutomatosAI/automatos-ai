@@ -2,6 +2,7 @@
 
 /** PRD-291 §4.3 — the three Persona choices: No persona, Predefined, Custom. */
 import { cn } from '@/lib/utils'
+import { READABLE_CLASS, TileGrid } from '../../tab-layout'
 import { SECTION_HEADING } from '../../tab-parts'
 import { MODE_HINTS, MODE_LABELS, PERSONA_LEAD, PERSONA_TITLE } from './persona-copy'
 import { PERSONA_MODES } from './persona-model'
@@ -16,8 +17,8 @@ export function PersonaModePicker({ mode, onChange }: PersonaModePickerProps) {
   return (
     <fieldset className="flex flex-col gap-3 border-0 p-0">
       <legend className={cn('mb-1.5', SECTION_HEADING)}>{PERSONA_TITLE}</legend>
-      <p className="mb-1.5 text-xs text-muted-foreground">{PERSONA_LEAD}</p>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <p className={`mb-1.5 text-xs text-muted-foreground ${READABLE_CLASS}`}>{PERSONA_LEAD}</p>
+      <TileGrid testId="persona-mode-grid">
         {PERSONA_MODES.map((option) => (
           <label
             key={option}
@@ -42,7 +43,7 @@ export function PersonaModePicker({ mode, onChange }: PersonaModePickerProps) {
             </span>
           </label>
         ))}
-      </div>
+      </TileGrid>
     </fieldset>
   )
 }

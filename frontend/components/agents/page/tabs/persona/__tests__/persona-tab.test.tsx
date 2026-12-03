@@ -180,6 +180,48 @@ describe('PersonaTab, editing', () => {
   })
 })
 
+const VIEWPORT_CLASS = /(^|\s)(sm|md|lg|xl|2xl):/
+
+describe('PersonaTab, layout (PRD-291 §4.9a)', () => {
+  it('draws the ways of choosing as a tile grid with no viewport breakpoint class', async () => {
+    await renderTab()
+    const grid = screen.getByTestId('persona-mode-grid')
+    expect(grid.style.gridTemplateColumns).toContain('auto-fill')
+    expect(grid.className).not.toMatch(VIEWPORT_CLASS)
+    expect(grid.querySelectorAll('input[type="radio"]')).toHaveLength(3)
+  })
+
+  it('draws the personas as a tile grid, and an open one takes a row of its own', async () => {
+    await renderTab()
+    fireEvent.click(screen.getByLabelText('Predefined'))
+    const grid = screen.getByTestId('persona-grid')
+    expect(grid.tagName).toBe('UL')
+    expect(grid.style.gridTemplateColumns).toContain('auto-fill')
+    expect(grid.className).not.toMatch(VIEWPORT_CLASS)
+    expect(screen.getAllByTestId('persona-row')).toHaveLength(2)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show system prompt' })[1])
+    expect(screen.getAllByTestId('persona-row')[1].className).toContain('col-span-full')
+  })
+
+  it('holds the custom prompt to the editing width and its hint to the readable one, with no 720px cap', async () => {
+    answer(CUSTOM)
+    await renderTab()
+    const field = screen.getByLabelText('Custom persona prompt').closest('div') as HTMLElement
+    expect(field.className).toContain('max-w-[60rem]')
+    expect(field.querySelector('#agent-custom-persona-hint')?.className).toContain('max-w-prose')
+    expect(screen.getByTestId('agent-tab-persona').outerHTML).not.toContain('max-w-[720px]')
+  })
+
+  it('holds a viewer to the same widths', async () => {
+    world.canEdit = false
+    answer(CLERK)
+    await renderTab()
+    const section = screen.getByTestId('persona-read-prompt').closest('section') as HTMLElement
+    expect(section.className).toContain('max-w-[60rem]')
+    expect(screen.getByTestId('agent-tab-persona').outerHTML).not.toContain('max-w-[720px]')
+  })
+})
+
 describe('PersonaTab, before the read answers', () => {
   it('registers no part while the read has not answered', async () => {
     answer(PENDING)

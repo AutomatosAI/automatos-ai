@@ -4,6 +4,7 @@
 import { useState } from 'react'
 
 import { cn } from '@/lib/utils'
+import { TileGrid } from '../../tab-layout'
 import { ALL_CATEGORIES, FILTER_LABEL, LIST_FAILED, LIST_LOADING, noPersonasIn } from './persona-copy'
 import { filterPersonas, personaCategories } from './persona-model'
 import type { PersonaSummary } from './persona-model'
@@ -66,7 +67,7 @@ export function PersonaList({ list, selectedId, prompts, onSelect }: PersonaList
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{noPersonasIn(category)}</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <TileGrid as="ul" testId="persona-grid">
           {rows.map((persona) => (
             <PersonaRow
               key={persona.id}
@@ -78,7 +79,7 @@ export function PersonaList({ list, selectedId, prompts, onSelect }: PersonaList
               onToggleOpen={() => toggleOpen(persona.id)}
             />
           ))}
-        </ul>
+        </TileGrid>
       )}
     </div>
   )

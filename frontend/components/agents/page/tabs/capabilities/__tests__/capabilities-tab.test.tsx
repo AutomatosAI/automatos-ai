@@ -200,10 +200,81 @@ describe('CapabilitiesTab, for a viewer', () => {
   it('reads On or Off as words and has no switch', async () => {
     world.canEdit = false
     await renderTab()
-    expect(screen.queryByRole('switch')).toBeNull()
+    // The only switch a viewer has is the filter's own "On only" (view state, saves nothing).
+    expect(screen.getAllByRole('switch').map((item) => item.getAttribute('id'))).toEqual(['agent-skills-on-only'])
     expect(within(row('Invoice reader')).getByTestId('capability-word')).toHaveTextContent('On')
     expect(within(row('Converter')).getByTestId('capability-word')).toHaveTextContent('Off')
     expect(within(row('Brand voice')).getByTestId('capability-word')).toHaveTextContent('Off')
     expect(world.api.put).not.toHaveBeenCalled()
+  })
+})
+
+describe('CapabilitiesTab, layout (PRD-291 §4.9a)', () => {
+  it('puts the plugins in the side, the skills in the main, and the side first in the document', async () => {
+    await renderTab()
+    const side = screen.getByTestId('tab-side')
+    const main = screen.getByTestId('tab-main')
+    expect(within(side).getByText('Invoice reader')).toBeInTheDocument()
+    expect(within(side).queryByText('Brand voice')).toBeNull()
+    expect(within(main).getByText('Brand voice')).toBeInTheDocument()
+    expect(within(main).queryByText('Invoice reader')).toBeNull()
+    expect(side.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws the skills as a tile grid, keeps the footnote after both, and has no 720px cap', async () => {
+    await renderTab()
+    expect(within(screen.getByTestId('tab-main')).getByTestId('tile-grid').tagName).toBe('UL')
+    const footnote = screen.getByRole('link', { name: 'Skills' }).closest('p') as HTMLElement
+    expect(screen.getByTestId('tab-columns').compareDocumentPosition(footnote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('agent-tab-capabilities').outerHTML).not.toContain('max-w-[720px]')
+  })
+})
+
+describe('CapabilitiesTab, the Skills filter (D31)', () => {
+  const countOf = () => screen.getByRole('heading', { name: 'Skills' }).parentElement as HTMLElement
+
+  it('says how many skills are shown of how many while text narrows them', async () => {
+    await renderTab()
+    expect(countOf()).toHaveTextContent('2 in the workspace')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: '  BRAND ' } })
+    expect(screen.queryByText('Approval policy')).toBeNull()
+    expect(screen.getByText('Brand voice')).toBeInTheDocument()
+    expect(countOf()).toHaveTextContent('1 of 2')
+  })
+
+  it('says so on one line when nothing matches, and the plugins are not touched', async () => {
+    await renderTab()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'zzz' } })
+    expect(screen.getByText('No skill matches.')).toBeInTheDocument()
+    expect(countOf()).toHaveTextContent('0 of 2')
+    expect(screen.getByText('Invoice reader')).toBeInTheDocument()
+  })
+
+  it('"On only" shows the skills that are on and never saves anything', async () => {
+    await renderTab()
+    fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
+    expect(screen.getByText('Approval policy')).toBeInTheDocument()
+    expect(screen.queryByText('Brand voice')).toBeNull()
+    expect(countOf()).toHaveTextContent('1 of 2')
+    expect(world.api.post).not.toHaveBeenCalled()
+    expect(world.api.put).not.toHaveBeenCalled()
+    expect(world.api.delete).not.toHaveBeenCalled()
+  })
+
+  it('still saves a switch while a filter is active', async () => {
+    await renderTab()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
+    await press('Brand voice')
+    expect(world.api.post).toHaveBeenCalledWith('/api/agents/12/skills', [8])
+    expect(within(row('Brand voice')).getByText('Saved')).toBeInTheDocument()
+  })
+
+  it('keeps a skill that failed to save in view with its message', async () => {
+    world.api.post.mockRejectedValue(new Error('down'))
+    await renderTab()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
+    await press('Brand voice')
+    expect(within(row('Brand voice')).getByText(NOT_SAVED)).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'false')
   })
 })
