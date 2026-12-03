@@ -127,7 +127,9 @@ class _WritesDB:
         self.executed, self.commits = [], 0
 
     def execute(self, *args):
+        """Each write recorded; a refusal's write over ``works`` changed the row (PRD-287 US-406)."""
         self.executed.append(args)
+        return SimpleNamespace(rowcount=1)
 
     def commit(self):
         self.commits += 1
@@ -166,9 +168,12 @@ def test_a_check_inside_its_deadline_writes_its_state(monkeypatch, stored_as_is)
         return key_check.ApiKeyValidation(valid=False, message="Invalid key: refused", failure=key_check.FAILED_KEY)
 
     monkeypatch.setattr(key_check, "validate_provider_key", _refused)
+    told = []
+    monkeypatch.setattr("core.llm.model_notice.tell_key_refused", lambda db, key_id, ws: told.append((key_id, ws)))
     db = _WritesDB()
 
     assert key_refusals.check_and_record(db, _saved_row()) == "refused"
     ((_statement, values),) = db.executed
     assert (values["id"], values["workspace_id"], values["check_status"]) == (7, "ws-deadline", "refused")
     assert db.commits == 1
+    assert told == [(7, "ws-deadline")]  # PRD-287 US-406: the refusal changed a key that worked

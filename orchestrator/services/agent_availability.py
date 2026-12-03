@@ -30,6 +30,9 @@ CREDIT_OUT = ("Can't run now: your AI credit ran out. Top up the AI provider acc
               "CLI session agent.")
 NO_HOST = "Can't run now: no CLI host is online to run it. Start the CLI host on the computer it is paired with."
 NO_CLI_FOR_IT = "Can't run now: {why}"
+# PRD-287 US-501: what platform_list_agents / platform_get_agent carry when an agent's model stops it
+# (modules/tools/discovery/agent_model_state.py); read here into ``can_run`` and ``why``.
+MODEL_CANNOT_RUN = "model_cannot_run"
 # A run's credit failure, in the words it is stored in (core.llm.credit), old and new.
 _CREDIT_FAILURES = ("Your AI credit ran out%", "The AI provider's account ran out of credit%")
 _CREDIT_OUT_SQL = text(
@@ -131,9 +134,15 @@ def _can_run(db: Session, workspace_id: Any, agents: List[Any]) -> List[Any]:
     def one(agent: Any) -> Any:
         if not isinstance(agent, dict):
             return agent
-        why = {"why": reasons[agent["id"]]} if agent.get("id") in reasons else {}
-        return with_last_run({**agent, "can_run": agent.get("id") not in reasons, **why}, ran)
+        why = reasons.get(agent.get("id")) or _model_reason(agent)
+        return with_last_run({**agent, "can_run": why is None, **({"why": why} if why else {})}, ran)
     return [one(a) for a in agents]
+
+
+def _model_reason(agent: Mapping[str, Any]) -> Any:
+    """Why the agent's model stops it (PRD-287 US-501, ``MODEL_CANNOT_RUN``), or None."""
+    stopped = agent.get(MODEL_CANNOT_RUN)
+    return (stopped.get("reason") or None) if isinstance(stopped, Mapping) else None
 
 
 def _as_configured(listed: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -174,4 +183,4 @@ def _reasons(db: Session, workspace_id: Any, agents: Iterable[Any]) -> Dict[int,
         return {}
 
 
-__all__ = ["CREDIT_OUT", "NO_HOST", "ai_credit_out", "says_who_can_run", "why_unavailable", "with_unavailable"]
+__all__ = ["CREDIT_OUT", "MODEL_CANNOT_RUN", "NO_HOST", "ai_credit_out", "says_who_can_run", "why_unavailable", "with_unavailable"]

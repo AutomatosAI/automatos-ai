@@ -239,8 +239,10 @@ def register_agents_actions(registry: ActionRegistry) -> None:
                 "model_id": {
                     "type": "string",
                     "description": (
-                        "New LLM model ID, as platform_list_workspace_models lists it "
-                        f"(e.g. '{DEFAULT_LLM_MODEL}'). An id the catalog does not have is refused."
+                        "New LLM model ID, as platform_list_llms lists it "
+                        f"(e.g. '{DEFAULT_LLM_MODEL}'). An id the catalog does not have is refused, and so "
+                        "is a model this workspace cannot call; the answer says when the key card would "
+                        "open it."
                     ),
                 },
                 "system_prompt": {

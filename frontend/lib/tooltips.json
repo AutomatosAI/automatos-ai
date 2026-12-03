@@ -166,10 +166,6 @@
           "text": "Encourages the agent to talk about new topics rather than staying on the same subject. Unlike frequency penalty, this applies equally whether a token appeared once or many times. Higher values push for more diverse content.",
           "docLink": "/agents/configuration",
           "example": "0.0 = stay focused | 0.6 = balanced | 1.5 = explore many topics"
-        },
-        "fallback_model": {
-          "text": "A backup model that kicks in if the primary model is unavailable, rate-limited, or returns an error. Useful for reliability — pick a cheaper, faster model as fallback.",
-          "docLink": "/agents/configuration"
         }
       },
       "heartbeat": {
@@ -428,7 +424,7 @@
   "marketplace": {
     "page": {
       "title": "Community Marketplace",
-      "description": "Discover and install agents, recipes, tools, LLMs, and capability packages."
+      "description": "Discover and install agents, recipes, tools and capability packages."
     },
     "stats": {
       "total_items": {
@@ -452,16 +448,6 @@
       "install": {
         "text": "Install this agent into your workspace. It comes pre-configured with a tuned prompt, model recommendation, and skill set.",
         "docLink": "/marketplace/agents"
-      }
-    },
-    "llms": {
-      "pricing": {
-        "text": "Cost per million tokens (input/output). Actual costs depend on usage — track them in Analytics → LLM & Costs.",
-        "docLink": "/analytics/llm-costs"
-      },
-      "context_window": {
-        "text": "Maximum token capacity for a single request. Larger windows handle more context but cost more.",
-        "docLink": "/marketplace/llms"
       }
     },
     "capabilities": {
@@ -611,10 +597,6 @@
       }
     },
     "llm": {
-      "provider": {
-        "text": "The AI company whose models power your orchestrator. OpenRouter recommended — gives access to 400+ models from all providers through a single API key.",
-        "docLink": "/settings/models"
-      },
       "model": {
         "text": "The specific AI model the orchestrator uses for routing, task decomposition, and chat. Larger models reason better but cost more and respond slower.",
         "docLink": "/settings/models"

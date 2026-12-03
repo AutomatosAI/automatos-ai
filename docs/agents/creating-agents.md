@@ -103,7 +103,7 @@ graph TD
     subgraph CodeSpace["Code Entity Space"]
         CF[CreateAgentModal]:::code
         AC[AGENT_CATEGORIES]:::code
-        MS[ModelSelector]:::code
+        MS[AgentModelField]:::code
         UT[AgentToolsPicker]:::code
         AR[AgentsRouter]:::code
         EM[EntityManager]:::code
@@ -131,7 +131,7 @@ graph TD
     AgentRoster["AgentRoster (frontend/components/agents/agent-roster.tsx)"]
     CreateAgentModal["CreateAgentModal (frontend/components/agents/create-agent-modal.tsx)"]
     AgentConstants["AGENT_CATEGORIES (frontend/lib/agent-constants.ts)"]
-    ModelSelector["ModelSelector (frontend/components/agents/model-selector.tsx)"]
+    AgentModelField["AgentModelField (frontend/components/agents/agent-model-field.tsx)"]
     AgentToolsPicker["AgentToolsPicker (frontend/components/agents/tools-picker/agent-tools-picker.tsx)"]
     useCreateAgent["useCreateAgent Hook (frontend/hooks/use-agent-api.ts)"]
     apiClient["apiClient (frontend/lib/api-client.ts)"]
@@ -144,7 +144,7 @@ graph TD
 
     AgentRoster -->|"Triggers creation"| CreateAgentModal
     CreateAgentModal -->|"Maps categories"| AgentConstants
-    CreateAgentModal -->|"Configures model"| ModelSelector
+    CreateAgentModal -->|"Configures model"| AgentModelField
     CreateAgentModal -->|"Renders the Tools tab"| AgentToolsPicker
     CreateAgentModal -->|"Calls mutateAsync"| useCreateAgent
     useCreateAgent -->|"POST /api/agents"| apiClient
@@ -201,9 +201,11 @@ Sources: [frontend/components/agents/create-agent-modal.tsx:87-95](), [frontend/
 
 ### Step 3: Model Configuration (PRD-15)
 
-LLM provider selection, base model identifiers, and generation parameters (such as `temperature`, `max_output_tokens`) are managed through the `ModelSelector` component backed by `getDefaultModelConfig()` [frontend/components/agents/create-agent-modal.tsx:82-82](). The `modelConfig` state holds these parameters [frontend/components/agents/create-agent-modal.tsx:82-82](), and changes are handled by `handleModelConfigChange` [frontend/components/agents/create-agent-modal.tsx:176-178](). The available models are fetched using the `useModels` hook [frontend/components/agents/create-agent-modal.tsx:104-104]().
+The model is chosen with the closed model field, `AgentModelField` [frontend/components/agents/agent-model-field.tsx](), the same one the configuration popup and page draw (PRD-287 US-303). It starts on the workspace's default model: the model Auto runs on in this workspace, which is the install's default while Auto follows it (`useWorkspaceModelConfig`, [frontend/components/agents/use-workspace-model-config.ts]()). Pressing it opens the model popup (`frontend/components/models/`): the catalogue read `GET /api/marketplace/llm/catalog`, searched on the server, grouped by provider, with the providers that have no working key last, each saying what a key would add. An owner or admin can add a key there without leaving the wizard. A pick stores the pair `{ model_id, provider }` (the provider that serves the call) in the `modelConfig` state through `handleModelConfigChange`; after the agent is created, the wizard saves it with `PUT /api/agents/{id}/model-config`, which refuses a model the workspace cannot call, or one outside the owner's limit while the limit is on, with the reason. The sampling parameters (`temperature`, max output tokens, top P and the penalties) sit below the field. There is no fallback model (PRD-287 D17).
 
-Sources: [frontend/components/agents/create-agent-modal.tsx:81-83](), [frontend/components/agents/create-agent-modal.tsx:176-178](), [frontend/components/agents/create-agent-modal.tsx:104-104]()
+An agent set to run as a CLI session (local edition, Runtime section) has no model field: one line says "This agent runs as a session on your machine. Its model is set there."
+
+Sources: [frontend/components/agents/create-agent-modal.tsx:81-83](), [frontend/components/agents/agent-model-field.tsx](), [frontend/components/models/README.md]()
 
 ### Step 4: Tools (Composio Integration)
 
@@ -227,7 +229,7 @@ Sources: [frontend/components/agents/create-agent-modal.tsx:108-130]()
 
 ### Agent Factory & Endpoints
 
-Server-side agent creation is handled by the `/api/agents` endpoint (`orchestrator/api/agents.py`) and specialized endpoints like `/api/agents/create-specialized` (`orchestrator/api/agent_endpoints.py`), which integrate with `AgentFactory` [orchestrator/api/agent_endpoints.py:32-88](). These layers validate incoming fields, associate skills through `_fetch_attachable_skills` [orchestrator/api/agents.py:104-123](), and trigger semantic indexing via `_reindex_agent_embedding` [orchestrator/api/agents.py:61-89]().
+Server-side agent creation is handled by the `/api/agents` endpoint (`orchestrator/api/agents.py`); the model the wizard picked is then saved with `PUT /api/agents/{id}/model-config` (`orchestrator/api/agent_endpoints.py`). These layers validate incoming fields, associate skills through `_fetch_attachable_skills` [orchestrator/api/agents.py:104-123](), and trigger semantic indexing via `_reindex_agent_embedding` [orchestrator/api/agents.py:61-89]().
 
 Sources: [orchestrator/api/agents.py:38-123](), [orchestrator/api/agent_endpoints.py:41-88]()
 

@@ -60,7 +60,7 @@ TOO_MANY = (f"This workspace has named {MAX_DEPLOYMENTS_PER_WORKSPACE} deploymen
             "Remove one it no longer uses first.")
 BASE_MODEL_REQUIRED = "Say which model this deployment runs, for example gpt-4o."
 # A deployment is named only on the workspace's own Azure key: its name and its model are the resource owner's.
-NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Model keys, with Use my key on, first."
+NO_OWN_KEY = "Add your own Azure OpenAI key in Settings → Models, with Use my key on, first."
 NO_OWN_KEY_KEYS_KEPT_TO_INSTALL = ("A deployment is named on a workspace's own Azure OpenAI key, and this "
                                    "install's administrator sets the keys.")
 
@@ -123,9 +123,10 @@ def deployment_values(base_model: str, entry: Optional[OpenRouterModelCache], si
     return {"model_family": base_model, "display_name": display_name, **size, **borrowed(entry)}
 
 
-def new_deployment_fields(model_id: str, values: Dict[str, Any], workspace_id: UUID) -> Dict[str, Any]:
+def new_deployment_fields(model_id: str, values: Dict[str, Any], workspace_id: Optional[UUID]) -> Dict[str, Any]:
     """Every column of a new deployment row: on the ``azure`` route, the deployment's name as Azure has
-    it, active, ``sourcing`` the registry kind, this workspace's."""
+    it, active, ``sourcing`` the registry kind, this workspace's; with no workspace, the install's (a
+    deployment a system admin names on the install's own Azure, ``core/llm/install_azure_deployments.py``)."""
     spec = registry.get_spec(AZURE)
     return {
         "provider": AZURE,

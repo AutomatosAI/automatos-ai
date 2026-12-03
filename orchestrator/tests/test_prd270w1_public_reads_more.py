@@ -1,4 +1,4 @@
-"""PRD-270 US-270-07b (§5.7, §8-Q9, K10) — the public Marketplace reads for plugins, skills and LLMs.
+"""PRD-270 US-270-07b (§5.7, §8-Q9, K10) — the public Marketplace reads for plugins and skills.
 
 ``GET /api/public/marketplace/{type}`` (``api/public_marketplace.py`` over ``services/marketplace_public/``)
 on Postgres, as US-270-07a's suite runs it: the real router on a mini FastAPI app with no request-context
@@ -7,19 +7,18 @@ reads every page, so rows the suite seeded are held to the same rules; the real 
 a fake Redis. Proven here:
 
 * each type's catalogue rows only: a pending, rejected or deactivated plugin, an inactive skill or a
-  workspace's own skill, an inactive LLM route never appear; one LLM item per route;
+  workspace's own skill never appear;
 * applications are no public type since PRD-286 Wave 2 (apps are a workspace's Tools page, not the
-  Marketplace): their read is a 404 like any type with no reader;
+  Marketplace), nor LLMs since PRD-287 (D4: models live on Settings → Models): each read is a 404 like
+  any type with no reader;
 * the allowlist, per type: a walk of every key, nested ones too, fails on any key outside ``fields.py``,
   on a scan or security report, an S3 bucket, path or key, a zip or source URL, and on any workspace,
   credential, connection, installed, enabled or API-key field in any spelling; no value of a column off
   the list (each holds a marker) reaches the body;
-* nothing of a workspace changes an answer: a skill enabled and a route installed in a workspace leave
-  every item as it was, and the member routes' connection, install and key-presence reads are never
-  called;
-* each type's plain facts (the plugin's category and author as a display
-  name, the skill's version, the route's provider, vendor, context window, price tier and capabilities);
-* the three answer through the route with US-270-07a's rules: stable pages and ``more``, the limit cap,
+* nothing of a workspace changes an answer: a skill enabled in a workspace leaves every item as it was,
+  and the member routes' connection reads are never called;
+* each type's plain facts (the plugin's category and author as a display name, the skill's version);
+* the two answer through the route with US-270-07a's rules: stable pages and ``more``, the limit cap,
   an empty page past the end, ``Cache-Control: public, max-age=300`` with a weak ETag and 304, 429 with
   ``Retry-After`` in the ``marketplace-public:ip`` bucket, 404 on a local edition before the limit counts.
 """
@@ -36,14 +35,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 
-import api.llm_marketplace as llm_marketplace
 import api.public_marketplace as public_api
 import api.public_rate_limit as rate_limit
 from api.widgets.rate_limit import RateLimitStore
 from config import config
 from core.composio.entity_manager import EntityManager
 from core.database.database import get_db
-from core.models.core import LLMModel, Skill, WorkspaceModel
+from core.models.core import Skill
 from core.models.marketplace_plugins import MarketplacePlugin, PluginCategory, WorkspaceEnabledSkill
 from services.marketplace_public import fields
 from services.marketplace_public.reads import READERS
@@ -51,7 +49,7 @@ from tests.test_prd264_content_provenance import _FakeRedis
 from tests.test_prd270w1_public_reads import _keys_anywhere, _spelling
 
 ROUTE = "/api/public/marketplace/"
-TYPES = ("plugins", "skills", "llms")
+TYPES = ("plugins", "skills")
 MARK = "PRD270-PRIVATE"
 TOP = 10 ** 9  # above any seeded row's count, so the test's rows lead the first page
 FORBIDDEN = {
@@ -69,7 +67,7 @@ STEMS = (
 # The tables each reader may name, and the workspace tables none may (its SQL is recorded as it runs).
 READS_FROM = {
     "plugins": {"marketplace_plugins", "plugin_categories"},
-    "skills": {"skills"}, "llms": {"llm_models"},
+    "skills": {"skills"},
 }
 WORKSPACE_TABLES = (
     "workspaces", "workspace_members", "workspace_enabled_skills", "workspace_enabled_plugins", "workspace_models",
@@ -82,8 +80,7 @@ PAGE_LIMIT, MAX_PAGES = 100, 100
 def engine():
     from core.database.database import get_database_url
 
-    tables = ("marketplace_plugins", "plugin_categories", "skills", "llm_models",
-              "workspace_enabled_skills", "workspace_models", "workspaces")
+    tables = ("marketplace_plugins", "plugin_categories", "skills", "workspace_enabled_skills", "workspaces")
     try:
         eng = create_engine(get_database_url(), pool_pre_ping=True)
         with eng.connect() as c:
@@ -156,20 +153,8 @@ def _skill(shop, name, active=True, workspace=False):
     ))
 
 
-def _route(shop, name, serving="openrouter", status="active", installs=TOP, prices=(0.002, 0.01), **extra):
-    return _add(shop, LLMModel(
-        provider="moonshotai", serving_provider=serving, model_id=extra.get("model_id", f"prd270-{shop.tag}/{name}"),
-        display_name=f"{name} {shop.tag}", model_family=f"{MARK}-family", context_window=128000,
-        capabilities=extra.get("capabilities", {"reasoning": "excellent"}), max_output_tokens=4096,
-        input_cost_per_1k_tokens=prices[0], output_cost_per_1k_tokens=prices[1], description=f"{name} reads long.",
-        status=status, recommended_for=[f"{MARK}-use"], sourcing="aggregator", tags=["long-context"],
-        category="general", install_count=installs, requires_plan=f"{MARK}-plan", external_id=f"{MARK}-external",
-    ))
-
-
 def _seed_every_type(shop):
-    return NS(plugin=_plugin(shop, "Closer kit", category=_category(shop)),
-              skill=_skill(shop, "brief-writing"), route=_route(shop, "Kimi"))
+    return NS(plugin=_plugin(shop, "Closer kit", category=_category(shop)), skill=_skill(shop, "brief-writing"))
 
 
 def _get(shop, kind, headers=None, **params):
@@ -193,10 +178,6 @@ def _pages(shop, kind):
 
 def _by_key(shop, kind):
     return {item["key"]: item for page in _pages(shop, kind) for item in page["items"]}
-
-
-def _route_key(route):
-    return f"{route.serving_provider}:{route.model_id}"
 
 
 @contextmanager
@@ -237,6 +218,17 @@ def test_applications_are_no_public_type(shop):
     assert not hasattr(fields, "APPLICATION_FIELDS")
 
 
+def test_llms_are_no_public_type(shop):
+    """PRD-287 (D4): models left the Marketplace for Settings → Models, so the public read of LLMs is
+    gone: a 404 like any type with no reader, and never cached."""
+    resp = _get(shop, "llms")
+    assert resp.status_code == 404 and resp.json()["detail"] == public_api.NO_SUCH_TYPE
+    assert resp.headers["cache-control"] == "no-store"
+    assert "llms" not in READERS and "llms" not in fields.ITEM_FIELDS
+    assert "capabilities" not in fields.NESTED_FIELDS
+    assert not hasattr(fields, "LLM_FIELDS") and not hasattr(fields, "LLM_CAPABILITY_FIELDS")
+
+
 def test_only_approved_active_plugins_appear(shop):
     listed = _plugin(shop, "Closer kit")
     hidden = [_plugin(shop, "Pending kit", approval="pending"), _plugin(shop, "Rejected kit", approval="rejected"),
@@ -251,18 +243,6 @@ def test_only_active_global_skills_appear_never_a_workspace_s_own(shop):
     ours = _skill(shop, "ours", workspace=True)
     skills = _by_key(shop, "skills")
     assert listed.name in skills and retired.name not in skills and ours.name not in skills
-
-
-def test_only_active_llm_routes_appear_one_item_per_route(shop):
-    openrouter = _route(shop, "Kimi")
-    nvidia = _route(shop, "Kimi NIM", serving="nvidia", model_id=openrouter.model_id)
-    retired = _route(shop, "Retired", status="deprecated")
-    routes = _by_key(shop, "llms")
-    assert _route_key(retired) not in routes
-    served = [routes[_route_key(route)] for route in (openrouter, nvidia)]
-    assert [(item["provider"], item["publisher"], item["vendor"]) for item in served] == [
-        ("openrouter", "OpenRouter", "moonshotai"), ("nvidia", "NVIDIA", "moonshotai"),
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -282,8 +262,6 @@ def test_every_key_of_every_answer_is_on_the_allowlist_and_nothing_private_leave
             assert set(page) == fields.ANSWER_FIELDS
             for item in page["items"]:
                 assert set(item) == fields.ITEM_FIELDS[kind], f"{kind}: {set(item) ^ fields.ITEM_FIELDS[kind]}"
-                for capability in item.get("capabilities", []):
-                    assert set(capability) == fields.LLM_CAPABILITY_FIELDS
             body = json.dumps(page, ensure_ascii=False)
             assert MARK not in body and MARK.lower() not in body, kind
 
@@ -293,13 +271,10 @@ def test_nothing_of_a_workspace_changes_an_answer(shop, monkeypatch):
     before = {kind: _by_key(shop, kind) for kind in TYPES}
     ws = _workspace(shop)
     _add(shop, WorkspaceEnabledSkill(workspace_id=ws, skill_id=seeded.skill.id))
-    _add(shop, WorkspaceModel(workspace_id=ws, model_id=seeded.route.id, is_active=True))
 
     def never(*args, **kwargs):
         raise AssertionError("a public read asked for a workspace's state")
 
-    for name in ("_get_installed_ids", "callable_providers"):
-        monkeypatch.setattr(llm_marketplace, name, never)
     for name in ("get_entity_by_workspace", "get_entity_connections"):
         monkeypatch.setattr(EntityManager, name, never)
     assert {kind: _by_key(shop, kind) for kind in TYPES} == before
@@ -322,9 +297,7 @@ def test_a_field_off_the_allowlist_is_refused_before_it_is_answered():
     with pytest.raises(fields.FieldNotAllowed, match="isConnected"):
         fields.display_item(fields.PLUGIN_FIELDS, key="p", name="Closer kit", isConnected=True)
     with pytest.raises(fields.FieldNotAllowed, match="isInstalled"):
-        fields.display_item(fields.LLM_FIELDS, key="openrouter:m", name="M", isInstalled=True)
-    with pytest.raises(fields.FieldNotAllowed, match="score"):
-        fields.allowed_item(fields.LLM_CAPABILITY_FIELDS, name="reasoning", rating="excellent", score=9)
+        fields.display_item(fields.SKILL_FIELDS, key="s", name="Brief", isInstalled=True)
 
 
 # ---------------------------------------------------------------------------
@@ -354,35 +327,8 @@ def test_a_skill_answers_its_name_as_key_and_its_version(shop):
     }
 
 
-def test_an_llm_route_answers_its_context_window_and_text_capabilities(shop):
-    route = _route(shop, "Kimi", capabilities={"reasoning": "excellent", "speed": 3, "": "x", "coding": " high "})
-    listed = _route(shop, "Listed", capabilities=["chat"])
-    routes = _by_key(shop, "llms")
-    item = routes[_route_key(route)]
-    assert item["name"] == route.display_name and item["contextWindow"] == 128000 and item["category"] == "general"
-    rated = sorted((c["name"], c["rating"]) for c in item["capabilities"])
-    assert rated == [("coding", "high"), ("reasoning", "excellent")]
-    assert item["tags"] == ["long-context"] and item["requiredApps"] == [] and item["icon"] is None
-    assert routes[_route_key(listed)]["capabilities"] == []
-
-
-@pytest.mark.parametrize("prices, model, tier", [
-    ((0.0, 0.0), "plain", "free"),
-    ((0.0004, 0.001), "plain", "budget"),
-    ((0.002, 0.01), "plain", "mid"),
-    ((0.01, 0.03), "plain", "premium"),
-    ((None, None), "anthropic/claude-haiku-5-5", "budget"),
-    ((None, None), "anthropic/claude-sonnet-5-5", "mid"),
-    ((None, None), "mystery", "unknown"),
-])
-def test_an_llm_route_s_price_tier_follows_the_member_catalogue(shop, prices, model, tier):
-    route = _route(shop, "Priced", prices=prices, model_id=f"prd270-{shop.tag}/{model}")
-    assert _by_key(shop, "llms")[_route_key(route)]["priceTier"] == tier
-    assert llm_marketplace._model_to_out(route).price_tier == tier  # the member card shows the same tier
-
-
 # ---------------------------------------------------------------------------
-# The route's rules, for the three types
+# The route's rules, for the two types
 # ---------------------------------------------------------------------------
 
 
@@ -391,9 +337,6 @@ def _top_three(shop, kind):
     if kind == "plugins":
         rows = [_plugin(shop, f"Top {rank}", enables=TOP + rank) for rank in range(3)]
         return [str(row.id) for row in rows[::-1]]
-    if kind == "llms":
-        rows = [_route(shop, f"Top {rank}", installs=TOP + rank) for rank in range(3)]
-        return [_route_key(row) for row in rows[::-1]]
     for rank in range(3):  # skills run by name: their place among the suite's is the collation's
         _skill(shop, f"stable-{rank}")
     return None
@@ -448,12 +391,12 @@ def test_the_cache_header_and_a_weak_etag_give_a_304_until_the_page_changes(shop
 def test_over_the_per_ip_limit_is_a_429_with_retry_after_in_the_shared_bucket(shop, monkeypatch):
     monkeypatch.setattr(config, "MARKETPLACE_PUBLIC_RATE_PER_MINUTE", 3)
     headers = {"X-Forwarded-For": "198.51.100.9"}
-    assert [_get(shop, kind, headers=headers).status_code for kind in TYPES[:3]] == [200, 200, 200]
-    refused = _get(shop, "llms", headers=headers)
+    assert [_get(shop, kind, headers=headers).status_code for kind in (*TYPES, TYPES[0])] == [200, 200, 200]
+    refused = _get(shop, TYPES[1], headers=headers)
     assert refused.status_code == 429
     assert int(refused.headers["retry-after"]) > 0 and refused.headers["cache-control"] == "no-store"
     assert len(shop.redis.z) == 1 and next(iter(shop.redis.z)).endswith(":marketplace-public:ip:198.51.100.9")
-    assert _get(shop, "llms", headers={"X-Forwarded-For": "198.51.100.10"}).status_code == 200
+    assert _get(shop, TYPES[1], headers={"X-Forwarded-For": "198.51.100.10"}).status_code == 200
 
 
 def test_the_local_edition_answers_404_before_the_limit_counts(shop, monkeypatch):

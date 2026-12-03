@@ -30,6 +30,11 @@ allows (``_LOCKED_KEYS``): Bedrock's to the install's own role, your own model s
 A provider that is BYO-key only in this edition never resolves from 2-5 (PRD-236).
 ``own_keys_only`` (PRD-265) stops at 1: a workspace whose credits can't pay for the
 platform's keys runs on its own keys or not at all.
+
+A workspace's own key its provider refused (``check_status`` ``refused``, PRD-287 D26, ``core.llm.refused_key``):
+where the edition bills, tier 1 refuses the call (``OwnKeyRefusedError``, a credit stop that names the key)
+and no later tier is tried; where it does not bill, a refused row is not usable, so the install's tiers
+answer as for a key that failed when saved. The state is a column of the row tier 1 already reads.
 """
 from __future__ import annotations
 
@@ -66,6 +71,15 @@ class OwnKeyLookupFailed:
     provider: str
 
 
+@dataclass(frozen=True)
+class RefusedOwnKey:
+    """The workspace's own key for ``provider``, switched on, is one its provider refused, where the edition
+    bills (elsewhere a refused row is not read as usable: ``usable_own_key_clauses``). ``key_name`` is the
+    name it was saved under, never the key."""
+    provider: str
+    key_name: str
+
+
 class OwnKeyUnreadable(RuntimeError):
     """The workspace's own key, read for the address saved with it, could not be read, for a provider
     whose calls are never sent elsewhere (your own model server, PRD-285 §5.6): there is no address to
@@ -78,18 +92,22 @@ class OwnKeyUnreadable(RuntimeError):
 
 def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = None,
                          agent_name: str = "", own_keys_only: bool = False) -> Optional[ResolvedKey]:
-    """The key that pays for ``provider_name``'s calls in ``workspace_id``, or None."""
+    """The key that pays for ``provider_name``'s calls in ``workspace_id``, or None.
+
+    Raises ``services.credits.routing.OwnKeyRefusedError`` where the edition bills and the workspace's own
+    key for the provider, switched on, is one its provider refused (PRD-287 D26): its calls stop there,
+    never moving to an install's key or the OpenRouter fallback."""
     from core.llm.model_policy_install import current_install_policy
 
     policy = current_install_policy()
     if names_its_key(policy):
         return locked_key(policy, provider_name, agent_name)
-    own_key_lookup_failed = False
-    if workspace_id:
-        byok = _own_key(db, provider_name, workspace_id)
-        own_key_lookup_failed = isinstance(byok, OwnKeyLookupFailed)
-        if byok is not None and not own_key_lookup_failed:
-            return byok
+    byok = _own_key(db, provider_name, workspace_id) if workspace_id else None
+    if isinstance(byok, ResolvedKey):
+        return byok
+    if isinstance(byok, RefusedOwnKey):
+        raise _refused(byok)
+    own_key_lookup_failed = isinstance(byok, OwnKeyLookupFailed)
     if own_keys_only:
         return None
     if own_key_lookup_failed and _stays_with_the_workspaces_choice(provider_name, agent_name):
@@ -103,6 +121,15 @@ def resolve_provider_key(db: Any, provider_name: str, *, workspace_id: Any = Non
     if platform is not None:
         return platform
     return _role_key(provider_name, agent_name, own_key_lookup_failed=own_key_lookup_failed)
+
+
+def _refused(refused: RefusedOwnKey) -> Exception:
+    """The credit stop a call refused for its own key raises: the sentence names the key (D26)."""
+    from core.llm.refused_key import refused_key_sentence
+    from services.credits.routing import OwnKeyRefusedError  # at call time: routing imports this module
+
+    logger.info("A workspace's own key for '%s' was refused by its provider: its calls stop here", refused.provider)
+    return OwnKeyRefusedError(refused_key_sentence(refused.provider, refused.key_name), provider=refused.provider)
 
 
 def _stays_with_the_workspaces_choice(provider_name: str, agent_name: str) -> bool:
@@ -135,23 +162,26 @@ def _own_key_names(provider_name: str) -> tuple:
     return (slug, provider_name)
 
 
-def _own_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKey, OwnKeyLookupFailed, None]:
-    """The workspace's own key under any of ``_own_key_names``: the first found wins; when
-    none is found and any lookup failed, ``OwnKeyLookupFailed``."""
+def _own_key(db: Any, provider_name: str,
+             workspace_id: Any) -> Union[ResolvedKey, RefusedOwnKey, OwnKeyLookupFailed, None]:
+    """The workspace's own key under any of ``_own_key_names``: the first found wins; when none is found,
+    a refused one (``RefusedOwnKey``), else, when any lookup failed, ``OwnKeyLookupFailed``."""
     failed: Optional[OwnKeyLookupFailed] = None
+    refused: Optional[RefusedOwnKey] = None
     for name in _own_key_names(provider_name):
         found = _byok_key(db, name, workspace_id)
         if isinstance(found, ResolvedKey):
             return found
+        refused = refused or (found if isinstance(found, RefusedOwnKey) else None)
         failed = failed or (found if isinstance(found, OwnKeyLookupFailed) else None)
-    return failed
+    return refused or failed
 
 
 def own_key(db: Any, provider_name: str, workspace_id: Any) -> Optional[ResolvedKey]:
     """The workspace's own key the resolver's first tier would use for ``provider_name``, decrypted,
     or None: none usable (a lock, ``WORKSPACE_KEYS_ALLOWED`` off, its switch off, no active row) or
-    unreadable (logged by ``_byok_key``). For a reader of the key's own account (the Analytics credit
-    card), so it reads exactly the key a call would."""
+    unreadable (logged by ``_byok_key``), or refused by its provider (a call would not use it, D26). For a
+    reader of the key's own account (the Analytics credit card), so it reads exactly the key a call would."""
     found = _own_key(db, provider_name, workspace_id)
     return found if isinstance(found, ResolvedKey) else None
 
@@ -228,13 +258,31 @@ def switched_on_providers(workspace: Any) -> frozenset:
 
 
 def usable_own_key_clauses(workspace_id: Any) -> tuple:
-    """The filter a workspace's own key row must pass to be used: this workspace's, and active.
+    """The filter a workspace's own key row must pass to be used: this workspace's, and active; where the
+    edition does not bill, also not refused by its provider, so the install's key takes over (PRD-287 D26).
+    Where it bills a refused row passes, so the call that would use it is refused naming it.
 
     The one place the state of a saved key joins the rule (PRD-287 R4): ``own_key_row`` and the
-    presence read (``services.provider_access``) both filter with it."""
+    presence read (``services.provider_access``) both filter with it, and order by ``own_key_order``."""
+    from core import editions
     from core.models.core import UserApiKey
+    from core.models.model_catalog_columns import KEY_REFUSED
 
-    return (UserApiKey.workspace_id == workspace_id, UserApiKey.is_active.is_(True))
+    usable = (UserApiKey.workspace_id == workspace_id, UserApiKey.is_active.is_(True))
+    if editions.current().billing:
+        return usable
+    return (*usable, UserApiKey.check_status != KEY_REFUSED)
+
+
+def own_key_order() -> tuple:
+    """The order the row a call uses is picked in: a key its provider did not refuse first, then the one
+    used last. So a refused key is picked only when every usable row of the provider is refused."""
+    from sqlalchemy import case
+
+    from core.models.core import UserApiKey
+    from core.models.model_catalog_columns import KEY_REFUSED
+
+    return (case((UserApiKey.check_status == KEY_REFUSED, 1), else_=0), UserApiKey.last_used_at.desc().nullslast())
 
 
 def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
@@ -262,21 +310,27 @@ def own_key_row(db: Any, provider_name: str, workspace_id: Any) -> Any:
         return None
     row = (db.query(UserApiKey)
            .filter(*usable_own_key_clauses(workspace_id), UserApiKey.provider == provider_name)
-           .order_by(UserApiKey.last_used_at.desc().nullslast()).first())
+           .order_by(*own_key_order()).first())
     if row is None:
         logger.info("BYOK enabled but no active key for '%s', falling through", provider_name)
     return row
 
 
-def _byok_key(db: Any, provider_name: str, workspace_id: Any) -> Union[ResolvedKey, OwnKeyLookupFailed, None]:
-    """The workspace's own key, when it has switched the override on for this provider;
+def _byok_key(db: Any, provider_name: str,
+              workspace_id: Any) -> Union[ResolvedKey, RefusedOwnKey, OwnKeyLookupFailed, None]:
+    """The workspace's own key, when it has switched the override on for this provider; ``RefusedOwnKey``
+    when that key is one its provider refused (read where the edition bills only), never decrypted;
     ``OwnKeyLookupFailed`` when it could not be read."""
+    from core.llm.refused_key import is_refused
+
     try:
         from core.credentials.encryption import get_encryption_service
 
         row = own_key_row(db, provider_name, workspace_id)
         if row is None:
             return None
+        if is_refused(row):
+            return RefusedOwnKey(provider=provider_name, key_name=getattr(row, "display_name", None) or "")
         logger.info("Resolved BYOK API key for '%s' workspace=%s", provider_name, workspace_id)
         return ResolvedKey(api_key=get_encryption_service().decrypt(row.encrypted_key), source="byok", is_byok=True,
                            provider=provider_name, base_url=getattr(row, "base_url", None) or None)
@@ -399,8 +453,9 @@ def locked_key(policy: Any, provider_name: str, agent_name: str = "") -> Optiona
 
 
 __all__ = [
-    "BYOK_OVERRIDES_KEY", "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "ResolvedKey",
-    "byok_endpoint", "carries_calls", "is_workload_identity", "locked_key", "names_its_key", "own_key_row",
-    "own_keys_readable", "resolve_provider_key", "switched_on_providers", "usable_own_key_clauses",
+    "BYOK_OVERRIDES_KEY", "SOURCE_WORKLOAD_IDENTITY", "OwnKeyLookupFailed", "OwnKeyUnreadable", "RefusedOwnKey",
+    "ResolvedKey", "byok_endpoint", "carries_calls", "is_workload_identity", "locked_key", "names_its_key",
+    "own_key_order", "own_key_row", "own_keys_readable", "resolve_provider_key", "switched_on_providers",
+    "usable_own_key_clauses",
     "with_workload_identity",
 ]

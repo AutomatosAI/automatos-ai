@@ -15,7 +15,7 @@ chat read instead, and the two drifted (alembic ``auto_soul_one_source_20261107`
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -38,8 +38,16 @@ LLM_KEYS = (
 ROUTE_KEYS = ("provider", "model_id")
 
 
+# The LLM block's flag for an Auto row still on the install's default (read only; a save ignores it).
+FOLLOWS_INSTALL_DEFAULT = "follows_install_default"
+
+
 def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
-    """The Auto agent's model_config as the LLM block GET and PUT return."""
+    """The Auto agent's model_config as the LLM block GET and PUT return, with whether the row
+    follows the install's default model (``auto_model_sync.is_inheriting``), so Settings can say
+    so (PRD-287 US-303). A save writes only ``LLM_KEYS``, so the flag never reaches the row."""
+    from core.llm.auto_model_sync import is_inheriting
+
     return {
         "provider": mc.get("provider", DEFAULT_LLM_PROVIDER),
         "model_id": mc.get("model_id", DEFAULT_LLM_MODEL),
@@ -51,6 +59,7 @@ def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
         "stop": mc.get("stop"),
         "timeout": mc.get("timeout"),
         "fallback_model_id": mc.get("fallback_model_id"),
+        FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }
 
 
@@ -100,6 +109,16 @@ def sync_auto_configuration(auto_agent: Agent, payload: Dict[str, Any]) -> None:
 
     auto_agent.configuration = {**(auto_agent.configuration or {}), **fields}
     flag_modified(auto_agent, "configuration")
+
+
+def auto_row(db: Session, workspace_id: Any) -> Optional[Agent]:
+    """The workspace's own Auto row, or None when it has not been seeded yet; never seeds one."""
+    return (
+        db.query(Agent)
+        .filter(Agent.slug == AUTO_SLUG.format(workspace_id=workspace_id), Agent.is_system_agent.is_(True),
+                Agent.workspace_id == workspace_id)
+        .first()
+    )
 
 
 def is_workspace_auto(agent: Any) -> bool:

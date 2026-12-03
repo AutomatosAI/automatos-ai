@@ -32,6 +32,9 @@ import {
 import { BOARD_HREF, QUESTIONS_HREF, SUGGESTED_HREF, questionIdHref, suggestionHref, ticketHref } from '@/lib/ticket-links'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 
+// PRD-287: where a workspace's keys and models are set (the Models tab of Settings).
+const MODELS_SETTINGS_PATH = '/settings?tab=models'
+
 // ---------------------------------------------------------------------------
 // Route mapping
 // ---------------------------------------------------------------------------
@@ -100,6 +103,10 @@ export function linkFor(row: NotificationRow): string | null {
     // PRD-286 US-505: an app's sign-in expired → its popup on Tools & Integrations, with Reconnect.
     case 'app_connection':
       return link_id ? toolsAppPath(link_id) : TOOLS_PATH
+    // PRD-287 US-406: a key in use stopped working, or a model agents are on was retired → Settings → Models.
+    case 'model_key':
+    case 'model':
+      return MODELS_SETTINGS_PATH
     default:
       return null
   }

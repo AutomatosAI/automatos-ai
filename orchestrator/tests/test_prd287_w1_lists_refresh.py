@@ -615,19 +615,14 @@ def _client(system_role: str, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from api import llm_marketplace, openrouter_marketplace
+    from api import llm_marketplace
     from core.auth.dependencies import RequestContext, UserContext
     from core.auth.hybrid import get_request_context_hybrid
     from core.database.database import get_db
-    from core.services import openrouter_sync_service
 
     monkeypatch.setattr(ProviderCatalogSync, "sync", lambda self, slug, **_k: {"provider": slug, "status": "completed"})
-    monkeypatch.setattr(openrouter_sync_service.OpenRouterSyncService, "run_full_sync",
-                        lambda self: {"status": "completed"})
-    monkeypatch.setattr(openrouter_sync_service.OpenRouterSyncService, "get_sync_history", lambda self, limit: [])
     app = FastAPI()
     app.include_router(llm_marketplace.router)
-    app.include_router(openrouter_marketplace.router)
     user = UserContext(id=f"u-{system_role}", email=f"{system_role}@example.test", system_role=system_role,
                        clerk_user_id=f"clerk_{system_role}")
     app.dependency_overrides[get_request_context_hybrid] = lambda: RequestContext(
@@ -641,8 +636,8 @@ def _client(system_role: str, monkeypatch):
     return TestClient(app, raise_server_exceptions=False)
 
 
-SYNC_ROUTES = (("POST", "/api/marketplace/llm/sync/nvidia"), ("POST", "/api/openrouter/sync"),
-               ("GET", "/api/openrouter/sync/history"))
+# PRD-287 US-306: the OpenRouter refresh is the catalogue's (``sync/openrouter``); ``/api/openrouter/*`` is gone.
+SYNC_ROUTES = (("POST", "/api/marketplace/llm/sync/nvidia"), ("POST", "/api/marketplace/llm/sync/openrouter"))
 
 
 def test_a_workspace_owner_who_is_not_a_system_admin_is_refused_on_every_sync_route(monkeypatch):

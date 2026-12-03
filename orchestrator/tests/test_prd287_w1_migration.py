@@ -3,7 +3,7 @@
 * The revision chains onto ``prd285_w4_models_per_workspace_20261202``; PRD-288 Wave 1's
   ``prd288_w1_module_host_20261202`` chains onto it, PRD-287 Wave 2's ``prd287_w2_suggested_model_20261202``
   onto that, PRD-289 Wave 1's ``prd289_w1_rooms_20261202`` onto that, and
-  ``messages_chat_created_index_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, the one head both head pins name
+  ``messages_chat_created_index_20261203`` onto that, and ``prd287_w4_key_tried_at_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, the one head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * US-102: ``user_api_keys`` gains ``check_status``, ``checked_at`` and ``check_message`` with
   ``ADD COLUMN IF NOT EXISTS``, what the model declares, so a database ``create_all`` built is already there.
@@ -40,7 +40,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
 CHILD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
-HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
+HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
@@ -93,8 +93,8 @@ def test_the_revision_chains_onto_prd285_w4_and_prd288_w1_chains_onto_it():
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, and PRD-287 Wave 2
     # prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1 prd289_w1_rooms_20261202 onto
-    # that, and messages_chat_created_index_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, so the one head is PRD-289
-    # Wave 4's (tests/test_prd289_w2_migration.py pins it).
+    # that, and messages_chat_created_index_20261203 onto that, and prd287_w4_key_tried_at_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, so the one head is PRD-289
+    # Wave 2's (tests/test_prd289_w2_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")

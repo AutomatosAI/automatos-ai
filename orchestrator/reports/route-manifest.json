@@ -1,5 +1,5 @@
 {
-  "route_count": 1098,
+  "route_count": 1085,
   "routes": [
     {
       "method": "GET",
@@ -279,15 +279,7 @@
     },
     {
       "method": "POST",
-      "path": "/api/agents/batch-create"
-    },
-    {
-      "method": "POST",
       "path": "/api/agents/bulk"
-    },
-    {
-      "method": "POST",
-      "path": "/api/agents/create-specialized"
     },
     {
       "method": "GET",
@@ -388,10 +380,6 @@
     {
       "method": "GET",
       "path": "/api/agents/{agent_id}/status"
-    },
-    {
-      "method": "POST",
-      "path": "/api/agents/{agent_id}/switch-model"
     },
     {
       "method": "POST",
@@ -639,6 +627,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/api-keys/{key_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/api-keys/{key_id}"
     },
     {
@@ -1830,38 +1822,6 @@
       "path": "/api/marketplace/llm/catalog"
     },
     {
-      "method": "GET",
-      "path": "/api/marketplace/llm/categories"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/compare"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/installed"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/installed-ids"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/models"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/models/{model_id:path}"
-    },
-    {
-      "method": "POST",
-      "path": "/api/marketplace/llm/models/{model_id:path}/install"
-    },
-    {
-      "method": "POST",
-      "path": "/api/marketplace/llm/models/{model_id:path}/uninstall"
-    },
-    {
       "method": "POST",
       "path": "/api/marketplace/llm/own-server/models"
     },
@@ -1876,10 +1836,6 @@
     {
       "method": "PATCH",
       "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/providers"
     },
     {
       "method": "GET",
@@ -2095,15 +2051,43 @@
     },
     {
       "method": "GET",
-      "path": "/api/models/"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/by-task/{task_type}"
+      "path": "/api/models/agents/cannot-run"
     },
     {
       "method": "POST",
-      "path": "/api/models/estimate-cost"
+      "path": "/api/models/agents/move"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/models/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/models/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/limit/models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/limit/models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/limit/models/remove"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/models/limit/switch"
     },
     {
       "method": "GET",
@@ -2112,18 +2096,6 @@
     {
       "method": "GET",
       "path": "/api/models/policy"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/providers/"
-    },
-    {
-      "method": "POST",
-      "path": "/api/models/recommend"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/stats/"
     },
     {
       "method": "DELETE",
@@ -2136,10 +2108,6 @@
     {
       "method": "GET",
       "path": "/api/models/where-calls-go"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/{model_id}"
     },
     {
       "method": "GET",
@@ -2208,26 +2176,6 @@
     {
       "method": "POST",
       "path": "/api/notifications/{notification_id}/read"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/models"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/providers"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/stats"
-    },
-    {
-      "method": "POST",
-      "path": "/api/openrouter/sync"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/sync/history"
     },
     {
       "method": "GET",

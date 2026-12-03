@@ -1,5 +1,5 @@
 /**
- * PRD-285 US-203: "Where model calls go", a read-only list in Settings -> Model keys.
+ * PRD-285 US-203: "Where model calls go", a read-only list in Settings -> Models.
  */
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

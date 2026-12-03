@@ -66,7 +66,6 @@ ALLOW_LIST: Set[str] = {
     # Marketplace installs — affect the workspace, not a specific agent.
     "platform_install_plugin",
     "platform_install_skill",
-    "platform_install_model",
     "platform_install_marketplace_agent",  # F151: REST agents:create, editor and up
     # Auto / orchestrator-only writes.
     "platform_send_notification",
