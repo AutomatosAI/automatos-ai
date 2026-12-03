@@ -1,10 +1,10 @@
 /**
  * SDK 1.7.0 (PRD-289 US-403) — conversations of several people and agents, additive only:
  *
- * - The host's SDK is 1.7.0 (shared-modules.json, the types package and contract.py's twin, held together by
- *   validator-parity.test.ts and types-match-runtime.test.ts).
+ * - The host's SDK meets 1.7.0 (shared-modules.json, the types package and contract.py's twin, held together by
+ *   validator-parity.test.ts and types-match-runtime.test.ts; the exact version is sdk-1.8.0.test.ts's).
  * - A theme built against the previous minor (`^1.6.0`) still loads: the loader's engines check admits it, and its
- *   manifest passes the host's validator. One that asks for a newer minor is still refused.
+ *   manifest passes the host's validator. The refusal of a newer minor moved to sdk-1.8.0.test.ts with the version.
  * - The new chat fields are optional and declared exactly as they run: a message with no `author` is still a valid
  *   HostChatMessage, and a conversation with no `kind` or `members` a valid HostChatConversation.
  * - The chat area reads /api/chat, which never answers a room, so its copies set none of them: a personal chat's
@@ -67,13 +67,13 @@ function reading(messages: ChatMessage[]): ControllerReading {
 const VIEW = { key: 'c1', chatId: 'c1', title: null, messages: [], awaitingReply: false } as unknown as ChatConversationView
 
 describe('SDK 1.7.0 — the version', () => {
-  it('is 1.7.0 on the host, in its SDK module and in its types package', () => {
+  it('is met on the host, in its SDK module and in its types package (1.8.0 moved all three on together)', () => {
     const typesPackage = JSON.parse(
       readFileSync(path.resolve(__dirname, '../../../packages/theme-sdk/package.json'), 'utf8'),
     ) as { version: string }
-    expect(sharedModules.sdkVersion).toBe('1.7.0')
-    expect(Runtime.SDK_VERSION).toBe('1.7.0')
-    expect(typesPackage.version).toBe('1.7.0')
+    expect(satisfiesSdkRange('^1.7.0', sharedModules.sdkVersion)).toBe(true)
+    expect(satisfiesSdkRange('^1.7.0', Runtime.SDK_VERSION)).toBe(true)
+    expect(typesPackage.version).toBe(Runtime.SDK_VERSION)
     expect(DECLARED_AS_IT_RUNS).toEqual([true, true, true, true, true])
     expect(ADDITIVE_ONLY).toEqual([true, true, true, true])
   })
@@ -89,12 +89,6 @@ describe('SDK 1.7.0 — a theme built against 1.6.0 still loads', () => {
     const result = validateManifest(manifestAsking(PREVIOUS_MINOR))
     expect(result.errors).toEqual([])
     expect(result.manifest).not.toBeNull()
-  })
-
-  it('still refuses a theme that asks for a newer minor', () => {
-    expect(satisfiesSdkRange('^1.8.0', Runtime.SDK_VERSION)).toBe(false)
-    const codes = validateManifest(manifestAsking('^1.8.0')).errors.map((error) => error.code)
-    expect(codes).toContain('ENGINES_MISMATCH')
   })
 })
 

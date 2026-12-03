@@ -1,5 +1,4 @@
 /** PRD-291 §4.3 — the Capabilities tab's words. */
-import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import { MARKETPLACE_PATH } from '@/lib/marketplace/return-after-sign-in'
 
 export const PLUGINS_TITLE = 'Capabilities'
@@ -55,5 +54,3 @@ export const SKILLS_MANAGED_ON = 'skills are managed on'
 export const SKILLS_LINK = 'Skills'
 
 export const MARKETPLACE_HREF = MARKETPLACE_PATH
-/** The Roster's Skills section; Wave 2 gives it its own address. */
-export const SKILLS_HREF = `${ROSTER_HREF}?tab=skills`

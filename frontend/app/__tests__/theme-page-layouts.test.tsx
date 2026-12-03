@@ -234,7 +234,13 @@ describe.each(LAYOUTS)('%s', (_seam, Layout, route, address) => {
 
 /** Per address on a layout's route: a query string, whether the link keeps the core page, the layout, its route. */
 const LINKS: ReadonlyArray<readonly [string, string, boolean, Layout, string]> = [
+  // PRD-291 §4.10: an old ?tab= link reaches the core page, which replaces it with the page's own address.
   ['/agents', 'tab=skills', true, AgentsLayout, '/agents'],
+  ['/agents', 'tab=org-chart', true, AgentsLayout, '/agents'],
+  // Org Chart and Skills are pages of their own beside the Roster: the core's, inside the theme's frame, always.
+  ['/agents/org-chart', '', true, AgentsLayout, '/agents'],
+  ['/agents/skills', '', true, AgentsLayout, '/agents'],
+  ['/agents/skills', 'tab=roster', true, AgentsLayout, '/agents'],
   ['/agents', 'agent=a1&panel=reports', true, AgentsLayout, '/agents'],
   ['/agents', 'agent=12', true, AgentsLayout, '/agents'],
   ['/agents', 'panel=reports', true, AgentsLayout, '/agents'],
@@ -261,6 +267,42 @@ describe('keepCorePage: a link into a surface only the core page has keeps it', 
     renderLayout(Layout, installedHost([route]))
     expect(screen.queryByTestId('core') !== null).toBe(keepsCore)
     expect(screen.queryByTestId('theme') !== null).toBe(!keepsCore)
+  })
+})
+
+/**
+ * PRD-291 §4.10 — the Knowledge Base sections' addresses under /documents (app/documents/[...section]/page.tsx),
+ * and an unknown one the page replaces with /documents. The layout wraps them too, but a page entry matches its
+ * route's segments exactly (routeMatches), so a theme's /documents page never draws there: the core page does,
+ * which draws the theme's frame through its own MainLayout.
+ */
+const KB_SECTION_ADDRESSES = [
+  '/documents/database',
+  '/documents/codegraph',
+  '/documents/knowledge-graph',
+  '/documents/memory',
+  '/documents/nowhere',
+]
+
+describe("app/documents/layout.tsx: the Knowledge Base sections' addresses (PRD-291 §4.10)", () => {
+  it("draws an installed theme's /documents page on /documents, as before", () => {
+    underInstalledTheme('/documents')
+    renderLayout(DocumentsLayout, installedHost(['/documents']))
+    expect(screen.getByTestId('theme')).toBeInTheDocument()
+    expect(screen.queryByTestId('core')).toBeNull()
+  })
+
+  it.each(KB_SECTION_ADDRESSES)("draws the core page, unchanged, on %s under a theme that registered /documents", (address) => {
+    const core = coreHtml()
+    underInstalledTheme(address)
+    expect(renderLayout(DocumentsLayout, installedHost(['/documents']))).toBe(core)
+    expect(screen.queryByTestId('theme')).toBeNull()
+  })
+
+  it.each(KB_SECTION_ADDRESSES)('draws the core page, unchanged, on %s with no theme', (address) => {
+    const core = coreHtml()
+    state.pathname = address
+    expect(renderLayout(DocumentsLayout)).toBe(core)
   })
 })
 

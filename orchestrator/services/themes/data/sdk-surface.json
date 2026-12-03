@@ -90,6 +90,7 @@
       "chatHref",
       "missionHref",
       "questionHref",
+      "resolveActiveNavChildId",
       "resolveActiveNavId",
       "ticketHref",
       "useCoreNav",

@@ -25,6 +25,13 @@ describe('asksBeforeLeaving', () => {
     expect(asks('/agents/new')).toBe(true)
   })
 
+  it('asks for Org Chart and Skills, which are pages of their own and never an agent (PRD-291 §4.10)', () => {
+    expect(asks('/agents/org-chart')).toBe(true)
+    expect(asks('/agents/skills')).toBe(true)
+    expect(asks(`${ORIGIN}/agents/skills`)).toBe(true)
+    expect(asks('/agents/skills', true, '/agents/new')).toBe(true)
+  })
+
   it("does not ask between this agent's tabs, by path or by full URL", () => {
     expect(asks('/agents/12')).toBe(false)
     expect(asks('/agents/12/heartbeat')).toBe(false)

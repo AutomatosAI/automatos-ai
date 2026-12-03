@@ -7,9 +7,11 @@
  */
 import Link from 'next/link'
 
+import { SKILLS_HREF } from '@/lib/agents/agent-address'
+
 import { useAgentPage } from '../agent-page-context'
 import {
-  MARKETPLACE_HREF, MARKETPLACE_LINK, MORE_IN, SAVES_AT_ONCE, SKILLS_HREF, SKILLS_LINK, SKILLS_MANAGED_ON,
+  MARKETPLACE_HREF, MARKETPLACE_LINK, MORE_IN, SAVES_AT_ONCE, SKILLS_LINK, SKILLS_MANAGED_ON,
 } from './capabilities/capabilities-copy'
 import { PluginList, SkillList } from './capabilities/capability-lists'
 import { useCapabilities } from './capabilities/use-capabilities'

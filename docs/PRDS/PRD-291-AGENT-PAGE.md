@@ -204,7 +204,9 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 
 ### 4.10 Sub-entries in the menu (Wave 2)
 
-`automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. A reader that does not know the field ignores it.
+`automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. An entry without sub-entries carries no `children` key, so every entry served today is unchanged. A reader that does not know the field ignores it: the web app's own parser builds each entry from the fields it names (`frontend/lib/menu/parse.ts`) **[T]**, so it has to be taught the field.
+
+**Which sub-entry is active.** The one whose `match` is the longest prefix of the address. So `/agents/org-chart` marks Org Chart, and `/agents`, `/agents/new` and an agent's page (`/agents/<id>`) mark Roster. The parent is marked as holding the active page, not as the active page itself.
 
 | Entry | Sub-entries |
 |---|---|
@@ -213,11 +215,11 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 | Knowledge Base | Documents `/documents`, Database `/documents/database`, CodeGraph `/documents/codegraph`, Knowledge Graph `/documents/knowledge-graph`, Memory `/documents/memory` |
 
 - **Studio's sidebar:** an entry with sub-entries shows a chevron. Pressing its name opens it and goes to its first sub-entry; the chevron only opens or closes. It opens by itself on one of its pages. The active sub-entry gets the fill; the parent gets none.
-- **The 56 rail:** such an icon carries a small corner mark. Pressing it, or Enter, or the right arrow, opens a small menu of its sub-entries beside the rail. Esc closes it and returns focus.
+- **The rail** (60 wide as built, `globals.css`; the canvas says 56): such an icon carries a small corner mark. Pressing it, or Enter, or the right arrow, opens a small menu of its sub-entries beside the rail. Esc closes it and returns focus.
 - **The classic rail and the phone menu** draw the same list, indented.
 - **Org Chart, Skills and the Knowledge Base sections become addresses.** `?tab=` on `/agents` redirects. Documents and Database keep their own tab rows inside the page.
-- **The theme SDK:** `CoreNavItem` gains `children`, and the SDK's version rises. A theme's frame that draws them needs nothing else.
-- **A theme that does not draw them yet** (O2): the core page keeps its tab row while such a theme is installed, so no page becomes unreachable.
+- **The theme SDK:** `CoreNavItem` gains `children` (each with `id`, `label`, `href`), and the SDK also says which sub-entry is active. The SDK's version rises from 1.7.0 to 1.8.0. A theme that asks for an earlier range still loads.
+- **A theme that does not draw them yet** (O2): the core page keeps its tab row while such a theme's frame is drawn, so no page becomes unreachable. The host cannot see what a frame draws **[T]** (no manifest field says), so the rule is by the SDK range the theme asks for: a theme whose range starts at 1.8.0 or later is taken to draw sub-entries, and the SDK's docs say a frame built for 1.8.0 must. Under any other theme's frame the tab row stays. Where the core's own chrome is drawn (no theme, or a theme below its minimum width), the sub-entries are drawn and the tab row is not.
 - **The kit's four themes** draw sub-entries in a kit change that follows the core merge.
 
 ### 4.11 Plain heads and clean-up (Wave 3)
@@ -270,6 +272,39 @@ Where the build differs from the sections above, or settles something they left 
 - Kept for Wave 3: the old logs route's client call.
 - The delete confirm read a field of a later version of the query library, so its button never locked while a delete ran. It does now.
 
+### 4.13 As built in Wave 2
+
+Where the build differs from §4.10, or settles something it left open. The menu's contract for any reader is `frontend/lib/menu/README.md`.
+
+**The served menu**
+- A sub-entry's id is `<entry id>/<slug>`: `agents/roster`, `agents/org-chart`, `agents/skills`, `kb/documents`, `kb/database`, `kb/codegraph`, `kb/knowledge-graph` and `kb/memory`. Each one's `match` is its own address.
+- An entry without sub-entries is served with no `children` key, never an empty list. The web app's parser reads an empty list as none, and one bad sub-entry refuses the whole document, as one bad entry does.
+- On an agent's own page (`/agents/<id>`, and `/agents/new`) Roster is the active sub-entry.
+- Modules get no sub-entries (US-207, O1). Nothing is built for them.
+
+**The menus**
+- The classic rail, folded to its icons (64 wide, its default), opens the same small menu of sub-entries as Studio's rail. §4.10 named it only for Studio's rail, but the pages drop their own tab rows wherever the core's chrome is drawn, so a folded classic rail would otherwise give no way to Org Chart, Skills or a Knowledge Base section.
+- On a folded rail, in both styles, the icon of an entry holding the page keeps the fill, because its sub-entries are not on screen to carry it. Expanded, the entry has no fill and the sub-entry has it, as §4.10 says.
+- The phone menu's chevron is a 44-pixel button and each sub-entry a 48-pixel row. The chevron only opens or closes the group and leaves the sheet open. Following a link closes the sheet.
+- A group the person closed stays closed while they move between that entry's own pages: close Agent Management on the Roster, open an agent, and it stays closed. It opens by itself again only when the person comes back to the entry from another one's pages. This is the same in all three menus.
+- On the folded classic rail, an icon's hover label is not drawn while that icon's small menu is open.
+
+**When the sub-entries count as drawn**
+- A page drops its own tab row only where the chrome on screen draws sub-entries. The rule is the one the chrome itself is drawn by (`frontend/lib/theme-host/chrome-on-screen.ts`), so the two cannot disagree.
+- A theme's frame is on screen when the theme is running and has a frame, and either the window is at least the theme's minimum width or the window is 1024 pixels or wider. Studio's desktop shell, which every installed theme has, draws the theme's frame from 1024 pixels. So a theme with a minimum width of 1280 has its frame on screen in a window of 1100. Under a frame, the row is dropped only if the theme asks for SDK 1.8.0 or later.
+- The core's own chrome is on screen with no theme, below 1024 pixels when that is also below the theme's minimum width, and when the theme failed or the app is in safe mode. There the row is always dropped.
+
+**The pages**
+- Studio's Org Chart and Skills pages show no agent count: neither reads the agents, so the head reads "Workforce · Org Chart". The Roster keeps its count.
+- The Knowledge Base's four other sections are one catch-all route, `app/documents/[...section]/page.tsx`, beside `/documents` (Documents). An address under `/documents` that names no section (`/documents/nowhere`, `/documents/database/extra`) shows Documents and is replaced with `/documents`. It never reaches the 404.
+- The section the page called `businessgraph` is named `knowledge-graph` inside the app, as its address is. Its panel keeps its file name.
+- Each section is its own address, so the page mounts again on every move between sections. Four choices do not reset on a move: the team filter, the open tab inside Documents, the open tab inside Database and the chosen database source. They are kept per workspace, in memory, for as long as the app is open (`components/documents/sections/use-kept-choice.ts`). A reload starts from the defaults, as it did before, and a choice made in one workspace never shows in another. A kept source that no longer exists falls back to the first source, and a kept tab that is not one of the tabs falls back to the first tab. These reset on a move, on purpose: the storage provider opened from the Library, the search result picked and any open dialog. Classic shows the team filter on every section, as before. Studio shows it inside Documents only, as before.
+- The entrance animation (the Knowledge Base's sections, and Classic's Roster; Studio's agent pages have none) plays when the person arrives in Agent Management or the Knowledge Base from another page, or on a load. It does not play again on a move between the area's own pages (Roster, Org Chart and Skills; the five sections). The app remembers in memory which area was last on screen (`frontend/hooks/use-area-entrance.ts`). The animation itself is unchanged.
+
+**The theme SDK**
+- SDK 1.8.0 adds two things. `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`, no `match`), and `navigation` gains `resolveActiveNavChildId(pathname)`. The roster agent's optional `priority_level` leaves the SDK's types in the same version.
+- The SDK's CDN workflow (`.github/workflows/theme-sdk-cdn.yml`) publishes the package for 1.8.0 when this change reaches `main`. It does so only if its five deploy secrets are set; without them it prints a notice and ends.
+
 ---
 
 ## 5. User stories and waves
@@ -305,7 +340,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | US-204 Addresses | Org Chart, Skills and the five Knowledge Base sections have addresses. `?tab=` redirects. The in-page tab rows are removed where the sidebar draws sub-entries. |
 | US-205 The SDK | `useCoreNav()` carries `children`; the SDK's version rises by a minor step, so a theme that asks for the current range still loads; its types and docs say so. The roster agent's optional `priority_level` leaves the SDK's types in the same step, so the SDK changes once for this PRD. |
 | US-206 Themes that do not draw them | With such a theme installed, the page's tab row is shown (O2). |
-| US-207 Modules | A module's manifest may declare sub-entries for its entry (O1). |
+| US-207 Modules | Not built; with the owner (O1). A module already has its own section in the menu with one entry for each of its pages **[T]** (`orchestrator/services/core_menu/document.py`), which is what the canvas draws. Sub-entries under one module entry would add a field to the `automatos-module/v1` manifest, which is strict and signed: an install on an earlier core would refuse a manifest that carries it. |
 | US-208 The kit | Play, HUD, Arcade and Candy draw sub-entries. A kit change, after the core merge and after any kit release already waiting, since both raise the same theme versions. |
 
 ### Wave 3 — Plain heads and clean-up
@@ -368,7 +403,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 | # | Question | Recommendation |
 |---|---|---|
-| O1 | May a module's entry have sub-entries too? | Yes, in Wave 2, so the contract changes once. |
+| O1 | May a module's entry have sub-entries too? | No, changed on 3 Dec after reading the code. A module already gets its own section with an entry per page. Sub-entries would change the signed module manifest format, which installs on an earlier core would refuse. Nothing is built for it. |
 | O2 | What does an installed theme show until its frame draws sub-entries? | The page keeps its tab row while such a theme is installed. |
 | O3 | Are the two unused columns dropped from the database? | Yes, in Wave 3's migration. |
 | O4 | Does the New agent form carry the Runtime choice where session mode is on? | Yes: one choice, drawn only there. A session agent saved with no other session field runs on the CLI's default model and the host's default folder, so the form needs nothing more. |
@@ -390,6 +425,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 ## 9. Not checked
 
 - Wave 1 in a browser. Nothing was run while it was built: its tests ran in CI only, and the page, the Back-button guard and the two narrower layouts were not looked at on a screen.
+- Wave 2 in a browser. Nothing was run while it was built. Not looked at on a screen: where the rail's small menu opens beside the rail, the corner mark on a rail icon, the 44-pixel chevron and 48-pixel sub-entry rows of the phone menu, and Back and Forward between the Knowledge Base's sections and between Agent Management's pages.
 - Agents beyond the cap of `PRD-287`'s cannot-run answer. One past the cap is not marked Error.
 - The browser's Forward button with unsaved changes. The guard cannot tell Forward from Back, so Forward, then "Stay", leaves the history one entry out: the next Back lands on the page Forward was going to. Back, a link and closing the tab behave as §4.5 says.
 - The designer's hand-off note. Only the canvas's frames were read.

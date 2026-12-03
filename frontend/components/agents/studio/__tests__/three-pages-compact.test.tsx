@@ -49,8 +49,11 @@ vi.mock('@/components/deliverables/outputs-feed', () => ({ OutputsFeed: () => <d
 vi.mock('@/components/deliverables/deliverables-blogs', () => ({ DeliverablesBlog: () => <div /> }))
 vi.mock('@/components/documents/blocks/TemplateStudio', () => ({ TemplateStudio: () => <div /> }))
 vi.mock('@/components/workspace/gallery-view', () => ({ GalleryView: () => <div /> }))
+// PRD-291 §4.10 (O2): Agent Management's strip is drawn only under a theme whose frame does not draw the menu's
+// sub-entries; that is the chrome these cases stand in for, so the strip is on screen.
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 
-import { AgentManagementStudio } from '../agent-management-studio'
+import { AgentManagementStudio, AgentsStudioFrame } from '../agent-management-studio'
 import { DeliverablesStudio } from '@/components/deliverables/studio/deliverables-studio'
 
 const FRONTEND = path.resolve(__dirname, '..', '..', '..', '..')
@@ -68,8 +71,8 @@ afterEach(cleanup)
 describe('the tab strips keep their active tab visible', () => {
   it('Agents: on a compact viewport, from one shared hook', () => {
     width.compact = true
-    nav.search = 'tab=skills'
-    const { container } = render(<AgentManagementStudio />)
+    // PRD-291 §4.10: Skills is a page of its own (/agents/skills) under the shared head, no longer ?tab=skills.
+    const { container } = render(<AgentsStudioFrame section="skills"><div /></AgentsStudioFrame>)
     expect(container.querySelector('.cc-tab.active')).toHaveTextContent('Skills')
     expect(intoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
   })

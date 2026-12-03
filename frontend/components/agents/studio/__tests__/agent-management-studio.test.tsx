@@ -1,8 +1,11 @@
 /**
- * PRD-244 W5a — the Studio Agent Management page: in-page tabs from ?tab=, the shared bodies.
- * PRD-291 US-110 (§4.8) — trimmed: no number cards, no Configuration tab (an old `?tab=configuration` shows
- * the Roster), New agent is a link to the New agent form, a card is a link to the agent's page, and
- * Needs attention is offered only above zero, with its count, and filters to the agents that cannot run.
+ * PRD-244 W5a — the Studio Agent Management page.
+ * PRD-291 US-110 (§4.8) — trimmed: no number cards, no Configuration tab, New agent is a link to the New agent
+ * form, a card is a link to the agent's page, and Needs attention is offered only above zero, with its count, and
+ * filters to the agents that cannot run.
+ * PRD-291 US-204, US-206 (§4.10, O2) — the Roster, Org Chart and Skills are pages at their own addresses under one
+ * head (AgentsStudioFrame). The row of links to them is drawn only where the chrome on screen does not draw the
+ * menu's sub-entries; where it is, each is a link to its address and the current page is marked.
  */
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
@@ -14,6 +17,7 @@ import { rosterEntries } from '@/components/agents/roster/roster-model'
 import type { RosterEntry } from '@/components/agents/roster/roster-model'
 
 const nav = vi.hoisted(() => ({ replace: vi.fn(), search: '' }))
+const chrome = vi.hoisted(() => ({ subEntriesDrawn: true }))
 const data = vi.hoisted(() => ({
   entries: [] as RosterEntry[],
   canEdit: true,
@@ -54,8 +58,9 @@ vi.mock('@/hooks/use-view-mode', () => ({ useViewMode: () => ['grid', vi.fn()] }
 vi.mock('@/components/shared/search-input', () => ({ SearchInput: () => <input aria-label="Search" /> }))
 vi.mock('@/components/agents/org-chart-tab', () => ({ OrgChartTab: () => <div data-testid="body-org-chart" /> }))
 vi.mock('@/components/agents/skills/workspace-skills-tab', () => ({ WorkspaceSkillsTab: () => <div data-testid="body-skills" /> }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => chrome.subEntriesDrawn }))
 
-import { AgentManagementStudio } from '@/components/agents/studio/agent-management-studio'
+import { AgentManagementStudio, AgentsStudioFrame } from '@/components/agents/studio/agent-management-studio'
 
 const CREDIT = "Can't run now: your AI credit ran out. Top up the AI provider account."
 
@@ -75,6 +80,7 @@ const cardHrefs = () => screen.getAllByTestId('agent-card').map((card) => card.g
 beforeEach(() => {
   nav.replace.mockClear()
   nav.search = ''
+  chrome.subEntriesDrawn = true
   data.entries = []
   data.canEdit = true
   data.error = null
@@ -82,36 +88,53 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+const sectionLinks = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll('nav.cc-tabs a.cc-tab')).map((link) => ({
+    text: link.textContent,
+    href: link.getAttribute('href'),
+    current: link.getAttribute('aria-current'),
+  }))
+
 describe('AgentManagementStudio', () => {
-  it('renders the head, three in-page tabs and the roster by default, with no number cards', () => {
+  it('renders the head and the Roster only, with no number cards and no other page body', () => {
     const { container } = render(<AgentManagementStudio />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
     expect(screen.getByText('Workforce · Roster · 0 agents')).toBeInTheDocument()
-    const tabs = Array.from(container.querySelectorAll('nav.cc-tabs button.cc-tab')).map((tab) => tab.textContent)
-    expect(tabs).toEqual(['Roster', 'Org Chart', 'Skills'])
     expect(screen.getByTestId('agent-roster')).toBeInTheDocument()
+    expect(screen.queryByTestId('body-org-chart')).toBeNull()
+    expect(screen.queryByTestId('body-skills')).toBeNull()
     expect(container.querySelector('.cc-stats')).toBeNull()
     expect(screen.queryByLabelText('Agent statistics')).toBeNull()
   })
 
-  it('reads ?tab= for the body and writes it back on click', () => {
+  it('draws no row of tabs where the menu draws the sub-entries', () => {
+    const { container } = render(<AgentManagementStudio />)
+    expect(container.querySelector('nav.cc-tabs')).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Agent Management sections' })).toBeNull()
+  })
+
+  it('draws three links to the pages, the Roster marked, under a theme whose frame does not draw them', () => {
+    chrome.subEntriesDrawn = false
+    data.entries = entriesOf([agent(1, 'Invoice Desk'), agent(2, 'Research')])
+    const { container } = render(<AgentManagementStudio />)
+    expect(sectionLinks(container)).toEqual([
+      { text: 'Roster2', href: '/agents', current: 'page' },
+      { text: 'Org Chart', href: '/agents/org-chart', current: null },
+      { text: 'Skills', href: '/agents/skills', current: null },
+    ])
+    expect(container.querySelector('nav.cc-tabs button')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Configuration' })).toBeNull()
+  })
+
+  it('ignores an old ?tab= itself: the page decides the body, and the address replaces the link', () => {
     nav.search = 'tab=org-chart'
     render(<AgentManagementStudio />)
-    expect(screen.getByTestId('body-org-chart')).toBeInTheDocument()
-    expect(screen.queryByTestId('agent-roster')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Skills' }))
-    expect(nav.replace).toHaveBeenCalledWith('/agents?tab=skills')
-  })
-
-  it('shows the Roster for an old ?tab=configuration link, and offers no Configuration tab', () => {
-    nav.search = 'tab=configuration'
-    render(<AgentManagementStudio />)
     expect(screen.getByTestId('agent-roster')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull()
-    expect(screen.getByText('Workforce · Roster · 0 agents')).toBeInTheDocument()
+    expect(screen.queryByTestId('body-org-chart')).toBeNull()
+    expect(nav.replace).not.toHaveBeenCalled()
   })
 
-  it('counts the agents on the head and the tab, and each card is a link to its page', () => {
+  it('counts the agents on the head, and each card is a link to its page', () => {
     data.entries = entriesOf([agent(1, 'Invoice Desk'), agent(2, 'Research', { status: 'paused' })])
     render(<AgentManagementStudio />)
     expect(screen.getByText('Workforce · Roster · 2 agents')).toBeInTheDocument()
@@ -159,5 +182,38 @@ describe('AgentManagementStudio', () => {
     render(<AgentManagementStudio />)
     fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
     expect(data.refresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AgentsStudioFrame, the head Org Chart and Skills share with the Roster', () => {
+  it.each([
+    ['org-chart', 'Org Chart'],
+    ['skills', 'Skills'],
+  ] as const)('draws %s under the Agent Management head, with none of the Roster controls', (section, label) => {
+    render(<AgentsStudioFrame section={section}><div data-testid="own-body" /></AgentsStudioFrame>)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
+    expect(screen.getByText(`Workforce · ${label}`)).toBeInTheDocument()
+    expect(screen.getByTestId('own-body')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-roster')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /New agent/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Status' })).toBeNull()
+  })
+
+  it.each([
+    ['org-chart', 'Org Chart'],
+    ['skills', 'Skills'],
+  ] as const)('marks %s in the row of links where the row is drawn, with no count on the Roster', (section, label) => {
+    chrome.subEntriesDrawn = false
+    const { container } = render(<AgentsStudioFrame section={section}><div /></AgentsStudioFrame>)
+    const links = sectionLinks(container)
+    expect(links.map((link) => link.href)).toEqual(['/agents', '/agents/org-chart', '/agents/skills'])
+    expect(links.filter((link) => link.current === 'page').map((link) => link.text)).toEqual([label])
+    expect(links[0].text).toBe('Roster')
+  })
+
+  it('draws no row where the menu draws the sub-entries', () => {
+    const { container } = render(<AgentsStudioFrame section="skills"><div /></AgentsStudioFrame>)
+    expect(container.querySelector('nav.cc-tabs')).toBeNull()
   })
 })

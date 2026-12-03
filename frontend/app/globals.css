@@ -1072,6 +1072,40 @@
   .studio .sh-side .sh-footer {
     margin-top: auto; padding-top: 10px; border-top: 1px solid hsl(var(--border));
   }
+  /* PRD-291 §4.10 — sub-entries (components/layout/nav-sub-entries/). An entry with sub-entries is
+     its name (.sh-item) and a chevron (.sh-chev) on one row; its sub-entries (.sh-sub, never
+     .sh-item, so the entries' count is unchanged) hang off a thin guide line. The entry holding the
+     page is marked by its text and icon (.holds), with no fill; the sub-entry that is the page has
+     the fill. Collapsed, the entry is a button (button.sh-item) that opens a small menu. */
+  .studio .sh-side button.sh-item { width: 100%; }
+  .studio .sh-side .sh-entry-row { display: flex; align-items: center; gap: 2px; }
+  .studio .sh-side .sh-entry-row > .sh-item { flex: 1; min-width: 0; }
+  .studio .sh-side .sh-item.holds { color: hsl(var(--foreground)); }
+  .studio .sh-side .sh-item.holds .sh-ic { color: hsl(var(--accent)); }
+  .studio .sh-side .sh-chev {
+    width: 24px; height: 24px; border-radius: 5px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 0; cursor: pointer;
+    color: hsl(var(--muted-foreground));
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .studio .sh-side .sh-chev:hover { background: hsl(var(--cc-hover)); color: hsl(var(--foreground)); }
+  .studio .sh-side .sh-chev .sh-chev-ic { width: 12px; height: 12px; }
+  .studio .sh-side .sh-subs {
+    list-style: none; margin: 1px 0 4px 16px; padding: 0 0 0 8px;
+    border-left: 1px solid hsl(var(--border));
+  }
+  .studio .sh-side .sh-sub {
+    display: flex; align-items: center;
+    padding: 5px 9px; margin: 1px 0; border-radius: 6px;
+    color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 500;
+    white-space: nowrap; text-decoration: none;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .studio .sh-side .sh-sub > span { overflow: hidden; text-overflow: ellipsis; }
+  .studio .sh-side .sh-sub:hover { background: hsl(var(--cc-hover)); color: hsl(var(--foreground)); }
+  .studio .sh-side .sh-sub.active { background: hsl(var(--card)); color: hsl(var(--foreground)); }
+  /* Their thumb-sized sheet rules sit in the compact region, beside the .sh-item one. */
   /* PRD-180 S2 (F038): .sh-mini-stats rules removed with the fabricated
      sidebar stats block they styled (now dead). */
 
@@ -3086,6 +3120,10 @@
       gap: 12px; font-size: 13.5px;
     }
     .studio .sh-side .sh-item .sh-ic { width: 16px; height: 16px; }
+    /* PRD-291 §4.10: a group's chevron and its sub-entries are 44px targets in the sheet too. */
+    .studio .sh-side .sh-chev { width: 44px; height: 44px; }
+    .studio .sh-side .sh-chev .sh-chev-ic { width: 16px; height: 16px; }
+    .studio .sh-side .sh-sub { min-height: 44px; padding: 9px 10px; font-size: 13.5px; }
 
     /* ── Chat · US-003 ─────────────────────────────────────────────────
        One column: the conversation. The threads list and the Auto now rail

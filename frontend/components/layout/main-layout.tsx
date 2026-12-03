@@ -15,6 +15,7 @@ import { ThemeFrameSlot } from '@/components/theme-host/theme-frame-slot'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
 import { useIsStudio, useThemeLayout } from '@/hooks/use-studio-theme'
+import { shellMount } from '@/lib/theme-host/chrome-on-screen'
 
 interface MainLayoutProps {
   children: React.ReactNode
@@ -258,10 +259,12 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   // chrome as for Studio. Under a theme while the width isn't known (the server, hydration),
   // nothing: a page mounted in one chrome and again in the other runs its effects twice
   // (P260-FX-25, M69). ThemeFrameSlot draws nothing while the host loads an installed theme, for
-  // the same reason.
-  if (themeLayout === 'pending') return null
-
+  // the same reason. The choice is lib/theme-host/chrome-on-screen.ts's `shellMount`, the rule
+  // useSubEntriesDrawn reads too (PRD-291 §4.10), so a page never disagrees with the chrome drawn.
   const studioDesktop = isStudio && !isMobileLayout
+  const mount = shellMount(themeLayout, studioDesktop)
+  if (mount === 'nothing') return null
+
   const chrome = studioDesktop ? (
     <StudioDesktopShell fullBleed={fullBleed} autoWidget={autoWidget}>{children}</StudioDesktopShell>
   ) : (
@@ -269,7 +272,7 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
       {children}
     </ClassicShell>
   )
-  if (themeLayout !== 'theme' && !studioDesktop) return chrome
+  if (mount === 'core') return chrome
 
   return (
     <ThemeFrameSlot fallback={chrome} fullBleed={fullBleed} autoWidget={autoWidget}>

@@ -31,7 +31,6 @@ export interface RosterAgent {
   /** 'active', 'inactive', 'error', … as the backend reports it. */
   readonly status: string
   readonly tags?: readonly string[]
-  readonly priority_level?: string
   readonly is_system_agent?: boolean
   readonly slug?: string | null
   readonly marketplace_category?: string | null

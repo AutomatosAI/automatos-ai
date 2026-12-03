@@ -9,6 +9,7 @@ import { AgentManagementStudio } from '@/components/agents/studio/agent-manageme
 import { usePageAPI } from '@/hooks/use-page-api'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 import { legacyAgentHref } from '@/lib/agents/agent-address'
+import { legacySectionHref } from '@/lib/agents/tabs'
 
 // Force dynamic rendering
 export const dynamic = 'force-dynamic'
@@ -18,8 +19,11 @@ export default function AgentsPage() {
   usePageAPI('agents')
   const isStudio = useIsStudio()
   const router = useRouter()
-  // PRD-291 §4.1: an old link to one agent (`?agent=`, `?agent_id=`) goes to the agent page, in place.
-  const legacyHref = legacyAgentHref(useSearchParams())
+  const params = useSearchParams()
+  // PRD-291 §4.1: an old link to one agent (`?agent=`, `?agent_id=`) goes to the agent page, in place. §4.10: an
+  // old `?tab=` link goes to that page's address (Org Chart, Skills; anything else the Roster at /agents). An agent
+  // link wins, as its `tab` named one of the agent's tabs.
+  const legacyHref = legacyAgentHref(params) ?? legacySectionHref(params)
 
   useEffect(() => {
     if (legacyHref) router.replace(legacyHref)

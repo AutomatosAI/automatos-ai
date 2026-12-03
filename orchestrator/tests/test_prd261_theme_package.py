@@ -410,9 +410,10 @@ def test_the_contract_pins_the_versions_and_the_reserved_names():
     # voice area; PRD-268 (K12): SDK 1.3.0 for its proactive area; PRD-268 Wave K (K17): SDK 1.4.0 for a message's
     # parts, the brief's speaking row and its thumbs; SDK 1.5.0 for the chat's agent choice and Plan; SDK 1.6.0 for
     # cards.ReplyExtras; SDK 1.7.0 for a chat message's optional author and a conversation's optional kind and
-    # members (PRD-289 US-403). The host contract is unchanged.
+    # members (PRD-289 US-403); SDK 1.8.0 for a core nav item's optional children and
+    # navigation.resolveActiveNavChildId (PRD-291 US-205). The host contract is unchanged.
     assert contract.THEME_HOST_VERSION == "1.1.0"
-    assert contract.SDK_VERSION == "1.7.0"
+    assert contract.SDK_VERSION == "1.8.0"
     assert contract.RESERVED_PUBLISHERS == ("automatos",)
     assert contract.RESERVED_HTML_CLASSES == HOST_HTML_CLASSES
     assert not hasattr(contract, "HTML_CLASS_OWNERS")  # A-20: no theme's id keeps a reserved class

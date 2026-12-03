@@ -109,6 +109,21 @@ Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, w
 
 Sources: [orchestrator/services/core_menu/entries.py:62-111]()
 
+#### Sub-entries
+
+An entry may also carry `children`: its sub-entries, one level only, each with an `id` (`<entry id>/<slug>`), a `label`, an `href` and the `match` prefixes it is active on, read by the same rule as an entry's. A sub-entry has no gate of its own; it is served with its entry. An entry without sub-entries carries no `children` key, so every other entry, a module's included, is served as before, and the schema stays `automatos-menu/v1` (PRD-291 §4.10). A module's entry has none. [orchestrator/services/core_menu/entries.py](), [frontend/lib/menu/README.md]()
+
+| Entry | Sub-entry ID | Label | Route |
+|---|---|---|---|
+| `agents` | `agents/roster` | Roster | `/agents` |
+| `agents` | `agents/org-chart` | Org Chart | `/agents/org-chart` |
+| `agents` | `agents/skills` | Skills | `/agents/skills` |
+| `kb` | `kb/documents` | Documents | `/documents` |
+| `kb` | `kb/database` | Database | `/documents/database` |
+| `kb` | `kb/codegraph` | CodeGraph | `/documents/codegraph` |
+| `kb` | `kb/knowledge-graph` | Knowledge Graph | `/documents/knowledge-graph` |
+| `kb` | `kb/memory` | Memory | `/documents/memory` |
+
 **Diagram: From the server's menu to each shell**
 
 ```mermaid
@@ -127,6 +142,8 @@ Sources: [frontend/lib/menu/store.ts:1-14](), [frontend/components/layout/menu-l
 ### Active Route Resolution
 
 `resolveActiveEntryId(menu, pathname)` is the one resolver all four readers use. An entry is active on a path equal to one of its served `match` prefixes or under it at a path-segment boundary; a prefix that ends in `/` matches by plain prefix. When several entries match, the longest prefix wins, and the footer's entries count too. [frontend/lib/menu/active.ts:11-39]()
+
+Within the active entry, `resolveActiveChildId(menu, pathname)` gives the sub-entry whose `match` is the longest prefix of the path by the same rule, or null when the entry has none or none matches: `/agents`, `/agents/new` and an agent's page give `agents/roster`, `/agents/org-chart` gives `agents/org-chart`. The entry is then drawn as holding the active page, and the sub-entry as the active page. `activeMenuIds(menu, pathname)` returns both ids at once for the shells. [frontend/lib/menu/active.ts]()
 
 ---
 
