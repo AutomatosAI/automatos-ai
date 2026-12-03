@@ -240,6 +240,16 @@ def human_driven(caller_context: Any) -> bool:
     return driving_user_id(caller_context) is not None
 
 
+def asks_its_person(caller_context: Any) -> bool:
+    """Whether a call that waits for a person's click waits here (``human_driven``), or, in a room's later run,
+    is refused where it would wait: the run carries the person the room's work was set for, and nobody is
+    there to click (PRD-289 §5.11, ``tool_grants.no_one_to_ask``). A later run never does unasked what the
+    room's live turn would ask about."""
+    from modules.tools.execution.tool_grants import no_one_to_ask
+
+    return human_driven(caller_context) or no_one_to_ask()
+
+
 def signed_by(params: Any) -> Optional[str]:
     """Who signs what a chat-driven move writes on a card: the user who clicked, or None
     when no one did (Auto's call alone, or an agent's own run)."""
@@ -270,7 +280,7 @@ def asks_the_owner_first(run_cleared: Execute) -> Execute:
 def _as_asked(db: Any, workspace_id: Any, action_name: str, params: Any, caller_context: Any) -> Tuple[Any, bool]:
     """The call's params as the owner said them, and whether only their click may run it."""
     params = as_the_owner_said(db, workspace_id, action_name, _without_a_signer(params), caller_context)
-    return params, bool(isinstance(params, dict) and human_driven(caller_context) and is_owner_only(
+    return params, bool(isinstance(params, dict) and asks_its_person(caller_context) and is_owner_only(
         action_name, params, db=db, workspace_id=workspace_id))
 
 
@@ -456,7 +466,7 @@ def _whose_click(db: Any, workspace_id: Any, slug: str, caller_context: Any, com
 
     if not (composio and is_composio_send(slug)):
         return None
-    if human_driven(caller_context):
+    if asks_its_person(caller_context):  # PRD-289: a room's later run asks, and is refused there
         return {}
     return autos_ticket(db, workspace_id, caller_context)
 

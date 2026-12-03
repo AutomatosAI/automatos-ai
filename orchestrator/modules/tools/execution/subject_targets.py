@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
+from core.security.room_turn import current_room_turn
+
 logger = logging.getLogger(__name__)
 
 # param → (table, the column that names a row, what the owner calls it). Fixed
@@ -86,7 +88,7 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
                 text(f"SELECT {label} FROM {table} WHERE id = :id AND workspace_id = CAST(:ws AS uuid)"),
                 {"id": ident, "ws": str(workspace_id)},
             ).first()
-            hidden = row is not None and _a_follow_up(db, workspace_id, table, ident)
+            hidden = row is not None and _hidden(db, workspace_id, table, ident)
         except Exception:  # noqa: BLE001 — cannot tell: stage the card as before
             logger.warning("[subject-targets] could not look up %s %s", noun, ident, exc_info=True)
             found.append(Target(param, ident, noun))
@@ -128,6 +130,21 @@ def _a_follow_up(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
 
     found = db.execute(_A_FOLLOW_UP, {"id": ident, "ws": str(workspace_id), "follow_up": DELIVER_FOLLOW_UP})
     return found.first() is not None
+
+
+def _a_rooms_elsewhere(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
+    """Outside a room's turn, whether the scheduled task ``ident`` is a room's (PRD-289 §5.11: its members' alone,
+    changed in the room or through a route; in the room's own turn ``room_schedules`` keeps a cancel to it)."""
+    if table != SCHEDULED_TASKS or current_room_turn() is not None:
+        return False
+    from services.rooms.later_work_changes import a_rooms_task
+
+    return a_rooms_task(db, workspace_id, ident)
+
+
+def _hidden(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
+    """Whether a row that exists names nothing this call may name: a person's follow-up, or a room's task."""
+    return _a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
 
 
 def _ticket_called(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:

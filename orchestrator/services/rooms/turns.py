@@ -15,7 +15,9 @@ Each agent's turn:
   (``StreamingChatService.stream_response_with_agent``, with ``chat_id`` the room's id and ``user_id`` the
   asker), its reply's id announced on its ``chat-id`` frame (``consumers.chatbot.reply_id``);
 * runs under the room's mark (``core.security.room_turn``): reads follow the room, actions follow the asker;
-* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history;
+  it may keep a few entries in the room's field, each naming the person's message (``services.rooms.field_turn``);
+* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history; a shorter
+  window of it when the room's field holds entries (``services.rooms.field.field_has_entries``);
 * saves its reply, and a failure's note, as the agent, answering the person's message, in the INSERT
   (``RoomReplies`` over ``services.rooms.messages.agents_chat_service``), and emits the room's event for
   each (``notify_room_event``): every reply emits, the one its asker is watching included;
@@ -42,15 +44,17 @@ from consumers.chatbot.turn_errors import STOPPED, UNFINISHED, TurnError
 from consumers.chatbot.turn_notes import save_turn_note
 from core.database.database import SessionLocal
 from core.models.core import Chat, Message
-from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT
+from core.models.rooms import MENTION_AGENT
 from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
 from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
+from services.rooms.field import field_has_entries
+from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
-from services.rooms.roster import Roster, room_roster
-from services.rooms.turn_input import Asked, room_turn_messages
+from services.rooms.roster import Roster, asker_may_post, room_roster
+from services.rooms.turn_input import Asked, new_mark, room_turn_messages
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +66,6 @@ ASKER_GONE = "{agent} did not reply: the person who asked can no longer post in 
 CODE_ROOM_BUSY = "room_busy"
 ROOM_BUSY = "The room is busy. Try again in a moment."
 BUSY_NOTE = "{agent} did not reply: the room was busy. Try again in a moment."
-ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may post may ask (api/rooms.py)
 
 
 @dataclass(frozen=True)
@@ -143,16 +146,11 @@ def save_note(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, progress:
     return save_turn_note(replies, str(room.id), str(room.workspace_id), err)
 
 
-def _asker_may_post(roster: Roster, asker_id: int) -> bool:
-    entry = next((e for e in roster.people if e.id == asker_id), None)
-    return entry is not None and entry.role in ASKERS_ROLES
-
-
 def why_not(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, roster: Roster) -> Optional[TurnError]:
     """Why the agent does not answer now, read when its turn comes (``roster`` is the room's now); None
     when it does. The asker must still be a member who may post (a shown member: active in the workspace
     too); the agent a shown member, and able to answer (``services.rooms.eligibility.check_agent``)."""
-    if not _asker_may_post(roster, plan.asker_id):
+    if not asker_may_post(roster, plan.asker_id):
         return TurnError(CODE_ASKER_NOT_IN_ROOM, ASKER_GONE.format(agent=call.name))
     if not roster.holds(MENTION_AGENT, call.agent_id):
         return TurnError(CODE_AGENT_NOT_IN_ROOM, AGENT_GONE.format(agent=call.name))
@@ -184,12 +182,15 @@ def _room_and_message(db: Any, plan: RoomTurnPlan) -> Tuple[Any, Any]:
 async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress,
                   roster: Roster) -> AsyncIterator[str]:
     """The agent's turn, under the room's mark, its saves the agent's."""
-    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster)
+    with_field = await field_has_entries(db, room.id)  # W3 US-303: a shorter window when the field has entries
+    turn_mark = new_mark()  # the input's blocks and the entries read back from the field share it
+    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster,
+                                  mark=turn_mark, with_field=with_field)
     service = streaming_service(db, plan.workspace_id)
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
                     agent_id=call.agent_id)
-    with room_turn(mark):
+    with room_turn(mark), field_turn(plan.message_id, turn_mark):  # W3: what the turn may keep in the room's field
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
             is_super_admin=asker_is_super_admin_now(db, plan),

@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from modules.tools.discovery.agent_binding import bound_to_the_agent, names_the_agent_alone
 from modules.tools.discovery.cloud_install_asks import cloud_install_asks
-from modules.tools.discovery.owner_only import human_driven, is_owner_only, platform_ask
+from modules.tools.discovery.owner_only import asks_its_person, is_owner_only, platform_ask
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ def _the_gate(call: _Call, cleared: Any, card_subject: str) -> Any:
         logger.info("[PlatformExecutor] '%s' authorised by approval grant %s — proceeding (workspace=%s)",
                     call.action, approved_via_grant_id, call.workspace_id)
         return cleared._replace(approved_via_grant_id=approved_via_grant_id)
-    if isinstance(call.params, dict) and human_driven(call.caller_context) and is_owner_only(
+    if isinstance(call.params, dict) and asks_its_person(call.caller_context) and is_owner_only(
             call.action, call.params, db=call.db, workspace_id=call.workspace_id):
         return platform_ask(call.db, call.workspace_id, call.action, call.params, call.caller_context,
                             permission_level=level)

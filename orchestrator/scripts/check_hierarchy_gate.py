@@ -115,6 +115,9 @@ ALLOW_LIST: Set[str] = {
     # field and reinforces the ones it returns, creating the field on first use; it
     # changes no agent, ticket or member.
     "platform_field_query",
+    # PRD-289 W3 US-302: keeps a summary in the room's own shared field, the room the turn's mark names
+    # (refused outside a room's turn); no agent, ticket or member to scope.
+    "platform_room_summary",
     # PRD-268 US-C03b: writes only a proactive_suggestions row, in the check-in lane (the
     # handler refuses any call that is not a check-in's); no agent, ticket or member to scope.
     "platform_suggest_next_step",

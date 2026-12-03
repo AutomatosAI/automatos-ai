@@ -55,6 +55,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from core.services.approval_policy import FULL_AUTO, evaluate_approval
+from services.rooms.watch_runs import no_action_in_a_later_run, no_escalation_in_a_later_run
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def estimate_mission_action_cost_usd(run) -> float:
 # ---------------------------------------------------------------------------
 
 
+@no_action_in_a_later_run  # PRD-289 §5.11: a room's later run starts no work
 async def run_mission_action(
     db: Session,
     watch,
@@ -204,6 +206,7 @@ async def run_mission_action(
     )
 
 
+@no_action_in_a_later_run  # PRD-289 §5.11: a room's later run starts no work
 async def run_board_task_action(
     db: Session,
     watch,
@@ -710,6 +713,7 @@ async def _execute_spawn_agent(
 # ---------------------------------------------------------------------------
 
 
+@no_escalation_in_a_later_run  # PRD-289: a room's later run raises no card and changes no status
 async def escalate_watch_now(db: Session, watch, *, reason: str) -> None:
     """Board card + watch_escalation notification + watch -> escalated."""
     from core.models.watch_enums import WatchEventType, WatchStatus
