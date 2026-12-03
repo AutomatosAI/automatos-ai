@@ -4,7 +4,7 @@
 pages a type's records (``limit``, ``cursor``, ``sort``, ``order`` and ``where.<field>`` filters, read by the
 store's ``parse_query``); ``/records/{type}/count`` counts them; ``POST``, ``GET``, ``PATCH`` and ``DELETE`` make,
 read, change and remove one; ``POST …/actions/{action}`` runs a declared action on one;
-``GET /records-export`` pages every record out for a manager; ``DELETE /records`` deletes them all (D39).
+``POST /records-export`` pages every record out for a manager; ``DELETE /records`` deletes them all (D39).
 
 Who may is ``services/module_host/records/access.py``. Two kinds of caller reach these routes:
 
@@ -17,6 +17,8 @@ Who may is ``services/module_host/records/access.py``. Two kinds of caller reach
 The writes' member gate is ``members:read``, which every role holds: the real decision is the module's own
 keys (§11.1's ``keys``, D16), made in the handler, which answers 403 with a sentence. ``DELETE /records``
 is the owner's (``workspace:delete``, owner only), after the fresh sign-in check, and no key reaches it.
+``POST /records-export`` is a manager's (``workspace:manage``, as switching a module on and off is), and no key
+reaches it: it is a POST because its last page stamps the export that ``DELETE /records`` checks.
 
 A refusal from the store maps to 422 (``data``), 409 (``kept``, ``export``) or 404 (``missing``). Nobody
 filters, counts or sorts on a sensitive field: the store's parser refuses it as ``data`` (422). Each
@@ -32,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -70,6 +72,7 @@ router = APIRouter(prefix="/api/modules", tags=["module-records"])
 
 MEMBER = "members:read"  # every role: the module's own keys decide, in the handler
 OWNER_ONLY = "workspace:delete"  # the workspace's owner alone (modules/policy/roles.py)
+MANAGE = "workspace:manage"  # owners and admins, as api/modules.py switches a module on and off
 READ_CALLER = request_context_or_server_key(RECORDS_READ)
 WRITE_CALLER = require_workspace_permission_or_server_key(MEMBER, RECORDS_WRITE)
 # Deleting a module's data asks for a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes (D39).
@@ -83,6 +86,12 @@ UNKNOWN_TYPE = "The module {module} has no record type named {type}."
 UNKNOWN_ACTION = "The module {module} has no action named {action} for {type} records."
 UNKNOWN_RECORD = "There is no {type} record with that id in this workspace."
 NO_PERSON = "No signed-in person stands behind this request, so it can't change the records of {module}."
+
+
+class ExportBody(BaseModel):
+    """Where the export continues: the ``next_cursor`` of the page before, or none for the first page."""
+
+    cursor: Optional[str] = None
 
 
 class RecordBody(BaseModel):
@@ -373,15 +382,18 @@ def run_module_record_action(module_id: str, type: str, record_id: str, action: 
 # --------------------------------------------------------------------------- the module's data, whole
 
 
-@router.get("/{module_id}/records-export")
-def export_module_records(module_id: str, cursor: Optional[str] = Query(None),
-                          ctx: RequestContext = Depends(READ_CALLER), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """A page of every record of the module here, for a manager, sensitive values included; ``cursor``
-    continues. The page with no ``next_cursor`` marks the export as taken (the store stamps it)."""
+@router.post("/{module_id}/records-export", dependencies=[Depends(require_workspace_permission(MANAGE))])
+def export_module_records(module_id: str, body: Optional[ExportBody] = None,
+                          ctx: RequestContext = Depends(get_request_context_hybrid),
+                          db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """A page of every record of the module here, for a manager in any state of the module, sensitive values
+    included; the body's ``cursor`` continues (none, or no body, for the first page). The page with no
+    ``next_cursor`` marks the export as taken (the store stamps it)."""
     target = _target(db, ctx, module_id)
     _enforce(may_export(target.caller, module_id))
     writer = _writer(db, ctx, target)
     version = target.package.version if target.package is not None else NO_VERSION
+    cursor = body.cursor if body is not None else None
     try:
         page = export_page(db, ctx.workspace_id, module_id, version, target.declared, cursor, writer)
     except RecordRefused as refusal:
