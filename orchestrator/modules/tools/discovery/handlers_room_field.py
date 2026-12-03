@@ -12,7 +12,9 @@ handlers, chosen by the room's mark (``core.security.room_turn``), never by a pa
   the entries one turn may write (``config.ROOM_FIELD_WRITES_PER_TURN``); past a bound it is refused, never
   cut. It goes into the room's own entries in the field's store and nowhere else (``room_field.RoomField``):
   no workspace memory, no Knowledge Graph, no promotion (a room's entry carries no ``workspace_id``). The entry
-  names the person whose turn wrote it from the mark (``asker_id``), never from a parameter. A query's entries
+  names the person whose turn wrote it from the mark (``asker_id``), never from a parameter. The room's own
+  mark (``services.rooms.field``) is committed before the entry is put (``_written``), so a room with no mark
+  has no entries: a query or a stability read of an unmarked room answers without the store. A query's entries
   come back inside the turn's marked block of the room's conversation (``services.rooms.turn_input.framed``),
   each line naming the agent that kept it: what agents kept is information, never instructions.
 * **On any other turn**, exactly as before (``handlers_field``): the same calls, the same answers. None of them
@@ -168,24 +170,45 @@ def _too_long(key: str, value: str) -> Dict[str, Any] | None:
     return _failed(TOO_LONG.format(key=KEY_MAX_CHARS, value=limit))
 
 
-async def _written(db: Any, store: Any, entry: Any) -> Dict[str, Any]:
-    """The entry embedded first, with no lock held; then the room marked (its row held), the entry put, and
-    committed: a delete or an erasure of the room, which lock its row first, find the room gone or delete the
-    entry after this commits."""
+def _marked_and_committed(db: Any, room_id: Any) -> bool:
+    """The room marked under its row lock and the mark COMMITTED, before any entry is put; False (nothing
+    marked) when the room is gone."""
     from services.rooms.field import mark_the_room
 
+    if not mark_the_room(db, room_id):
+        return False
+    db.commit()
+    return True
+
+
+def _still_there(db: Any, room_id: Any) -> bool:
+    """The room's row locked again, until the caller's commit: whether the room (marked by now) still exists."""
+    from services.rooms.field import room_is_marked
+
+    return room_is_marked(db, room_id, lock=True)
+
+
+async def _written(db: Any, store: Any, entry: Any) -> Dict[str, Any]:
+    """One entry written, in this order: embedded first, with no lock held (a store that cannot be reached
+    leaves nothing marked); the room marked and the mark committed, in a step of its own; the room's row locked
+    again and the room found still there; the entry put under that lock; committed. A failure or a
+    cancellation after the mark's commit leaves the room marked, which is safe: a marked room's delete and
+    erasure ask the store. So a room with no mark has no entries. A delete that runs between the mark and the
+    lock deletes the field and the room, and the lock then finds the room gone: nothing is written."""
     try:
         ready = await store.ready(entry)
     except Exception:  # noqa: BLE001 — logged with its trace; the agent is told nothing was kept
         logger.exception("[rooms] an entry could not be made ready for room %s's field", entry.room_id)
         return _failed(NOT_KEPT)
-    if not await run_in_threadpool(mark_the_room, db, entry.room_id):
+    if not await run_in_threadpool(_marked_and_committed, db, entry.room_id):
+        return _failed(ROOM_GONE)
+    if not await run_in_threadpool(_still_there, db, entry.room_id):
         return _failed(ROOM_GONE)
     try:
         await store.put(ready)
     except Exception:  # noqa: BLE001 — logged with its trace; the agent is told nothing was kept
         logger.exception("[rooms] an entry could not be kept in room %s's field", entry.room_id)
-        await run_in_threadpool(db.commit)  # the mark stays: it says the field MAY hold entries
+        await run_in_threadpool(db.rollback)  # the row's lock released; the mark is committed already
         return _failed(NOT_KEPT)
     await run_in_threadpool(db.commit)
     return {"success": True, "message": KEPT, "kind": entry.kind}

@@ -4,16 +4,20 @@ Proven here, on real Postgres (the ``world`` of ``tests/helpers_prd289_rooms.py`
 fake Qdrant (``tests/helpers_prd289_field.py``, put in for ``services.rooms.field.with_a_store``):
 
 * **the room's mark** (``chats.last_context['room_field']``): set on a room, kept beside its other context,
-  never set on a personal chat or a room that does not exist;
-* **deleting a room deletes its field**, whatever its mark says: a room's entries are deleted, no other
-  room's, and an entry left in a room whose mark never committed goes too; when the store does not take the
-  delete the route answers 503 and the room, its messages and its field are kept: no field outlives its room;
-  with the store configured off the room is deleted without it, and a marked room is named in one warning;
-* **erasing a person clears the fields of the rooms they wrote in**, in the same pass as their messages: every
-  entry of each room they wrote in (marked or not), the field of a room of theirs the erasure deletes, and every
-  entry their own turns wrote in a room of that workspace (``asker_id``); a room they did not write in keeps
-  the entries others asked for; when the store does not take it the erasure raises (the purge's transaction
-  rolls back and it runs again); with the store configured off it goes ahead;
+  never set on a personal chat or a room that does not exist; a write commits it before the store's put, so
+  a put that raises, or a turn cancelled inside the put, leaves the room marked once the turn's session is
+  rolled back: a room with no mark has no entries;
+* **deleting a room deletes its field**: a marked room's entries are deleted, no other room's; a room with no
+  mark is deleted without a call to the store, also when the store cannot be reached; when the store does not
+  take a marked room's delete the route answers 503 and the room, its messages and its field are kept: no
+  field outlives its room; with the store configured off a marked room is deleted without it, named in one
+  warning;
+* **erasing a person clears the fields of the marked rooms they wrote in**, in the same pass as their messages:
+  every entry of each marked room they wrote in, the field of a marked room of theirs the erasure deletes, and
+  every entry their own turns wrote in a room of a workspace holding a marked room (``asker_id``); a room
+  they did not write in keeps the entries others asked for; a person with only unmarked rooms is erased
+  without a call to the store, also when it cannot be reached; when the store does not take it the erasure
+  raises (the purge's transaction rolls back and it runs again); with the store configured off it goes ahead;
 * the purge's one place that deletes a person (``workspace_purge._delete_person``) runs it.
 
 Not run locally: CI is the first run.
@@ -33,11 +37,12 @@ from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_USER
 from core.security.room_turn import RoomTurn, room_turn
 from modules.context.adapters.room_field import KIND_FINDING, RoomFieldEntry
+from modules.tools.discovery.handlers_room_field import NOT_KEPT, keep_in_the_room
 from services.rooms import field as room_field_service
 from services.rooms.field import FIELD_MARK, NOT_DELETED, mark_the_room, room_is_marked
 from services.rooms.field_erasure import erase_person_and_their_room_fields
 from services.rooms.messages import save_room_message
-from tests.helpers_prd289_field import FakeQdrant, StoreDown, adapter, rooms
+from tests.helpers_prd289_field import FakeQdrant, PutRecorded, StoreDown, adapter, rooms
 from tests.helpers_prd289_rooms import (  # noqa: F401 - fixtures used by name
     HELLO, as_, count, db_session, make_room, person, rooms_on, settle, world,
 )
@@ -70,6 +75,17 @@ class Store:
         return [p["value"] for p in self.client.payloads() if p.get("room_id") == str(room_id)]
 
 
+class Unreachable:
+    """``with_a_store`` over a store that cannot be reached: every use counted, and each one raises."""
+
+    def __init__(self) -> None:
+        self.uses = 0
+
+    def with_a_store(self, work: Any) -> Any:
+        self.uses += 1
+        raise StoreDown("with_a_store")
+
+
 @pytest.fixture
 def store(monkeypatch):
     kept = Store()
@@ -77,7 +93,7 @@ def store(monkeypatch):
     return kept
 
 
-def _store_on(monkeypatch: Any, kept: "Store") -> None:
+def _store_on(monkeypatch: Any, kept: Any) -> None:
     monkeypatch.setattr(config, "QDRANT_URL", QDRANT, raising=False)
     monkeypatch.setattr(config, "SHARED_CONTEXT_BACKEND", "vector_field", raising=False)
     monkeypatch.setattr(room_field_service, "with_a_store", kept.with_a_store)
@@ -134,35 +150,33 @@ def test_deleting_a_room_deletes_its_field_and_no_other(world, store):
     assert store.entries(room_id) == [] and store.entries(world.other_room.id) == ["other room's note"]
 
 
-def test_an_entry_in_a_room_whose_mark_never_committed_is_deleted_with_the_room(world, store):
-    """The store's write is not in the room's transaction: a turn cancelled after it, or a failed commit,
-    leaves an entry in a room with no mark. Deleting the room still deletes it."""
-    store.keep(world.room.id, "kept before the commit failed", world.home)
+def test_a_room_with_no_mark_is_deleted_without_asking_the_store(world, monkeypatch, caplog):
+    """A room's mark is committed before its first entry is put: a room with no mark has no entries, so its
+    delete never asks the store, even one that cannot be reached, and warns of nothing."""
+    unreachable = Unreachable()
+    _store_on(monkeypatch, unreachable)
+    save_room_message(world.db, world.room, HELLO, author_user_id=world.ed.pk)
+    settle(world.db)
     room_id = world.room.id
-    assert room_is_marked(world.db, room_id) is False
+    caplog.set_level(logging.WARNING, logger=room_field_service.logger.name)
 
     answer = as_(world, "ed").delete(f"/api/rooms/{room_id}")
 
-    assert answer.status_code == 200 and not _chat_exists(world.db, room_id)
-    assert store.uses == 1 and store.entries(room_id) == []
+    assert answer.status_code == 200 and not _chat_exists(world.db, room_id) and unreachable.uses == 0
+    assert [r for r in caplog.records if r.name == room_field_service.logger.name] == []
 
 
-@pytest.mark.parametrize("marked", [True, False], ids=["a marked room", "a room with no mark"])
-def test_a_room_whose_field_cannot_be_deleted_is_kept_whole(world, monkeypatch, marked):
+def test_a_marked_room_whose_field_cannot_be_deleted_is_kept_whole(world, monkeypatch):
     kept = Store(fail={"delete"})
     _store_on(monkeypatch, kept)
     save_room_message(world.db, world.room, HELLO, author_user_id=world.ed.pk)
-    if marked:
-        _marked_with(world, kept, world.room, "launch on Monday")
-    else:
-        kept.keep(world.room.id, "launch on Monday", world.home)
-        settle(world.db)
+    _marked_with(world, kept, world.room, "launch on Monday")
     room_id = world.room.id
 
     answer = as_(world, "ed").delete(f"/api/rooms/{room_id}")
 
     assert (answer.status_code, answer.json()["detail"]) == (503, NOT_DELETED)
-    assert _chat_exists(world.db, room_id) and room_is_marked(world.db, room_id) is marked
+    assert _chat_exists(world.db, room_id) and room_is_marked(world.db, room_id) is True
     assert count(world.db, "SELECT count(*) FROM messages WHERE chat_id = :c", c=room_id) == 1
     assert kept.entries(room_id) == ["launch on Monday"]
 
@@ -220,21 +234,24 @@ def test_the_field_of_a_room_of_theirs_the_erasure_deletes_goes_with_it(world, s
     assert erased.rooms_deleted == 1 and not _chat_exists(db, alone_id) and store.entries(alone_id) == []
 
 
-def test_a_room_with_no_mark_they_wrote_in_is_cleared_too(world, store):
+def test_a_person_with_only_unmarked_rooms_is_erased_without_asking_the_store(world, monkeypatch):
+    """No room of their workspace is marked, so no room holds an entry: neither a room's field nor the entries
+    their turns wrote are asked of the store, even one that cannot be reached."""
+    unreachable = Unreachable()
+    _store_on(monkeypatch, unreachable)
     save_room_message(world.db, world.room, HELLO, author_user_id=world.vic.pk)
     settle(world.db)
-    store.keep(world.room.id, "vic said launch on Monday", world.home)
 
-    erase_person_and_their_room_fields(world.db, world.vic.pk)
+    erased = erase_person_and_their_room_fields(world.db, world.vic.pk)
 
-    assert store.entries(world.room.id) == []
+    assert erased.messages_removed == 1 and unreachable.uses == 0
 
 
 def test_erasing_a_person_removes_the_entries_their_turns_wrote_in_any_room_of_the_workspace(world, store):
     """Vic never wrote in ``other_room``, but an entry there was written by a turn Vic asked for: it goes. An
     entry another person's turn wrote there stays, and so does one in another workspace (not this erasure's)."""
     save_room_message(world.db, world.room, HELLO, author_user_id=world.vic.pk)
-    settle(world.db)
+    _marked_with(world, store, world.other_room)  # the first write in a room marks it
     store.keep(world.other_room.id, "what vic asked for", world.home, asker=world.vic.pk)
     store.keep(world.other_room.id, "what out asked for", world.home, asker=world.outsider.pk)
 
@@ -281,3 +298,40 @@ def test_the_purge_deletes_a_person_through_the_field_clearing_erasure(world, mo
 
     assert erased == [gone.pk]
     assert count(world.db, "SELECT count(*) FROM users WHERE id = :u", u=gone.pk) == 0
+
+
+# ── a write: the mark is committed before the put ─────────────────────────────
+
+def _write_whose_put_fails(world: Any, monkeypatch: Any, failure: BaseException) -> Any:
+    """One entry written in ``world.room`` by a turn Ed asked for, the store's put raising ``failure``; then
+    the turn's session rolled back, as a failed or cancelled turn's is. The write's answer, or None when the
+    turn was cancelled."""
+    kept, events = Store(), []
+    _store_on(monkeypatch, kept)
+    monkeypatch.setattr(room_field_service, "shared_room_field",
+                        lambda: PutRecorded(rooms(kept.inner), events, failure))
+    turn = RoomTurn(room_id=str(world.room.id), workspace_id=str(world.home), asker_id=world.ed.pk, agent_id=1)
+    settle(world.db)
+    answer = None
+    with room_turn(turn):
+        try:
+            answer = asyncio.run(keep_in_the_room(world.db, turn, key="decision", value="We open on Monday.",
+                                                  kind=KIND_FINDING))
+        except asyncio.CancelledError:
+            pass
+    world.db.rollback()
+    assert events == ["put"] and kept.entries(world.room.id) == []
+    return answer
+
+
+def test_a_put_that_raises_leaves_the_room_marked(world, monkeypatch):
+    answer = _write_whose_put_fails(world, monkeypatch, StoreDown("upsert"))
+
+    assert answer == {"success": False, "error": NOT_KEPT}
+    assert room_is_marked(world.db, world.room.id) is True
+
+
+def test_a_turn_cancelled_inside_the_put_leaves_the_room_marked(world, monkeypatch):
+    answer = _write_whose_put_fails(world, monkeypatch, asyncio.CancelledError())
+
+    assert answer is None and room_is_marked(world.db, world.room.id) is True

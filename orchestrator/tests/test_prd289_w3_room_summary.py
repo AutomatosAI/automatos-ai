@@ -60,13 +60,16 @@ def run(coro: Any) -> Any:
 
 @pytest.fixture
 def store(monkeypatch):
-    """The rooms' fields over a fake Qdrant; the rooms' marks stood in for (every room exists)."""
+    """The rooms' fields over a fake Qdrant; the rooms' marks stood in for (every room exists, and is found
+    marked once its mark is set)."""
     client = FakeQdrant()
     inner = adapter(client)
     marked: List[str] = []
     monkeypatch.setattr(config, "QDRANT_URL", QDRANT, raising=False)
     monkeypatch.setattr(room_field_service, "shared_room_field", lambda: rooms(inner))
     monkeypatch.setattr(room_field_service, "mark_the_room", lambda db, room_id: marked.append(str(room_id)) or True)
+    monkeypatch.setattr(room_field_service, "room_is_marked",
+                        lambda db, room_id, lock=False: str(room_id) in marked)
     return NS(client=client, marked=marked, db=Db())
 
 
@@ -149,7 +152,7 @@ def test_in_a_room_the_summary_is_kept_in_its_field_as_a_summary(store):
     (entry,) = _entries(store.client, ROOM_A)
     assert (entry["kind"], entry["key"], entry["value"]) == (KIND_SUMMARY, SUMMARY_KEY, SUMMARY)
     assert (entry["agent_id"], entry["message_id"], entry["room_workspace_id"]) == (NOT_AUTO, "message-3", WS)
-    assert _entries(store.client, ROOM_B) == [] and store.marked == [ROOM_A] and store.db.commits == 1
+    assert _entries(store.client, ROOM_B) == [] and store.marked == [ROOM_A] and store.db.commits == 2
 
 
 def test_outside_a_room_it_is_refused_and_nothing_is_kept(store):

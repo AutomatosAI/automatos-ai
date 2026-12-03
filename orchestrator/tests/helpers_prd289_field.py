@@ -173,6 +173,24 @@ def rooms(inner: VectorFieldSharedContext) -> RoomField:
     return RoomField(inner)
 
 
+class PutRecorded:
+    """The rooms' store, its ``put`` recorded as ``"put"`` in ``events`` (the order a write's steps ran in), and
+    raising ``failure`` instead of putting when one is given (a store that fails, or a turn cancelled, inside
+    the put)."""
+
+    def __init__(self, store: RoomField, events: List[str], failure: Optional[BaseException] = None) -> None:
+        self.store, self.events, self.failure = store, events, failure
+
+    async def ready(self, entry: Any) -> Any:
+        return await self.store.ready(entry)
+
+    async def put(self, ready: Any) -> None:
+        self.events.append("put")
+        if self.failure is not None:
+            raise self.failure
+        await self.store.put(ready)
+
+
 def quiet_telemetry(monkeypatch: Any) -> None:
     """The Mission field's search telemetry made a no-op (it writes to the database)."""
     from core.observability import substrate_metrics
@@ -180,4 +198,4 @@ def quiet_telemetry(monkeypatch: Any) -> None:
     monkeypatch.setattr(substrate_metrics, "record_substrate_search_nowait", lambda **kwargs: None)
 
 
-__all__ = ["DIMENSION", "FakeQdrant", "StoreDown", "WordsEmbedder", "adapter", "matches", "quiet_telemetry", "rooms"]
+__all__ = ["DIMENSION", "FakeQdrant", "PutRecorded", "StoreDown", "WordsEmbedder", "adapter", "matches", "quiet_telemetry", "rooms"]
