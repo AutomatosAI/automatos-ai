@@ -24,6 +24,30 @@ export interface MentionRef {
   readonly id: number
 }
 
+/** PRD-289 Wave 2 (D14): where an ask between two agents stands. */
+export type AskState = 'waiting' | 'answered' | 'refused' | 'timed_out'
+
+/** The agent an ask was sent to. */
+export interface AskedAgent {
+  readonly type: 'agent'
+  readonly id: number
+  readonly name: string
+}
+
+/**
+ * A message that is an ask from one agent to another (its author is the asker, its text parts the ask). `reason` is a
+ * code the backend sets on a refused or timed-out ask (lib/rooms/ask-copy.ts); `replyMessageId` names the reply once
+ * there is one.
+ */
+export interface RoomAsk {
+  readonly id: string
+  readonly state: AskState
+  readonly reason: string | null
+  readonly to: AskedAgent
+  readonly waits: boolean
+  readonly replyMessageId: string | null
+}
+
 export interface RoomMessage {
   readonly id: string
   readonly role: string
@@ -32,6 +56,8 @@ export interface RoomMessage {
   readonly replyTo: string | null
   readonly parts: readonly RoomMessagePart[]
   readonly createdAt: string | null
+  /** Wave 2: the ask this message is, or null. Missing in older answers, and on a pending message: read as null. */
+  readonly ask?: RoomAsk | null
 }
 
 export interface RoomMember {
@@ -107,6 +133,26 @@ export interface PostRoomMessageInput {
   readonly text: string
   readonly mentions: readonly MentionRef[]
   readonly replyTo?: string | null
+}
+
+/** One of an agent's asks, as `GET /api/rooms/asks?agent_id=` lists it (Wave 2, D14; the agent page draws it). */
+export interface AgentAsk {
+  readonly id: string
+  /** `sent`: the agent asked; `received`: it was asked. */
+  readonly direction: 'sent' | 'received'
+  /** The agent on the other side of the ask. */
+  readonly other: RoomAuthor
+  readonly room: { readonly id: string; readonly title: string }
+  readonly state: AskState
+  readonly createdAt: string | null
+  readonly answeredAt: string | null
+}
+
+/** `GET /api/rooms/asks?agent_id=`: one page of the agent's asks; `nextBefore` pages further back while `hasMore`. */
+export interface AgentAsksPage {
+  readonly asks: readonly AgentAsk[]
+  readonly hasMore: boolean
+  readonly nextBefore: string | null
 }
 
 /** Someone who may be added to a room or mentioned in it, as the pickers list them. */
