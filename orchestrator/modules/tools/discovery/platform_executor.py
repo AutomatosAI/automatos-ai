@@ -192,6 +192,7 @@ from modules.tools.discovery.handlers_assignments import (
 )
 from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
+from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_field import (
     field_query,
@@ -371,6 +372,7 @@ _DRIVER_AWARE_ACTIONS = (
     "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
     "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
     "platform_get_task",   # N17-6 (F445): the card's send-backs, on the owner's own turn only
+    "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person the call is made for
 )
 
 
@@ -1434,6 +1436,9 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     # Full-autonomy dial (per-workspace setting)
     "platform_get_autonomy_level": handle_get_autonomy_level,
     "platform_set_autonomy_level": handle_set_autonomy_level,
+    # PRD-288 Wave 3 (D43): Auto reads a module's page and saves a workspace's version of it
+    "platform_read_module_page": read_module_page,
+    "platform_change_module_page": change_module_page,
     # PRD-222 W1S3: Auto-led onboarding spine (the ONLY state writer)
     "platform_update_onboarding": update_onboarding,
     # PRD-222 W1S8: business-intake pipeline as Auto tools
