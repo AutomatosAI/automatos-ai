@@ -9,8 +9,10 @@ written does not happen. ``AuditService.log`` is not used: it commits on its own
   ``details.agent_name`` name the agent.
 * ``resource_type`` is ``module_record``; ``resource_id`` the record's id (the module's id on a row that
   counts many records); ``resource_name`` ``<module id>/<type>``.
-* ``details`` holds the module's id, the type, what was done and the NAMES of the fields changed. Never a value:
-  a sensitive field's value is never in an audit row (D36), and no other value is either.
+* ``details`` holds the module's id, the type, what was done and the NAMES of the fields changed. Never a field's
+  value: a sensitive field's value is never in an audit row (D36), and no other value is either. One exception:
+  the row of a create carries the value a ``maker`` field was filled with (``details.maker``, PRD-290 US-204),
+  which holds only who made the record (ids), as the row's own actor columns already do.
 
 Column lengths (``core/workspaces/audit.py``): ``action`` 100, ``resource_type`` 50, ``resource_id`` and
 ``resource_name`` 255, ``actor_type`` 20. A module id is at most 64 characters and a type's name 32, so every
@@ -65,12 +67,16 @@ def action_name(done: str) -> str:
 
 
 def record_row(writer: Writer, done: str, module_id: str, type_name: str, record_id: Any,
-               fields: Sequence[str], action: Optional[str] = None) -> AuditLog:
+               fields: Sequence[str], action: Optional[str] = None,
+               maker: Optional[Mapping[str, Any]] = None) -> AuditLog:
     """The audit row of one write to one record: who, the module, the type, what was done and the names of the
-    fields it changed (sorted), never a value. ``action`` names the declared action that ran, if one did."""
-    details = {"module": module_id, "type": type_name, "done": done, "fields": sorted(fields)}
+    fields it changed (sorted), never a field's value. ``action`` names the declared action that ran, if one did;
+    ``maker`` is the value a create wrote in the type's ``maker`` field, as stored (ids only, PRD-290 US-204)."""
+    details: dict = {"module": module_id, "type": type_name, "done": done, "fields": sorted(fields)}
     if action is not None:
         details["action"] = action
+    if maker is not None:
+        details["maker"] = dict(maker)
     return _row(writer.workspace_id, writer, action_name(done), str(record_id), f"{module_id}/{type_name}", details)
 
 

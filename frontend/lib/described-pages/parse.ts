@@ -8,6 +8,7 @@
  */
 import {
   type Fields,
+  hasOnlyKeys,
   isBoolean,
   isFiniteNumber,
   isNonEmptyString,
@@ -21,6 +22,8 @@ import {
   CATALOGUE_ID,
   type FieldType,
   type FieldValue,
+  type MakerBy,
+  type MakerValue,
   type ModulePageAnswer,
   type ModuleRecord,
   type PageChange,
@@ -38,8 +41,12 @@ import {
 export { parsePageDocument } from './parse-document'
 
 const FIELD_TYPES: ReadonlySet<unknown> = new Set<FieldType>([
-  'text', 'long_text', 'number', 'boolean', 'date', 'datetime', 'choice', 'record',
+  'text', 'long_text', 'number', 'boolean', 'date', 'datetime', 'choice', 'record', 'maker',
 ])
+const WRITTEN_BY_MODULE = 'module'
+const MAKER_BY: ReadonlySet<unknown> = new Set<MakerBy>(['person', 'agent', 'module'])
+const MAKER_KEYS: ReadonlySet<string> = new Set(['by', 'person', 'agent', 'module', 'names'])
+const MAKER_NAME_KEYS: ReadonlySet<string> = new Set(['person', 'agent'])
 const SOURCES: ReadonlySet<unknown> = new Set(['default', 'workspace'])
 const CHANGES: ReadonlySet<unknown> = new Set(['added', 'removed', 'changed'])
 
@@ -54,6 +61,8 @@ export function parseRecordField(value: unknown): RecordField | null {
   const of = value.of === undefined ? null : value.of
   if (choices === null || !(of === null || isName(of))) return null
   if (!isBoolean(value.required ?? false) || !isBoolean(value.sensitive ?? false)) return null
+  const writtenBy = value.written_by ?? null
+  if (writtenBy !== null && writtenBy !== WRITTEN_BY_MODULE) return null
   return Object.freeze({
     name: value.name,
     label: isNonEmptyString(value.label) ? value.label : value.name,
@@ -62,6 +71,7 @@ export function parseRecordField(value: unknown): RecordField | null {
     sensitive: value.sensitive === true,
     choices,
     of,
+    ...(writtenBy === WRITTEN_BY_MODULE ? { written_by: WRITTEN_BY_MODULE } : {}),
   })
 }
 
@@ -111,8 +121,23 @@ export function parseRecordsAnswer(value: unknown): RecordsAnswer | null {
   })
 }
 
+function isIdOrNull(value: unknown): boolean {
+  return value === null || isFiniteNumber(value)
+}
+
+function isMakerNames(value: unknown): boolean {
+  return value === undefined || (isRecord(value) && hasOnlyKeys(value, MAKER_NAME_KEYS)
+    && isStringOrNull(value.person ?? null) && isStringOrNull(value.agent ?? null))
+}
+
+/** A `maker` field's value (PRD-290 US-204): who made the record, with the names the server resolved. */
+export function isMakerValue(value: unknown): value is MakerValue {
+  return isRecord(value) && hasOnlyKeys(value, MAKER_KEYS) && MAKER_BY.has(value.by)
+    && isIdOrNull(value.person) && isIdOrNull(value.agent) && isStringOrNull(value.module) && isMakerNames(value.names)
+}
+
 function isFieldValue(value: unknown): value is FieldValue {
-  return value === null || isString(value) || isBoolean(value) || isFiniteNumber(value)
+  return value === null || isString(value) || isBoolean(value) || isFiniteNumber(value) || isMakerValue(value)
 }
 
 function parseData(value: unknown): Readonly<Record<string, FieldValue>> | null {

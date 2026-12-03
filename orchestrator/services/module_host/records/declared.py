@@ -12,7 +12,11 @@ in the manifest's order, in two steps, as ``manifest.py`` reads a manifest:
   ``choice`` field and ``of`` only on a ``record`` one, naming a type of this module; each key a name the
   manifest's ``permissions`` lists as ``<module id>:<name>``; ``remove_after_days`` not less than
   ``keep_days``; 30 types and 30 actions in the module; an action names a type of the module and sets at least
-  one of its fields, each value fitting its field (a null only on a field that is not required).
+  one of its fields, each value fitting its field (a null only on a field that is not required), never a
+  ``maker`` field;
+* a field's ``written_by`` and ``default`` (PRD-290 US-204): a ``default`` fits its field (``stored_value``); a
+  field that is required and ``written_by`` the module has a default, or nobody but the module could make a
+  record of its type; a ``maker`` field is never required, never ``written_by`` and has no default.
 
 The first problem is ``ManifestRefused("records", sentence)`` naming the file and the name that broke the rule.
 
@@ -29,7 +33,7 @@ import logging
 import re
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
@@ -42,7 +46,7 @@ from services.module_host.ids import KEY_SEPARATOR
 from services.module_host.manifest import Manifest
 from services.module_host.manifest_cache import parsed_manifest
 from services.module_host.records.fields import (
-    FIELD_CHOICE, FIELD_RECORD, FIELD_TEXT, FIELD_TYPES, Field, Unfit, stored_value,
+    FIELD_CHOICE, FIELD_MAKER, FIELD_RECORD, FIELD_TEXT, FIELD_TYPES, WRITTEN_BY_MODULE, Field, Unfit, stored_value,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,6 +99,15 @@ SETS_NOTHING = "The records file {path} has the action {name}, which sets no fie
 NOT_A_FIELD = "The records file {path} has the action {name} set {value}, which is not a field of {owner}."
 SET_REQUIRED_EMPTY = "The records file {path} has the action {name} empty the field {value}, which {owner} requires."
 SET_UNFIT = "The records file {path} has the action {name} set the field {value} to a value that does not fit: it {reason}."
+SET_MAKER = ("The records file {path} has the action {name} set the field {value}, a maker field: core fills it when "
+             "a record is made, and nothing sets it.")
+MAKER_RULES = ("The records file {path} declares the maker field {name} of {owner} with {what}: core fills a maker "
+               "field from whoever makes the record, so it is never required, never written_by and has no default.")
+DEFAULT_NULL = "is null, and a default is a value"
+
+DEFAULT_UNFIT = "The records file {path} gives the field {name} of {owner} a default that does not fit: it {reason}."
+NEEDS_DEFAULT = ("The records file {path} makes the field {name} of {owner} required and written_by module with no "
+                 "default: give it a default, or nobody but the module could make a {owner} record.")
 
 NAME = text(NAME_MAX, min_len=1)
 LABEL = text(LABEL_MAX, min_len=1)
@@ -102,7 +115,8 @@ DAYS = number(DAYS_MAX, min_value=DAYS_MIN, integer=True)
 FIELD_SPEC = obj({
     "name": NAME, "label": LABEL, "type": text(FIELD_TYPE_MAX, min_len=1), "required": flag(), "sensitive": flag(),
     "choices": listing(text(CHOICE_MAX, min_len=1), CHOICES_MAX, min_items=1), "of": NAME,
-}, optional=("label", "required", "sensitive", "choices", "of"))
+    "written_by": choice((WRITTEN_BY_MODULE,)), "default": scalars(lists=False),
+}, optional=("label", "required", "sensitive", "choices", "of", "written_by", "default"))
 TYPE_SPEC = obj({
     "name": NAME, "label": LABEL, "title": NAME,
     "keys": obj({"read": text(KEY_NAME_MAX, min_len=1), "change": text(KEY_NAME_MAX, min_len=1)},
@@ -290,8 +304,37 @@ def _field(path: str, owner: str, raw: Mapping[str, Any], type_names: frozenset)
         raise _refused(OF_ONLY, path=path, name=name, owner=owner)
     if of is not None and of not in type_names:
         raise _refused(NOT_A_TYPE, path=path, value=of)
-    return Field(name=name, label=raw.get("label") or name, type=kind, required=bool(raw.get("required", False)),
-                 sensitive=bool(raw.get("sensitive", False)), choices=choices, of=of)
+    field = Field(name=name, label=raw.get("label") or name, type=kind, required=bool(raw.get("required", False)),
+                  sensitive=bool(raw.get("sensitive", False)), choices=choices, of=of,
+                  written_by=raw.get("written_by"))
+    return _with_default(path, owner, field, raw)
+
+
+def _with_default(path: str, owner: str, field: Field, raw: Mapping[str, Any]) -> Field:
+    """``field`` with its default in stored form, once the ``maker``, ``written_by`` and ``default`` rules hold
+    (module docstring)."""
+    if field.type == FIELD_MAKER:
+        _check_maker(path, owner, field, raw)
+        return field
+    if "default" not in raw:
+        if field.required and field.written_by == WRITTEN_BY_MODULE:
+            raise _refused(NEEDS_DEFAULT, path=path, name=field.name, owner=owner)
+        return field
+    try:
+        if raw["default"] is None:
+            raise Unfit(DEFAULT_NULL)
+        default = stored_value(field, raw["default"])
+    except Unfit as unfit:
+        raise _refused(DEFAULT_UNFIT, {"reason": unfit.reason}, path=path, name=field.name, owner=owner) from None
+    return replace(field, default=default)
+
+
+def _check_maker(path: str, owner: str, field: Field, raw: Mapping[str, Any]) -> None:
+    """A ``maker`` field is never required, never ``written_by`` and has no default."""
+    broken = [what for what, present in (("required", field.required), ("written_by", "written_by" in raw),
+                                         ("default", "default" in raw)) if present]
+    if broken:
+        raise _refused(MAKER_RULES, {"what": " and ".join(broken)}, path=path, name=field.name, owner=owner)
 
 
 def _check_key(manifest: Manifest, path: str, owner: str, key: str) -> None:
@@ -334,6 +377,8 @@ def _set_value(path: str, action: str, record_type: RecordType, field_name: str,
     field = record_type.field(field_name)
     if field is None:
         raise _refused(NOT_A_FIELD, path=path, name=action, value=field_name, owner=record_type.name)
+    if field.type == FIELD_MAKER:
+        raise _refused(SET_MAKER, path=path, name=action, value=field_name)
     if value is None:
         if field.required:
             raise _refused(SET_REQUIRED_EMPTY, path=path, name=action, value=field_name, owner=record_type.name)

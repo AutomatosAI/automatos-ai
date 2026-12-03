@@ -9,8 +9,21 @@
 export const PAGE_FORMAT = 'automatos-page/v1'
 export const CATALOGUE_ID = 'automatos-catalogue/v1'
 
-export type FieldType = 'text' | 'long_text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'record'
-export type FieldValue = string | number | boolean | null
+export type FieldType = 'text' | 'long_text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'record' | 'maker'
+
+/** Who made a record (PRD-290 US-204): a `maker` field's value, filled by core, never set by anyone. */
+export type MakerBy = 'person' | 'agent' | 'module'
+export interface MakerValue {
+  readonly by: MakerBy
+  /** The person: the maker, or the person an agent acted for. */
+  readonly person: number | null
+  readonly agent: number | null
+  readonly module: string | null
+  /** The names the reader may see, when the server resolved them. */
+  readonly names?: { readonly person: string | null; readonly agent: string | null }
+}
+
+export type FieldValue = string | number | boolean | null | MakerValue
 
 /** One field of a record type (§11.1). */
 export interface RecordField {
@@ -22,6 +35,8 @@ export interface RecordField {
   readonly choices: readonly string[]
   /** The record type a `record` field points at; null on every other field. */
   readonly of: string | null
+  /** 'module' when only the module's own key writes the field (PRD-290 US-204); absent otherwise. */
+  readonly written_by?: 'module'
 }
 
 /** A record type as `GET /records` serves it to this caller (§11.3). */

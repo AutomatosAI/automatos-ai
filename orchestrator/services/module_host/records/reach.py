@@ -4,7 +4,8 @@ The records routes (``api/module_records.py``) and an agent's record tools
 (``modules/tools/discovery/handlers_module_records.py``) resolve a request the same way, here, so the two can never
 drift: the module as this caller reaches it (``target_for``, ``write_target``), the type (``type_of``), the checks
 before a read and a change (``readable``, ``changeable``, ``runnable_action``), the record (``record_of``) and the
-record as this caller may see it (``shown_record``). Who may is ``access.py``; this module only asks it.
+record as this caller may see it (``shown_record``; ``shown_records`` and ``shown_one`` add the names a ``maker``
+value points at). Who may is ``access.py``; this module only asks it.
 
 Each refusal raises ``RecordsProblem`` with the status and the sentence the route answers with: the route turns it
 into its HTTP answer, the tool into its refusal. Nothing here commits.
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -25,6 +26,7 @@ from services.module_host.records.access import (
     sees_sensitive,
 )
 from services.module_host.records.declared import EMPTY, Action, Declared, RecordType, declared_for
+from services.module_host.records.maker_names import with_names
 from services.module_host.records.store import get_record, served
 from services.module_host.states import ModuleState, state_of
 
@@ -167,8 +169,22 @@ def shown_record(target: Target, record_type: RecordType, record: ModuleRecord) 
     return served(record, record_type, with_sensitive=sensitive)
 
 
+def shown_records(db: Session, target: Target, record_type: RecordType,
+                  records: Sequence[ModuleRecord]) -> List[Dict[str, Any]]:
+    """Each record as ``shown_record`` shows it, each ``maker`` value it serves with the names it points at, read
+    once for them all (``maker_names.with_names``, PRD-290 US-204)."""
+    answers = [shown_record(target, record_type, record) for record in records]
+    return with_names(db, target.workspace_id, record_type, answers)
+
+
+def shown_one(db: Session, target: Target, record_type: RecordType, record: ModuleRecord) -> Dict[str, Any]:
+    """One record as ``shown_records`` shows it."""
+    return shown_records(db, target, record_type, (record,))[0]
+
+
 __all__ = [
     "UNKNOWN_ACTION", "UNKNOWN_RECORD", "UNKNOWN_TYPE", "RecordsProblem", "Target", "action_key", "as_uuid",
-    "changeable", "enforce", "holds_records", "readable", "record_of", "runnable_action", "shown_record",
+    "changeable", "enforce", "holds_records", "readable", "record_of", "runnable_action", "shown_one",
+    "shown_record", "shown_records",
     "target_for", "type_of", "write_target",
 ]

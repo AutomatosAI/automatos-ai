@@ -26,6 +26,10 @@ export const ANY = 'Any'
 /** The first option of a choice that may be left empty. */
 export const NO_CHOICE = ''
 export const CHOOSE_RECORD = 'Choose a record'
+/** Who made a record (a `maker` field, PRD-290 US-204), when no name of theirs reaches this reader. */
+export const MADE_BY_MODULE = 'the module'
+export const UNNAMED_PERSON = 'Someone'
+export const UNNAMED_AGENT = 'An agent'
 
 export const NO_RECORDS = 'There is nothing here yet.'
 export const NO_ENTRIES = 'Nothing has happened here yet.'
@@ -54,6 +58,11 @@ export function unknownTypeSentence(name: string): string {
 
 export function unknownActionSentence(name: string): string {
   return `This button names an action the module does not have: ${name}.`
+}
+
+/** A record an agent made for a person: "Kube for Ana Silva". */
+export function agentForPerson(agent: string, person: string): string {
+  return `${agent} for ${person}`
 }
 
 /** What an action asks first when the module gives it no sentence of its own. */
