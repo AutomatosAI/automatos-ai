@@ -4,8 +4,8 @@ The key is minted by switching the module on (``services/module_host/switching.p
 real key resolution (``core.auth.hybrid._resolve_sdk_key_context``): its scope, its workspace and the module
 key gate (``core/auth/module_key_gate.py``), with the scope the route names.
 
-* with ``records:read`` it reads its own module's records, sensitive values included, and filters and
-  sorts on them; with ``records:write`` it makes, changes, runs an action on and removes them, whatever key
+* with ``records:read`` it reads its own module's records, sensitive values included, and is refused
+  (422, the store's) a filter, a count or a sort on a sensitive field, as everyone is; with ``records:write`` it makes, changes, runs an action on and removes them, whatever key
   the type names, and each write it makes leaves the gate's audit row;
 * without ``records:write`` it is refused a write by the gate, and ``GET /records`` says it may change nothing;
 * another module's key and a server key of no module are refused (403, a sentence), whatever their scopes;
@@ -82,9 +82,7 @@ def test_the_module_s_key_reads_its_records_with_their_sensitive_values(db, ws, 
 
     seen = key.get(r.url(mod.id, f"/incident/{incident['id']}")).json()
     assert seen["data"]["reporter"] == "Dana" and seen["withheld"] == []
-    listed = key.get(r.url(mod.id, "/incident"), params={"where.reporter": "Dana", "sort": "reporter"})
-    assert listed.status_code == 200 and [rec["id"] for rec in listed.json()["records"]] == [incident["id"]]
-    assert key.get(r.url(mod.id, "/incident/count"), params={"where.reporter": "Dana"}).json() == {"count": 1}
+    r.assert_no_sensitive_filter(key, mod.id)  # served its values, and still never filters on them
     assert _key_writes(db, ws, mod.id) == 0
 
 

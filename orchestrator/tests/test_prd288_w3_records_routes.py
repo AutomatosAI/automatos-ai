@@ -8,7 +8,7 @@ its files and switched on through the real services. People stand in through the
   ``records:write``, deleting the module's data ``workspace:delete`` and the fresh sign-in check;
 * each route's happy path and answer shape; a viewer reads and cannot change; an editor changes a type
   whose change key is ``write`` and not one whose key is ``manage``; a sensitive value is withheld and
-  named, and a caller it is hidden from cannot filter, count or sort on it, nor on a near spelling of it;
+  named; nobody, a manager included, filters, counts or sorts on a sensitive field (the store's 422);
 * a change while the module is off or read-only is 409 with the reason; a manager reads and exports while
   it is off and after its package is removed, and nobody else does;
 * a second workspace sees nothing and cannot reach a record by its id;
@@ -268,39 +268,11 @@ def test_a_sensitive_value_is_withheld_and_named_for_who_may_not_change_the_type
     assert seen["data"]["reporter"] == "Dana" and seen["withheld"] == []
 
 
-def test_a_caller_the_value_is_hidden_from_cannot_filter_count_or_sort_on_it(db, ws, mod):
-    owner, viewer = _as(db, ws, "owner"), _as(db, ws, "viewer")
-    _incident(owner, mod.id)
-    hidden = access.HIDDEN_FIELD.format(label="Reporter")
-    for path, params in ((("/incident"), {"where.reporter": "Dana"}), ("/incident/count", {"where.reporter": "Dana"}),
-                         ("/incident", {"sort": "reporter"})):
-        answer = viewer.get(r.url(mod.id, path), params=params)
-        assert (answer.status_code, answer.json()["detail"]) == (403, hidden), params
-    admin = _as(db, ws, "admin")
-    assert admin.get(r.url(mod.id, "/incident/count"), params={"where.reporter": "Dana"}).json() == {"count": 1}
-    assert len(admin.get(r.url(mod.id, "/incident"), params={"where.reporter": "Dana"}).json()["records"]) == 1
-    assert admin.get(r.url(mod.id, "/incident"), params={"sort": "reporter"}).status_code == 200
-
-
-@pytest.mark.parametrize("path, params", [
-    ("/incident", {"where.Reporter": "Dana"}), ("/incident", {"where. reporter ": "Dana"}),
-    ("/incident/count", {"where.REPORTER": "Dana"}), ("/incident/count", {"where.reporter ": "Dana"}),
-    ("/incident", {"sort": "Reporter"}), ("/incident", {"sort": " reporter "}),
-])
-def test_a_near_spelling_of_the_hidden_field_never_answers_with_it(db, ws, mod, path, params):
-    """Whatever the store's parser makes of a name that differs only by case or space, the viewer gets no
-    answer filtered or sorted by the sensitive field: the parser refuses it (422), the check refuses it (403),
-    or, for a filter the parser drops, the answer is not filtered at all (both records)."""
-    owner = _as(db, ws, "owner")
-    _incident(owner, mod.id)
-    _incident(owner, mod.id, reporter="Sam", summary="The network is down")
-    answer = _as(db, ws, "viewer").get(r.url(mod.id, path), params=params)
-    if answer.status_code == 200 and "sort" not in params:
-        body = answer.json()
-        assert (body["count"] if path.endswith("/count") else len(body["records"])) == 2, params
-        return
-    assert answer.status_code in (403, 422), (params, answer.text)
-    assert isinstance(answer.json()["detail"], str)
+@pytest.mark.parametrize("role", ["viewer", "editor", "admin", "owner"])
+def test_nobody_filters_counts_or_sorts_on_a_sensitive_field(db, ws, mod, role):
+    """The store refuses it for everyone (422 naming the field), a manager included; a plain field works."""
+    _incident(_as(db, ws, "owner"), mod.id)
+    r.assert_no_sensitive_filter(_as(db, ws, role), mod.id)
 
 
 # --------------------------------------------------------------------------- the module's state

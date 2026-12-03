@@ -5,6 +5,7 @@
   ``records_manifest`` lists the ``read``, ``write`` and ``manage`` keys and, by default, both records scopes.
 * ``add_module`` stores the module's package with every file (the content checks run then);
   ``switch_on`` switches it on in a workspace through the real service and returns the key it mints.
+* ``assert_no_sensitive_filter`` holds that nobody filters, counts or sorts on the sensitive field.
 * ``client`` mounts the records router alone. A person's request context stands in for every gate. A
   module's key goes through the real key resolution (``core.auth.hybrid._resolve_sdk_key_context``: its
   scope, its workspace and the module key gate) on the test's own session, with the route's own scope; the
@@ -129,3 +130,23 @@ def url(module_id: str, tail: str = "") -> str:
 def note_of(incident_id: str, subject: str = "First look") -> Dict[str, Any]:
     """A note on the incident ``incident_id``."""
     return {"subject": subject, "incident": incident_id, "text": "Checked the disk.", "at": "2026-12-01T10:00:00+00:00"}
+
+
+# Asking for records by a sensitive field, and the same asks by plain fields (§11.3, D36).
+SENSITIVE_ASKS = (("/incident", {"where.reporter": "Dana"}), ("/incident/count", {"where.reporter": "Dana"}),
+                  ("/incident", {"sort": "reporter"}))
+PLAIN_ASKS = (("/incident", {"where.status": "open"}), ("/incident/count", {"where.status": "open"}),
+              ("/incident", {"sort": "summary"}))
+
+
+def assert_no_sensitive_filter(client: TestClient, module_id: str) -> None:
+    """Filtering, counting and sorting on the sensitive ``reporter`` field are refused (422, a sentence naming
+    the field) whoever asks; the same asks on plain fields answer."""
+    for path, params in SENSITIVE_ASKS:
+        answer = client.get(url(module_id, path), params=params)
+        assert answer.status_code == 422, (params, answer.text)
+        detail = answer.json()["detail"]
+        assert isinstance(detail, str) and ("Reporter" in detail or "reporter" in detail), detail
+    for path, params in PLAIN_ASKS:
+        answer = client.get(url(module_id, path), params=params)
+        assert answer.status_code == 200, (params, answer.text)

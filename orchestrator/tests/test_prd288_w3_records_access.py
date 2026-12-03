@@ -7,8 +7,7 @@ The pure rules, one by one, over a module state built in the test:
   (read-only counts); a plain server key, another module's key and a person with no role never;
 * reading a type by its read key; changing one: the module's state first (409 with its own reason), then the
   type's change key or the action's key (403); the module's key by ``records:write``;
-* who is served a sensitive value, and that a caller who is not cannot filter or sort on its field, nor on a
-  name that resolves to no declared field (it fails closed);
+* who is served a sensitive value (filtering, counting and sorting on one is the store's to refuse, for everyone);
 * exporting (a manager, never a key) and deleting the module's data (the owner alone, never a key).
 """
 from __future__ import annotations
@@ -157,42 +156,6 @@ def test_a_sensitive_value_goes_to_the_change_key_s_holders_and_the_module_s_key
     assert not access.sees_sensitive(person("viewer"), MID, "write")
     assert access.sees_sensitive(key(), MID, "manage")
     assert not access.sees_sensitive(key(OTHER), MID, "manage")
-
-
-class _Type:
-    """A record type as ``may_filter`` reads it: its fields by name."""
-
-    FIELDS = {
-        "reporter": SimpleNamespace(name="reporter", label="Reporter", sensitive=True),
-        "badge": SimpleNamespace(name="badge", label="", sensitive=True),
-        "status": SimpleNamespace(name="status", label="Status", sensitive=False),
-    }
-
-    def field(self, name):
-        return self.FIELDS.get(name)
-
-
-def test_a_caller_not_served_a_sensitive_value_cannot_filter_or_sort_on_its_field():
-    record_type = _Type()
-    hidden = access.HIDDEN_FIELD.format(label="Reporter")
-    assert _refusal(access.may_filter(record_type, ("status", "reporter"), None, False)) == (False, 403, hidden)
-    assert _refusal(access.may_filter(record_type, (), "reporter", False)) == (False, 403, hidden)
-    assert access.may_filter(record_type, (), "badge", False).message == access.HIDDEN_FIELD.format(label="badge")
-    assert access.may_filter(record_type, ("status",), "status", False).allowed
-    assert access.may_filter(record_type, ("status",), access.SORT_BY_CREATED, False).allowed
-
-
-@pytest.mark.parametrize("where, sort, named", [
-    (("Reporter",), None, "Reporter"), ((" reporter",), None, " reporter"), (("nothing",), None, "nothing"),
-    ((), "REPORTER", "REPORTER"), ((access.SORT_BY_CREATED,), None, access.SORT_BY_CREATED),
-])
-def test_it_fails_closed_on_a_name_that_resolves_to_no_declared_field(where, sort, named):
-    assert _refusal(access.may_filter(_Type(), where, sort, False)) == (
-        False, 403, access.HIDDEN_FIELD.format(label=named))
-
-
-def test_a_caller_served_sensitive_values_filters_and_sorts_on_them():
-    assert access.may_filter(_Type(), ("reporter",), "reporter", True).allowed
 
 
 # --------------------------------------------------------------------------- the module's data, whole
