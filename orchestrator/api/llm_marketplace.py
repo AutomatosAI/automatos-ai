@@ -73,8 +73,6 @@ class LLMModelOut(BaseModel):
     is_free: bool = False
     price_known: bool = True           # False: the catalogue has no price for this route (not free)
     price_tier: str = "premium"        # free | budget | mid | premium (from price) | unknown
-    capabilities: Dict[str, Any] = Field(default_factory=dict)
-    recommended_for: List[str] = Field(default_factory=list)
     supports_functions: bool
     supports_vision: bool
     supports_streaming: bool
@@ -82,7 +80,6 @@ class LLMModelOut(BaseModel):
     sourcing: Optional[str]            # direct | aggregator | hosted_open (PRD-223 Q1)
     category: Optional[str]
     tags: List[str] = Field(default_factory=list)
-    is_featured: bool = False
     is_default: bool = False
     is_suggested: bool = False         # its serving provider's suggested model (PRD-287 R12)
     requires_plan: Optional[str]
@@ -164,21 +161,6 @@ def route_key(serving_provider: str, model_id: str) -> str:
     return f"{serving_provider}:{model_id}"
 
 
-def route_capabilities(m: LLMModel) -> Dict[str, Any]:
-    """The route's capability ratings ({"reasoning": "excellent", …}), or {} when the row holds none.
-
-    ``capabilities`` is untyped JSON. A row written outside the seeds and syncs once held a list
-    of names (``["chat"]``); passed straight to the schema it failed validation and took the
-    whole catalogue down with a 500 (23 Oct 2026). A list carries no ratings, so it reads as {}.
-    """
-    if isinstance(m.capabilities, dict):
-        return m.capabilities
-    if m.capabilities:
-        logger.warning("llm_models row %s (%s) has non-dict capabilities; showing none",
-                       m.id, route_key(m.serving_provider, m.model_id))
-    return {}
-
-
 def _access_out(serving_provider: str, available_providers: Optional[set],
                 choice: Optional[ModelChoice]) -> Dict[str, Any]:
     """``key_available`` and the PRD-287 US-301 fields: from the catalogue's judgement, else callable only,
@@ -226,8 +208,6 @@ def _model_to_out(
         is_free=is_free,
         price_known=price_known,
         price_tier=price_tier_for(in_cost) if price_known else PRICE_TIER_UNKNOWN,
-        capabilities=route_capabilities(m),
-        recommended_for=m.recommended_for or [],
         supports_functions=m.supports_functions or False,
         supports_vision=m.supports_vision or False,
         supports_streaming=m.supports_streaming if m.supports_streaming is not None else True,
@@ -235,7 +215,6 @@ def _model_to_out(
         sourcing=m.sourcing,
         category=m.category,
         tags=m.tags or [],
-        is_featured=m.is_featured or False,
         is_default=m.is_default or False,
         is_suggested=m.is_suggested or False,  # PRD-287 R12
         requires_plan=m.requires_plan,
@@ -347,7 +326,7 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
 
 
 def _apply_filters(query, *, provider, vendor, category, price_tier, min_context,
-                   max_cost, capability, supports_tools, supports_vision, search):
+                   max_cost, supports_tools, supports_vision, search):
     if provider:
         query = query.filter(LLMModel.serving_provider == registry.normalize_slug(provider))
     if vendor:
@@ -368,8 +347,6 @@ def _apply_filters(query, *, provider, vendor, category, price_tier, min_context
         query = query.filter(LLMModel.context_window >= min_context)
     if max_cost is not None:
         query = query.filter(LLMModel.input_cost_per_1k_tokens <= max_cost)
-    if capability:
-        query = query.filter(LLMModel.capabilities[capability].isnot(None))
     if supports_tools:
         query = query.filter(LLMModel.supports_functions == True)
     if supports_vision:
@@ -446,7 +423,6 @@ def browse_catalog(
     price_tier: Optional[str] = Query(None, description="free | budget | mid | premium"),
     min_context: Optional[int] = Query(None),
     max_cost: Optional[float] = Query(None, description="Max input cost per 1K tokens"),
-    capability: Optional[str] = Query(None),
     supports_tools: Optional[bool] = Query(None),
     supports_vision: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
@@ -473,7 +449,7 @@ def browse_catalog(
     query = catalog_read.narrowed(_apply_filters(
         db.query(LLMModel).filter(LLMModel.status == "active", read.listed),
         provider=provider, vendor=vendor, category=category, price_tier=price_tier,
-        min_context=min_context, max_cost=max_cost, capability=capability,
+        min_context=min_context, max_cost=max_cost,
         supports_tools=supports_tools, supports_vision=supports_vision, search=search,
     ), read)
     total = query.count()

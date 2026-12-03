@@ -3,7 +3,8 @@
 What is pinned here (policy reasons and the install lock are in ``test_prd287_w3_catalog_policy``):
 
 - with none of the new parameters the answer lists the same models, every field it carried before but
-  ``is_installed`` and ``install_count`` (US-306), plus the new ones;
+  ``is_installed`` and ``install_count`` (US-306) and ``capabilities``, ``recommended_for`` and ``is_featured``
+  (US-505), plus the new ones;
 - the order, the same for every purpose: the providers this workspace can call first, then each provider's
   suggested model, then the name, then the row id, so paging neither repeats nor skips a model; how often a
   model was installed or featured moves nothing;
@@ -77,13 +78,14 @@ ORDER = [
     (ANTHROPIC, "claude-a"), (ANTHROPIC, "claude-b"), (OPENROUTER, "vendor/no-tools"),
     (OPENROUTER, "vendor/unknown-tools"), (OPENAI, "gpt-a"), (OPENAI, "gpt-b"),
 ]
-GONE_FIELDS = {"install_count", "is_installed"}  # PRD-287 §4.3, US-306
+# PRD-287 §4.3, US-306; the catalogue columns US-505 leaves with no reader
+GONE_FIELDS = {"install_count", "is_installed", "capabilities", "recommended_for", "is_featured"}
 FIELDS_BEFORE = {
     "id", "provider", "vendor", "serving_provider", "serving_provider_label", "route_label", "model_id",
     "display_name", "model_family", "description", "context_window", "max_output_tokens", "input_cost_per_1k",
-    "output_cost_per_1k", "is_free", "price_known", "price_tier", "capabilities", "recommended_for",
+    "output_cost_per_1k", "is_free", "price_known", "price_tier",
     "supports_functions", "supports_vision", "supports_streaming", "status", "sourcing", "category", "tags",
-    "is_featured", "is_default", "is_suggested", "requires_plan",
+    "is_default", "is_suggested", "requires_plan",
     "key_available", "terms_note", "rate_limit_note", "input_modalities", "supports_json_mode",
     "supports_reasoning",
 }

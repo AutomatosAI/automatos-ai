@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ModelInfo:
     """
-    Model information with capabilities and metadata.
+    One catalogue row's sizes, prices, abilities and status.
     Provides a clean interface for working with model data.
     """
     id: int
@@ -34,8 +34,6 @@ class ModelInfo:
     max_output_tokens: int
     input_cost_per_1k: float
     output_cost_per_1k: float
-    capabilities: Dict[str, str]
-    recommended_for: List[str]
     supports_functions: bool
     supports_vision: bool
     supports_streaming: bool
@@ -49,7 +47,7 @@ class ModelRegistry:
 
     Features:
     - Query models by provider or status
-    - Look up one model's metadata (sizes, prices, capabilities)
+    - Look up one model's metadata (sizes, prices, abilities)
 
     Example:
         registry = ModelRegistry(db_session)
@@ -198,8 +196,6 @@ class ModelRegistry:
             max_output_tokens=model.max_output_tokens,
             input_cost_per_1k=float(model.input_cost_per_1k_tokens or 0),
             output_cost_per_1k=float(model.output_cost_per_1k_tokens or 0),
-            capabilities=model.capabilities or {},
-            recommended_for=model.recommended_for or [],
             supports_functions=model.supports_functions or False,
             supports_vision=model.supports_vision or False,
             supports_streaming=model.supports_streaming or True,

@@ -27,7 +27,6 @@ from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
 from core import editions
 from core.llm.providers import describe_usage_provider
-from api.llm_marketplace import route_capabilities
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -627,7 +626,6 @@ class ModelComparisonItem(BaseModel):
     input_cost_per_1k: Optional[float] = None
     output_cost_per_1k: Optional[float] = None
     context_window: Optional[int] = None
-    capabilities: Dict[str, Any] = Field(default_factory=dict)
     total_requests: int = 0
     total_tokens: int = 0
     total_cost: float = 0.0
@@ -643,7 +641,7 @@ def get_model_comparison(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Compare selected models side-by-side with cost, usage, and capability data."""
+    """Compare selected models side-by-side: each route's catalogue price and context, and its usage."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
@@ -710,7 +708,6 @@ def _comparison_item(db: Session, workspace_id: Any, since: datetime, raw: str) 
         input_cost_per_1k=registry.input_cost_per_1k_tokens if registry else None,
         output_cost_per_1k=registry.output_cost_per_1k_tokens if registry else None,
         context_window=registry.context_window if registry else None,
-        capabilities=route_capabilities(registry) if registry else {},
         total_requests=total_requests,
         total_tokens=int(usage.total_tokens or 0) if usage else 0,
         total_cost=float(usage.total_cost or 0) if usage else 0.0,

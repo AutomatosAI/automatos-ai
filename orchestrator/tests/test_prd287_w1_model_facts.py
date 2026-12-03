@@ -166,7 +166,7 @@ def test_the_catalogue_returns_the_facts(catalog, seed_workspace):
 
     answer = browse_catalog(
         provider="openrouter", vendor=None, category=None, price_tier=None, min_context=None, max_cost=None,
-        capability=None, supports_tools=None, supports_vision=None, search="moonshotai/kimi-prd287",
+        supports_tools=None, supports_vision=None, search="moonshotai/kimi-prd287",
         sort_by=None, limit=50, offset=0, ctx=NS(workspace_id=seed_workspace()), db=catalog,
     )
     (out,) = [model for model in answer.models if model.model_id == "moonshotai/kimi-prd287"]
