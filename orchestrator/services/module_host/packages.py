@@ -24,7 +24,8 @@ same new module at once can both find no row; the second one's insert meets the 
 ``remove_package`` ends the module everywhere, in one transaction: under a lock on the package's row it
 switches the module off in every workspace that has it on (the rows stay, with the time it was switched
 off), revokes every active key of the module in every workspace (``module_keys.revoke_keys_everywhere``),
-and deletes the package. So no key outlives its module's package, and adding the package again later
+pauses the module's agents in every workspace (PRD-290 §5.2: every copy stays, and its module's own source rows
+stay, so a copy can say its module is no longer on this install), and deletes the package. So no key outlives its module's package, and adding the package again later
 finds every workspace off with no key. Only the system-admin route reaches it.
 
 Replacing and removing a package lock its row ``FOR UPDATE`` (``locked_package``) before anything else;
@@ -57,6 +58,7 @@ from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, check_files, files_complete, parse_manifest
 from services.module_host.manifest_cache import parsed_manifest
 from services.module_host.module_keys import revoke_keys_everywhere
+from services.module_host.module_paused import pause_copies
 from services.module_host.needs import check_hard_needs
 from services.module_host.signature import check_signature
 
@@ -163,7 +165,9 @@ def remove_package(db: Session, module_id: str, actor: Actor) -> bool:
         return False
     switched_off = switch_off_everywhere(db, module_id)
     revoked = revoke_keys_everywhere(db, module_id)
-    details = {"version": package.version, "workspaces_switched_off": switched_off, "keys_revoked": revoked}
+    paused = pause_copies(db, module_id)  # PRD-290 §5.2: the copies stay, paused; the source rows stay too
+    details = {"version": package.version, "workspaces_switched_off": switched_off, "keys_revoked": revoked,
+               "agents_paused": paused}
     db.add(audit_row(actor, PACKAGE_REMOVED, module_id, details))
     db.delete(package)
     db.commit()

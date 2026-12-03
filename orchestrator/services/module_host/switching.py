@@ -12,17 +12,22 @@ order: the package row, then the workspace's row, then the rows of the modules i
   when the scopes the person was shown are not exactly the manifest's (it says to look again), or when
   a module it hard-needs is not on in this workspace (naming both). The needed modules' rows are locked
   while it checks, so a concurrent ``switch_off`` of one cannot leave this module on and it off;
-* otherwise the row is marked on, the module's key is minted when its manifest lists scopes
-  (``module_keys.add_module_key``) and an audit row is written. All three commit together.
+* refused with the plan's sentence, changing nothing, when the agents the module brings would take the workspace
+  past its plan's agents (PRD-290 D3);
+* otherwise what the module brings comes into the workspace (PRD-290 §5.2, ``bring_in``: its agents, Playbooks and
+  skills, and its paused copies resumed), the row is marked on, the module's key is minted when its manifest lists
+  scopes (``module_keys.add_module_key``) and an audit row is written, naming what was added. All of it commits
+  together.
 
 **Off** (``switch_off``), under the same lock: already off changes nothing; refused, naming both, while a
 module that hard-needs it is on in this workspace; otherwise the row is marked off, every active key of
-the module in this workspace is revoked, and an audit row is written, together. Nothing else is
+the module in this workspace is revoked, the module's agents in this workspace are paused (PRD-290 D4,
+``module_paused.pause_copies``), and an audit row is written, together. Nothing else is
 deleted: the row stays, and so do the tickets the key filed and the audit rows it left.
 
 **Off with no package** (``switch_off_without_package``): when the install holds no readable package for
-the id and the workspace has a row, the row is switched off and every active key of the module in the
-workspace is revoked, under the same lock, with an audit row. So a key is never left that no one can
+the id and the workspace has a row, the row is switched off, every active key of the module in the
+workspace is revoked and its agents there are paused, under the same lock, with an audit row. So a key is never left that no one can
 revoke. With no row it changes nothing and says so.
 
 Every read and write is scoped to the actor's workspace.
@@ -37,9 +42,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.models.module_host import ModulePackage, WorkspaceModule
+from services.agent_quota import AgentLimitReached
+from services.marketplace_bundles.module_items import SourceRefused
+from services.module_host.bring_in import BroughtIn, bring_in
+from services.module_host.brings_store import stored_brought
 from services.module_host.errors import ManifestRefused
 from services.module_host.manifest import Manifest
 from services.module_host.module_keys import MintedKey, add_module_key, revoke_module_keys
+from services.module_host.module_paused import pause_copies
 from services.module_host.packages import Actor, audit_row, locked_package, manifest_of
 from services.module_host.states import ModuleState, state_of
 
@@ -53,6 +63,7 @@ READ_ONLY_NOW = "{module} is read-only in this workspace, so it can't be switche
 NEED_NOT_ON = "{module} needs the module {need}, which is not on in this workspace. Switch {need} on first."
 NEEDED_BY = "{needed_by} needs {module}, and it is on in this workspace. Switch {needed_by} off first."
 UNREADABLE = "The stored manifest of {module} no longer reads, so it can't be switched on."
+CANNOT_BRING = "{module} can't be switched on: one of its documents can't be added here. {reason}"
 
 
 GONE = "This install no longer holds {module}."
@@ -113,9 +124,11 @@ def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: S
     if refusal is not None:
         db.rollback()
         raise SwitchRefused(refusal)
+    brought_in = _bring_in_or_refuse(db, actor, current, state.manifest)
     key = add_module_key(db, workspace_id, state.manifest)
     choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
-    details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None}
+    details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None,
+               **brought_in.as_details()}
     db.add(audit_row(actor, SWITCHED_ON, module_id, details, name=state.manifest.name))
     db.commit()
     return SwitchedOn(state=_fresh_state(db, workspace_id, current), key=key)
@@ -134,8 +147,10 @@ def switch_off(db: Session, actor: Actor, package: ModulePackage) -> ModuleState
         db.rollback()
         raise SwitchRefused(NEEDED_BY.format(needed_by=needed_by, module=module_id))
     revoked = revoke_module_keys(db, workspace_id, module_id)
+    paused = pause_copies(db, module_id, workspace_id)
     choice.is_on, choice.switched_off_at = False, _now()
-    db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": package.version, "keys_revoked": revoked}))
+    db.add(audit_row(actor, SWITCHED_OFF, module_id,
+                     {"version": package.version, "keys_revoked": revoked, "agents_paused": paused}))
     db.commit()
     return _fresh_state(db, workspace_id, package)
 
@@ -150,12 +165,28 @@ def switch_off_without_package(db: Session, actor: Actor, module_id: str) -> boo
         return False
     was_on = choice.is_on
     revoked = revoke_module_keys(db, workspace_id, module_id)
+    paused = pause_copies(db, module_id, workspace_id)
     if was_on:
         choice.is_on, choice.switched_off_at = False, _now()
-    if was_on or revoked:
-        db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": None, "keys_revoked": revoked}))
+    if was_on or revoked or paused:
+        db.add(audit_row(actor, SWITCHED_OFF, module_id,
+                         {"version": None, "keys_revoked": revoked, "agents_paused": paused}))
     db.commit()
     return True
+
+
+def _bring_in_or_refuse(db: Session, actor: Actor, package: ModulePackage, manifest: Manifest) -> BroughtIn:
+    """What the module brings, brought into the actor's workspace in this transaction (``bring_in``). Past the
+    plan's agents, or a document that can't be written, it rolls back and is ``SwitchRefused``: nothing changed."""
+    try:
+        return bring_in(db, actor.workspace_id, actor.user_id, package.module_id,
+                        stored_brought(db, package, manifest))
+    except AgentLimitReached as limit:
+        db.rollback()
+        raise SwitchRefused(limit.refusal["message"]) from None
+    except SourceRefused as refused:
+        db.rollback()
+        raise SwitchRefused(CANNOT_BRING.format(module=package.module_id, reason=refused.message)) from None
 
 
 def _on_refusal(db: Session, state: ModuleState, shown_scopes: Sequence[str]) -> Optional[str]:

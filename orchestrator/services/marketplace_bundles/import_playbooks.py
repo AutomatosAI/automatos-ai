@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Mapping, NamedTuple, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -68,6 +68,8 @@ NOT_VALID = "It isn't a Playbook this install can run: {problem}"
 BAD_VERSION = "Its version can't be recorded here."
 
 NO_NAMES: Mapping[str, str] = MappingProxyType({})
+# Finds the agent row a Playbook's reference names, or None.
+AgentFinder = Callable[[Session, Mapping[str, Any]], Optional[LocalAgent]]
 
 
 class PlaybookParts(NamedTuple):
@@ -133,12 +135,18 @@ def _refusal(
     return TEMPLATE_ID_HELD if held is not None else None
 
 
-def resolved_parts(db: Session, body: Mapping[str, Any], agent_names: Mapping[str, str] = NO_NAMES) -> PlaybookParts:
+def resolved_parts(
+    db: Session, body: Mapping[str, Any], agent_names: Mapping[str, str] = NO_NAMES,
+    find_agent: Optional[AgentFinder] = None,
+) -> PlaybookParts:
     """The playbook object's steps with their agents found here, its recommended agents and the helpers
-    that didn't resolve (each agent the steps name, in the order they first name it)."""
+    that didn't resolve (each agent the steps name, in the order they first name it). ``find_agent`` finds the
+    row a reference names: by default a Marketplace agent (``resolve.agent_for_ref``); a module's Playbook finds
+    the module's own agents (``module_items``, PRD-290 §5.2)."""
+    finder = find_agent or agent_for_ref
     refs = body["agents"]
     named = _distinct(step[STEP_AGENT] for step in body["steps"] if step.get(STEP_AGENT) is not None)
-    found = {local_id: agent_for_ref(db, refs[local_id]) for local_id in named}
+    found = {local_id: finder(db, refs[local_id]) for local_id in named}
     return PlaybookParts(
         steps=tuple(_stored_step(step, refs, found, agent_names) for step in body["steps"]),
         recommended=_distinct(found[local_id].name for local_id in named if found[local_id] is not None),

@@ -26,9 +26,11 @@ from services.themes.contract import echo
 # 'size'         a package larger than this install takes (``MODULE_PACKAGE_MAX_BYTES``)
 # 'records'      a records file breaks the format automatos-records/v1 or its rules (PRD-288 §11.1)
 # 'page'         a described page's document breaks the format automatos-page/v1 or its rules (PRD-288 §11.4)
+# 'item'         a file of a marketplace-item part is not an agent or Playbook document, or a SKILL.md, a module may
+#                bring (PRD-290 §5.2, services/module_host/brings.py)
 MANIFEST_REFUSAL_CODES = (
     "shape", "id", "needs", "part", "path", "permission", "scope", "files", "core-version", "signature", "size",
-    "records", "page",
+    "records", "page", "item",
 )
 
 
