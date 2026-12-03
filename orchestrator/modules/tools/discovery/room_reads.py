@@ -30,8 +30,9 @@ and the platform executor reads the mark, never a parameter the model can write:
   on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
   ``room_watches``), and is refused in a later run, which starts no more work.
 * **A later run reads and reports** (``LATER_READS_ONLY``): in a room's later run an allowed action runs only when
-  the action registry marks it a read (``read_by_its_registry``, by the action's name); every write is refused with
-  one sentence, and no admin, owner or super-admin judgement admits anyone (``asker_is_an_admin``).
+  the action registry marks it a read (``read_by_its_registry``, by the action's name) and it is not one of the
+  reads a later run does not make (``NOT_READ_IN_A_LATER_RUN``: a fetch of an address, a wait); every write is
+  refused with one sentence, and no admin, owner or super-admin judgement admits anyone (``asker_is_an_admin``).
 * **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
   no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
@@ -223,6 +224,10 @@ NOT_CLEARED = "That has not been cleared for use in a room yet. Nothing ran. Ask
 # read is refused with this sentence (``read_by_its_registry``).
 LATER_READS_ONLY = "A schedule can read and report. It cannot change anything. Ask me in the room."
 READ_LEVEL = "read"  # an ActionDefinition's permission_level for a read
+# Reads its registry marks a read that a later run still does not make, refused with ``LATER_READS_ONLY``: a
+# request to an address the model chose can carry the room's words out with nobody watching, and a later run waits
+# for nothing. The room's live turn calls them as before.
+NOT_READ_IN_A_LATER_RUN = frozenset({"platform_web_fetch", "platform_wait_for_task"})
 NOT_READABLE = ("That call's details could not be read as named values, so it is not run in a room. Nothing ran. "
                 "Send them as an object.")
 
@@ -277,8 +282,11 @@ def read_by_its_registry(action_name: str) -> bool:
 
 
 def writes_in_a_later_run(action_name: str) -> bool:
-    """Whether this is a room's later run and ``action_name`` is not a read by its registry: refused there."""
-    return in_a_later_room_run() and not read_by_its_registry(action_name)
+    """Whether this is a room's later run and ``action_name`` is not a read by its registry, or is one of the reads
+    a later run does not make (``NOT_READ_IN_A_LATER_RUN``): refused there."""
+    if not in_a_later_room_run():
+        return False
+    return action_name in NOT_READ_IN_A_LATER_RUN or not read_by_its_registry(action_name)
 
 
 def _said_for(action_name: str) -> str:
@@ -426,7 +434,7 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["LATER_READS_ONLY", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["LATER_READS_ONLY", "NOT_READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",

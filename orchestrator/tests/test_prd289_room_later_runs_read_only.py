@@ -6,8 +6,8 @@ has nobody's admin authority:
 * every admin, owner and super-admin judgement answers no under a later mark, before any fallback: with the
   workspace's ``agents_inherit_admin`` policy on and with the full-autonomy dial on, and for an asker who is the
   workspace's owner;
-* a platform action runs only when its registry marks it a read, by its name; every other is refused with one
-  sentence, and no app action runs at all;
+* a platform action runs only when its registry marks it a read, by its name, and it is not a fetch of an address
+  or a wait; every other is refused with one sentence, and no app action runs at all;
 * a Watch's escalation raises no card and changes nothing;
 * the room's re-check is read again just before the run's post: when it fails, nothing is posted and the task is
   paused with the reason.
@@ -230,6 +230,25 @@ def test_a_write_allowed_in_the_live_turn_is_refused_in_a_later_run_by_its_name(
 
     assert (later["success"], later["error"], reached) == (False, LATER_READS_ONLY, [])
     assert live is None
+
+
+@pytest.mark.parametrize("name", ["platform_web_fetch", "platform_wait_for_task"])
+def test_a_fetch_and_a_wait_are_refused_in_a_later_run_and_called_in_the_live_turn(name):
+    """A fetch of an address the model chose can carry the room's words out; a later run waits for no one. Both are
+    allowed in the room's live turn and refused, before anything runs, in a later run."""
+    reached = []
+
+    async def execute(self, action, given, caller_context=None):
+        reached.append(action)
+        return {"success": True}
+
+    with room_turn(LATER):
+        later = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
+    with room_turn(LIVE):
+        live = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
+
+    assert (later["success"], later["error"]) == (False, LATER_READS_ONLY)
+    assert live == {"success": True} and reached == [name]
 
 
 def test_an_action_the_registry_cannot_name_is_not_a_read(monkeypatch):
