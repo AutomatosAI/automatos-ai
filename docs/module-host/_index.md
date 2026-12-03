@@ -296,7 +296,7 @@ All under `/api/modules/{module_id}`.
 | `PATCH /records/{type}/{record_id}` | Changes the fields in `{data}`; a null removes an optional field. The whole record is checked again |
 | `DELETE /records/{type}/{record_id}` | Removes it |
 | `POST /records/{type}/{record_id}/actions/{action}` | Runs a declared action on the record |
-| `GET /records-export` | The module's records in this workspace, for a manager, at most 500 at a time in a fixed order; `cursor` continues |
+| `POST /records-export` | Body `{cursor?}`. The module's records in this workspace, for a manager, at most 500 at a time in a fixed order; `cursor` continues. The last page marks the export as taken |
 | `DELETE /records` | Deletes every record of the module in this workspace |
 
 ### Export, and deleting a module's data

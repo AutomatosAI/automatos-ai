@@ -198,8 +198,7 @@ export function pagePath(lane: LaneModule, pageId: string, tail = ''): string {
 
 /** The page of a module's export that follows `cursor` (the first when null): its next cursor, or null on the last page. */
 async function exportedPage(request: APIRequestContext, lane: LaneModule, cursor: string | null): Promise<{ status: number; next: string | null }> {
-  const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`
-  const response = await request.get(`${MODULES_URL}/${lane.id}/records-export${query}`)
+  const response = await request.post(`${MODULES_URL}/${lane.id}/records-export`, { data: { cursor } })
   if (!response.ok()) return { status: response.status(), next: null }
   const body = (await response.json()) as { readonly next_cursor: string | null }
   return { status: response.status(), next: body.next_cursor ?? null }
@@ -215,7 +214,7 @@ export async function deleteLaneRecords(request: APIRequestContext, lane: LaneMo
   do {
     const page = await exportedPage(request, lane, cursor)
     if (TOLERATED_REFUSALS.includes(page.status)) return
-    expect(page.status, `GET /api/modules/${lane.id}/records-export answered ${page.status}`).toBe(200)
+    expect(page.status, `POST /api/modules/${lane.id}/records-export answered ${page.status}`).toBe(200)
     cursor = page.next
   } while (cursor !== null)
   const response = await request.delete(`${MODULES_URL}/${lane.id}/records`)
