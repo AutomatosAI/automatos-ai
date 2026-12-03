@@ -13,7 +13,7 @@ import {
 import {
   formatCompact, formatCost, formatCount, formatPercent, formatSeconds, readPerformance, type PerformanceNumbers,
 } from './performance-model'
-import { ActivitySection, SectionFailed, SectionLoading, StatGrid, type Stat } from './section-parts'
+import { ActivitySection, SectionFailed, SectionLoading, StatRow, type Stat, type StatGroup } from './section-parts'
 
 const FAILED_TONE = 'text-destructive'
 
@@ -41,6 +41,15 @@ function usageStats(n: PerformanceNumbers): readonly Stat[] {
   ]
 }
 
+/** PRD-291 §4.9a: Summary, Tasks and Usage in one row, each group under its heading (Summary under the section's). */
+function numberGroups(n: PerformanceNumbers): readonly StatGroup[] {
+  return [
+    { id: 'summary', stats: summaryStats(n) },
+    { id: 'tasks', label: TASKS_HEADING, stats: taskStats(n) },
+    { id: 'usage', label: USAGE_HEADING, stats: usageStats(n) },
+  ]
+}
+
 export function PerformanceSections({ agentId }: { agentId: number }) {
   const { data, error, isLoading, refetch } = useAgentPerformance(String(agentId))
 
@@ -59,14 +68,9 @@ export function PerformanceSections({ agentId }: { agentId: number }) {
     )
   }
 
-  const numbers = readPerformance(data)
   return (
     <ActivitySection id="summary" heading={SUMMARY_HEADING}>
-      <StatGrid stats={summaryStats(numbers)} />
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_2fr]">
-        <StatGrid label={TASKS_HEADING} stats={taskStats(numbers)} />
-        <StatGrid label={USAGE_HEADING} stats={usageStats(numbers)} />
-      </div>
+      <StatRow groups={numberGroups(readPerformance(data))} />
     </ActivitySection>
   )
 }

@@ -7,6 +7,7 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { READABLE_CLASS } from '../../tab-layout'
 import { SECTION_HEADING } from '../../tab-parts'
 import { LOADING, RETRY, SHOW_MORE } from './activity-copy'
 
@@ -18,9 +19,9 @@ export function ActivitySection({ id, heading, caption, children }: {
 }) {
   const headingId = `agent-activity-${id}`
   return (
-    <section aria-labelledby={headingId} data-testid={`activity-section-${id}`} className="flex flex-col gap-3">
+    <section aria-labelledby={headingId} data-testid={`activity-section-${id}`} className="flex min-w-0 flex-col gap-3">
       <h2 id={headingId} className={SECTION_HEADING}>{heading}</h2>
-      {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
+      {caption && <p className={`text-xs text-muted-foreground ${READABLE_CLASS}`} data-testid="activity-caption">{caption}</p>}
       {children}
     </section>
   )
@@ -32,19 +33,61 @@ export interface Stat {
   readonly tone?: string
 }
 
-/** A row of labelled numbers in one box; two to a row on a phone. */
+/**
+ * The smallest a number's cell is, in rem: a two-line label such as "Total tokens used" still reads. The cell's
+ * `basis-[8rem]` class below is the same size, written out for Tailwind.
+ */
+const STAT_CELL_MIN_REM = 8
+/**
+ * PRD-291 §4.9a (US-405): a group's cells fill the group and wrap from the group's own width, never the window's.
+ * Each cell may shrink (`min-w-0`) and its label and value wrap inside it, so neither can overflow the cell. The
+ * cells' left and top rules are pulled 1px under the box's edge (`-ml-px -mt-px` inside `overflow-hidden`), so only
+ * the rules between cells show, however the cells wrap.
+ */
+const STAT_CELLS_CLASS = 'm-0 -ml-px -mt-px flex flex-wrap'
+const STAT_CELL_CLASS = 'min-w-0 grow basis-[8rem] border-l border-t border-border px-4 py-3.5'
+
+/** A group of labelled numbers in one box; the numbers fill the box and wrap when it is narrow. */
 export function StatGrid({ stats, label }: { stats: readonly Stat[]; label?: string }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5" data-testid="stat-group">
       {label && <div className="text-xs text-muted-foreground">{label}</div>}
-      <dl className="grid grid-cols-2 overflow-hidden rounded-lg border border-border bg-card sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none">
-        {stats.map((stat) => (
-          <div key={stat.label} className="border-l border-t border-border px-4 py-3.5 first:border-l-0 sm:border-t-0">
-            <dt className="text-xs text-muted-foreground">{stat.label}</dt>
-            <dd className={`mt-1 font-mono text-lg font-medium ${stat.tone ?? 'text-foreground'}`}>{stat.value}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <dl className={STAT_CELLS_CLASS} data-testid="stat-cells">
+          {stats.map((stat) => (
+            <div key={stat.label} className={STAT_CELL_CLASS} data-testid="stat-cell">
+              <dt className="break-words text-xs text-muted-foreground">{stat.label}</dt>
+              <dd className={`mt-1 break-words font-mono text-lg font-medium ${stat.tone ?? 'text-foreground'}`}>{stat.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  )
+}
+
+export interface StatGroup {
+  readonly id: string
+  /** Drawn above the group's box; the first group is headed by its section's heading. */
+  readonly label?: string
+  readonly stats: readonly Stat[]
+}
+
+/**
+ * Several groups of numbers in one row that wraps from its own width (flex-wrap, no viewport breakpoint). A group
+ * grows in proportion to its count of numbers from a basis of that many cells, so on a wide tab the groups share
+ * one row and each number has about the same room; on a narrower one a group wraps to a row of its own. The boxes
+ * line up at their foot, so a group with a label sits level with one without.
+ */
+export function StatRow({ groups }: { groups: readonly StatGroup[] }) {
+  return (
+    <div className="flex flex-wrap items-end gap-3" data-testid="activity-numbers">
+      {groups.map((group) => (
+        <div key={group.id} className="flex min-w-0 flex-col" data-testid={`stat-row-${group.id}`}
+          style={{ flexGrow: group.stats.length, flexShrink: 1, flexBasis: `${group.stats.length * STAT_CELL_MIN_REM}rem` }}>
+          <StatGrid stats={group.stats} label={group.label} />
+        </div>
+      ))}
     </div>
   )
 }

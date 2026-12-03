@@ -6,12 +6,31 @@
  * On a narrow screen the row scrolls sideways and the open tab scrolls into view (§4.9).
  */
 import { useEffect, useRef } from 'react'
+import type { MouseEvent } from 'react'
 import Link from 'next/link'
 
 import { AGENT_PAGE_TABS, agentHref } from '@/lib/agents/agent-address'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
 import { cn } from '@/lib/utils'
 import { AGENT_SECTIONS, AGENT_TAB_LABELS, UNSAVED_MARK } from './agent-page-copy'
+
+/**
+ * PRD-291 US-406: a focus ring for keyboard focus only. The links carried no focus style of their own, so the ring
+ * seen after a click was the browser's own default focus outline. `outline-none` removes that outline (whatever
+ * rule draws it), and the page draws its own ring on `:focus-visible` only, inset so the row's scroll box does not
+ * clip it.
+ */
+export const TAB_FOCUS_CLASS = 'outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+
+/**
+ * A tab opened with a pointer does not keep focus, so it shows no ring in any browser. The press itself is left
+ * alone: focus leaves the field the person was in as usual (the Tags field keeps what was typed when it loses
+ * focus), and the link can still be dragged. A click made with the keyboard (Enter) has `detail` 0 and keeps
+ * focus on the tab, so Tab, Shift+Tab and Enter work as before.
+ */
+export function dropPointerFocus(event: MouseEvent<HTMLAnchorElement>): void {
+  if (event.detail > 0) event.currentTarget.blur()
+}
 
 export interface AgentTabRowProps {
   readonly agentId: number
@@ -33,7 +52,8 @@ export function AgentTabRow({ agentId, tab, dirtyTabs }: AgentTabRowProps) {
         return (
           <Link key={id} ref={open ? openRef : undefined} href={agentHref(agentId, id)}
             aria-current={open ? 'page' : undefined} data-tab={id} data-dirty={dirty ? 'true' : undefined}
-            className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-sm no-underline',
+            onClick={dropPointerFocus}
+            className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-sm no-underline', TAB_FOCUS_CLASS,
               open ? 'font-medium text-foreground shadow-[inset_0_-2px_0_hsl(var(--foreground))]' : 'text-muted-foreground hover:text-foreground')}>
             {AGENT_TAB_LABELS[id]}
             {dirty && (
