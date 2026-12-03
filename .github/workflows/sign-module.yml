@@ -1,0 +1,131 @@
+name: Sign a module
+
+# PRD-290: sign a module's manifest with Automatos's module key, run by hand. Modelled on the design kit's
+# theme-publish.yml (its build job with no secrets, then its publish job in an environment, the one step that reads
+# the key, and core's own check of the envelope before anything leaves the job). The operator page:
+# docs/module-host/signing-a-module.md.
+#
+# Run workflow on main with one input, the module's manifest (module.json as text). The input is untrusted: it
+# reaches a shell through env only, and the script reads it from a file.
+#
+# prepare: no secrets, no environment, a read-only token. orchestrator/scripts/sign_module.py prepare reads the
+# manifest with core's own check (manifest.parse_manifest) and refuses anything that is not a module's manifest, and
+# a module outside the namespaces Automatos signs for (ids.RESERVED_NAMESPACES). It writes the id, the version, the
+# digest and the exact signed text to the job summary, and hands the digest on.
+# sign: main only, the module-signing environment, whose required reviewer approves the run after reading
+# prepare's summary. sign_module.py sign reads the manifest again and refuses it if its digest is not the one
+# prepare showed, signs it with MODULE_SIGNING_KEY (read by the Sign step alone), and checks the envelope with core's
+# own signature_verify.verify against orchestrator/services/themes/data/signing-keys.json: only an active key marked
+# "signs": ["modules"] passes. It uploads signature.json (the envelope) and signed.json ({id, version, digest}) as
+# the module-signature artifact and writes both to the run summary.
+#
+# Both jobs install the orchestrator's locks (requirements.lock and requirements-dev.lock, hash-checked, as test.yml
+# does): core's check imports its models and cryptography. No pip cache: the sign job holds the key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: "The module's manifest: the text of module.json"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  # Where the input is written, under the runner's temp folder.
+  MANIFEST_FILE: module.json
+  SIGNED_DIR: module-signature
+
+jobs:
+  prepare:
+    name: Read the manifest (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.prepare.outputs.digest }}
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # The locks, exactly, as test.yml installs them (one command, hash-checked: the dev lock joins it, PRD-262 US-022).
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      # The input reaches the shell through env only, never pasted into the script.
+      - name: Write the manifest to a file
+        env:
+          MODULE_MANIFEST: ${{ inputs.manifest }}
+        run: printf '%s' "$MODULE_MANIFEST" > "$RUNNER_TEMP/$MANIFEST_FILE"
+
+      - name: Prepare
+        id: prepare
+        run: |
+          python -m scripts.sign_module prepare --manifest "$RUNNER_TEMP/$MANIFEST_FILE" \
+            --summary "$GITHUB_STEP_SUMMARY" --outputs "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign the manifest (module-signing)
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: module-signing
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # The locks, exactly, as test.yml installs them (one command, hash-checked: the dev lock joins it, PRD-262 US-022).
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      - name: Write the manifest to a file
+        env:
+          MODULE_MANIFEST: ${{ inputs.manifest }}
+        run: printf '%s' "$MODULE_MANIFEST" > "$RUNNER_TEMP/$MANIFEST_FILE"
+
+      # The one step that reads MODULE_SIGNING_KEY. sign_module.py refuses a digest other than the one prepare showed
+      # the approver, and an envelope core's own check does not verify by an active key that signs modules; it prints
+      # the key id, never the key.
+      - name: Sign
+        env:
+          MODULE_SIGNING_KEY: ${{ secrets.MODULE_SIGNING_KEY }}
+          APPROVED_DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: |
+          python -m scripts.sign_module sign --manifest "$RUNNER_TEMP/$MANIFEST_FILE" --digest "$APPROVED_DIGEST" \
+            --out "$RUNNER_TEMP/$SIGNED_DIR" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-signature
+          path: ${{ runner.temp }}/${{ env.SIGNED_DIR }}/
+          if-no-files-found: error
