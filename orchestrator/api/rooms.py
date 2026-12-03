@@ -9,6 +9,7 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``POST /api/rooms`` | ``rooms:create`` | make a room; the maker is its room owner (201) |
 | ``GET /api/rooms`` | ``rooms:read`` | the caller's rooms, most recent activity first |
 | ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
+| ``GET /api/rooms/asks?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's asks, from the caller's rooms only (PRD-289 W2) |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
 | ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``) |
@@ -18,7 +19,7 @@ Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hyb
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
 by ``room_for_member``). A room the caller may not open is 404 "Room not found", never 403.
 
-``/search`` is declared before ``/{room_id}``: routes match in declaration order, so below it
+``/search`` and ``/asks`` are declared before ``/{room_id}``: routes match in declaration order, so below it
 ``/api/rooms/search`` would resolve as ``room_id="search"`` (the ``api/chat.py`` PRD-220 lesson).
 """
 from __future__ import annotations
@@ -29,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from api.rooms_common import CREATE_ROOMS, POST_IN_ROOMS, READ_ROOMS, refusal, rooms_enabled, the_person
-from api.rooms_models import CancelTurnRequest, CreateRoomRequest, PostMessageRequest
+from api.rooms_models import ID_MAX, CancelTurnRequest, CreateRoomRequest, PostMessageRequest
 from api.rooms_turns import MESSAGE_ID_HEADER, checked_agents, stop_post, turn_in_flight, turn_plan, turns_stream
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
@@ -38,6 +39,7 @@ from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
 from services.board_events import notify_room_event
 from services.rooms import manage, reads
 from services.rooms.access import room_for_member
+from services.rooms.ask_views import AskCursorRefused, agent_asks_page
 from services.rooms.audit import RoomNotSaved
 from services.rooms.eligibility import JoinRefused
 from services.rooms.members import MemberRefused
@@ -55,6 +57,8 @@ SEARCH_DAYS_DEFAULT = 30
 SEARCH_DAYS_MAX = 365
 MESSAGES_PAGE_DEFAULT = 50
 MESSAGES_PAGE_MAX = 100
+ASKS_PAGE_DEFAULT = 50
+ASKS_PAGE_MAX = 100
 NO_WORDS = "Search for at least one word."
 # A room's viewers read; its owners and members post (PRD-289 §5.2).
 POSTING_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})
@@ -106,6 +110,22 @@ def search_rooms(
     if not words:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=NO_WORDS)
     return reads.search_messages(db, ctx.workspace_id, the_person(db, ctx), words, limit, days=days)
+
+
+@router.get("/asks")
+def get_agent_asks(
+    agent_id: int = Query(..., gt=0, le=ID_MAX),
+    before: Optional[str] = Query(None),
+    limit: int = Query(ASKS_PAGE_DEFAULT, ge=1, le=ASKS_PAGE_MAX),
+    ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """One agent's asks, sent and received, newest first, from the rooms of this workspace the caller is an
+    active member of, whatever their role; ``before`` (an ask id) pages further back. No ask text."""
+    try:
+        return agent_asks_page(db, ctx.workspace_id, the_person(db, ctx), agent_id, limit=limit, before=before)
+    except AskCursorRefused as refused:
+        raise refusal(refused) from None
 
 
 @router.get("/{room_id}")

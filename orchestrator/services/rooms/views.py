@@ -1,9 +1,10 @@
 """What the room routes answer (PRD-289 Wave 1, US-103, US-104): one shape for each thing, used by every
 route that shows it.
 
-* A message: ``{id, role, author, mentions, replyTo, parts, attachments, source, createdAt}``. ``author``
+* A message: ``{id, role, author, mentions, replyTo, parts, attachments, source, createdAt, ask}``. ``author``
   is ``{type: "user" | "agent", id, name}``, or null when the author is gone (or the message has none).
-  ``mentions`` is the server-checked list, ``[]`` for none.
+  ``mentions`` is the server-checked list, ``[]`` for none. ``ask`` is the agent's ask the message is
+  (``services.rooms.ask_views``, PRD-289 Wave 2), null for every other message.
 * A member: ``{type: "user" | "agent", id, name, role, addedAt}``.
 * A room: ``{id, title, roomKind, createdAt, updatedAt, myRole, members, memberCount, peopleCount,
   agentCount}``; in the caller's list, a summary without ``members`` and with ``lastMessage``
@@ -47,8 +48,9 @@ def author_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[in
     return None
 
 
-def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> Dict[str, Any]:
-    """A room message as every room route shows it."""
+def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str],
+                 ask: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A room message as every room route shows it; ``ask`` is the ask it is, if any."""
     reply_to = getattr(row, "reply_to_message_id", None)
     return {
         "id": str(row.id),
@@ -60,6 +62,7 @@ def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[i
         "attachments": row.attachments or [],
         "source": row.source,
         "createdAt": utc_iso(row.created_at),
+        "ask": ask,
     }
 
 

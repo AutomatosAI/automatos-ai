@@ -22,6 +22,7 @@ from sqlalchemy.orm import load_only
 from core.models.core import Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM, ChatMember
 from core.utils.timestamps import utc_iso
+from services.rooms.ask_views import asks_of
 from services.rooms.roster import names_of, room_roster, shown_rows_by_room
 from services.rooms.views import (
     author_ids, author_view, last_message_view, message_view, preview, room_summary, room_view,
@@ -116,9 +117,10 @@ def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict
     rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1).all()
     page = list(reversed(rows[:limit]))
     user_names, agent_names = names_of(db, *author_ids(page))
+    asks = asks_of(db, room.id, [row.id for row in page])
     has_more = len(rows) > limit
     return {
-        "messages": [message_view(row, user_names, agent_names) for row in page],
+        "messages": [message_view(row, user_names, agent_names, asks.get(str(row.id))) for row in page],
         "hasMore": has_more,
         "nextBefore": str(page[0].id) if has_more and page else None,
     }
@@ -127,7 +129,7 @@ def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict
 def one_message(db: Any, row: Any) -> Dict[str, Any]:
     """One room message, in the shape ``messages_page`` answers each."""
     user_names, agent_names = names_of(db, *author_ids([row]))
-    return message_view(row, user_names, agent_names)
+    return message_view(row, user_names, agent_names, asks_of(db, row.chat_id, [row.id]).get(str(row.id)))
 
 
 def _like(words: str) -> str:
