@@ -108,6 +108,29 @@ def test_a_failed_read_refuses_the_call_and_is_not_remembered(world, monkeypatch
     assert model_limit_call._remembered == {}
 
 
+def test_a_failed_read_serves_the_last_answer_and_waits_before_asking_again(world, monkeypatch):
+    """A workspace this process already has an answer for keeps it through a database fault: its listed
+    model still runs, a model off its list is still refused, and the database is not asked on every call."""
+    switch_on(world.db, world.workspace)
+    refuse_outside_the_limit(_config(LLMProvider.OPENROUTER, IN), world.workspace)  # read and remembered
+    expires, answer = model_limit_call._remembered[world.workspace]
+    model_limit_call._remembered[world.workspace] = (0.0, answer)  # the answer has run out
+    asked = []
+
+    def _broken():
+        asked.append(1)
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(model_limit_call, "_open_session", _broken)
+
+    refuse_outside_the_limit(_config(LLMProvider.OPENROUTER, IN), world.workspace)
+    assert _refused(_config(LLMProvider.OPENROUTER, OUT), world.workspace) == (
+        model_limit.outside_limit_sentence(OPENROUTER, OUT))
+    assert len(asked) == 1  # the second call is inside the wait
+    kept_until, kept = model_limit_call._remembered[world.workspace]
+    assert kept is answer and 0.0 < kept_until < expires  # kept for the short wait, not a full term
+
+
 # ── its cache ───────────────────────────────────────────────────────────────
 
 

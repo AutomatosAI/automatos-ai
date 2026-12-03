@@ -15,7 +15,11 @@ A short cache keeps a call from reading the database for it: each workspace's an
 remembered for ``REMEMBER_SECONDS``, keyed by that workspace alone, so one workspace's answer is never
 served to another. The routes that change the switch or the list clear the workspace's entry when they
 commit (``forget``); another process keeps its entry until it runs out. A failed read is never
-remembered, and refuses the call.
+remembered. It serves the workspace's last answer where this process has one (``answer_for``), and
+refuses the call where it has none.
+
+A turn the install's power mode sends to the install's own tier model (Light, Max) is judged like any
+other call of the workspace's agents, on the route it goes out on: a mode is not a way round the list.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ from services import model_limit
 logger = logging.getLogger(__name__)
 
 REMEMBER_SECONDS = 30.0
+RETRY_SECONDS = 5.0  # how long a failed read waits before the database is asked again
 CHECK_FAILED = ("Whether {model} is on this workspace's list of chosen models could not be checked just now. "
                 "Try again.")
 
@@ -69,12 +74,25 @@ def read_answer(workspace: UUID) -> LimitAnswer:
 
 
 def answer_for(workspace: UUID) -> LimitAnswer:
-    """``workspace``'s answer, from the cache while it is fresh, else read and remembered."""
+    """``workspace``'s answer, from the cache while it is fresh, else read and remembered.
+
+    A read that fails serves the last answer this process remembered for the workspace, however old, and
+    keeps it for ``RETRY_SECONDS`` more: a short database fault neither stops the workspace's calls nor is
+    retried on every one of them, and a limited workspace stays limited to the list it had. With nothing
+    remembered the failure is raised, and the caller refuses the call."""
     remembered = _remembered.get(workspace)
-    if remembered is not None and remembered[0] > time.monotonic():
+    now = time.monotonic()
+    if remembered is not None and remembered[0] > now:
         return remembered[1]
-    answer = read_answer(workspace)
-    _remembered[workspace] = (time.monotonic() + REMEMBER_SECONDS, answer)
+    try:
+        answer = read_answer(workspace)
+    except Exception:
+        if remembered is None:
+            raise
+        logger.exception("Could not read the model limit of workspace %s; its last answer is served", workspace)
+        _remembered[workspace] = (now + RETRY_SECONDS, remembered[1])
+        return remembered[1]
+    _remembered[workspace] = (now + REMEMBER_SECONDS, answer)
     return answer
 
 
@@ -112,6 +130,6 @@ def refuse_outside_the_limit(llm_config: Any, workspace_id: Any, from_settings: 
 
 
 __all__ = [
-    "CHECK_FAILED", "REMEMBER_SECONDS", "LimitAnswer", "ModelOutsideLimit", "answer_for", "forget",
+    "CHECK_FAILED", "REMEMBER_SECONDS", "RETRY_SECONDS", "LimitAnswer", "ModelOutsideLimit", "answer_for", "forget",
     "read_answer", "refuse_outside_the_limit",
 ]
