@@ -74,7 +74,8 @@ def test_a_task_that_is_no_rooms_is_listed_as_before(tasks):
 
     theirs = [task for task in member["tasks"] if task["id"] in (rows.personal, rows.plain)]
     assert theirs == owner["tasks"]
-    assert owner["total"] == member["total"] == 4  # the count still counts every row
+    # The count counts what the reader is shown, by the list's own rule.
+    assert (owner["total"], member["total"]) == (len(owner["tasks"]), len(member["tasks"])) == (2, 3)
 
 
 # ── scheduled tasks: the changes ──────────────────────────────────────────────

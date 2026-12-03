@@ -20,6 +20,8 @@ from typing import Any, Dict, Mapping, Optional
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
+from services.rooms.ids import task_number
+from services.rooms.ids import watch_id as parsed_watch_id
 from services.rooms.later_work import is_a_rooms, kept_rows, reach_of
 from services.rooms.schedules import records_a_room
 
@@ -59,10 +61,11 @@ def room_change(db: Any, workspace_id: Any, person_id: Optional[int], origin: An
 
 
 def _task_row(db: Any, workspace_id: Any, task_id: Any) -> Any:
-    number = str(task_id).strip() if task_id is not None else ""
-    if not number.isdigit():
+    """Task ``task_id``'s row (not a follow-up), or None; an id that names none (``ids.task_number``) is none."""
+    number = task_number(task_id)
+    if number is None:
         return None
-    return db.execute(_TASK_SQL, {"id": int(number), "ws": str(workspace_id), "follow_up": FOLLOW_UP}).fetchone()
+    return db.execute(_TASK_SQL, {"id": number, "ws": str(workspace_id), "follow_up": FOLLOW_UP}).fetchone()
 
 
 def task_change(db: Any, workspace_id: Any, person_id: Optional[int], task_id: Any,
@@ -96,14 +99,12 @@ def a_rooms_watch(db: Any, watch: Any) -> bool:
 
 
 def a_rooms_watch_id(db: Any, workspace_id: Any, watch_id: Any) -> bool:
-    """Whether Watch ``watch_id`` of the workspace is a room's; False for an id that names no Watch."""
-    from uuid import UUID
-
+    """Whether Watch ``watch_id`` of the workspace is a room's; False for an id that names no Watch
+    (``ids.watch_id``)."""
     from services.watch_service import WatchService
 
-    try:
-        number = str(UUID(str(watch_id)))
-    except (TypeError, ValueError):
+    number = parsed_watch_id(watch_id)
+    if number is None:
         return False
     watch = WatchService.get_watch(db, workspace_id, number)
     return watch is not None and a_rooms_watch(db, watch)

@@ -18,14 +18,17 @@ the same people cancel it; pausing or resuming it also needs a room role that ma
   owner's check-in), a room's rows are left out.
 
 A row that is no room's is listed as before. One read answers for a whole page (``reach_of``), whatever its size;
-none when no row on it names an origin chat.
+none when no row on it names an origin chat. The scheduled task and Watch lists carry this same rule in their
+query (``services.rooms.listed``), so their pages are full and their totals count what the reader is shown.
 """
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
 from core import editions
 from core.models.rooms import CHAT_KIND_ROOM
@@ -43,8 +46,16 @@ _REACH_SQL = text("""
             OR EXISTS (SELECT 1 FROM workspaces w WHERE w.id = c.workspace_id AND w.owner_id = :reader)
             OR EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = c.workspace_id
                          AND wm.user_id = :reader AND wm.is_active = true))
-     WHERE c.workspace_id = CAST(:ws AS uuid) AND c.kind = :room AND CAST(c.id AS text) IN :ids
-""").bindparams(bindparam("ids", expanding=True))
+     WHERE c.workspace_id = CAST(:ws AS uuid) AND c.kind = :room AND c.id IN :ids
+""").bindparams(bindparam("ids", expanding=True, type_=PG_UUID(as_uuid=True)))
+
+
+def _key(chat_id: Any) -> Optional[str]:
+    """A chat id in its canonical text (the column's own form), or None when it names no chat."""
+    try:
+        return str(chat_id if isinstance(chat_id, uuid.UUID) else uuid.UUID(str(chat_id)))
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -54,24 +65,25 @@ class RoomReach:
     roles: Mapping[str, Optional[str]] = field(default_factory=dict)
 
     def holds_room(self, chat_id: Any) -> bool:
-        return chat_id is not None and str(chat_id) in self.roles
+        return chat_id is not None and _key(chat_id) in self.roles
 
     def reads(self, chat_id: Any) -> bool:
-        return chat_id is not None and self.roles.get(str(chat_id)) is not None
+        return chat_id is not None and self.roles.get(_key(chat_id)) is not None
 
     def runs(self, chat_id: Any) -> bool:
-        return chat_id is not None and self.roles.get(str(chat_id)) in ASKERS_ROLES
+        return chat_id is not None and self.roles.get(_key(chat_id)) in ASKERS_ROLES
 
 
 def reach_of(db: Any, workspace_id: Any, reader_id: Optional[int], chat_ids: Iterable[Any]) -> RoomReach:
-    """The rooms among ``chat_ids`` and ``reader_id``'s role in each, in one read; no read when none is named."""
-    ids = sorted({str(chat_id) for chat_id in chat_ids if chat_id})
+    """The rooms among ``chat_ids`` and ``reader_id``'s role in each, in one read; no read when none is named. The
+    ids are bound as uuids and compared to the column itself, in whatever case they were written."""
+    ids = sorted({uuid.UUID(key) for key in (_key(chat_id) for chat_id in chat_ids if chat_id) if key})
     if not ids:
         return RoomReach()
     rows = db.execute(_REACH_SQL, {"reader": int(reader_id) if reader_id else None, "ws": str(workspace_id),
                                    "one_person": not editions.current().multi_person, "room": CHAT_KIND_ROOM,
                                    "ids": ids}).fetchall()
-    return RoomReach(roles={str(row.room_id): row.role for row in rows})
+    return RoomReach(roles={_key(row.room_id): row.role for row in rows})
 
 
 def is_a_rooms(reach: RoomReach, origin: Any, marked: bool) -> bool:
@@ -96,7 +108,7 @@ def kept_rows(db: Any, workspace_id: Any, rows: Sequence[Any], *, reader_id: Opt
     reader)."""
     turn = current_room_turn()
     if turn is not None:
-        return [row for row in rows if origin_of(row) is not None and str(origin_of(row)) == str(turn.room_id)]
+        return [row for row in rows if origin_of(row) is not None and _key(origin_of(row)) == _key(turn.room_id)]
     if not any(origin_of(row) for row in rows):
         return list(rows)
     reach = reach_of(db, workspace_id, reader_id, (origin_of(row) for row in rows))

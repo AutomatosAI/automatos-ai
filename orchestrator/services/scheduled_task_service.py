@@ -51,26 +51,6 @@ RECONCILE_INTERVAL_SECONDS = 60
 # being re-added and missed again on every tick.
 ONE_SHOT_MISFIRE_GRACE_SECONDS = 3 * RECONCILE_INTERVAL_SECONDS
 
-# The workspace's scheduled tasks, newest first; the agent (creator or target) and the
-# status filter only when given. PRD-268 K8: a follow-up (deliver_as :follow_up) is its
-# person's own, so neither the list nor its total carries one.
-_LIST_SQL = text("""
-    SELECT t.*, ca.name AS creator_name, ta.name AS target_name
-    FROM agent_scheduled_tasks t
-    LEFT JOIN agents ca ON ca.id = t.created_by_agent_id
-    LEFT JOIN agents ta ON ta.id = t.target_agent_id
-    WHERE t.workspace_id = :ws_id AND t.deliver_as <> :follow_up
-      AND (CAST(:agent_id AS INTEGER) IS NULL OR t.created_by_agent_id = :agent_id OR t.target_agent_id = :agent_id)
-      AND (CAST(:status AS VARCHAR) IS NULL OR t.status = :status)
-    ORDER BY t.created_at DESC
-    LIMIT :limit OFFSET :offset
-""")
-_COUNT_SQL = text("""
-    SELECT COUNT(*) FROM agent_scheduled_tasks t
-    WHERE t.workspace_id = :ws_id AND t.deliver_as <> :follow_up
-      AND (CAST(:agent_id AS INTEGER) IS NULL OR t.created_by_agent_id = :agent_id OR t.target_agent_id = :agent_id)
-      AND (CAST(:status AS VARCHAR) IS NULL OR t.status = :status)
-""")
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
@@ -344,18 +324,17 @@ class ScheduledTaskService:
     ) -> Dict[str, Any]:
         """List scheduled tasks for the workspace. A person's follow-ups (DELIVER_FOLLOW_UP)
         are theirs alone: neither ``tasks`` nor ``total`` carries one (PRD-268 K8). A room's
-        task is listed only to a member of its room, ``reader_id`` (PRD-289 §5.11:
-        ``services.rooms.later_work``); ``total`` still counts it."""
-        from services.rooms.later_work import kept_rows
-        from services.rooms.schedules import records_a_room
+        task is listed, and counted, only for a member of its room, ``reader_id``, and in a
+        room's turn only that room's are (PRD-289 §5.11: ``services.rooms.listed``)."""
+        from services.rooms.listed import TASKS_COUNT_SQL, TASKS_LIST_SQL, kept_params
 
         params: Dict[str, Any] = {
             "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP,
             "agent_id": agent_id or None, "status": status or None, "limit": limit, "offset": offset,
+            **kept_params(reader_id),
         }
-        rows = kept_rows(self.db, self.workspace_id, self.db.execute(_LIST_SQL, params).fetchall(),
-                         reader_id=reader_id, marked_of=records_a_room)
-        total = self.db.execute(_COUNT_SQL, params).scalar() or 0
+        rows = self.db.execute(TASKS_LIST_SQL, params).fetchall()
+        total = self.db.execute(TASKS_COUNT_SQL, params).scalar() or 0
         return {"success": True, "tasks": [_task_dict(r) for r in rows], "total": total}
 
     # ------------------------------------------------------------------

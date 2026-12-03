@@ -33,8 +33,8 @@ from modules.tools.discovery.handlers_watches import watch_to_dict
 from services.orchestration_state import InvalidTransitionError
 from services.rooms.access import caller_person_id
 from services.rooms.audit import NOT_SAVED, ROOM_WATCH_CANCELLED
-from services.rooms.later_work_changes import (NotTheirs, RoomChange, audited_change, kept_watches,
-                                               the_callers_watch)
+from services.rooms.later_work_changes import NotTheirs, RoomChange, audited_change, the_callers_watch
+from services.rooms.listed import watches_kept
 from services.watch_service import WatchService
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,8 @@ def list_watches(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """This workspace's watches, newest first. Live-only unless asked."""
+    """This workspace's watches, newest first. Live-only unless asked. A room's only for a member of its room
+    (PRD-289 §5.11: ``services.rooms.listed``)."""
     watches = WatchService.list_watches(
         db,
         ctx.workspace_id,
@@ -115,8 +116,8 @@ def list_watches(
         include_closed=include_closed,
         limit=limit,
         offset=offset,
+        kept=watches_kept(caller_person_id(db, ctx)),
     )
-    watches = kept_watches(db, ctx.workspace_id, watches, caller_person_id(db, ctx))
     return {
         "watches": [watch_to_dict(w) for w in watches],
         "total": len(watches),

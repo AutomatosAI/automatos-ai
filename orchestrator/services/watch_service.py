@@ -272,9 +272,13 @@ class WatchService:
         include_closed: bool = False,
         limit: int = 100,
         offset: int = 0,
+        kept: Any = None,
     ) -> List[Watch]:
-        """Workspace-scoped listing, newest first."""
+        """Workspace-scoped listing, newest first. ``kept``: a further filter, the room rule
+        (PRD-289 §5.11: ``services.rooms.listed.watches_kept``)."""
         q = db.query(Watch).filter(Watch.workspace_id == str(workspace_id))
+        if kept is not None:
+            q = q.filter(kept)
         if status is not None:
             q = q.filter(Watch.status == status)
         elif not include_closed:

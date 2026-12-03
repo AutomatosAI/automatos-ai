@@ -180,18 +180,23 @@ async def _cancel_audited(db: Any, workspace_id: Any, turn: RoomTurn, task_id: A
     if await run_in_threadpool(_audit, db, workspace_id, turn, ROOM_SCHEDULE_CANCELLED, {"taskId": result.get("task_id")}):
         return result
     if before in LIVE:
-        await ScheduledTaskService(db, workspace_id).update_task_status(int(str(task_id)), before)
+        await ScheduledTaskService(db, workspace_id).update_task_status(task_id, before)
     return {"success": False, "error": NOT_SAVED}
 
 
 async def _cancelled_elsewhere(cancel: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Outside a room's live turn a cancel runs as before, except that a room's task is not found."""
+    """Outside a room's live turn a cancel runs as before, except that a room's task is not found, and so is an id
+    that names no task (``ids.task_number``): the parsed id is the one checked and the one cancelled."""
+    from services.rooms.ids import task_number
     from services.rooms.later_work_changes import a_rooms_task
 
-    task_id = params.get("task_id")
-    if await run_in_threadpool(a_rooms_task, db, workspace_id, task_id):
-        return not_found(task_id)
-    return await cancel(db, workspace_id, params)
+    raw = params.get("task_id")
+    task_id = task_number(raw)
+    if not raw:
+        return await cancel(db, workspace_id, params)
+    if task_id is None or await run_in_threadpool(a_rooms_task, db, workspace_id, task_id):
+        return not_found(raw)
+    return await cancel(db, workspace_id, {**params, "task_id": task_id})
 
 
 def cancelled_in_its_room(cancel: Handler) -> Handler:
@@ -202,13 +207,15 @@ def cancelled_in_its_room(cancel: Handler) -> Handler:
         turn = live_room()
         if turn is None:
             return await _cancelled_elsewhere(cancel, db, workspace_id, params)
+        from services.rooms.ids import task_number
         from services.rooms.schedules import this_rooms_task
 
-        task_id = params.get("task_id")
+        task_id = task_number(params.get("task_id"))
         before = await run_in_threadpool(this_rooms_task, db, workspace_id, turn.room_id, task_id)
-        if before is None:
-            return not_found(task_id)
-        return await _cancel_audited(db, workspace_id, turn, task_id, before, await cancel(db, workspace_id, params))
+        if task_id is None or before is None:
+            return not_found(params.get("task_id"))
+        result = await cancel(db, workspace_id, {**params, "task_id": task_id})
+        return await _cancel_audited(db, workspace_id, turn, task_id, before, result)
     return wrapped
 
 

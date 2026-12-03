@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from modules.tools.discovery.room_watches import cancelled_from_its_room, watched_from_its_room
 from services.rooms.later_work_changes import kept_watches
+from services.rooms.listed import watches_kept
 
 logger = logging.getLogger(__name__)
 
@@ -324,12 +325,12 @@ async def list_watches(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             watch_type=params.get("watch_type"),
             include_closed=bool(params.get("include_closed", False)),
             limit=limit,
+            kept=watches_kept(None),  # PRD-289 §5.11: a room's Watches, in its own turn alone
         )
     except Exception as e:
         logger.error("[Watches] list_watches failed: %s", e, exc_info=True)
         return {"success": False, "error": f"Failed to list watches: {str(e)[:300]}"}
 
-    watches = kept_watches(db, workspace_id, watches)  # PRD-289 §5.11: a room's Watches, in its own turn alone
     return {
         "success": True,
         "watches": [watch_to_dict(w) for w in watches],

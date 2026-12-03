@@ -31,6 +31,7 @@ from sqlalchemy import text
 from config import config
 from core.security.room_turn import room_turn
 from services.rooms.audit import RoomNotSaved, commit_audited
+from services.rooms.ids import task_number
 from services.rooms.later_runs import (LaterRun, checked_before_its_post, is_a_room, note_in_the_room, the_room,
                                       why_it_does_not_run)
 
@@ -109,11 +110,11 @@ def the_later_run(task: Any) -> LaterRun:
 
 def this_rooms_task(db: Any, workspace_id: Any, room_id: Any, task_id: Any) -> Optional[str]:
     """The status of task ``task_id`` when it was set in room ``room_id`` of ``workspace_id``; None when it was
-    not (or there is no such task)."""
-    number = str(task_id).strip() if task_id is not None else ""
-    if not number.isdigit():
+    not (or there is no such task, or ``task_id`` names none: ``ids.task_number``)."""
+    number = task_number(task_id)
+    if number is None:
         return None
-    row = db.execute(_THIS_ROOMS_TASK_SQL, {"id": int(number), "ws": str(workspace_id), "room": str(room_id),
+    row = db.execute(_THIS_ROOMS_TASK_SQL, {"id": number, "ws": str(workspace_id), "room": str(room_id),
                                             "follow_up": FOLLOW_UP}).fetchone()
     return row.status if row is not None else None
 

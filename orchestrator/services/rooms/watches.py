@@ -26,6 +26,8 @@ from sqlalchemy import func, update
 from config import config
 from core.models.watch_enums import LIVE_WATCH_STATUSES, WatchPolicy, WatchStatus
 from core.models.watches import Watch
+from services.rooms.ids import task_number
+from services.rooms.ids import watch_id as parsed_watch_id
 from services.rooms.later_runs import LaterRun, is_a_room, why_it_does_not_run
 
 BOARD_TASK = "board_task"
@@ -63,13 +65,14 @@ def recorded_person(db: Any, user_pk: int) -> Optional[str]:
 
 
 def the_ticket(db: Any, workspace_id: Any, target_id: Any) -> Any:
-    """The board ticket ``target_id`` names on ``workspace_id``'s board, or None."""
+    """The board ticket ``target_id`` names on ``workspace_id``'s board, or None (also when ``target_id`` names
+    no ticket: ``ids.task_number``)."""
     from core.models.core import BoardTask
 
-    number, workspace = str(target_id or "").strip(), _uuid(workspace_id)
-    if not number.isdigit() or workspace is None:
+    number, workspace = task_number(target_id), _uuid(workspace_id)
+    if number is None or workspace is None:
         return None
-    return db.query(BoardTask.id).filter(BoardTask.id == int(number), BoardTask.workspace_id == workspace).first()
+    return db.query(BoardTask.id).filter(BoardTask.id == number, BoardTask.workspace_id == workspace).first()
 
 
 def marked_as_the_rooms(watch: Any) -> bool:
@@ -103,8 +106,10 @@ def kept_as_the_rooms(db: Any, watch_id: Any) -> None:
 
 
 def this_rooms_watch(db: Any, workspace_id: Any, room_id: Any, watch_id: Any) -> Optional[Watch]:
-    """Watch ``watch_id`` when it was set in room ``room_id`` of ``workspace_id``; None otherwise."""
-    watch, room = _uuid(watch_id), _uuid(room_id)
+    """Watch ``watch_id`` when it was set in room ``room_id`` of ``workspace_id``; None otherwise (also when
+    ``watch_id`` names no Watch: ``ids.watch_id``)."""
+    number = parsed_watch_id(watch_id)
+    watch, room = _uuid(number) if number else None, _uuid(room_id)
     if watch is None or room is None:
         return None
     return db.query(Watch).filter(Watch.id == watch, Watch.workspace_id == _uuid(workspace_id),
