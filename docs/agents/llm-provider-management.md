@@ -64,7 +64,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes how Automatos AI configures LLM service tiers, resolves provider and model settings, manages user-supplied API keys, and exposes model routes through the LLM Marketplace. The available source excerpts document `SERVICE_CATEGORY_MAP`, settings lookup and credential resolution entry points, BYOK API schemas, and marketplace route metadata. They do not show the `LLMManager` class body or the embeddings and rerank manager implementations, so this page does not infer those implementations. [orchestrator/core/llm/manager.py:40-180](), [orchestrator/core/seeds/seed_system_settings.py:35-71](), [orchestrator/api/user_api_keys.py:31-77]()
+This page describes how Automatos AI configures LLM service tiers, resolves provider and model settings, manages user-supplied API keys, and exposes model routes through the model catalogue that the model popup reads. The available source excerpts document `SERVICE_CATEGORY_MAP`, settings lookup and credential resolution entry points, BYOK API schemas, and marketplace route metadata. They do not show the `LLMManager` class body or the embeddings and rerank manager implementations, so this page does not infer those implementations. [orchestrator/core/llm/manager.py:40-180](), [orchestrator/core/seeds/seed_system_settings.py:35-71](), [orchestrator/api/user_api_keys.py:31-77]()
 
 Sources: `orchestrator/core/llm/manager.py`, `orchestrator/core/seeds/seed_system_settings.py`, `orchestrator/api/user_api_keys.py`
 
@@ -236,9 +236,15 @@ Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/core/llm/manager.py`
 
 ---
 
-## LLM Marketplace & Route Management
+## The Model Catalogue & Route Management
 
-The provided file contents do not include `orchestrator/api/llm_marketplace.py`. Therefore, this section cannot be generated based on the provided information.
+A model is a route: one `llm_models` row per serving provider and model id, so the same model served by NVIDIA and by OpenRouter is two routes with two prices. The catalogue (`GET /api/marketplace/llm/catalog`, `orchestrator/api/llm_marketplace.py` and `orchestrator/services/model_catalog_read.py`) lists every route a workspace may choose and says, for each, whether this workspace can call it, who pays, and why it cannot be chosen for the purpose asked. The model popup reads it wherever a model is chosen (an agent, Auto, the install's defaults), with the providers this workspace can call first.
+
+Nothing is added to a workspace before it is used. Choosing a model saves its route on the agent (`PUT /api/agents/{id}/model-config`) or on Auto (`PUT /api/workspaces/current/orchestrator`); each save refuses a model under the install lock, a model the workspace quarantined (`workspace_models.approval_status`), and a change to a model the workspace cannot call, with the reason. A model a workspace adds itself, on its own model server or as a named Azure deployment, is its own `llm_models` row (`workspace_id` set), listed and called for that workspace alone.
+
+Each provider's list is refreshed from the provider: when a key that works is saved, and by a system admin with **Update list** in Settings → Models (`POST /api/marketplace/llm/sync/{provider}`). Keys and models are managed in **Settings → Models**.
+
+Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_catalog_read.py`, `orchestrator/services/model_choice.py`, `orchestrator/api/agent_model_config.py`
 
 ---
 

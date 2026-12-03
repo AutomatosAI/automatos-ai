@@ -1,6 +1,6 @@
 # PRD-287: Models in one place — a key is all it takes, and one popup wherever a model is chosen
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). D26 to D30 were found while building Waves 1 and 2, and the owner answered them on 2 Dec 2026 (§7). Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). D26 to D31 were found while building Waves 1 to 3, and the owner answered them on 2 Dec 2026 (§7). Wave 1 is the first code.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 7258b2e1a`, read on 1 Dec 2026, and checked again on 2 Dec 2026 at `22d01d5c7`, after `PRD-285` and `PRD-286` merged. What those two changed for this PRD is in §2.1.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build. Line numbers in §2 are those of `7258b2e1a`; the two merges moved code in most of those files.
@@ -265,23 +265,23 @@ One function answers, for a workspace and a provider: is it callable, who pays, 
 - **Under the install lock** the answer is the lock's models and nothing else, with no `providers` block to add keys to.
 - **`is_installed` and `install_count` go** from the answer.
 
-  As built in Wave 3 (US-301), additive, so the current screens keep working until the popup replaces them:
+  As built in Wave 3 (US-301, with US-306's changes to the answer):
   - **Where it lives.** The route stays thin; the parameters, the lock's filter and the providers block are in `services/model_catalog_read.py`, the reasons in `services/model_choice.py`, which the two model saves share.
-  - **With none of the new parameters** the answer lists the same models in the same order as before, with every field it carried; `is_installed` and `install_count` stay until the screens' pull request removes them (US-302/US-305).
+  - **With none of the new parameters** the answer lists the same models as before. `is_installed` and `install_count` are gone from it (US-306). **The order**, with no `sort_by`, is the same for every purpose: the providers this workspace can call first (from the access answer the read already holds), then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. The catalogue records no release date (`llm_models.release_date` has no writer), so the order has no "newest" key. A `sort_by` asked for (`cost`, `context`, `name`, `newest`) also ends on the row id; `popularity` is gone.
   - **Parameters**, each a closed set (an unknown value is a 422): `purpose` (`auto`, `agent`, `list`; default `list`), `callable_only`, `accepts` (`text`, `image`, `file`, `audio`, `video`, from `input_modalities`), `can` (`tools`, `vision`, `json`, `reasoning`; a fact not known is not "yes"), `who_pays` (R5's words), `include_no_tools`.
   - **Each model** gains `callable`, `who_pays` (empty while not callable), `choosable`, `not_choosable_reason` (`{code, message}`) and `note`. The facts and `is_suggested` were already there.
   - **Tool calling (D6)** does not bar a model, so it is a `note` (`no_tool_calling`, or `tool_calling_not_known` for NULL), not a `not_choosable_reason`: for `auto` and `agent` such a model is left out unless `include_no_tools` is set, and shown it stays choosable.
   - **Reasons**, the first that bars a model, each the rule a save enforces, called through its own function so the sentence is the save's: the lock (`locked`, `check_install_chat_model`); the workspace's row (`quarantined` for every purpose, `not_approved_for_auto` for Auto's seat; `model_policy.workspace_row_refusal`); for `auto` the platform's orchestrator lists (`quarantined_for_auto`, `not_on_auto_allowlist`; `model_policy.orchestrator_list_refusal`); then the callable rule (`no_key`, `no_credits`, `own_key_only`, `locked`, with `provider_access`'s sentence). The rules are a tuple (`model_choice.BARS`), so the limit (Wave 4) is one more entry. Under the lock its filter means the lock's own reason is never reached in the answer; the rule is still in the chain, as the saves have it.
   - **The providers block is `provider_groups`**, not `providers`: the answer already carries `providers` (serving provider → count), which the Marketplace tab reads, so the name stays with its meaning. Each chat provider in the registry, callable ones first: `provider`, `label`, `callable`, `who_pays`, `reason`, `key_state` (the caller's own key; never `check_message`), `model_count`, `models_a_key_would_add`. Empty under the lock.
   - **Under the lock** the lock's models only, in the list and in the counts.
-  - **Reads, each once a request:** the access answer, the workspace's rows of the models on the page (one query gives `is_installed` and the quarantine), the workspace's key states, and for `auto` the two orchestrator lists. Nothing per model.
+  - **Reads, each once a request:** the access answer, the workspace's rows of the models on the page (one query, for the quarantine only: a model with no row is not quarantined), the workspace's key states, and for `auto` the two orchestrator lists. Nothing per model.
   - **The two saves** (§4.5) refuse a change to a model the workspace cannot call with 422: the no-key sentence (`core/llm/no_key.py`) where a key of the workspace's own would open it, else the access answer's sentence for its reason (no credits, keys kept to the install). A save that names the model the agent, or Auto, holds now is never refused for want of a key; for a workspace whose Auto row is not seeded yet, "now" is the model seeding would give it. The orchestrator save's model checks moved to `api/orchestrator_model_check.py`, since `api/workspaces.py` is over the size limit.
   - **A named deployment is chosen only on the key it belongs to** (`model_choice.deployment_lane_reason`, a bar before the callable rule, for a provider whose model names are the customer's own and that is not a model server: today Azure). The install's deployment cannot be chosen while the workspace calls Azure on its own key (`install_deployment_on_own_key`: "This deployment is on this install's Azure. This workspace calls Azure with its own key: name the deployment under your own Azure, or switch off 'use my key' for Azure."), and the workspace's own while it does not (`own_deployment_off_own_key`: "This deployment is on your own Azure. Switch 'use my key' on for Azure, with a key that works."). The lane is the access answer's, read once a request. Such a row is not `callable`, `who_pays` is empty, `callable_only` and `who_pays` leave it out, and `provider_groups` is unchanged; the two saves refuse a change to it with the same sentence, and a save that keeps the current model passes.
   - No migration, no setting, no route added or removed.
 
 ### 4.4 The popup and the closed field (Wave 3)
 
-One component, in `frontend/components/models/`. Its look follows a design handoff (D20); this section fixes what it does.
+One component, in `frontend/components/models/`, built from the app's own components (D31); this section fixes what it does.
 
 - **The closed field** is what a page shows: the model's name, the provider that serves it when that differs from its maker, and who pays. It also shows these states: Auto following the install's default; cannot run (no key, key refused, retired, outside the limit); running through another provider; set by the install.
 - **The popup** opens from the field. Top to bottom: search, filters, a count, the models grouped by provider, a footer.
@@ -522,8 +522,9 @@ Every story ships with the test that fails without it. CI is the gate.
   - [x] A workspace's own deployment of the same name stays that workspace's, on its own key; the install's serves the others.
   - As built: R8's note on Azure ("As built in Wave 3"). Routes under `/api/models/azure/deployments`, for a system admin, only while the install can call Azure itself.
 - **US-306: Routes deleted.**
-  - [ ] The routes in §4.5 are gone and the route manifest is regenerated.
-  - [ ] `PRD-285`'s model-server routes no longer add a row to `workspace_models`.
+  - [x] The routes in §4.5 are gone and the route manifest is regenerated.
+  - [x] `PRD-285`'s model-server routes no longer add a row to `workspace_models`.
+  - As built: all 24 routes in §4.5's table are deleted (nine under `/api/marketplace/llm`, five under `/api/openrouter`, seven under `/api/models`, and the agents router's `create-specialized`, `batch-create` and `switch-model`), with the helpers and tests only they used; the route manifest goes from 1,099 routes to 1,075. Auto's `platform_install_model` and `platform_list_workspace_models`, the cascade, the package installer and workspace seeding stay for Waves 4 and 5. The catalogue answer drops `is_installed` and `install_count`, and its order is §4.3's (callable providers first, then the suggested model, the name and the row id). Adding a model on your own server, or naming an Azure deployment, writes only the workspace's own `llm_models` row, which is the model added; Auto's `platform_list_workspace_models` lists such rows, and removing one also removes a `workspace_models` row an earlier release wrote.
 
 ### Wave 4 — The limit, the first key, agents that cannot run
 
@@ -625,7 +626,7 @@ All answered by the owner on 1 Dec 2026.
 | D17 | The agent's "Fallback Model" control | Deleted. Nothing reads it when an agent runs. |
 | D18 | Where the suggested model comes from | Automatos names one for each provider in each release; a system admin can change it. **This release's names** (approved 2 Dec 2026: each provider's current mid-priced model that does tool calling, read from OpenRouter's and NVIDIA's public lists that day): Anthropic `claude-sonnet-5-5`, OpenAI `gpt-6.2-sol`, Google `gemini-4-hydrogen`, DeepSeek `deepseek-v4.1-flash`, Grok / xAI `grok-4.7`, OpenRouter `anthropic/claude-sonnet-5.5`, NVIDIA `nvidia/nemotron-3-ultra-550b-a55b`. None for HuggingFace, Bedrock, Azure and a model server. |
 | D19 | On Automatos Go, where does a tap on the alert land? | Auto's chat, with the key card as a native card. |
-| D20 | The look of the popup and the Models tab | A design round; the build follows the handoff. |
+| D20 | The look of the popup and the Models tab | A design round; the build follows the handoff. (reversed by D31) |
 | D21 | The limit is switched on while an agent is on a model outside the list. Does that agent stop? | **Yes.** A limit that stops only new choices is not a limit. The switch first names those agents and offers to move them to the default. |
 | D22 | Bedrock is offered today wherever the environment holds AWS credentials, and the default compose file sets those to the file store's user. Should they count for Bedrock only when the install says so? | **Yes,** with one setting, off by default. An install that runs Bedrock on environment credentials today switches it on. The call follows the same setting. |
 | D23 | What is "the workspace's default model"? | **The model Auto runs on in that workspace.** No new setting. |
@@ -649,6 +650,7 @@ Found while building, and answered by the owner on 2 Dec 2026:
 | D28 | Where the edition bills, a model with no known price is called on the install's key. Wave 2 keeps its lists from adding such a model, but a call for one that is in the catalogue by another road is metered at nothing. Refuse it? | **Yes.** Such a call is refused before it is made, with a message that says the model has no published price and can be used with a key of your own. The answer is kept for a short time, so a call does not read the database for it. Wave 4 (US-409), beside D26's check. |
 | D29 | Wave 2 lets a workspace name deployments on its own Azure key. An install that runs on its own Azure key has no Azure model to offer in the popup. May the install name its deployments too? | **Yes, a system admin names them:** rows that belong to no workspace, offered to every workspace of the install, each priced from the model the admin says it is. Wave 3 (US-307), before the popup needs them. |
 | D30 | The daily check takes the 200 keys unchecked longest. A key whose provider cannot be reached records nothing, so the same 200 are taken every day and the others are never checked. | **Record when a key was last tried,** in one nullable column, and take the longest untried first. Wave 4 (US-410), where a refused key starts to stop calls. |
+| D31 | D20 asked for a design round before the popup and the Models tab were built. | **Built now, from the app's own components, with no design round** (owner, 2 Dec 2026). D20 no longer holds. A later restyle changes the look only: what §4.4 and §4.5 say the screens do stays. |
 
 ---
 

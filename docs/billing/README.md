@@ -65,7 +65,7 @@ Related:
 1. **Signs up.** The first workspace gets the 500-credit trial and the Own keys plan.
 2. **Uses Auto and agents.** Each AI call is charged within about a minute (the meter runs every 60 s). The header shows the balance. The Billing tab's ledger shows each charge, plus 30 days of usage by model.
 3. **Trial runs out.**
-   - On Own keys: they add their own AI key in Settings, and everything keeps working at no charge.
+   - On Own keys: they add their own AI key in Settings → Models, and everything keeps working at no charge.
    - Or they buy a plan.
 4. **Buys Pro** (from 9 Nov):
    1. Settings → Billing → Pro → the card form opens in the page.

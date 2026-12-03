@@ -229,7 +229,7 @@ Sources: [frontend/components/agents/create-agent-modal.tsx:108-130]()
 
 ### Agent Factory & Endpoints
 
-Server-side agent creation is handled by the `/api/agents` endpoint (`orchestrator/api/agents.py`) and specialized endpoints like `/api/agents/create-specialized` (`orchestrator/api/agent_endpoints.py`), which integrate with `AgentFactory` [orchestrator/api/agent_endpoints.py:32-88](). These layers validate incoming fields, associate skills through `_fetch_attachable_skills` [orchestrator/api/agents.py:104-123](), and trigger semantic indexing via `_reindex_agent_embedding` [orchestrator/api/agents.py:61-89]().
+Server-side agent creation is handled by the `/api/agents` endpoint (`orchestrator/api/agents.py`); the model the wizard picked is then saved with `PUT /api/agents/{id}/model-config` (`orchestrator/api/agent_endpoints.py`). These layers validate incoming fields, associate skills through `_fetch_attachable_skills` [orchestrator/api/agents.py:104-123](), and trigger semantic indexing via `_reindex_agent_embedding` [orchestrator/api/agents.py:61-89]().
 
 Sources: [orchestrator/api/agents.py:38-123](), [orchestrator/api/agent_endpoints.py:41-88]()
 

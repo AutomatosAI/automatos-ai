@@ -172,9 +172,9 @@ Sources: `[orchestrator/consumers/chatbot/service.py:27-36]`, `[orchestrator/mod
 
 ## Workspaces & Multi-Tenancy
 
-Workspaces isolate resources, models, and memory spaces. `WorkspaceModel` ties installed models to a specific `workspace_id`, and agent resolution functions (`_explicitly_chosen_agent`, `get_default_agent_id`) enforce strict workspace boundaries. `[orchestrator/core/models/core.py:127-136]`, `[orchestrator/api/chat.py:106-155]()`
+Workspaces isolate resources, models, and memory spaces. A workspace chooses from the whole model catalogue: a model is saved on an agent with its route, and nothing has to be added to the workspace first. A model a workspace adds itself (on its own model server, or an Azure deployment it names) is a catalogue row of its own (`llm_models.workspace_id`), which no other workspace sees. `WorkspaceModel` (`workspace_models`) holds a workspace's own approval state for a model, a quarantine or the roles it is approved for; a model with no row there is not restricted. Agent resolution functions (`_explicitly_chosen_agent`, `get_default_agent_id`) enforce strict workspace boundaries. `[orchestrator/core/models/core.py:131-156]`, `[orchestrator/api/chat.py:106-155]()`
 
-Sources: `[orchestrator/core/models/core.py:127-136]`, `[orchestrator/api/chat.py:106-155]()`
+Sources: `[orchestrator/core/models/core.py:131-156]`, `[orchestrator/api/chat.py:106-155]()`
 
 ---
 

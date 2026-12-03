@@ -162,7 +162,7 @@ One chat, routed to the right agent. The conversation stays where you left it ac
 
 ## Manage your AI workforce
 
-A fresh local install starts with five agents: Auto, a Brand Designer and a starter team of Researcher, Writer and Analyst. A new hosted workspace starts with Auto and a Brand Designer; Auto builds the rest of your team during onboarding, from a package or from scratch. More ready-made agents wait in the built-in marketplace — install what you need, when you need it: a fresh local install seeds 14 agent templates (12 Shopify specialists, a Social Media Director and a Brand Designer), and the hosted Studio marketplace holds 100+. Each agent has its own model route, capabilities, persona, and performance metrics. An agent is either an **API agent** (a model route you installed) or a **session agent** (your own Claude Code, Codex or GitHub Copilot CLI on your machine, below); you mix them freely on the same board.
+A fresh local install starts with five agents: Auto, a Brand Designer and a starter team of Researcher, Writer and Analyst. A new hosted workspace starts with Auto and a Brand Designer; Auto builds the rest of your team during onboarding, from a package or from scratch. More ready-made agents wait in the built-in marketplace — install what you need, when you need it: a fresh local install seeds 14 agent templates (12 Shopify specialists, a Social Media Director and a Brand Designer), and the hosted Studio marketplace holds 100+. Each agent has its own model route, capabilities, persona, and performance metrics. An agent is either an **API agent** (a model route you chose for it) or a **session agent** (your own Claude Code, Codex or GitHub Copilot CLI on your machine, below); you mix them freely on the same board.
 
 <p align="center">
   <img src="docs/assets/02-Agents.png" alt="Agent Management" width="800">
@@ -213,7 +213,7 @@ Skills are portable, versioned capability packs — a system prompt, a set of to
 
 ## Paid, free, or on your subscription — one router
 
-Every model provider is a route in one registry, and a model is installed *per route*. **Marketplace → LLMs** has a tab per provider and shows one card per route with that route's own price: *Kimi K3 · NVIDIA* is free, *Kimi K3 · OpenRouter* is $3 / $15 per million tokens, and installing one tags your workspace with that provider. The runtime routes to the tag — a free route is never silently rerouted to a paid one when it is busy.
+Every model provider is a route in one registry, and a model is chosen *per route*. Wherever a model is chosen, for an agent or for Auto, one popup lists the catalogue grouped by provider, with each route's own price: *Kimi K3 · NVIDIA* is free, *Kimi K3 · OpenRouter* is $3 / $15 per million tokens. The providers you hold a working key for come first; the others say what a key would add. Choosing a model saves its route on the agent, and the runtime calls that route: a free route is never silently rerouted to a paid one when it is busy. Keys and models live in one place, **Settings → Models**.
 
 - **OpenRouter** — one key, 400+ models, priced per call — and web search for every model your agents run on ([web access](QUICKSTART.md#what-you-get-in-the-local-edition): reading pages needs no key at all).
 - **Direct keys** — OpenAI, Anthropic, Google, DeepSeek, Azure OpenAI, AWS Bedrock, Grok / xAI.
@@ -269,7 +269,7 @@ Upload documents, sync folders from Dropbox and cloud storage (the cloud connect
 | **Universal Router** | Five-tier routing (your override, cache, rules, semantic similarity, LLM) sends each message to the best-matching agent or workflow |
 | **Semantic tool selection** | Ranks the action catalogue against each message before the prompt is built. The learned layer, the Intent Graph, records which tools worked today and switches on only after a measured uplift over plain search (off by default) |
 | **Session mode** | Your own Claude Code sessions as agents — tickets, persona, skills, Deliverables, approvals, and a Canvas terminal (local edition) |
-| **Provider registry** | One registry of model providers; models installed per route with per-route prices; paid, free and subscription side by side |
+| **Provider registry** | One registry of model providers; models chosen per route with per-route prices; paid, free and subscription side by side |
 | **Playbooks & Missions** | Multi-step automation with scheduling, triggers, and inter-agent coordination |
 | **Calendar & board** | The board is the work queue; the calendar shows routines, deadlines and scheduled tickets |
 | **Prompt Optimisation** | Score system prompt versions against live traffic, generate an optimised candidate, and activate or roll back a version yourself (hosted edition) |
@@ -302,8 +302,8 @@ fresh OS packages ([Updating](docs/getting-started/self-hosting.md#10-updating))
 No login. Add one model key and run the seeded *Two-minute brief* Playbook:
 
 - `OPENROUTER_API_KEY` (400+ models), or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`;
-- `NVIDIA_API_KEY` from build.nvidia.com runs the hosted open models for free — in Marketplace → LLMs open the NVIDIA tab, sync once, add a model;
-- keys can also be added later under Settings → Model keys.
+- `NVIDIA_API_KEY` from build.nvidia.com runs the hosted open models for free: once the key works, NVIDIA's models are in the model popup;
+- keys can also be added later under Settings → Models, where a key that works brings in its provider's models.
 
 To run your own Claude Code as an agent: set `CLI_RUNTIME_ENABLED=true` and `LOCAL_PROJECTS_DIR=/path/to/your/projects` in `.env`, `make up`, then Settings → Session mode → *Get a pairing code* and run the command it shows. Everything your agents write lands in one folder on your machine — `AUTOMATOS_WORKSPACE_DIR`, e.g. `/path/to/your/projects/deliverables` — which Deliverables → Explorer, the chat's Code mode and your sessions share. [QUICKSTART.md](QUICKSTART.md) is the short walkthrough; [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md) covers every service, dial, session mode in depth, and what the local edition does not include.
 

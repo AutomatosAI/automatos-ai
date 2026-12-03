@@ -61,7 +61,8 @@ site, and nothing on the page offers sign-up.
   and its **Details**. See [Marketplace › Themes](themes-tab.md).
 - **Every other tab**, read-only: Packages, Agents, Playbooks, and Capabilities (plugins and
   skills). Each item opens its details.
-- **No LLMs tab.** Models are not on the Marketplace: a workspace chooses them in **Settings → Models**. An old
+- **No LLMs tab.** Models are not on the Marketplace: a model is chosen in the model popup wherever a model is
+  chosen, and keys and models live in **Settings → Models**. An old
   Marketplace link to a model (`/marketplace?tab=llms`) opens Settings → Models instead, which asks you to sign in
   first, the same way any page of the app does.
 - **Search** across what is listed.

@@ -1,41 +1,36 @@
 # Marketplace Backend & LLM Catalog
 
-> **PRD-287 (D4):** the Marketplace has no LLMs tab any more, for members or signed-out visitors. Its frontend
-> files (`marketplace-llms-tab.tsx`, `llm-model-card.tsx`, `llm-model-detail-modal.tsx`, `public/public-llms-tab.tsx`)
-> and the public read `GET /api/public/marketplace/llms` are gone; a workspace chooses models in **Settings → Models**,
-> and an old `/marketplace?tab=llms` link opens that tab. What this page says about those files is history. Of the
-> member routes under `/api/marketplace/llm` it describes, the catalogue read and the sync stay for Settings → Models
-> and the rest are deleted in the same wave (US-306; PRD-287 §4.5 "Routes").
+> **Models are not a Marketplace item (PRD-287).** The Marketplace has no LLMs tab, for members or signed-out
+> visitors, and a model is never added to a workspace. A model is chosen in the model popup wherever a model is
+> chosen, and keys and models live in **Settings → Models**; an old `/marketplace?tab=llms` link opens that tab.
+> Under `/api/marketplace/llm` the backend serves the catalogue read and its refresh (below).
 
 <details>
 <summary>Relevant source files</summary>
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/marketplace/llm-model-card.tsx](frontend/components/marketplace/llm-model-card.tsx)
-- [frontend/components/marketplace/llm-model-detail-modal.tsx](frontend/components/marketplace/llm-model-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-agents-tab.tsx](frontend/components/marketplace/marketplace-agents-tab.tsx)
-- [frontend/components/marketplace/marketplace-llms-tab.tsx](frontend/components/marketplace/marketplace-llms-tab.tsx)
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
+- [frontend/components/models/model-popup.tsx](frontend/components/models/model-popup.tsx)
 - [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
-- [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
 - [orchestrator/api/marketplace.py](orchestrator/api/marketplace.py)
 - [orchestrator/api/marketplace_plugins.py](orchestrator/api/marketplace_plugins.py)
-- [orchestrator/api/openrouter_marketplace.py](orchestrator/api/openrouter_marketplace.py)
 - [orchestrator/api/user_api_keys.py](orchestrator/api/user_api_keys.py)
 - [orchestrator/core/database/migrations/042_openrouter_models_cache.sql](orchestrator/core/database/migrations/042_openrouter_models_cache.sql)
 - [orchestrator/core/llm/clients/__init__.py](orchestrator/core/llm/clients/__init__.py)
 - [orchestrator/core/llm/usage_tracker.py](orchestrator/core/llm/usage_tracker.py)
 - [orchestrator/scripts/seed_llm_marketplace.py](orchestrator/scripts/seed_llm_marketplace.py)
+- [orchestrator/services/model_catalog_read.py](orchestrator/services/model_catalog_read.py)
 
 </details>
 
 
 
-This page details the backend implementation of the Automatos AI Marketplace, focusing on the core `marketplace.py` router, the `marketplace_plugins.py` router, and the `llm_marketplace.py` router. It covers the mechanisms for listing, installing, and managing various marketplace items, including Agents, Recipes, Plugins, Skills, and LLMs. Key aspects include data isolation, cloning logic, API key management for LLMs, and usage tracking.
+This page details the backend implementation of the Automatos AI Marketplace, focusing on the core `marketplace.py` router and the `marketplace_plugins.py` router, and of the model catalogue (`llm_marketplace.py`) that the model popup and Settings → Models read. It covers the mechanisms for listing, installing, and managing marketplace items (Agents, Recipes, Plugins, Skills), the model catalogue, API key management for model providers, and usage tracking.
 
 ---
 
@@ -44,7 +39,7 @@ This page details the backend implementation of the Automatos AI Marketplace, fo
 The marketplace is implemented across several specialized routers:
 - `orchestrator/api/marketplace.py` for core items (Agents/Recipes).
 - `orchestrator/api/marketplace_plugins.py` for plugins.
-- `orchestrator/api/llm_marketplace.py` for LLM models.
+- `orchestrator/api/llm_marketplace.py` for the model catalogue, which is not a Marketplace tab.
 
 ### Data Isolation & Ownership
 The system distinguishes between public marketplace assets and private workspace clones using the `owner_type` field for Agents and WorkflowTemplates, and `workspace_id` for LLMModel and Skill.
@@ -69,7 +64,7 @@ graph TD
         MR["Marketplace Recipe"]
         MP["Marketplace Plugin"]
         MS["Marketplace Skill"]
-        MLLM["Marketplace LLM"]
+        MLLM["Model catalogue (not a Marketplace item)"]
         MT["Marketplace Tool (Composio App)"]
     end
 
@@ -78,7 +73,7 @@ graph TD
         ModelRecipe["WorkflowTemplate (owner_type='marketplace')"]
         ModelPlugin["MarketplacePlugin"]
         ModelSkill["Skill (workspace_id=NULL)"]
-        ModelLLM["LLMModel (is_marketplace=TRUE)"]
+        ModelLLM["LLMModel"]
         ModelTool["ComposioApp (via composio_apps_cache)"]
     end
 
@@ -100,7 +95,7 @@ graph TD
     ModelRecipe -- "Lists/Installs" --> RouterMarketplace
     ModelPlugin -- "Lists/Details" --> RouterPlugins
     ModelSkill -- "Lists/Enables" --> RouterMarketplace
-    ModelLLM -- "Lists/Installs" --> RouterLLM
+    ModelLLM -- "Lists/Refreshes" --> RouterLLM
     ModelTool -- "Lists/Connects" --> RouterTools
 ```
 Sources: [orchestrator/api/marketplace.py:26-27](), [orchestrator/api/marketplace.py:158-161](), [orchestrator/api/marketplace.py:468-480](), [orchestrator/api/marketplace_plugins.py:36](), [orchestrator/api/llm_marketplace.py:26]()
@@ -113,11 +108,11 @@ When an item is "installed," the backend performs a deep clone of the marketplac
 
 ### The Cloning Sequence
 1.  **Validation**: The system verifies the item exists and is approved (for non-admins) via `is_approved` check [orchestrator/api/marketplace.py:160-161]().
-2.  **Duplication**: A new record is created in the same table (e.g., `Agent`) but with `owner_type="workspace"` and the current `workspace_id` from `RequestContext` [orchestrator/api/marketplace.py:485-500](). For LLMs, a `WorkspaceModel` entry is created linking the `LLMModel` to the workspace [orchestrator/api/llm_marketplace.py:300-305]().
+2.  **Duplication**: A new record is created in the same table (e.g., `Agent`) but with `owner_type="workspace"` and the current `workspace_id` from `RequestContext` [orchestrator/api/marketplace.py:485-500]().
 3.  **Dependency Resolution**:
     -   **Agents**: The system copies tool assignments and skill assignments from the template to the new workspace instance [orchestrator/api/marketplace.py:510-525]().
     -   **Recipes**: The system clones the `WorkflowTemplate`, mapping internal step logic to the user's workspace context and ensuring any required agents are also referenced or cloned [orchestrator/api/marketplace.py:645-660]().
-4.  **Telemetry**: The `install_count` on the source marketplace item is incremented atomically using `func.coalesce` to handle nulls [orchestrator/api/marketplace.py:530-534](). For LLMs, `LLMModel.install_count` is incremented [orchestrator/api/llm_marketplace.py:307-308]().
+4.  **Telemetry**: The `install_count` on the source marketplace item is incremented atomically using `func.coalesce` to handle nulls [orchestrator/api/marketplace.py:530-534]().
 
 **Agent Installation Data Flow**
 ```mermaid
@@ -138,72 +133,68 @@ Sources: [orchestrator/api/marketplace.py:468-580](), [orchestrator/api/marketpl
 
 ---
 
-## LLM Catalog (`llm_marketplace.py`)
+## Model Catalogue (`llm_marketplace.py`)
 
-The LLM Marketplace allows users to browse, compare, and install LLM models to their workspaces. It integrates with the OpenRouter cache for a broad selection of models and manages workspace-specific installations.
+The model catalogue is every model a workspace may choose, one row per route (serving provider and model). It is not a Marketplace tab: the model popup (`frontend/components/models/`) reads it wherever a model is chosen, and Settings → Models reads it for its header and its "All models" list. Nothing is added to a workspace: choosing a model saves its route on the agent, or on Auto.
 
 ### Data Models
--   `LLMModel`: Represents a language model, storing metadata like provider, model ID, costs, capabilities, and marketplace status [orchestrator/api/llm_marketplace.py:31-56]().
--   `OpenRouterModelCache`: A cache of models available via OpenRouter, used to populate the `LLMModel` table dynamically [orchestrator/core/database/migrations/042_openrouter_models_cache.sql]().
--   `WorkspaceModel`: Links an `LLMModel` to a specific `Workspace`, indicating it's installed and available for use within that workspace.
+-   `LLMModel` (`llm_models`): one row per route, with its provider, model id, sizes, prices, abilities and `is_suggested`. A row with no `workspace_id` is the install's; a row with one is a model that workspace added itself (on its own model server, or an Azure deployment it named) and no other workspace sees it.
+-   `OpenRouterModelCache`: OpenRouter's model list, kept by the OpenRouter refresh and used to fill and to describe `LLMModel` rows [orchestrator/core/database/migrations/042_openrouter_models_cache.sql]().
+-   `WorkspaceModel` (`workspace_models`): a workspace's own approval state for a model, a quarantine or the roles it is approved for (PRD-223). A model with no row there is not restricted, and choosing one needs no row.
 
-### Key Endpoints
--   `GET /api/marketplace/llm/models`: Lists available LLM models, with filters for provider, category, tier, and capabilities. It also indicates if a model is already installed in the current workspace [orchestrator/api/llm_marketplace.py:200-270]().
--   `POST /api/marketplace/llm/models/{model_id}/install`: Installs an LLM model into the current workspace. If the model doesn't exist in `LLMModel`, it's auto-created from the `OpenRouterModelCache` [orchestrator/api/llm_marketplace.py:273-315]().
--   `POST /api/marketplace/llm/models/{model_id}/uninstall`: Uninstalls an LLM model from the current workspace [orchestrator/api/llm_marketplace.py:318-345]().
--   `GET /api/marketplace/llm/installed-ids`: Returns a list of `model_id`s for models installed in the current workspace, used by the frontend to quickly mark installed models [frontend/components/marketplace/marketplace-llms-tab.tsx:194-204]().
--   `GET /api/marketplace/llm/compare`: Allows comparing multiple LLM models side-by-side [orchestrator/api/llm_marketplace.py:348-370]().
--   `POST /api/marketplace/llm/sync-openrouter-cache`: An admin endpoint to manually trigger a sync of the OpenRouter model catalog [orchestrator/api/llm_marketplace.py:373-400]().
+### Endpoints
+-   `GET /api/marketplace/llm/catalog`: the catalogue, filtered and paged on the server (`search`, `provider`, `vendor`, `price_tier`, `min_context`, `max_cost`, `supports_tools`, `supports_vision`, and PRD-287's `purpose`, `callable_only`, `accepts`, `can`, `who_pays`, `include_no_tools`). Each model says whether this workspace can call it (`callable`), who pays, and why it cannot be chosen for the purpose asked. `provider_groups` lists every chat provider as this workspace can call it, with what a key would add. With no `sort_by`, the order is the same for every purpose: the providers this workspace can call first, then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. Under an install model lock, only the lock's models are listed.
+-   `GET /api/marketplace/llm/sync/status`: when each provider with a list was last refreshed.
+-   `POST /api/marketplace/llm/sync/{provider}`: refreshes one provider's list; for a system admin (Settings → Models, **Update list**). A key that works also refreshes its provider's list when it is saved.
+-   `/api/marketplace/llm/own-server/models` and `/api/marketplace/llm/azure/deployments`: a workspace's models on its own model server and its named Azure deployments. Each adds the workspace's own `LLMModel` row, which is the model added.
 
-### LLM Model Auto-Creation
-The `_get_or_create_from_cache` helper function is crucial for bridging the `OpenRouterModelCache` and `LLMModel` tables. When an LLM is requested for installation and not found in `LLMModel`, it attempts to find it in `OpenRouterModelCache` and creates a new `LLMModel` entry based on the cached data [orchestrator/api/llm_marketplace.py:102-144](). This ensures that the `LLMModel` table primarily contains models that are either explicitly managed or installed by users, while the `OpenRouterModelCache` provides a comprehensive, up-to-date catalog.
+### Finding a model's row
+`route_for_workspace` looks a model up by id for a save: on the route asked, else OpenRouter's row, else any row, and on your own model server or Azure only the caller's own row or the install's. A model id that OpenRouter lists but the catalogue has no row for yet gets one from `OpenRouterModelCache` (`_get_or_create_from_cache`) [orchestrator/api/llm_marketplace.py]().
 
-**LLM Marketplace Data Flow**
+**Model Catalogue Data Flow**
 ```mermaid
 graph TD
     subgraph "Frontend"
-        FE[("MarketplaceLlmsTab")]
+        FE[("Model popup, Settings → Models")]
     end
 
     subgraph "Backend (orchestrator)"
         RouterLLM[("llm_marketplace.py")]
+        Read[("services/model_catalog_read.py")]
         RouterKeys[("user_api_keys.py")]
         ServiceLLM[("core/llm/usage_tracker.py")]
     end
 
     subgraph "Database (PostgreSQL)"
         DB_LLMModel["LLMModel"]
-        DB_WorkspaceModel["WorkspaceModel"]
+        DB_WorkspaceModel["WorkspaceModel (quarantine only)"]
         DB_OpenRouterCache["OpenRouterModelCache"]
         DB_UserApiKey["UserApiKey"]
         DB_LLMUsage["LLMUsage"]
     end
 
     subgraph "External"
-        OpenRouterAPI["OpenRouter API"]
+        ProviderAPIs["Provider model lists"]
     end
 
-    FE -- "GET /api/marketplace/llm/models" --> RouterLLM
-    RouterLLM -- "Query LLMModel, WorkspaceModel" --> DB_LLMModel
-    RouterLLM -- "Query OpenRouterModelCache" --> DB_OpenRouterCache
-    RouterLLM -- "Check available providers" --> RouterLLM
-    RouterLLM -- "Uses callable_providers" --> DB_UserApiKey
-    RouterLLM -- "Uses callable_providers" --> ServiceLLM
-
-    FE -- "POST /api/marketplace/llm/models/{id}/install" --> RouterLLM
-    RouterLLM -- "Check/Create LLMModel" --> DB_LLMModel
-    RouterLLM -- "Create WorkspaceModel" --> DB_WorkspaceModel
-    RouterLLM -- "Increment LLMModel.install_count" --> DB_LLMModel
+    FE -- "GET /api/marketplace/llm/catalog" --> RouterLLM
+    RouterLLM -- "access, lock, order, reasons" --> Read
+    Read -- "Query LLMModel" --> DB_LLMModel
+    Read -- "Quarantine of the page's models" --> DB_WorkspaceModel
+    Read -- "Key states" --> DB_UserApiKey
 
     FE -- "POST /api/keys" --> RouterKeys
     RouterKeys -- "Encrypt & Store API Key" --> DB_UserApiKey
+    RouterKeys -- "A key that works refreshes its list" --> ProviderAPIs
 
-    OpenRouterAPI -- "Sync" --> DB_OpenRouterCache
-    RouterLLM -- "Admin Sync" --> OpenRouterAPI
+    FE -- "POST /api/marketplace/llm/sync/{provider}" --> RouterLLM
+    RouterLLM -- "Refresh" --> ProviderAPIs
+    ProviderAPIs -- "Sync" --> DB_OpenRouterCache
+    ProviderAPIs -- "Sync" --> DB_LLMModel
 
     ServiceLLM -- "Track LLM usage" --> DB_LLMUsage
 ```
-Sources: [orchestrator/api/llm_marketplace.py:200-270](), [orchestrator/api/llm_marketplace.py:273-315](), [orchestrator/api/llm_marketplace.py:318-345](), [orchestrator/api/llm_marketplace.py:348-370](), [orchestrator/api/llm_marketplace.py:373-400](), [orchestrator/api/llm_marketplace.py:102-144](), [orchestrator/api/user_api_keys.py:165-178](), [frontend/components/marketplace/marketplace-llms-tab.tsx:194-204]()
+Sources: [orchestrator/api/llm_marketplace.py](), [orchestrator/services/model_catalog_read.py](), [orchestrator/api/user_api_keys.py]()
 
 ---
 
@@ -303,10 +294,10 @@ Sources: [orchestrator/api/marketplace.py:173-174](), [orchestrator/api/marketpl
 The marketplace tracks global popularity and per-workspace usage to inform the "Featured" algorithm.
 
 ### Usage Telemetry
--   **Install Count**: Incremented atomically during the `install_item` flow for Agents/Recipes [orchestrator/api/marketplace.py:530-534]() and for LLMs [orchestrator/api/llm_marketplace.py:307-308]().
+-   **Install Count**: Incremented atomically during the `install_item` flow for Agents/Recipes [orchestrator/api/marketplace.py:530-534]().
 -   **Global Pagination**: When listing all item types, the backend applies global pagination across both Agents and Recipes to ensure a unified browsing experience [orchestrator/api/marketplace.py:137-141]().
 -   **LLM Usage Tracking**: The `core/llm/usage_tracker.py` module is responsible for tracking LLM usage, including costs, which is then surfaced in analytics dashboards.
 
-Sources: [orchestrator/api/marketplace.py:137-141](), [orchestrator/api/marketplace.py:530-534](), [orchestrator/api/llm_marketplace.py:307-308](), [orchestrator/core/llm/usage_tracker.py]()
+Sources: [orchestrator/api/marketplace.py:137-141](), [orchestrator/api/marketplace.py:530-534](), [orchestrator/core/llm/usage_tracker.py]()
 
 ---
