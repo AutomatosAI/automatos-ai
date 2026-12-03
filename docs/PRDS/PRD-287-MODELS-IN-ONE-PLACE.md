@@ -1,6 +1,6 @@
 # PRD-287: Models in one place — a key is all it takes, and one popup wherever a model is chosen
 
-**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). D26 to D31 were found while building Waves 1 to 3, and the owner answered them on 2 Dec 2026 (§7). Wave 1 is the first code.
+**Status:** Reviewed by the owner on 1 Dec 2026. Decisions D1 to D25 are settled (§7). D26 to D31 were found while building Waves 1 to 3, and the owner answered them on 2 Dec 2026 (§7). Waves 1 and 2 are merged (#1725, #1728). Waves 3 to 5 are built in one pull request (#1736). Still open: the boxes that need a browser or a phone (US-302, US-304, US-405, US-407), and the column drop (US-505), which this PRD puts in a later release.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ 7258b2e1a`, read on 1 Dec 2026, and checked again on 2 Dec 2026 at `22d01d5c7`, after `PRD-285` and `PRD-286` merged. What those two changed for this PRD is in §2.1.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build. Line numbers in §2 are those of `7258b2e1a`; the two merges moved code in most of those files.
@@ -418,31 +418,33 @@ Every story ships with the test that fails without it. CI is the gate.
 
 ### Wave 1 — Callable means callable (backend, safe on its own)
 
+Merged as #1725 on 2 Dec 2026. Each box below was checked against the code and its test on 3 Dec 2026 (the tests are `orchestrator/tests/test_prd287_w1_*.py`).
+
 - **US-101: One answer.** As anyone choosing a model, I want "callable" to mean the call will find a key, so that I am never offered a model that then fails for want of one.
-  - [ ] One function answers callable, who pays and key state; `_get_available_providers` is gone (R1).
-  - [ ] A test holds it to `resolve_provider_key` for every lane, with the switch on and off (R2).
-  - [ ] On the hosted edition, a workspace that cannot pay for the install's keys gets "not callable" for a provider it has no key of its own for (R3).
+  - [x] One function answers callable, who pays and key state; `_get_available_providers` is gone (R1).
+  - [x] A test holds it to `resolve_provider_key` for every lane, with the switch on and off (R2).
+  - [x] On the hosted edition, a workspace that cannot pay for the install's keys gets "not callable" for a provider it has no key of its own for (R3).
 - **US-102: A key has a state.**
-  - [ ] Save, Test, the daily refresh and a refused call write the state; a refused call checks once more before writing (R4).
-  - [ ] An inactive key that passes Test is switched back on. Test never turns on a switch a person turned off.
-  - [ ] The provider's words about a key never carry the key, and only a person who manages keys reads them.
+  - [x] Save, Test, the daily refresh and a refused call write the state; a refused call checks once more before writing (R4).
+  - [x] An inactive key that passes Test is switched back on. Test never turns on a switch a person turned off.
+  - [x] The provider's words about a key never carry the key, and only a person who manages keys reads them.
   - What a `refused` key does to calls moved to US-405 in Wave 4, with D26.
 - **US-103: The list refreshes itself.**
-  - [ ] A saved key that passes refreshes its provider's list; a daily job refreshes every provider with a callable key (R10).
-  - [ ] A refresh made with a workspace's own key marks nothing `deprecated` (R9). It is built here, because the refresh on a key save is the first one made with a workspace's key.
-  - [ ] When a provider cannot be reached, no model changes state.
-  - [ ] Starting a refresh needs the system role; a workspace owner who is not a system admin is refused.
+  - [x] A saved key that passes refreshes its provider's list; a daily job refreshes every provider with a callable key (R10).
+  - [x] A refresh made with a workspace's own key marks nothing `deprecated` (R9). It is built here, because the refresh on a key save is the first one made with a workspace's key.
+  - [x] When a provider cannot be reached, no model changes state.
+  - [x] Starting a refresh needs the system role; a workspace owner who is not a system admin is refused.
 - **US-104: Facts kept.**
-  - [ ] The migration adds what a model accepts, JSON output and reasoning; the single-head tests pass with the new head (R11).
-  - [ ] An OpenRouter refresh fills them, and a borrowed entry brings them along.
+  - [x] The migration adds what a model accepts, JSON output and reasoning; the single-head tests pass with the new head (R11).
+  - [x] An OpenRouter refresh fills them, and a borrowed entry brings them along.
 - **US-105: Bedrock and the file store's credentials** (D22, R7).
-  - [ ] A default local install does not report Bedrock as callable, and a call to Bedrock finds no environment key.
-  - [ ] With the setting on, the environment's credentials count, for the popup and for the call.
-  - [ ] The pod's cloud role, a lock that names Bedrock and a saved Bedrock key behave as before, whatever the setting.
+  - [x] A default local install does not report Bedrock as callable, and a call to Bedrock finds no environment key.
+  - [x] With the setting on, the environment's credentials count, for the popup and for the call.
+  - [x] The pod's cloud role, a lock that names Bedrock and a saved Bedrock key behave as before, whatever the setting.
 - **US-106: Keys kept to the install** (D14).
-  - [ ] With the setting on, which is the default, nothing changes.
-  - [ ] With it off, saving a key and turning a switch on are refused with the reason, and a call does not use a workspace's own key.
-  - [ ] The setting's name is in `orchestrator/reports/config-surface.json`.
+  - [x] With the setting on, which is the default, nothing changes.
+  - [x] With it off, saving a key and turning a switch on are refused with the reason, and a call does not use a workspace's own key.
+  - [x] The setting's name is in `orchestrator/reports/config-surface.json`.
 
 ### Wave 2 — Every provider has a list (backend)
 
@@ -522,7 +524,7 @@ Every story ships with the test that fails without it. CI is the gate.
 - **US-305: The Marketplace loses LLMs** (D4).
   - [x] No LLMs tab for a member or a signed-out visitor; the files and the public read in §4.5 are deleted.
   - [x] Old `/marketplace?tab=llms` and `?tab=model-keys` links land on the Models tab.
-  - [ ] The Marketplace's remaining tabs, deep links and share cards pass their existing tests.
+  - [x] The Marketplace's remaining tabs, deep links and share cards pass their existing tests (the frontend lane and the browser lane on this pull request).
   - As built: the tab, its four files, the LLM deep-link opener and loader, `llmOf`, `llms` in the public types
     and the backend read `services/marketplace_public/llms.py` (with `LLM_FIELDS` and `LLM_CAPABILITY_FIELDS`)
     are deleted; `GET /api/public/marketplace/llms` is now a 404 like any type with no reader, and the route
