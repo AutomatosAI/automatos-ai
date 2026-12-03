@@ -208,6 +208,12 @@ Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/core/llm/manager.py`
 
 The supplied excerpt does not include the save endpoint’s complete implementation, so it does not establish exactly when each helper is invoked or how a validation result changes the persisted key’s active status. [orchestrator/api/user_api_keys.py:152-183]()
 
+### Key state and who pays
+
+Each saved key has a state, `works`, `refused` or `not_checked`, with when it was checked (`user_api_keys.check_status`, `checked_at`). Save, **Test**, the daily key check and a call the provider refuses for the key itself write it. A workspace's own key counts only while that provider's "use my key" switch is on. Where the edition bills, a refused key stops that workspace's calls to the provider, with a sentence that names the key and says to replace it or switch it off to run on credits; where it does not bill, the install's key takes over (`orchestrator/core/llm/refused_key.py`).
+
+One function answers, for a workspace and a provider, whether it can be called, who pays and, when it cannot, why: `workspace_provider_access` in `orchestrator/services/provider_access.py`. Who pays is one of `own_key` ("Your key"), `credits` ("Paid with credits", the install's key where the edition bills), `install_key` ("Install's key", where it does not bill), `free` and `own_server` ("Your server"). The model popup, the model saves and Auto all read it, and it agrees with the key the call uses. With `WORKSPACE_KEYS_ALLOWED` off, the install keeps model keys to itself: the key routes refuse a workspace's own key and the resolver skips it.
+
 Sources: `orchestrator/api/user_api_keys.py`
 
 ---
@@ -240,9 +246,9 @@ Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/core/llm/manager.py`
 
 A model is a route: one `llm_models` row per serving provider and model id, so the same model served by NVIDIA and by OpenRouter is two routes with two prices. The catalogue (`GET /api/marketplace/llm/catalog`, `orchestrator/api/llm_marketplace.py` and `orchestrator/services/model_catalog_read.py`) lists every route a workspace may choose and says, for each, whether this workspace can call it, who pays, and why it cannot be chosen for the purpose asked. The model popup reads it wherever a model is chosen (an agent, Auto, the install's defaults), with the providers this workspace can call first.
 
-Nothing is added to a workspace before it is used. Choosing a model saves its route on the agent (`PUT /api/agents/{id}/model-config`) or on Auto (`PUT /api/workspaces/current/orchestrator`); each save refuses a model under the install lock, a model the workspace quarantined (`workspace_models.approval_status`), and a change to a model the workspace cannot call, with the reason. A model a workspace adds itself, on its own model server or as a named Azure deployment, is its own `llm_models` row (`workspace_id` set), listed and called for that workspace alone.
+Nothing is added to a workspace before it is used. Choosing a model saves its route on the agent (`PUT /api/agents/{id}/model-config`) or on Auto (`PUT /api/workspaces/current/orchestrator`); each save refuses a model under the install lock, a model the workspace quarantined (`workspace_models.approval_status`), a model outside the owner's limit while the limit is on (off by default; `/api/models/limit/*`), and a change to a model the workspace cannot call, with the reason. A save that keeps the model the agent already holds is never refused for want of a key. A model a workspace adds itself, on its own model server or as a named Azure deployment, is its own `llm_models` row (`workspace_id` set), listed and called for that workspace alone.
 
-Each provider's list is refreshed from the provider: when a key that works is saved, and by a system admin with **Update list** in Settings → Models (`POST /api/marketplace/llm/sync/{provider}`). Keys and models are managed in **Settings → Models**.
+Each provider's list is refreshed from the provider: when a key that works is saved, once a day for every provider the install can call (job `models.catalog_refresh`), and by a system admin with **Update list** in Settings → Models (`POST /api/marketplace/llm/sync/{provider}`). Keys and models are managed in **Settings → Models**.
 
 Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_catalog_read.py`, `orchestrator/services/model_choice.py`, `orchestrator/api/agent_model_config.py`
 
@@ -252,9 +258,9 @@ Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_cat
 
 `SystemSettingsTab` is the main component for managing system-wide configuration settings, replacing `.env` files with database-backed settings. It loads settings by category and statistics, handles saving updates for specific categories via `bulkUpdateSettings`, and supports resetting settings to defaults. [frontend/components/settings/SystemSettingsTab.tsx:1-7](), [frontend/components/settings/SystemSettingsTab.tsx:52-71](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
 
-The component organizes settings into tabs, including `GeneralSettingsTab`, `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
+The component organizes settings into tabs (the `llm_models` tab is labelled **System & Embeddings**), including `GeneralSettingsTab`, `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
 
-The `LLMModelsSettingsTab` is specifically responsible for configuring LLM models. It would display settings related to `orchestrator_llm`, `system_llm`, and `embeddings` categories, allowing users to select providers and models for each tier. [frontend/components/settings/SystemSettingsTab.tsx:29]()
+`LLMModelsSettingsTab` holds three tier cards: **Platform default for Auto** (`orchestrator_llm`), **System LLM** (`system_llm`) and **Embeddings** (`embeddings`). On the two chat tiers the provider and the model are one closed model field that opens the model popup (`frontend/components/settings/tier-model-field.tsx`), so a model that is not in the catalogue cannot be saved; the Embeddings card keeps its own provider and model controls. [frontend/components/settings/LLMModelsSettingsTab.tsx](), [frontend/components/settings/LLMTierCard.tsx]()
 
 The seed script ensures that when system settings are updated or created, existing user values are preserved, while `default_value`, `description`, `validation`, and `required`/`sensitive` flags are updated. New settings are created with their `default_value` as the initial value. [orchestrator/core/seeds/seed_system_settings.py:5-16]()
 
