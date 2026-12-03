@@ -4,6 +4,10 @@
  * PRD-291 §4.3 — the loaded Heartbeat settings, editable. Mounted only once the config read answered, so
  * the part it registers can never save defaults over stored settings. The page's Save runs the part:
  * `PUT /api/heartbeat/agents/{id}/config`, as the popup's own button did.
+ *
+ * §4.9a: the fields are the main column, in the tab's card; Run now (while the heartbeat is on) and the last
+ * result are the side column. The draft, the part and the runner live here, above both columns, so Run now
+ * still knows when there are unsaved changes.
  */
 import { useCallback, useState } from 'react'
 
@@ -13,6 +17,7 @@ import {
   ActiveHoursField, AutoActField, EnableField, IntervalField, PromptField, ReportToField, WebhookField,
 } from './heartbeat-fields'
 import type { HeartbeatChange } from './heartbeat-fields'
+import { HeartbeatCard, HeartbeatColumns, useKeepEnableFocus } from './heartbeat-layout'
 import { sameHeartbeat, withHeartbeatField } from './heartbeat-model'
 import type { HeartbeatConfig, HeartbeatResult } from './heartbeat-model'
 import { LastResult } from './last-result'
@@ -43,26 +48,37 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
     },
     discard: () => setDraft(saved),
   })
+  const markEnableChange = useKeepEnableFocus(draft.enabled)
   const change: HeartbeatChange = useCallback(
-    (key, value) => setDraft((prev) => withHeartbeatField(prev, key, value)),
-    [],
+    (key, value) => {
+      if (key === 'enabled') markEnableChange()
+      setDraft((prev) => withHeartbeatField(prev, key, value))
+    },
+    [markEnableChange],
   )
   const runner = useRunHeartbeat(agentId, onResult)
-  return (
-    <div className="space-y-6" data-testid="heartbeat-editor">
-      <EnableField draft={draft} onChange={change} />
-      {draft.enabled && (
-        <>
-          <IntervalField draft={draft} stored={saved.interval_minutes} onChange={change} />
-          <ActiveHoursField draft={draft} onChange={change} />
-          <PromptField draft={draft} onChange={change} />
-          <AutoActField draft={draft} onChange={change} />
-          <ReportToField draft={draft} onChange={change} />
-          <WebhookField draft={draft} onChange={change} />
-          <RunNow runner={runner} unsaved={dirty} />
-        </>
-      )}
-      <LastResult result={last} />
-    </div>
+  const fields = (
+    <HeartbeatCard>
+      <div className="space-y-6" data-testid="heartbeat-editor">
+        <EnableField draft={draft} onChange={change} />
+        {draft.enabled && (
+          <>
+            <IntervalField draft={draft} stored={saved.interval_minutes} onChange={change} />
+            <ActiveHoursField draft={draft} onChange={change} />
+            <PromptField draft={draft} onChange={change} />
+            <AutoActField draft={draft} onChange={change} />
+            <ReportToField draft={draft} onChange={change} />
+            <WebhookField draft={draft} onChange={change} />
+          </>
+        )}
+      </div>
+    </HeartbeatCard>
   )
+  const side = draft.enabled || last !== null ? (
+    <>
+      {draft.enabled && <RunNow runner={runner} unsaved={dirty} />}
+      <LastResult result={last} />
+    </>
+  ) : null
+  return <HeartbeatColumns main={fields} side={side} />
 }

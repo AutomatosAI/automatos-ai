@@ -10,11 +10,16 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { READABLE_CLASS } from '../../tab-layout'
 import * as copy from './heartbeat-copy'
+import { ENABLE_SWITCH_ID } from './heartbeat-layout'
 import {
   REPORT_TO_AUTO, REPORT_TO_WEBHOOK, REPORT_TO_WORKSPACE, intervalOptionsFor, reportChoiceOf,
 } from './heartbeat-model'
 import type { HeartbeatConfig, HeartbeatField } from './heartbeat-model'
+
+/** A field's hint: muted, and never wider than the readable measure (§4.9a). */
+const HINT_CLASS = `text-xs text-muted-foreground ${READABLE_CLASS}`
 
 export type HeartbeatChange = <K extends HeartbeatField>(key: K, value: HeartbeatConfig[K]) => void
 
@@ -28,9 +33,9 @@ export function EnableField({ draft, onChange }: FieldsProps) {
     <div className="flex items-center justify-between">
       <div>
         <Label className="flex items-center gap-1">{copy.ENABLE_LABEL} <InlineHelp id="agents.config.heartbeat.enable" size="sm" /></Label>
-        <p className="text-xs text-muted-foreground">{copy.ENABLE_HINT}</p>
+        <p className={HINT_CLASS}>{copy.ENABLE_HINT}</p>
       </div>
-      <Switch checked={draft.enabled} onCheckedChange={(v) => onChange('enabled', v)} aria-label={copy.ENABLE_LABEL} />
+      <Switch id={ENABLE_SWITCH_ID} checked={draft.enabled} onCheckedChange={(v) => onChange('enabled', v)} aria-label={copy.ENABLE_LABEL} />
     </div>
   )
 }
@@ -109,7 +114,7 @@ export function AutoActField({ draft, onChange }: FieldsProps) {
     <div className="flex items-center justify-between">
       <div>
         <Label className="flex items-center gap-1">{copy.AUTO_ACT_LABEL} <InlineHelp id="agents.config.heartbeat.auto_act" size="sm" /></Label>
-        <p className="text-xs text-muted-foreground">{copy.AUTO_ACT_HINT}</p>
+        <p className={HINT_CLASS}>{copy.AUTO_ACT_HINT}</p>
       </div>
       <Switch checked={draft.auto_act} onCheckedChange={(v) => onChange('auto_act', v)} aria-label={copy.AUTO_ACT_LABEL} />
     </div>
@@ -129,7 +134,7 @@ export function ReportToField({ draft, onChange }: FieldsProps) {
           <SelectItem value={REPORT_TO_WEBHOOK}>{copy.REPORT_WEBHOOK_OPTION}</SelectItem>
         </SelectContent>
       </Select>
-      <p className="text-xs text-muted-foreground" data-testid="heartbeat-report-help">
+      <p className={HINT_CLASS} data-testid="heartbeat-report-help">
         {copy.REPORT_HELP[choice]}
         {choice === REPORT_TO_WORKSPACE && (
           <>

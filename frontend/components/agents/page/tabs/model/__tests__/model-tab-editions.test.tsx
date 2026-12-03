@@ -7,10 +7,11 @@
  * `lib/auth-edition`) and what `/health` says. Enterprise does not expose `/health` on the install's host:
  * the shared query asks whether the API answers instead and gets no body (`lib/enterprise/api-reachable`).
  * A session agent is drawn so every case ends on something visible: its session fields where session mode
- * is on, and the "session mode is off" sentence where it is not.
+ * is on, and the "session mode is off" sentence where it is not. PRD-291 §4.9a: in every edition the choice,
+ * where drawn, is in the main column, and the "off" sentence is the card alone, with no side column.
  */
 import type { ReactNode } from 'react'
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -63,6 +64,11 @@ async function renderInstall(edition: Edition, health: Record<string, unknown>, 
 }
 
 const runtimeChoice = () => screen.queryByRole('radiogroup', { name: 'Runtime' })
+/** §4.9a: a session agent where session mode is off is the card alone, with no side column. */
+const expectNoSide = () => {
+  expect(screen.queryByTestId('tab-side')).not.toBeInTheDocument()
+  expect(screen.getByTestId('model-main-only')).toBeInTheDocument()
+}
 
 afterEach(() => {
   cleanup()
@@ -77,18 +83,31 @@ describe('local (self-hosted, no accounts)', () => {
     await renderInstall('local', { edition: 'local', cli_runtime_enabled: true })
     expect(await screen.findByTestId('model-shape-session')).toBeInTheDocument()
     expect(runtimeChoice()).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-main')).getByTestId('runtime-section')).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-side')).getByTestId('session-tools-section')).toBeInTheDocument()
   })
 
   it('with session mode on: an API agent is offered the choice too', async () => {
     await renderInstall('local', { edition: 'local', cli_runtime_enabled: true }, API_AGENT)
     expect(await screen.findByRole('radiogroup', { name: 'Runtime' })).toBeInTheDocument()
     expect(screen.getByTestId('model-shape-api')).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-main')).getByRole('radiogroup', { name: 'Runtime' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-side')).getAllByRole('slider')).toHaveLength(5)
+  })
+
+  it('with session mode off: an API agent keeps its columns, with no choice in either', async () => {
+    const request = await renderInstall('local', { edition: 'local', cli_runtime_enabled: false }, API_AGENT)
+    await waitFor(() => expect(request.mock.calls.some(([path]) => path === '/health')).toBe(true))
+    expect(await screen.findByTestId('tab-side')).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-main')).getByTestId('model-shape-api')).toBeInTheDocument()
+    expect(runtimeChoice()).not.toBeInTheDocument()
   })
 
   it('with session mode off: no choice, though the edition is local, and no session read', async () => {
     const request = await renderInstall('local', { edition: 'local', cli_runtime_enabled: false })
     expect(await screen.findByTestId('session-mode-off')).toHaveTextContent(SESSION_MODE_OFF_LINE)
     expect(runtimeChoice()).not.toBeInTheDocument()
+    expectNoSide()
     expect(request.mock.calls.some(([path]) => String(path).startsWith('/api/v1/cli-hosts'))).toBe(false)
   })
 })
@@ -98,6 +117,7 @@ describe('hosted', () => {
     await renderInstall('saas', { edition: 'saas', cli_runtime_enabled: false })
     expect(await screen.findByTestId('session-mode-off')).toHaveTextContent(SESSION_MODE_OFF_LINE)
     expect(runtimeChoice()).not.toBeInTheDocument()
+    expectNoSide()
   })
 
   it('the edition name does not decide: were the server to say on, the choice would be drawn', async () => {
@@ -111,6 +131,7 @@ describe('enterprise (self-hosted, the organisation sign-in)', () => {
     const request = await renderInstall('enterprise', { edition: 'enterprise', cli_runtime_enabled: true })
     expect(await screen.findByTestId('session-mode-off')).toHaveTextContent(SESSION_MODE_OFF_LINE)
     expect(runtimeChoice()).not.toBeInTheDocument()
+    expectNoSide()
     await waitFor(() => expect(reachable.fetchApiReachable).toHaveBeenCalled())
     expect(request).not.toHaveBeenCalledWith('/health', expect.anything())
   })

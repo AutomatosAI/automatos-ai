@@ -8,6 +8,9 @@
  *
  * The reads behind it (`/api/v1/cli-hosts/settings`, the agent's tool preview) are session reads, so the
  * Model tab mounts this only while session mode is on.
+ *
+ * PRD-291 §4.9a: the Model tab's side column for a session agent (a list ticked once, and lines to read),
+ * beside the main column's CLI and folder. Its picks ride the same settings form, saved by the page's Save.
  */
 import { GAP_NOTE_CLASS, GAP_WARNING_CLASS, sessionGapLines, type RuntimeFields, type SessionTool } from '@/components/agents/runtime-section'
 import { SessionToolsPanel } from '@/components/agents/session-tools-panel'

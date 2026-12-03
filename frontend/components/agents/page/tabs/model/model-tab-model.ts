@@ -27,3 +27,17 @@ export function modelTabShape(runtime: RuntimeKind, sessionModeOn: boolean | nul
 export function showsRuntimeChoice(sessionModeOn: boolean | null): boolean {
   return sessionModeOn === true
 }
+
+/**
+ * PRD-291 §4.9a — what the tab's side column holds for a shape. The main column holds where the agent runs,
+ * the model and the profile; the side holds what is set once:
+ * - `sliders`: an API agent's five settings (Temperature, Max output tokens, the three Advanced values).
+ * - `session-tools`: a session agent's tools, a list ticked once with the lines to read beside it.
+ * - null: the two notices (`session-off`, `session-unknown`) have nothing for a side, and none is drawn.
+ */
+export type ModelTabSide = 'sliders' | 'session-tools'
+
+export function modelTabSide(shape: ModelTabShape): ModelTabSide | null {
+  if (shape === 'api') return 'sliders'
+  return shape === 'session' ? 'session-tools' : null
+}
