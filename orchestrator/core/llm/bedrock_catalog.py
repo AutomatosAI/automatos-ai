@@ -544,8 +544,8 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
 
 def deactivate_disallowed_workspace_rows(db: Any, allowed_ids: set) -> int:
     """Set inactive every workspace's active ``workspace_models`` row of a model the lock does not allow, so
-    no list of a workspace's models (Auto's ``platform_list_workspace_models``) names one. Adds no row: a
-    model the lock allows is usable with none (PRD-287 US-404: no installer adds a row, D10)."""
+    the owner's list of chosen models (PRD-287 US-401) never names one. Adds no row: a model the lock
+    allows is usable with none (PRD-287 US-404: no installer adds a row, D10)."""
     from core.models.core import WorkspaceModel
 
     deactivated = 0
