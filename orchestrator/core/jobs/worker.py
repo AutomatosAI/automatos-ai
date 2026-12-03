@@ -42,7 +42,7 @@ HANDLER_MODULES = (
     "services.proactive.retention",  # proactive.runs_prune (Wave 2c)
     "services.workspace_move.jobs",  # workspace_move.export_sweep (Wave 2c)
     "services.product_purge",  # products.purge_closed (PRD-274 Wave 5c)
-    "services.rooms.ask_jobs",  # room_ask.deliver: an ask delivered, its asker woken, its expiry (PRD-289 W2)
+    "services.rooms.ask_jobs",  # room_ask.deliver (an ask delivered, its asker woken), room_ask.expire (PRD-289 W2)
 )
 MIN_POLL_SECONDS = 0.5  # a zero or negative JOBS_POLL_SECONDS would spin the loop
 WORKER_ROLE = "worker"

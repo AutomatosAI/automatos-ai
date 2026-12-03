@@ -50,7 +50,7 @@ class _LocalOnly(TurnRegistry):
 @pytest.fixture(autouse=True)
 def local_room(monkeypatch):
     local = _LocalOnly()
-    for where in ("services.chat_turns", "services.rooms.turns", "services.rooms.ask_turns"):
+    for where in ("services.chat_turns", "services.rooms.turns"):
         monkeypatch.setattr(f"{where}.get_turn_registry", lambda: local)
     monkeypatch.setattr(room_turns, "get_session_queue", lambda queue=SessionQueue(): queue)
 

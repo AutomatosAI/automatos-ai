@@ -49,6 +49,7 @@ from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
+from services.rooms.one_transaction import HeldOpen
 from services.rooms.roster import Roster, asker_may_post, room_roster
 from services.rooms.turn_input import MENTIONED, Asked, room_turn_messages
 
@@ -77,7 +78,8 @@ class RoomTurnPlan:
     """What the detached turns need: plain values, never the request's session. ``message_id`` is the message
     the turns answer. For a turn another agent's ask started (PRD-289 Wave 2), ``ask_id`` is that ask and
     ``ask_role`` says how the turn is told of it (``turn_input.ASKED``, or ``turn_input.ANSWERED`` for the
-    asker's turn a late reply started); both None for a mention."""
+    asker's turn a late reply started); both None for a mention. ``ask_waits``: the ask's asker waits for the
+    reply inside its own turn, so the reply is saved only while the ask still waits (``RoomReplies``)."""
 
     workspace_id: str
     room_id: str
@@ -87,6 +89,7 @@ class RoomTurnPlan:
     agents: Tuple[AgentCall, ...]
     ask_id: Optional[str] = None
     ask_role: Optional[str] = None
+    ask_waits: bool = False
 
 
 class Progress:
@@ -105,13 +108,20 @@ class Progress:
 
 class RoomReplies:
     """The turn's chat service: every message the turn saves (its reply, or its note) is the agent's,
-    answers the person's message, and emits the room's event once it is saved."""
+    answers the person's message, and emits the room's event once it is saved.
+
+    For an ask whose asker waits (``plan.ask_waits``) the message is saved only while the ask still waits, in one
+    transaction with the ask settled (``_save_while_waited_for``): once the asker has stopped waiting (its wait ran
+    out, or its turn was stopped), the turn's reply, or its note, is not saved and nothing is posted for it."""
 
     def __init__(self, db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress) -> None:
         self.db = db
         self._room, self._plan, self._call, self._progress = room, plan, call, progress
         self._chats = agents_chat_service(db, room, author_agent_id=call.agent_id,
                                           reply_to_message_id=plan.message_id)
+        self._held = (agents_chat_service(HeldOpen(db), room, author_agent_id=call.agent_id,
+                                          reply_to_message_id=plan.message_id)
+                      if plan.ask_waits and plan.ask_id is not None else None)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._chats, name)
@@ -122,6 +132,8 @@ class RoomReplies:
         chat_id = kwargs.get("chat_id", args[0] if args else None)
         if str(chat_id) != str(self._room.id):
             raise ValueError("a room turn saves into its own room only")
+        if self._held is not None:
+            return self._save_while_waited_for(*args, **kwargs)
         saved = self._chats.save_message(*args, **kwargs)
         self._progress.answered(self._call.agent_id)
         if self._plan.ask_id is not None:
@@ -129,6 +141,32 @@ class RoomReplies:
         notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id, message_id=saved.id)
         self.db.commit()
         return saved
+
+    def _save_while_waited_for(self, *args: Any, **kwargs: Any) -> Any:
+        """The message saved and the ask settled in one transaction, under the ask's row lock, only while the ask
+        still waits; None (nothing saved, nothing posted, no note owed) once it no longer does."""
+        from services.board_events import notify_room_event
+        from services.rooms.ask_states import settle_from_the_turn, still_waited_for
+
+        try:
+            if not still_waited_for(self.db, self._room.id, self._plan.ask_id):
+                self.db.rollback()
+                self._progress.answered(self._call.agent_id)
+                logger.info("[rooms] ask %s no longer waits: agent %s's turn posts nothing", self._plan.ask_id,
+                            self._call.agent_id)
+                return None
+            saved = self._held.save_message(*args, **kwargs)
+            settle_from_the_turn(self.db, self._plan.ask_id, saved)
+            notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id,
+                              message_id=saved.id)
+            self.db.commit()
+            self._progress.answered(self._call.agent_id)
+            return saved
+        except Exception:  # noqa: BLE001 — logged and rolled back; the turn's own failure path takes it from here
+            logger.exception("[rooms] ask %s: the reply of agent %s could not be saved", self._plan.ask_id,
+                             self._call.agent_id)
+            self.db.rollback()
+            raise
 
 
 def _settle_the_ask(db: Any, ask_id: str, saved: Any) -> None:

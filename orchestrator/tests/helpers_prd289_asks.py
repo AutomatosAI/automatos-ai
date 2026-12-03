@@ -4,8 +4,9 @@ They run on the room ``world`` (``tests/helpers_prd289_rooms.py``: Ed, an editor
 is a member; the agent Scout is a member) with the agent stand-in of ``tests/helpers_prd289_turns.py``
 (``turns``). ``asks`` adds two agents to the room, Ada and Bo, and hands every session the ask modules open to
 the test's own (``Kept``), as ``turns`` does for the room's turns: the jobs, the claim, the state changes and the
-asker's wait all write in the test's transaction. The tables the asks write (``agent_asks``, ``jobs.jobs``) are
-made when the test database predates them.
+asker's wait all write in the test's transaction. Their reads off the event loop (``asyncio.to_thread``) run inline
+(``inline``): one session is never used by two threads at once. The tables the asks write (``agent_asks``,
+``jobs.jobs``) are made when the test database predates them.
 
 Not run locally: CI is the first run.
 """
@@ -22,7 +23,7 @@ from sqlalchemy import text
 from core.models.agent_asks import ASK_WAITING, AgentAsk
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery import handlers_room_asks
-from services.rooms.ask_jobs import ASK_KIND
+from services.rooms.ask_jobs import ASK_KIND, EXPIRE_KIND
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_rooms import settle
 from tests.helpers_prd289_turns import Kept, more_agents
@@ -42,11 +43,18 @@ def ask_tables(test_engine):
     AgentAsk.__table__.create(test_engine, checkfirst=True)
 
 
+async def inline(fn, /, *args, **kwargs):
+    """``asyncio.to_thread``, run in the caller's thread: the test has one session."""
+    return fn(*args, **kwargs)
+
+
 @pytest.fixture
 def asks(world, turns, monkeypatch, ask_tables) -> NS:
-    """Ada and Bo in the room; every session the ask modules open is the test's; the asker's wait polls fast."""
+    """Ada and Bo in the room; every session the ask modules open is the test's, and their reads off the loop run
+    inline; the asker's wait polls fast."""
     for where in ASK_MODULES:
         monkeypatch.setattr(f"{where}.SessionLocal", lambda: Kept(world.db))
+    monkeypatch.setattr(asyncio, "to_thread", inline)
     monkeypatch.setattr("services.rooms.ask_wait.POLL_SECONDS", QUICK_POLL)
     ada, bo = more_agents(world, "Ada", "Bo")
     return NS(turns=turns, ada=ada, bo=bo, calls=turns.calls, script=turns.script)
@@ -94,10 +102,11 @@ def messages(world) -> List[Any]:
 
 
 def queued(world) -> List[Any]:
-    """The ask jobs queued for the home workspace: key, payload, run_at."""
+    """The ask jobs (both kinds) queued for the home workspace: key, payload, run_at, kind."""
     return world.db.execute(text(
-        "SELECT idempotency_key, payload, run_at FROM jobs.jobs WHERE kind = :k AND workspace_id = CAST(:w AS uuid) "
-        "ORDER BY created_at, idempotency_key"), {"k": ASK_KIND, "w": str(world.home)}).all()
+        "SELECT idempotency_key, payload, run_at, kind FROM jobs.jobs WHERE kind IN (:k, :e) "
+        "AND workspace_id = CAST(:w AS uuid) ORDER BY created_at, idempotency_key"),
+        {"k": ASK_KIND, "e": EXPIRE_KIND, "w": str(world.home)}).all()
 
 
 def audit_rows(world, action: str) -> List[Any]:
@@ -135,4 +144,4 @@ def nothing_saved(world, before: int) -> bool:
 
 
 __all__ = ["ASK_MODULES", "BODY", "QUICK_POLL", "an_ask", "ask_rows", "ask_tables", "asks", "audit_rows", "call",
-           "mark", "messages", "nothing_saved", "posted", "queued", "the_ask"]
+           "inline", "mark", "messages", "nothing_saved", "posted", "queued", "the_ask"]

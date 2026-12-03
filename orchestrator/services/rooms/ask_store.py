@@ -156,4 +156,5 @@ def record_ask(db: Any, room: Any, mark: Any, *, to_agent_id: int, body: str, wa
     return ask
 
 
-__all__ = ["ASK_ORIGIN", "AskNotMade", "AskRefusedUnwritten", "Chain", "NO_CHAIN", "ask_details", "ask_of_turn", "chain_of", "record_ask"]
+__all__ = ["ASK_ORIGIN", "AskNotMade", "AskRefusedUnwritten", "Chain", "NO_CHAIN", "ask_details", "ask_of_turn",
+           "chain_of", "record_ask"]

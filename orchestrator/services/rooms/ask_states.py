@@ -12,6 +12,8 @@ which runs on a session of its own.
   in the same transaction (``services.rooms.ask_jobs.queue_follow_up``). A ``timed_out`` ask starts nothing.
 * ``settle_from_the_turn``: what the asked agent's turn saved settles its ask: a reply answers it; a failure's
   note refuses a still-waiting ask (``could_not_answer``): a note is not an answer.
+* ``still_waited_for``: whether an ask whose asker waits still waits, under its row lock: the asked turn saves its
+  reply only then (``services.rooms.turns.RoomReplies``).
 """
 from __future__ import annotations
 
@@ -48,6 +50,17 @@ def locked_ask(db: Any, ask_id: Any) -> Optional[AgentAsk]:
     if wanted is None:
         return None
     return db.query(AgentAsk).filter(AgentAsk.id == wanted).with_for_update().populate_existing().first()
+
+
+def still_waited_for(db: Any, room_id: Any, ask_id: Any) -> bool:
+    """Whether the ask still waits, read under its row lock (taken after the room's KEY SHARE lock, the order a
+    room's delete takes: ``ask_checks.lock_the_room_row``), held until the caller's transaction ends."""
+    from services.rooms.ask_checks import lock_the_room_row
+
+    if not lock_the_room_row(db, room_id):
+        return False
+    ask = locked_ask(db, ask_id)
+    return ask is not None and ask.state == ASK_WAITING
 
 
 def changed(db: Any, ask: AgentAsk, *, action: str, actor_type: str, actor_agent_id: Optional[int] = None) -> None:
@@ -113,4 +126,5 @@ def settle_from_the_turn(db: Any, ask_id: Any, saved: Any) -> None:
         changed(db, ask, action=ROOM_ASK_REFUSED, actor_type=ACTOR_SYSTEM)
 
 
-__all__ = ["ANSWERABLE", "changed", "end_ask", "end_ask_now", "locked_ask", "mark_answered", "settle_from_the_turn"]
+__all__ = ["ANSWERABLE", "changed", "end_ask", "end_ask_now", "locked_ask", "mark_answered", "settle_from_the_turn",
+           "still_waited_for"]
