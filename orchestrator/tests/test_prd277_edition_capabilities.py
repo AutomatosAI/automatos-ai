@@ -58,6 +58,7 @@ TRUTH_TABLE = {
         "exposure_profile": "local",
         "module_entitlement": "default",
         "all_workspaces_admin": False,
+        "page_changes_need_approval": False,
     },
     "saas": {
         "sign_in": "clerk",
@@ -91,6 +92,7 @@ TRUTH_TABLE = {
         "exposure_profile": "plan",
         "module_entitlement": "plan",
         "all_workspaces_admin": True,
+        "page_changes_need_approval": False,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -124,6 +126,7 @@ TRUTH_TABLE = {
         "exposure_profile": "enterprise",               # PRD-284 US-301: honest enterprise exposure
         "module_entitlement": "default",                # PRD-288 §9.5: core's default, or a registered provider
         "all_workspaces_admin": False,                  # PRD-288 US-105: Workspace Admin stays the hosted console
+        "page_changes_need_approval": True,             # PRD-288 D42: another manager approves a page's version
     },
 }
 
@@ -141,11 +144,11 @@ SAAS_TRUE = (
 )
 # Capabilities no comparison ever made: new with enterprise, so off in local and saas (PRD-277
 # Wave 3 sessions, US-704's settings, D-12's agent host list, US-601's pairing setting, US-602's one
-# public address, PRD-278 D-6's verified database connection, US-601's device token maximum age). Each
-# is False on both, so neither edition's behaviour moves.
+# public address, PRD-278 D-6's verified database connection, US-601's device token maximum age, PRD-288
+# D42's approval of a page's version). Each is False on both, so neither edition's behaviour moves.
 ENTERPRISE_ONLY = ("issues_sessions", "hosted_services_by_setting", "agent_http_own_hosts_only",
                    "device_pairing_by_setting", "api_on_public_address", "requires_verified_database_tls",
-                   "device_tokens_age_out")
+                   "device_tokens_age_out", "page_changes_need_approval")
 
 
 @pytest.mark.parametrize("edition", ["local", "saas", "enterprise"])

@@ -175,6 +175,9 @@ class EditionCapabilities:
         (``/admin/workspaces``: pause, resume, delete, plans and credits), the hosted service's console
         for its tenants. The menu shows the entry only where this is on (PRD-288 US-105), as the
         browser did for the hosted edition alone; elsewhere it is off.
+    page_changes_need_approval: a workspace's own version of a module's page waits until another
+        workspace manager approves it, and until then everyone sees what was shown before (PRD-288
+        §11.6, D42). Where it is off, a saved version is shown at once.
     """
 
     sign_in: str
@@ -208,6 +211,7 @@ class EditionCapabilities:
     exposure_profile: str
     module_entitlement: str
     all_workspaces_admin: bool
+    page_changes_need_approval: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -242,6 +246,7 @@ _LOCAL = EditionCapabilities(
     exposure_profile=EXPOSURE_LOCAL,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
+    page_changes_need_approval=False,
 )
 
 _SAAS = EditionCapabilities(
@@ -276,6 +281,7 @@ _SAAS = EditionCapabilities(
     exposure_profile=EXPOSURE_PLAN,
     module_entitlement=MODULE_ENTITLEMENT_PLAN,
     all_workspaces_admin=True,
+    page_changes_need_approval=False,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -314,6 +320,7 @@ _ENTERPRISE = EditionCapabilities(
     exposure_profile=EXPOSURE_ENTERPRISE,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
+    page_changes_need_approval=True,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
