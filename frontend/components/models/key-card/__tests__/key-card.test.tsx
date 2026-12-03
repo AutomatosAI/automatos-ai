@@ -3,8 +3,9 @@
  *
  * It draws the masked entry for that provider with its reason, saves through the shared `useAddApiKey`
  * (`POST /api/keys` once, the address included where the provider's key needs one), shows the save's follow-up in
- * place of the form after a pass, keeps the form with the provider's words on a refused key, and keeps the key
- * nowhere once the save answered. The apiClient double answers the key route in its wire shape (`ApiKeyOut`).
+ * place of the form after a pass, keeps the form and the typed key with the provider's words on a refused key or
+ * a failed request, takes an answer with no check as not passed, says its result once (no toast), and keeps the
+ * key nowhere once a save passed. The apiClient double answers the key route in its wire shape (`ApiKeyOut`).
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -14,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+
+vi.mock('sonner', () => ({ toast }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: { id: 'ws-1', role: 'owner' }, isLoading: false }),
   useWorkspaceOptional: () => null,
@@ -24,7 +27,7 @@ import { autoNowRunsOn } from '@/components/settings/models/agents/agent-move-co
 import type { KeyFollowUpFields } from '@/components/settings/models/agents/agent-move-types'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import { KeyCard, type KeyCardProps } from '../key-card'
-import { keyWorks } from '../key-card-copy'
+import { KEY_DID_NOT_VALIDATE, keyWorks } from '../key-card-copy'
 
 /** A made-up key: short, and no real credential's shape. */
 const KEY = 'sk-fake9x'
@@ -57,9 +60,9 @@ function connect() {
   fireEvent.click(screen.getByTestId('model-key-connect'))
 }
 
-/** Everything the page and the client still hold, as text. */
-function everythingKept(): string {
-  const inputs = Array.from(document.querySelectorAll('input')).map((input) => input.value)
+/** Everything the page and the client still hold, as text; `fields` includes what the inputs hold. */
+function everythingKept(fields = true): string {
+  const inputs = fields ? Array.from(document.querySelectorAll('input')).map((input) => input.value) : []
   const queries = client.getQueryCache().getAll().map((query) => query.state)
   const mutations = client.getMutationCache().getAll().map((mutation) => mutation.state)
   const stores = [window.localStorage, window.sessionStorage].map((store) => JSON.stringify({ ...store }))
@@ -69,6 +72,8 @@ function everythingKept(): string {
 beforeEach(() => {
   api.get.mockReset()
   api.post.mockReset()
+  toast.success.mockReset()
+  toast.error.mockReset()
   resetProviderRegistryCache()
   client = new QueryClient({ logger: SILENT, defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   window.localStorage.clear()
@@ -152,6 +157,59 @@ describe('the key card for one provider', () => {
     expect(screen.getByTestId('model-key-form')).toBeInTheDocument()
     expect(screen.queryByTestId('key-follow-up')).toBeNull()
     expect(onSaved).not.toHaveBeenCalled()
+    expect(screen.getByTestId('model-key-key-input')).toHaveValue(KEY)
+  })
+
+  it('keeps the typed key in the field when the save fails, so the person can correct it', async () => {
+    api.post.mockRejectedValue(new Error('Could not reach the provider.'))
+    renderCard()
+
+    enterKey()
+    connect()
+
+    await waitFor(() => expect(screen.getByTestId('model-key-result')).toHaveTextContent('Could not reach the provider.'))
+    expect(screen.getByTestId('model-key-key-input')).toHaveValue(KEY)
+  })
+
+  it('takes an answer with no check as not validated, and keeps the form and the key', async () => {
+    api.post.mockResolvedValue({ ...savedKey(true, ''), validation: null })
+    const onSaved = vi.fn()
+    renderCard({ onSaved })
+
+    enterKey()
+    connect()
+
+    await waitFor(() => expect(screen.getByTestId('model-key-result')).toHaveAttribute('data-outcome', 'refused'))
+    expect(screen.getByTestId('model-key-result')).toHaveTextContent(KEY_DID_NOT_VALIDATE)
+    expect(screen.getByTestId('model-key-key-input')).toHaveValue(KEY)
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { what: 'a pass', answer: savedKey(true, 'API key is valid') },
+    { what: 'a refused key', answer: savedKey(false, REFUSAL) },
+    { what: 'an answer with no check', answer: { ...savedKey(true, ''), validation: null } },
+  ])('says its result once: no toast after $what', async ({ answer }) => {
+    api.post.mockResolvedValue(answer)
+    renderCard()
+
+    enterKey()
+    connect()
+
+    await waitFor(() => expect(screen.getByTestId('model-key-result')).toBeInTheDocument())
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('shows no toast for a failed request either', async () => {
+    api.post.mockRejectedValue(new Error('Could not reach the provider.'))
+    renderCard()
+
+    enterKey()
+    connect()
+
+    await waitFor(() => expect(screen.getByTestId('model-key-result')).toBeInTheDocument())
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it("keeps the form with the server's words when the save fails", async () => {
@@ -168,7 +226,7 @@ describe('the key card for one provider', () => {
   it.each([
     { outcome: 'passed', answer: savedKey(true, 'API key is valid') },
     { outcome: 'refused', answer: savedKey(false, REFUSAL) },
-  ])('keeps the key nowhere once a $outcome save answered: only the one request body held it', async ({ answer }) => {
+  ])('keeps the key nowhere once a $outcome save answered: only the one request body held it', async ({ outcome, answer }) => {
     api.post.mockResolvedValue(answer)
     const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => undefined),
@@ -180,7 +238,8 @@ describe('the key card for one provider', () => {
 
     await waitFor(() => expect(screen.getByTestId('model-key-result')).toBeInTheDocument())
     await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0))
-    expect(everythingKept()).not.toContain(KEY)
+    // A refused key stays in the field for the person to correct; nothing else holds it.
+    expect(everythingKept(outcome === 'passed')).not.toContain(KEY)
     for (const spy of logged) expect(JSON.stringify(spy.mock.calls)).not.toContain(KEY)
     expect(api.get.mock.calls.flat().join(' ')).not.toContain(KEY)
     expect(api.post).toHaveBeenCalledTimes(1)

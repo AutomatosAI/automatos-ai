@@ -28,7 +28,7 @@ vi.mock('@/components/workspace-provider', () => ({
   useWorkspaceOptional: () => null,
 }))
 
-import { askForKeyFor, installSetsKeys, keyWorks } from '@/components/models/key-card/key-card-copy'
+import { CHECKING_WHO_ADDS_KEYS, askForKeyFor, installSetsKeys, keyWorks } from '@/components/models/key-card/key-card-copy'
 import { autoNowRunsOn } from '@/components/settings/models/agents/agent-move-copy'
 import { SUMMARY_PATH } from '@/components/settings/models/use-models-summary'
 import { ADD_KEY_PATH } from '@/components/settings/use-add-api-key'
@@ -44,7 +44,7 @@ const TEXT = { type: 'text', text: 'Writer needs an OpenAI key to run on gpt-x. 
 const OPENAI_PART = { type: 'model_key@1', provider: 'openai', label: 'OpenAI', needs_address: false, reason: 'So Writer can run on gpt-x.' }
 const AZURE_PART = { type: 'model_key@1', provider: 'azure', label: 'Azure OpenAI', needs_address: true, reason: null }
 
-const world = vi.hoisted(() => ({ workspaceKeys: true, keyState: '' }))
+const world = vi.hoisted(() => ({ workspaceKeys: true, keyState: '', summary: 'answers' }))
 let client: QueryClient
 
 function group(provider: string, label: string, keyState: string) {
@@ -53,6 +53,8 @@ function group(provider: string, label: string, keyState: string) {
 
 function answerGet(path: string) {
   if (path === PROVIDER_REGISTRY_PATH) return Promise.resolve({ ...STATIC_PROVIDER_FALLBACK, workspace_keys: world.workspaceKeys })
+  if (path === SUMMARY_PATH && world.summary === 'pending') return new Promise(() => undefined)
+  if (path === SUMMARY_PATH && world.summary === 'fails') return Promise.reject(new Error('the read failed'))
   if (path === SUMMARY_PATH) {
     return Promise.resolve({ models: [], total: 0, provider_groups: [group('openai', 'OpenAI', world.keyState), group('azure', 'Azure OpenAI', '')] })
   }
@@ -96,7 +98,7 @@ beforeEach(() => {
   chatMocks.setMessages.mockReset()
   chatMocks.regenerate.mockReset()
   resetProviderRegistryCache()
-  Object.assign(world, { workspaceKeys: true, keyState: '' })
+  Object.assign(world, { workspaceKeys: true, keyState: '', summary: 'answers' })
   ws.role = 'owner'
   client = new QueryClient({ logger: SILENT, defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   window.localStorage.clear()
@@ -150,6 +152,23 @@ describe('a reply that asked for a key', () => {
     expect(screen.queryByTestId('model-key-key-input')).toBeNull()
   })
 
+  it('while it is not known whether the provider has a working key, says it is checking and draws no form', async () => {
+    world.summary = 'pending'
+    renderReply(reply([TEXT, OPENAI_PART]))
+
+    expect(await screen.findByText(CHECKING_WHO_ADDS_KEYS)).toBeInTheDocument()
+    expect(screen.getByTestId('model-key-card')).toHaveAttribute('data-state', 'checking')
+    expect(screen.queryByTestId('model-key-key-input')).toBeNull()
+  })
+
+  it('draws the form when the read of working keys failed: a failed read must not stop a person adding a key', async () => {
+    world.summary = 'fails'
+    renderReply(reply([TEXT, OPENAI_PART]))
+
+    expect(await screen.findByTestId('model-key-key-input')).toBeInTheDocument()
+    expect(screen.queryByText(CHECKING_WHO_ADDS_KEYS)).toBeNull()
+  })
+
   it('draws one card per provider, in order, each once', async () => {
     renderReply(reply([TEXT, AZURE_PART, OPENAI_PART, AZURE_PART]))
 
@@ -194,14 +213,14 @@ describe('saving from the card in chat', () => {
     expect(api.post.mock.calls[0]).toEqual([ADD_KEY_PATH, { provider: 'openai', api_key: KEY }])
   })
 
-  it("keeps the form after a refused key, with the provider's own words, and clears the key", async () => {
+  it("keeps the form after a refused key, with the provider's own words, and the key in the field", async () => {
     api.post.mockResolvedValue(savedKey('openai', false, 'Incorrect API key provided (401).'))
     renderReply(reply([TEXT, OPENAI_PART]))
 
     await saveKey()
 
     expect(await screen.findByText('Incorrect API key provided (401).')).toBeInTheDocument()
-    expect(screen.getByTestId('model-key-key-input')).toHaveValue('')
+    expect(screen.getByTestId('model-key-key-input')).toHaveValue(KEY)
     expect(screen.queryByTestId('key-follow-up')).toBeNull()
   })
 })

@@ -10,6 +10,7 @@ import React from 'react'
 
 const postMock = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
+const toastSuccess = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -17,7 +18,7 @@ vi.mock('@/lib/api-client', () => ({
     post: (path: string, body: unknown) => postMock(path, body),
   },
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: toastError } }))
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: toastError } }))
 
 import { ApiKeyForm } from '../api-key-form'
 
@@ -42,6 +43,7 @@ describe('ApiKeyForm for a provider chosen for the person', () => {
   beforeEach(() => {
     postMock.mockReset()
     toastError.mockReset()
+    toastSuccess.mockReset()
   })
   afterEach(cleanup)
 
@@ -56,6 +58,17 @@ describe('ApiKeyForm for a provider chosen for the person', () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
     expect(postMock).toHaveBeenCalledWith('/api/keys', { provider: 'openai', api_key: 'sk-good-key', display_name: '' })
+    expect(toastSuccess).toHaveBeenCalledWith('API key added successfully')
+  })
+
+  it('toasts a failed request, as it always has', async () => {
+    postMock.mockRejectedValue(new Error('Only an owner or admin can add a key.'))
+    renderForm(vi.fn())
+
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-any-key' } })
+    fireEvent.click(screen.getByRole('button', { name: /^add key$/i }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Failed to add key: Only an owner or admin can add a key.'))
   })
 
   it('does not call onSaved for a key that failed its check', async () => {

@@ -6,8 +6,8 @@
  * saved with one (Azure OpenAI, your own model server: the registry's hint, or the chat part's `needs_address`), an
  * organization-level Anthropic key's workspace, and one button.
  *
- * The key lives only in this component's state. It is handed to the save once and cleared when the save answers,
- * whatever it says; nothing else holds it.
+ * The key lives only in this component's state. It is handed to the save once and cleared after a save that passed;
+ * after a refusal or a failed request it stays in the field so the person can correct it. Nothing else holds it.
  */
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -36,7 +36,7 @@ export interface KeyCardFormProps {
   /** The provider's key is saved with an address, even where the registry has no hint for it. */
   needsAddress: boolean
   busy: boolean
-  onSave: (entry: KeyEntry, onAnswered: () => void) => void
+  onSave: (entry: KeyEntry, onPassed: () => void) => void
   /** The test-id prefix of the card. */
   testIdPrefix: string
 }

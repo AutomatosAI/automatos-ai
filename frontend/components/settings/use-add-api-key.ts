@@ -11,6 +11,9 @@
  * A key that passed may have moved Auto and names the agents that still cannot run (PRD-287 R16): every read
  * of an agent's model is refreshed (`refreshAgentReads`), and the form shows the answer (`KeyFollowUp`).
  *
+ * A caller that shows the result itself passes `{ quiet: true }`: no toast says it a second time. Every other
+ * caller keeps the toasts.
+ *
  * The key rides in the request body only (PRD-287 D12): once the save answers, the mutation that held it is
  * dropped from react-query's mutation cache (`forgetKeySave`), so no cache keeps the key after the request.
  */
@@ -35,7 +38,12 @@ export function forgetKeySave(queryClient: QueryClient, payload: AddKeyPayload):
     .forEach((mutation) => cache.remove(mutation))
 }
 
-export function useAddApiKey(onSaved: (saved: ApiKeyOut) => void) {
+export interface AddApiKeyOptions {
+  /** The caller shows the result in place: no toast. */
+  quiet?: boolean
+}
+
+export function useAddApiKey(onSaved: (saved: ApiKeyOut) => void, { quiet = false }: AddApiKeyOptions = {}) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: [...ADD_KEY_MUTATION_KEY],
@@ -48,14 +56,14 @@ export function useAddApiKey(onSaved: (saved: ApiKeyOut) => void) {
       if (saved.validation && !saved.validation.valid) {
         // Stored inactive: never claim success for a key that failed. The form stays open so the
         // person can see the error and fix the key.
-        toast.error(`Key saved but failed validation: ${saved.validation.message}`)
+        if (!quiet) toast.error(`Key saved but failed validation: ${saved.validation.message}`)
         return
       }
-      toast.success('API key added successfully')
+      if (!quiet) toast.success('API key added successfully')
       onSaved(saved)
     },
     onError: (err: Error) => {
-      toast.error(`Failed to add key: ${err.message}`)
+      if (!quiet) toast.error(`Failed to add key: ${err.message}`)
     },
     onSettled: (_saved: ApiKeyOut | undefined, _err: Error | null, payload: AddKeyPayload) => {
       forgetKeySave(queryClient, payload)

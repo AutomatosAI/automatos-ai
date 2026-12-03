@@ -21,7 +21,6 @@ export const RECOMMENDED_LABEL = 'OpenRouter'
 // The save
 export const VALIDATING = 'Validating…'
 export const KEY_VALIDATED = 'Key validated.'
-export const KEY_SAVED = 'Key saved.'
 export const KEY_DID_NOT_VALIDATE = 'That key did not validate. Check it and try again.'
 export const COULD_NOT_REACH = 'Could not reach the server. Try again.'
 /** The address a provider's key is saved with, when the registry has no hint of its own (Azure, your own server). */
