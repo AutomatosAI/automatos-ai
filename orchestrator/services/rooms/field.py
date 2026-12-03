@@ -6,18 +6,20 @@ The entries live in the field's store (``modules.context.adapters.room_field``),
   the purge (sync), a store of its own for one call (``with_a_store``), as the GDPR erasers use one.
   Without Qdrant (``QDRANT_URL`` empty, the field off in this edition) there is no store, and no room has a
   field.
-* **The room's mark** (``chats.last_context['room_field']``, no new column): set, under the room's row lock,
-  before the first entry is written, and kept. It says "this room's field may hold entries". It is a hint
-  only, used where a wrong answer costs nothing: the shorter window (``field_has_entries``) and a read of an
-  empty room's field. A delete or an erasure never consults it: the store's write is not in the room's
-  transaction, so an entry can exist in a room whose mark was rolled back. They always ask the store.
+* **The room's mark** (``chats.last_context['room_field']``, no new column): set under the room's row lock
+  and COMMITTED in a step of its own before the first entry is written (``handlers_room_field._written``),
+  and kept. A write that fails or is cancelled after that step leaves the room marked, never an entry in an
+  unmarked room. So a room with no mark has no entries: a read of its field, the shorter window, a delete and
+  an erasure answer it from its row alone and never ask the store. A marked room MAY hold entries: those ask
+  the store.
 * **Whether the field holds entries** (``field_has_entries``, US-303): the mark (read off the event loop),
   then the store, with the read path's archival test; a turn whose room has entries reads a shorter window of
   the room. A failed read is "no entries".
-* **Deleting a room deletes its field** (``delete_with_the_room``): under the room's row lock, before its
-  row goes; when the store does not take the delete, the room is kept (``RoomFieldNotDeleted``, a
-  ``RoomNotSaved``: the route answers 503 and nothing changed), so no field outlives its room. When the store
-  is configured off (``store_configured``) the room is deleted without it, with a warning when it is marked.
+* **Deleting a room deletes its field** (``delete_with_the_room``): its mark read under the room's row lock,
+  before its row goes. A room with no mark goes without a call to the store. For a marked room, when the
+  store does not take the delete, the room is kept (``RoomFieldNotDeleted``, a ``RoomNotSaved``: the route
+  answers 503 and nothing changed), so no field outlives its room. When the store is configured off
+  (``store_configured``) a marked room is deleted without it, with a warning.
 """
 from __future__ import annotations
 
@@ -118,14 +120,15 @@ def with_a_store(work: Callable[[Any], Awaitable[T]]) -> T:
 
 
 def room_is_marked(db: Any, room_id: Any, *, lock: bool = False) -> bool:
-    """Whether the room's field may hold entries (its mark); ``lock`` holds the room's row until the
-    transaction ends. False for a room that does not exist."""
+    """Whether the room's field may hold entries (its mark; with no mark it holds none); ``lock`` holds the
+    room's row until the transaction ends. False for a room that does not exist."""
     statement = _MARKED_LOCKED if lock else _MARKED
     return bool(db.execute(statement, _params(room_id)).scalar())
 
 
 def mark_the_room(db: Any, room_id: Any) -> bool:
-    """Mark the room as having a field, holding its row until the caller commits; False when the room is gone."""
+    """Mark the room as having a field, holding its row until the caller commits (a write commits it before
+    its first entry is put); False when the room is gone."""
     return db.execute(_MARK, _params(room_id)).first() is not None
 
 
@@ -149,13 +152,15 @@ def _params(room_id: Any) -> dict:
 
 
 def delete_with_the_room(db: Any, room_id: Any) -> None:
-    """Before the room's row is deleted (in the same transaction): its row locked, and every entry of its field
-    deleted, whatever its mark says. ``RoomFieldNotDeleted`` (the transaction rolled back, the room kept) when
-    the store does not take it. With the store configured off the room goes without it (a warning when it is
-    marked)."""
-    marked = room_is_marked(db, room_id, lock=True)
+    """Before the room's row is deleted (in the same transaction): its row locked and its mark read under that
+    lock, so no write can mark it between the read and the delete. A room with no mark has no entries: nothing
+    is asked of the store. A marked room's field is deleted; ``RoomFieldNotDeleted`` (the transaction rolled
+    back, the room kept) when the store does not take it. With the store configured off a marked room goes
+    without it, with a warning."""
+    if not room_is_marked(db, room_id, lock=True):
+        return
     if not store_configured():
-        _warn_store_off([str(room_id)] if marked else [])
+        _warn_store_off([str(room_id)])
         return
     try:
         with_a_store(lambda store: store.delete(str(room_id)))
@@ -172,18 +177,19 @@ def _warn_store_off(marked_rooms: List[str]) -> None:
                        ", ".join(marked_rooms))
 
 
-def clear_fields(room_ids: Iterable[Any], *, marked: Iterable[Any] = (),
-                 asked_by: Optional[Tuple[Iterable[Any], int]] = None) -> int:
-    """Every entry of each room's field deleted, whatever their marks say, and, with ``asked_by`` (workspaces,
-    person), every room entry of those workspaces that person's turns wrote; how many. Raises when the store
-    does not take one: the caller's transaction must not complete without it. With the store configured off,
-    nothing is asked of it: ``marked`` (the rooms of ``room_ids`` carrying the mark) are logged once."""
-    rooms: List[str] = [str(room_id) for room_id in dict.fromkeys(room_ids)]
+def clear_fields(marked_rooms: Iterable[Any], *, asked_by: Optional[Tuple[Iterable[Any], int]] = None) -> int:
+    """Every entry of each of ``marked_rooms``' fields deleted (rooms carrying the mark, read under their row
+    locks: a room with no mark has no entries and is not passed), and, with ``asked_by`` (workspaces holding at
+    least one marked room, person), every room entry of those workspaces that person's turns wrote; how many.
+    With nothing to clear the store is not asked. Raises when the store does not take one: the caller's
+    transaction must not complete without it. With the store configured off, nothing is asked of it: the
+    marked rooms are named in one warning."""
+    rooms: List[str] = [str(room_id) for room_id in dict.fromkeys(marked_rooms)]
     workspaces = [str(w) for w in dict.fromkeys(asked_by[0])] if asked_by else []
     if not rooms and not workspaces:
         return 0
     if not store_configured():
-        _warn_store_off([str(room_id) for room_id in dict.fromkeys(marked)])
+        _warn_store_off(rooms)
         return 0
 
     async def clear(store: Any) -> int:

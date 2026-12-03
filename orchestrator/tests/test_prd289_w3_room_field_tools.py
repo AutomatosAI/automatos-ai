@@ -15,6 +15,9 @@ room's mark (``core.security.room_turn``), never by a parameter (``handlers_room
   room, the mark's agent (never the model's ``_agent_id``), the mark's asker (never the model's ``asker_id``)
   and the message the turn answers; the only database write is the room's mark; neither the Mission field nor
   durable memory is called; the entry is embedded before the room's row is locked, and put after;
+* the write's order: the room's mark is committed in a step of its own before the store's put, then the row is
+  locked again and the room found still there; a put that raises, or a turn cancelled inside the put, leaves
+  the room marked; a room deleted between the mark and the put ends with nothing written;
 * a strength that is not a finite number is taken as none was given;
 * the bounds: a label or text past its limit, and a write past the turn's limit, are refused with nothing kept;
   a call with no turn opened (a card's resume) may keep one entry, from no known message;
@@ -47,7 +50,7 @@ from modules.tools.discovery.handlers_room_field import (EMPTY, FIELD_OFF, KEY_M
 from services.rooms import field as room_field_service
 from services.rooms import roster
 from services.rooms.field_turn import field_turn
-from tests.helpers_prd289_field import FakeQdrant, adapter, quiet_telemetry, rooms
+from tests.helpers_prd289_field import FakeQdrant, PutRecorded, StoreDown, adapter, quiet_telemetry, rooms
 
 WS = "8f3e0c1a-0000-4000-8000-000000000001"
 ROOM_A, ROOM_B = "5d1c2f9e-0000-4000-8000-00000000000a", "5d1c2f9e-0000-4000-8000-00000000000b"
@@ -60,31 +63,48 @@ AGENT_NAMES = {42: "Scout"}
 
 
 class Db:
-    """The session a handler is given: it records its commits, and has nothing else to call."""
+    """The session a handler is given: it records its commits and rollbacks in ``events``, and has nothing else
+    to call."""
 
-    def __init__(self) -> None:
-        self.commits = 0
+    def __init__(self, events: List[str]) -> None:
+        self.events = events
+
+    @property
+    def commits(self) -> int:
+        return self.events.count("commit")
 
     def commit(self) -> None:
-        self.commits += 1
+        self.events.append("commit")
+
+    def rollback(self) -> None:
+        self.events.append("rollback")
 
 
 class Marks:
-    """The rooms' marks in the database, stood in for: which rooms are marked, and each mark set."""
+    """The rooms' marks in the database, stood in for: which rooms are marked, each mark set, and (in
+    ``events``) each mark and each read of a mark under the room's row lock."""
 
-    def __init__(self, marked=(), existing=(ROOM_A, ROOM_B)) -> None:
-        self.marked, self.existing = set(marked), set(existing)
+    def __init__(self, events: List[str], marked=(), existing=(ROOM_A, ROOM_B)) -> None:
+        self.events, self.marked, self.existing = events, set(marked), set(existing)
         self.set: List[str] = []
 
     def is_marked(self, db: Any, room_id: Any, *, lock: bool = False) -> bool:
+        if lock:
+            self.events.append("lock")
         return str(room_id) in self.marked
 
     def mark(self, db: Any, room_id: Any) -> bool:
         if str(room_id) not in self.existing:
             return False
+        self.events.append("mark")
         self.set.append(str(room_id))
         self.marked.add(str(room_id))
         return True
+
+    def deleted(self, room_id: str) -> None:
+        """The room deleted (its row, with its mark, gone)."""
+        self.existing.discard(room_id)
+        self.marked.discard(room_id)
 
 
 def run(coro: Any) -> Any:
@@ -101,7 +121,8 @@ def field(monkeypatch):
                      provenance={"workspace_id": WS, "mission_id": "mission-1"}))
     run(rooms(inner).write(RoomFieldEntry(room_id=ROOM_A, workspace_id=WS, key="launch",
                                           value=f"launch plan {SECRET}", kind=KIND_FINDING, agent_id=42)))
-    marks = Marks(marked={ROOM_A})
+    events: List[str] = []
+    marks = Marks(events, marked={ROOM_A})
     monkeypatch.setattr(room_field_service, "shared_room_field", lambda: rooms(inner))
     monkeypatch.setattr(roster, "names_of", lambda db, users, agents: ({}, {a: AGENT_NAMES[a] for a in agents
                                                                            if a in AGENT_NAMES}))
@@ -112,7 +133,7 @@ def field(monkeypatch):
     monkeypatch.setattr(factory, "get_shared_context", lambda: NS(_inner=inner, query=inner.query,
                                                                    inject=inner.inject))
     client.calls.clear()
-    return NS(client=client, inner=inner, marks=marks, db=Db())
+    return NS(client=client, inner=inner, marks=marks, db=Db(events), events=events)
 
 
 def _in(mark: Any, handler: Any, params: Dict[str, Any], db: Any, workspace: str = WS) -> Dict[str, Any]:
@@ -231,7 +252,7 @@ def test_a_write_in_a_room_reaches_the_rooms_field_and_nothing_else(field, monke
         ROOM_A, WS, 42, "message-7")
     assert not {"field_id", "workspace_id", "subject_id"} & set(new)
     assert {c["collection"] for name, c in field.client.calls if "collection" in c} == {SHARED_COLLECTION}
-    assert (field.marks.set, field.db.commits) == ([ROOM_A], 1)
+    assert (field.marks.set, field.db.commits) == ([ROOM_A], 2)  # the mark's commit, then the entry's
 
 
 def test_the_first_write_in_a_room_marks_it(field):
@@ -283,7 +304,7 @@ def test_a_write_the_store_does_not_take_is_a_clear_failure_and_the_mark_stays(f
     answer = _in(IN_A, field_inject, {"key": "decision", "value": "We open on Monday."}, field.db)
 
     assert answer == {"success": False, "error": NOT_KEPT}
-    assert (field.marks.set, field.db.commits) == ([ROOM_A], 1)
+    assert (field.marks.set, field.db.commits) == ([ROOM_A], 1) and field.events[-1] == "rollback"
 
 
 def test_with_the_field_off_a_room_has_no_field(field, monkeypatch):
@@ -402,3 +423,47 @@ def test_the_entry_is_embedded_before_the_rooms_row_is_locked_and_put_after(fiel
 
     assert _in(IN_A, field_inject, {"key": "decision", "value": "We open on Monday."}, field.db)["success"]
     assert seen == [(["decision: We open on Monday."], 0)] and len(field.client.named("upsert")) == 1
+
+
+# ── the mark is committed before the put (no entry in an unmarked room) ───────
+
+def _recorded(monkeypatch: Any, field: Any, failure: Any = None) -> None:
+    monkeypatch.setattr(room_field_service, "shared_room_field",
+                        lambda: PutRecorded(rooms(field.inner), field.events, failure))
+
+
+@pytest.mark.parametrize("failure, last", [(None, "commit"), (StoreDown("upsert"), "rollback")],
+                         ids=["a put the store takes", "a put that raises"])
+def test_the_rooms_mark_is_committed_before_the_store_puts_the_entry(field, monkeypatch, failure, last):
+    _recorded(monkeypatch, field, failure)
+
+    answer = _in(IN_B, field_inject, {"key": "decision", "value": "We open on Monday."}, field.db)
+
+    assert answer["success"] is (failure is None)
+    assert field.events == ["mark", "commit", "lock", "put", last] and ROOM_B in field.marks.marked
+
+
+def test_a_turn_cancelled_inside_the_put_leaves_the_room_marked(field, monkeypatch):
+    _recorded(monkeypatch, field, asyncio.CancelledError())
+
+    with pytest.raises(asyncio.CancelledError):
+        _in(IN_B, field_inject, {"key": "decision", "value": "We open on Monday."}, field.db)
+
+    assert field.events == ["mark", "commit", "lock", "put"] and ROOM_B in field.marks.marked
+    assert _room_points(field.client, ROOM_B) == []
+
+
+def test_a_room_deleted_between_the_mark_and_the_put_keeps_nothing(field, monkeypatch):
+    _recorded(monkeypatch, field)
+    commit = field.db.commit
+
+    def then_deleted() -> None:
+        commit()
+        field.marks.deleted(ROOM_B)
+
+    monkeypatch.setattr(field.db, "commit", then_deleted)
+
+    answer = _in(IN_B, field_inject, {"key": "decision", "value": "We open on Monday."}, field.db)
+
+    assert answer == {"success": False, "error": ROOM_GONE}
+    assert field.events == ["mark", "commit", "lock"] and field.client.named("upsert") == []

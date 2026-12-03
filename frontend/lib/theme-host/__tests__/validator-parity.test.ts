@@ -289,7 +289,7 @@ describe('PRD-261 A-06b — the host contract equals contract.py', () => {
     expect(sharedModules.sdkVersion).toBe(SDK_VERSION)
   })
 
-  it('is at host 1.1.0 (the boot tone rule, PB-3) and SDK 1.7.0 (a chat message's author, a conversation's kind and members)', () => {
+  it('is at host 1.1.0 (the boot tone rule, PB-3) and SDK 1.7.0 (the author of a chat message, the kind and members of a conversation)', () => {
     expect(THEME_HOST_VERSION).toBe(CONTRACT_VERSION)
     expect(SDK_VERSION).toBe(SDK_CONTRACT_VERSION)
   })

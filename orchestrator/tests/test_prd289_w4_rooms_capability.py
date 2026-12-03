@@ -27,7 +27,7 @@ from services.push import consent
 ORCH = Path(__file__).resolve().parents[1]
 DISCOVERY = "/.well-known/automatos.json"
 FRONTEND = "https://studio.prd289w4.test"
-PUBLIC_API_HOST = "api.prd289w4.test"
+HOST = "api.prd289w4.test"
 SECTIONS = {"schema", "name", "edition", "api_url", "web_url", "auth", "pairing", "push", "capabilities"}
 ROOM_ROUTES = (
     ("GET", "/api/rooms"),
@@ -47,7 +47,7 @@ def client(monkeypatch) -> TestClient:
     """The discovery route on a local install (no Clerk key needed), its addresses set."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "FRONTEND_URL", FRONTEND)
-    monkeypatch.setattr(config, "PUBLIC_API_HOST", PUBLIC_API_HOST)
+    monkeypatch.setattr(config, "PUBLIC_API_HOST", HOST)
     monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", "off")
     # The operator has not answered "Send notifications through Expo?" (no settings row).
     monkeypatch.setattr(consent, "get_system_setting", lambda category, key, default=None: default)
