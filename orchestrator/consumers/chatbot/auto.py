@@ -284,7 +284,7 @@ _PLATFORM_KEYWORDS = {
     "platform_list_llms": [
         "what models", "available models", "list llms", "list models",
         "what llms", "cheapest model", "show models",
-        "openrouter models",
+        "openrouter models", "models i can use", "what would a key add",
     ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
