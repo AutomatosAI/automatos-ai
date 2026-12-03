@@ -10,7 +10,7 @@ refused with a sentence that names the field and the name that broke the rule:
 * each part's socket and form are known, and the socket takes that form (``records``, ``rooms`` and ``toolset``:
   data; ``screens``: data or built-in; ``service``: service). A ``toolset`` part's files are checked against their
   digest like every data part's (``check_files``) and nothing in core reads them: their format is the program's that
-  serves them (PRD-290 §5.5);
+  serves them (PRD-290 §5.5). A ``rooms`` part's file is read by ``room_kinds.py`` (PRD-290 §5.4);
 * a data part lists files; no other part does; a service part names its chart and images, and no other part does;
 * a path is relative, with no empty, ``.`` or ``..`` segment, no backslash and no control character, and appears
   once in the manifest;

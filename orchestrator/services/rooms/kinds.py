@@ -1,0 +1,175 @@
+"""A room's kind: core's two, or one a module that is on brings (PRD-289 D3; PRD-290 §5.4, US-201, D7).
+
+* **Core's kinds** are ``channel`` and ``standup`` (``core.models.rooms.CORE_ROOM_KINDS``).
+* **A module's kind** is ``<module id>/<name>``, declared in the module's ``rooms`` file
+  (``module_host.room_kinds``). It is offered, and a room of it is made, only while the module is on in the
+  workspace: present, allowed, not read-only, and switched on (``states.ON``). With the module off, no room of the
+  kind is made (``KindRefused``); a room of it that exists stays as it is, and is read as any room is.
+* **Who is in it.** A person makes the room, as any room (D7): this module only says which agents the kind adds.
+  Each agent the kind names joins as the workspace's copy of that agent document, and Auto joins when the kind says
+  ``auto``, each only where it may be a member (``eligibility.check_agent``). An agent the kind names that the
+  workspace has no copy of, a copy that is paused (its module was off) or one that may not join is left out, and so
+  is an agent past the room's limits; each one left out is reported by name with the reason.
+
+``offered_kinds`` is what the Rooms page offers; ``kind_agents`` what a kind adds. Nothing here writes.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any, Dict, List, Tuple
+
+from sqlalchemy.orm import Session
+
+from core.models.rooms import CORE_ROOM_KINDS, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP
+from services.module_host.room_kinds import RoomKind, split_kind, stored_room_kinds
+from services.rooms.eligibility import JoinRefused, check_agent
+
+CORE_KIND_LABELS: Dict[str, str] = {ROOM_KIND_CHANNEL: "Channel", ROOM_KIND_STANDUP: "Stand-up"}
+AUTO_NAME = "Auto"
+
+NOT_A_KIND = "That kind of room is not one this workspace has."
+MODULE_OFF = ("Rooms of the kind {kind} come from the module {module}, which is not on in this workspace. A "
+              "workspace manager can switch it on in Settings > Modules.")
+NO_SUCH_KIND = "The module {module} has no room kind {name}."
+NOT_HERE = "This workspace has no copy of that agent. Switch its module on again to bring it."
+AUTO_NOT_HERE = "Auto is not set up in this workspace yet."
+
+
+class KindRefused(ValueError):
+    """A room kind that cannot be made now; its message is one sentence for the person asking."""
+
+
+@dataclass(frozen=True)
+class LeftOut:
+    """An agent a kind names that did not join, by name, and why."""
+
+    name: str
+    reason: str
+
+    def view(self) -> Dict[str, str]:
+        """``{name, reason}``, as the create answer reports it."""
+        return {"name": self.name, "reason": self.reason}
+
+
+@dataclass(frozen=True)
+class KindAgent:
+    """An agent of the workspace a kind adds: its id and its name."""
+
+    id: int
+    name: str
+
+
+@dataclass(frozen=True)
+class KindAgents:
+    """What a kind adds: the agents that may join, in the kind's order (Auto last), and those left out."""
+
+    agents: Tuple[KindAgent, ...] = ()
+    left_out: Tuple[LeftOut, ...] = ()
+
+
+def is_core_kind(kind: str) -> bool:
+    """Whether ``kind`` is one of core's own."""
+    return kind in CORE_ROOM_KINDS
+
+
+def _workspace_uuid(workspace_id: Any) -> uuid.UUID:
+    return workspace_id if isinstance(workspace_id, uuid.UUID) else uuid.UUID(str(workspace_id))
+
+
+def kinds_on(db: Session, workspace_id: Any) -> Tuple[RoomKind, ...]:
+    """The kinds of every module on in the workspace, by module id, each module's in its manifest's order."""
+    from services.module_host.states import ON, states_for_workspace
+
+    kinds: Tuple[RoomKind, ...] = ()
+    for state in states_for_workspace(db, workspace_id):
+        if state.state == ON:
+            left_out = tuple(part for part, _absent in state.left_out)
+            kinds += stored_room_kinds(db, state.package, state.manifest, left_out)
+    return kinds
+
+
+def offered_kinds(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+    """Core's kinds, then the kinds of the modules on in the workspace, as the Rooms page offers them."""
+    core = [{"name": kind, "label": CORE_KIND_LABELS[kind], "module": None, "auto": False, "agents": 0}
+            for kind in CORE_ROOM_KINDS]
+    return core + [kind.view() for kind in kinds_on(db, workspace_id)]
+
+
+def kind_of(db: Session, workspace_id: Any, kind: str) -> RoomKind:
+    """The module's kind ``kind`` names, while its module is on in the workspace; ``KindRefused`` otherwise."""
+    from services.module_host.packages import package_of
+    from services.module_host.states import ON, state_of
+
+    split = split_kind(kind)
+    if split is None:
+        raise KindRefused(NOT_A_KIND)
+    module_id, name = split
+    package = package_of(db, module_id)
+    state = state_of(db, workspace_id, package) if package is not None else None
+    if state is None or state.state != ON:
+        raise KindRefused(MODULE_OFF.format(kind=kind, module=module_id))
+    left_out = tuple(part for part, _absent in state.left_out)
+    found = next((item for item in stored_room_kinds(db, package, state.manifest, left_out) if item.name == name),
+                 None)
+    if found is None:
+        raise KindRefused(NO_SUCH_KIND.format(module=module_id, name=name))
+    return found
+
+
+def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
+    """The agents ``kind`` adds in the workspace (module docstring), and those it leaves out with the reason."""
+    from modules.tools.discovery.cascade_installer import workspace_clone_of
+    from services.marketplace_bundles.module_items import source_agents
+
+    workspace = _workspace_uuid(workspace_id)
+    sources = source_agents(db, kind.module_id)
+    candidates: List[Tuple[str, Any]] = []
+    for external_id in kind.agents:
+        source = sources.get(external_id)
+        copy = workspace_clone_of(db, workspace, source) if source is not None else None
+        candidates.append((source.name if source is not None else external_id, copy))
+    if kind.auto:
+        candidates.append((AUTO_NAME, _auto(db, workspace)))
+    return _sorted(db, workspace, candidates)
+
+
+def _auto(db: Session, workspace: uuid.UUID) -> Any:
+    from services.orchestrator_auto_agent import auto_row
+
+    return auto_row(db, workspace)
+
+
+def _sorted(db: Session, workspace: uuid.UUID, candidates: List[Tuple[str, Any]]) -> KindAgents:
+    """Each candidate that may join, and each one left out with the reason."""
+    agents: List[KindAgent] = []
+    left_out: List[LeftOut] = []
+    for name, agent in candidates:
+        reason = _why_not(db, workspace, name, agent)
+        if reason is None:
+            agents.append(KindAgent(id=int(agent.id), name=agent.name))
+        else:
+            left_out.append(LeftOut(name=getattr(agent, "name", None) or name, reason=reason))
+    return KindAgents(agents=tuple(agents), left_out=tuple(left_out))
+
+
+def _why_not(db: Session, workspace: uuid.UUID, name: str, agent: Any) -> Any:
+    """Why ``agent`` may not join a room of the workspace; None when it may."""
+    from services.module_host.module_paused import agent_pause_refusal
+
+    if agent is None:
+        return AUTO_NOT_HERE if name == AUTO_NAME else NOT_HERE
+    paused = agent_pause_refusal(db, agent)
+    if paused is not None:
+        return paused
+    try:
+        check_agent(db, workspace, agent.id)
+    except JoinRefused as refused:
+        return str(refused)
+    return None
+
+
+__all__ = [
+    "CORE_KIND_LABELS", "KindAgent", "KindAgents", "KindRefused", "LeftOut", "MODULE_OFF", "NOT_HERE", "NO_SUCH_KIND",
+    "is_core_kind", "kind_agents", "kind_of", "kinds_on", "offered_kinds",
+]

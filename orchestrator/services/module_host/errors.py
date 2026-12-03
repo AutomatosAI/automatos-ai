@@ -28,9 +28,11 @@ from services.themes.contract import echo
 # 'page'         a described page's document breaks the format automatos-page/v1 or its rules (PRD-288 §11.4)
 # 'item'         a file of a marketplace-item part is not an agent or Playbook document, or a SKILL.md, a module may
 #                bring (PRD-290 §5.2, services/module_host/brings.py)
+# 'rooms'        a rooms part lists other than one file, or its file breaks the format automatos-room-kinds/v1 or its
+#                rules (PRD-290 §5.4, services/module_host/room_kinds.py)
 MANIFEST_REFUSAL_CODES = (
     "shape", "id", "needs", "part", "path", "permission", "scope", "files", "core-version", "signature", "size",
-    "records", "page", "item",
+    "records", "page", "item", "rooms",
 )
 
 

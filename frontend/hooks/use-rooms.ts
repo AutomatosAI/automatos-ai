@@ -15,6 +15,7 @@ export const roomsQueryKeys = {
   search: (words: string) => ['rooms', 'search', words] as const,
   people: (workspaceId: string) => ['rooms', 'people', workspaceId] as const,
   agents: ['rooms', 'agents'] as const,
+  kinds: (workspaceId: string) => ['rooms', 'kinds', workspaceId] as const,
 }
 
 const SEARCH_STALE_MS = 10_000
