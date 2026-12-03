@@ -128,6 +128,14 @@ def _links(feed) -> dict:
 # --------------------------------------------------------------------------- a member's feed
 
 
+def test_a_phone_lane_call_whose_row_holds_no_workspace_is_a_visitor_conversation_too(world):
+    """A call that arrived with no mint row keeps no workspace on its ``voice_calls`` row; its chat is in W."""
+    late = _chat(world.db, world.w, world.ann, 9)
+    _call(world.db, None, world.ann, bound_chat=None, fallback_chat=late)
+
+    assert late in _ids(_feed(world, _as(world, world.bob)))
+
+
 def test_a_member_gets_their_own_chats_with_their_links_and_the_visitor_conversations(world):
     c = world.chats
     feed = _feed(world, _as(world, world.ann))

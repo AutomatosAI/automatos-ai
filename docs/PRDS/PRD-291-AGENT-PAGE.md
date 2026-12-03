@@ -313,7 +313,7 @@ Where the build differs from §4.10, or settles something it left open. The menu
 
 ### 4.14 As built in Wave 3
 
-Wave 3 is two pull requests. The first holds what needs no further decision. The second holds the three changes of §6 that wait for the owner's yes: deleting the old logs route, removing fields from the agents API's answers, and dropping two columns.
+Wave 3 is two pull requests. The first holds what needed no further decision. The second holds what the owner decided on 3 Dec 2026 (D21 to D29).
 
 **The first pull request**
 - Tools & Integrations has no number cards, in either style. Nothing else read the numbers that fed them. "Last synced", Sync, the no-key card and the "Needs connecting" section are as they were.
@@ -323,7 +323,42 @@ Wave 3 is two pull requests. The first holds what needs no further decision. The
 - The web app's own code for the old logs call is deleted: the hook, the client method, and a performance component that nothing mounted. The route itself is in the second pull request.
 - Words: the four agent docs are rewritten around the agent page; ten other docs, the design-system examples and the tooltips are corrected; Auto's platform skill names the new pages and addresses. The skill is written in the skills repository and seeded from a copy in core, so the same three lines change in both, with their versions.
 
-**Not in this PRD's repositories:** the public docs site is its own repository and still describes the old screens.
+**The second pull request**
+
+*Removed*
+- `GET /api/agents/{id}/logs`, a route nothing calls, is deleted with its entry in the route list.
+- The agents API's answers carry no `priority_level`, `auto_start` or `max_concurrent_tasks`, and the list takes no `priority_level` filter. The status answers, the templates, the factory and both seed scripts carry none of them either. The registry's availability arithmetic uses one constant, five tasks, which is the number every agent had.
+- The performance answer carries no uptime, memory or CPU key. The heartbeat's API carries no `channel_id`.
+- One migration drops the three columns, each `IF EXISTS`, waiting at most ten seconds for the table. It chains onto PRD-290 Wave 1's revision. Its downgrade puts back three empty columns; no value is restored, and none was ever read. An older SQL script that is run by hand no longer adds them.
+- The two seed scripts are fingerprinted, so each runs once more at the next start. On an install that already has its items neither changes any data.
+- `AgentFactory.create_agent`, `AgentService.create_agent` and the two helpers only they used are deleted (D29). `AgentService` itself, which nothing constructs, and three factory helpers that only tests call are left: they were not part of the decision.
+
+*Chats in Recent activity*
+- A chat records the agents that answered in it in `chats.last_context`: `agent_id` and `agent_name` for the one that answered last, and `answered_by`, a list with no repeats. It is one `UPDATE` that works the new value out from the row itself, so two turns ending together lose neither agent. The statement names the workspace of the chat and of the agent, and never touches a room.
+- The record is written after the last frame has gone out, on the best-effort threads, and the turn does not wait for it. A turn that failed, was stopped or raised records nothing. When the write fails, or is dropped because the connection pool had no room in time, a line is logged and that turn has no record.
+- The writes of two turns are not ordered. When two different agents answer back-to-back turns of one chat and the first write is slow, `agent_id` can name the earlier agent until the next turn. `answered_by`, which the filter reads, is not affected.
+- Widget conversations and phone calls record in the same way (D28). An opening line the agent sends unasked is not an answer and records nothing. A call the caller talks over mid-answer records nothing for that turn.
+- The feed's agent filter tests `answered_by` with a containment test. No index was added for it: the feed's chat read is bounded by its period and its page, as it was.
+- A chat from before this change has no record and is in no agent's Recent activity.
+
+*Whose chats the run feed lists (D27)*
+- The feed lists the reader's own chats and the workspace's visitor conversations: a widget conversation, a server key's conversation, and a call on the phone lane that arrived with no account. The rule is one module, `orchestrator/services/activity_chat_reader.py`, ANDed with the workspace rule, the room rule and the agent filter.
+- A chat row carries its link only for the person whose chat it is. The web app draws a row with no link as plain text.
+- A caller that is no person, and a job that acts for no one, gets the visitor conversations alone. So the workspace digest, which is built once and shown to every member, names no member's own chats. Auto's activity tool reads the feed for the person who asked.
+- A call from before calls were bound to a thread, and a widget conversation from before conversations recorded their key, cannot be told apart from what they resemble: the first reads as a phone-lane call, the second as its owner's own chat. A deleted server key's conversations with no end user are in no one's feed.
+- The phone-lane test reads the workspace's `voice_calls` rows, and the rows that hold no workspace, once for each feed read. That table has no index on the two columns it tests; none was added.
+
+*Replies in rooms*
+- `GET /api/rooms/replies?agent_id=&before=&limit=` answers `{"replies": [{"id", "room": {"id", "title"}, "createdAt", "excerpt"}], "hasMore", "nextBefore"}`, newest first. It answers only from rooms the reader is a member of, in one query. `before` is a message id; `limit` is at most 100; the excerpt is the reply's own text, cut at 140 characters.
+- The Activity tab lists them under "Replies in rooms", where rooms are on, with "Show more".
+- No index was added. The read costs in proportion to the agent's own messages in rooms, not to the size of the messages table. An index on `(author_agent_id, created_at, id)` is worth adding once one agent has about ten thousand of them.
+
+*The Processing page*
+- Start processing and Refresh read the documents again, through a function the page is handed. Neither throws.
+
+**Not checked in Wave 3:** nothing here was run or seen in a browser while it was built; CI on each pull request is its first run.
+
+**Not in this PRD's repositories:** the public docs site is its own repository. Its pages are rewritten in a pull request there, to be merged once this wave is deployed (D26).
 
 ---
 

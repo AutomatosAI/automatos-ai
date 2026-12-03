@@ -1,6 +1,6 @@
 """PRD-291 (D27): which chats the run feed (``GET /api/activity/feed``) lists for its reader.
 
-``ActivityService._fetch_chats`` (``services/activity_service.py``, over 800 lines) ANDs this with the
+``ActivityService._fetch_chats`` (``services/activity_service.py``) ANDs this with the
 workspace rule (a message in the workspace), the room rule (no ``room_kind``) and the agent filter
 (``services.activity_agent_filter``). The feed lists two kinds of chat:
 
@@ -43,10 +43,13 @@ def _key_service_users(workspace_id: Any):
     )
 
 
-def _phone_lane_chats():
-    """The chat ids (as ``voice_calls`` holds them, text) of calls that arrived with no minted thread."""
+def _phone_lane_chats(workspace_id: Any):
+    """The chat ids (as ``voice_calls`` holds them, text) of the workspace's calls that arrived with no minted
+    thread. A call that arrived with no mint row at all holds no workspace, so those rows are read too; the
+    feed's own workspace rule (a message in the workspace) decides whose chat each one is."""
     return select(VoiceCall.fallback_chat_id).where(
         VoiceCall.chat_id.is_(None), VoiceCall.fallback_chat_id.isnot(None),
+        or_(VoiceCall.workspace_id == workspace_id, VoiceCall.workspace_id.is_(None)),
     )
 
 
@@ -56,7 +59,7 @@ def visitor_conversation(workspace_id: Any) -> Any:
         Chat.widget_key_id.isnot(None),
         Chat.end_user_id.isnot(None),
         Chat.user_id.in_(_key_service_users(workspace_id)),
-        cast(Chat.id, String).in_(_phone_lane_chats()),
+        cast(Chat.id, String).in_(_phone_lane_chats(workspace_id)),
     )
 
 
