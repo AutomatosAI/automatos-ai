@@ -2563,6 +2563,8 @@ class Config:
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
     # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
     # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
+    # A mention's push (Wave 4) also needs Redis (REDIS_URL) for its once-only mark: without Redis no
+    # mention push is sent and a warning is logged; the mention is still in the room.
     ROOMS_ENABLED: bool = os.getenv("ROOMS_ENABLED", "false").strip().lower() == "true"
     # The most active members a room holds, people and agents together; of them, the most agents.
     ROOM_MAX_MEMBERS: int = int(os.getenv("ROOM_MAX_MEMBERS", "50"))
@@ -2571,10 +2573,22 @@ class Config:
     ROOM_MAX_MENTIONS_PER_MESSAGE: int = int(os.getenv("ROOM_MAX_MENTIONS_PER_MESSAGE", "3"))
     # The room's most recent messages a mentioned agent is given, with their authors (§5.4).
     ROOM_CONTEXT_MESSAGES: int = int(os.getenv("ROOM_CONTEXT_MESSAGES", "20"))
+    # The room's shared field (PRD-289 Wave 3, §5.8): the longest text one entry may hold, in characters, and
+    # the most entries one agent's turn may keep in it. Past either the write is refused, never cut.
+    ROOM_FIELD_ENTRY_MAX_CHARS: int = int(os.getenv("ROOM_FIELD_ENTRY_MAX_CHARS", "4000"))
+    ROOM_FIELD_WRITES_PER_TURN: int = int(os.getenv("ROOM_FIELD_WRITES_PER_TURN", "5"))
+    # The most entries one room's field holds: before a new one would pass it, its decayed entries go, then its
+    # weakest (never its current summary).
+    ROOM_FIELD_MAX_ENTRIES: int = int(os.getenv("ROOM_FIELD_MAX_ENTRIES", "200"))
+    # The room's most recent messages an agent is given when the room's field holds entries (US-303): fewer than
+    # ROOM_CONTEXT_MESSAGES, since it can search the field and read earlier messages with the chat-history tool.
+    ROOM_CONTEXT_MESSAGES_WITH_FIELD: int = int(os.getenv("ROOM_CONTEXT_MESSAGES_WITH_FIELD", "8"))
     # The most active scheduled tasks one room holds, set by its agents in its live turns (PRD-289 §5.11).
     ROOM_MAX_SCHEDULED_TASKS: int = int(os.getenv("ROOM_MAX_SCHEDULED_TASKS", "10"))
     # The most live Watches one room holds, report-only, on board tickets (PRD-289 §5.11).
     ROOM_MAX_WATCHES: int = int(os.getenv("ROOM_MAX_WATCHES", "10"))
+    # The shortest gap, in minutes, between two runs of a recurring schedule set in a room (PRD-289 §5.11).
+    ROOM_SCHEDULE_MIN_INTERVAL_MINUTES: int = int(os.getenv("ROOM_SCHEDULE_MIN_INTERVAL_MINUTES", "15"))
     # Agents ask agents in a room (PRD-289 Wave 2, §5.5). The asks deep one person's message may go (each ask
     # of an asked agent adds one); the agent turns one person's message may cause (each ask one, each late
     # reply that wakes its asker one more); the most seconds an asker waits for a reply inside its own turn;

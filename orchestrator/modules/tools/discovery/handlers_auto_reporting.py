@@ -59,18 +59,21 @@ async def send_notification(
 ) -> Dict[str, Any]:
     """Fire an event through the unified NotificationDispatcher."""
     from core.services.notification_dispatcher import (
+        ROOM_MENTION_EVENT,
         NotificationDispatcher,
         VALID_EVENT_TYPES,
     )
 
+    # A room mention is raised by its room's announcer only (PRD-289 Wave 4): never by an agent.
+    sendable = VALID_EVENT_TYPES - {ROOM_MENTION_EVENT}
     event_type = params.get("event_type")
     title = params.get("title")
     if not event_type or not title:
         return {"success": False, "error": "event_type and title are required"}
-    if event_type not in VALID_EVENT_TYPES:
+    if event_type not in sendable:
         return {
             "success": False,
-            "error": f"event_type must be one of: {', '.join(sorted(VALID_EVENT_TYPES))}",
+            "error": f"event_type must be one of: {', '.join(sorted(sendable))}",
         }
 
     severity = params.get("severity")

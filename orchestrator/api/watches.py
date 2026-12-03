@@ -33,8 +33,8 @@ from modules.tools.discovery.handlers_watches import watch_to_dict
 from services.orchestration_state import InvalidTransitionError
 from services.rooms.access import caller_person_id
 from services.rooms.audit import NOT_SAVED, ROOM_WATCH_CANCELLED
-from services.rooms.later_work_changes import (NotTheirs, RoomChange, audited_change, kept_watches,
-                                               the_callers_watch)
+from services.rooms.later_work_changes import NotTheirs, RoomChange, audited_change, the_callers_watch
+from services.rooms.listed import watches_kept
 from services.watch_service import WatchService
 
 logger = logging.getLogger(__name__)
@@ -54,15 +54,16 @@ def _valid_watch_id(watch_id: str) -> str:
         raise HTTPException(status_code=404, detail="Watch not found")
 
 
-def _the_callers(db: Session, ctx: RequestContext, watch: Any) -> Optional[RoomChange]:
-    """PRD-289 §5.11: a room's Watch is read and cancelled by a member of its room alone; for anyone else it is
-    a Watch that does not exist (404). None for a Watch that is no room's (or none: the route answers as before)."""
+def _the_callers(db: Session, ctx: RequestContext, watch: Any, *, runs: bool = False) -> Optional[RoomChange]:
+    """PRD-289 §5.11: a room's Watch is read by a member of its room alone, and cancelled (``runs``) by one whose
+    room role may post there; for anyone else it is a Watch that does not exist (404). None for a Watch that is no
+    room's (or none: the route answers as before)."""
     if watch is None:
         return None
     try:
-        return the_callers_watch(db, ctx, watch)
+        return the_callers_watch(db, ctx, watch, runs=runs)
     except NotTheirs:
-        raise HTTPException(status_code=404, detail="Watch not found")
+        raise HTTPException(status_code=404, detail="Watch not found") from None
 
 
 def _committed(db: Session, ctx: RequestContext, change: Optional[RoomChange], watch_id: str) -> None:
@@ -106,7 +107,8 @@ def list_watches(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """This workspace's watches, newest first. Live-only unless asked."""
+    """This workspace's watches, newest first. Live-only unless asked. A room's only for a member of its room
+    (PRD-289 §5.11: ``services.rooms.listed``)."""
     watches = WatchService.list_watches(
         db,
         ctx.workspace_id,
@@ -115,8 +117,8 @@ def list_watches(
         include_closed=include_closed,
         limit=limit,
         offset=offset,
+        kept=watches_kept(caller_person_id(db, ctx)),
     )
-    watches = kept_watches(db, ctx.workspace_id, watches, caller_person_id(db, ctx))
     return {
         "watches": [watch_to_dict(w) for w in watches],
         "total": len(watches),
@@ -163,7 +165,7 @@ def cancel_watch(
 ) -> Dict[str, Any]:
     """Cancel a live watch. Closed watches refuse (422); unknown ids 404."""
     watch_id = _valid_watch_id(watch_id)
-    change = _the_callers(db, ctx, WatchService.get_watch(db, ctx.workspace_id, watch_id))
+    change = _the_callers(db, ctx, WatchService.get_watch(db, ctx.workspace_id, watch_id), runs=True)
     try:
         watch = WatchService.cancel_watch(db, ctx.workspace_id, watch_id)
     except ValueError:

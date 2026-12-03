@@ -2,13 +2,16 @@
 
 /**
  * PRD-289 Wave 1 (US-108) — one room in the list: its name, kind, the newest message (who and what), when, and the
- * unread mark the chat tabs use (a small primary dot named "Unread", components/chatbot/chat-tabs.tsx).
+ * unread mark the chat tabs use (a small primary dot named "Unread", components/chatbot/chat-tabs.tsx), and a muted
+ * mark (PRD-289 Wave 4, D12: a crossed bell named "Muted") when the person muted the room.
  */
-import { Hash } from 'lucide-react'
+import { BellOff, Hash } from 'lucide-react'
 import { formatRelative } from '@/lib/format-relative'
 import { FORMER_MEMBER, ROOM_KIND_LABELS } from '@/lib/rooms/constants'
 import type { RoomSummary } from '@/lib/rooms/types'
 import { cn } from '@/lib/utils'
+
+export const MUTED_MARK = 'Muted'
 
 export interface RoomListItemProps {
   readonly room: RoomSummary
@@ -42,6 +45,9 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
           <span className="flex items-center gap-2">
             <span className={cn('truncate text-sm', unread ? 'font-semibold text-foreground' : 'font-medium')}>{room.title}</span>
             {unread && <span aria-label="Unread" role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
+            {room.myMuted === true && (
+              <BellOff aria-label={MUTED_MARK} role="img" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
             {when && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatRelative(when)}</span>}
           </span>
           <span className="block truncate text-xs text-muted-foreground">

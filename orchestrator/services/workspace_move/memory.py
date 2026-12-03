@@ -52,11 +52,16 @@ async def durable_pages(workspace_id: str) -> AsyncIterator[List[Dict[str, Any]]
 
 
 async def field_pages(workspace_id: str) -> AsyncIterator[List[Dict[str, Any]]]:
-    """The workspace's field-memory patterns, a page of file lines at a time."""
+    """The workspace's field-memory patterns, a page of file lines at a time: its Missions', then its rooms'
+    (PRD-289 W3: a room's field travels with its workspace as a Mission's does; each line names its room)."""
+    from modules.context.adapters.room_field import RoomField
     from modules.context.adapters.vector_field import VectorFieldSharedContext
 
-    async for page in VectorFieldSharedContext().scroll_workspace(workspace_id):
+    store = VectorFieldSharedContext()
+    async for page in store.scroll_workspace(workspace_id):
         yield [field_line(payload) for payload in page]
+    async for page in RoomField(store).scroll_workspace(workspace_id):
+        yield page
 
 
 async def _drain(pages: AsyncIterator[List[Dict[str, Any]]], sink: Any) -> None:

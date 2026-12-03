@@ -1,7 +1,8 @@
 """PRD-287 Wave 2 (US-205, R12): prd287_w2_suggested_model_20261202, the suggested model's migration.
 
 * The revision chains onto ``prd288_w1_module_host_20261202`` (PRD-288 Wave 1's); PRD-289 Wave 1's
-  ``prd289_w1_rooms_20261202`` chains onto it and is the one head both head pins name
+  ``prd289_w1_rooms_20261202`` chains onto it, and ``messages_chat_created_index_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that is the one
+  head both head pins name
   (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * ``llm_models`` gains ``is_suggested`` (not null, false by default) with ``ADD COLUMN IF NOT EXISTS`` and
   the partial unique index ``uq_llm_models_one_suggested_per_provider`` on ``serving_provider`` over the
@@ -33,7 +34,8 @@ from core.models.core import LLMModel
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w2_suggested_model_20261202", "prd288_w1_module_host_20261202"
-HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on this one
+CHILD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on this one
+HEAD = "prd289_w4_room_mute_20261203"  # PRD-289 Wave 4's room mute, on the messages chat index, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 INDEX = "uq_llm_models_one_suggested_per_provider"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -83,9 +85,10 @@ def test_the_revision_chains_onto_prd288_w1_and_prd289_w1_chains_onto_it():
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    # PRD-289 Wave 1 chained prd289_w1_rooms_20261202 onto this revision, so the one head is PRD-289
-    # Wave 1's (tests/test_prd289_w1_migration.py pins it).
-    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [HEAD]
+    # PRD-289 Wave 1 chained prd289_w1_rooms_20261202 onto this revision, and
+    # messages_chat_created_index_20261203 onto that, prd289_w4_room_mute_20261203 onto that, so the one head is PRD-289 Wave 4's
+    # (tests/test_prd289_w4_room_mute_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
     assert REVISION in single_head and f'EXPECTED_HEAD = "{HEAD}"' in single_head

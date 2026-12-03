@@ -486,7 +486,15 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
     rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
     assert 'down_revision = "prd287_w2_suggested_model_20261202"' in rooms
-    assert 'EXPECTED_HEAD = "prd289_w1_rooms_20261202"' in guard
+    # 2026-12-03: messages_chat_created_index_20261203 chains onto PRD-289 Wave 1's revision — the index
+    # ix_messages_chat_created on messages (chat_id, created_at, id); the guard follows it.
+    chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
+    assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
+    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto the chat index revision —
+    # chat_members.muted and the push-type CHECK widened to room_mention; the guard follows it.
+    room_mute = (versions / "prd289_w4_room_mute_20261203.py").read_text()
+    assert 'down_revision = "messages_chat_created_index_20261203"' in room_mute
+    assert 'EXPECTED_HEAD = "prd289_w4_room_mute_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

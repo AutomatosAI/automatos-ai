@@ -1,0 +1,94 @@
+"""Erasing a person clears the fields of the rooms they wrote in (PRD-289 Wave 3, US-301).
+
+A room's field entry may repeat a person's words. So when a person is erased, in the same pass as their messages
+(``services.workspace_purge._delete_person``, the one place a person's row is deleted), every entry of the
+field of each room they wrote in is deleted, the field of each room they made that the erasure deletes goes
+with it, and every room entry their own turns wrote (``asker_id``), in any room of the workspaces their rooms
+are in, goes too. It is blunt on purpose: a field can be rebuilt from what remains in the room.
+
+In this order, in the caller's transaction:
+
+1. **Their rooms are locked and read** (``chats`` rows ``FOR UPDATE``, in id order): every room they made, have
+   a membership in, or wrote in, with its workspace and its mark (``services.rooms.field``; the mark is
+   only reported, never trusted: the store is asked for every room).
+   ``erase_person_from_rooms`` locks the same rooms in the same order next, so it takes no new lock. A turn
+   that writes into one of these fields locks its row first, so it waits for this transaction.
+2. **Their words are erased in rooms** (``services.rooms.erasure.erase_person_from_rooms``, unchanged).
+3. **The fields are cleared**: of each room they wrote in, and of each room they made that is gone now, and
+   the entries their turns wrote in those rooms' workspaces. When the field's store does not take it, this
+   raises: the caller's transaction rolls back whole and the purge is run again (``workspace_purge``), so their
+   words never stay readable in a field. With the store configured off nothing is asked of it (a warning names
+   the marked rooms).
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, List, Tuple
+
+from sqlalchemy import text
+
+from core.models.rooms import CHAT_KIND_ROOM
+from services.rooms.erasure import RoomErasure, erase_person_from_rooms
+from services.rooms.field import FIELD_MARK, clear_fields
+
+logger = logging.getLogger(__name__)
+
+_THEIR_ROOMS_LOCKED = text("""
+    SELECT c.id, c.workspace_id,
+           COALESCE((c.last_context ->> CAST(:mark AS text)) = 'true', false) AS marked,
+           c.user_id = :user AS made,
+           EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.author_user_id = :user) AS wrote
+    FROM chats c
+    WHERE c.kind = :room
+      AND (c.user_id = :user
+           OR c.id IN (SELECT chat_id FROM chat_members WHERE user_id = :user)
+           OR c.id IN (SELECT chat_id FROM messages WHERE author_user_id = :user))
+    ORDER BY c.id
+    FOR UPDATE OF c
+""")
+_STILL_THERE = text("SELECT id FROM chats WHERE id = ANY(CAST(:ids AS uuid[]))")
+
+
+@dataclass(frozen=True)
+class FieldsToClear:
+    """The rooms they wrote in, the rooms they made (which go if the erasure deletes them), those rooms'
+    workspaces, and which of them carry the mark (reported only)."""
+
+    wrote_in: Tuple[str, ...]
+    made: Tuple[str, ...]
+    workspaces: Tuple[str, ...] = ()
+    marked: Tuple[str, ...] = ()
+
+
+def their_rooms(db: Any, user_id: int) -> FieldsToClear:
+    """Their rooms locked, and which a field clearing concerns, whatever their marks say."""
+    rows = db.execute(_THEIR_ROOMS_LOCKED, {"user": user_id, "room": CHAT_KIND_ROOM, "mark": FIELD_MARK}).fetchall()
+    return FieldsToClear(wrote_in=tuple(str(row.id) for row in rows if row.wrote),
+                         made=tuple(str(row.id) for row in rows if row.made and not row.wrote),
+                         workspaces=tuple(dict.fromkeys(str(row.workspace_id) for row in rows)),
+                         marked=tuple(str(row.id) for row in rows if row.marked and (row.wrote or row.made)))
+
+
+def gone(db: Any, room_ids: Tuple[str, ...]) -> List[str]:
+    """Of ``room_ids``, the rooms that no longer exist."""
+    if not room_ids:
+        return []
+    kept = {str(row[0]) for row in db.execute(_STILL_THERE, {"ids": list(room_ids)}).fetchall()}
+    return [room_id for room_id in room_ids if room_id not in kept]
+
+
+def erase_person_and_their_room_fields(db: Any, user_id: int) -> RoomErasure:
+    """``erase_person_from_rooms``, with the fields of the rooms they wrote in cleared, the fields of the rooms of
+    theirs it deleted gone, and the room entries their turns wrote in those workspaces deleted, in the same
+    pass. Raises when the field's store does not take it."""
+    concerned = their_rooms(db, user_id)
+    erased = erase_person_from_rooms(db, user_id)
+    cleared = clear_fields([*concerned.wrote_in, *gone(db, concerned.made)], marked=concerned.marked,
+                           asked_by=(concerned.workspaces, user_id))
+    if cleared:
+        logger.info("[rooms] erased person %s: %d field entr(ies) cleared in their rooms", user_id, cleared)
+    return erased
+
+
+__all__ = ["FieldsToClear", "erase_person_and_their_room_fields", "gone", "their_rooms"]

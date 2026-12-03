@@ -18,6 +18,11 @@ number and the workspace's settings, and calls this module once per phone.
   ``config.SUGGESTION_PUSH_ENABLED``, read by the fan-out): its body is the generic line in the
   phone's language, or the suggestion's title when the workspace shows titles
   (``suggestion_titles_enabled``). The title is never signed: the signed fields are PRD-266's.
+* The fifth push type, ``room_mention`` (PRD-289 Wave 4, US-402): a person mentioned in a room.
+  Its link is the room (``link_type`` ``room``, ``link_id`` the room's id) and it carries the
+  message's id unsigned, as a brief does. Its title and body are the lines
+  ``services.push.room_rules`` reads at send time ("<author> mentioned you in <room>"), never the
+  message's text; the payload holds neither. Only phones whose app registered its category get it.
 * ``sign`` / ``verify_signature`` — HMAC-SHA256 with the device's ``push_key`` over
   ``canonical_message``: anyone holding an Expo token can send a push, so the phone acts on a
   notification only when the signature holds and ``iat`` is fresh. automatos-go copies
@@ -34,6 +39,7 @@ import hashlib
 import hmac
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Mapping, Optional
@@ -48,6 +54,8 @@ QUESTION_EVENT = "question_pending"
 REVIEW_EVENT = "review_pending"
 SUGGESTION = "suggestion"
 SUGGESTION_EVENT = "suggestion_ready"
+# PRD-289 Wave 4 (US-402): a person mentioned in a room; the push type and its one event share the name.
+ROOM_MENTION = "room_mention"
 # PRD-286 Wave 5 (US-505): an app's sign-in expired; the owner reconnects it (core/composio/expiry_notice.py).
 SIGN_IN_EXPIRED_EVENT = "app_sign_in_expired"
 
@@ -56,6 +64,7 @@ PUSH_TYPE_EVENTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "review": ("review_pending",),
     "auto_message": ("auto_message",),
     "suggestion": ("suggestion_ready",),
+    ROOM_MENTION: (ROOM_MENTION,),
 })
 PUSH_EVENT_TYPES: frozenset[str] = frozenset(e for events in PUSH_TYPE_EVENTS.values() for e in events)
 _TYPE_BY_EVENT: Mapping[str, str] = MappingProxyType(
@@ -67,7 +76,7 @@ _TYPE_BY_EVENT: Mapping[str, str] = MappingProxyType(
 FOLLOWS_SWITCH: Mapping[str, str] = MappingProxyType({SIGN_IN_EXPIRED_EVENT: "approval_pending"})
 # The push types a phone gets only once its app registered their category (``push_categories`` on
 # POST /api/v1/mobile/devices, PRD-268 K9): an app that has no actions for one never receives it.
-OPTIONAL_PUSH_TYPES: tuple[str, ...] = (SUGGESTION,)
+OPTIONAL_PUSH_TYPES: tuple[str, ...] = (SUGGESTION, ROOM_MENTION)
 
 # ── What a push says ───────────────────────────────────────────────────────
 QUESTION_LINE = "A question needs your answer"
@@ -78,6 +87,7 @@ REVIEW_NUMBERED_LINE = "A ticket is ready for review · {number}"
 AUTO_MESSAGE_LINE = "Auto messaged you"
 SUGGESTION_LINE = "Auto has a suggestion"
 SIGN_IN_EXPIRED_LINE = "An app needs reconnecting"
+ROOM_MENTION_LINE = "You were mentioned in a room"
 GENERIC_LINES: Mapping[str, str] = MappingProxyType({
     "question_pending": QUESTION_LINE,
     "approval_pending": APPROVAL_LINE,
@@ -86,6 +96,7 @@ GENERIC_LINES: Mapping[str, str] = MappingProxyType({
     "auto_message": AUTO_MESSAGE_LINE,
     "suggestion_ready": SUGGESTION_LINE,
     SIGN_IN_EXPIRED_EVENT: SIGN_IN_EXPIRED_LINE,
+    ROOM_MENTION: ROOM_MENTION_LINE,
 })
 # K16: a suggestion's line in each language the server writes; the phone's locale chooses (K7).
 SUGGESTION_LINES: Mapping[str, str] = MappingProxyType({
@@ -120,6 +131,7 @@ CHANNEL_BY_TYPE: Mapping[str, str] = MappingProxyType({
     "review": "review",
     "auto_message": "auto",
     "suggestion": "suggestions",
+    ROOM_MENTION: "rooms",
 })
 
 # ── The signature (K9, v2) ─────────────────────────────────────────────────
@@ -155,7 +167,7 @@ _BLANK_LINES = re.compile(r"\n{3,}")
 
 
 def push_type_for(event_type: Any) -> Optional[str]:
-    """The push type an event raises (needs_answer, review, auto_message or suggestion); None: it never pushes."""
+    """The push type an event raises (a key of PUSH_TYPE_EVENTS); None: it never pushes."""
     return _TYPE_BY_EVENT.get(event_type) if isinstance(event_type, str) else None
 
 
@@ -352,6 +364,26 @@ def _body(payload: Mapping[str, Any], event_type: str, suggestion_title: Optiona
     return payload.get("question") or title or generic_line(event_type, payload.get("ticket_number"), locale)
 
 
+@dataclass(frozen=True)
+class RoomLines:
+    """A room mention's lock-screen lines (``services.push.room_rules``), never the message's text.
+
+    ``title`` is the agent's name when an agent wrote (``ai``: the title then carries the AI badge,
+    FR-9), else the rooms label, so a person is never shown as AI; ``body`` is "<author> mentioned you
+    in <room>". Both are one bounded line with no control characters.
+    """
+
+    title: str
+    body: str
+    ai: bool = False
+
+
+def _room_title(room_lines: RoomLines, locale: Any) -> str:
+    if room_lines.ai:
+        return TITLE_FORMAT.format(sender=room_lines.title, badge=badge_for(locale))
+    return room_lines.title
+
+
 def _category(payload: Mapping[str, Any]) -> str:
     """iOS: a suggestion offers Start… and Open; a question's category names how many options it
     offers (0 = Reply and Open); anything else is Open."""
@@ -364,22 +396,24 @@ def _category(payload: Mapping[str, Any]) -> str:
 
 def to_message(
     device: Any, payload: Mapping[str, Any], *, event_type: str, agent_name: Optional[str] = None,
-    suggestion_title: Optional[str] = None,
+    suggestion_title: Optional[str] = None, room_lines: Optional[RoomLines] = None,
 ) -> PushMessage:
     """The Expo message for one phone: ``device`` holds ``expo_push_token`` and ``locale``.
 
     Title "<agent or Auto> · <badge>" (FR-9: the PRD-264 D17 badge for the phone's locale);
     the body is the question, a suggestion's title (``suggestion_title``, which the fan-out
     reads only when the workspace shows titles), or the generic line; ``data`` is the signed
-    payload (with a brief's unsigned ``message_id``), which never holds the title.
+    payload (with a brief's unsigned ``message_id``), which never holds the title. A room
+    mention's title and body are ``room_lines`` (``RoomLines``) when the fan-out read them.
     """
     push_type = payload["type"]
     sender = (agent_name or "").strip() or SENDER_AUTO
     locale = getattr(device, "locale", None)
+    room = room_lines if push_type == ROOM_MENTION else None
     return PushMessage(
         to=device.expo_push_token,
-        title=TITLE_FORMAT.format(sender=sender, badge=badge_for(locale)),
-        body=_body(payload, event_type, suggestion_title, locale),
+        title=_room_title(room, locale) if room else TITLE_FORMAT.format(sender=sender, badge=badge_for(locale)),
+        body=room.body if room else _body(payload, event_type, suggestion_title, locale),
         data=payload,
         category_id=_category(payload),
         channel_id=CHANNEL_BY_TYPE[push_type],

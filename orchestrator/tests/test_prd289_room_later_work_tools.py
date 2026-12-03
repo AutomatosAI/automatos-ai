@@ -4,7 +4,8 @@
   ``platform_list_watches``, ``platform_get_watch``, ``platform_get_schedule``'s tasks, the board snapshot).
 * In any other turn a room's rows are left out: listed nowhere, read as a Watch that does not exist, cancelled by
   no tool (``platform_cancel_scheduled_task``, ``platform_cancel_watch`` answer "not found" and change nothing),
-  named on no card, and a Watch set on a ticket a room watches does not show the room's.
+  named on no card, and a Watch set on a ticket a room watches answers with a Watch's keys and none of the
+  room's words.
 * The owner's check-in never carries a room's skipped run or its Watch's events.
 * A row that is no room's is read as before.
 
@@ -163,15 +164,31 @@ def test_outside_a_room_a_rooms_watch_is_cancelled_by_no_tool(world, heard):
     assert theirs["success"] is True and world.db.get(Watch, plain.id).status == "cancelled"
 
 
-def test_outside_a_room_a_watch_set_on_a_rooms_ticket_does_not_show_the_rooms(world, heard):
+def test_outside_a_room_a_watch_set_on_a_rooms_ticket_does_not_show_the_rooms_words(world, heard):
+    import json
+
+    from modules.tools.discovery.room_watches import NEUTRAL_TITLE
+    from tests.helpers_prd289_watches import CRITERIA, TITLE
+
     rooms, plain = _watches(world)
     call = {"target_type": "board_task", "_agent_id": world.scout, "_created_by": world.boss.clerk_id}
 
     on_rooms = _run(None, handlers_watches.create_watch(world.db, world.home, {**call, "target_id": rooms.target_id}))
     on_plain = _run(None, handlers_watches.create_watch(world.db, world.home, {**call, "target_id": plain.target_id}))
 
-    assert (on_rooms["success"], on_rooms["existing"], on_rooms["watch"]) == (True, True, None)
+    assert (on_rooms["success"], on_rooms["existing"]) == (True, True)
+    shown, row = on_rooms["watch"], handlers_watches.watch_to_dict(rooms, include_lineage=True)
+    named = {"target_type": "board_task", "target_id": rooms.target_id}
+    assert set(shown) == set(handlers_watches.watch_to_dict(rooms))
+    assert {key: value for key, value in shown.items() if value is not None} == {"title": NEUTRAL_TITLE, **named}
+    rooms_values = {json.dumps(value, default=str) for key, value in row.items()
+                    if value is not None and key not in named}
+    assert [key for key, value in shown.items()
+            if key not in named and json.dumps(value, default=str) in rooms_values] == []
+    assert TITLE not in json.dumps(on_rooms) and CRITERIA not in json.dumps(on_rooms)
+    assert str(rooms.id) not in json.dumps(on_rooms)
     assert on_plain["existing"] is True and on_plain["watch"]["id"] == str(plain.id)
+    assert on_plain["watch"]["title"] == TITLE
 
 
 def test_the_owners_check_in_never_carries_a_rooms_watch_events(world, heard):

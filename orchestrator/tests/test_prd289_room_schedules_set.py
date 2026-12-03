@@ -2,8 +2,8 @@
 
 * Set: chat delivery only; its agent an active member of the room able to answer; its origin the room the mark
   names (the server's ``_origin_chat_id``, which must name it); the person it is for the mark's asker, written
-  by the server into its payload, whatever the call carries; at most ``ROOM_MAX_SCHEDULED_TASKS`` active in
-  the room; one ``room:schedule_set`` audit row, which never carries the task's words.
+  by the server into its payload, whatever the call carries; at most ``ROOM_MAX_SCHEDULED_TASKS`` in the room,
+  active or paused; one ``room:schedule_set`` audit row, which never carries the task's words.
 * Cancelled: only a task set in this room, with a ``room:schedule_cancelled`` row; any other id answers as one
   that does not exist, before any gate or card, and is left as it was.
 * Outside a room a schedule is set as before, with no payload.
@@ -125,17 +125,16 @@ def test_a_mark_that_names_no_asker_sets_nothing(tasks, quiet):
     assert _rows(world) == 0
 
 
-def test_a_room_holds_at_most_its_cap_of_active_schedules(tasks, quiet, monkeypatch):
+def test_a_room_holds_at_most_its_cap_of_schedules_active_or_paused(tasks, quiet, monkeypatch):
     world = tasks
     monkeypatch.setattr(config, "ROOM_MAX_SCHEDULED_TASKS", 2)
-    for _ in range(2):
-        a_row(world, origin=world.room.id)
-    a_row(world, origin=world.room.id, status="paused")  # not active: not counted
+    a_row(world, origin=world.room.id)
+    a_row(world, origin=world.room.id, status="paused")  # paused: it can be resumed, so it is counted
     a_row(world, origin=world.other_room.id)  # another room's
     settle(world.db)
 
     assert _ask(world) == {"success": False, "error": ROOM_FULL.format(cap=2)}
-    assert _rows(world) == 4
+    assert _rows(world) == 3
 
 
 def test_outside_a_room_a_schedule_is_set_as_before(tasks, quiet):

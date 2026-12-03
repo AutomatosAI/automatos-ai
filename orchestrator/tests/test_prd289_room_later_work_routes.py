@@ -4,12 +4,14 @@
   a room's row only to an active member of its room still active in the workspace; anyone else (a member of the
   workspace who is not in the room, its owner included, or a caller of another workspace) never sees it. A row
   that is no room's is listed as before, with the same fields, in the same order.
-* A room's task is cancelled (``PATCH …/status``, ``POST …/cancel``, ``DELETE``) by any member of its room, and
-  paused or resumed only by one whose room role may post; anyone else is answered "not found" and nothing
-  changes. A room's Watch is read and cancelled by a member of its room alone.
+* A room's task is cancelled (``PATCH …/status``, ``POST …/cancel``, ``DELETE``), paused or resumed only by one
+  whose room role may post there (owner or member); anyone else, a room viewer included, is answered "not found"
+  and nothing changes. A room's Watch is read by a member of its room alone, and cancelled only by one whose room
+  role may post there.
 * Each change through a route writes the room's audit row (``room:schedule_cancelled``, ``room:schedule_paused``,
   ``room:schedule_resumed``, ``room:watch_cancelled``) with the person as actor, never the task's words or the
-  Watch's title; a change whose row cannot be written is undone and answered 503.
+  Watch's title, in the same transaction as the change; a change whose row cannot be written is never committed
+  and is answered 503.
 * A resumed task's next run is re-checked as every run of a room's task is.
 
 Real Postgres and the room ``world`` (``tests/helpers_prd289_rooms.py``). Not run locally: CI is the first run.
@@ -74,7 +76,8 @@ def test_a_task_that_is_no_rooms_is_listed_as_before(tasks):
 
     theirs = [task for task in member["tasks"] if task["id"] in (rows.personal, rows.plain)]
     assert theirs == owner["tasks"]
-    assert owner["total"] == member["total"] == 4  # the count still counts every row
+    # The count counts what the reader is shown, by the list's own rule.
+    assert (owner["total"], member["total"]) == (len(owner["tasks"]), len(member["tasks"])) == (2, 3)
 
 
 # ── scheduled tasks: the changes ──────────────────────────────────────────────
@@ -117,19 +120,28 @@ def test_a_room_viewer_may_not_pause_or_resume_its_task(tasks, stopped, change):
     assert status_of(world, rows.rooms) == "active" and stopped == [] and _no_room_audit(world)
 
 
-@pytest.mark.parametrize("who", ["ed", "watcher"])
 @pytest.mark.parametrize("change", ["patch cancel", "cancel", "delete"])
-def test_a_member_of_the_room_cancels_its_task_and_it_is_audited(tasks, who, change):
+def test_a_member_of_the_room_who_may_post_cancels_its_task_and_it_is_audited(tasks, change):
     world = tasks
     rows = seeded(world)
 
-    answer = CHANGES[change](routes(world, who), rows.rooms)
+    answer = CHANGES[change](routes(world, "ed"), rows.rooms)
 
     assert answer.status_code == 200 and status_of(world, rows.rooms) == "cancelled"
     (row,) = room_audit(world, ROOM_SCHEDULE_CANCELLED)
-    person = getattr(world, who)
-    assert (row.user_id, row.resource_id, row.details) == (person.pk, str(world.room.id), {"taskId": rows.rooms})
+    assert (row.user_id, row.resource_id, row.details) == (world.ed.pk, str(world.room.id), {"taskId": rows.rooms})
     assert WORDS not in json.dumps(row.details)
+
+
+@pytest.mark.parametrize("change", ["patch cancel", "cancel", "delete"])
+def test_a_room_viewer_may_not_cancel_its_task(tasks, stopped, change):
+    world = tasks
+    rows = seeded(world)
+
+    answer = CHANGES[change](routes(world, "watcher"), rows.rooms)
+
+    assert (answer.status_code, answer.json()["detail"]) == (404, f"Task {rows.rooms} not found")
+    assert status_of(world, rows.rooms) == "active" and stopped == [] and _no_room_audit(world)
 
 
 def test_a_member_who_may_post_pauses_and_resumes_its_task_and_each_is_audited(tasks):
@@ -160,7 +172,7 @@ def test_a_change_whose_audit_row_cannot_be_written_is_undone(tasks, quiet, monk
 
     assert (answer.status_code, answer.json()["detail"]) == (503, NOT_SAVED)
     assert status_of(world, rows.rooms) == "active"
-    assert quiet.rescheduled[-1] == (rows.rooms, "active")
+    assert quiet.rescheduled == []  # never committed, so the scheduler was never told
 
 
 @pytest.mark.parametrize("change", ["pause", "cancel", "patch resume"])
@@ -258,17 +270,27 @@ def test_a_rooms_watch_is_not_found_to_cancel_outside_its_room(world, heard, who
     assert _watch_status(world, seen.rooms) == "watching" and room_audit(world, ROOM_WATCH_CANCELLED) == []
 
 
-@pytest.mark.parametrize("who", ["ed", "watcher"])
-def test_a_member_of_the_room_cancels_its_watch_and_it_is_audited(world, heard, who):
+def test_a_member_of_the_room_who_may_post_cancels_its_watch_and_it_is_audited(world, heard):
     seen = _watches(world)
 
-    answer = routes(world, who).post(f"/api/v1/watches/{seen.rooms.id}/cancel")
+    answer = routes(world, "ed").post(f"/api/v1/watches/{seen.rooms.id}/cancel")
 
     assert answer.status_code == 200 and _watch_status(world, seen.rooms) == "cancelled"
     (row,) = room_audit(world, ROOM_WATCH_CANCELLED)
     assert (row.user_id, row.resource_id, row.details) == (
-        getattr(world, who).pk, str(world.room.id), {"watchId": str(seen.rooms.id)})
+        world.ed.pk, str(world.room.id), {"watchId": str(seen.rooms.id)})
     assert TITLE not in json.dumps(row.details)
+
+
+def test_a_room_viewer_may_read_its_watch_but_not_cancel_it(world, heard):
+    seen = _watches(world)
+    watcher = routes(world, "watcher")
+
+    assert watcher.get(f"/api/v1/watches/{seen.rooms.id}").status_code == 200
+    answer = watcher.post(f"/api/v1/watches/{seen.rooms.id}/cancel")
+
+    assert (answer.status_code, answer.json()["detail"]) == (404, "Watch not found")
+    assert _watch_status(world, seen.rooms) == "watching" and room_audit(world, ROOM_WATCH_CANCELLED) == []
 
 
 def test_a_watch_cancel_whose_audit_row_cannot_be_written_is_undone(world, heard, monkeypatch):

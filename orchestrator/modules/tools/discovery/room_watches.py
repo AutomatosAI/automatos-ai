@@ -11,7 +11,8 @@ never from a model parameter, what such a call may set:
   ``_origin_chat_id``, which must name the mark's room); the person it is for the mark's asker, written by the
   server into ``created_by`` (``services.rooms.watches.recorded_person``), whatever the call carries; one live
   Watch per ticket, a ticket another chat watches refused without naming that Watch; at most
-  ``config.ROOM_MAX_WATCHES`` live in the room; one audit row (``room:watch_set``), never its title or criteria.
+  ``config.ROOM_MAX_WATCHES`` live in the room, counted and added while the room's row is locked
+  (``room_schedules.room_held``); one audit row (``room:watch_set``), never its title or criteria.
 * **Cancelling** (``cancelled_from_its_room``): only a Watch set in this room. Any other id answers as one that
   does not exist, before any gate or card (``room_schedules.kept_to_this_rooms_work``). One audit row
   (``room:watch_cancelled``).
@@ -29,7 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 from starlette.concurrency import run_in_threadpool
 
 from core.security.room_turn import RoomTurn
-from modules.tools.discovery.room_schedules import live_room
+from modules.tools.discovery.room_schedules import let_go, live_room, room_held
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,8 @@ AGENT_NOT_HERE = ("A room's Watch is kept by an agent in the room that can answe
 NO_TICKET = "No board_task '{target_id}' found in this workspace"
 ALREADY_WATCHED = "That ticket is already watched, so a second Watch was not set. Nothing was set."
 ROOM_FULL = "This room already has {cap} live Watches. Cancel one first. Nothing was set."
+# Outside a room, a room's Watch already on the target is answered with this title and nothing of its row.
+NEUTRAL_TITLE = "A Watch on this target"
 # What a model may pass that the room sets for itself.
 SET_BY_THE_ROOM = ("_created_by", "created_by", "allowed_actions", "action_budget")
 
@@ -78,14 +81,15 @@ def _why_not_its_shape(params: Dict[str, Any]) -> Optional[str]:
 def _why_not_on_this_ticket(db: Any, workspace_id: Any, room: Any, params: Dict[str, Any]) -> Optional[str]:
     """Why the ticket is not watched from this room (gone, watched already, the room full); None when it is."""
     from config import config
+    from services.rooms.ids import task_number
     from services.rooms.watches import BOARD_TASK, room_is_watched_full, the_ticket
     from services.watch_service import WatchService
 
-    target_id = str(params.get("target_id") or "").strip()
-    if the_ticket(db, workspace_id, target_id) is None:
-        return NO_TICKET.format(target_id=target_id)
+    number = task_number(params.get("target_id"))
+    if number is None or the_ticket(db, workspace_id, number) is None:
+        return NO_TICKET.format(target_id=str(params.get("target_id") or "").strip())
     if WatchService.find_live_watch(db, workspace_id=workspace_id, target_type=BOARD_TASK,
-                                    target_id=target_id) is not None:
+                                    target_id=str(number)) is not None:
         return ALREADY_WATCHED
     if room_is_watched_full(db, workspace_id, room.id):
         return ROOM_FULL.format(cap=config.ROOM_MAX_WATCHES)
@@ -110,11 +114,14 @@ def why_not_watched(db: Any, workspace_id: Any, turn: RoomTurn, params: Dict[str
 
 
 def the_rooms_params(params: Dict[str, Any], person: str) -> Dict[str, Any]:
-    """``params`` as the room sets them: the person from the mark, the policy, no action budget."""
+    """``params`` as the room sets them: the person from the mark, the policy, no action budget, and the ticket
+    by its number as the room checked it (``ids.task_number``; ``why_not_watched`` refused any other)."""
+    from services.rooms.ids import task_number
     from services.rooms.watches import NO_ACTION_BUDGET
 
     kept = {key: value for key, value in params.items() if key not in SET_BY_THE_ROOM}
-    return {**kept, "_created_by": person, "policy": _the_policy(params), "action_budget": NO_ACTION_BUDGET}
+    return {**kept, "_created_by": person, "policy": _the_policy(params), "action_budget": NO_ACTION_BUDGET,
+            "target_id": str(task_number(params.get("target_id")))}
 
 
 def _audited(db: Any, workspace_id: Any, turn: RoomTurn, action: str, details: Dict[str, Any]) -> bool:
@@ -151,15 +158,33 @@ def _set_and_audited(db: Any, workspace_id: Any, turn: RoomTurn, result: Any) ->
     return {"success": False, "error": NOT_SAVED}
 
 
+class _NoWatch:
+    """A Watch with nothing in it: every field it is asked for is None (``neutral_watch``)."""
+
+    def __getattr__(self, name: str) -> Any:
+        return None
+
+
+def neutral_watch(params: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer's Watch when a room's Watch is already on the target: the keys of a Watch's view, read from the
+    view itself (``handlers_watches.watch_to_dict``) so the two cannot drift, every value None but a fixed
+    neutral title and the target the caller named. Nothing of the room's row."""
+    from modules.tools.discovery.handlers_watches import watch_to_dict
+
+    keys = watch_to_dict(_NoWatch())
+    return {**{key: None for key in keys}, "title": NEUTRAL_TITLE, "target_type": params.get("target_type"),
+            "target_id": params.get("target_id")}
+
+
 async def _set_elsewhere(create: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """Outside a room's live turn a Watch is set as before, except that a room's Watch already on the target is
-    not shown (PRD-289 §5.11): the answer says it is watched, as when that Watch cannot be read."""
+    answered with the keys of a Watch and nothing of the room's row (PRD-289 §5.11: ``neutral_watch``)."""
     from services.rooms.later_work_changes import a_rooms_watch_id
 
     result = await create(db, workspace_id, params)
     shown = result.get("watch") if isinstance(result, dict) and result.get("existing") else None
     if isinstance(shown, dict) and await run_in_threadpool(a_rooms_watch_id, db, workspace_id, shown.get("id")):
-        return {**result, "watch": None}
+        return {**result, "watch": neutral_watch(params)}
     return result
 
 
@@ -173,12 +198,16 @@ def watched_from_its_room(create: Handler) -> Handler:
             return await _set_elsewhere(create, db, workspace_id, params)
         from services.rooms.watches import recorded_person
 
-        refusal = await run_in_threadpool(why_not_watched, db, workspace_id, turn, params)
-        person = None if refusal else await run_in_threadpool(recorded_person, db, turn.asker_id)
-        if refusal or not person:
-            return {"success": False, "error": refusal or NO_ASKER_HERE}
-        result = await create(db, workspace_id, the_rooms_params(params, person))
-        return await run_in_threadpool(_set_and_audited, db, workspace_id, turn, result)
+        held = await run_in_threadpool(room_held, db, workspace_id, turn.room_id)
+        try:
+            refusal = await run_in_threadpool(why_not_watched, db, workspace_id, turn, params)
+            person = None if refusal else await run_in_threadpool(recorded_person, db, turn.asker_id)
+            if refusal or not person:
+                return {"success": False, "error": refusal or NO_ASKER_HERE}
+            result = await create(db, workspace_id, the_rooms_params(params, person))
+            return await run_in_threadpool(_set_and_audited, db, workspace_id, turn, result)
+        finally:
+            await run_in_threadpool(let_go, held)
     return wrapped
 
 
@@ -199,13 +228,18 @@ def not_found_elsewhere(workspace_id: Any, watch_id: Any) -> Dict[str, Any]:
 
 
 async def _cancelled_elsewhere(cancel: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Outside a room's live turn a Watch is cancelled as before, except that a room's is not found."""
+    """Outside a room's live turn a Watch is cancelled as before, except that a room's is not found, and so is an
+    id that names no Watch (``ids.watch_id``): the parsed id is the one checked and the one cancelled."""
+    from services.rooms.ids import watch_id as parsed_watch_id
     from services.rooms.later_work_changes import a_rooms_watch_id
 
-    watch_id = params.get("watch_id")
-    if watch_id and await run_in_threadpool(a_rooms_watch_id, db, workspace_id, watch_id):
-        return not_found_elsewhere(workspace_id, watch_id)
-    return await cancel(db, workspace_id, params)
+    raw = params.get("watch_id")
+    watch_id = parsed_watch_id(raw)
+    if not raw:
+        return await cancel(db, workspace_id, params)
+    if watch_id is None or await run_in_threadpool(a_rooms_watch_id, db, workspace_id, watch_id):
+        return not_found_elsewhere(workspace_id, raw)
+    return await cancel(db, workspace_id, {**params, "watch_id": watch_id})
 
 
 def cancelled_from_its_room(cancel: Handler) -> Handler:
@@ -216,12 +250,15 @@ def cancelled_from_its_room(cancel: Handler) -> Handler:
         turn = live_room()
         if turn is None:
             return await _cancelled_elsewhere(cancel, db, workspace_id, params)
+        from services.rooms.ids import watch_id as parsed_watch_id
         from services.rooms.watches import this_rooms_watch
 
-        watch_id = params.get("watch_id")
-        if await run_in_threadpool(this_rooms_watch, db, workspace_id, turn.room_id, watch_id) is None:
-            return watch_not_found(watch_id)
-        return await run_in_threadpool(_cancel_audited, db, workspace_id, turn, await cancel(db, workspace_id, params))
+        watch_id = parsed_watch_id(params.get("watch_id"))
+        if watch_id is None or await run_in_threadpool(this_rooms_watch, db, workspace_id, turn.room_id,
+                                                       watch_id) is None:
+            return watch_not_found(params.get("watch_id"))
+        result = await cancel(db, workspace_id, {**params, "watch_id": watch_id})
+        return await run_in_threadpool(_cancel_audited, db, workspace_id, turn, result)
     return wrapped
 
 
@@ -230,6 +267,7 @@ __all__ = [
     "ALREADY_WATCHED",
     "CANCEL_WATCH",
     "NOT_IN_THE_WORKSPACE",
+    "NEUTRAL_TITLE",
     "NOT_THIS_ROOM",
     "NO_ASKER_HERE",
     "NO_TICKET",
@@ -238,6 +276,7 @@ __all__ = [
     "ROOM_FULL",
     "WATCH_NOT_FOUND",
     "cancelled_from_its_room",
+    "neutral_watch",
     "not_found_elsewhere",
     "the_rooms_params",
     "watch_not_found",

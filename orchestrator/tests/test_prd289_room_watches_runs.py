@@ -6,6 +6,8 @@
   whole check runs under the room's mark, ``later`` set, and its verdict is posted into the room as the agent.
   When it fails, the Watch is closed with the reason, the decision step does not run, and the agent says so in
   the room while it is still a member there.
+* Its verdict is re-checked again at the room's door just before it is posted: a person who left the room while
+  the check ran gets no post there.
 * Its report on a cancelled ticket (``_say_cancelled_in_chat``) is re-checked and said under the room's mark,
   even from inside another room's turn, whose mark is back afterwards.
 * A room's Watch rings no bell (so sends no push, Telegram or Slack message): it is told in its room alone.
@@ -110,6 +112,29 @@ def test_a_watch_that_is_no_rooms_is_checked_and_rung_as_before(world, heard, ju
     assert judged == [None] and after.status == "passed"
     assert [bell["event_type"] for bell in heard.bells] == ["watch_verdict"]
     assert room_lines(world) == []
+
+
+def test_a_rooms_watch_whose_person_leaves_after_its_check_began_posts_nothing(world, heard, monkeypatch):
+    """The re-check passed and the check began; the person left before the verdict was posted. The door reads the
+    re-check again for the Watch's post, with no check of its own open, and saves nothing."""
+    from services.watch_decider import WatchDecider
+
+    async def _leaves(self, db, watch):
+        members.mark_left(db, world.room.id, user_id=world.ed.pk)
+        return None
+
+    monkeypatch.setattr(WatchDecider, "_score", _leaves)
+    monkeypatch.setattr(WatchDecider, "_placeholders", lambda self, db, watch: [])
+    ticket_id = ticket(world)
+    watch = a_rooms_watch(world, ticket_id)
+    _done(world, ticket_id)
+    settle(world.db)
+
+    _check(world, watch)
+
+    ((room, agent, mark),) = heard.posts  # the verdict reached the door under the later mark
+    assert (room, agent, mark.later) == (world.room.id, world.scout, True)
+    assert room_lines(world) == [] and heard.bells == []
 
 
 # ── the re-check ──────────────────────────────────────────────────────────────

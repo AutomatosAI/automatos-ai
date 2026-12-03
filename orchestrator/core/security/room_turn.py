@@ -23,9 +23,12 @@ for one agent's turn at a time, and by the resume of an approval raised in a roo
 
 **A later run** (``later``): work set from a room's live turn that runs afterwards under the room's rule, a
 scheduled task's run (``services.rooms.schedules``), carries the mark with ``later`` set. Every rule above reads
-it the same way; what differs is that a later run sets no schedule and cancels none
-(``modules.tools.discovery.room_reads``), and never waits for a person: nobody is there to answer a card
-(``modules.tools.execution.tool_grants``, ``modules.policy.gate``).
+it the same way; what differs is that a later run reads and reports, and does nothing else: it may read what
+the room may read and post its one reply into the room; it runs only the actions its registry marks a read and no
+app action (``modules.tools.discovery.room_reads``, ``core.composio.room_files``), sets no schedule and cancels
+none, escalates nothing (``services.rooms.watch_runs``), has nobody's admin, owner or super-admin authority
+(``room_reads.asker_is_an_admin``, ``modules.policy.gate``), and never waits for a person: nobody is there to
+answer a card (``modules.tools.execution.tool_grants``, ``modules.policy.gate``).
 
 **The message answered** (``message_id``, PRD-289 Wave 2): the message this turn answers: the person's message for a
 mention, the ask's message for a turn another agent's ask started, the reply's message for a turn a late reply

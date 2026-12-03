@@ -9,7 +9,9 @@ mark and never from a model parameter, what such a call may set:
   member of this room able to answer; its origin chat this room (the server's ``_origin_chat_id``, which must
   name the mark's room); the person it is for, the mark's asker, written by the server into its payload
   (``room_schedule_payload``, ``services.rooms.schedules.room_payload``); at most
-  ``config.ROOM_MAX_SCHEDULED_TASKS`` active in the room; one audit row (``room:schedule_set``), never its words.
+  ``config.ROOM_MAX_SCHEDULED_TASKS`` in the room, active or paused, counted and added while the room's row is
+  locked (``room_held``); a recurring one never twice within ``config.ROOM_SCHEDULE_MIN_INTERVAL_MINUTES``; one
+  audit row (``room:schedule_set``), never its words.
 * **Cancelling** (``cancelled_in_its_room``): only a task set in this room. Any other id answers as one that does
   not exist, and is answered so before any gate or card (``kept_to_this_rooms_work``, from
   ``room_reads.kept_to_the_room``, which keeps a Watch's cancel to the room's own the same way:
@@ -43,7 +45,10 @@ ONLY_CHAT = ("In a room a schedule answers in the room, so it cannot file a tick
 NOT_THIS_ROOM = "That schedule would not answer in this room, so it was not set. Nothing was scheduled."
 AGENT_NOT_HERE = ("A room's schedule is run by an agent in the room that can answer here. That one cannot. Nothing "
                   "was scheduled.")
-ROOM_FULL = "This room already has {cap} active schedules. Cancel one first. Nothing was scheduled."
+ROOM_FULL = ("This room already has {cap} schedules, active or paused. Cancel one first. Nothing was "
+             "scheduled.")
+TOO_OFTEN = ("In a room a schedule runs at most once every {minutes} minutes. Nothing was scheduled. Ask for a "
+             "schedule that runs less often.")
 
 Handler = Callable[[Any, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -100,14 +105,17 @@ async def kept_to_this_rooms_work(executor: Any, action_name: str, params: Any) 
 
 def why_not_here(db: Any, workspace_id: Any, turn: RoomTurn, params: Dict[str, Any]) -> Optional[str]:
     """Why a schedule asked for in room ``turn`` is not set, in words the agent can pass on; None when it is."""
+    from config import config
     from modules.tools.discovery.handlers_scheduling import _target_agent
     from services.rooms.later_runs import agent_answers_here, the_room
-    from services.rooms.schedules import room_is_full
+    from services.rooms.schedules import fires_too_often, room_is_full
 
     if not turn.asker_id:
         return NO_ASKER_HERE
     if (params.get("deliver_as") or CHAT) != CHAT:
         return ONLY_CHAT
+    if fires_too_often(params.get("task_type"), params.get("schedule")):
+        return TOO_OFTEN.format(minutes=config.ROOM_SCHEDULE_MIN_INTERVAL_MINUTES)
     room = the_room(db, workspace_id, turn.room_id)
     if room is None or str(params.get("_origin_chat_id") or "") != str(room.id):
         return NOT_THIS_ROOM
@@ -117,8 +125,6 @@ def why_not_here(db: Any, workspace_id: Any, turn: RoomTurn, params: Dict[str, A
     if not agent_answers_here(db, room, target):
         return AGENT_NOT_HERE
     if room_is_full(db, workspace_id, room.id):
-        from config import config
-
         return ROOM_FULL.format(cap=config.ROOM_MAX_SCHEDULED_TASKS)
     return None
 
@@ -160,11 +166,31 @@ def scheduled_in_its_room(schedule: Handler) -> Handler:
         turn = live_room()
         if turn is None:
             return await schedule(db, workspace_id, params)
-        refusal = await run_in_threadpool(why_not_here, db, workspace_id, turn, params)
-        if refusal is not None:
-            return {"success": False, "error": refusal}
-        return await _set_and_audited(db, workspace_id, turn, await schedule(db, workspace_id, params))
+        held = await run_in_threadpool(room_held, db, workspace_id, turn.room_id)
+        try:
+            refusal = await run_in_threadpool(why_not_here, db, workspace_id, turn, params)
+            result = {"success": False, "error": refusal} if refusal else await schedule(db, workspace_id, params)
+        finally:
+            await run_in_threadpool(let_go, held)
+        return result if refusal else await _set_and_audited(db, workspace_id, turn, result)
     return wrapped
+
+
+def room_held(db: Any, workspace_id: Any, room_id: Any) -> Any:
+    """A savepoint in which the room's row is locked (``schedules.lock_the_room``), so the count of its live
+    work and the insert that adds to it are one step; the insert's commit ends it, ``let_go`` otherwise."""
+    from services.rooms.schedules import lock_the_room
+
+    held = db.begin_nested()
+    lock_the_room(db, workspace_id, room_id)
+    return held
+
+
+def let_go(held: Any) -> None:
+    """The room's lock let go when nothing committed it (a refusal, a failed insert): its savepoint rolled back,
+    which releases the row lock taken in it."""
+    if held.is_active:
+        held.rollback()
 
 
 async def _cancel_audited(db: Any, workspace_id: Any, turn: RoomTurn, task_id: Any, before: str,
@@ -180,18 +206,23 @@ async def _cancel_audited(db: Any, workspace_id: Any, turn: RoomTurn, task_id: A
     if await run_in_threadpool(_audit, db, workspace_id, turn, ROOM_SCHEDULE_CANCELLED, {"taskId": result.get("task_id")}):
         return result
     if before in LIVE:
-        await ScheduledTaskService(db, workspace_id).update_task_status(int(str(task_id)), before)
+        await ScheduledTaskService(db, workspace_id).update_task_status(task_id, before)
     return {"success": False, "error": NOT_SAVED}
 
 
 async def _cancelled_elsewhere(cancel: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Outside a room's live turn a cancel runs as before, except that a room's task is not found."""
+    """Outside a room's live turn a cancel runs as before, except that a room's task is not found, and so is an id
+    that names no task (``ids.task_number``): the parsed id is the one checked and the one cancelled."""
+    from services.rooms.ids import task_number
     from services.rooms.later_work_changes import a_rooms_task
 
-    task_id = params.get("task_id")
-    if await run_in_threadpool(a_rooms_task, db, workspace_id, task_id):
-        return not_found(task_id)
-    return await cancel(db, workspace_id, params)
+    raw = params.get("task_id")
+    task_id = task_number(raw)
+    if not raw:
+        return await cancel(db, workspace_id, params)
+    if task_id is None or await run_in_threadpool(a_rooms_task, db, workspace_id, task_id):
+        return not_found(raw)
+    return await cancel(db, workspace_id, {**params, "task_id": task_id})
 
 
 def cancelled_in_its_room(cancel: Handler) -> Handler:
@@ -202,13 +233,15 @@ def cancelled_in_its_room(cancel: Handler) -> Handler:
         turn = live_room()
         if turn is None:
             return await _cancelled_elsewhere(cancel, db, workspace_id, params)
+        from services.rooms.ids import task_number
         from services.rooms.schedules import this_rooms_task
 
-        task_id = params.get("task_id")
+        task_id = task_number(params.get("task_id"))
         before = await run_in_threadpool(this_rooms_task, db, workspace_id, turn.room_id, task_id)
-        if before is None:
-            return not_found(task_id)
-        return await _cancel_audited(db, workspace_id, turn, task_id, before, await cancel(db, workspace_id, params))
+        if task_id is None or before is None:
+            return not_found(params.get("task_id"))
+        result = await cancel(db, workspace_id, {**params, "task_id": task_id})
+        return await _cancel_audited(db, workspace_id, turn, task_id, before, result)
     return wrapped
 
 
@@ -221,10 +254,13 @@ __all__ = [
     "ONLY_CHAT",
     "ROOM_FULL",
     "SCHEDULE",
+    "TOO_OFTEN",
     "cancelled_in_its_room",
     "kept_to_this_rooms_work",
+    "let_go",
     "live_room",
     "not_found",
+    "room_held",
     "room_schedule_payload",
     "scheduled_in_its_room",
     "why_not_here",

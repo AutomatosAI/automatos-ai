@@ -17,7 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from core import context_guard
+# core.context_fit binds the guard's message counter when it is first imported, so it is imported here,
+# before any test below patches that counter.
+from core import context_fit, context_guard
 from core.context_guard import ContextGuard, count_tool_tokens
 
 
@@ -111,3 +113,6 @@ def test_the_guard_counts_the_payload_off_the_event_loop(monkeypatch):
 
     assert result == (messages, False, tools)  # well under the window: passed through unchanged
     assert len(counted_on) == 2 and loop_thread not in counted_on
+    # The fit (core.context_fit, which the guard imports on its first call) keeps the real counter: this
+    # file imports it before any patch, so the patch above ends with this test.
+    assert context_fit.count_message_tokens is not _message_count

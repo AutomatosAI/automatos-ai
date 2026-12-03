@@ -6,8 +6,8 @@ A tool call an agent makes in a room's turn may raise a card (an approval or a q
 for, ``driving_user_id``, the asker). When that chat is a room, the card is the asker's alone:
 
 * **Answering it** (grant, deny, answer: ``api/approval_grants.py``) is refused (403,
-  ``answered_by_its_asker``) to everyone but the asker, while they are still an active member of the room:
-  never another member, the room's creator, or a workspace admin who is not the asker. A room card that
+  ``answered_by_its_asker``) to everyone but the asker, while they may still post in the room (a member with a
+  room role that may post, active in the workspace; a viewer may not): never another member, the room's creator, or a workspace admin who is not the asker. A room card that
   names no asker is answered by no one.
 * **Reading it** is its asker's alone, wherever it is read (``seen_in_full``, the one rule every reader
   follows): the card list (``GET /api/v1/approval-grants``) shows anyone else only that it exists
@@ -36,7 +36,7 @@ from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM
 from core.security.room_turn import RoomTurn, room_turn
 from services.rooms.access import caller_person_id
-from services.rooms.members import person_membership
+from services.rooms.roster import asker_may_post, room_roster
 
 ONLY_THE_ASKER = "Only the person whose mention raised this card can answer it."
 # What a Needs-you row of a room's card says to anyone but its asker: that one waits, and none of its words.
@@ -99,12 +99,13 @@ def asker_of(grant: Any) -> Optional[int]:
 
 def may_answer(db: Any, grant: Any, person_id: Optional[int]) -> bool:
     """Whether ``person_id`` may answer ``grant``: anyone the route lets, for a card raised outside a room;
-    for a room's card, its asker alone, while still an active member of the room."""
+    for a room's card, its asker alone, while they may still post in the room (``roster.asker_may_post``: a shown
+    member, active in the workspace, with a room role that may post), read at answer time."""
     room = room_of(db, grant)
     if room is None:
         return True
     asker = asker_of(grant)
-    return asker is not None and person_id == asker and person_membership(db, room.id, asker) is not None
+    return asker is not None and person_id == asker and asker_may_post(room_roster(db, room), asker)
 
 
 def _refused_to_all_but_its_asker(db: Any, ctx: Any, grant_id: int) -> None:

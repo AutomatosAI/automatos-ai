@@ -22,6 +22,10 @@
  * is refused, as Studio refuses it, and a theme opens one with `HostLink href="/chat?agent=<id>"`: the host's chat,
  * with that agent's Claude Code session. `planMode` and `setPlanMode(on)` are the host's Plan switch, the one Studio's
  * Plan button and `/chat?mode=plan` set. The next message goes with both.
+ *
+ * SDK 1.7.0: optional fields for a conversation of several people and agents: a message's `author` (HostChatAuthor),
+ * and a conversation's `kind` (HostConversationKind) and `members` (HostChatMember). Each is optional, and a personal
+ * chat sets none of them: a message with no author is the person's own, or Auto's reply. Read them only where set.
  */
 
 import type { WithdrawOffer } from './cards'
@@ -157,6 +161,25 @@ export interface HostChatApproval {
   readonly closed: () => void
 }
 
+/** Who wrote a message: a person (`user`, their users.id) or an agent (`agent`, its agents.id) (SDK 1.7.0). */
+export interface HostChatAuthor {
+  readonly type: 'user' | 'agent'
+  readonly id: number
+  readonly name: string
+}
+
+/** What a conversation is (SDK 1.7.0): a person's own chat, one of Auto's, or a room of people and agents. */
+export type HostConversationKind = 'user' | 'auto' | 'room'
+
+/** One member of a room conversation (SDK 1.7.0): a person or an agent, and their role in the room. */
+export interface HostChatMember {
+  readonly type: 'user' | 'agent'
+  readonly id: number
+  readonly name: string
+  /** The member's role in the room (`owner`, `member`, `viewer`, or a kind a module adds). */
+  readonly roomRole: string
+}
+
 /** One message as a theme draws it. */
 export interface HostChatMessage {
   readonly id: string
@@ -198,6 +221,11 @@ export interface HostChatMessage {
   readonly withdrawOffer: WithdrawOffer | null
   /** The Deliverables the reply's done receipts link to, each id checked by the host. */
   readonly linkedDeliverables: readonly HostDeliverable[]
+  /**
+   * Who wrote the message, in a conversation of several people and agents (SDK 1.7.0). Not set on a personal chat's
+   * messages: a message with no author is the person's own, or Auto's reply, as before 1.7.0.
+   */
+  readonly author?: HostChatAuthor
 }
 
 /** A conversation the chat page shows. Pass it back to useChatController in a child keyed by `key`. */
@@ -207,6 +235,10 @@ export interface HostChatConversation {
   /** null for a new chat until the backend names it. */
   readonly chatId: string | null
   readonly title: string | null
+  /** What the conversation is (SDK 1.7.0). Not set on a personal chat. */
+  readonly kind?: HostConversationKind
+  /** Who is in it, when it is a room (SDK 1.7.0). Not set on a personal chat. */
+  readonly members?: readonly HostChatMember[]
 }
 
 /** Words for the message box; a new serial puts them in a fresh box. */

@@ -37,6 +37,7 @@ from .actions_board_tasks import register_board_task_actions
 from .actions_scheduling import register_scheduling_actions
 from .actions_reports import register_report_actions
 from .actions_field import register_field_actions
+from .actions_room_field import register_room_field_actions  # PRD-289 W3 US-302: a room's summary
 from .actions_blog import register_blog_actions
 from .actions_missions import register_mission_actions
 from .actions_mission_create import register_mission_create_action  # F242: check_each_step
@@ -124,6 +125,12 @@ def _register_asking_actions(registry: ActionRegistry) -> None:
     register_room_ask_actions(registry)
 
 
+def _register_field_actions(registry: ActionRegistry) -> None:
+    """The shared field's tools, and a room's summary kept in the room's own field (PRD-289 W3, US-302)."""
+    register_field_actions(registry)
+    register_room_field_actions(registry)
+
+
 def register_all_actions(registry: ActionRegistry) -> None:
     """Register all platform actions with the registry."""
     register_agents_actions(registry)
@@ -142,7 +149,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_board_task_actions(registry)
     register_scheduling_actions(registry)
     register_report_actions(registry)
-    register_field_actions(registry)
+    _register_field_actions(registry)
     register_blog_actions(registry)
     register_mission_actions(registry)
     register_mission_create_action(registry)

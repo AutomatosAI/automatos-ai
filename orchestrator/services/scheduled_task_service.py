@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from config import config
+from core.security.room_turn import in_a_later_room_run
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
     DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run, one_shot_time,
@@ -51,26 +52,6 @@ RECONCILE_INTERVAL_SECONDS = 60
 # being re-added and missed again on every tick.
 ONE_SHOT_MISFIRE_GRACE_SECONDS = 3 * RECONCILE_INTERVAL_SECONDS
 
-# The workspace's scheduled tasks, newest first; the agent (creator or target) and the
-# status filter only when given. PRD-268 K8: a follow-up (deliver_as :follow_up) is its
-# person's own, so neither the list nor its total carries one.
-_LIST_SQL = text("""
-    SELECT t.*, ca.name AS creator_name, ta.name AS target_name
-    FROM agent_scheduled_tasks t
-    LEFT JOIN agents ca ON ca.id = t.created_by_agent_id
-    LEFT JOIN agents ta ON ta.id = t.target_agent_id
-    WHERE t.workspace_id = :ws_id AND t.deliver_as <> :follow_up
-      AND (CAST(:agent_id AS INTEGER) IS NULL OR t.created_by_agent_id = :agent_id OR t.target_agent_id = :agent_id)
-      AND (CAST(:status AS VARCHAR) IS NULL OR t.status = :status)
-    ORDER BY t.created_at DESC
-    LIMIT :limit OFFSET :offset
-""")
-_COUNT_SQL = text("""
-    SELECT COUNT(*) FROM agent_scheduled_tasks t
-    WHERE t.workspace_id = :ws_id AND t.deliver_as <> :follow_up
-      AND (CAST(:agent_id AS INTEGER) IS NULL OR t.created_by_agent_id = :agent_id OR t.target_agent_id = :agent_id)
-      AND (CAST(:status AS VARCHAR) IS NULL OR t.status = :status)
-""")
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
@@ -99,6 +80,14 @@ def _task_dict(r: Any) -> Dict[str, Any]:
         "last_error": r.last_error,
         "created_at": _iso(r.created_at),
     }
+
+
+def _said_out_loud(created_by_agent_id: Optional[int], payload: Dict[str, Any]) -> bool:
+    """Whether a new schedule is announced: one an agent set up, unless a room's (PRD-289: said in the room
+    alone)."""
+    from services.rooms.schedules import ROOM_KEY
+
+    return bool(created_by_agent_id) and ROOM_KEY not in payload
 
 
 class ScheduledTaskService:
@@ -195,7 +184,7 @@ class ScheduledTaskService:
         # routines running in the workspace that nobody had been told about —
         # they were on the Calendar, but nothing announced them. A schedule an
         # AGENT set up is the one worth saying out loud.
-        if created_by_agent_id:
+        if _said_out_loud(created_by_agent_id, payload):
             await self._announce_new_schedule(
                 task_id=task_id, message=message, schedule=schedule,
                 created_by_agent_id=created_by_agent_id,
@@ -344,18 +333,17 @@ class ScheduledTaskService:
     ) -> Dict[str, Any]:
         """List scheduled tasks for the workspace. A person's follow-ups (DELIVER_FOLLOW_UP)
         are theirs alone: neither ``tasks`` nor ``total`` carries one (PRD-268 K8). A room's
-        task is listed only to a member of its room, ``reader_id`` (PRD-289 §5.11:
-        ``services.rooms.later_work``); ``total`` still counts it."""
-        from services.rooms.later_work import kept_rows
-        from services.rooms.schedules import records_a_room
+        task is listed, and counted, only for a member of its room, ``reader_id``, and in a
+        room's turn only that room's are (PRD-289 §5.11: ``services.rooms.listed``)."""
+        from services.rooms.listed import TASKS_COUNT_SQL, TASKS_LIST_SQL, kept_params
 
         params: Dict[str, Any] = {
             "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP,
             "agent_id": agent_id or None, "status": status or None, "limit": limit, "offset": offset,
+            **kept_params(reader_id),
         }
-        rows = kept_rows(self.db, self.workspace_id, self.db.execute(_LIST_SQL, params).fetchall(),
-                         reader_id=reader_id, marked_of=records_a_room)
-        total = self.db.execute(_COUNT_SQL, params).scalar() or 0
+        rows = self.db.execute(TASKS_LIST_SQL, params).fetchall()
+        total = self.db.execute(TASKS_COUNT_SQL, params).scalar() or 0
         return {"success": True, "tasks": [_task_dict(r) for r in rows], "total": total}
 
     # ------------------------------------------------------------------
@@ -364,6 +352,15 @@ class ScheduledTaskService:
 
     async def update_task_status(self, task_id: int, new_status: str) -> Dict[str, Any]:
         """Cancel, pause, or resume a task."""
+        refused = self.set_status_row(task_id, new_status)
+        if refused is not None:
+            return refused
+        self.db.commit()
+        return self.after_status_set(task_id, new_status)
+
+    def set_status_row(self, task_id: int, new_status: str) -> Optional[Dict[str, Any]]:
+        """The status change written, not committed; the refusal when it is not a status or there is no such task
+        (PRD-289: a room's route commits it with its audit row, ``rooms.later_work_changes``)."""
         valid = {"cancelled", "paused", "active"}
         if new_status not in valid:
             return {"success": False, "error": f"status must be one of: {', '.join(sorted(valid))}"}
@@ -382,8 +379,10 @@ class ScheduledTaskService:
 
         if not row:
             return {"success": False, "error": f"Task {task_id} not found"}
+        return None
 
-        self.db.commit()
+    def after_status_set(self, task_id: int, new_status: str) -> Dict[str, Any]:
+        """What follows a committed status change: the firing in flight stopped, the scheduler following it."""
         # F224: a routine cancelled or paused stops the firing in flight, too.
         from services.board_cancel import stop_scheduled_task_sessions
         stop_scheduled_task_sessions(self.db, self.workspace_id, task_id, new_status)
@@ -432,6 +431,7 @@ class ScheduledTaskService:
         Called by APScheduler job trigger.
         """
         from core.database.database import SessionLocal
+        from services.rooms.schedules import is_a_rooms_task
 
         db = SessionLocal()
         try:
@@ -454,8 +454,9 @@ class ScheduledTaskService:
                 task_id, task.description[:80], getattr(task, "deliver_as", DELIVER_CHAT),
                 task.target_agent_id,
             )
-            count_the_run(db, task, task_id)
-            db.commit()
+            if not is_a_rooms_task(db, task):  # PRD-289: a room's run is counted after its re-check
+                count_the_run(db, task, task_id)
+                db.commit()
             await ScheduledTaskService._deliver(db, task, task_id)
 
         except Exception as e:
@@ -562,6 +563,10 @@ class ScheduledTaskService:
             # hears that it is queued (the factory refuses cli agents by design).
             from services.cli_ticket_lane import file_cli_ticket, is_cli_agent, queued_line, source_id_for
             if is_cli_agent(db, agent_id):
+                if in_a_later_room_run():  # PRD-289 §5.11: a room's later run files no ticket and starts nothing
+                    logger.warning("[ScheduledTask] task %s: no ticket for cli agent %d in a room's later run",
+                                   task_id, agent_id)
+                    return
                 from datetime import datetime as _dt, timezone as _tz
                 _first = str(message).strip().splitlines()[0][:80] if str(message).strip() else "task"
                 ticket = file_cli_ticket(

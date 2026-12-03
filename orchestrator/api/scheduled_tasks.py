@@ -19,7 +19,7 @@ from core.database.database import get_db
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.rooms.access import caller_person_id
 from services.rooms.audit import NOT_SAVED
-from services.rooms.later_work_changes import task_status_set
+from services.rooms.later_work_changes import ROOM_IS_FULL, task_status_set
 from services.scheduled_task_service import DELIVER_BOARD_TASK, ScheduledTaskService
 
 logger = logging.getLogger(__name__)
@@ -137,6 +137,8 @@ async def _set_status(task_id: int, status: str, ctx: RequestContext, db: Sessio
         error_msg = result.get("error", "")
         if error_msg == NOT_SAVED:
             raise HTTPException(status_code=503, detail=error_msg)
+        if result.get(ROOM_IS_FULL):
+            raise HTTPException(status_code=409, detail=error_msg)
         raise HTTPException(status_code=400 if "must be one of" in error_msg else 404, detail=error_msg)
     return result
 

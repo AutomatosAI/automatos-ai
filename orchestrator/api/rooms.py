@@ -10,9 +10,9 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``GET /api/rooms`` | ``rooms:read`` | the caller's rooms, most recent activity first |
 | ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
 | ``GET /api/rooms/asks?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's asks, from the caller's rooms only (PRD-289 W2) |
-| ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role |
+| ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role, whether they muted it |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
-| ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``) |
+| ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``); mentioned people are pushed |
 | ``POST /api/rooms/{room_id}/cancel`` | ``rooms:post`` + the post's asker or the room's owner | stop one post's turns |
 
 Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hybrid context and scoped to
@@ -37,6 +37,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
 from services.board_events import notify_room_event
+from services.notification_events import room_mention
 from services.rooms import manage, reads
 from services.rooms.access import room_for_member
 from services.rooms.ask_views import AskCursorRefused, agent_asks_page
@@ -136,7 +137,7 @@ def get_room(
 ) -> Dict[str, Any]:
     """The room, its members, the caller's room role, and whether an agent's turn runs in it now."""
     opened = room_for_member(db, ctx, room_id)
-    detail = reads.room_detail(db, opened.room, opened.member.role)
+    detail = reads.room_detail(db, opened.room, opened.member.role, opened.member.muted)
     return {**detail, "turnInFlight": turn_in_flight(str(opened.room.id))}
 
 
@@ -174,7 +175,8 @@ def post_room_message(
     """Post in the room as the caller. With no agent mentioned: the saved message (201). With agents
     mentioned (as data): their turns, as a stream (``api/rooms_turns.py``). A room viewer may not post
     (403); a mention of a non-member, of more agents than allowed or of one that can't answer is refused
-    (422), and of any agent by a caller who may not run agents (403): nothing is saved."""
+    (422), and of any agent by a caller who may not run agents (403): nothing is saved. Each person
+    mentioned is pushed after the commit, off the request (``services.notification_events.room_mention``)."""
     opened = _poster(db, ctx, room_id)
     try:
         mentions = room_mentions(db, opened.room, body.mention_list())
@@ -185,6 +187,8 @@ def post_room_message(
         raise refusal(refused) from None
     notify_room_event(db, workspace_id=opened.room.workspace_id, chat_id=opened.room.id, message_id=saved.id)
     db.commit()
+    room_mention.announce(workspace_id=opened.room.workspace_id, room_id=opened.room.id, message_id=saved.id,
+                          author_user_id=opened.member.user_id, mentions=mentions)
     if not agents:
         return reads.one_message(db, saved)
     plan = turn_plan(db, ctx, opened.room, saved, opened.member.user_id, agents)

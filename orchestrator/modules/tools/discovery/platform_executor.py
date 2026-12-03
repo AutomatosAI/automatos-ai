@@ -193,10 +193,8 @@ from modules.tools.discovery.handlers_assignments import (
 from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_activity import get_activity_feed
-from modules.tools.discovery.handlers_field import (
-    field_query,
-    field_inject,
-    field_stability,
+from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
+    field_query, field_inject, field_stability, room_summary,
 )
 from modules.tools.discovery.handlers_blog import (
     publish_blog_post,
@@ -1477,6 +1475,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_field_query": field_query,
     "platform_field_inject": field_inject,
     "platform_field_stability": field_stability,
+    "platform_room_summary": room_summary,  # PRD-289 W3 US-302: kept in the room's own field
     # Blog Widget
     "platform_publish_blog_post": publish_blog_post,
     "platform_list_blog_posts": list_blog_posts,
