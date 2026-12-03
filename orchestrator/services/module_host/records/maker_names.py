@@ -39,7 +39,10 @@ def _ids(values: Iterable[Mapping[str, Any]], slot: str) -> List[int]:
 
 
 def _active(db: Session, workspace_id: Any, user_ids: Sequence[int]) -> FrozenSet[int]:
-    """Of ``user_ids``, the people active in the workspace; all of them on an edition with one person."""
+    """Of ``user_ids``, the people active in the workspace; all of them on an edition with one person.
+
+    On that edition the install has one person, so no other workspace's person can be named; every other
+    edition asks the workspace's own membership."""
     if not user_ids or not editions.current().multi_person:
         return frozenset(user_ids)
     return people.who_may_open_workspace(db, user_ids, workspace_id)
