@@ -60,6 +60,13 @@ logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- constants
 
+# PRD-289 Wave 4 (US-402): a person mentioned in a room. It is a valid event type only so that a
+# person's push switch for it can be saved (api/notifications.py); ``dispatch`` refuses it, whoever
+# calls, so it never makes a bell row or a line on a workspace channel. A mention is raised by
+# services/notification_events/room_mention.py alone, which hands it to the push fan-out.
+ROOM_MENTION_EVENT = "room_mention"
+_MENTION_REFUSED = "[notify] %s refused: a room mention is pushed by its own path only (ws=%s)"
+
 VALID_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "heartbeat_complete",
@@ -133,6 +140,10 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # retired; one per change, to the workspace's owners and admins, linked to Settings -> Models (link_type
         # model_key or model), a push type (needs_answer) (core/llm/model_notice.py).
         "model_stopped_working",
+        # PRD-289 Wave 4 (US-402): a person mentioned in a room; a 'push' row only, the person's
+        # switch for that push (services/push/preferences.py). ``dispatch`` refuses it (see
+        # ROOM_MENTION_EVENT): services/notification_events/room_mention.py raises it alone.
+        ROOM_MENTION_EVENT,
         "agent_error",
     }
 )
@@ -271,7 +282,13 @@ class NotificationDispatcher:
         ``slack``, ``webhook``, ``channel:<uuid>``, ``push``). Silent and failed
         destinations are not included. An event a ``holding`` block keeps back
         goes nowhere and says so (``held_back``).
+
+        PRD-289 Wave 4: a ``room_mention`` goes nowhere (``ROOM_MENTION_EVENT``): no bell row, no
+        channel, no push; its own announcer is the one path for a mention.
         """
+        if event_type == ROOM_MENTION_EVENT:
+            logger.warning(_MENTION_REFUSED, event_type, self.workspace_id)
+            return {"dispatched_to": []}
         if event_type in _HELD_EVENTS.get():
             logger.info("[notify] %s held back: the caller already told the owner", event_type)
             return {"dispatched_to": [], "held_back": HELD_BY_CALLER}

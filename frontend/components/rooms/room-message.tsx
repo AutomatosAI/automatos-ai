@@ -41,7 +41,7 @@ function ReplyLine({ reply }: { reply: ReplyView }) {
   )
 }
 
-function MessageTime({ at }: { at: string | null }) {
+export function MessageTime({ at }: { at: string | null }) {
   if (!at) return null
   return (
     <time dateTime={at} title={formatAbsoluteDate(at)} className="text-xs text-muted-foreground">
@@ -50,7 +50,7 @@ function MessageTime({ at }: { at: string | null }) {
   )
 }
 
-function MessageBody({ view }: { view: RoomMessageView }) {
+export function MessageBody({ view }: { view: RoomMessageView }) {
   if (!view.text && view.pending) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">

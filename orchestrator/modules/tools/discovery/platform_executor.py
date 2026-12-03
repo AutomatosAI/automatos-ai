@@ -193,10 +193,8 @@ from modules.tools.discovery.handlers_connections import connect_app, disconnect
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_activity import get_activity_feed
-from modules.tools.discovery.handlers_field import (
-    field_query,
-    field_inject,
-    field_stability,
+from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
+    field_query, field_inject, field_stability, room_summary,
 )
 from modules.tools.discovery.handlers_blog import (
     publish_blog_post,
@@ -213,6 +211,7 @@ from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
     cancel_watch,
 )
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
+from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
 from modules.tools.discovery.mission_person import person_for_mission as _person_for_mission  # F166, moved (K3)
 from modules.tools.discovery.ask_orchestrator_binding import (  # P229-RVW-2, moved (K3)
@@ -1479,6 +1478,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_field_query": field_query,
     "platform_field_inject": field_inject,
     "platform_field_stability": field_stability,
+    "platform_room_summary": room_summary,  # PRD-289 W3 US-302: kept in the room's own field
     # Blog Widget
     "platform_publish_blog_post": publish_blog_post,
     "platform_list_blog_posts": list_blog_posts,
@@ -1591,6 +1591,10 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_codegraph_index": codegraph_index,
     "platform_codegraph_reindex": codegraph_reindex,
     "platform_codegraph_set_auto_reindex": codegraph_set_auto_reindex,
+    # PRD-289 Wave 2: agents ask agents, in a room's live turn only
+    "platform_find_agent": find_agent,
+    "platform_ask_agent": ask_agent,
+    "platform_reply_to_ask": reply_to_ask,
 }
 
 

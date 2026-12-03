@@ -222,8 +222,10 @@ def test_messages_page_back_oldest_first_with_their_authors(world):
     assert first["messages"][1]["author"] == {"type": "user", "id": world.ed.pk, "name": "Ed"}
     assert first["messages"][0]["author"] == {"type": "agent", "id": world.scout, "name": "Scout"}
     shape = first["messages"][0]
-    assert set(shape) == {"id", "role", "author", "mentions", "replyTo", "parts", "attachments", "source", "createdAt"}
+    assert set(shape) == {"id", "role", "author", "mentions", "replyTo", "parts", "attachments", "source", "createdAt",
+                          "ask"}
     assert shape["createdAt"].endswith("+00:00") and shape["mentions"] == [] and shape["replyTo"] is None
+    assert shape["ask"] is None
 
 
 def test_a_message_with_no_author_shows_none(world):

@@ -198,6 +198,8 @@ The available sources establish that discovery reports whether the server sends 
 
 The available material does not include the implementation of Expo delivery, notification fan-out, batching, ticket updates, quiet-hour filtering, or notification preference evaluation. Those behaviors cannot be specified from the supplied file contents.
 
+A room mention (PRD-289 Wave 4, push type `room_mention`) is pushed only while `ROOMS_ENABLED` is on, and only with Redis: the push takes a once-only mark per message and person in Redis before it is sent, so without Redis no mention push is sent and a warning is logged (the mention is still in the room). [orchestrator/services/push/room_rules.py]()
+
 **Diagram: Push capability and consent mapping**
 
 ```mermaid

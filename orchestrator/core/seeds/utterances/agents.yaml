@@ -600,3 +600,96 @@ actions:
     source: authored
   - text: choose an agent for this ticket based on their skills
     source: authored
+  platform_find_agent:
+  - text: which agent in this room knows about pricing?
+    source: authored
+  - text: who here can help me with the database question?
+    source: authored
+  - text: find someone in the room who can check the contract
+    source: authored
+  - text: is there an agent in this room that handles marketing?
+    source: authored
+  - text: which of the other agents here can review this code?
+    source: authored
+  - text: who in the room is best placed to answer this?
+    source: authored
+  - text: list the agents in this room I could ask for help
+    source: authored
+  - text: find the room's expert on Kubernetes
+    source: authored
+  - text: which agent here does finance?
+    source: authored
+  - text: show me the other agents in this room and what they do
+    source: authored
+  - text: is anyone in this room good with SQL?
+    source: authored
+  - text: who here could double-check these numbers?
+    source: authored
+  - text: find a teammate in the room for the legal part
+    source: authored
+  - text: which room agent should I ask about the launch plan?
+    source: authored
+  - text: look up who in this room can translate this
+    source: authored
+  platform_ask_agent:
+  - text: ask the research agent in this room what it found
+    source: authored
+  - text: check with the finance agent here before answering
+    source: authored
+  - text: ask Ada in the room to confirm the figures
+    source: authored
+  - text: get the analyst here to look at this and wait for its answer
+    source: authored
+  - text: ask another agent in the room for a second opinion
+    source: authored
+  - text: put the question to the legal agent in this room
+    source: authored
+  - text: ask the data agent here to pull last month's numbers
+    source: authored
+  - text: have the reviewer in the room check this draft
+    source: authored
+  - text: ask the room's ops agent whether the deploy is safe
+    source: authored
+  - text: consult the pricing agent here and tell me what it says
+    source: authored
+  - text: ask Bo in this room for the latest status
+    source: authored
+  - text: send this question to the other agent in the room
+    source: authored
+  - text: ask the writer agent here to tighten the copy
+    source: authored
+  - text: check with the security agent in the room before we go ahead
+    source: authored
+  - text: ask the marketing agent here what it thinks of the headline
+    source: authored
+  platform_reply_to_ask:
+  - text: answer the question the other agent asked you in the room
+    source: authored
+  - text: reply to the research agent's ask now
+    source: authored
+  - text: go back and answer what the analyst asked you
+    source: authored
+  - text: respond to the ask from the finance agent
+    source: authored
+  - text: you were asked something earlier in the room, answer it
+    source: authored
+  - text: give the other agent the answer it asked for
+    source: authored
+  - text: answer Ada's question from before
+    source: authored
+  - text: reply to that agent's ask with the figures
+    source: authored
+  - text: send your answer to the ask that timed out
+    source: authored
+  - text: answer the pending ask from the ops agent
+    source: authored
+  - text: respond to the question another agent put to you here
+    source: authored
+  - text: close out the ask from the reviewer with your answer
+    source: authored
+  - text: tell the agent that asked what you found
+    source: authored
+  - text: reply under the ask in the room
+    source: authored
+  - text: answer the ask Bo sent you
+    source: authored

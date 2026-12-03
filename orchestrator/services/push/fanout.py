@@ -21,13 +21,20 @@ those write.
    suggestion type (PRD-268 K9, ``services.push.suggestion_rules``) reaches no phone at all while
    ``config.SUGGESTION_PUSH_ENABLED`` is off (it ships off), nor for a suggestion that is not the
    event's person's, not for today or no longer open; and only phones whose app registered its
-   category. Its bell row is the dispatcher's and is written regardless.
+   category. Its bell row is the dispatcher's and is written regardless. A room mention
+   (PRD-289 Wave 4, ``services.push.room_rules``) reaches no phone while rooms are off, nor
+   unless the person is still a member of the room who has not muted it and the message still
+   mentions them; and only phones whose app registered its category. It has no bell row: its
+   announcer (``services.notification_events.room_mention``) hands it to ``deliver_later``.
 3. One signed message per phone (``payload.build_payload`` / ``to_message``): a question's
    grant loaded in this workspace only (while it still waits), a review's ticket number,
    redaction from ``workspace.settings``, and a suggestion's title only when the workspace
    shows titles (PRD-268 K9; the person's own open suggestion in this workspace). A daily
    brief's event carries its posted message's id, which rides in the data unsigned (PRD-268
-   US-G03). The reads then end, so no transaction or connection is held while Expo answers.
+   US-G03). A room mention's lines ("<author> mentioned you in <room>", or the generic line
+   when the workspace redacts; never the message's text) are read here, and its once-only mark
+   (``room_rules.claim``) is taken before the send.
+   The reads then end, so no transaction or connection is held while Expo answers.
 4. The sender (``ExpoPushSender`` unless one is given): every accepted ticket is kept in
    ``mobile_push_tickets`` for the receipts job; a DeviceNotRegistered ticket turns that
    phone's push off with the reason and a ``push_failed`` event, and keeps its token (K15),
@@ -65,7 +72,9 @@ from services.mobile.events import PUSH_FAILED, with_event
 from services.push import consent
 from services.push.payload import (
     FOLLOWS_SWITCH,
+    ROOM_MENTION,
     SUGGESTION,
+    RoomLines,
     build_payload,
     push_type_for,
     redact_questions_enabled,
@@ -73,6 +82,7 @@ from services.push.payload import (
     to_message,
 )
 from services.push.recipients import recipients
+from services.push.room_rules import claim, mention_lines, rooms_on
 from services.push.sender import DEVICE_NOT_REGISTERED, TICKET_OK, PushMessage, PushSender, PushTicket
 from services.push.suggestion_rules import (
     category_filters,
@@ -156,6 +166,7 @@ class _Context:
     ticket_number: Optional[str]
     redact: bool
     suggestion_title: Optional[str] = None
+    room_lines: Optional[RoomLines] = None
 
 
 def _now() -> datetime:
@@ -197,7 +208,10 @@ def _device_filters(workspace_id: Any) -> Tuple[Any, ...]:
 
 
 def _type_pushes(push_type: Optional[str]) -> bool:
-    """A push type that is sent at all: the suggestion type only while its switch is on (K9)."""
+    """A push type that is sent at all: the suggestion type only while its switch is on (K9), a room
+    mention only while rooms are on."""
+    if push_type == ROOM_MENTION:
+        return rooms_on()
     return push_type is not None and (push_type != SUGGESTION or suggestion_push_enabled())
 
 
@@ -301,6 +315,7 @@ def _context(db: Session, event: PushEvent) -> _Context:
         ticket_number=_ticket_number(db, event),
         redact=redact_questions_enabled(settings),
         suggestion_title=_suggestion_title(db, event, settings),
+        room_lines=mention_lines(db, event, settings),
     )
 
 
@@ -320,7 +335,7 @@ def _message(device: MobileDevice, event: PushEvent, context: _Context, now: dat
         now=now,
     )
     return to_message(device, payload, event_type=event.event_type, agent_name=event.agent_name,
-                      suggestion_title=context.suggestion_title)
+                      suggestion_title=context.suggestion_title, room_lines=context.room_lines)
 
 
 @dataclass(frozen=True)
@@ -398,6 +413,8 @@ def _push(db: Session, event: PushEvent, sender: PushSender) -> Dict[str, int]:
         return counts
     now = _now()
     context = _context(db, event)
+    if push_type == ROOM_MENTION and (context.room_lines is None or not claim(event)):
+        return counts
     messages = [_message(device, event, context, now) for device in devices]
     sent = [_Sent(device.id, device.workspace_id, device.expo_push_token) for device in devices]
     db.rollback()
@@ -486,6 +503,12 @@ def _deliver_off_loop(event: PushEvent) -> None:
     _push_executor.submit(contextvars.copy_context().run, deliver, event)
 
 
+def deliver_later(event: PushEvent) -> None:
+    """Hand ``deliver`` to the push threads with the caller's context, whether or not an event loop
+    runs: for a caller on a request's own thread (a plain ``def`` route), which must not wait on Expo."""
+    _push_executor.submit(contextvars.copy_context().run, deliver, event)
+
+
 def has_eligible_device(db: Session, workspace_id: Any) -> bool:
     """One EXISTS on the caller's session: may any phone in this workspace be pushed at all?"""
     reachable = db.query(MobileDevice.id).filter(*_device_filters(workspace_id))
@@ -544,4 +567,4 @@ def hand_over(db: Session, event: PushEvent) -> bool:
     return True
 
 
-__all__ = ["PushEvent", "deliver", "eligible_devices", "hand_over", "has_eligible_device", "turn_push_off"]
+__all__ = ["PushEvent", "deliver", "deliver_later", "eligible_devices", "hand_over", "has_eligible_device", "turn_push_off"]

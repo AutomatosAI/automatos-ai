@@ -4,6 +4,19 @@ What each version of the SDK's types added. A `1.x` only adds: a theme built aga
 a newer host. The host refuses a theme whose `engines.sdk` its version does not meet, so a theme that uses a name
 below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
 
+## 1.7.0
+
+Conversations of several people and agents (PRD-289, rooms). Three types are added, and every new field is optional;
+the host contract stays 1.1.0.
+
+- **chat:** `HostChatMessage` gains an optional `author` (`HostChatAuthor`: `type` `user` or `agent`, `id`, `name`):
+  who wrote the message, where a conversation has several authors. A message with no author is the person's own, or
+  Auto's reply, as before 1.7.0.
+- **chat:** `HostChatConversation` gains an optional `kind` (`HostConversationKind`: `user`, `auto` or `room`) and
+  optional `members` (`HostChatMember`: `type`, `id`, `name` and `roomRole`).
+- The chat area reads the person's own chats, never a room, so the host sets none of these today: a theme reads each
+  only where it is set. A theme built against `^1.6.0` loads unchanged.
+
 ## 1.6.0
 
 Every card in every theme. Two names are added, and the host contract stays 1.1.0.

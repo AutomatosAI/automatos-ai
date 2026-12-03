@@ -42,6 +42,7 @@ from core.qdrant import (
 )
 from core.qdrant_writes import upsert_retrying_a_timeout_once
 from modules.context import field_scoring
+from modules.context.adapters.room_field_keys import rooms_of_workspace_filter
 
 logger = logging.getLogger(__name__)
 
@@ -233,18 +234,15 @@ class VectorFieldSharedContext(SharedContextPort):
     # ── GDPR erasure / export (PRD-181 S3/S4) ───────────────────────
 
     async def erase_workspace(self, workspace_id: str) -> int:
-        """GDPR erasure — delete every field-memory point for a workspace.
-
-        Reuses the ``workspace_id`` payload index (PRD-166 S1). Returns the count
-        of points that existed before deletion (best-effort; Qdrant's delete is
-        filter-based and does not report a count, so we scroll-count first).
-        """
+        """GDPR erasure — delete every field-memory point for a workspace: its Missions' (the ``workspace_id``
+        payload index, PRD-166 S1), then its rooms' (``room_workspace_id``, PRD-289 W3). Returns the count of
+        points that existed before deletion (best-effort; Qdrant's delete is filter-based and does not report a
+        count, so we scroll-count first)."""
         await self.ensure_shared_collection()
-        count = await self._count_by_filter(self._workspace_filter(str(workspace_id)))
-        await self._client.delete(
-            collection_name=SHARED_COLLECTION,
-            points_selector=FilterSelector(filter=self._workspace_filter(str(workspace_id))),
-        )
+        count = 0
+        for flt in (self._workspace_filter(str(workspace_id)), rooms_of_workspace_filter(str(workspace_id))):
+            count += await self._count_by_filter(flt)
+            await self._client.delete(collection_name=SHARED_COLLECTION, points_selector=FilterSelector(filter=flt))
         logger.warning("[Field] GDPR erased %d field-memory point(s) for workspace %s", count, workspace_id)
         return count
 
@@ -492,6 +490,7 @@ class VectorFieldSharedContext(SharedContextPort):
         label: str,
         query_vector: Optional[list[float]] = None,
         record_access: bool = True,
+        log_query: bool = True,  # False: the query's words stay out of the log (a room's search)
     ) -> list[dict[str, Any]]:
         await self.ensure_shared_collection()
         top_k = top_k or config.FIELD_QUERY_TOP_K
@@ -548,7 +547,7 @@ class VectorFieldSharedContext(SharedContextPort):
             "[Field] Query %s results=%d top_score=%.4f query=%s",
             label, len(top_results),
             top_results[0]["score"] if top_results else 0.0,
-            query[:60],
+            query[:60] if log_query else "(not logged)",
         )
         return top_results
 

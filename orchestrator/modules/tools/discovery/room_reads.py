@@ -22,13 +22,16 @@ and the platform executor reads the mark, never a parameter the model can write:
   every uploaded spreadsheet, whatever its team or person limit). Below the tools, the volume's client
   (``core.workspace_client.kept_from_a_room``) refuses every read, write and command in a room, whoever calls
   it, and an app action whose params name a workspace file is refused (``core.composio.room_files``).
+* **The room's own field** (``KEPT_IN_THE_ROOMS_FIELD``, Wave 3): the field tools read and write the field of
+  the room the mark names, and no other (``handlers_room_field``).
 * **Read as no one** (``read_as_the_room`` in ``_server_params``): a call that reads more for the person
   driving the turn than for anyone else (a card's send-backs, ``platform_get_task``; the chat history,
   ``platform_search_chat_history``, which reads the room itself by the mark) is handed no person; in a room's
   later run, no call is handed one.
 * **Work set from the room's live turn** (``STARTED_FROM_A_LIVE_TURN``): a scheduled task, or a report-only Watch
   on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
-  ``room_watches``), and is refused in a later run, which starts no more work.
+  ``room_watches``), and is refused in a later run, which starts no more work. So is an agent's ask of another
+  agent of the room, and its answer (PRD-289 Wave 2, ``handlers_room_asks``).
 * **A later run reads and reports** (``LATER_READS_ONLY``): in a room's later run an allowed action runs only when
   it is on ``READ_IN_A_LATER_RUN``, by the action's name: reads of the workspace's own rows and stores that ask no
   service outside the install but the model provider and wait for nothing. Every other action, a registry read
@@ -77,6 +80,8 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_template_schema", "platform_get_brand_kit", "platform_get_social_post",
     "platform_list_social_posts", "platform_get_social_plan", "platform_get_social_plan_slots",
     "platform_get_social_history",
+    # the agents of this room another agent may ask (PRD-289 Wave 2: the room's roster only)
+    "platform_find_agent",
     # usage, cost, analytics and the floor: workspace aggregates
     "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_get_workspace_info",
     "platform_workspace_stats", "platform_fleet_status", "platform_get_success_rate", "platform_get_completion_time",
@@ -108,10 +113,10 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_web_fetch", "platform_web_search", "platform_query_data", "platform_get_intake_status",
     # reports and deliverables (a file's content comes back without it: the volume is not read in a room)
     "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables", "platform_get_deliverable",
-    # the board, schedules, Missions, Watches and the Mission field: reads
+    # the board, schedules, Missions and Watches: reads
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
-    "platform_get_watch", "platform_field_query", "platform_field_stability",
+    "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",
     # Shopify and CodeGraph: reads, and syncs and indexes run inside the call
@@ -124,7 +129,13 @@ ALLOWED_IN_A_ROOM = frozenset({
 # Knowledge Graph (``modules.knowledge.room_graph``), the memory search (``seen_in_a_room``) and the reads
 # handed no person (``READ_AS_NO_ONE``).
 READ_AS_NO_ONE = frozenset({"platform_get_task", "platform_search_chat_history"})
-NARROWED_IN_A_ROOM = READ_AS_NO_ONE | frozenset({
+# PRD-289 W3: the field tools work on the room's own field and no other: the room is the mark's, never a param
+# (``handlers_room_field``). A write into it is room content kept in the room's own store, so it is allowed in
+# a room even though a room's turn writes no memory. A room's summary (US-302) is kept there too, and is refused
+# on any other turn by its handler.
+KEPT_IN_THE_ROOMS_FIELD = frozenset({"platform_field_query", "platform_field_inject", "platform_field_stability",
+                                     "platform_room_summary"})
+NARROWED_IN_A_ROOM = READ_AS_NO_ONE | KEPT_IN_THE_ROOMS_FIELD | frozenset({
     "platform_list_documents", "platform_read_document", "platform_grep_documents", "platform_search_documents",
     "platform_search_memory", "platform_query_graph", "platform_graph_neighbors", "platform_graph_impact",
     "platform_graph_stats", "platform_graph_path",
@@ -143,7 +154,10 @@ KEPT_OUT_OF_A_ROOM = frozenset({
 # sets and cancels none: no chains.
 STARTED_FROM_A_LIVE_TURN = frozenset({"platform_schedule_task", "platform_cancel_scheduled_task",
                                       # a report-only Watch on a board ticket (``room_watches``)
-                                      "platform_create_watch", "platform_cancel_watch"})
+                                      "platform_create_watch", "platform_cancel_watch",
+                                      # an agent asking another agent of the room, and answering it (PRD-289
+                                      # Wave 2, ``handlers_room_asks``): from the live turn only, never a later run
+                                      "platform_ask_agent", "platform_reply_to_ask"})
 # Refused: the graph's communities (their titles and summaries describe documents a room may not read).
 NOT_READ_IN_A_ROOM = frozenset({"platform_graph_communities"})
 # Refused: reads whose answer can cross the room's rule: the workspace's chats (the activity feed; a Mission's
@@ -174,14 +188,14 @@ STARTS_WORK_ELSEWHERE = frozenset({
     "platform_submit_social_post", "platform_ask_human", "platform_codegraph_set_auto_reindex",
 })
 # Refused: what changes what later work does on its own: instructions kept where a later run follows them (an
-# agent's, a skill, a Playbook and its steps, a template, the brand kit, the Socials topics, onboarding, a
-# Mission's field, blueprints, routing rules, a channel's set-up, the public widget), and the settings,
-# assignments and installs later runs read.
+# agent's, a skill, a Playbook and its steps, a template, the brand kit, the Socials topics, onboarding,
+# blueprints, routing rules, a channel's set-up, the public widget), and the settings, assignments and installs
+# later runs read.
 KEPT_FOR_LATER_RUNS = frozenset({
     "platform_create_agent", "platform_update_agent", "platform_add_playbook_step", "platform_update_playbook_step",
     "platform_create_workspace_skill", "platform_update_skill", "platform_update_brand_kit",
     "platform_save_approved_brand_kit", "platform_add_social_topics", "platform_update_onboarding",
-    "platform_field_inject", "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
+    "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
     "platform_change_module_page",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
@@ -482,7 +496,7 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",

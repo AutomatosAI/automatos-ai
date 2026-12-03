@@ -114,6 +114,9 @@ ALLOW_LIST: Set[str] = {
     # field and reinforces the ones it returns, creating the field on first use; it
     # changes no agent, ticket or member.
     "platform_field_query",
+    # PRD-289 W3 US-302: keeps a summary in the room's own shared field, the room the turn's mark names
+    # (refused outside a room's turn); no agent, ticket or member to scope.
+    "platform_room_summary",
     # PRD-268 US-C03b: writes only a proactive_suggestions row, in the check-in lane (the
     # handler refuses any call that is not a check-in's); no agent, ticket or member to scope.
     "platform_suggest_next_step",
@@ -121,6 +124,13 @@ ALLOW_LIST: Set[str] = {
     # follow-up row (the person and the chat are server-side); no agent, ticket or member to scope.
     "platform_schedule_follow_up",         # writes only the caller's own follow-up row
     "platform_cancel_follow_up",           # writes only the caller's own follow-up row
+    # PRD-289 Wave 2: an agent asking another agent of the room its live turn answers in, and
+    # answering an ask addressed to it there. The handler refuses any call outside a room's live
+    # turn; the room, the caller and the person come from the turn's mark, and the asked agent
+    # must be an active member of that room. Each writes only a message in that room and its
+    # agent_asks row; no agent, ticket or member is changed.
+    "platform_ask_agent",
+    "platform_reply_to_ask",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

@@ -1,13 +1,15 @@
 """What the room routes answer (PRD-289 Wave 1, US-103, US-104): one shape for each thing, used by every
 route that shows it.
 
-* A message: ``{id, role, author, mentions, replyTo, parts, attachments, source, createdAt}``. ``author``
+* A message: ``{id, role, author, mentions, replyTo, parts, attachments, source, createdAt, ask}``. ``author``
   is ``{type: "user" | "agent", id, name}``, or null when the author is gone (or the message has none).
-  ``mentions`` is the server-checked list, ``[]`` for none.
+  ``mentions`` is the server-checked list, ``[]`` for none. ``ask`` is the agent's ask the message is
+  (``services.rooms.ask_views``, PRD-289 Wave 2), null for every other message.
 * A member: ``{type: "user" | "agent", id, name, role, addedAt}``.
-* A room: ``{id, title, roomKind, createdAt, updatedAt, myRole, members, memberCount, peopleCount,
-  agentCount}``; in the caller's list, a summary without ``members`` and with ``lastMessage``
-  (``{id, author, text, createdAt}`` or null).
+* A room: ``{id, title, roomKind, createdAt, updatedAt, myRole, myMuted, members, memberCount,
+  peopleCount, agentCount}``; in the caller's list, a summary without ``members`` and with
+  ``lastMessage`` (``{id, author, text, createdAt}`` or null). ``myMuted`` (PRD-289 Wave 4, D12) is
+  whether the caller muted the room: false for a caller who is no member.
 
 Times are ISO strings with an explicit offset (``core.utils.timestamps.utc_iso``).
 """
@@ -47,8 +49,9 @@ def author_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[in
     return None
 
 
-def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> Dict[str, Any]:
-    """A room message as every room route shows it."""
+def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str],
+                 ask: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A room message as every room route shows it; ``ask`` is the ask it is, if any."""
     reply_to = getattr(row, "reply_to_message_id", None)
     return {
         "id": str(row.id),
@@ -60,6 +63,7 @@ def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[i
         "attachments": row.attachments or [],
         "source": row.source,
         "createdAt": utc_iso(row.created_at),
+        "ask": ask,
     }
 
 
@@ -79,22 +83,25 @@ def _counts(people: int, agents: int) -> Dict[str, int]:
     return {"memberCount": people + agents, "peopleCount": people, "agentCount": agents}
 
 
-def room_view(room: Any, roster: Roster, my_role: Optional[str]) -> Dict[str, Any]:
+def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool = False) -> Dict[str, Any]:
     """A room with its members, as the caller sees it (``my_role`` None for a manager who is no member)."""
     return {
         "id": str(room.id), "title": room.title, "roomKind": room.room_kind,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
+        "myMuted": bool(my_muted),
         "members": [member_view(entry) for entry in roster.entries],
         **_counts(len(roster.people), len(roster.agents)),
     }
 
 
-def room_summary(room: Any, my_role: str, members: Sequence[Any], last: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def room_summary(room: Any, my_role: str, members: Sequence[Any], last: Optional[Dict[str, Any]],
+                 my_muted: bool = False) -> Dict[str, Any]:
     """A room in the caller's list: its counts (of ``members``, shown memberships) and latest message."""
     agents = sum(1 for row in members if row.agent_id is not None)
     return {
         "id": str(room.id), "title": room.title, "roomKind": room.room_kind,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
+        "myMuted": bool(my_muted),
         **_counts(len(members) - agents, agents), "lastMessage": last,
     }
 

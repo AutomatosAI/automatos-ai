@@ -4,13 +4,15 @@
  * PRD-289 Wave 1 (US-108) — the open room's messages, oldest first. "Load earlier" asks the page before the oldest one
  * held (`before`). The list follows the newest message as it lands or as a reply is written, while the reader is at
  * the bottom (or has just written it); it stays put while they read further up, and while older pages are added above.
- * When another person's mention has an agent answering (`turnInFlight`), a line says so.
+ * When another person's mention has an agent answering (`turnInFlight`), a line says so. An ask between agents and its
+ * answer (PRD-289 Wave 2, D14) are each one line in their place (room-ask-line.tsx); every other message is drawn whole.
  */
 import { useEffect, useRef } from 'react'
 import { Loader2, MessagesSquare } from 'lucide-react'
 import { EmptyState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import type { RoomMessageView } from '@/lib/rooms/message-view'
+import { RoomAskLine } from './room-ask-line'
 import { RoomMessageItem } from './room-message'
 
 export const LOAD_EARLIER = 'Load earlier messages'
@@ -71,7 +73,7 @@ export function RoomMessageList({ views, hasMore, loadingEarlier, onLoadEarlier,
       ) : (
         <ol className="space-y-1" aria-label="Messages">
           {views.map((view) => (
-            <RoomMessageItem key={view.id} view={view} />
+            view.line ? <RoomAskLine key={view.id} view={view} /> : <RoomMessageItem key={view.id} view={view} />
           ))}
         </ol>
       )}

@@ -252,7 +252,8 @@ def test_get_with_no_rows_shows_the_six_push_rows_on_and_the_push_types_map(ws, 
 
     body = _get(make_client(ctx))
 
-    assert len(PUSH_SWITCH_EVENTS) == 9  # PRD-286 W5 added app_sign_in_expired, PRD-287 W4 model_stopped_working
+    # PRD-286 W5 added app_sign_in_expired, PRD-287 W4 model_stopped_working, PRD-289 W4 room_mention
+    assert len(PUSH_SWITCH_EVENTS) == 10
     assert _switches(body) == dict.fromkeys(PUSH_SWITCH_EVENTS, True)
     assert body["push_types"] == {
         "needs_answer": ["question_pending", "approval_pending", "mission_plan_ready", "app_sign_in_expired",
@@ -260,6 +261,7 @@ def test_get_with_no_rows_shows_the_six_push_rows_on_and_the_push_types_map(ws, 
         "review": ["review_pending"],
         "auto_message": ["auto_message"],
         "suggestion": ["suggestion_ready"],
+        "room_mention": ["room_mention"],
         "digest": ["daily_digest"],
     }
     assert {key: tuple(events) for key, events in body["push_types"].items() if key != "digest"} == dict(PUSH_TYPE_EVENTS)

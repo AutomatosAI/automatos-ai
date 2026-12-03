@@ -80,7 +80,9 @@ KNOWN_CAPABILITIES = {"push", "spoken_mode", "voice_live", "mobile_theme", "repo
                       # PRD-288 D22: this install serves a menu and modules.
                       "menu", "modules",
                       # PRD-288 §11.8: a module's records and its described pages.
-                      "module_records", "module_pages"}
+                      "module_records", "module_pages",
+                      # PRD-289 W4 US-401: rooms, while ROOMS_ENABLED is on.
+                      "rooms"}
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE", "DSN")
 PUBLIC_KEY_SETTING = "CLERK_PUBLISHABLE_KEY"
 
@@ -437,6 +439,7 @@ def test_capabilities_are_the_mapped_names_and_only_known_ones(client, saas, mon
     monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
     monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", True)
     monkeypatch.setattr(config, "VOICE_TTS_FIRST_CLAUSE", True)
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)  # PRD-289 W4: rooms are listed only while on
 
     capabilities = _document(client)["capabilities"]
 
@@ -527,6 +530,7 @@ def test_with_both_first_audio_switches_off_the_document_lists_what_it_did(clien
     monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
     monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", False)
     monkeypatch.setattr(config, "VOICE_TTS_FIRST_CLAUSE", False)
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)  # PRD-289 W4: rooms are listed only while on
 
     capabilities = _document(client)["capabilities"]
 

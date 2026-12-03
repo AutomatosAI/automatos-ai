@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import declared_attr
 
@@ -146,6 +146,9 @@ class ChatMember(Base):
     # clock_timestamp(), not now(): members added in one transaction keep the order they were added in.
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp())
     left_at = Column(DateTime(timezone=True), nullable=True)
+    # PRD-289 Wave 4 (D12): the member muted the room, so a mention of them sends no push. A membership
+    # added again is a new row, so it starts unmuted.
+    muted = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     __table_args__ = (
         CheckConstraint(ONE_MEMBER_CHECK, name=ONE_MEMBER_CHECK_NAME),

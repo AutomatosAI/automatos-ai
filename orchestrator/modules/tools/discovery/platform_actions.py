@@ -37,6 +37,7 @@ from .actions_board_tasks import register_board_task_actions
 from .actions_scheduling import register_scheduling_actions
 from .actions_reports import register_report_actions
 from .actions_field import register_field_actions
+from .actions_room_field import register_room_field_actions  # PRD-289 W3 US-302: a room's summary
 from .actions_blog import register_blog_actions
 from .actions_missions import register_mission_actions
 from .actions_mission_create import register_mission_create_action  # F242: check_each_step
@@ -73,6 +74,7 @@ from .actions_proactive import register_proactive_actions  # PRD-268 US-C03b: a 
 from .actions_brief import register_brief_actions  # PRD-268 US-C19d: the person's brief, in any chat
 from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: Auto's follow-ups, chat only
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
+from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
 
 
 def _register_documents_actions(registry: ActionRegistry) -> None:
@@ -114,13 +116,21 @@ def _register_marketplace_actions(registry: ActionRegistry) -> None:
 def _register_asking_actions(registry: ActionRegistry) -> None:
     """A run reaching a person: asking the owner (PRD-225), asking Auto mid-run (PRD-229), a
     check-in's suggestion (PRD-268 US-C03b), the person's brief (PRD-268 US-C19d), Auto's
-    follow-ups (PRD-268 US-C11c), and the answers Auto offers as taps (PRD-268 US-C12a)."""
+    follow-ups (PRD-268 US-C11c), the answers Auto offers as taps (PRD-268 US-C12a), and an agent
+    asking another agent of its room (PRD-289 Wave 2)."""
     register_asks_actions(registry)
     register_clarify_actions(registry)
     register_proactive_actions(registry)
     register_brief_actions(registry)
     register_follow_up_actions(registry)
     register_replies_actions(registry)
+    register_room_ask_actions(registry)
+
+
+def _register_field_actions(registry: ActionRegistry) -> None:
+    """The shared field's tools, and a room's summary kept in the room's own field (PRD-289 W3, US-302)."""
+    register_field_actions(registry)
+    register_room_field_actions(registry)
 
 
 def register_all_actions(registry: ActionRegistry) -> None:
@@ -141,7 +151,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_board_task_actions(registry)
     register_scheduling_actions(registry)
     register_report_actions(registry)
-    register_field_actions(registry)
+    _register_field_actions(registry)
     register_blog_actions(registry)
     register_mission_actions(registry)
     register_mission_create_action(registry)

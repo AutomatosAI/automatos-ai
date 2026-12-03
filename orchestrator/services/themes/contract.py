@@ -37,8 +37,10 @@ from typing import Any, Dict, NamedTuple, Optional, Tuple
 # contract stays 1.1.0.
 # Every card in every theme (SDK 1.6.0): cards.ReplyExtras, the host's cards under one of Auto's replies; the host
 # contract stays 1.1.0.
+# Rooms in the chat area (SDK 1.7.0, PRD-289 US-403): a message's optional author, a conversation's optional kind
+# and members; the host contract stays 1.1.0.
 THEME_HOST_VERSION = "1.1.0"
-SDK_VERSION = "1.6.0"
+SDK_VERSION = "1.7.0"
 
 # PRD-261 M-01 (host 1.1.0, plan §2.2.11): theme.json's optional "mobile" block, the data a phone draws a
 # theme from (services/themes/mobile_manifest.py checks it; frontend/lib/theme-host/mobile-manifest.ts is

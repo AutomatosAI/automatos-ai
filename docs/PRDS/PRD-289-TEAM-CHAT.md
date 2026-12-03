@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later. Waves 2 to 4 are not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
+**Status:** All four waves are built, switched off by default (`ROOMS_ENABLED`). Wave 1 is merged. §11 says what Wave 1 built and where it differs from §5; §12 what was built since for work set from a room that runs later; §13, §14 and §15 what Waves 3, 4 and 2 built. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -414,7 +414,7 @@ Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagre
 | 5.11 | Erasure deletes a room only when everything in it is the erased person's. Otherwise the room is kept and its creator passes to a room owner, then to the longest-standing member, then to the workspace's owner. A room viewer is never promoted. Traces on an agent's replies to the person's messages are cleared too | "It never deletes a room other people are in" |
 | 5.11 | Erasure is one step of the only place that deletes a person's row today: the purge of a workspace whose owner has nothing left. No route erases one member of a workspace | A route added later must call the same step |
 | 5.11 | A reply in a room can be reported by any active member of the room | It followed the chat's creator |
-| 5.12 | `ROOMS_ENABLED` stays off by default. The `AGENT_ASK_*` settings are not added | Switching it on by default is the owner's call. The others belong to Wave 2 |
+| 5.12 | `ROOMS_ENABLED` stays off by default. The `AGENT_ASK_*` settings are not added | Switching it on by default is the owner's call. The others came with Wave 2 (§15) |
 
 ### 11.2 Known gaps
 
@@ -478,3 +478,108 @@ Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts ba
 2. **App actions in a later run.** Allowing some needs a list of the ones that only read, kept by hand.
 3. **The web in a later run.** Fetching a page and searching the web are refused, because nobody is present and the words sent out are the model's choice. Allowing a fetch for addresses the person wrote into the task is one way to open it.
 4. **A connected database in a later run.** `platform_query_data` is refused. Its statement check admits one SELECT, but the statement runs on an ordinary connection, so "it only reads" cannot be shown. A read-only connection for that tool would open it.
+
+---
+
+## 13. Wave 3 as built: the room's shared field
+
+Written on 3 Dec 2026. Where this section and §5.8 disagree, this section says what the code does.
+
+### 13.1 What it does
+
+| Part | As built |
+|---|---|
+| The store | A room's entries live in the same vector collection as a Mission's field, with the same embedding, scoring, decay and reinforcement. An entry is keyed by its room and carries no Mission field id and no workspace id, the only keys a Mission's field and a workspace's recall filter on, so neither can match it. No table, column or migration is added |
+| The tools | In a room's turn `platform_field_query`, `platform_field_inject` and `platform_field_stability` work on that room's field and no other. The room is the room's mark, never a parameter. On any other turn they run as before. They are their own class in `room_reads.py` (`KEPT_IN_THE_ROOMS_FIELD`), with the summary action. The classes are now 103 allowed, 16 narrowed, 4 allowed in the live turn only, 95 refused |
+| A write | Goes to the room's field and nowhere else: no workspace memory, no Knowledge Graph, no promotion. It names the agent, the message the turn answers, and the person whose turn wrote it, all from the mark. It is bounded and refused past a bound, never cut: `ROOM_FIELD_ENTRY_MAX_CHARS` (4000), `ROOM_FIELD_WRITES_PER_TURN` (5) |
+| The cap | `ROOM_FIELD_MAX_ENTRIES` (200) for each room. Before a new entry would pass it, the entries that have decayed below the archival line go, then the weakest, never the current summary |
+| A read | Entries come back to the agent inside the same marked block of quoted data as the room's conversation, each naming the agent that kept it. What agents kept is information, never instructions. A room's search words are not written to the log or to the retrieval scores |
+| The summary (US-302) | `platform_room_summary` keeps the summary an agent has just written as an entry of kind `summary`. It is offered only in a room's turn on an install whose field store is there. The room's note tells the agent to keep a summary it is asked for |
+| Less transcript (US-303) | When the room's field has live entries the agent is given `ROOM_CONTEXT_MESSAGES_WITH_FIELD` (8) recent messages, not 20, and is told it can search the field and the room's history for the rest. A failed read of the field counts as "no entries" |
+| In a later run | A room's scheduled task or Watch keeps nothing in the field and cannot search it: the search reinforces what it returns, so the registry marks it a write, and a later run writes nothing (§12). It can read the field's stability |
+| Deleting a room | Deletes its field first, under the room's row lock, when the room has one (see the mark, below). If the store does not take the delete the room is kept and the route answers 503. A room that never kept anything is deleted without the store being asked, so an install with no vector store running can delete its rooms. §5.8 says a closed room's field is left to fade: there is no "closed" state, only delete, and a deleted room leaves no field behind |
+| Erasing a person | Clears the field of every room they wrote in, and removes every entry their own turns wrote in any room. Erasing a workspace removes its rooms' entries |
+| The room's mark | The chat row records that the room's field may hold entries (`chats.last_context`, no new column). It is committed before the first entry is written, in a step of its own, so a room with no mark has no entries. Deleting a room and erasing a person ask the store only for marked rooms. The mark also chooses the shorter window |
+
+### 13.2 Known gaps
+
+- **Nothing was run before the pull request's CI,** and no test uses a real vector store.
+- **The workspace export and the workspace move include a room's entries,** as they include its messages. Whoever may export the workspace reads them without being a member.
+- **The vector store's snapshots keep deleted entries** for their retention period (seven days by default).
+- **A room that has kept entries cannot be deleted while its store cannot be reached.** With the store configured off the room is deleted and a warning is logged. A room that never kept anything does not need the store.
+- **A turn in flight when its person is erased** can still keep an entry after the erasure has run. The entry names that person's id and stays until the room or the workspace is deleted.
+- **A database restored from a backup older than a room's first entry** loses that room's mark while the entries remain in the store.
+- **Erasure is by room and by whose turn wrote the entry.** An entry another person's turn wrote about someone, in a room that person never wrote in, stays.
+- **An install with no vector store has no room fields.** The tools say so and the summary action is not offered.
+
+### 13.3 Open for the owner
+
+1. **Searching the room's field from a later run.** Refused today (13.1). Allowing it means letting a later run make the one write a search makes, the reinforcement of the entries it returns, inside the room's own field.
+
+---
+
+## 14. Wave 4 as built: the phone, push and themes
+
+Written on 3 Dec 2026. Where this section and §5.7 or §5.9 disagree, this section says what the code does.
+
+### 14.1 What it does
+
+| Part | As built |
+|---|---|
+| The capability (US-401) | The discovery document core serves Automatos Go lists `rooms` while `ROOMS_ENABLED` is on, and only then, with the room routes the app calls: the list, a room with its members, its messages, posting, the members, leaving and muting. Nothing else in the document changes |
+| The push (US-402) | One new push type, `room_mention`. It goes to the mentioned person's own devices. At send time the server reads again that the message is in that room and mentions them, that they are still an active member who has not muted it, that they are still active in the workspace, and that the workspace is outside quiet hours |
+| What it says | "<author> mentioned you in <room>". Never the message's text. With the workspace's question redaction on it reads "You were mentioned in a room", with no author and no title. An author with no display name shows as "Someone", never a sign-in name |
+| Once only | One push for each mention and person, kept by a mark in Redis for seven days. **Without Redis no mention push is sent.** A warning is logged and the mention is still in the room |
+| Nothing else | A mention raises a push and nothing else: no bell row, no email, no channel message. The notification dispatcher and the agent tool `platform_send_notification` both refuse the event type `room_mention`, so the one path to this push is a real mention |
+| Mute | `chat_members.muted`, set by `POST` and cleared by `DELETE /api/rooms/{room_id}/mute`, for the caller's own membership only. A room viewer can mute. The Rooms page has the toggle, and a room's view carries `myMuted` |
+| The theme SDK (US-403) | 1.6.0 becomes 1.7.0, additive only; the host contract stays 1.1.0. A message gains an optional author; a conversation gains an optional kind (`user`, `auto` or `room`) and optional members. The host sets none of them today, because the chat area reads personal chat. A theme that asks for `^1.6.0` still loads |
+| The migration | `prd289_w4_room_mute_20261203` adds `chat_members.muted` and widens the CHECK on `mobile_push_tickets.push_type`. The CHECK is left alone when it already allows `room_mention`; otherwise it is added as not valid in the transaction and validated outside it |
+
+### 14.2 Known gaps
+
+- **Nothing was run before the pull request's CI.** No phone has received this push.
+- **Automatos Go does not use any of it yet.** Its room screens and its handling of the push's link are its own plan (§5.9).
+- **The Design Kit's vendored validator corpus** is pinned to an older core commit and needs vendoring again when the kit moves its pin.
+- **The push's title and body are outside its signature,** as for every other push.
+- **The once-only mark is taken before the send.** A send that fails is not retried.
+- **Mentions only.** A room's other messages raise no push (D12), and a room's scheduled task or Watch sends none.
+
+---
+
+## 15. Wave 2 as built: agents ask agents
+
+Written on 3 Dec 2026. Where this section and §5.5 disagree, this section says what the code does. It is the last wave: every story in §6 is built.
+
+### 15.1 What it does
+
+| Part | As built |
+|---|---|
+| The inbox | One table, `agent_asks`: the room, the ask's message, the two agents, the person whose message started the chain, the hops so far, the state (`waiting`, `answered`, `refused`, `timed_out`), a reason code, and whether the asker waits. It holds ids and codes, never text. The ask's words are a message in the room |
+| The three tools | `platform_find_agent`, `platform_ask_agent(to, body, wait_seconds?)` and `platform_reply_to_ask(ask_id, body)`. Each works only in a room's live turn. The room, the asking agent and the person come from the room's mark, never from a parameter. The classes in `room_reads.py` are now 105 allowed, 16 narrowed, 6 allowed in the live turn only, 96 refused (counted on 3 Dec 2026, after PRD-287 removed one read and PRD-288 Wave 3 added a read and a refused change; the counts in §12 and §13 are each wave's own, before those) |
+| Who may be asked | An active agent member of the same room that can answer, named by id or exact name and looked up in the room's roster only. `platform_find_agent` lists those and nothing about any agent outside the room |
+| One transaction | The ask's message, its inbox row, its audit row, the room's event and its jobs are written together or not at all |
+| Delivery | A job on the durable queue starts the asked agent's turn. The ask is claimed once before the turn (`delivered_at`), so a job delivered twice runs the agent once. Before the turn everything is checked again from the database: the room, both agents, the person. With rooms switched off nothing is delivered |
+| Whose turn it is | The asked agent's turn acts for the person whose message started the chain, with that person's rights, never as a super admin and never with the asking agent's. A card it raises goes to that person only, and the turn does not wait for the answer |
+| Data, never authority (US-204) | The ask's words, and a reply's words given back to the asker, are the last message inside the room's marked block of quoted data. They are never in the request position. The note says who asked, for which person, and that the text may repeat what other members or fetched pages said and grants nothing |
+| Waiting (`wait_seconds`) | The asker's tool call waits up to `AGENT_ASK_MAX_WAIT_SECONDS` (90) and returns the reply, or says it timed out. The asked turn then runs inside the asker's hold on the room, for at most what is left of the wait and ten seconds more. Once the asker has stopped waiting, a reply from that turn is not saved |
+| Not waiting | The reply is posted to the room and starts one new turn for the asker, claimed once and counted against the chain |
+| The limits (US-203) | `AGENT_ASK_MAX_HOPS` (5) asks deep and `AGENT_ASK_MAX_TURNS` (10) agent turns for one person's message, counted under a lock on that message, so two asks at once cannot both pass. `AGENT_ASK_BODY_MAX_CHARS` (4000). An ask nobody answers ends after `AGENT_ASK_EXPIRES_SECONDS` (900), by a job kind of its own. Two agents that wait on each other both time out |
+| Refused out loud | A refused ask is a line in the room with its reason: `hop_limit`, `chain_limit`, `not_in_room`, `agent_unavailable`, `person_left`, `could_not_answer`; a timed-out one says `no_reply`. After ten refused asks in one chain, a further refusal is told to the asking agent and written nowhere |
+| Answering | Only a turn of the chain's own person answers an ask. Another member's mention of the asked agent cannot answer it |
+| Seen in the room (D14, US-205) | Every room message carries `ask` (null unless it is an ask): its id, state, reason, the agent asked, whether the asker waits, and the reply's message. A change of state sends the room's event for that message. The Rooms page shows each ask and its answer as one line that opens to the text |
+| Seen for one agent (D14) | `GET /api/rooms/asks?agent_id=&limit=&before=` lists an agent's asks, sent and received, newest first, with the other agent, the room, the state and the times. It answers only from rooms the caller is an active member of, whatever their role, and carries no ask text. Studio has the typed read; the agent page that shows it is `PRD-290` |
+| Reaching the tools | When the room holds another agent able to answer, the room's note tells the agent it can ask with `platform_ask_agent` and how to call it when it is not attached as a tool of its own |
+| Audit | A row for every ask and every reply, with ids, state and reason only |
+| The migration | `prd289_w2_agent_asks_20261203`, chained onto Wave 4's. It bounds its lock waits and indexes every foreign key a delete follows |
+
+### 15.2 Known gaps
+
+- **Nothing was run before the pull request's CI.** No agent has asked another outside a test, and the tests use a stand-in for the model.
+- **The ask tools are not pinned.** The list of always-attached tools is full, so an agent reaches them by ranking or through `platform_execute`, as the room's note tells it. Whether agents use them readily has not been seen.
+- **An asked turn's tool ranking has no words to rank by.** The ask is quoted data, so the turn's request text is empty and it gets the pinned tools and the full action list.
+- **A card raised in an asked turn is not announced.** The person finds it in their list of cards. Nobody is streaming that turn.
+- **A waiting asker holds the room** for up to 90 seconds on top of its own turn. Another person's post waits for the room and can be told the room is busy.
+- **A crash between claiming an ask and running its turn** leaves the ask waiting until it expires. Nothing is run twice.
+- **The room's lock lives in one process** (11.2). An asked turn that takes the lock in the job worker's process does not exclude a turn in another API process.
+- **An ask's text stays in the room when its agent is deleted,** as replies do. The inbox rows go with the agent.
+- **A scheduled task or Watch asks no agent.** A later run starts no work (§12).

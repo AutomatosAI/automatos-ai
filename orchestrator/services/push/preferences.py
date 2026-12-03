@@ -3,7 +3,7 @@
 A push switch is a ``notification_preferences`` row with destination ``push`` (K7): the
 fan-out reads it at send time (``fanout.eligible_devices``: the person's row, else the
 workspace's), and the dispatcher never delivers it, so a push row never costs the bell row.
-The app has four switches, one per push type, and the daily digest's; ``PUSH_TYPES`` maps
+The app has five switches, one per push type, and the daily digest's; ``PUSH_TYPES`` maps
 each to the events its rows are for, and ``GET /api/notification-preferences`` returns that
 map as ``push_types``:
 
@@ -14,10 +14,12 @@ map as ``push_types``:
 * ``auto_message``: auto_message
 * ``suggestion``: suggestion_ready (PRD-268 K9, derived from ``PUSH_TYPE_EVENTS`` like the
   others; the push itself ships off behind ``config.SUGGESTION_PUSH_ENABLED``)
+* ``room_mention``: room_mention (PRD-289 Wave 4, US-402): a person mentioned in a room. Like the
+  digest's, its rows are only ever push rows: a mention makes no bell row and no other delivery.
 * ``digest``: daily_digest, the per-person digest switch (K12). The digest itself is posted
   as Auto's message and pushed as ``auto_message``.
 
-No row means on, so GET shows an enabled ``push`` row for each of those nine events that has
+No row means on, so GET shows an enabled ``push`` row for each of those ten events that has
 no push row yet (``with_push_defaults``).
 
 The contract for the app: ``PUT /api/notification-preferences`` replaces ALL of the caller's
@@ -25,8 +27,8 @@ rows for each event_type it names (``bulk_update_preferences``' rule). To change
 the app sends every row GET returned for that event, the push row changed among them, never
 the push row alone: the push row alone deletes the caller's other rows for that event.
 
-A PUT may hold a ``push`` row for those nine events only, and a ``daily_digest`` row only as a
-push row (``push_row_allowed``; the request model answers 422 otherwise).
+A PUT may hold a ``push`` row for those ten events only, and a ``daily_digest`` or ``room_mention``
+row only as a push row (``push_row_allowed``; the request model answers 422 otherwise).
 
 Pure: no DB, no config, no logging.
 """
@@ -35,7 +37,7 @@ from __future__ import annotations
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 
-from services.push.payload import FOLLOWS_SWITCH, PUSH_EVENT_TYPES, PUSH_TYPE_EVENTS
+from services.push.payload import FOLLOWS_SWITCH, PUSH_EVENT_TYPES, PUSH_TYPE_EVENTS, ROOM_MENTION
 
 # K7: the destination that is a push switch, never a delivery.
 PUSH_DESTINATION = "push"
@@ -47,22 +49,26 @@ PUSH_TYPES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     **PUSH_TYPE_EVENTS,
     DIGEST: (DAILY_DIGEST_EVENT,),
 })
-# Every event a push row may name, in PUSH_TYPES' order: the eight push events and the digest.
+# Every event a push row may name, in PUSH_TYPES' order: the nine push events and the digest.
 PUSH_SWITCH_EVENTS: tuple[str, ...] = tuple(event for events in PUSH_TYPES.values() for event in events)
+# The events whose rows are only ever push rows: neither has a delivery of its own.
+PUSH_ROW_ONLY_EVENTS: frozenset[str] = frozenset({DAILY_DIGEST_EVENT, ROOM_MENTION})
 
 PUSH_ROW_REFUSED = (
-    "A 'push' row is only for {events}, and a '" + DAILY_DIGEST_EVENT + "' row only a 'push' row: {refused}"
+    "A 'push' row is only for {events}, and a '" + DAILY_DIGEST_EVENT + "' or '" + ROOM_MENTION
+    + "' row only a 'push' row: {refused}"
 )
 
 
 def push_row_allowed(event_type: str, destination: str) -> bool:
     """May a PUT hold this row? A push row names a push event or the digest (K7, K12).
 
-    A ``daily_digest`` row is only ever a push row: the digest is never a bell row of its own.
+    A ``daily_digest`` or ``room_mention`` row is only ever a push row (``PUSH_ROW_ONLY_EVENTS``): the
+    digest is never a bell row of its own, and a room mention has no bell row or other delivery.
     """
     if destination == PUSH_DESTINATION:
         return event_type in PUSH_EVENT_TYPES or event_type == DAILY_DIGEST_EVENT
-    return event_type != DAILY_DIGEST_EVENT
+    return event_type not in PUSH_ROW_ONLY_EVENTS
 
 
 def refused_message(refused: Sequence[str]) -> str:
@@ -103,6 +109,7 @@ __all__ = [
     "DAILY_DIGEST_EVENT",
     "DIGEST",
     "PUSH_DESTINATION",
+    "PUSH_ROW_ONLY_EVENTS",
     "PUSH_SWITCH_EVENTS",
     "PUSH_TYPES",
     "push_row_allowed",

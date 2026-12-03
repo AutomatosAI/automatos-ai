@@ -1,6 +1,11 @@
 {
   "_comment": "Config deletion guard (tests/test_config_surface_guard.py). NAMES ONLY \u2014 never values. Regenerate: python3 scripts/regen_config_surface.py",
   "settings": [
+    "AGENT_ASK_BODY_MAX_CHARS",
+    "AGENT_ASK_EXPIRES_SECONDS",
+    "AGENT_ASK_MAX_HOPS",
+    "AGENT_ASK_MAX_TURNS",
+    "AGENT_ASK_MAX_WAIT_SECONDS",
     "AGENT_HEARTBEAT_MAX_TOOL_ITERATIONS",
     "AGENT_MATCH_SIGNAL_TIMEOUT_SECONDS",
     "AGENT_OPT_WORKER_TOKEN",
@@ -523,6 +528,10 @@
     "REQUIRE_AUTH",
     "ROOMS_ENABLED",
     "ROOM_CONTEXT_MESSAGES",
+    "ROOM_CONTEXT_MESSAGES_WITH_FIELD",
+    "ROOM_FIELD_ENTRY_MAX_CHARS",
+    "ROOM_FIELD_MAX_ENTRIES",
+    "ROOM_FIELD_WRITES_PER_TURN",
     "ROOM_MAX_AGENT_MEMBERS",
     "ROOM_MAX_MEMBERS",
     "ROOM_MAX_MENTIONS_PER_MESSAGE",

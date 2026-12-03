@@ -12,6 +12,9 @@ event happened, so a member removed (or made a viewer) in between receives nothi
   workspace; without a named person, to nobody.
 * ``suggestion`` (PRD-268 K9) goes to the person the suggestion is for, by the same rule as
   ``auto_message``: only while they still belong; without a named person, to nobody.
+* ``room_mention`` (PRD-289 Wave 4, US-402) goes to the person mentioned, only while they still
+  belong and their role reads rooms (``rooms:read``); without a named person, to nobody. Whether
+  they are still in the room, muted it or wrote the message is ``services.push.room_rules``'.
 
 A workspace's people are its active ``workspace_members`` rows plus ``workspaces.owner_id``
 (always an owner), read by ``users.id`` in one query; a deactivated account receives
@@ -32,14 +35,15 @@ from config import config
 from core import editions
 from core.auth.workspace_admin import WORKSPACE_ADMIN_ROLES, WORKSPACE_ANSWERER_ROLES
 from modules.policy.roles import WorkspaceRole, workspace_has_permission
-from services.push.payload import NEEDS_ANSWER, SUGGESTION
+from services.push.payload import NEEDS_ANSWER, ROOM_MENTION, SUGGESTION
 
 REVIEW = "review"
 AUTO_MESSAGE = "auto_message"
 REVIEW_PERMISSION = "missions:update"
+READ_ROOMS_PERMISSION = "rooms:read"
 OWNER_ROLE = WorkspaceRole.OWNER.value
 # The push types for the one person they name: without a person they reach nobody.
-NAMED_PERSON_TYPES = frozenset({AUTO_MESSAGE, SUGGESTION})
+NAMED_PERSON_TYPES = frozenset({AUTO_MESSAGE, SUGGESTION, ROOM_MENTION})
 
 # Everyone who belongs to :ws with the role they hold there, or only :uid when it is given.
 # The owner column and the local operator (when :local) count as owners. A deactivated
@@ -69,6 +73,10 @@ def _reviews(role: str) -> bool:
     return workspace_has_permission(role, REVIEW_PERMISSION)
 
 
+def _reads_rooms(role: str) -> bool:
+    return workspace_has_permission(role, READ_ROOMS_PERMISSION)
+
+
 def _belongs(role: str) -> bool:
     """Any role at all: the person is still in the workspace."""
     return True
@@ -80,6 +88,7 @@ ROLE_RULES: Mapping[str, Callable[[str], bool]] = MappingProxyType({
     REVIEW: _reviews,
     AUTO_MESSAGE: _belongs,
     SUGGESTION: _belongs,
+    ROOM_MENTION: _reads_rooms,
 })
 
 
@@ -103,7 +112,8 @@ def recipients(db: Session, workspace_id: Any, push_type: str, user_id: Optional
     """The ``users.id`` of everyone in the workspace this push type may reach, sorted.
 
     With ``user_id``: that person only, if they still belong and their role allows it.
-    ``auto_message`` or ``suggestion`` without a person, and an unknown push type, reach nobody.
+    A push type for one named person (``NAMED_PERSON_TYPES``) without a person, and an unknown push
+    type, reach nobody.
     """
     rule = ROLE_RULES.get(push_type)
     if rule is None or (push_type in NAMED_PERSON_TYPES and user_id is None):

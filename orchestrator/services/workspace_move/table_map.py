@@ -85,6 +85,8 @@ _MOVED = (
     moved("pinned_documents", CHATS, "Documents pinned to a chat."),
     moved("chat_members", CHATS, "A room's members (PRD-289): its people and agents, their roles, who added "
           "them and when they left."),
+    moved("agent_asks", CHATS, "A room's asks between agents (PRD-289 Wave 2): who asked whom, by which message, "
+          "its reply, the person's message that started it, and its state."),
     child("votes", "chats", "chat_id", CHATS, "Thumbs up and down on messages."),
     # ── Deliverables ────────────────────────────────────────────────────────
     moved("deliverables", DELIVERABLES, "Deliverables; each file goes in files/ by content hash."),

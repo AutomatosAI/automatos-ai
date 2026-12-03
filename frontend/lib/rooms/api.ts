@@ -5,6 +5,7 @@
  */
 import { apiClient } from '@/lib/api-client'
 import type {
+  AgentAsksPage,
   CreateRoomInput,
   MemberType,
   NewRoomMember,
@@ -67,10 +68,31 @@ export function leaveRoom(roomId: string): Promise<{ left: boolean; newOwnerUser
   return apiClient.post<{ left: boolean; newOwnerUserId: number | null }>(`${roomPath(roomId)}/leave`)
 }
 
+/** PRD-289 Wave 4 (D12): mute the room for this person only, so a mention of them sends no push; idempotent. */
+export function muteRoom(roomId: string): Promise<{ muted: boolean }> {
+  return apiClient.post<{ muted: boolean }>(`${roomPath(roomId)}/mute`)
+}
+
+/** Unmute the room for this person; idempotent. */
+export function unmuteRoom(roomId: string): Promise<{ muted: boolean }> {
+  return apiClient.delete<{ muted: boolean }>(`${roomPath(roomId)}/mute`)
+}
+
 /** Messages holding the words, newest first, over the person's rooms only. */
 export async function searchRooms(words: string): Promise<readonly RoomSearchResult[]> {
   const answer = await apiClient.get<{ results: RoomSearchResult[] }>(`${ROOMS_PATH}/search?q=${encodeURIComponent(words)}`)
   return answer?.results ?? []
+}
+
+export const AGENT_ASKS_PATH = `${ROOMS_PATH}/asks`
+
+/**
+ * PRD-289 Wave 2 (D14) — one agent's asks, sent and received, from the rooms the person is a member of only; with
+ * `before`, the page older than that cursor (`nextBefore`). For the agent page; the Rooms page does not read it.
+ */
+export function listAgentAsks(agentId: number, before: string | null = null): Promise<AgentAsksPage> {
+  const query = `agent_id=${encodeURIComponent(String(agentId))}${before ? `&before=${encodeURIComponent(before)}` : ''}`
+  return apiClient.get<AgentAsksPage>(`${AGENT_ASKS_PATH}?${query}`)
 }
 
 /** Stop the replies to one saved message of the person's own (the turns lane's route; the answer is chat's cancel's). */

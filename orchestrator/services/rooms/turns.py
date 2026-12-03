@@ -15,7 +15,9 @@ Each agent's turn:
   (``StreamingChatService.stream_response_with_agent``, with ``chat_id`` the room's id and ``user_id`` the
   asker), its reply's id announced on its ``chat-id`` frame (``consumers.chatbot.reply_id``);
 * runs under the room's mark (``core.security.room_turn``): reads follow the room, actions follow the asker;
-* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history;
+  it may keep a few entries in the room's field, each naming the person's message (``services.rooms.field_turn``);
+* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history; a shorter
+  window of it when the room's field holds entries (``services.rooms.field.field_has_entries``);
 * saves its reply, and a failure's note, as the agent, answering the person's message, in the INSERT
   (``RoomReplies`` over ``services.rooms.messages.agents_chat_service``), and emits the room's event for
   each (``notify_room_event``): every reply emits, the one its asker is watching included;
@@ -47,10 +49,13 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
 from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
+from services.rooms.field import field_has_entries
+from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
+from services.rooms.one_transaction import HeldOpen
 from services.rooms.roster import Roster, asker_may_post, room_roster
-from services.rooms.turn_input import Asked, room_turn_messages
+from services.rooms.turn_input import MENTIONED, Asked, new_mark, room_turn_messages
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +79,11 @@ class AgentCall:
 
 @dataclass(frozen=True)
 class RoomTurnPlan:
-    """What the detached turns need: plain values, never the request's session."""
+    """What the detached turns need: plain values, never the request's session. ``message_id`` is the message
+    the turns answer. For a turn another agent's ask started (PRD-289 Wave 2), ``ask_id`` is that ask and
+    ``ask_role`` says how the turn is told of it (``turn_input.ASKED``, or ``turn_input.ANSWERED`` for the
+    asker's turn a late reply started); both None for a mention. ``ask_waits``: the ask's asker waits for the
+    reply inside its own turn, so the reply is saved only while the ask still waits (``RoomReplies``)."""
 
     workspace_id: str
     room_id: str
@@ -82,6 +91,9 @@ class RoomTurnPlan:
     asker_id: int
     asker_is_super_admin: bool
     agents: Tuple[AgentCall, ...]
+    ask_id: Optional[str] = None
+    ask_role: Optional[str] = None
+    ask_waits: bool = False
 
 
 class Progress:
@@ -100,13 +112,20 @@ class Progress:
 
 class RoomReplies:
     """The turn's chat service: every message the turn saves (its reply, or its note) is the agent's,
-    answers the person's message, and emits the room's event once it is saved."""
+    answers the person's message, and emits the room's event once it is saved.
+
+    For an ask whose asker waits (``plan.ask_waits``) the message is saved only while the ask still waits, in one
+    transaction with the ask settled (``_save_while_waited_for``): once the asker has stopped waiting (its wait ran
+    out, or its turn was stopped), the turn's reply, or its note, is not saved and nothing is posted for it."""
 
     def __init__(self, db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress) -> None:
         self.db = db
         self._room, self._plan, self._call, self._progress = room, plan, call, progress
         self._chats = agents_chat_service(db, room, author_agent_id=call.agent_id,
                                           reply_to_message_id=plan.message_id)
+        self._held = (agents_chat_service(HeldOpen(db), room, author_agent_id=call.agent_id,
+                                          reply_to_message_id=plan.message_id)
+                      if plan.ask_waits and plan.ask_id is not None else None)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._chats, name)
@@ -117,11 +136,54 @@ class RoomReplies:
         chat_id = kwargs.get("chat_id", args[0] if args else None)
         if str(chat_id) != str(self._room.id):
             raise ValueError("a room turn saves into its own room only")
+        if self._held is not None:
+            return self._save_while_waited_for(*args, **kwargs)
         saved = self._chats.save_message(*args, **kwargs)
         self._progress.answered(self._call.agent_id)
+        if self._plan.ask_id is not None:
+            _settle_the_ask(self.db, self._plan.ask_id, saved)
         notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id, message_id=saved.id)
         self.db.commit()
         return saved
+
+    def _save_while_waited_for(self, *args: Any, **kwargs: Any) -> Any:
+        """The message saved and the ask settled in one transaction, under the ask's row lock, only while the ask
+        still waits; None (nothing saved, nothing posted, no note owed) once it no longer does."""
+        from services.board_events import notify_room_event
+        from services.rooms.ask_states import settle_from_the_turn, still_waited_for
+
+        try:
+            if not still_waited_for(self.db, self._room.id, self._plan.ask_id):
+                self.db.rollback()
+                self._progress.answered(self._call.agent_id)
+                logger.info("[rooms] ask %s no longer waits: agent %s's turn posts nothing", self._plan.ask_id,
+                            self._call.agent_id)
+                return None
+            saved = self._held.save_message(*args, **kwargs)
+            settle_from_the_turn(self.db, self._plan.ask_id, saved)
+            notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id,
+                              message_id=saved.id)
+            self.db.commit()
+            self._progress.answered(self._call.agent_id)
+            return saved
+        except Exception:  # noqa: BLE001 — logged and rolled back; the turn's own failure path takes it from here
+            logger.exception("[rooms] ask %s: the reply of agent %s could not be saved", self._plan.ask_id,
+                             self._call.agent_id)
+            self.db.rollback()
+            raise
+
+
+def _settle_the_ask(db: Any, ask_id: str, saved: Any) -> None:
+    """The ask an asked turn answers, settled by the message the turn saved (its reply, or its failure note):
+    ``services.rooms.ask_states.settle_from_the_turn``. The message is saved whatever happens here: a failure is
+    logged and its writes rolled back, and the ask's expiry ends it later."""
+    from services.rooms.ask_states import settle_from_the_turn
+
+    try:
+        settle_from_the_turn(db, ask_id, saved)
+    except Exception:  # noqa: BLE001 — logged; the reply stands, and the ask times out by its expiry
+        logger.exception("[rooms] ask %s could not be settled by message %s", ask_id, getattr(saved, "id", None))
+        db.rollback()
 
 
 def streaming_service(db: Any, workspace_id: str) -> Any:
@@ -178,12 +240,15 @@ def _room_and_message(db: Any, plan: RoomTurnPlan) -> Tuple[Any, Any]:
 async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress,
                   roster: Roster) -> AsyncIterator[str]:
     """The agent's turn, under the room's mark, its saves the agent's."""
-    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster)
+    with_field = await field_has_entries(db, room.id)  # W3 US-303: a shorter window when the field has entries
+    turn_mark = new_mark()  # the input's blocks and the entries read back from the field share it
+    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id, plan.ask_role or MENTIONED),
+                                  roster, mark=turn_mark, with_field=with_field)
     service = streaming_service(db, plan.workspace_id)
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
-                    agent_id=call.agent_id)
-    with room_turn(mark):
+                    agent_id=call.agent_id, message_id=plan.message_id)
+    with room_turn(mark), field_turn(plan.message_id, turn_mark):  # W3: what the turn may keep in the room's field
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
             is_super_admin=asker_is_super_admin_now(db, plan),
