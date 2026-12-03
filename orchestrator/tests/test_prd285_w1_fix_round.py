@@ -13,7 +13,7 @@ What is pinned here, one block per finding:
 - a malformed address, or one with a ``?`` or ``#`` part, is a plain refusal;
 - sizes have an upper bound; a model name with a control character is refused; an over-long name from
   the server is left out of the list;
-- the provider count holds the install's own rows only; removing a model reads only names and configs;
+- removing a model reads only names and configs (the provider count's route is deleted, PRD-287 US-306);
 - a seed with no models asks nothing per workspace; the two size settings are in the seed fingerprint.
 """
 from __future__ import annotations
@@ -33,7 +33,6 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-import api.llm_marketplace as mp
 import api.own_server_models as osm
 import api.user_api_keys as uak
 import core.llm.byok_endpoint as be
@@ -51,9 +50,7 @@ from tests.helpers_prd285_w1_own_server import (
     OWN,
     SAVED,
     SAVED_HOST,
-    add_install_model,
     add_workspace,
-    add_workspace_model,
     forget_every_check,
     keys_read_as_stored,
     permitted_context,
@@ -78,8 +75,7 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})
     return sqlite_sessions()
 
 
@@ -400,16 +396,6 @@ def test_an_over_long_name_from_the_server_is_left_out_of_the_list(monkeypatch, 
 
     assert answer.status_code == 200, answer.text
     assert [model["model_id"] for model in answer.json()["models"]] == [MODEL]
-
-
-# ── B11: the provider count holds the install's rows only ──────────────────
-
-
-def test_the_provider_count_leaves_out_other_workspaces_own_models(db):
-    add_install_model(db, "install-model")
-    add_workspace_model(db, add_workspace(db, own_server=True), "their-model")
-    counts = {item["provider"]: item["count"] for item in mp.list_providers(db=db)}
-    assert counts[OWN] == 1
 
 
 # ── B12: removing a model reads names and configs only ─────────────────────

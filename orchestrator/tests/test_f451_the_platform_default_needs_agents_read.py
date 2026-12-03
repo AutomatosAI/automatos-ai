@@ -3,7 +3,7 @@
 The route rode only the hybrid context, so any signed-in principal read the platform's
 default model route, member of the workspace or not. It now carries
 ``require_workspace_permission("agents:read")``, as its sibling reads in
-api/models_endpoints.py (``/recommend``, ``/estimate-cost``) do. Every workspace role
+api/models_endpoints.py (``/policy``, ``/where-calls-go``) do. Every workspace role
 holds agents:read (modules/policy/roles.py), so the pages that load it (Settings >
 Orchestrator, the agent forms, the marketplace item) keep working for every member;
 the local operator keeps it too.

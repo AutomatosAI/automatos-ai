@@ -473,8 +473,8 @@ class TestRuntimeGatesAndCallerDisposition:
         assert openrouter_key_available(None, None) is False
 
     @pytest.mark.asyncio
-    async def test_marketplace_install_and_switch_model_enforce_policy(self, lock_enabled):
-        from api.llm_marketplace import _get_or_create_from_cache, install_model as api_install_model
+    async def test_marketplace_install_and_the_model_save_enforce_policy(self, lock_enabled):
+        from api.llm_marketplace import _get_or_create_from_cache
         from modules.tools.discovery.handlers_marketplace import install_model as tool_install_model
 
         db = MagicMock()
@@ -486,21 +486,17 @@ class TestRuntimeGatesAndCallerDisposition:
 
         from fastapi import HTTPException
 
-        with pytest.raises(HTTPException) as exc_info:
-            api_install_model("openai/gpt-4o", provider="openrouter", ctx=_admin_ctx(), db=db)
-        assert exc_info.value.status_code == 422
-
         tool_res = await tool_install_model(db, uuid4(), {"model_id": "openai/gpt-4o", "provider": "openrouter"})
         assert tool_res["success"] is False
         assert tool_res["status_code"] == 422
 
-        from api.agent_endpoints import _enforce_switch_model_policy
+        from api.agent_model_config import _refuse_a_model_the_policy_bars  # the model-config save's check
 
         fake_agent = SimpleNamespace(is_system_agent=False, slug="analyst-1")
         fake_model = SimpleNamespace(provider="openai", serving_provider="openai")
-        with pytest.raises(HTTPException) as switch_exc:
-            _enforce_switch_model_policy(db, uuid4(), fake_agent, fake_model, "gpt-4o")
-        assert switch_exc.value.status_code == 422
+        with pytest.raises(HTTPException) as save_exc:
+            _refuse_a_model_the_policy_bars(db, uuid4(), fake_agent, fake_model, "gpt-4o")
+        assert save_exc.value.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -520,9 +516,9 @@ class TestModelsPolicyEndpoint:
                     app.dependency_overrides[dep.call] = lambda: None
         return TestClient(app)
 
-    def test_policy_route_is_declared_before_model_id_route(self):
+    def test_no_model_id_route_takes_the_policy_path(self):
         paths = [route.path for route in models_endpoints.router.routes]
-        assert paths.index("/api/models/policy") < paths.index("/api/models/{model_id}")
+        assert "/api/models/policy" in paths and "/api/models/{model_id}" not in paths  # PRD-287 US-306
 
     def test_policy_endpoint_unlocked(self, monkeypatch):
         from config import config

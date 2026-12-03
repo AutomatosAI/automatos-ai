@@ -155,19 +155,20 @@ def test_the_answer_carries_the_facts_and_none_where_the_row_does_not_know():
         "input_modalities": None, "supports_json_mode": False, "supports_reasoning": None}
 
 
-def test_the_model_detail_route_returns_the_facts(catalog, seed_workspace, monkeypatch):
-    from api import llm_marketplace
-    from api.llm_marketplace import get_model_detail
+def test_the_catalogue_returns_the_facts(catalog, seed_workspace):
+    from api.llm_marketplace import browse_catalog
 
-    # Which providers the workspace can call is services.provider_access's to answer, not this test's.
-    monkeypatch.setattr(llm_marketplace, "callable_providers", lambda db, workspace_id: set())
     catalog.execute(text(
         "INSERT INTO llm_models (provider, serving_provider, model_id, display_name, context_window, "
         "max_output_tokens, status, input_modalities, supports_json_mode, supports_reasoning) VALUES "
         "('moonshotai', 'openrouter', 'moonshotai/kimi-prd287', 'Kimi PRD-287', 262144, 32768, 'active', "
         "CAST(:m AS jsonb), TRUE, TRUE)"), {"m": '["text", "image", "file"]'})
 
-    out = get_model_detail("moonshotai/kimi-prd287", provider="openrouter",
-                           ctx=NS(workspace_id=seed_workspace()), db=catalog)
+    answer = browse_catalog(
+        provider="openrouter", vendor=None, category=None, price_tier=None, min_context=None, max_cost=None,
+        capability=None, supports_tools=None, supports_vision=None, search="moonshotai/kimi-prd287",
+        sort_by=None, limit=50, offset=0, ctx=NS(workspace_id=seed_workspace()), db=catalog,
+    )
+    (out,) = [model for model in answer.models if model.model_id == "moonshotai/kimi-prd287"]
 
     assert {key: getattr(out, key) for key in FACTS} == FACTS

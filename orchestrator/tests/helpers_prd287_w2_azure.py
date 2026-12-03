@@ -2,7 +2,7 @@
 
 An in-memory SQLite database over the real ORM tables (``helpers_prd285_w1_own_server``'s engine, which
 compiles JSONB and UUID for SQLite), with OpenRouter's cache table added so a deployment can borrow its
-model's facts. No install lock, no network. A workspace names deployments only on its own Azure key: a
+model's facts, and the sync-job table the catalogue's ``last_synced`` reads. No install lock, no network. A workspace names deployments only on its own Azure key: a
 real key row, switched on (``add_azure_workspace``), read through the real own-key rule; which providers
 a workspace can call, shown on each row, is stubbed. The request context is the platform super-admin,
 whom the ``workspace:manage`` gate lets through.
@@ -21,7 +21,7 @@ from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
-from core.models.openrouter_cache import OpenRouterModelCache
+from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
 from core.models.workspaces import Workspace
 from services import provider_access
 from tests.helpers_prd285_w1_own_server import add_workspace, keys_read_as_stored, permitted_context, sqlite_engine
@@ -46,7 +46,7 @@ def sqlite_sessions() -> sessionmaker:
     """A session factory over a fresh in-memory database with the tables these tests use."""
     engine = sqlite_engine()
     for table in (Workspace.__table__, LLMModel.__table__, WorkspaceModel.__table__, UserApiKey.__table__,
-                  Agent.__table__, OpenRouterModelCache.__table__):
+                  Agent.__table__, OpenRouterModelCache.__table__, OpenRouterSyncJob.__table__):
         table.create(bind=engine, checkfirst=True)
     return sessionmaker(bind=engine, expire_on_commit=False)
 
@@ -60,8 +60,7 @@ def azure_callable(monkeypatch, is_callable: bool = True) -> None:
     monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
     keys_read_as_stored(monkeypatch)
     callable_now = {AZURE} if is_callable else set()
-    for module in (azure_api, mp):
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: callable_now)
+    monkeypatch.setattr(azure_api, "callable_providers", lambda _db, _ws: callable_now)
     # PRD-287 US-301: an agent's model save asks the callable rule itself; the install's stores hold nothing
     # here (the credential table is not built), so a workspace's own Azure key is what opens Azure.
     monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])

@@ -1,13 +1,12 @@
 """
-LLM Marketplace API (PRD-54, PRD-236 W1)
-========================================
+LLM Marketplace API (PRD-54, PRD-236 W1, PRD-287)
+=================================================
 
-Browse, compare, and install LLM ROUTES to workspaces. A route is one row of
-``llm_models`` keyed by ``(serving_provider, model_id)``: the same vendor id
-("moonshotai/kimi-k3") is a different route on OpenRouter (paid) and on NVIDIA
-(free, trial terms), each with its own price. Installing a route creates the
-``workspace_models`` row for THAT row — the install is the tag the factory
-routes to.
+The model catalogue a workspace chooses from (``GET /catalog``, PRD-287 §4.3) and its refresh. A route
+is one row of ``llm_models`` keyed by ``(serving_provider, model_id)``: the same vendor id
+("moonshotai/kimi-k3") is a different route on OpenRouter (paid) and on NVIDIA (free, trial terms),
+each with its own price. A model is chosen by naming its route; nothing is added to a workspace first
+(PRD-287 US-306 deleted the install, compare and list routes).
 
 Catalogue rows are written by ``core.services.provider_catalog_sync``
 (OpenRouter via its cache, NVIDIA from its public list, Anthropic from its
@@ -38,7 +37,6 @@ from core.llm.list_prices import list_rates
 from core.services.model_facts import facts_out
 from services import model_catalog_read as catalog_read
 from services.model_choice import PURPOSE_LIST, PURPOSES, ModelChoice
-from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm", tags=["LLM Marketplace"])
@@ -130,17 +128,6 @@ class CatalogOut(BaseModel):
     last_synced: Dict[str, Optional[str]]
     syncable: List[str]
     provider_groups: Optional[List[ProviderGroupOut]] = None  # PRD-287 US-301; None under the install lock
-
-
-class CompareOut(BaseModel):
-    models: List[LLMModelOut]
-
-
-class InstallResult(BaseModel):
-    success: bool
-    message: str
-    model_id: str
-    provider: str
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
@@ -515,229 +502,6 @@ def browse_catalog(
         provider_groups=_provider_groups_out(
             catalog_read.provider_groups(db, ctx.workspace_id, read, provider_counts)),
     )
-
-
-@router.get("/models", response_model=List[LLMModelOut])
-def browse_models(
-    provider: Optional[str] = Query(None, description="Serving provider slug"),
-    vendor: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-    price_tier: Optional[str] = Query(None),
-    min_context: Optional[int] = Query(None),
-    max_cost: Optional[float] = Query(None, description="Max input cost per 1K tokens"),
-    capability: Optional[str] = Query(None, description="Required capability key"),
-    search: Optional[str] = Query(None),
-    sort_by: Optional[str] = Query("popularity", description="cost|context|popularity|name"),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Browse routes as a flat list (the catalog endpoint carries the facets)."""
-    query = _apply_filters(
-        db.query(LLMModel).filter(LLMModel.status == "active", own_server.listed_clause(db, ctx.workspace_id)),
-        provider=provider, vendor=vendor, category=category, price_tier=price_tier,
-        min_context=min_context, max_cost=max_cost, capability=capability,
-        supports_tools=None, supports_vision=None, search=search,
-    )
-    models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
-    installed = _get_installed_ids(db, ctx.workspace_id)
-    available = callable_providers(db, ctx.workspace_id)
-    return [_model_to_out(m, installed, available) for m in models]
-
-
-@router.get("/installed", response_model=List[LLMModelOut])
-def get_installed_models(
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Every route the workspace has installed — what the pickers list.
-
-    Provider availability is reported (``key_available``), not enforced: the
-    factory's key resolution is the gate at execution time.
-    """
-    if not ctx.workspace_id:
-        raise HTTPException(400, "Workspace context required")
-
-    installed_ids = _get_installed_ids(db, ctx.workspace_id)
-    if not installed_ids:
-        return []
-
-    models = (
-        db.query(LLMModel)
-        .filter(LLMModel.status == "active", LLMModel.id.in_(installed_ids),
-                own_server.listed_clause(db, ctx.workspace_id))  # PRD-285: only the serving server's rows
-        .order_by(LLMModel.serving_provider, LLMModel.display_name)
-        .all()
-    )
-    available = callable_providers(db, ctx.workspace_id)
-    return [_model_to_out(m, installed_ids, available) for m in models]
-
-
-@router.get("/installed-ids")
-def get_installed_ids(
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Installed routes, lightweight: ``routes`` are "provider:model_id" keys."""
-    if not ctx.workspace_id:
-        return {"model_ids": [], "routes": []}
-    installed_llm_ids = _get_installed_ids(db, ctx.workspace_id)
-    if not installed_llm_ids:
-        return {"model_ids": [], "routes": []}
-    rows = (
-        db.query(LLMModel.serving_provider, LLMModel.model_id)
-        .filter(LLMModel.id.in_(installed_llm_ids), own_server.listed_clause(db, ctx.workspace_id))
-        .all()
-    )
-    return {
-        "model_ids": sorted({r[1] for r in rows}),
-        "routes": sorted(route_key(r[0], r[1]) for r in rows),
-    }
-
-
-@router.get("/models/{model_id:path}", response_model=LLMModelOut)
-def get_model_detail(
-    model_id: str,
-    provider: Optional[str] = Query(None, description="Serving provider slug"),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Full detail for one route. On ``own_server``, the row for the server that serves this workspace."""
-    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)
-    if not m:
-        raise HTTPException(404, f"Model not found: {model_id}")
-    installed = _get_installed_ids(db, ctx.workspace_id)
-    return _model_to_out(m, installed, callable_providers(db, ctx.workspace_id))
-
-
-@router.post("/models/{model_id:path}/install", response_model=InstallResult, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def install_model(
-    model_id: str,
-    provider: Optional[str] = Query(None, description="Serving provider slug — the route to install"),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Install a ROUTE to the current workspace (the install is the tag)."""
-    if not ctx.workspace_id:
-        raise HTTPException(400, "Workspace context required")
-
-    _enforce_marketplace_model_policy(provider, model_id)
-    m = route_for_workspace(db, model_id, provider, ctx.workspace_id)  # PRD-285: never another workspace's row
-    if not m:
-        raise HTTPException(404, f"Model not found: {model_id}" + (f" on {provider}" if provider else ""))
-    _enforce_marketplace_model_policy(m.serving_provider, m.model_id)
-
-    existing = (
-        db.query(WorkspaceModel)
-        .filter(WorkspaceModel.workspace_id == ctx.workspace_id, WorkspaceModel.model_id == m.id)
-        .first()
-    )
-    if existing:
-        if not existing.is_active:
-            existing.is_active = True
-            db.commit()
-            return InstallResult(success=True, message="Model re-activated", model_id=model_id, provider=m.serving_provider)
-        return InstallResult(success=True, message="Model already installed", model_id=model_id, provider=m.serving_provider)
-
-    wm = WorkspaceModel(
-        workspace_id=ctx.workspace_id,
-        model_id=m.id,
-        source="marketplace",
-    )
-    db.add(wm)
-    m.install_count = (m.install_count or 0) + 1
-    db.commit()
-
-    logger.info(f"Route {m.serving_provider}:{model_id} installed to workspace {ctx.workspace_id}")
-    return InstallResult(success=True, message="Model installed", model_id=model_id, provider=m.serving_provider)
-
-
-@router.post("/models/{model_id:path}/uninstall", response_model=InstallResult, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def uninstall_model(
-    model_id: str,
-    provider: Optional[str] = Query(None, description="Serving provider slug — the route to remove"),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Remove a route from the current workspace."""
-    if not ctx.workspace_id:
-        raise HTTPException(400, "Workspace context required")
-
-    m = _find_route(db, model_id, provider, ctx.workspace_id)
-    if not m:
-        raise HTTPException(404, f"Model not found: {model_id}")
-
-    wm = (
-        db.query(WorkspaceModel)
-        .filter(WorkspaceModel.workspace_id == ctx.workspace_id, WorkspaceModel.model_id == m.id)
-        .first()
-    )
-    if not wm:
-        return InstallResult(success=True, message="Model was not installed", model_id=model_id, provider=m.serving_provider)
-
-    wm.is_active = False
-    db.commit()
-    return InstallResult(success=True, message="Model uninstalled", model_id=model_id, provider=m.serving_provider)
-
-
-@router.get("/compare", response_model=CompareOut)
-def compare_models(
-    ids: str = Query(..., description="Comma-separated model_ids or provider:model_id route keys"),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-):
-    """Side-by-side comparison of 2-4 routes. A bare model id compares every route for it."""
-    keys = [k.strip() for k in ids.split(",") if k.strip()]
-    if len(keys) < 2 or len(keys) > 4:
-        raise HTTPException(400, "Provide 2-4 model IDs for comparison")
-
-    models: List[LLMModel] = []
-    for key in keys:
-        if ":" in key and "/" not in key.split(":", 1)[0]:
-            prov, mid = key.split(":", 1)
-            m = _find_route(db, mid, prov, ctx.workspace_id)
-            if m:
-                models.append(m)
-        else:
-            models.extend(db.query(LLMModel).filter(
-                LLMModel.model_id == key, own_server.listed_clause(db, ctx.workspace_id)).all())
-    if not models:
-        raise HTTPException(404, "No models found")
-
-    installed = _get_installed_ids(db, ctx.workspace_id)
-    available = callable_providers(db, ctx.workspace_id)
-    return CompareOut(models=[_model_to_out(m, installed, available) for m in models])
-
-
-@router.get("/categories", response_model=List[Dict[str, Any]])
-def list_categories(db: Session = Depends(get_db)):
-    """List available model categories with counts. The route has no caller's workspace, so it counts
-    the install's rows only, never a workspace's own model or named deployment (as ``/providers``)."""
-    rows = (
-        db.query(LLMModel.category, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active", LLMModel.category.isnot(None), own_server.install_rows_clause())
-        .group_by(LLMModel.category)
-        .all()
-    )
-    return [{"category": cat, "count": count} for cat, count in rows]
-
-
-@router.get("/providers", response_model=List[Dict[str, Any]])
-def list_providers(db: Session = Depends(get_db)):
-    """Serving providers with route counts. The route has no caller's workspace, so ``own_server``
-    counts the install's own rows only, never a workspace's (PRD-285 §5.4)."""
-    rows = (
-        db.query(LLMModel.serving_provider, func.count(LLMModel.id))
-        .filter(LLMModel.status == "active", own_server.install_rows_clause())
-        .group_by(LLMModel.serving_provider)
-        .all()
-    )
-    out = []
-    for slug, count in rows:
-        spec = registry.get_spec(slug)
-        out.append({"provider": slug, "label": spec.label if spec else slug, "count": count})
-    return out
 
 
 @router.get("/sync/status")

@@ -306,13 +306,13 @@ def test_the_endpoint_returns_default_route(platform_default):
     assert not inspect.iscoroutinefunction(get_platform_default_route)
 
 
-def test_the_endpoint_requires_a_signed_in_caller_and_wins_over_model_id():
+def test_the_endpoint_requires_a_signed_in_caller_and_no_model_id_route_takes_it():
     from core.auth.hybrid import get_request_context_hybrid
 
     route, paths = _route()
     assert route.methods == {"GET"}
     assert get_request_context_hybrid in [dep.call for dep in route.dependant.dependencies]
-    assert paths.index("/api/models/platform-default") < paths.index("/api/models/{model_id}")
+    assert "/api/models/{model_id}" not in paths  # PRD-287 US-306 deleted the route that could take the path
 
 
 def test_the_endpoint_is_in_the_committed_route_manifest():

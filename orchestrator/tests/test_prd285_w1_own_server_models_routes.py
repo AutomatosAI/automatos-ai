@@ -7,7 +7,7 @@
 - a model is added only with its context window; the size check refuses a model that would have
   no room to read; a name is once per server (Wave 4, §5.12): a name the install's list or another
   workspace holds is added beside it, and a name this workspace already added is refused with the reason;
-- an added model is free, this workspace's, listed by ``/installed`` and can be saved on an agent;
+- an added model is free, this workspace's, listed by the catalogue and can be saved on an agent;
 - ``max_output_tokens: null`` resets to the default; the name cannot change;
 - another workspace's model, or the install's, is a 404 and nothing changes;
 - a model an agent uses cannot be removed, and the answer names the agent;
@@ -48,6 +48,7 @@ from tests.helpers_prd285_w1_own_server import (
 )
 
 MODELS = "/api/marketplace/llm/own-server/models"
+CATALOG = "/api/marketplace/llm/catalog"
 MODEL = "gpt-oss-20b"
 SMALL_TURN = 4_000  # PRD-285 US-104: the least room to read, lowered for the tests of an 8,000 window
 
@@ -60,8 +61,7 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})  # no credential store or env lookups
     # PRD-287 US-301: an agent's model save asks the callable rule itself; the install's stores hold nothing
     # here (the credential table is not built), so a workspace's own server is what it can call.
     monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
@@ -194,33 +194,34 @@ def test_an_install_locked_to_bedrock_refuses_the_add(monkeypatch, sessions, db)
 # ── the added model is listed and can be saved on an agent ─────────────────
 
 
-def test_an_added_model_is_in_installed_and_can_be_saved_on_an_agent(sessions, db):
+def _catalogue(sessions, workspace) -> list:
+    """The catalogue's models as ``workspace`` reads them (the popup's read, PRD-287 §4.3)."""
+    answer = _client(sessions, workspace).get(CATALOG)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["models"]
+
+
+def test_an_added_model_is_in_the_catalogue_and_can_be_saved_on_an_agent(sessions, db):
     from api.agent_model_config import checked_model_config
 
     workspace = add_workspace(db, own_server=True)
     _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": WINDOW})
 
-    installed = _client(sessions, workspace).get("/api/marketplace/llm/installed")
-    assert [(m["model_id"], m["serving_provider"]) for m in installed.json()] == [(MODEL, OWN)]
+    assert [(m["model_id"], m["serving_provider"]) for m in _catalogue(sessions, workspace)] == [(MODEL, OWN)]
 
     agent = SimpleNamespace(name="Analyst", is_system_agent=False)
     saved = checked_model_config(db, workspace, agent, {"provider": OWN, "model_id": MODEL, "max_tokens": 1_000})
     assert (saved["provider"], saved["model_id"]) == (OWN, MODEL)
 
 
-def test_installed_lists_only_the_serving_servers_rows(sessions, db):
+def test_the_catalogue_lists_only_the_serving_servers_rows(sessions, db):
     on_own = add_workspace(db, own_server=True)
     on_install = add_workspace(db, name="Install's")
-    install_row = add_install_model(db, "install-model")
-    own_row = add_workspace_model(db, on_own, MODEL)
-    for workspace in (on_own, on_install):  # each has both installed: only its server's row is listed
-        for row in (install_row, own_row):
-            if not db.query(WorkspaceModel).filter_by(workspace_id=workspace, model_id=row.id).count():
-                db.add(WorkspaceModel(workspace_id=workspace, model_id=row.id, is_active=True, source="admin"))
-    db.commit()
+    add_install_model(db, "install-model")
+    add_workspace_model(db, on_own, MODEL)
 
     def listed(workspace):
-        return [m["model_id"] for m in _client(sessions, workspace).get("/api/marketplace/llm/installed").json()]
+        return [m["model_id"] for m in _catalogue(sessions, workspace)]
 
     assert listed(on_own) == [MODEL]
     assert listed(on_install) == ["install-model"]

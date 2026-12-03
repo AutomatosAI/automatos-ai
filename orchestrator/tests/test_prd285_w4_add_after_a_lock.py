@@ -24,7 +24,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import api.llm_marketplace as mp
 import api.own_server_models as osm
 from config import config
 from core import context_guard as cg
@@ -80,8 +79,7 @@ def world(monkeypatch):
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
     monkeypatch.setattr(cg, "_context_windows", type(cg._context_windows)())
-    for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})  # no credential store or env lookups
     sessions = sqlite_sessions()
     monkeypatch.setattr(own, "_open_session", sessions)  # the no-row-no-run check reads this database
     db = sessions()

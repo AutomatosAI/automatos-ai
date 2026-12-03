@@ -1,7 +1,8 @@
 """Shared set-up for the PRD-285 US-103 tests (``test_prd285_w1_*``): the models on your own model server.
 
 An in-memory SQLite database over the real ORM tables (``workspaces``, ``llm_models``,
-``workspace_models``, ``user_api_keys``, ``agents``), as ``test_prd284_bedrock_catalog_and_seeding.py``
+``workspace_models``, ``user_api_keys``, ``agents``, and the sync-job table the catalogue's ``last_synced``
+reads), as ``test_prd284_bedrock_catalog_and_seeding.py``
 builds it (its ``db_session``: JSONB and UUID compiled for SQLite, and the Postgres ``::jsonb`` casts,
 such as ``workspaces.onboarding``'s ``DEFAULT '{}'::jsonb``, stripped from every statement), and the
 rows those tests need: a workspace with or without its own server, the install's models (no
@@ -30,6 +31,7 @@ from core.auth.super_admin import SUPER_ADMIN_ROLE
 from core.llm import own_server_models as own
 from core.llm.providers import NO_KEY_PLACEHOLDER
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
+from core.models.openrouter_cache import OpenRouterSyncJob
 from core.models.workspaces import Workspace
 
 OWN = "own_server"
@@ -71,7 +73,7 @@ def sqlite_sessions() -> sessionmaker:
     """A session factory over a fresh in-memory database holding the tables these tests use."""
     engine = sqlite_engine()
     for table in (Workspace.__table__, LLMModel.__table__, WorkspaceModel.__table__, UserApiKey.__table__,
-                  Agent.__table__):
+                  Agent.__table__, OpenRouterSyncJob.__table__):
         table.create(bind=engine, checkfirst=True)
     return sessionmaker(bind=engine, expire_on_commit=False)
 

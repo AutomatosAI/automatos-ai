@@ -4,10 +4,10 @@ Two workspaces each name a deployment ``claude-team`` on Azure, for different mo
 and prices); a third names none. In-memory SQLite over the real tables (``helpers_prd287_w2_azure``).
 One workspace never sees, changes, removes, calls, or is sized or priced by another's deployment:
 
-- every list (the deployments, ``/installed``, ``/models``, Auto's list, the registry) gives each
-  workspace its own deployment of the name and nobody else's; a reader with no workspace lists none;
-  the category counts (``/categories``) count the install's rows only;
-- detail and install by name reach only the caller's own deployment;
+- every list (the deployments, the catalogue, Auto's list, the registry) gives each workspace its own
+  deployment of the name and nobody else's; a reader with no workspace lists none;
+- a lookup by name (``route_for_workspace``, which the model saves use) reaches only the caller's own
+  deployment;
 - change and remove by row id reach only the caller's own row (404 otherwise), and another workspace's
   agent never blocks a removal;
 - an agent can be saved only on a deployment its own workspace named;
@@ -28,7 +28,7 @@ from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.llm.model_registry import ModelRegistry
 from core.models.core import LLMModel, WorkspaceModel
-from tests.helpers_prd285_w1_own_server import add_agent, add_priced_model
+from tests.helpers_prd285_w1_own_server import add_agent
 from tests.helpers_prd287_w2_azure import (
     AZURE,
     DEPLOYMENTS,
@@ -75,6 +75,13 @@ def _windows_of_the_name(listed) -> list:
     return [m["context_window"] for m in listed if m["model_id"] == NAME]
 
 
+def _catalogue(client) -> list:
+    """The catalogue's models matching the name (the popup's read, PRD-287 §4.3)."""
+    answer = client.get(f"{MARKETPLACE}/catalog", params={"search": NAME})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["models"]
+
+
 # ── sees ───────────────────────────────────────────────────────────────────
 
 
@@ -84,8 +91,7 @@ def test_every_list_gives_each_workspace_its_own_deployment_of_the_name_only(wor
     for workspace, window in _named(world):
         client = client_for(world.sessions, workspace)
         assert _windows_of_the_name(client.get(DEPLOYMENTS).json()) == [window]
-        assert _windows_of_the_name(client.get(f"{MARKETPLACE}/installed").json()) == [window]
-        assert _windows_of_the_name(client.get(f"{MARKETPLACE}/models").json()) == [window]
+        assert _windows_of_the_name(_catalogue(client)) == [window]
         listed = asyncio.run(list_workspace_models(world.db, workspace, {}))["models"]
         assert [m["context_length"] for m in listed if m["model_id"] == NAME] == [window]
         registry = ModelRegistry(world.db, workspace)
@@ -96,32 +102,16 @@ def test_every_list_gives_each_workspace_its_own_deployment_of_the_name_only(wor
 def test_a_workspace_that_named_nothing_and_a_reader_with_no_workspace_list_none(world):
     client = client_for(world.sessions, world.third)
     assert client.get(DEPLOYMENTS).json() == []
-    assert _windows_of_the_name(client.get(f"{MARKETPLACE}/installed").json()) == []
-    assert _windows_of_the_name(client.get(f"{MARKETPLACE}/models").json()) == []
+    assert _windows_of_the_name(_catalogue(client)) == []
     assert ModelRegistry(world.db, world.third).get_model(NAME, provider=AZURE) is None
     assert [m for m in ModelRegistry(world.db, None).get_all_models() if m.model_id == NAME] == []
 
 
-def test_the_category_counts_are_the_installs_rows_only_never_a_workspaces_deployment(world):
-    named_category = {row.category for row in deployments_named(world.db, NAME)}
-    assert named_category == {"premium"}  # each deployment carries its catalogue entry's category
-    add_priced_model(world.db, "openai/gpt-4o", provider="openrouter")
-    world.db.query(LLMModel).filter_by(model_id="openai/gpt-4o").update({"category": "premium"})
-    world.db.commit()
+def test_a_lookup_by_name_reaches_the_callers_own_deployment_only(world):
+    from api.llm_marketplace import route_for_workspace
 
-    for workspace in (world.first, world.second, world.third):
-        counts = client_for(world.sessions, workspace).get(f"{MARKETPLACE}/categories").json()
-        assert counts == [{"category": "premium", "count": 1}]
-
-
-def test_detail_and_install_by_name_reach_the_callers_own_deployment_only(world):
-    second = client_for(world.sessions, world.second)
-    detail = second.get(f"{MARKETPLACE}/models/{NAME}", params={"provider": AZURE})
-    assert (detail.status_code, detail.json()["model_family"]) == (200, "gpt-4o-mini")
-
-    third = client_for(world.sessions, world.third)
-    assert third.get(f"{MARKETPLACE}/models/{NAME}", params={"provider": AZURE}).status_code == 404
-    assert third.post(f"{MARKETPLACE}/models/{NAME}/install", params={"provider": AZURE}).status_code == 404
+    assert route_for_workspace(world.db, NAME, AZURE, world.second).model_family == "gpt-4o-mini"
+    assert route_for_workspace(world.db, NAME, AZURE, world.third) is None
     world.db.expire_all()
     assert world.db.query(WorkspaceModel).filter_by(workspace_id=world.third).count() == 0
 

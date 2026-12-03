@@ -11,7 +11,7 @@ NVIDIA list is stubbed at the httpx boundary. What is pinned:
   (alias-aware), prices the route at zero, skips non-chat ids, records a job;
 - `check_model_for_agent` judges the tagged route only;
 - `UsageTracker` prices the route that served the call;
-- `installed-ids` returns per-route keys; the manifest lists the new endpoints.
+- the manifest lists the catalogue and sync endpoints (PRD-287 US-306 deleted `installed-ids`).
 """
 from __future__ import annotations
 
@@ -553,30 +553,6 @@ def test_model_to_out_labels_the_route_free_and_missing_key():
     orr = _model_to_out(_row(), installed_row_ids=set(), available_providers={"openrouter"})
     assert orr.route_label == "Kimi K3 · OpenRouter" and not orr.is_free
     assert orr.price_tier == "mid" and orr.key_available is True and orr.is_installed is False
-
-
-def test_installed_ids_returns_route_keys():
-    import api.llm_marketplace as mp
-
-    class _WSQ:
-        def __init__(self, rows):
-            self.rows = rows
-        def filter(self, *a):
-            return self
-        def all(self):
-            return self.rows
-
-    class _DB:
-        def query(self, *cols):
-            # first call: WorkspaceModel.model_id ; second: (serving_provider, model_id)
-            if len(cols) == 1:
-                return _WSQ([(1,), (2,)])
-            return _WSQ([("openrouter", "moonshotai/kimi-k3"), ("nvidia", "moonshotai/kimi-k3")])
-
-    ctx = SimpleNamespace(workspace_id=uuid4())
-    payload = mp.get_installed_ids(ctx=ctx, db=_DB())
-    assert payload["model_ids"] == ["moonshotai/kimi-k3"]
-    assert payload["routes"] == ["nvidia:moonshotai/kimi-k3", "openrouter:moonshotai/kimi-k3"]
 
 
 # --------------------------------------------------------------------------- #

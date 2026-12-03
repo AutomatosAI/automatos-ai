@@ -378,12 +378,3 @@ class OpenRouterSyncService:
             .first()
         )
         return last_job.completed_at if last_job else None
-
-    def get_sync_history(self, limit: int = 10) -> List[Dict[str, Any]]:
-        jobs = (
-            self.db.query(OpenRouterSyncJob)
-            .order_by(OpenRouterSyncJob.started_at.desc())
-            .limit(limit)
-            .all()
-        )
-        return [job.to_dict() for job in jobs]
