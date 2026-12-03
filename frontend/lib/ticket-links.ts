@@ -8,6 +8,7 @@
  * board, so a click landed on a column of tickets instead of the one that needed
  * the owner. Every surface builds its link here.
  */
+import { agentHref } from '@/lib/agents/agent-address'
 import type { ApprovalGrant } from './api-client'
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 
@@ -99,7 +100,7 @@ export function feedItemHref(item: ActivityFeedItem): string | null {
       return id ? ticketHref(id) : null
     case 'routine':
       if (item.source_url?.startsWith('/deliverables/explorer')) return item.source_url
-      return item.agent?.id ? `/agents?agent=${item.agent.id}&panel=reports` : null
+      return item.agent?.id ? agentHref(item.agent.id, 'activity') : null
     default:
       return null
   }

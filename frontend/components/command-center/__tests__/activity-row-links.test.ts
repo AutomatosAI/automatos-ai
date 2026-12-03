@@ -11,8 +11,8 @@ describe('feedItemHref', () => {
   it('a routine opens the report it produced when there is one', () => {
     expect(feedItemHref({ ...base, type: 'routine', source_url: '/deliverables/explorer?path=reports%2Fops.md', agent: { id: 9, name: 'OPS' } } as any)).toBe('/deliverables/explorer?path=reports%2Fops.md')
   })
-  it('a routine without a report opens the agent on its Reports panel', () => {
-    expect(feedItemHref({ ...base, type: 'routine', source_url: '/agents/9', agent: { id: 9, name: 'OPS' } } as any)).toBe('/agents?agent=9&panel=reports')
+  it('a routine without a report opens the agent on its Activity tab', () => {
+    expect(feedItemHref({ ...base, type: 'routine', source_url: '/agents/9', agent: { id: 9, name: 'OPS' } } as any)).toBe('/agents/9/activity')
   })
   it('an orchestrator routine with no report has nowhere to go', () => {
     expect(feedItemHref({ ...base, type: 'routine' } as any)).toBeNull()

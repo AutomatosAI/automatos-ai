@@ -12,6 +12,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { agentHref } from '@/lib/agents/agent-address'
 import { Bell, Check, X, Settings as SettingsIcon } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 
@@ -69,7 +70,7 @@ export function linkFor(row: NotificationRow): string | null {
     case 'trigger':
       return '/command-center?tab=feed'
     case 'agent':
-      return link_id ? `/agents?agent=${link_id}` : '/agents'
+      return link_id ? agentHref(link_id) : '/agents'
     // PRD-227 US-003: approval grants → the Command Center Governance pane
     // (its ws-admin-gated approvals surface); watches → the Watchlist tab.
     case 'approval_grant':

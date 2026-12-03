@@ -14,6 +14,7 @@
 
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import type { ScheduledTaskStatus } from '@/hooks/use-scheduled-tasks-api'
+import { agentHref as agentPageHref } from '@/lib/agents/agent-address'
 import { missionHref, ticketHref } from '@/lib/ticket-links'
 import { WAITS_FOR_APPROVAL } from './calendar-social'
 
@@ -42,7 +43,7 @@ export function isPausedItem(item: Pick<ScheduleItem, 'type' | 'paused'>): boole
 }
 
 export function agentHref(agentId: number): string {
-  return `/agents?agent=${agentId}`
+  return agentPageHref(agentId)
 }
 
 export function playbookHref(playbookId: number): string {

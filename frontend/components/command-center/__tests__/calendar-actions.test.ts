@@ -33,7 +33,7 @@ describe('buildEventActions', () => {
     const actions = buildEventActions(item({ type: 'routine', agent_id: 7, agent_name: 'Ops' }), d)
     expect(labels(actions)).toEqual(['Open agent', 'Pause routine'])
     actions[0].run()
-    expect(d.navigate).toHaveBeenCalledWith('/agents?agent=7')
+    expect(d.navigate).toHaveBeenCalledWith('/agents/7')
     actions[1].run()
     expect(d.pauseRoutine).toHaveBeenCalledWith(7)
   })

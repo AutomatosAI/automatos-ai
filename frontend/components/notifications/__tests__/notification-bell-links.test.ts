@@ -106,6 +106,11 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
     expect(linkFor(row('model_key'))).toBe('/settings?tab=models')
   })
 
+  it('PRD-290 US-111: an agent notice opens the agent page, or the roster without an id', () => {
+    expect(linkFor(row('agent', '12'))).toBe('/agents/12')
+    expect(linkFor(row('agent'))).toBe('/agents')
+  })
+
   it('routes question → the Questions tab (PRD-225)', () => {
     expect(linkFor(row('question'))).toBe('/command-center?tab=questions')
   })

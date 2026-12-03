@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
 import { PremiumIcon } from '@/components/shared'
+import { agentHref } from '@/lib/agents/agent-address'
 import { apiClient } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
@@ -116,7 +117,7 @@ function getConfigureUrl(item: ActivityFeedItem): string | null {
     case 'chat':
       return null
     case 'routine':
-      return item.agent?.id ? `/agents?agent=${item.agent.id}` : null
+      return item.agent?.id ? agentHref(item.agent.id) : null
     case 'recipe':
       return item.source_id ? `/assignments?tab=playbooks&recipe=${item.source_id}` : null
     case 'mission':

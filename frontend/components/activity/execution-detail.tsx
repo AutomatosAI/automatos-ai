@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { format, formatDistanceToNow } from 'date-fns'
 import { toast } from 'sonner'
+import { agentHref } from '@/lib/agents/agent-address'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
@@ -324,7 +325,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
     if (item.type === 'recipe' && item.source_id) {
       router.push('/assignments?tab=playbooks')
     } else if (item.type === 'routine' && item.agent?.id) {
-      router.push(`/agents?agent=${item.agent.id}&tab=heartbeat`)
+      router.push(agentHref(item.agent.id, 'heartbeat'))
     }
   }
 
