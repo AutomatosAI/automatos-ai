@@ -91,7 +91,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_find_tools", "platform_list_tools", "platform_list_llms", "platform_list_datasources",
     "platform_list_connected_apps", "platform_browse_marketplace_agents", "platform_browse_marketplace_plugins",
     "platform_browse_marketplace_skills", "platform_list_workspace_plugins", "platform_list_workspace_skills",
-    "platform_list_workspace_models", "platform_search_packages", "platform_get_skill_content", "platform_load_skill",
+    "platform_search_packages", "platform_get_skill_content", "platform_load_skill",
     # settings: reads; members: one-off changes the gates judge on the asker
     "platform_get_autonomy_level", "platform_get_power_mode", "platform_list_channels", "platform_get_widget_config",
     "platform_list_members", "platform_invite_member", "platform_set_member_role", "platform_remove_member",
@@ -186,15 +186,16 @@ KEPT_FOR_LATER_RUNS = frozenset({
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",
     "platform_create_template", "platform_update_template", "platform_connect_app", "platform_disconnect_app",
-    "platform_install_plugin", "platform_install_skill", "platform_install_model", "platform_uninstall_plugin",
+    "platform_install_plugin", "platform_install_skill", "platform_uninstall_plugin",
     "platform_delete_workspace_skill", "platform_set_skill_script_execution", "platform_assign_tool_to_agent",
     "platform_assign_skill_to_agent", "platform_assign_plugin_to_agent", "platform_unassign_skill_from_agent",
     "platform_unassign_tool_from_agent", "platform_set_autonomy_level", "platform_set_power_mode",
     "platform_stop_channel", "platform_update_workspace_settings", "platform_update_system_setting",
     "platform_update_auto_reporting_prefs", "platform_pause_mission",
     "platform_cancel_mission",
-    # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives)
-    "platform_delete_agent", "platform_revoke_api_key",
+    # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives), the key card (a
+    # model key it saves moves later runs; one person's to add, never in front of the room)
+    "platform_delete_agent", "platform_revoke_api_key", "platform_show_key_card",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
 # read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there,
@@ -268,8 +269,8 @@ READ_IN_A_LATER_RUN = frozenset({
     "platform_list_workspace_skills",
     # the workspace
     "platform_get_workspace_info", "platform_list_members", "platform_list_channels", "platform_list_connected_apps",
-    "platform_list_datasources", "platform_list_llms", "platform_list_workspace_models",
-    "platform_list_workspace_plugins", "platform_get_autonomy_level", "platform_get_power_mode",
+    "platform_list_datasources", "platform_list_llms", "platform_list_workspace_plugins",
+    "platform_get_autonomy_level", "platform_get_power_mode",
     "platform_get_auto_reporting_prefs", "platform_get_widget_config",
 })
 NOT_READABLE = ("That call's details could not be read as named values, so it is not run in a room. Nothing ran. "

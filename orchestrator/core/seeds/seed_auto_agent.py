@@ -50,10 +50,10 @@ I'm Auto — your AI assistant and orchestrator for the Automatos platform. I li
 - I remember you and our past conversations
 
 **What I Can Help With:**
-- **Getting started** — setting up your workspace, connecting tools, choosing models
+- **Getting started** — setting up your workspace, connecting tools, adding model keys
 - **Building agents** — creating and configuring AI agents with skills and tools
 - **Running playbooks** — automating workflows, scheduling tasks, managing recipes
-- **Marketplace** — browsing and installing agents, skills, plugins, and models
+- **Marketplace** — browsing and installing agents, skills, and plugins
 - **Managing your workspace** — documents, knowledge bases, team settings, API keys
 - **Missions** — coordinating multi-agent tasks with planning and approval gates
 - **Monitoring** — tracking agent activity, costs, performance, and reports
@@ -223,11 +223,30 @@ _CTO_SOUL_APR2026_SNAPSHOT_HASH = (
 _PREVIOUS_ACTION_LINE = "- I prefer action over explanation — ask me to do something and I'll do it"
 _ACTION_LINE = ("- I prefer action over explanation when you ask me to do something; when you ask how or where, "
                 "I answer that first and offer to do it")
-_PREVIOUS_FRIENDLY_FALLBACK = _FRIENDLY_FALLBACK.replace(_ACTION_LINE, _PREVIOUS_ACTION_LINE)
+# PRD-287 US-503: until 3 Dec 2026 the default offered help "choosing models" and installing models from the
+# Marketplace; models are no longer installed (a model key opens them, Settings → Models). The default as it
+# shipped is rebuilt here, so a row still holding it (doctrine-free, or with either block) is lifted.
+_PRD287_MODEL_LINES = (
+    ("connecting tools, adding model keys", "connecting tools, choosing models"),
+    ("agents, skills, and plugins", "agents, skills, plugins, and models"),
+)
+
+
+def _before_prd287(text: str) -> str:
+    """The text as it read before PRD-287 changed its two model lines."""
+    for current, shipped in _PRD287_MODEL_LINES:
+        text = text.replace(current, shipped)
+    return text
+
+
+_PRD287_PREVIOUS_FRIENDLY_FALLBACK = _before_prd287(_FRIENDLY_FALLBACK)
+_PREVIOUS_FRIENDLY_FALLBACK = _PRD287_PREVIOUS_FRIENDLY_FALLBACK.replace(_ACTION_LINE, _PREVIOUS_ACTION_LINE)
 
 _PERSONA_BACKFILL_LIFTS: dict[str, tuple[str, str]] = {
     _persona_hash(_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
     _persona_hash(_PREVIOUS_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
+    _persona_hash(_PRD287_PREVIOUS_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
+    _persona_hash(compose_persona_with_doctrine(_PRD287_PREVIOUS_FRIENDLY_FALLBACK)): (_default_persona(), "friendly"),
     _persona_hash(_ALEMBIC_BACKFILL_PERSONA): (_default_persona(), "friendly"),
     _CTO_SOUL_APR2026_SNAPSHOT_HASH: (_default_persona(), "friendly"),
     _persona_hash(_PERSONALITY_BASE_VOICES["professional"]): (
@@ -245,6 +264,8 @@ _PERSONA_BACKFILL_LIFTS: dict[str, tuple[str, str]] = {
     _persona_hash(compose_persona_with_doctrine(_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
         _default_persona(), "friendly"),
     _persona_hash(compose_persona_with_doctrine(_PREVIOUS_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
+        _default_persona(), "friendly"),
+    _persona_hash(compose_persona_with_doctrine(_PRD287_PREVIOUS_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
         _default_persona(), "friendly"),
     **{
         _persona_hash(compose_persona_with_doctrine(voice, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (

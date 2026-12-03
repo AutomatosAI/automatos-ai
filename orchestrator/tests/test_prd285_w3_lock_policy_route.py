@@ -175,7 +175,7 @@ def test_an_unlocked_install_answers_and_resolves_as_before(monkeypatch):
     assert own_server_lock.models_routes_refusal() is None
     assert own_server_lock.locks_to_own_server(current_install_policy()) is False
 
-    own_key = SimpleNamespace(api_key="workspace-" + "example", source="byok")
+    own_key = key_resolver.ResolvedKey(api_key="workspace-" + "example", source="byok", is_byok=True, provider="openai")
     monkeypatch.setattr(key_resolver, "_own_key", lambda *a, **k: own_key)
     assert key_resolver.resolve_provider_key(MagicMock(), "openai", workspace_id=uuid4(), agent_name="Auto") \
         is own_key

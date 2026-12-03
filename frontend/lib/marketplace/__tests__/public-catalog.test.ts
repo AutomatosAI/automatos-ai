@@ -218,31 +218,23 @@ describe('publicPage: one page of a public read', () => {
     expect(publicPage(null, 'agents', 0)).toEqual({ items: [], next: null })
   })
 
-  it('gives each type its own facts, and a package its members, an LLM its capabilities', () => {
+  it('gives each type its own facts, and a package its members', () => {
     const plugin = publicItem(publicEntry({ version: '2.1.0', skillsCount: 3, hooksCount: -1 }), 'plugins')
-    const llm = publicItem(
-      publicEntry({
-        provider: 'anthropic', vendor: 'anthropic', contextWindow: 200000, priceTier: 'high',
-        capabilities: [{ name: 'reasoning', rating: 'excellent' }, { name: 'vision' }, 'x'],
-      }),
-      'llms',
-    )
     const pack = publicItem(
       publicEntry({ members: [{ type: 'agent', name: 'Researcher' }, { type: 'playbook', name: null }, { type: 'tool', name: 'Notion' }] }),
       'packages',
     )
 
     expect(plugin?.facts).toEqual([{ label: 'Version', value: '2.1.0' }, { label: 'Skills', value: '3' }])
-    expect(llm?.facts).toEqual([
-      { label: 'Served by', value: 'anthropic' }, { label: 'Made by', value: 'anthropic' },
-      { label: 'Context window', value: '200,000' }, { label: 'Price tier', value: 'high' },
-    ])
-    expect(llm?.includes).toEqual(['reasoning · excellent', 'vision'])
     expect(pack?.includes).toEqual(['Agent · Researcher', 'Playbook', 'Application · Notion'])
   })
 
   it('has no applications read: apps left the Marketplace for Tools & Integrations (PRD-286 W2)', () => {
     expect(PUBLIC_MARKETPLACE_TYPES as readonly string[]).not.toContain('applications')
+  })
+
+  it('has no LLMs read: models left the Marketplace for Settings → Models (PRD-287 D4)', () => {
+    expect(PUBLIC_MARKETPLACE_TYPES as readonly string[]).not.toContain('llms')
   })
 
   it.each([

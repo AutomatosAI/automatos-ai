@@ -123,7 +123,7 @@ def test_with_only_the_installs_azure_every_route_refuses_and_nothing_is_written
     (row,) = deployments_named(db, NAME)
     assert (row.model_family, row.display_name, row.context_window) == ("gpt-4o", NAME, GPT_4O["context_length"])
     assert deployments_named(db, "second") == []
-    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 1
+    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 0  # none written (PRD-287 US-306)
 
 
 def test_a_workspace_that_never_had_a_key_names_nothing(sessions, db):

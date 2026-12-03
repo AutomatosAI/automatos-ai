@@ -4,8 +4,8 @@
  *
  * The route answers `{type, items, limit, offset, more}`, each item only its type's display fields
  * (orchestrator/services/marketplace_public/fields.py): `key`, `name`, `description`, `category`,
- * `icon`, `tags`, `publisher`, `requiredApps`, and the type's own plain facts (a version, counts, an
- * LLM's provider, context window, price tier and capabilities, a package's members). `publicPage`
+ * `icon`, `tags`, `publisher`, `requiredApps`, and the type's own plain facts (a version, counts, a
+ * package's members). `publicPage`
  * maps it field by field: an item with no key or name is dropped, never thrown; a text that isn't
  * one reads as none, a list keeps its strings only, a count above 0 only. Every value is rendered
  * as text; nothing here is a URL the page fetches, but an `https` icon, which the app's img-src
@@ -22,7 +22,7 @@ export const PUBLIC_COUNTS_ENDPOINT = `${PUBLIC_MARKETPLACE_ENDPOINT}/counts`
 export const PUBLIC_PAGE_LIMIT = 100
 
 export const PUBLIC_MARKETPLACE_TYPES = [
-  'agents', 'playbooks', 'packages', 'plugins', 'skills', 'llms',
+  'agents', 'playbooks', 'packages', 'plugins', 'skills',
 ] as const
 export type PublicMarketplaceType = (typeof PUBLIC_MARKETPLACE_TYPES)[number]
 
@@ -33,7 +33,7 @@ export interface PublicItemFact {
 }
 
 export interface PublicItem {
-  /** The id the signed-in tab deep-links by (a slug, a catalogue id, a route key). */
+  /** The id the signed-in tab deep-links by (a slug, a catalogue id). */
   readonly key: string
   readonly name: string
   readonly description: string | null
@@ -46,7 +46,7 @@ export interface PublicItem {
   /** The apps it needs connected, as lower-case slugs. */
   readonly requiredApps: readonly string[]
   readonly facts: readonly PublicItemFact[]
-  /** A package's members, or an LLM's capabilities with their rating, one line each. */
+  /** A package's members, one line each. */
   readonly includes: readonly string[]
 }
 
@@ -68,7 +68,6 @@ const FACTS: Readonly<Record<PublicMarketplaceType, readonly FactSpec[]>> = {
     ['agentsCount', 'Agents'], ['hooksCount', 'Hooks'],
   ],
   skills: [['version', 'Version']],
-  llms: [['provider', 'Served by'], ['vendor', 'Made by'], ['contextWindow', 'Context window'], ['priceTier', 'Price tier']],
 }
 
 /** A package member's type (core/models/marketplace_packages.py MEMBER_TYPES) in the canonical words. */
@@ -121,17 +120,9 @@ function memberLine(member: unknown): string | null {
   return label && name ? `${label} · ${name}` : label
 }
 
-function capabilityLine(capability: unknown): string | null {
-  if (!isRecord(capability)) return null
-  const name = textOf(capability.name)
-  const rating = textOf(capability.rating)
-  return name && rating ? `${name} · ${rating}` : name
-}
-
 function includesOf(item: Json, type: PublicMarketplaceType): string[] {
-  const entries = type === 'packages' ? item.members : type === 'llms' ? item.capabilities : null
-  const line = type === 'packages' ? memberLine : capabilityLine
-  return Array.isArray(entries) ? entries.map(line).filter((text): text is string => text !== null) : []
+  const entries = type === 'packages' ? item.members : null
+  return Array.isArray(entries) ? entries.map(memberLine).filter((text): text is string => text !== null) : []
 }
 
 /** One public item, or null when it has no key or name. */

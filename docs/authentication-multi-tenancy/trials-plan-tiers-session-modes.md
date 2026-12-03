@@ -22,7 +22,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/memory/write_contract.py](orchestrator/modules/memory/write_contract.py)
 - [orchestrator/services/cli_host_service.py](orchestrator/services/cli_host_service.py)
 - [orchestrator/services/trial_ledger.py](orchestrator/services/trial_ledger.py)
-- [orchestrator/services/workspace_model_seeding.py](orchestrator/services/workspace_model_seeding.py)
 - [orchestrator/tests/test_invitation_routing.py](orchestrator/tests/test_invitation_routing.py)
 - [orchestrator/tests/test_prd206_write_contract.py](orchestrator/tests/test_prd206_write_contract.py)
 - [orchestrator/tests/test_prd222_trial_enforcement.py](orchestrator/tests/test_prd222_trial_enforcement.py)
@@ -30,7 +29,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/tests/test_prd230_chat_trial_metering.py](orchestrator/tests/test_prd230_chat_trial_metering.py)
 - [orchestrator/tests/test_prd234_s1a_cli_hosts_realdb.py](orchestrator/tests/test_prd234_s1a_cli_hosts_realdb.py)
 - [orchestrator/tests/test_system_settings_null_flags.py](orchestrator/tests/test_system_settings_null_flags.py)
-- [orchestrator/tests/test_workspace_model_seeding.py](orchestrator/tests/test_workspace_model_seeding.py)
 - [services/cli-host/automatos_cli_host/allowlist.py](services/cli-host/automatos_cli_host/allowlist.py)
 - [services/cli-host/automatos_cli_host/hook_server.py](services/cli-host/automatos_cli_host/hook_server.py)
 

@@ -38,7 +38,7 @@ import api.workflow_recipes as workflow_recipes
 import core.models  # noqa: F401  (registers every table the foreign keys name)
 import services.agent_quota as agent_quota
 from core.auth.dependencies import RequestContext, UserContext
-from core.models.core import Agent, LLMModel, Skill, WorkflowTemplate
+from core.models.core import Agent, LLMModel, Skill, WorkflowTemplate, WorkspaceModel
 from core.models.marketplace_cloud import MarketplaceCloudItem
 from core.models.marketplace_packages import MarketplacePackage
 from core.models.marketplace_plugins import MarketplacePlugin
@@ -52,6 +52,7 @@ from services.marketplace_bundles.items_feed import CatalogEntry, FetchedBundle
 from services.marketplace_bundles.validate import validate_bundle
 from services.marketplace_cloud import pull
 from services.marketplace_cloud.feed import CheckedItem
+from services.package_model_member import STATUS_NEEDS_KEY, STATUS_NO_INSTALL_NEEDED
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "marketplace_bundles"
 PUBLISHER = "Test Publisher"
@@ -340,7 +341,13 @@ def test_a_package_whose_members_resolve_installs_through_install_package(db, ro
     # Each member's own registration (a cascade may add its dependencies' beside them).
     assert ("skill", str(held["skill"].id), "installed") in registered
     assert ("plugin", str(held["plugin"].id), "installed") in registered
-    assert ("llm", held["model"].model_id, "installed") in registered and ("tool", "SLACK", "installed") in registered
+    assert ("tool", "SLACK", "installed") in registered
+    # A model is never installed (PRD-287 US-404): its member says whether the workspace can already use it or
+    # needs a key for its provider, and no workspace_models row is written for it.
+    [model_status] = [status for kind, ref, status in registered if (kind, ref) == ("llm", held["model"].model_id)]
+    assert model_status in (STATUS_NO_INSTALL_NEEDED, STATUS_NEEDS_KEY)
+    assert db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == ws,
+                                           WorkspaceModel.model_id == held["model"].id).count() == 0
     [helper] = db.query(Agent).filter(Agent.cloned_from_id == _cloud_row(db, agent).id, Agent.workspace_id == ws).all()
     [copied] = db.query(WorkflowTemplate).filter(WorkflowTemplate.cloned_from_id == _playbook_id(db, playbook),
                                                  WorkflowTemplate.workspace_id == ws).all()

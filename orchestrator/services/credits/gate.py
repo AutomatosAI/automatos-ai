@@ -39,7 +39,10 @@ from services.credits.routing import (
 logger = logging.getLogger(__name__)
 
 
-def _exempt(workspace_id: Any, is_byok: bool, purpose: Optional[str]) -> bool:
+def exempt_from_credits(workspace_id: Any, is_byok: bool, purpose: Optional[str]) -> bool:
+    """Is a call never charged credits: on the workspace's own key, tied to no workspace, where the edition
+    does not bill, or platform overhead? The gate lets it through without a look, and so does the check
+    that a model has a price (``core.llm.unpriced_call``, PRD-287 D28)."""
     from core import editions
 
     return bool(is_byok or not workspace_id or not editions.current().billing or is_overhead(purpose))
@@ -73,7 +76,7 @@ def _check_balance(workspace_id: Any, state: Optional[asks.AskState]) -> None:
 
 def before_platform_call(*, workspace_id: Any, is_byok: bool, purpose: Optional[str]) -> None:
     """Let a model call through, or raise ``CreditsExhaustedError``."""
-    if _exempt(workspace_id, is_byok, purpose):
+    if exempt_from_credits(workspace_id, is_byok, purpose):
         return
     state = asks.current_ask()
     if state is not None and state.checked:
@@ -84,6 +87,6 @@ def before_platform_call(*, workspace_id: Any, is_byok: bool, purpose: Optional[
 
 def after_platform_call(*, workspace_id: Any, is_byok: bool, purpose: Optional[str], cost_usd: float) -> None:
     """Add a finished call's cost to the ask in scope (for its budget)."""
-    if _exempt(workspace_id, is_byok, purpose):
+    if exempt_from_credits(workspace_id, is_byok, purpose):
         return
     asks.note_cost(cost_usd)

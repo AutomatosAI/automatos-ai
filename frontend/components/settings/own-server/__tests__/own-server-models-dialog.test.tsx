@@ -5,14 +5,15 @@
  * with how much it reads (never without it), changes and removes an added one, and shows
  * every refusal from the backend (409, 422, 502) exactly as the backend sent it.
  *
- * The added models are the workspace's installed models served by `own_server`
- * (`useWorkspaceModels`, mocked here with one stable answer so no effect re-runs).
+ * The added models are the catalogue's rows on `own_server` (`GET /api/marketplace/llm/catalog`
+ * with `provider=own_server`, PRD-287 US-304), answered here by the apiClient double.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
-import type { ModelInfo } from '@/hooks/use-model-api'
+import { model } from '@/components/models/__tests__/model-fixtures'
+import type { CatalogModel } from '@/components/models/model-types'
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -21,8 +22,6 @@ const api = vi.hoisted(() => ({
   delete: vi.fn(),
 }))
 const toastSuccess = vi.hoisted(() => vi.fn())
-const installed = vi.hoisted(() => ({ answer: { data: [] as unknown[], isLoading: false } }))
-const workspaceModels = vi.hoisted(() => vi.fn())
 const workspace = vi.hoisted(() => ({ current: { workspaceId: 'ws-a', loading: false, error: null } }))
 
 vi.mock('@/lib/api-client', () => ({
@@ -35,13 +34,13 @@ vi.mock('@/lib/api-client', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => workspace.current }))
-vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => workspaceModels() }))
 
 import { OwnServerModelsDialog } from '../own-server-models-dialog'
 import { SIZE_REQUIRED } from '../server-model-values'
 
 const AVAILABLE_PATH = '/api/marketplace/llm/own-server/models/available'
 const MODELS_PATH = '/api/marketplace/llm/own-server/models'
+const CATALOG_PATH = '/api/marketplace/llm/catalog'
 
 const AVAILABLE = {
   host: '10.0.0.5:8000',
@@ -52,28 +51,37 @@ const AVAILABLE = {
   ],
 }
 
-const ADDED_ROW: ModelInfo = {
+const ADDED_ROW: CatalogModel = model({
   id: 42,
-  provider: 'own_server',
+  model_id: 'llama-local',
   serving_provider: 'own_server',
   serving_provider_label: 'Your own model server',
-  model_id: 'llama-local',
-  display_name: 'llama-local',
   model_family: 'own_server',
   context_window: 65536,
   max_output_tokens: 4096,
   input_cost_per_1k: 0,
   output_cost_per_1k: 0,
-  capabilities: {},
-  recommended_for: [],
   supports_functions: true,
   supports_vision: false,
-  supports_streaming: true,
-  status: 'active',
+  who_pays: 'own_server',
+})
+const OTHER_ROUTE_ROW: CatalogModel = { ...ADDED_ROW, id: 7, serving_provider: 'openai', model_id: 'gpt-4o' }
+/** The catalogue's answer on `own_server` (a row on another route too, which the dialog leaves out). */
+const ADDED_ANSWER = { models: [ADDED_ROW, OTHER_ROUTE_ROW], total: 2, provider_labels: {}, provider_groups: [] }
+
+/** The apiClient double's answer: the server's list, and the catalogue's rows on `own_server`. */
+function answerFor(path: string): Promise<unknown> {
+  if (path === AVAILABLE_PATH) return Promise.resolve(AVAILABLE)
+  if (path.startsWith(`${CATALOG_PATH}?`)) return Promise.resolve(ADDED_ANSWER)
+  return Promise.reject(new Error(`unexpected ${path}`))
 }
-const OTHER_ROUTE_ROW: ModelInfo = { ...ADDED_ROW, id: 7, serving_provider: 'openai', model_id: 'gpt-4o' }
-/** One array for the whole file: a fresh one per render would re-run the filter's memo. */
-const INSTALLED_ROWS = [ADDED_ROW, OTHER_ROUTE_ROW]
+
+function catalogReads(): URLSearchParams[] {
+  return api.get.mock.calls
+    .map(([path]) => String(path))
+    .filter((path) => path.startsWith(`${CATALOG_PATH}?`))
+    .map((path) => new URL(path, 'http://core.test').searchParams)
+}
 
 /** A refusal as apiClient throws it: the message is the body's `detail`, the status rides it. */
 function refusal(status: number, detail: string) {
@@ -119,32 +127,26 @@ afterAll(() => {
 
 beforeEach(() => {
   workspace.current = WORKSPACE_A
-  installed.answer = { data: INSTALLED_ROWS, isLoading: false }
-  workspaceModels.mockImplementation(() => installed.answer)
-  api.get.mockImplementation((path: string) =>
-    path === AVAILABLE_PATH ? Promise.resolve(AVAILABLE) : Promise.reject(new Error(`unexpected ${path}`)),
-  )
+  api.get.mockImplementation(answerFor)
 })
 
 afterEach(() => {
   cleanup()
   Object.values(api).forEach((fn) => fn.mockReset())
-  workspaceModels.mockReset()
   toastSuccess.mockReset()
 })
 
 describe('OwnServerModelsDialog: closed', () => {
-  it('asks nothing of the server or the installed models until it is opened', async () => {
+  it('asks nothing of the server or the catalogue until it is opened', async () => {
     renderClosed()
     await act(async () => {})
 
     expect(screen.getByRole('button', { name: /models/i })).toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalled()
-    expect(workspaceModels).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: /models/i }))
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(AVAILABLE_PATH))
-    expect(workspaceModels).toHaveBeenCalled()
+    await waitFor(() => expect(catalogReads().map((params) => params.get('provider'))).toEqual(['own_server']))
   })
 })
 

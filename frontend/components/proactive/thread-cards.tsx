@@ -29,6 +29,9 @@
  * PRD-286 W4: a reply that asked the person to connect an app has the inline connect card for each, right under its
  * cards (thread-connect-apps.tsx), so the person connects without leaving the conversation.
  *
+ * PRD-287 D12: a reply that asked the person to add a key has the shared key card for each provider, right under its
+ * connect cards (thread-model-keys.tsx), so the person adds the key without leaving the conversation.
+ *
  * Theme SDK 1.6.0: a theme's `cards.ReplyExtras` (lib/theme-sdk/host-cards/reply-extras.tsx) draws the same pieces in
  * the same order, without Studio's alignment: each piece takes its wrapper's class, Studio's by default.
  */
@@ -41,6 +44,7 @@ import { FollowUpLines, type FollowUpLinesProps } from './follow-up-line'
 import { usePinnedSuggestionIds } from './mission-suggestion-presence'
 import { SuggestionCard } from './suggestion-card'
 import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
+import { ThreadModelKeys, type ThreadModelKeysProps } from './thread-model-keys'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -60,6 +64,8 @@ export interface ThreadCardsProps {
   readonly calibration?: ThreadCalibrationProps
   /** PRD-286 W4: the apps the reply asked the person to connect; none when it asked for none. */
   readonly connectApps?: ThreadConnectAppsProps
+  /** PRD-287 D12: the providers the reply asked a key for; none when it asked for none. */
+  readonly modelKeys?: ThreadModelKeysProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -121,13 +127,14 @@ export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIG
   )
 }
 
-/** A message's cards, its connect cards, its calibration, its follow-up lines, then its reply chips while it is the
- * chat's newest; nothing when it carries none. */
-export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration, connectApps }: ThreadCardsProps) {
+/** A message's cards, its connect cards, its key cards, its calibration, its follow-up lines, then its reply chips
+ * while it is the chat's newest; nothing when it carries none. */
+export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration, connectApps, modelKeys }: ThreadCardsProps) {
   return (
     <>
       <BriefAndSuggestionCards brief={brief} suggestionIds={suggestionIds} />
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
+      {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}
       {replyChips ? <ThreadReplyChips {...replyChips} /> : null}

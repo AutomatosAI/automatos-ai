@@ -43,8 +43,8 @@ def test_a_local_install_with_the_sync_off_does_not_name_it(install, cloud_url):
     facts = edition_facts()
     assert "Automatos Cloud" not in facts
     assert "Appearance, Modules, Widget SDK. There is no Billing" in facts
-    # A local install has Model keys but not the hosted-only API keys tab.
-    assert "Model keys" in facts and "API keys" not in facts
+    # A local install has Models but not the hosted-only API keys tab.
+    assert "Webhooks, Models, Credentials" in facts and "API keys" not in facts
 
 
 def test_the_hosted_edition_never_names_it(install):

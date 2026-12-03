@@ -64,10 +64,10 @@ ORGANISATION_EDITION = (
 # operator has switched the Sync on (ENTERPRISE_CALLS_CLOUD_SYNC) with the URL set.
 # PRD-288 US-106 (D21) added Modules (every module the install knows; a workspace manager switches one
 # on or off), in both editions, after Appearance.
-# Model keys holds the person's own model-provider keys (BYOK), in both editions; "API Keys" used to
-# name it. API keys holds the workspace's own keys, for the widget (public) and a product's backend
+# Models holds the person's own model-provider keys (BYOK) and the models they run, in both editions.
+# API keys holds the workspace's own keys, for the widget (public) and a product's backend
 # (server): hosted only, like the Widget SDK it came out of, so it is a hosted tab here.
-SETTINGS_TABS = ("Orchestrator", "Webhooks", "Model keys", "Credentials", "Channels", "Notifications",
+SETTINGS_TABS = ("Orchestrator", "Webhooks", "Models", "Credentials", "Channels", "Notifications",
                  "Phones & devices", "Voice", "Socials", "Appearance", "Modules", "Widget SDK")
 LOCAL_LEADING_TABS = ("Profile", "Session mode")
 CLOUD_SYNC_TAB = "Automatos Cloud"

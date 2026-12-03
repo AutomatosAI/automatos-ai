@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { getDefaultModelConfig, LLM_DEFAULTS } from '@/lib/llm-defaults'
+import { getDefaultModelConfig } from '@/lib/llm-defaults'
 import {
   X,
   Save,
@@ -54,7 +54,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { useAgent, useAgentConfig, useUpdateAgentConfig, useAgentSkills, useAddSkillToAgent, useRemoveSkillFromAgent } from '@/hooks/use-agent-api'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSkillsApi } from '@/hooks/use-skills-api'
-import { ModelSelector } from './model-selector'
+import { AgentModelField } from './agent-model-field'
 import { useAgentModelConfig, useUpdateAgentModelConfig } from '@/hooks/use-model-api'
 import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
 import type { IdsUpdater, ToolIdsUpdate } from './tools-picker/agent-tools-picker'
@@ -1497,17 +1497,7 @@ export function AgentConfigurationModal({
                         sessionToolGaps={(agent as any)?.session_tool_gaps ?? null}
                       />
 
-                      {/* Model Selection */}
-                      <ModelSelector
-                        value={formData.model_config?.model_id || LLM_DEFAULTS.model_id}
-                        provider={formData.model_config?.provider}
-                        onChange={(modelId, servingProvider) => {
-                          // PRD-239 S5: the pick is a route — store the model AND who serves it
-                          updateModelConfig('model_id', modelId)
-                          updateModelConfig('provider', servingProvider)
-                        }}
-                        agentType={formData.agent_type}
-                      />
+                      <AgentModelField config={formData.model_config} sessionAgent={normalizeRuntimeFields(formData).runtime === 'cli'} onFieldChange={updateModelConfig} />
 
                       <Separator />
 
@@ -1615,27 +1605,6 @@ export function AgentConfigurationModal({
                             className="w-full"
                           />
                         </div>
-                      </div>
-
-                      {/* Fallback Model */}
-                      <div className="space-y-2">
-                        <Label htmlFor="fallback-model" className="flex items-center gap-1">Fallback Model (Optional) <InlineHelp id="agents.config.model.fallback_model" size="sm" /></Label>
-                        <Select
-                          value={formData.model_config?.fallback_model_id || 'none'}
-                          onValueChange={(value) => updateModelConfig('fallback_model_id', value === 'none' ? null : value)}
-                        >
-                          <SelectTrigger id="fallback-model" className="bg-background/50 border-border">
-                            <SelectValue placeholder="Select fallback model..." />
-                          </SelectTrigger>
-                          <SelectContent className="bg-popover border-border">
-                            <SelectItem value="none">No fallback</SelectItem>
-                            <SelectItem value="gpt-3.5-turbo">GPT-3.5 Turbo</SelectItem>
-                            <SelectItem value="claude-3-haiku-20240307">Claude 3 Haiku</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-muted-foreground">
-                          Model to use if primary model fails or is unavailable
-                        </p>
                       </div>
                     </CardContent>
                   </Card>

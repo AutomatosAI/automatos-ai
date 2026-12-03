@@ -1,24 +1,18 @@
-"""PRD-285 US-104 (§5.4): ``GET /api/models/`` lists only the caller's own-server models.
+"""PRD-285 US-104 (§5.4): the model registry lists only the caller's own-server models.
 
 ``ModelRegistry.get_all_models`` listed every active ``llm_models`` row, so one workspace's models on
 its own server reached every other workspace's model list. The registry now takes the caller's
 workspace and lists every row not on ``own_server`` plus the ``own_server`` rows of the server that
 serves that workspace (``own_server_models.listed_clause``): a workspace on its own server sees its
 own models, one on the install's server sees the install's list, and with no workspace only the
-install's list is listed (``install_rows_clause``).
+install's list is listed (``install_rows_clause``). ``GET /api/models/``, which listed it over HTTP, is
+deleted (PRD-287 US-306); the registry's list is read directly.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-import api.models_endpoints as models_endpoints
 from config import config
-from core.auth.hybrid import get_request_context_hybrid
-from core.database.database import get_db
 from core.llm.model_registry import ModelRegistry
 from tests.helpers_prd285_w1_own_server import (
     add_install_model,
@@ -55,22 +49,11 @@ def world(sessions):
 
 
 def _listed(sessions, workspace_id) -> set:
-    app = FastAPI()
-    app.include_router(models_endpoints.router)
-
-    def _db():
-        session = sessions()
-        try:
-            yield session
-        finally:
-            session.close()
-
-    app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[get_request_context_hybrid] = lambda: SimpleNamespace(workspace_id=workspace_id,
-                                                                                   user=None)
-    answer = TestClient(app).get("/api/models/")
-    assert answer.status_code == 200, answer.text
-    return {model["model_id"] for model in answer.json()}
+    session = sessions()
+    try:
+        return {model.model_id for model in ModelRegistry(session, workspace_id).get_all_models()}
+    finally:
+        session.close()
 
 
 def test_another_workspaces_own_model_is_never_listed(world):

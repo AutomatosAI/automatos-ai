@@ -7,14 +7,12 @@ field through ``display_item``, which refuses any key outside the type's allowli
 leave by accident:
 
 * every type: ``key`` (the id the signed-in tab deep-links by: an agent's or a Playbook's catalogue id,
-  a package's slug, a plugin's id, a skill's name, an LLM's route key),
+  a package's slug, a plugin's id, a skill's name),
   ``name``, ``description``, ``category``, ``icon``, ``tags``, ``publisher`` (a display name, never an
   email: ``publishers.py``) and ``requiredApps`` (lower-case app slugs);
 * a package also its ``members``, each only its ``type`` and ``name``;
 * a plugin its ``version`` and its
   ``skillsCount``, ``commandsCount``, ``agentsCount`` and ``hooksCount``; a skill its ``version``;
-* an LLM route its ``provider`` (the serving provider's slug, the catalogue's ``provider`` filter),
-  ``vendor``, ``contextWindow``, ``priceTier`` and ``capabilities``, each only its ``name`` and ``rating``;
 * a Featured or Popular item (``featured.py``: an agent or a Playbook on the page's hero, rail and Popular
   strip) also its ``type`` (``agents`` or ``playbooks``), ``version`` and ``installCount``, the catalogue
   row's own aggregate count; the counts read (``counts.py``) answers only ``items`` and ``installs``.
@@ -47,8 +45,6 @@ PLUGIN_FIELDS: FrozenSet[str] = DISPLAY_FIELDS | {
     "version", "skillsCount", "commandsCount", "agentsCount", "hooksCount",
 }
 SKILL_FIELDS: FrozenSet[str] = DISPLAY_FIELDS | {"version"}
-LLM_FIELDS: FrozenSet[str] = DISPLAY_FIELDS | {"provider", "vendor", "contextWindow", "priceTier", "capabilities"}
-LLM_CAPABILITY_FIELDS: FrozenSet[str] = frozenset({"name", "rating"})
 FEATURED_FIELDS: FrozenSet[str] = DISPLAY_FIELDS | {"type", "version", "installCount"}
 FEATURED_ANSWER_FIELDS: FrozenSet[str] = frozenset({"featured", "popular"})
 COUNTS_FIELDS: FrozenSet[str] = frozenset({"items", "installs"})
@@ -62,11 +58,9 @@ URL_LEADING = "".join(chr(code) for code in range(0x21))
 ANSWER_FIELDS: FrozenSet[str] = frozenset({"type", "items", "limit", "offset", "more"})
 ITEM_FIELDS: Mapping[str, FrozenSet[str]] = MappingProxyType({
     "agents": AGENT_FIELDS, "playbooks": PLAYBOOK_FIELDS, "packages": PACKAGE_FIELDS,
-    "plugins": PLUGIN_FIELDS, "skills": SKILL_FIELDS, "llms": LLM_FIELDS,
+    "plugins": PLUGIN_FIELDS, "skills": SKILL_FIELDS,
 })
-NESTED_FIELDS: Mapping[str, FrozenSet[str]] = MappingProxyType(
-    {"members": PACKAGE_MEMBER_FIELDS, "capabilities": LLM_CAPABILITY_FIELDS}
-)
+NESTED_FIELDS: Mapping[str, FrozenSet[str]] = MappingProxyType({"members": PACKAGE_MEMBER_FIELDS})
 
 
 class FieldNotAllowed(ValueError):
@@ -165,8 +159,8 @@ def display_item(
 
 __all__ = [
     "AGENT_FIELDS", "ANSWER_FIELDS", "COUNTS_FIELDS", "DEFAULT_PUBLISHER", "DISPLAY_FIELDS",
-    "FEATURED_ANSWER_FIELDS", "FEATURED_FIELDS", "FieldNotAllowed", "ITEM_FIELDS", "LLM_CAPABILITY_FIELDS",
-    "LLM_FIELDS", "MARKETPLACE_OWNER", "NESTED_FIELDS", "PACKAGE_FIELDS",
+    "FEATURED_ANSWER_FIELDS", "FEATURED_FIELDS", "FieldNotAllowed", "ITEM_FIELDS",
+    "MARKETPLACE_OWNER", "NESTED_FIELDS", "PACKAGE_FIELDS",
     "PACKAGE_MEMBER_FIELDS", "PLAYBOOK_FIELDS", "PLUGIN_FIELDS", "SKILL_FIELDS",
     "allowed_item", "app_slugs", "count_of", "display_item", "https_url_or_none", "icon_or_none", "strings",
     "text_or_none",

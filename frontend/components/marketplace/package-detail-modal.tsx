@@ -31,6 +31,8 @@ import {
   PackageInstallResult,
   PackageMember,
   MEMBER_TYPE_LABELS,
+  MODEL_MEMBER_NOTE,
+  MODEL_MEMBER_TYPE,
   groupMembersByType,
   memberLabel,
   connectLabel,
@@ -57,6 +59,23 @@ function typeLabel(type: string, count: number): string {
   const labels = MEMBER_TYPE_LABELS[type]
   if (!labels) return `${count} ${type}`
   return `${labels.plural} · ${count}`
+}
+
+/** One member of the package: its name and description; a model member says it installs nothing. */
+function MemberRow({ member }: { member: PackageMember }) {
+  return (
+    <div className="bg-secondary/30 border border-border/30 rounded-lg p-3">
+      <p className="font-medium text-sm">{memberLabel(member)}</p>
+      {member.description && (
+        <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{member.description}</p>
+      )}
+      {member.type === MODEL_MEMBER_TYPE && (
+        <p className="text-xs text-muted-foreground mt-1" data-testid="model-member-note">
+          {MODEL_MEMBER_NOTE}
+        </p>
+      )}
+    </div>
+  )
 }
 
 export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailModalProps) {
@@ -153,17 +172,7 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                     </div>
                     <div className="space-y-2 pl-6">
                       {members.map((m: PackageMember, idx: number) => (
-                        <div
-                          key={`${type}-${idx}`}
-                          className="bg-secondary/30 border border-border/30 rounded-lg p-3"
-                        >
-                          <p className="font-medium text-sm">{memberLabel(m)}</p>
-                          {m.description && (
-                            <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                              {m.description}
-                            </p>
-                          )}
-                        </div>
+                        <MemberRow key={`${type}-${idx}`} member={m} />
                       ))}
                     </div>
                   </div>
@@ -242,17 +251,17 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                     {result.registrations && result.registrations.length > 0 && (
                       <ul className="space-y-1 mb-3" data-testid="install-registrations">
                         {result.registrations.map((r, idx) => (
-                          <li
-                            key={idx}
-                            className="flex items-center justify-between text-xs text-muted-foreground"
-                          >
-                            <span>
-                              {r.name}{' '}
-                              <span className="opacity-70">({r.type})</span>
-                            </span>
-                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                              {r.status}
-                            </Badge>
+                          <li key={idx} className="text-xs text-muted-foreground">
+                            <div className="flex items-center justify-between">
+                              <span>
+                                {r.name}{' '}
+                                <span className="opacity-70">({r.type})</span>
+                              </span>
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                {r.status}
+                              </Badge>
+                            </div>
+                            {r.message && <p data-testid="install-registration-message">{r.message}</p>}
                           </li>
                         ))}
                       </ul>

@@ -47,7 +47,7 @@ vi.mock('../CredentialsTab', () => ({ CredentialsTab: () => null }))
 vi.mock('../SystemSettingsTab', () => ({ default: () => null }))
 vi.mock('../SystemLLMSettingsTab', () => ({ default: () => null }))
 vi.mock('../WebhooksSettingsTab', () => ({ default: () => null }))
-vi.mock('../ApiKeysSettingsTab', () => ({ ApiKeysSettingsTab: () => null }))
+vi.mock('../models/models-tab', () => ({ ModelsTab: () => null }))  // PRD-287 §4.5: Models (was Model keys)
 vi.mock('../ChannelsSettingsTab', () => ({ ChannelsSettingsTab: () => null }))
 vi.mock('../ApiKeyManager', () => ({ ApiKeyManager: () => null }))
 vi.mock('../WidgetSdkTab', () => ({ WidgetSdkTab: () => null }))
@@ -131,6 +131,27 @@ describe('Settings ?tab= (PRD-265 US-011)', () => {
 
     expect(screen.queryByRole('button', { name: 'Billing' })).toBeNull()
     expect(activeTab()).toBe('system-settings')
+  })
+
+  it('PRD-287: an old ?tab=model-keys link lands on Models, and the address is rewritten keeping the model', async () => {
+    nav.search = 'tab=model-keys&model=anthropic%3Aclaude-sonnet'
+    role.isAdmin = false
+    const SettingsPanel = await loadPanel('local')
+    render(<SettingsPanel />)
+
+    expect(activeTab()).toBe('models')
+    expect(screen.getByRole('button', { name: 'Models' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Model keys' })).toBeNull()
+    expect(nav.replace).toHaveBeenCalledWith('/settings?tab=models&model=anthropic%3Aclaude-sonnet', { scroll: false })
+  })
+
+  it('PRD-287: ?tab=models opens Models and rewrites nothing', async () => {
+    nav.search = 'tab=models'
+    const SettingsPanel = await loadPanel('saas')
+    render(<SettingsPanel />)
+
+    expect(activeTab()).toBe('models')
+    expect(nav.replace).not.toHaveBeenCalled()
   })
 
   it('choosing a tab switches at once and rewrites ?tab= with router.replace, keeping other parameters', async () => {

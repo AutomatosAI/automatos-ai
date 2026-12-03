@@ -99,7 +99,7 @@ def test_auto_llm_view_fills_the_same_defaults():
     assert auto.auto_llm_view({}) == {
         "provider": DEFAULT_LLM_PROVIDER, "model_id": DEFAULT_LLM_MODEL, "temperature": 0.7, "max_tokens": 4000,
         "top_p": 1.0, "frequency_penalty": 0.0, "presence_penalty": 0.0, "stop": None, "timeout": None,
-        "fallback_model_id": None,
+        "fallback_model_id": None, "follows_install_default": False,
     }
 
 
