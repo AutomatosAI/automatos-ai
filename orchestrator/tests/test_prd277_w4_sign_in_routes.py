@@ -312,7 +312,7 @@ def test_in_enterprise_an_unreachable_provider_is_a_failed_stage_and_the_boot_go
 
     (stage,) = report.stages
     assert (stage.stage, stage.status) == (BootstrapStage.OIDC_PROVIDER, "failed") and registry.closed
-    assert stage.error == oidc_http.UNREACHABLE_MESSAGE
+    assert stage.error == oidc_http.ProviderUnreachable.__name__  # the type; the log holds the text
 
 
 def test_in_enterprise_a_readable_provider_is_a_successful_stage(monkeypatch):

@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_super_admin
 import uvicorn
 import time
 from datetime import datetime, timezone
@@ -1378,7 +1379,9 @@ async def bootstrap_health():
          summary="📡 API Endpoint Health",
          description="Get health statistics for all API endpoints including call counts and response times",
          tags=["🏥 System Health"],
-         response_description="API endpoint health and performance statistics")
+         response_description="API endpoint health and performance statistics",
+         # The process's own route timings, across the install: the platform's observability tier.
+         dependencies=[Depends(require_super_admin)])
 async def api_endpoint_health():
     """
     ## 📡 API Endpoint Health Statistics

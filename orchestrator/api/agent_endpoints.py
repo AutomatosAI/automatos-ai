@@ -127,26 +127,24 @@ async def test_agent_capabilities_endpoint(agent_id: int, ctx: RequestContext = 
     Returns test results with performance metrics.
     """
     try:
-        factory = get_agent_factory()
-        
-        # Get agent runtime
-        agent_runtime = factory.active_agents.get(agent_id)
+        # The caller's workspace's runtime entry; another workspace's agent answers as one not active.
+        agent_runtime = _workspace_runtime(agent_id, ctx.workspace_id)
         if not agent_runtime:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Agent {agent_id} not found in runtime"
             )
-        
+
         # Removed: test_agent_capabilities was deleted in AgentFactory rewrite
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="Agent capability testing has been removed",
         )
-        
+
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Capability test error: {str(e)}")
+    except Exception:
+        logger.exception("Capability test error")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error"
@@ -156,25 +154,24 @@ async def test_agent_capabilities_endpoint(agent_id: int, ctx: RequestContext = 
 @router.get("/active")
 async def list_active_agents(ctx: RequestContext = Depends(get_request_context_hybrid)):
     """
-    List all active agents in runtime.
-    
-    Returns list of agents with their current status.
+    The caller's workspace's agents active in this process, each with its current status.
+
+    ``total`` is the number listed.
     """
     try:
         factory = get_agent_factory()
-        
-        active_agents = []
-        for agent_id, agent_runtime in factory.active_agents.items():
-            status = await factory.get_agent_status(agent_id)
-            active_agents.append(status)
-        
+        active_agents = [
+            await factory.get_agent_status(agent_id)
+            for agent_id, agent_runtime in list(factory.active_agents.items())
+            if _in_workspace(agent_runtime, ctx.workspace_id)
+        ]
         return {
             "total": len(active_agents),
             "agents": active_agents
         }
-        
-    except Exception as e:
-        logger.error(f"List agents error: {str(e)}")
+
+    except Exception:
+        logger.exception("List agents error")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error"
@@ -198,16 +195,14 @@ async def add_agent_skills(
     Updates agent's system prompt with new capabilities.
     """
     try:
-        factory = get_agent_factory()
-        
-        # Get agent runtime
-        agent_runtime = factory.active_agents.get(agent_id)
+        # The caller's workspace's runtime entry; another workspace's agent answers as one not active.
+        agent_runtime = _workspace_runtime(agent_id, ctx.workspace_id)
         if not agent_runtime:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Agent {agent_id} not found in runtime"
             )
-        
+
         # Apply new skills
         new_skills = request.get("skills", [])
         if not new_skills:
@@ -224,47 +219,65 @@ async def add_agent_skills(
         
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Add skills error: {str(e)}")
+    except Exception:
+        logger.exception("Add skills error")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error"
         )
 
 
+def _in_workspace(agent_runtime: Any, workspace_id: Any) -> bool:
+    """True when the runtime entry belongs to ``workspace_id``; an entry or a caller with no
+    workspace belongs to none."""
+    agent_workspace = getattr(agent_runtime, "workspace_id", None)
+    if workspace_id is None or agent_workspace is None:
+        return False
+    return str(agent_workspace) == str(workspace_id)
+
+
+def _workspace_runtime(agent_id: int, workspace_id: Any) -> Optional[Any]:
+    """The runtime entry of ``agent_id`` when it is active and belongs to ``workspace_id``, else
+    None: an agent of another workspace gets the answer of an agent that is not active."""
+    agent_runtime = get_agent_factory().active_agents.get(agent_id)
+    return agent_runtime if _in_workspace(agent_runtime, workspace_id) else None
+
+
+def _agent_health(agent_id: int, agent_runtime: Any) -> Dict[str, Any]:
+    """One active agent's line in the health answer: id, name, state, run count, provider."""
+    return {
+        "id": agent_id,
+        "name": agent_runtime.metadata.name,
+        "lifecycle": agent_runtime.lifecycle_state.value,
+        "executions": agent_runtime.execution_count,
+        "llm_provider": agent_runtime.llm_manager.config.provider.value,
+    }
+
+
 # Health check endpoint
 @router.get("/health")
-async def agent_system_health():
+async def agent_system_health(ctx: RequestContext = Depends(get_request_context_hybrid)):
     """
-    Check agent system health.
-    
-    Returns status of agent factory and LLM connections.
+    The agent runtime's health for the caller's workspace.
+
+    Lists the workspace's agents active in this process, each with its state,
+    run count and model provider.
     """
     try:
-        factory = get_agent_factory()
-        
-        health = {
+        agents = [
+            _agent_health(agent_id, agent_runtime)
+            for agent_id, agent_runtime in get_agent_factory().active_agents.items()
+            if _in_workspace(agent_runtime, ctx.workspace_id)
+        ]
+        return {
             "status": "healthy",
             "timestamp": datetime.now().isoformat(),
-            "active_agents": len(factory.active_agents),
-            "agents": []
+            "active_agents": len(agents),
+            "agents": agents,
         }
-        
-        # Check each active agent's LLM
-        for agent_id, agent in factory.active_agents.items():
-            agent_health = {
-                "id": agent_id,
-                "name": agent.name,
-                "lifecycle": agent.lifecycle_state.value,
-                "executions": agent.execution_count,
-                "llm_provider": agent.llm_manager.config.provider.value
-            }
-            health["agents"].append(agent_health)
-        
-        return health
-        
-    except Exception as e:
-        logger.error(f"Agent health check failed: {e}")
+
+    except Exception:
+        logger.exception("Agent health check failed")
         return {
             "status": "unhealthy",
             "error": "Health check failed",

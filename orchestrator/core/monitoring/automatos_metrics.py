@@ -2,7 +2,8 @@
 Automatos Prometheus Metrics — FastAPI Integration
 
 Exposes a /metrics endpoint with standard HTTP metrics plus custom
-Automatos application metrics for Prometheus scraping.
+Automatos application metrics for Prometheus scraping. It answers a scraper
+that reaches the service directly; a request through a proxy gets 404.
 
 Usage:
     from automatos_metrics import setup_metrics
@@ -36,6 +37,7 @@ except ImportError:
 
 # PRD-142 W3-S5 / G7 — env reads routed through config.
 SERVICE_NAME = config.METRICS_SERVICE_NAME
+METRICS_PATH = "/metrics"
 
 # ─────────────────────────────────────────────
 # Standard HTTP Metrics
@@ -149,6 +151,24 @@ def set_dependency_up(dependency: str, up: Optional[bool]) -> None:
         pass  # it had no series: nothing to remove
 
 
+def _metrics_answer(request):
+    """The Prometheus registry, for a request that reached the service directly.
+
+    A request that came through a reverse proxy carries one of the proxy's headers
+    (``core.security.client_ip.came_through_a_proxy``) and is answered 404, as a path
+    the service does not serve.
+    """
+    from fastapi import HTTPException
+    from starlette.responses import Response
+    from starlette.status import HTTP_404_NOT_FOUND
+
+    from core.security.client_ip import came_through_a_proxy
+
+    if came_through_a_proxy(request.headers.items()):
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND)
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+
+
 def setup_metrics(app, service_name: Optional[str] = None):
     """Add Prometheus /metrics endpoint and request instrumentation to FastAPI.
 
@@ -165,7 +185,6 @@ def setup_metrics(app, service_name: Optional[str] = None):
         return
 
     from starlette.requests import Request
-    from starlette.responses import Response
     from starlette.middleware.base import BaseHTTPMiddleware
 
     svc = service_name or SERVICE_NAME
@@ -176,13 +195,10 @@ def setup_metrics(app, service_name: Optional[str] = None):
         "environment": config.METRICS_ENVIRONMENT,
     })
 
-    # Metrics endpoint
-    @app.get("/metrics", include_in_schema=False)
-    async def metrics_endpoint():
-        return Response(
-            content=generate_latest(REGISTRY),
-            media_type=CONTENT_TYPE_LATEST,
-        )
+    # Metrics endpoint: served to a scraper that reaches the service directly (_metrics_answer).
+    @app.get(METRICS_PATH, include_in_schema=False)
+    async def metrics_endpoint(request: Request):
+        return _metrics_answer(request)
 
     # Request instrumentation middleware
     class PrometheusMiddleware(BaseHTTPMiddleware):
@@ -226,7 +242,7 @@ def _normalize_path(path: str) -> str:
     """Replace dynamic path segments with placeholders to keep cardinality low.
 
     A SHA-256 segment goes first (PRD-264 FR-17): each file hash checked at the public
-    provenance route would otherwise be its own label on the unauthenticated /metrics.
+    provenance route would otherwise be its own label on /metrics.
     So does a workspace webhook's key (#1642), the credential in its path.
     """
     import re

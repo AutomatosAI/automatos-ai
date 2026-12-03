@@ -30,6 +30,9 @@ os.environ.setdefault("POSTGRES_PORT", "59432")
 os.environ.setdefault("POSTGRES_DB", "test")
 
 import asyncio  # noqa: E402
+import base64  # noqa: E402
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
 import logging  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -201,11 +204,22 @@ def test_redis_down_fails_open(monkeypatch, caplog):
 
 # ---------------------------------------------------------------- Composio lane
 
+_COMPOSIO_SECRET_B64 = base64.b64encode(b"composio-dedup-secret").decode()
+
+
+def _signed_v3(headers: dict, body: bytes = b"{}") -> dict:
+    """``headers`` plus the V3 signature of ``body`` under ``_COMPOSIO_SECRET_B64``: the route
+    refuses every delivery that is not signed with its configured secret."""
+    signed = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.".encode() + body
+    digest = hmac.new(base64.b64decode(_COMPOSIO_SECRET_B64), signed, hashlib.sha256).digest()
+    return {**headers, "webhook-signature": "v1," + base64.b64encode(digest).decode()}
+
+
 def test_composio_replay_is_noop(monkeypatch, fake_redis):
     """The same webhook-id delivered twice dispatches once; the redelivery is
     a fast no-op ack (was: two full dispatches)."""
-    monkeypatch.setattr(composio_api.config, "COMPOSIO_WEBHOOK_SECRET", None)
-    headers = {"webhook-id": "wh_dup_1", "webhook-timestamp": str(int(time.time()))}
+    monkeypatch.setattr(composio_api.config, "COMPOSIO_WEBHOOK_SECRET", _COMPOSIO_SECRET_B64)
+    headers = _signed_v3({"webhook-id": "wh_dup_1", "webhook-timestamp": str(int(time.time()))})
 
     # First delivery passes the guard and gets processed (400: no trigger_name
     # in the body — proof it went past dedup into the handler proper).
@@ -222,12 +236,13 @@ def test_composio_replay_is_noop(monkeypatch, fake_redis):
 
 def test_stale_timestamp_rejected(monkeypatch, fake_redis):
     """A webhook-timestamp older than the skew window ⇒ 401 (replay defence)."""
-    monkeypatch.setattr(composio_api.config, "COMPOSIO_WEBHOOK_SECRET", None)
+    monkeypatch.setattr(composio_api.config, "COMPOSIO_WEBHOOK_SECRET", _COMPOSIO_SECRET_B64)
     stale = str(int(time.time()) - config.WEBHOOK_TIMESTAMP_SKEW_SECONDS - 120)
-    req = _make_request({"webhook-id": "wh_old", "webhook-timestamp": stale})
+    req = _make_request(_signed_v3({"webhook-id": "wh_old", "webhook-timestamp": stale}))
     with pytest.raises(HTTPException) as ei:
         _run(composio_api.handle_webhook(request=req, x_composio_signature=None, db=_PoisonedDb()))
-    assert ei.value.status_code == 401
+    # Correctly signed, so the refusal is the replay guard's.
+    assert (ei.value.status_code, ei.value.detail) == (401, "Stale webhook timestamp")
     # rejected replays must NOT consume a dedup slot
     assert not fake_redis.store
 

@@ -49,6 +49,7 @@ class StageResult:
     stage: BootstrapStage
     status: str  # 'success' | 'failed' | 'skipped'
     duration_ms: int
+    # A failed stage's error type name (e.g. ``OperationalError``); its text goes to the log only.
     error: Optional[str] = None
     # What the stage's callable returned (None when it failed or was skipped), for
     # the boot steps after it (PRD-262 US-034: the core phase's leader seeds). It
@@ -132,7 +133,7 @@ async def run_stage(
     except Exception as exc:
         elapsed_ms = int((time.monotonic() - start) * 1000)
         result = StageResult(
-            stage=stage, status="failed", duration_ms=elapsed_ms, error=str(exc)
+            stage=stage, status="failed", duration_ms=elapsed_ms, error=type(exc).__name__
         )
         logger.error(
             "Bootstrap [%s] failed after %dms: %s", stage.value, elapsed_ms, exc

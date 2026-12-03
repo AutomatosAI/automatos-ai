@@ -31,7 +31,26 @@ def verify_github_signature(payload: bytes, signature: str, secret: str) -> bool
         hashlib.sha256
     ).hexdigest()
     
-    return hmac.compare_digest(signature, expected_signature)
+    return hmac.compare_digest(signature.encode('utf-8'), expected_signature.encode('utf-8'))
+
+
+def require_github_signature(body: bytes, signature: Optional[str]) -> None:
+    """Accept a GitHub delivery only when ``GITHUB_WEBHOOK_SECRET`` is configured and ``signature``
+    (``X-Hub-Signature-256``) is the body's HMAC under it.
+
+    No secret configured: 500 "Webhook secret not configured". No signature: 401 "Missing
+    signature". A signature that does not match: 401 "Invalid signature".
+    """
+    webhook_secret = config.GITHUB_WEBHOOK_SECRET or ""
+    if not webhook_secret:
+        logger.error("GITHUB_WEBHOOK_SECRET not configured — rejecting webhook")
+        raise HTTPException(status_code=500, detail="Webhook secret not configured")
+    if not signature:
+        logger.warning("Missing GitHub webhook signature header")
+        raise HTTPException(status_code=401, detail="Missing signature")
+    if not verify_github_signature(body, signature, webhook_secret):
+        logger.warning("Invalid GitHub webhook signature")
+        raise HTTPException(status_code=401, detail="Invalid signature")
 
 
 @router.post("/webhook")
@@ -57,18 +76,8 @@ async def github_webhook(
     body = await request.body()
     payload = await request.json()
 
-    # Verify signature — mandatory when secret is configured
-    webhook_secret = config.GITHUB_WEBHOOK_SECRET or ""
-    if not webhook_secret:
-        logger.error("GITHUB_WEBHOOK_SECRET not configured — rejecting webhook")
-        raise HTTPException(status_code=500, detail="Webhook secret not configured")
-    if not x_hub_signature_256:
-        logger.warning("Missing GitHub webhook signature header")
-        raise HTTPException(status_code=401, detail="Missing signature")
-    if not verify_github_signature(body, x_hub_signature_256, webhook_secret):
-        logger.warning("Invalid GitHub webhook signature")
-        raise HTTPException(status_code=401, detail="Invalid signature")
-    
+    require_github_signature(body, x_hub_signature_256)
+
     logger.info(f"📥 GitHub webhook: {x_github_event}")
     
     # Handle pull request events
@@ -166,10 +175,6 @@ async def github_webhook(
 
 @router.get("/health")
 async def github_integration_health():
-    """Health check for GitHub integration"""
-    return {
-        "status": "healthy",
-        "webhook_secret_configured": bool(config.GITHUB_WEBHOOK_SECRET),
-        "endpoint": "/api/github/webhook"
-    }
+    """Liveness of the GitHub integration's routes."""
+    return {"status": "healthy"}
 
