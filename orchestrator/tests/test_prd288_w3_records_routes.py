@@ -19,7 +19,7 @@ its files and switched on through the real services. People stand in through the
 * the export pages to the end and stamps ``exported_at``; deleting the module's data is refused for an
   admin and before an export, and works for the owner after one, keeping what a type still keeps.
 
-The module's own key: ``test_prd288_w3_records_keys.py``. Real Postgres, rolled back at the end.
+What the module's own key may do is tested in ``test_prd288_w3_records_keys.py``. Real Postgres, rolled back at the end.
 """
 from __future__ import annotations
 

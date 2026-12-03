@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from 'react'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
   getModulePage: vi.fn(),
@@ -53,6 +53,19 @@ import { renderDescribed } from './render-described'
 function address(recordId: string | null) {
   navigation.search = new URLSearchParams(recordId === null ? '' : `record=${recordId}`)
 }
+
+beforeAll(() => {
+  // jsdom has no ResizeObserver; the form's Radix switch measures its hidden input with it.
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset()
