@@ -448,7 +448,7 @@ Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts ba
 
 | Part | As built |
 |---|---|
-| Setting it | In a room's live turn an agent can call `platform_schedule_task`, `platform_cancel_scheduled_task`, `platform_create_watch` and `platform_cancel_watch`. These four are their own class in `room_reads.py` (`STARTED_FROM_A_LIVE_TURN`). The classes are now 106 allowed, 12 narrowed, 4 allowed in the live turn only, 96 refused |
+| Setting it | In a room's live turn an agent can call `platform_schedule_task`, `platform_cancel_scheduled_task`, `platform_create_watch` and `platform_cancel_watch`. These four are their own class in `room_reads.py` (`STARTED_FROM_A_LIVE_TURN`). The classes are now 105 allowed, 12 narrowed, 4 allowed in the live turn only, 96 refused |
 | What the server writes | The room, the person the turn ran for and the agent are written by the server from the room's mark. No model parameter reaches them. A task carries the person in its payload under one key (`origin_room`). A Watch carries a mark in its first lineage entry, which keeps it the room's when the room is gone |
 | A scheduled task | Chat delivery only, into its own room. Setting one raises a card that only the person who asked reads and answers, as every card in a room (11.1). Cancelling one raises a card too |
 | A Watch | Its target is a board ticket of the workspace. Its policy only reports: no allowed actions and no action budget. One live Watch for each ticket. Setting or cancelling one raises no card |
