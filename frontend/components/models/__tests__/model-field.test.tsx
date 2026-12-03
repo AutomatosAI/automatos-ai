@@ -19,7 +19,7 @@ vi.mock('@/components/workspace-provider', () => ({
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import {
-  CHECKING_MODEL, CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED, SET_BY_INSTALL,
+  CHECKING_MODEL, CHOOSE_A_MODEL, FOLLOWS_INSTALL_DEFAULT, OUTSIDE_LIMIT, OUTSIDE_LOCK, POPUP_TITLE, RETIRED, SET_BY_INSTALL,
 } from '../model-copy'
 import { ModelField } from '../model-field'
 import type { ModelFieldProps } from '../model-field'
@@ -114,6 +114,29 @@ describe('what the field shows', () => {
     cleanup()
     renderField(answer([], null))
     expect(await status()).toHaveTextContent(OUTSIDE_LOCK)
+  })
+
+  it('says a model off the owner list is outside the limit, in the server sentence, never retired', async () => {
+    const sentence = 'This workspace is limited to chosen models, and claude-sonnet on Anthropic is not on its list. An owner or admin can add it in Settings → Models.'
+    const outside = model({
+      model_id: 'claude-sonnet', display_name: 'Claude Sonnet', choosable: false,
+      not_choosable_reason: { code: 'outside_limit', message: sentence },
+    })
+    api.get.mockImplementation((path: string) => {
+      const url = new URL(path, 'http://core.test')
+      if (url.pathname !== '/api/marketplace/llm/catalog' || url.searchParams.get('limit') !== '200') return routeAnswer(path)
+      const listed = url.searchParams.get('purpose') === 'list'
+      return Promise.resolve({ ...answer(listed ? [outside] : [], [ANTHROPIC]), limited: true })
+    })
+    renderField(null)
+    const line = await status()
+    expect(line).toHaveTextContent(`${OUTSIDE_LIMIT}. ${sentence}`)
+    expect(line).not.toHaveTextContent(RETIRED)
+    expect(line).toHaveAttribute('data-tone', 'problem')
+    expect(fieldButton()).toHaveTextContent('Claude Sonnet')
+    const purposes = catalogRequests(api.get.mock.calls).map((params) => params.get('purpose'))
+    expect(purposes).toContain('agent')
+    expect(purposes).toContain('list')
   })
 
   it('says it is running through another provider, with why', async () => {

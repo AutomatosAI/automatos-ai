@@ -87,6 +87,7 @@ export function ModelList({ browser, mode, permission }: ModelListProps) {
         includeNoTools={browser.includeNoTools}
         onIncludeNoTools={browser.setIncludeNoTools}
         locked={catalog.locked}
+        limited={catalog.limited}
       />
     </div>
   )

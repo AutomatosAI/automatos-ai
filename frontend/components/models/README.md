@@ -65,7 +65,7 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-types.ts` | The read's types (mirrors `LLMModelOut`, `ProviderGroupOut`, `CatalogOut`), the route pair, the filters. Reason and note codes are an open set. |
 | `catalog-query.ts` | The route, the page size (60), the query key prefix `MODEL_CATALOG_KEY`, the request's parameters. |
 | `use-model-catalog.ts` | The popup's read: one purpose, a term, the filters, pages of sixty and more on request. |
-| `use-current-model.ts` | The field's read: the stored model by name on its provider; found, missing (retired or outside the lock), loading, failed. |
+| `use-current-model.ts` | The field's read: the stored model by name on its provider; found, missing (retired or outside the lock), loading, failed. Under the owner's limit a model off the list is read again as `purpose=list` sees it, so it is found with `outside_limit` and the server's sentence. |
 | `use-key-permission.ts` | May this person add a key: `yes` (owner or admin), `no`, `unknown` while loading, `install` where the install keeps keys to itself (`workspace_keys`, D14). |
 | `group-models.ts` | The models grouped by serving provider: callable first, closed last, the suggested model first in its group. |
 | `model-facts.ts` | A model's facts, worded (D7): size, price, what it accepts, what it can do. |
@@ -75,6 +75,7 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-popup.tsx` | The popup: a band when the model in use cannot run, then the list. |
 | `use-model-browser.ts` | The list's state: search (debounced), filters, "Show models without tool calling", open groups, the view. |
 | `model-browser.tsx` | Switches between the list, a model's details and the key form. |
+| `browser-footer.tsx` | The footer: "Show models without tool calling", the install lock's line, and the limit's line with "Change the list" for an owner or admin. |
 | `model-list.tsx` | Search, filters, count, groups, "Show more", footer; the arrow keys walk the rows. |
 | `catalog-filters.tsx` | The filter pills: accepts, can, who pays, only what can run now. |
 | `provider-group.tsx` | One provider's group; its header toggles it and announces its state. |
@@ -103,6 +104,5 @@ Tests are in `__tests__/`, over an apiClient double that answers the routes in t
 
 ## Not here yet
 
-- "The workspace is limited" in the footer: the read does not say so until the limit (Wave 4).
 - The field does not work out on its own that a model runs by fallback: the screen passes
   `runningThroughLabel` once Wave 4's read of agents that cannot run says which provider serves it.

@@ -88,6 +88,11 @@ export interface CatalogAnswer {
   provider_labels?: Record<string, string>
   /** Null under the install lock: no closed groups and no key to add. */
   provider_groups?: ProviderGroupInfo[] | null
+  /**
+   * The workspace is limited to its chosen models (US-401). For Auto and an agent the server lists
+   * only the list; for `list` every model, those off the list not choosable (`outside_limit`).
+   */
+  limited?: boolean
 }
 
 /** The pair every model save stores: the model id and the provider that serves it. */

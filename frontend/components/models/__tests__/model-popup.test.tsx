@@ -17,7 +17,7 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
-import { ASK_FOR_A_KEY, INSTALL_LOCKED, SEARCH_MODELS, SHOW_NO_TOOLS } from '../model-copy'
+import { ASK_FOR_A_KEY, CHANGE_THE_LIST, INSTALL_LOCKED, SEARCH_MODELS, SHOW_NO_TOOLS, WORKSPACE_LIMITED } from '../model-copy'
 import { ModelPopup } from '../model-popup'
 import type { ModelPurpose } from '../model-types'
 import {
@@ -238,5 +238,32 @@ describe('search and paging run on the server', () => {
     fireEvent.click(screen.getByText('Show 60 more'))
     await row('bulk-60')
     expect(catalogRequests(api.get.mock.calls).some((params) => params.get('offset') === '60' && params.get('limit') === '60')).toBe(true)
+  })
+})
+
+describe('the owner limit in the footer (US-401)', () => {
+  it('says the workspace is limited, with a link to the list for an owner or admin', async () => {
+    setWorld({ limited: true })
+    renderPopup()
+    await row('claude-sonnet')
+    expect(screen.getByTestId('workspace-limited')).toHaveTextContent(WORKSPACE_LIMITED)
+    const link = screen.getByRole('link', { name: CHANGE_THE_LIST })
+    expect(link).toHaveAttribute('href', '/settings?tab=models#model-limit')
+  })
+
+  it('gives anyone else the line without the link', async () => {
+    ws.role = 'editor'
+    setWorld({ limited: true })
+    renderPopup()
+    await row('claude-sonnet')
+    expect(screen.getByTestId('workspace-limited')).toHaveTextContent(WORKSPACE_LIMITED)
+    expect(screen.queryByRole('link', { name: CHANGE_THE_LIST })).toBeNull()
+  })
+
+  it('says nothing for a workspace that is not limited, and filters nothing on the client', async () => {
+    renderPopup()
+    await row('claude-sonnet')
+    expect(screen.queryByTestId('workspace-limited')).toBeNull()
+    expect(hasRow('claude-haiku')).toBe(true)
   })
 })

@@ -31,11 +31,13 @@ export interface World {
   openaiKey: boolean
   bulk: boolean
   workspaceKeys: boolean
+  /** The workspace is limited to its chosen models: the list's answers say so (US-401). */
+  limited: boolean
   /** What the field's own lookup (`limit=200`) answers; null: the popup's list. */
   lookup: CatalogAnswer | null
 }
 
-const START: World = { locked: false, openaiKey: false, bulk: false, workspaceKeys: true, lookup: null }
+const START: World = { locked: false, openaiKey: false, bulk: false, workspaceKeys: true, limited: false, lookup: null }
 let state: World = START
 
 export function setWorld(changes: Partial<World>): void {
@@ -75,7 +77,7 @@ export function routeAnswer(path: string): Promise<unknown> {
   }
   if (url.pathname === '/api/marketplace/llm/catalog') {
     const lookup = url.searchParams.get('limit') === '200' ? state.lookup : null
-    return Promise.resolve(lookup ?? listAnswer(url.searchParams))
+    return Promise.resolve(lookup ?? { ...listAnswer(url.searchParams), limited: state.limited })
   }
   return Promise.reject(new Error(`unexpected ${path}`))
 }

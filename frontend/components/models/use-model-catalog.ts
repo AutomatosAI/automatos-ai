@@ -31,6 +31,8 @@ export interface ModelCatalog {
   total: number
   /** The install lock is on (the answer has no providers block). */
   locked: boolean
+  /** The workspace is limited to its chosen models: the server already lists only the list. */
+  limited: boolean
   loading: boolean
   failed: boolean
   hasMore: boolean
@@ -66,6 +68,7 @@ export function useModelCatalog({ purpose, search, filters, includeNoTools, enab
     groups: first?.provider_groups ?? null,
     total: first?.total ?? 0,
     locked: first !== undefined && !first.provider_groups,
+    limited: first?.limited === true,
     loading: query.isLoading && enabled,
     failed: query.isError,
     hasMore: Boolean(query.hasNextPage),

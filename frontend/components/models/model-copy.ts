@@ -27,6 +27,8 @@ export const FOLLOWS_INSTALL_DEFAULT = "Follows this install's default model."
 export const SET_BY_INSTALL = 'Set by this install. It cannot be changed here.'
 export const RETIRED = 'This model is no longer offered. Choose another one.'
 export const OUTSIDE_LOCK = 'This install runs only the models its operator chose, and this is not one of them.'
+/** The state's name when the server's reason is `outside_limit`; the server's sentence follows it. */
+export const OUTSIDE_LIMIT = 'Outside the limit'
 export const CANNOT_RUN = 'Cannot run'
 
 export function servedBy(label: string): string {
@@ -111,6 +113,8 @@ export const CAN_OPTIONS: ReadonlyArray<readonly [string, string]> = [
 // The footer
 export const SHOW_NO_TOOLS = 'Show models without tool calling'
 export const INSTALL_LOCKED = 'This install runs only the models its operator chose.'
+export const WORKSPACE_LIMITED = 'This workspace is limited to chosen models.'
+export const CHANGE_THE_LIST = 'Change the list'
 
 // Details (facts only, D7)
 export const FACT_MAKER = 'Made by'

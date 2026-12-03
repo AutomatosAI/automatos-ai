@@ -3,17 +3,18 @@
  * the model's name, the provider serving it when that is not its maker, who pays, and its state.
  *
  * - cannot run: the server's reason (no key, no credits, outside the lock or the limit…, an open
- *   set of codes, each with its sentence); a key the provider refused; a model no longer listed;
+ *   set of codes, each with its sentence; outside the owner's limit is named first, "Outside the
+ *   limit.", then the server's sentence); a key the provider refused; a model no longer listed;
  * - running through another provider (R6): the page names the provider serving it by fallback;
  * - following the install's default (Auto), and set by the install: from the page.
  */
 import {
-  CHECKING_MODEL, CHOOSE_A_MODEL, COULD_NOT_CHECK, OUTSIDE_LOCK, RETIRED, keyRefused, runningThrough, servedBy,
-  whoPaysLabel,
+  CHECKING_MODEL, CHOOSE_A_MODEL, COULD_NOT_CHECK, OUTSIDE_LIMIT, OUTSIDE_LOCK, RETIRED, keyRefused, runningThrough,
+  servedBy, whoPaysLabel,
 } from './model-copy'
 import { servedByAnother } from './model-facts'
-import { KEY_REFUSED } from './model-types'
-import type { CatalogModel, ModelValue, ProviderGroupInfo } from './model-types'
+import { KEY_REFUSED, REASON_OUTSIDE_LIMIT } from './model-types'
+import type { CatalogModel, ModelReason, ModelValue, ProviderGroupInfo } from './model-types'
 import type { CurrentModel } from './use-current-model'
 
 export type FieldTone = 'muted' | 'problem'
@@ -41,11 +42,16 @@ function refusedKey(model: CatalogModel, group: ProviderGroupInfo | null): boole
   return group?.key_state === KEY_REFUSED && model.who_pays === 'own_key'
 }
 
+/** The server's reason in words; outside the owner's limit is named before the server's sentence. */
+function reasonText(reason: ModelReason): string {
+  return reason.code === REASON_OUTSIDE_LIMIT ? `${OUTSIDE_LIMIT}. ${reason.message}` : reason.message
+}
+
 /** Why the stored model cannot run now, or null. */
 export function problemOf(lookup: CurrentModel): string | null {
   if (lookup.status === 'missing') return lookup.locked ? OUTSIDE_LOCK : RETIRED
   if (lookup.status !== 'found') return null
-  if (lookup.model.not_choosable_reason) return lookup.model.not_choosable_reason.message
+  if (lookup.model.not_choosable_reason) return reasonText(lookup.model.not_choosable_reason)
   return refusedKey(lookup.model, lookup.group) ? keyRefused(lookup.group?.label ?? lookup.model.serving_provider_label) : null
 }
 
