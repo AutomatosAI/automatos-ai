@@ -69,6 +69,7 @@ The core marketplace API imports `Agent`, `Skill`, `User`, and `WorkflowTemplate
 |---|---|---|
 | Core marketplace | `/api/marketplace` | Router for marketplace operations; the shown listing endpoint is `GET /items`. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:32-32](), [orchestrator/api/marketplace.py:145-163]() |
 | Model catalogue | `/api/marketplace/llm` | The catalogue read (`GET /catalog`) and its refresh (`GET /sync/status`, `POST /sync/{provider}`); routes are keyed by serving provider and model ID. A workspace's own models live under `/own-server/models` and `/azure/deployments`. [orchestrator/api/llm_marketplace.py]() |
+| The install's and the workspace's model settings | `/api/models` | The owner's limit (`/limit/...`), the agents that cannot run and the move (`/agents/cannot-run`, `/agents/move`), deployments on the install's own Azure (`/azure/deployments`, system admin), each provider's suggested model (`/suggested/{provider}`, system admin), the install's default (`/platform-default`), the policy (`/policy`) and where calls other than an agent's go (`/where-calls-go`). |
 | Model popup | `/api/marketplace/llm/catalog` | `useModelCatalog` reads the catalogue for the popup, filtered and paged on the server, sixty models at a time. [frontend/components/models/use-model-catalog.ts]() |
 | Workspace plugin and skill handlers | Platform-action handlers | `handlers_marketplace.py` browses approved plugins, active marketplace agents, and global skills, then cross-references workspace enablement or clones. [orchestrator/modules/tools/discovery/handlers_marketplace.py:12-79](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:82-155](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:158-205]() |
 
@@ -200,11 +201,9 @@ The model catalogue represents an offering as a route keyed by `(serving_provide
 
 `route_price(m)` returns input and output costs per 1,000 tokens and a free-route boolean. When both catalogue cost fields are absent, it consults `list_rates`; that fallback is explicitly not treated as free. [orchestrator/api/llm_marketplace.py]() `price_tier_for` classifies a cost as `free`, `budget`, `mid`, or `premium` using the module’s configured thresholds. [orchestrator/api/llm_marketplace.py]()
 
-`route_capabilities` accepts dictionary-shaped capability data. If the database value is a non-empty non-dictionary value, it logs a warning and returns an empty dictionary rather than passing that value through. [orchestrator/api/llm_marketplace.py]()
-
 ### Catalogue Response Schema
 
-`LLMModelOut` provides the catalogue response shape, including vendor and serving provider, route labels, pricing, capabilities, and whether this workspace can call the route. [orchestrator/api/llm_marketplace.py]()
+`LLMModelOut` provides the catalogue response shape, including vendor and serving provider, route labels, pricing, the model's facts, and whether this workspace can call the route. [orchestrator/api/llm_marketplace.py]()
 
 | Schema field | Meaning in the API |
 |---|---|
@@ -213,16 +212,16 @@ The model catalogue represents an offering as a route keyed by `(serving_provide
 | `route_label` | Human-readable route label. |
 | `input_cost_per_1k` / `output_cost_per_1k` | Input and output prices per 1,000 tokens. |
 | `price_known` / `price_tier` | Indicates whether catalogue or list pricing is known and classifies the route’s price tier. |
-| `capabilities` | Dictionary of route capability ratings. |
+| `supports_functions`, `supports_vision`, `input_modalities`, `supports_json_mode`, `supports_reasoning` | What the model can do and takes in, as the catalogue records it; empty where it is not known. The answer carries no ratings and no "recommended for" (D7). |
 | `key_available` | Whether the workspace can call the route now; the same answer as `callable`. |
 
 `CatalogOut` wraps the model list with a total, serving-provider counts and labels, vendor counts, last-sync information, a list of syncable providers, and `provider_groups`. [orchestrator/api/llm_marketplace.py]()
 
 ### What the model popup reads (PRD-287 US-301)
 
-`GET /api/marketplace/llm/catalog` takes the filters above (`search`, `provider`, `vendor`, `category`, `price_tier`, `min_context`, `max_cost`, `capability`, `supports_tools`, `supports_vision`), pages with `limit` and `offset`, and takes the parameters below. With no `sort_by` (or `cost`, `context`, `name`, `newest`), the order is the same for every purpose: the providers this workspace can call first, then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. The catalogue records no release date, so the order has no "newest" key. The logic lives in `orchestrator/services/model_catalog_read.py` (the parameters, the providers block) and `orchestrator/services/model_choice.py` (the reasons, shared with the two model saves).
+`GET /api/marketplace/llm/catalog` takes the filters above (`search`, `provider`, `vendor`, `category`, `price_tier`, `min_context`, `max_cost`, `supports_tools`, `supports_vision`), pages with `limit` and `offset`, and takes the parameters below. With no `sort_by` (or `cost`, `context`, `name`, `newest`), the order is the same for every purpose: the providers this workspace can call first, then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. The catalogue records no release date, so the order has no "newest" key. The logic lives in `orchestrator/services/model_catalog_read.py` (the parameters, the providers block) and `orchestrator/services/model_choice.py` (the reasons, shared with the two model saves).
 
-New parameters (an unknown value is a 422):
+The model-choice parameters (an unknown value is a 422):
 
 | Parameter | Values | What it does |
 |---|---|---|
@@ -233,7 +232,7 @@ New parameters (an unknown value is a 422):
 | `can` | `tools`, `vision`, `json`, `reasoning` | Only models that say they can (`supports_functions`, `supports_vision`, `supports_json_mode`, `supports_reasoning`); not known is not "yes". |
 | `who_pays` | `own_key`, `credits`, `install_key`, `free`, `own_server` | Only models of the providers paid that way for this workspace. |
 
-New fields on each model:
+Each model also carries:
 
 | Field | Meaning |
 |---|---|
@@ -242,8 +241,9 @@ New fields on each model:
 | `choosable` | False when a rule bars the model for the `purpose` asked. |
 | `not_choosable_reason` | `{code, message}`: the first rule that bars it, with that rule's own sentence. |
 | `note` | `{code, message}` on a model shown for `auto` or `agent` without tool calling: `no_tool_calling`, or `tool_calling_not_known`. It does not bar the model. |
+| `served_by` | `openrouter` when the model's own provider cannot be called and OpenRouter serves an agent already on it (R6); the model stays not choosable, so a new choice never relies on it. |
 
-The facts `input_modalities`, `supports_json_mode` and `supports_reasoning`, and `is_suggested`, were already on each model.
+Each model also carries the facts `input_modalities`, `supports_json_mode` and `supports_reasoning`, and `is_suggested`.
 
 The reasons, in the order the saves apply them:
 
@@ -255,17 +255,17 @@ The reasons, in the order the saves apply them:
 | `quarantined_for_auto`, `not_on_auto_allowlist` | For `auto`: the platform's orchestrator quarantine and strict allowlist (`model_policy.orchestrator_list_refusal`). |
 | `outside_limit` | The workspace is limited to chosen models and the model has no active `workspace_models` row (PRD-287 US-401, `services/model_limit.py`). Only while the limit is on. |
 | `install_deployment_on_own_key`, `own_deployment_off_own_key` | A named Azure deployment on a key the workspace's Azure calls do not go out on (`model_choice.deployment_lane_reason`, from the access answer's lane): the install's deployment while the workspace calls Azure on its own key, or the workspace's own while it does not. The sentence says how to fix it. Such a row is not `callable`, and `callable_only` and `who_pays` leave it out. Your own model server keeps its own rules. |
-| `no_key`, `no_credits`, `own_key_only`, `locked` | The model's provider is not callable (`services.provider_access`, with its sentence). |
+| `no_key`, `no_credits`, `own_key_only`, `key_refused`, `locked` | The model's provider is not callable (`services.provider_access`, with its sentence). `key_refused`: where the edition bills, the provider refused the workspace's own key, and the sentence names the key. |
 
-The answer also gains `provider_groups`: every chat provider in the registry, the callable ones first, each with `provider`, `label`, `callable`, `who_pays`, `reason` (`{code, message}` when closed), `key_state` (this workspace's own key: `works`, `refused`, `not_checked`, or empty with none; never the provider's own words about the key), `model_count` (its models this workspace may list) and `models_a_key_would_add` (its models this workspace cannot call now). It describes the caller's workspace only. The existing `providers` field (serving provider → count) is unchanged.
+The answer also carries `provider_groups`: every chat provider in the registry, the callable ones first, each with `provider`, `label`, `callable`, `who_pays`, `reason` (`{code, message}` when closed), `key_state` (this workspace's own key: `works`, `refused`, `not_checked`, or empty with none; never the provider's own words about the key), `model_count` (its models this workspace may list) and `models_a_key_would_add` (its models this workspace cannot call now). It describes the caller's workspace only. The `providers` field is the count per serving provider.
 
-Under the install lock the answer is the lock's models and nothing else (also in the counts), and `provider_groups` is empty. A workspace's own rows (its named Azure deployments, the models on its own model server) are listed for that workspace alone, as before.
+Under the install lock the answer is the lock's models and nothing else (also in the counts), and `provider_groups` is empty. A workspace's own rows (its named Azure deployments, the models on its own model server) are listed for that workspace alone.
 
 One request reads the access answer, the workspace's rows of the models on the page (`workspace_models`, for the quarantine only: a model with no row is not quarantined), and the workspace's key states once each, and for `auto` the platform's two orchestrator lists once each: nothing is read per model. A model carries no install state: there is nothing to install.
 
 Sources: [orchestrator/api/llm_marketplace.py](), [orchestrator/services/model_catalog_read.py](), [orchestrator/services/model_choice.py]()
 
-The answer also gains `limited` (PRD-287 US-401): true while the caller's workspace is limited to chosen models. Then `auto` and `agent` list and count only the workspace's list (models, `total`, `providers`, `provider_groups`), and `list` shows every model with those off the list not choosable (`outside_limit`). The switch is read once a request; the list narrows the page's own queries, so nothing is read per model. With the limit off, nothing changes.
+The answer also carries `limited` (PRD-287 US-401): true while the caller's workspace is limited to chosen models. Then `auto` and `agent` list and count only the workspace's list (models, `total`, `providers`, `provider_groups`), and `list` shows every model with those off the list not choosable (`outside_limit`). The switch is read once a request; the list narrows the page's own queries, so nothing is read per model. With the limit off, nothing changes.
 
 ### The owner's limit (PRD-287 US-401)
 
@@ -279,6 +279,15 @@ An optional switch, off by default: "Limit this workspace to chosen models". It 
 | `POST /api/models/limit/models/remove` | `{models: [...], confirm=false, move_agents=false}` | `ChangeOut`. A model not on the list is a 422. |
 
 `ChangeOut` is `{done, preview, moved, limit}`. Without `confirm` nothing changes: `done` is false and `preview` names the agents that would stop (`would_stop`: `agent_id`, `name`, `provider`, `model_id`), the workspace's default (the model Auto runs on, else the install's default; `services/workspace_default_model.workspace_default_route`), whether moving them to it is offered (`move_offered`) and, when it is not because the default is off the list, why (`no_move_reason`). With `confirm` the change is made; with `move_agents` too, each agent is moved to the default through the ordinary checked save, and all of it commits once. A move that is refused is a 409 naming the agent and the reason, and nothing changes. `moved` lists the agents moved; `limit` is the read after the change.
+
+### Agents that cannot run (PRD-287 US-403, US-405)
+
+Router: `orchestrator/api/agent_model_moves.py`. Both act on the caller's workspace alone.
+
+| Method and path | Who | Answer |
+|---|---|---|
+| `GET /api/models/agents/cannot-run` | Any member (`agents:read`) | `{agents, total, more, listed_max, running_by_fallback, limited}`. Each agent that cannot run, with its model, the reason (`not_callable`, `key_refused`, `retired`, `outside_limit`) and its sentence, and the fix when a provider is callable: that provider's suggested model. `running_by_fallback` names the agents OpenRouter serves because their own provider cannot be called. Session agents are left out. |
+| `POST /api/models/agents/move` | `agents:update` | Body `{agent_ids, to}` (1 to 100 ids), `to` being `default` (the workspace's default, the model Auto runs on) or `fix` (the fix worked out again on the server). Each agent goes through the ordinary checked save. Auto is moved only by `fix`, through Auto's own save's check, and only for an owner or admin (`workspace:manage`). The answer is `{moved, not_moved}`; an agent the save refuses is left, named with the reason. |
 
 ### The Model Popup's Data Flow
 

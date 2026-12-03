@@ -146,10 +146,11 @@ The model catalogue is every model a workspace may choose, one row per route (se
 -   `GET /api/marketplace/llm/catalog`: the catalogue, filtered and paged on the server (`search`, `provider`, `vendor`, `price_tier`, `min_context`, `max_cost`, `supports_tools`, `supports_vision`, and PRD-287's `purpose`, `callable_only`, `accepts`, `can`, `who_pays`, `include_no_tools`). Each model says whether this workspace can call it (`callable`), who pays, and why it cannot be chosen for the purpose asked. `provider_groups` lists every chat provider as this workspace can call it, with what a key would add. With no `sort_by`, the order is the same for every purpose: the providers this workspace can call first, then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. Under an install model lock, only the lock's models are listed.
 -   `GET /api/marketplace/llm/sync/status`: when each provider with a list was last refreshed.
 -   `POST /api/marketplace/llm/sync/{provider}`: refreshes one provider's list; for a system admin (Settings → Models, **Update list**). A key that works also refreshes its provider's list when it is saved.
--   `/api/marketplace/llm/own-server/models` and `/api/marketplace/llm/azure/deployments`: a workspace's models on its own model server and its named Azure deployments. Each adds the workspace's own `LLMModel` row, which is the model added.
+-   `/api/marketplace/llm/own-server/models` and `/api/marketplace/llm/azure/deployments`: a workspace's models on its own model server and its named Azure deployments (owners and admins). Each adds the workspace's own `LLMModel` row, which is the model added.
+-   `/api/models/azure/deployments`: deployments on the install's own Azure, for a system admin. Each is an `LLMModel` row with no workspace, which every workspace of the install can choose.
 
 ### Finding a model's row
-`route_for_workspace` looks a model up by id for a save: on the route asked, else OpenRouter's row, else any row, and on your own model server or Azure only the caller's own row or the install's. A model id that OpenRouter lists but the catalogue has no row for yet gets one from `OpenRouterModelCache` (`_get_or_create_from_cache`) [orchestrator/api/llm_marketplace.py]().
+`route_for_workspace` looks a model up by id for a save: on the route asked; with no route, OpenRouter's row, else any row. On your own model server or Azure it finds only the caller's own row or the install's. A model id that OpenRouter lists but the catalogue has no row for yet gets one from `OpenRouterModelCache` (`_get_or_create_from_cache`) [orchestrator/api/llm_marketplace.py]().
 
 **Model Catalogue Data Flow**
 ```mermaid
@@ -224,19 +225,20 @@ Sources: [orchestrator/api/marketplace_plugins.py:170-300](), [orchestrator/api/
 This module handles the management of "Bring Your Own Key" (BYOK) API keys for LLM providers. These keys are encrypted at rest and validated upon submission.
 
 ### Data Model
--   `UserApiKey`: Stores encrypted API keys provided by users for various LLM providers, along with metadata like `provider`, `display_name`, `is_active`, `last_used_at`, and `usage_count` [orchestrator/models/core.py]().
+-   `UserApiKey`: Stores encrypted API keys provided by users for various LLM providers, along with metadata like `provider`, `display_name`, `is_active`, `last_used_at`, and `usage_count`, and the key's state: `check_status` (`works`, `refused` or `not_checked`), `checked_at` and `check_message`, the provider's own words with the key cut out.
 
 ### Key Endpoints
--   `POST /api/keys`: Adds a new BYOK API key for the current workspace. The key is encrypted and validated against the provider before being stored [orchestrator/api/user_api_keys.py:165-200]().
+-   `POST /api/keys`: Adds a new BYOK API key for the current workspace (owners and admins). The key is encrypted and checked against the provider before being stored. A key that passes is stored active, switches its provider's "use my key" on and refreshes that provider's model list; the answer also says whether Auto moved to the provider's suggested model (`auto_move`) and lists the agents whose model still cannot be called (`agents_to_move`) [orchestrator/api/user_api_keys.py]().
 -   `GET /api/keys`: Lists all BYOK API keys for the current workspace, with keys masked for security [orchestrator/api/user_api_keys.py:203-225]().
 -   `DELETE /api/keys/{key_id}`: Deletes a specific BYOK API key [orchestrator/api/user_api_keys.py:228-245]().
--   `POST /api/keys/{key_id}/test`: Manually tests the validity of a stored API key [orchestrator/api/user_api_keys.py:248-265]().
--   `PUT /api/keys/{key_id}/toggle-active`: Toggles the `is_active` status of a key [orchestrator/api/user_api_keys.py:268-290]().
--   `GET /api/keys/platform-status`: Provides information about which LLM providers have platform-level keys configured [orchestrator/api/user_api_keys.py:293-315]().
+-   `POST /api/keys/{key_id}/test`: Tests a stored key and records its state. A key that passes carries the same `auto_move` and `agents_to_move` as a save [orchestrator/api/user_api_keys.py]().
+-   `GET /api/keys/platform-status`: Which providers the install holds a stored key for, as booleans; no key value is returned [orchestrator/api/user_api_keys.py]().
+-   `PUT /api/keys/platform`, `DELETE /api/keys/platform/{provider}`: set or remove the install's own key for a provider, for a system admin.
+-   `GET /api/keys/providers`: the provider registry as the screens draw it, including whether a workspace may add a key of its own (`workspace_keys`).
 -   `PUT /api/workspaces/current/byok-preferences`: Manages workspace-specific preferences for BYOK overrides, allowing users to choose between platform keys and their own keys for a given provider [frontend/components/settings/ApiKeysSettingsTab.tsx:159-169]().
 
 ### Key Validation
-The `_validate_provider_key` asynchronous function performs a live, minimal API call to the respective LLM provider to verify the validity of the provided API key. This validation happens both on key creation and when explicitly tested, ensuring that only functional keys are marked as active [orchestrator/api/user_api_keys.py:120-161]().
+`validate_provider_key` (`orchestrator/core/llm/key_check.py`) makes a live, minimal call to the provider to check the key. The same check runs when a key is saved and when it is tested, so only a key that works is stored active. Where the install keeps keys to itself (`WORKSPACE_KEYS_ALLOWED` off), saving and testing a key are refused with the reason.
 
 ### Encryption
 The `get_encryption_service()` is used to encrypt and decrypt API keys, ensuring they are stored securely at rest [orchestrator/api/user_api_keys.py:180-181]().

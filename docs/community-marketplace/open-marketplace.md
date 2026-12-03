@@ -151,7 +151,9 @@ Click **Add to my workspace** (for a plugin, enable it). First you see what it w
 with nothing asked of Automatos Cloud:
 
 - **An agent:** its prompt as plain text, its model and whether your install has it, the apps it uses and which
-  **needs a connection**, and its skills and plugins, each **on this install** or **not on this install**.
+  **needs a connection**, and its skills and plugins, each **on this install** or **not on this install**. The copy
+  takes that model when your workspace can call it, or the same model through OpenRouter, else your workspace's
+  default model, and the add says which.
 - **A Playbook:** each step's helper and prompt (a step whose helper isn't here **needs a helper**), and its apps.
 - **A package:** its members and whether each is here, and the connections its setup asks for.
 - **A plugin:** Automatos Cloud's scan report, your install's own check, what it contains, and "Updates apply to

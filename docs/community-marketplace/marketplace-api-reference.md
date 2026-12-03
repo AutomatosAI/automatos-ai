@@ -15,7 +15,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx](frontend/components/marketplace/marketplace-plugin-detail-modal.tsx)
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
-- [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
 - [frontend/components/models/use-model-catalog.ts](frontend/components/models/use-model-catalog.ts)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
 - [orchestrator/api/marketplace_plugins.py](orchestrator/api/marketplace_plugins.py)
@@ -36,7 +35,7 @@ The Marketplace API serves as the bridge between global community assets and pri
 - **Discovery**: Filtering and searching across multiple entity types (Agents, Recipes, Plugins, Skills). [orchestrator/api/marketplace_plugins.py:169-180]()
 - **Installation (Cloning)**: The process of deep-copying a marketplace template into a workspace-private instance. [orchestrator/api/marketplace.py]()
 - **Plugin Management**: Browsing and enabling specialized agent capabilities via manifest-driven plugins. [orchestrator/api/marketplace_plugins.py:1-10]()
-- **The model catalogue**: 600+ models across 7+ providers, including OpenAI, Anthropic, and OpenRouter, read by the model popup wherever a model is chosen. A model is chosen, never installed. [orchestrator/api/llm_marketplace.py]()
+- **The model catalogue**: the models of every chat provider in the registry (OpenAI, Anthropic, OpenRouter and the rest), read by the model popup wherever a model is chosen. A model is chosen, never installed. [orchestrator/api/llm_marketplace.py]()
 
 ---
 
@@ -92,9 +91,18 @@ Lists the models this workspace may choose, filtered and paged on the server; ea
 When each provider's list was last refreshed, and a refresh of one provider's list (a system admin). [orchestrator/api/llm_marketplace.py]()
 
 `/api/marketplace/llm/own-server/models`, `/api/marketplace/llm/azure/deployments`
-A workspace's models on its own model server and its named Azure deployments; each is the workspace's own catalogue row. [orchestrator/api/own_server_models.py](), [orchestrator/api/azure_deployments.py]()
+A workspace's models on its own model server and its named Azure deployments (owners and admins); each is the workspace's own catalogue row. [orchestrator/api/own_server_models.py](), [orchestrator/api/azure_deployments.py]()
 
-- **Provider Detection**: Each model's `key_available` is the callable rule (`callable_providers` in `orchestrator/services/provider_access.py`, PRD-287 R1): the workspace's own key while its "use my key" switch is on, else one of the install's keys, which on the hosted edition count only while the workspace's credits can pay. It follows the key resolver the calls use.
+`/api/models/azure/deployments`
+Deployments on the install's own Azure (a system admin); each is a catalogue row with no workspace, which every workspace of the install can choose. [orchestrator/api/install_azure_deployments.py]()
+
+`PUT /api/agents/{id}/model-config`, `PUT /api/workspaces/current/orchestrator`
+The two model saves, for an agent and for Auto. Each refuses a change to a model the workspace cannot choose (no key, no credits, the install lock, a quarantine, the owner's limit), with the reason; a save that keeps the model already held is not refused for want of a key. [orchestrator/api/agent_model_config.py](), [orchestrator/api/orchestrator_model_check.py]()
+
+`/api/models/limit/...`, `GET /api/models/agents/cannot-run`, `POST /api/models/agents/move`
+The owner's limit, the agents that cannot run and the move to the default or to a fix; described in [Marketplace Backend & API](marketplace-backend-api.md). [orchestrator/api/model_limit.py](), [orchestrator/api/agent_model_moves.py]()
+
+- **Provider Detection**: Each model's `key_available` and `callable` are the callable rule (`callable_providers` in `orchestrator/services/provider_access.py`, PRD-287 R1): the workspace's own key while its "use my key" switch is on, else one of the install's keys, which on the hosted edition count only while the workspace's credits can pay. Where the edition bills, an own key the provider refused closes that provider until the key is replaced or switched off. It follows the key resolver the calls use.
 
 ### Marketplace Plugins
 `GET /api/marketplace/plugins`
