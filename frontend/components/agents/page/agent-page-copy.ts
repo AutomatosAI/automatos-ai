@@ -39,8 +39,6 @@ export function matchCount(shown: number, total: number): string {
 // Status (D9): the control offers Active and Paused; an agent that cannot run reads Error.
 export const STATUS_ACTIVE = 'Active'
 export const STATUS_PAUSED = 'Paused'
-/** PRD-290 D4: stored `paused` is set only by a module, while it is off in this workspace. */
-export const STATUS_MODULE_PAUSED = 'Paused: its module is off'
 export const STATUS_ERROR = 'Error'
 
 // The head
