@@ -39,11 +39,12 @@ def _fix_words(state: Any, fix: Any, key_card: Optional[str]) -> str:
 
     parts: List[str] = []
     if fix is not None:
-        parts.append(f"Move it to {fix.display_name} on {fix.provider_label} (platform_update_agent with "
-                     f"model_id '{fix.model_id}').")
+        parts.append(f"Offer to move it to {fix.display_name} on {fix.provider_label} (model id '{fix.model_id}'). "
+                     f"Change the agent (platform_update_agent) only after the person says yes.")
     if key_card:
-        parts.append(f"Or add a key for {provider_label(key_card)}: {SHOW_KEY_CARD} with provider "
-                     f"'{key_card}' shows the key card.")
+        parts.append(f"Or offer to add a key for {provider_label(key_card)}: {SHOW_KEY_CARD} with provider "
+                     f"'{key_card}' and agent_id {state.agent.agent_id} shows the key card; the person adds the "
+                     f"key there.")
     if not parts:
         parts.append(OUTSIDE_LIMIT_FIX if state.reason.code == REASON_OUTSIDE_LIMIT else NO_FIX)
     return " ".join(parts)

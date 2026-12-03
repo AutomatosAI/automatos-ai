@@ -64,7 +64,7 @@ def test_an_agent_with_no_key_says_why_and_offers_the_key_card(world):
 
     assert (stopped["code"], stopped["reason"], stopped["key_card"]) == ("not_callable", no_key_sentence(OPENAI, GPT),
                                                                          OPENAI)
-    assert "platform_show_key_card with provider 'openai'" in stopped["fix"]
+    assert f"platform_show_key_card with provider 'openai' and agent_id {writer.id}" in stopped["fix"]
 
 
 def test_the_fix_names_the_model_it_moves_the_agent_to(world):
@@ -73,7 +73,8 @@ def test_the_fix_names_the_model_it_moves_the_agent_to(world):
 
     fix = _listed(world, writer)["Writer"][MODEL_CANNOT_RUN]["fix"]
 
-    assert fix.startswith(f"Move it to {SUGGESTED} on Anthropic (platform_update_agent with model_id '{SUGGESTED}').")
+    assert fix.startswith(f"Offer to move it to {SUGGESTED} on Anthropic (model id '{SUGGESTED}'). ")
+    assert "only after the person says yes" in fix and "Move it to" not in fix
 
 
 def test_outside_the_owners_limit_the_fix_is_the_list_and_no_key_card(world):
