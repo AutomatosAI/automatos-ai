@@ -17,6 +17,8 @@ import re
 import unicodedata
 from typing import Any, Dict, Mapping, Optional
 
+from modules.tools.execution.server_params import SERVER_PARAMS
+
 SHOW_KEY_CARD = "platform_show_key_card"
 MODEL_KEY_PART = "model_key@1"
 KEY_CARD_NAME = "the key card"   # the answer's ``name``: what a receipt names, never a parameter
@@ -59,10 +61,10 @@ def looks_like_a_key(text: Any) -> bool:
 
 
 def key_shaped_parameter(params: Mapping[str, Any]) -> Optional[str]:
-    """The name of the first caller-given string parameter that looks like a key, or None. Parameters the
-    executor injects (a leading underscore) are its own, never the caller's."""
+    """The name of the first caller-given parameter whose name or value looks like a key, or None. Only the
+    parameters the executor sets itself (``SERVER_PARAMS``) are skipped; every other name is the caller's."""
     for name, value in params.items():
-        if str(name).startswith("_"):
+        if name in SERVER_PARAMS:
             continue
         if looks_like_a_key(value) or looks_like_a_key(str(name)):
             return str(name)

@@ -64,6 +64,7 @@ from modules.tools.execution.call_effects import (
 from modules.tools.execution.card_raised import ALREADY_WAITING, already_waiting, is_waiting, receipt_effect
 from modules.tools.execution.claims_in_place import READ_AHEAD
 from modules.tools.execution.composio_action import is_slug
+from modules.tools.execution.key_card import looks_like_a_key  # PRD-287 US-502: a key is never a subject
 from modules.tools.execution.owner_reasons import ACTS_ON, OWNER_REASON, SENT_WRONG, failed_inside, said_in
 from modules.tools.execution.tool_execution_tracker import TRACKERS_MADE
 from modules.tools.execution.turn_account import auto_speaks, is_read, thing_of, what_it_did
@@ -137,7 +138,7 @@ def _name(answers: Sequence[Dict[str, Any]], params: Dict[str, Any]) -> str:
     for source in (*answers, params):
         for key in _NAME_KEYS:
             said = source.get(key)
-            if isinstance(said, str) and said.strip():
+            if isinstance(said, str) and said.strip() and not looks_like_a_key(said):
                 return _one_line(said, SUBJECT_CHARS)
     return ""
 
