@@ -8,9 +8,10 @@
  */
 import type { ReactNode } from 'react'
 
-import { AgentsClassicFrame } from '@/components/agents/agent-management'
+import { AGENTS_AREA, AgentsClassicFrame } from '@/components/agents/agent-management'
 import { AgentsStudioFrame } from '@/components/agents/studio/agent-management-studio'
 import { MainLayout } from '@/components/layout/main-layout'
+import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 import type { AgentSection } from '@/lib/agents/tabs'
 
@@ -23,6 +24,9 @@ export interface AgentsSectionPageProps {
 
 export function AgentsSectionPage({ section, children }: AgentsSectionPageProps) {
   const isStudio = useIsStudio()
+  // Org Chart and Skills are in Agent Management's area too, so a move from them to the Roster is not an arrival
+  // and the Roster's entrance does not replay (hooks/use-area-entrance.ts).
+  useAreaEntrance(AGENTS_AREA)
   if (isStudio) {
     return (
       <MainLayout fullBleed>

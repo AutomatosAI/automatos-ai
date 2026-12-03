@@ -24,6 +24,7 @@ import { PageHeader } from '@/components/shared/page-header'
 import { SearchInput } from '@/components/shared/search-input'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useViewMode } from '@/hooks/use-view-mode'
 import { apiClient } from '@/lib/api-client'
 import { AGENT_SECTIONS, AGENT_SECTION_HREFS, AGENT_SECTION_LABELS } from '@/lib/agents/tabs'
@@ -40,6 +41,12 @@ import { useRosterData } from './roster/use-roster-data'
 import { useRosterFilters } from './roster/use-roster-filters'
 
 const FALLBACK_HTTP_STATUS = '500'
+
+/**
+ * The area the Roster, Org Chart and Skills share (hooks/use-area-entrance.ts): the Roster's entrance plays on
+ * arriving in Agent Management, not on a move between its three pages.
+ */
+export const AGENTS_AREA = 'agent-management'
 
 const SECTION_ICONS: Readonly<Record<AgentSection, LucideIcon>> = {
   roster: Users,
@@ -130,11 +137,12 @@ export function AgentManagement() {
   const filters = useRosterFilters(roster.entries)
   const [viewMode, setViewMode] = useViewMode('agents')
   const [ref, inView] = useInView({ triggerOnce: true, threshold: 0.1 })
+  const entrance = useAreaEntrance(AGENTS_AREA)
   useEffect(() => {
     apiClient.setCurrentPage('agents')
   }, [])
   const reveal = (delay: number) => ({
-    initial: { opacity: 0, y: 20 },
+    initial: entrance ? { opacity: 0, y: 20 } : (false as const),
     animate: inView ? { opacity: 1, y: 0 } : {},
     transition: { duration: 0.6, delay },
   })

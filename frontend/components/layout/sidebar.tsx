@@ -93,12 +93,18 @@ function railRowClass(filled: boolean): string {
   )
 }
 
-/** The label shown beside a folded rail's icon on hover. */
+/** Finds a folded rail's hover label (it carries `data-folded-label`). */
+export const FOLDED_LABEL_SELECTOR = '[data-folded-label]'
+
+/**
+ * The label shown beside a folded rail's icon on hover. A `span`, so it is valid inside the button that opens an
+ * entry's small menu of sub-entries (an absolutely placed box is drawn as a block either way).
+ */
 function FoldedLabel({ text }: { text: string }) {
   return (
-    <div className="absolute left-full ml-2 px-2 py-1 bg-popover/90 border border-border/50 rounded-xl backdrop-blur-lg text-sm whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
+    <span data-folded-label="" className="absolute left-full ml-2 px-2 py-1 bg-popover/90 border border-border/50 rounded-xl backdrop-blur-lg text-sm whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
       {text}
-    </div>
+    </span>
   )
 }
 
@@ -289,7 +295,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { data: iconMappings = {} } = useSystemIcons()
   const { status, menu } = useMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
-  const [choices, setGroupOpen] = useOpenChoices(pathname, ids.entryId)
+  const [choices, setGroupOpen] = useOpenChoices(ids.entryId)
 
   return (
     <motion.div

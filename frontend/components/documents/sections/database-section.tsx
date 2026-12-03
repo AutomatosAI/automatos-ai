@@ -4,17 +4,22 @@ import { useState } from 'react'
 
 import { AddDatabaseModal } from '@/components/knowledge/AddDatabaseModal'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
+import { useWorkspace } from '@/components/workspace-provider'
 import { useDatabaseKnowledge } from '@/hooks/use-database-knowledge'
 
 import { DatabaseSourcesCard } from './database-sources-card'
-import { DEFAULT_DATABASE_TAB, DatabaseTabs } from './database-tabs'
+import { DATABASE_TAB_IDS, DEFAULT_DATABASE_TAB, DatabaseTabs } from './database-tabs'
+import { keptOneOf, useKeptChoice } from './use-kept-choice'
 
 /**
- * PRD-291 §4.10 — the Database section (`/documents/database`): the connected sources, then its six tabs. Its tab,
- * the chosen source and its dialogs live here, so they hold while the person stays in the section. Moved from
- * document-management.tsx.
+ * PRD-291 §4.10 — the Database section (`/documents/database`): the connected sources, then its six tabs. Moved from
+ * document-management.tsx. Its open tab and the chosen source are kept across a move between sections, per workspace,
+ * for as long as the app is open (use-kept-choice.ts), as they were while the page stayed mounted: a kept source that
+ * no longer exists falls back to the first, a kept tab that is not one of the six to SQL Explorer. Its dialogs live
+ * here and reset on a move.
  */
 export function DatabaseSection() {
+  const workspaceId = useWorkspace().workspace?.id
   const {
     sources: databaseSources,
     templates,
@@ -24,15 +29,16 @@ export function DatabaseSection() {
     getSchemaMetadata,
     fetchSources: refreshDatabaseSources,
   } = useDatabaseKnowledge()
-  const [databaseTab, setDatabaseTab] = useState(DEFAULT_DATABASE_TAB)
+  const [keptTab, setDatabaseTab] = useKeptChoice('database-tab', workspaceId)
+  const databaseTab = keptOneOf(keptTab, DATABASE_TAB_IDS, DEFAULT_DATABASE_TAB)
   const [showAddDatabaseModal, setShowAddDatabaseModal] = useState(false)
   const [sourceToDelete, setSourceToDelete] = useState<{ id: number; name: string } | null>(null)
 
   // PRD-160 S4: one source selection shared across all six Database tabs
   // (previously every tab hardcoded databaseSources[0]).
-  const [selectedDbSourceId, setSelectedDbSourceId] = useState<number | null>(null)
+  const [selectedDbSourceId, keepDbSourceId] = useKeptChoice('database-source', workspaceId)
   const sources = databaseSources || []
-  const activeDbSource = sources.find((s) => String(s.id) === String(selectedDbSourceId)) || sources[0]
+  const activeDbSource = sources.find((s) => String(s.id) === selectedDbSourceId) || sources[0]
 
   return (
     <div className="space-y-6">
@@ -41,7 +47,7 @@ export function DatabaseSection() {
         sources={sources}
         loading={dbLoading}
         activeId={activeDbSource?.id}
-        onSelect={setSelectedDbSourceId}
+        onSelect={(id) => keepDbSourceId(String(id))}
         onSync={(id) => void syncSchema(id)}
         onAdd={() => setShowAddDatabaseModal(true)}
         onDelete={setSourceToDelete}

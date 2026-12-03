@@ -11,7 +11,7 @@ import { AGENTS_CHILDREN, CORE_MENU, KB_CHILDREN, MODULE_SECTION, WORKFORCE } fr
 import type { MenuEntry } from '@/lib/menu/types'
 import { groupToggleName, railEntryName } from '../copy'
 import {
-  choicesAfterMove,
+  choicesOnEntryChange,
   navEntryView,
   navEntryViews,
   NO_ACTIVE_IDS,
@@ -103,12 +103,27 @@ describe('the choices', () => {
     expect(after).toEqual({ kb: true, agents: false })
   })
 
-  it("choicesAfterMove drops only the choice of the entry holding the new page, so it opens by itself", () => {
+  it("choicesOnEntryChange drops only the choice of the entry now holding the page, so it opens by itself", () => {
     const choices = withChoice(withChoice(NO_CHOICES, 'agents', false), 'kb', true)
-    expect(choicesAfterMove(choices, 'agents')).toEqual({ kb: true })
+    expect(choicesOnEntryChange(choices, 'agents')).toEqual({ kb: true })
     expect(choices).toEqual({ agents: false, kb: true })
-    expect(choicesAfterMove(choices, 'chat')).toBe(choices)
-    expect(choicesAfterMove(choices, null)).toBe(choices)
+    expect(choicesOnEntryChange(choices, 'chat')).toBe(choices)
+    expect(choicesOnEntryChange(choices, null)).toBe(choices)
+  })
+
+  it('a closed group stays closed within its pages and opens by itself again when the person comes back to it', () => {
+    // Closed on the Roster; the menu calls choicesOnEntryChange only when the active entry changes.
+    const closed = withChoice(NO_CHOICES, 'agents', false)
+    expect(viewsAt('/agents', closed).agents.open).toBe(false)
+    // /agents/12 is still Agent Management's: no change of entry, so the choice holds.
+    expect(activeMenuIds(CORE_MENU, '/agents/12').entryId).toBe('agents')
+    expect(viewsAt('/agents/12', closed).agents.open).toBe(false)
+    // To /documents: the entry changes to Knowledge Base, which opens by itself; Agent Management's choice is kept.
+    const onKb = choicesOnEntryChange(closed, 'kb')
+    const atDocuments = viewsAt('/documents', onKb)
+    expect([atDocuments.kb.open, atDocuments.agents.open]).toEqual([true, false])
+    // Back to /agents: the entry changes again, so Agent Management drops the choice and opens by itself.
+    expect(viewsAt('/agents', choicesOnEntryChange(onKb, 'agents')).agents.open).toBe(true)
   })
 })
 

@@ -394,8 +394,9 @@ item itself is drawn as holding the active page, not as the page.** The host can
 by the range the theme asks for: under a theme whose `engines.sdk` range starts at 1.8.0 or later it takes the frame to
 draw sub-entries and the Agent Management and Knowledge Base pages leave out their own tab row; under a theme that
 asks for less, those pages keep their tab row, so no page becomes unreachable (`lib/theme-host/sub-entries.ts`).
-Where the core's own chrome is drawn (no theme, or below the theme's `minWidth`) the sub-entries are drawn and the tab
-row is not. 1.8.0 also drops `RosterAgent`'s optional `priority_level`; `pages/agents.useAgentStats` stays. Every name
+Where the core's own chrome is drawn (no theme, or below both the theme's `minWidth` and 1024 px) the sub-entries are
+drawn and the tab row is not. Between 1024 px and a `minWidth` above it, the Studio desktop shell draws the theme's
+frame, so the frame's rule applies there (`lib/theme-host/chrome-on-screen.ts`). 1.8.0 also drops `RosterAgent`'s optional `priority_level`; `pages/agents.useAgentStats` stays. Every name
 is in the [SDK surface map](sdk-surface-map.md); what each version added is in
 `frontend/packages/theme-sdk/CHANGELOG.md`.
 

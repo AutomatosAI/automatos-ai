@@ -1,13 +1,14 @@
 # @automatos/theme-sdk — changelog
 
-What each version of the SDK's types added. A `1.x` only adds: a theme built against an older `1.x` keeps working on
-a newer host. The host refuses a theme whose `engines.sdk` its version does not meet, so a theme that uses a name
-below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
+What each version of the SDK's types added, and the one thing a version removed. A `1.x` adds, so a theme built
+against an older `1.x` keeps working on a newer host, with one exception: 1.8.0 removes one optional field from a
+declared type (`RosterAgent.priority_level`, below). The host refuses a theme whose `engines.sdk` its version does not
+meet, so a theme that uses a name below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
 
 ## 1.8.0
 
-Sub-entries in the menu (PRD-291). One name and one type are added, one optional field is dropped, and the host
-contract stays 1.1.0.
+Sub-entries in the menu (PRD-291). One name and one type are added, one optional field is removed from a declared
+type, and the host contract stays 1.1.0.
 
 - **navigation:** `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`): the item's
   sub-entries, in order. Agent Management carries Roster, Org Chart and Skills; Knowledge Base carries Documents,
@@ -20,8 +21,12 @@ contract stays 1.1.0.
   see what a frame draws, so it goes by `engines.sdk`: under a theme whose range starts at 1.8.0 or later, Agent
   Management and Knowledge Base leave out their own tab row and rely on the frame; under a theme that asks for less
   they keep it. A theme that asks for `^1.7.0` (or `^1.5.0`, `^1.6.0`) loads unchanged and keeps the tab rows.
-- **pages/agents:** `RosterAgent` loses its optional `priority_level`: the field is leaving the API, and a theme
-  read it only where it was set. `useAgentStats` stays, for a theme's own page; the core page draws no counts.
+- **pages/agents: a removal.** `RosterAgent` no longer declares its optional `priority_level`. Its value never did
+  anything: no part of Automatos acts on an agent's priority level, which is "medium" unless the agent was made from
+  a template that set another, and the field is leaving the API's answers (PRD-291 §4.11). A theme that reads
+  `priority_level` in TypeScript no longer compiles against 1.8.0: delete the read. A theme that never read it
+  changes nothing, and a theme already built keeps loading on this host. `useAgentStats` stays, for a theme's own
+  page; the core page draws no counts.
 
 ## 1.7.0
 

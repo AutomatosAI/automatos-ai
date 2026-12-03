@@ -22,7 +22,7 @@ vi.mock('@/components/shared', () => ({
   PremiumIcon: ({ name }: { name: string }) => <span data-testid="premium-icon" data-name={name} />,
 }))
 
-import { Sidebar } from '../sidebar'
+import { FOLDED_LABEL_SELECTOR, Sidebar } from '../sidebar'
 import { SUB_ENTRIES_MARK_SELECTOR } from '../nav-sub-entries/rail-sub-menu'
 import { pressWithPointer, settle, stubLayoutObserver } from '../nav-sub-entries/__tests__/rail-menu-driver'
 import { resetMenu, showMenu } from '@/lib/menu/store'
@@ -103,6 +103,21 @@ describe('the classic rail, expanded: sub-entries indented under their entry', (
     expect(screen.getByRole('button', { name: 'Hide Knowledge Base pages' })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('closed on the Roster: stays closed on an agent, and opens by itself again after another entry', () => {
+    const { rerender } = renderRail('/agents', false)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Agent Management pages' }))
+    const moveTo = (pathname: string) => {
+      nav.pathname = pathname
+      rerender(<Sidebar collapsed={false} onToggle={() => {}} />)
+    }
+    moveTo('/agents/12')
+    expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
+    moveTo('/documents')
+    expect(screen.getByRole('button', { name: 'Hide Knowledge Base pages' })).toHaveAttribute('aria-expanded', 'true')
+    moveTo('/agents')
+    expect(screen.getByRole('button', { name: 'Hide Agent Management pages' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('folds the rail when a sub-entry is followed', () => {
     const onToggle = vi.fn()
     renderRail('/agents', false, onToggle)
@@ -149,5 +164,22 @@ describe('the classic rail, folded to icons: the same small menu as Studio rail'
     renderRail('/chat', true)
     fireEvent.keyDown(screen.getByRole('button', { name: 'Agent Management' }), { key: 'Enter' })
     expect(await screen.findByRole('menu')).toBeInTheDocument()
+  })
+
+  it('draws the hover label inside the icon button as phrasing content, and not while its menu is open', async () => {
+    renderRail('/chat', true)
+    const icon = screen.getByRole('button', { name: 'Agent Management' })
+    expect(icon.querySelector('div')).toBeNull()
+    const label = icon.querySelector(FOLDED_LABEL_SELECTOR)
+    expect(label?.tagName).toBe('SPAN')
+    expect(label).toHaveTextContent('Agent Management')
+    icon.focus()
+    fireEvent.keyDown(icon, { key: 'Enter' })
+    await screen.findByRole('menu')
+    expect(icon.querySelector(FOLDED_LABEL_SELECTOR)).toBeNull()
+    await settle()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expect(icon.querySelector(FOLDED_LABEL_SELECTOR)).toHaveTextContent('Agent Management')
   })
 })

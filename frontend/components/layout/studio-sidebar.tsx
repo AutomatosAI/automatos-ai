@@ -204,7 +204,7 @@ export function StudioSidebar({
   const pathname = usePathname();
   const { status, menu } = useMenuState();
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS;
-  const [choices, setGroupOpen] = useOpenChoices(pathname, ids.entryId);
+  const [choices, setGroupOpen] = useOpenChoices(ids.entryId);
   const mark = workspaceMark ?? workspaceName.slice(0, 1).toUpperCase();
 
   return (

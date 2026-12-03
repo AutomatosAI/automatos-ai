@@ -84,14 +84,24 @@ const drawn: boolean = useSubEntriesDrawn()
 A page that has a sub-entry for each of its tabs leaves out its own tab row when this is true, and keeps it when it is
 false. Call it from a component that `MainLayout` draws (the page body).
 
-- True where the core's own chrome is drawn: no theme, a theme below its minimum width, a theme whose frame failed.
-- Under a theme's frame, true only when the theme's `engines.sdk` range starts at 1.8.0 or later; otherwise false,
-  so the page keeps its tab row and stays reachable.
-- While the width or the theme is not known yet it gives the frame's answer. `MainLayout` draws no page body in that
-  state, so a body never sees a row appear and then go.
+It asks the same rule `MainLayout` and the frame slot draw by, so it cannot disagree with what is on screen.
+A theme's frame is on screen when the theme host has an active frame (not loading, failed or in safe mode) and
+either the window is at least the theme's minimum width or the Studio desktop shell applies (Studio's style, which
+every installed theme has, at 1024 px and wider). So a theme whose minimum width is 1280 px has its frame on screen
+in a window of 1100 px.
 
-The rule itself is pure, in `lib/theme-host/sub-entries.ts`: `SUB_ENTRIES_SDK = '1.8.0'`,
-`subEntriesDrawn(layout, sdkRange)` and `layoutOnScreen(layout, host)`.
+- True where the core's own chrome is drawn: no theme, a phone or tablet below 1024 px (and below the theme's
+  minimum width), a theme whose frame failed, safe mode.
+- Under a theme's frame, true only when the theme's `engines.sdk` range starts at 1.8.0 or later; otherwise false,
+  so the page keeps its tab row and stays reachable. That includes the window between 1024 px and the theme's
+  minimum width.
+- While nothing is drawn yet (the width or the theme is not known, or the host is loading the theme) it gives the
+  frame's answer. `MainLayout` draws no page body in that state, so a body never sees a row appear and then go.
+
+The rules are pure. `lib/theme-host/chrome-on-screen.ts` says which chrome is on screen: `shellMount(layout,
+studioDesktop)` is `MainLayout`'s choice, `frameSlotDraws(host)` the frame slot's, and `chromeOnScreen(layout,
+studioDesktop, host)` the two together. `lib/theme-host/sub-entries.ts` holds `SUB_ENTRIES_SDK = '1.8.0'` and
+`subEntriesDrawn(chrome, sdkRange)`.
 
 ## The theme SDK (1.8.0)
 

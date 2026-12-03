@@ -29,6 +29,9 @@ const DATABASE_TABS: FilterTab[] = [
 
 export const DEFAULT_DATABASE_TAB = 'explorer'
 
+/** The six tabs' ids, which a kept tab is checked against (use-kept-choice.ts). */
+export const DATABASE_TAB_IDS: readonly string[] = DATABASE_TABS.map((tab) => tab.value)
+
 /** A Database tab's empty state before any database is connected. */
 function ConnectFirst({ text }: { text: string }) {
   return (

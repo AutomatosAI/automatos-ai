@@ -121,7 +121,7 @@ export function MobileSidebar({ onNavigate }: MobileSidebarProps) {
   const { data: iconMappings = {} } = useSystemIcons()
   const { status, menu } = useMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
-  const [choices, setGroupOpen] = useOpenChoices(pathname, ids.entryId)
+  const [choices, setGroupOpen] = useOpenChoices(ids.entryId)
 
   return (
     <div className="flex flex-col h-full">

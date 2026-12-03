@@ -50,7 +50,11 @@ interface RailSubMenuProps {
   readonly triggerClassName: string
   /** The icon as the rail draws it. */
   readonly icon: ReactNode
-  /** Anything else the rail draws in an icon (the classic rail's hover label). */
+  /**
+   * Anything else the rail draws in an icon (the classic rail's hover label). It sits inside the trigger button, so
+   * it is phrasing content (a `span`, never a `div`), and it is left out while the menu is open, so a hover label is
+   * never drawn beside the open menu.
+   */
   readonly extra?: ReactNode
 }
 
@@ -81,7 +85,7 @@ export function RailSubMenu({ view, triggerClassName, icon, extra }: RailSubMenu
         <button type="button" className={cn('relative', triggerClassName)} aria-label={name} title={label}>
           {icon}
           <SubEntriesMark />
-          {extra}
+          {!open && extra}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" sideOffset={RAIL_MENU_GAP} className="min-w-[200px]" onKeyDown={closeOnLeft}>

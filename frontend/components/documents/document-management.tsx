@@ -7,6 +7,7 @@ import { useInView } from 'react-intersection-observer'
 import { PageHeader } from '@/components/shared/page-header'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useDocuments } from '@/hooks/use-document-api'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 
@@ -20,6 +21,9 @@ import { useDocumentUpload } from './sections/use-document-upload'
 import { useKeptTeamFilter } from './sections/use-kept-team-filter'
 import { useKnowledgeSection } from './sections/use-knowledge-section'
 
+/** The area the five sections share, for their entrance (hooks/use-area-entrance.ts). */
+const KNOWLEDGE_AREA = 'knowledge-base'
+
 /**
  * The Knowledge Base page (`/documents`, and `/documents/<section>` beside it). PRD-291 §4.10 (US-204): the section
  * on screen comes from the address (`lib/documents/sections.ts`), so moving between Documents, Database, CodeGraph,
@@ -28,8 +32,10 @@ import { useKnowledgeSection } from './sections/use-knowledge-section'
  *
  * This shell draws the head, the documents' number cards and team filter (Classic above the sections, Studio inside
  * Documents, PRD-244), the optional row and the section. Each section's body is its own file under `./sections/`.
- * The page mounts again on every move between sections, so the chosen team is kept per workspace for as long as
- * the app is open (`./sections/use-kept-team-filter.ts`), as it was while the page stayed mounted.
+ * The page mounts again on every move between sections, so the chosen team, the open tab inside Documents and inside
+ * Database, and the chosen database source are kept per workspace for as long as the app is open
+ * (`./sections/use-kept-choice.ts`), as they were while the page stayed mounted; and the sections' entrance plays on
+ * arriving in the Knowledge Base, not on a move between its sections (`hooks/use-area-entrance.ts`).
  */
 export function DocumentManagement() {
   const section = useKnowledgeSection()
@@ -48,6 +54,8 @@ export function DocumentManagement() {
     triggerOnce: true,
     threshold: 0.1,
   })
+  // The sections' entrance plays on arriving in the Knowledge Base, not on a move between its sections.
+  const entrance = useAreaEntrance(KNOWLEDGE_AREA)
 
   const documentsOverview = (
     <DocumentsOverview documents={typedDocuments} teamFilter={teamFilter} onTeamFilterChange={setTeamFilter} />
@@ -80,7 +88,7 @@ export function DocumentManagement() {
       {!isStudio && documentsOverview}
 
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={entrance ? { opacity: 0, y: 20 } : false}
         animate={inView ? { opacity: 1, y: 0 } : {}}
         transition={{ duration: 0.8, delay: 0.4 }}
         className="space-y-6"

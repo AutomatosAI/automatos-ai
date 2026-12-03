@@ -7,8 +7,10 @@
  * ids come only from `activeMenuIds(menu, pathname)` (lib/menu/active.ts).
  *
  * A group opens by itself on one of its pages; the person can still open or close it, and that
- * choice holds until the address moves (then the entry holding the new page opens by itself
- * again). Opening one group never closes another.
+ * choice holds while they move between that entry's own pages (close Agent Management on the
+ * Roster, open an agent, and it stays closed). Only when the address moves to another entry's pages
+ * does the entry now holding the page drop the person's choice, so a group opens by itself again
+ * when the person comes back to it from somewhere else. Opening one group never closes another.
  */
 import type { ActiveMenuIds } from '@/lib/menu/active'
 import type { MenuChild, MenuEntry } from '@/lib/menu/types'
@@ -77,10 +79,11 @@ export function withChoice(choices: OpenChoices, entryId: string, open: boolean)
 }
 
 /**
- * `choices` after the address moved: the entry holding the new page (if any) follows the address
- * again, so it opens by itself; every other choice is kept.
+ * `choices` after the active entry changed (the address moved to another entry's pages): the entry
+ * now holding the page (if any) follows the address again, so it opens by itself; every other
+ * choice is kept. A move within one entry's pages does not call this, so the choice holds there.
  */
-export function choicesAfterMove(choices: OpenChoices, activeEntryId: string | null): OpenChoices {
+export function choicesOnEntryChange(choices: OpenChoices, activeEntryId: string | null): OpenChoices {
   if (activeEntryId === null || !Object.prototype.hasOwnProperty.call(choices, activeEntryId)) return choices
   return Object.fromEntries(Object.entries(choices).filter(([id]) => id !== activeEntryId))
 }

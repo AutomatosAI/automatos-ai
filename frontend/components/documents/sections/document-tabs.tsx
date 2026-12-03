@@ -28,6 +28,9 @@ const DOCUMENT_TABS: FilterTab[] = [
 
 export const DEFAULT_DOCUMENT_TAB = 'library'
 
+/** The six tabs' ids, which a kept tab is checked against (use-kept-choice.ts). */
+export const DOCUMENT_TAB_IDS: readonly string[] = DOCUMENT_TABS.map((tab) => tab.value)
+
 interface DocumentTabsProps {
   readonly tab: string
   readonly onTabChange: (tab: string) => void

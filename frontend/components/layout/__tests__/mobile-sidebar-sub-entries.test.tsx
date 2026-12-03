@@ -86,6 +86,21 @@ describe('the classic phone menu: sub-entries indented under their entry', () =>
     expect(screen.getByRole('button', { name: 'Hide Knowledge Base pages' })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('closed on the Roster: stays closed on an agent, and opens by itself again after another entry', () => {
+    const { rerender } = renderPhone('/agents')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Agent Management pages' }))
+    const moveTo = (pathname: string) => {
+      nav.pathname = pathname
+      rerender(<MobileSidebar onNavigate={() => {}} />)
+    }
+    moveTo('/agents/12')
+    expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
+    moveTo('/documents')
+    expect(screen.getByRole('button', { name: 'Hide Knowledge Base pages' })).toHaveAttribute('aria-expanded', 'true')
+    moveTo('/agents')
+    expect(screen.getByRole('button', { name: 'Hide Agent Management pages' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('closes the sheet when a sub-entry is followed', () => {
     const onNavigate = vi.fn()
     renderPhone('/documents/database', onNavigate)

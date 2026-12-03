@@ -109,11 +109,26 @@ describe("Studio's sidebar, expanded: sub-entries under their entry", () => {
     expect(nav.pathname).toBe('/chat')
   })
 
-  it('can be closed on one of its pages, and opens by itself again when the address moves to another', () => {
+  it('can be closed on one of its pages, and stays closed on a move to another of its pages', () => {
     const { rerender } = renderStudio('/agents/org-chart')
     fireEvent.click(screen.getByRole('button', { name: 'Hide Agent Management pages' }))
     expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
     nav.pathname = '/agents/skills'
+    rerender(<StudioSidebar />)
+    expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('closed on the Roster: stays closed on an agent, and opens by itself again after another entry', () => {
+    const { rerender } = renderStudio('/agents')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Agent Management pages' }))
+    nav.pathname = '/agents/12'
+    rerender(<StudioSidebar />)
+    expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
+    nav.pathname = '/documents'
+    rerender(<StudioSidebar />)
+    expect(screen.getByRole('button', { name: 'Hide Knowledge Base pages' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Show Agent Management pages' })).toHaveAttribute('aria-expanded', 'false')
+    nav.pathname = '/agents'
     rerender(<StudioSidebar />)
     expect(screen.getByRole('button', { name: 'Hide Agent Management pages' })).toHaveAttribute('aria-expanded', 'true')
   })

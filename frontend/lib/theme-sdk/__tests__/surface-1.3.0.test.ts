@@ -1,6 +1,7 @@
 /**
- * PRD-268 Wave K (SDK 1.4.0) — the 1.3.0 surface is unchanged: a 1.x only adds (packages/theme-sdk/CHANGELOG.md), so
- * a theme built against 1.3.0 keeps working on this host.
+ * PRD-268 Wave K (SDK 1.4.0) — the 1.3.0 surface is unchanged: a 1.x adds names and never removes one
+ * (packages/theme-sdk/CHANGELOG.md; 1.8.0's one removal is an optional field of RosterAgent, not a name), so a theme
+ * built against 1.3.0 keeps working on this host.
  *
  * support/sdk-1.3.0-surface.json is SDK 1.3.0's surface as main shipped it (684ea7ef4, #1375): each area's runtime
  * names and the types its .d.ts declared.
