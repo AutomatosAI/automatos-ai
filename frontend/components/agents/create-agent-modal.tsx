@@ -3,7 +3,7 @@
 
 import { useCallback, useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { getDefaultModelConfig } from '@/lib/llm-defaults'
+import { useWorkspaceModelConfig } from './use-workspace-model-config'
 import {
   X,
   Bot,
@@ -79,7 +79,7 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
   })
 
   // PRD-15: Model configuration state
-  const [modelConfig, setModelConfig] = useState(getDefaultModelConfig())
+  const [modelConfig, setModelConfig, resetModelConfig] = useWorkspaceModelConfig()
 
   // PRD-234: runtime — API model (default) or the user's own Claude Code session (local edition)
   const [runtimeFields, setRuntimeFields] = useState<RuntimeFields>(DEFAULT_RUNTIME_FIELDS)
@@ -305,7 +305,7 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
         specializations: [],
         shareToMarketplace: false
       })
-      setModelConfig(getDefaultModelConfig())
+      resetModelConfig()
       setRuntimeFields(DEFAULT_RUNTIME_FIELDS)
       setPersonaMode('none')
       setSelectedPersonaId(null)
