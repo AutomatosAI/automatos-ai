@@ -14,6 +14,7 @@ Stdlib only: the chat's seams import it.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, Mapping, Optional
 
 SHOW_KEY_CARD = "platform_show_key_card"
@@ -40,14 +41,21 @@ def _mixed(run: str) -> bool:
     return letters >= _MIN_LETTERS and len(run) - letters >= _MIN_DIGITS
 
 
+def _as_read(text: str) -> str:
+    """``text`` as a person reads it: NFKC-normalised (full-width letters become plain ones) with the
+    format characters (category Cf: zero-width spaces and joiners among them) removed."""
+    return "".join(char for char in unicodedata.normalize("NFKC", text) if unicodedata.category(char) != "Cf")
+
+
 def looks_like_a_key(text: Any) -> bool:
     """Whether ``text`` holds something shaped like a secret key: a known key opening followed by a key's
     body, or a run of twenty or more letters and digits mixing both."""
     if not isinstance(text, str) or not text:
         return False
-    if _KEY_PREFIXES.search(text):
+    read = _as_read(text)
+    if _KEY_PREFIXES.search(read):
         return True
-    return any(_mixed(run) for run in _LONG_RUN.findall(text))
+    return any(_mixed(run) for run in _LONG_RUN.findall(read))
 
 
 def key_shaped_parameter(params: Mapping[str, Any]) -> Optional[str]:
