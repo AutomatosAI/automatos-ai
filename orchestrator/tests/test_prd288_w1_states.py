@@ -33,7 +33,7 @@ from tests import helpers_prd288_w1_modules as h
 
 ROW_KEYS = ["id", "name", "description", "icon", "version", "publisher", "reviewed", "href", "state", "present",
             "allowed", "on", "read_only", "visible", "core_version", "needs", "parts", "permissions", "scopes",
-            "key", "install_request", "contact"]
+            "key", "install_request", "contact", "brings", "newer_defaults"]
 
 
 @pytest.fixture
