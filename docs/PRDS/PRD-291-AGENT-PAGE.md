@@ -232,6 +232,9 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 - **Chats in Recent activity (D24).** Nothing recorded which agent answered a chat, so the run feed could not list an agent's chats. From this wave a chat records every agent that has answered in it, in the field the feed already reads (`chats.last_context`). The feed's agent filter then includes a chat when the agent is one of them. A chat from before this change carries no such record and is not listed; nothing is filled in after the fact.
 - **Replies in rooms (D24).** The run feed leaves rooms out on purpose (`PRD-289` §5.11), so replies are a list of their own on the Activity tab, beside Asks, where rooms are on. One new read in the rooms API gives an agent's replies, newest first. It follows the rule of the asks read beside it: it answers only from rooms the reader is a member of, whatever their role.
 - **The Processing page's buttons (D25).** Start processing and Refresh called a function that was never defined. They read the documents again.
+- **Whose chats the run feed lists (D27).** A chat in the app belongs to one person, and only that person can open it. The run feed lists the reader's own chats, and the workspace's visitor conversations, which belong to no member. The agent page's Recent activity reads the same feed, so it follows the same rule. A chat row is a link only for the person who can open it.
+- **Widget conversations and phone calls (D28).** They run the same reply code as a chat in the app, so they record the agent that answered in the same way and appear in that agent's Recent activity.
+- **Agent-creation code nothing calls (D29).** `AgentFactory.create_agent` and `AgentService.create_agent` are deleted with what only they used. An agent is created through `POST /api/agents` and Auto's platform tool, as before.
 
 ### 4.12 As built in Wave 1
 
@@ -372,6 +375,9 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | US-306 Chats in Recent activity | A chat records the agents that answered in it. The run feed's agent filter includes those chats, in the caller's workspace only. Recent activity lists them, each a link to the chat. A chat from before this change is not listed. |
 | US-307 Replies in rooms | One read lists an agent's replies in the rooms the reader is a member of, newest first. Where rooms are on, the Activity tab shows them, each a link to the room. |
 | US-308 The Processing page's buttons | Start processing and Refresh read the documents again. Neither throws. |
+| US-309 Whose chats the run feed lists | The feed, with or without `agent_id`, lists the reader's own chats and the workspace's visitor conversations, and counts no other chat. A caller that is no person gets visitor conversations only. A chat row carries its link only for the person whose chat it is. |
+| US-310 Widget conversations and phone calls | A widget conversation and a phone call record the agent that answered. Neither reply waits for the record. An opening line the agent sends unasked is not an answer and records nothing. |
+| US-311 Agent-creation code nothing calls | The two methods and what only they used are deleted. Nothing live changes. |
 
 ---
 
@@ -383,6 +389,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | Removing `priority_level` from the list's filters and the dead fields from the API's answers (US-304) | A public route's shape changes. Yes given, 3 Dec 2026 (D22). |
 | Dropping the `priority_level`, `auto_start` and `max_concurrent_tasks` columns (O3) | A migration that drops columns. Yes given, 3 Dec 2026 (D23). |
 | A new read in the rooms API for an agent's replies (US-307) | `PRD-289`'s API gains a route. Asked for by the owner, 3 Dec 2026 (D24). |
+| Which chats `GET /api/activity/feed` lists (US-309) | A public route's answer changes. Yes given, 3 Dec 2026 (D27). |
 | `children` in `automatos-menu/v1` (US-201) | `PRD-288` §9.4's contract changes, additively. |
 | `children` in the theme SDK (US-205) | The SDK's version rises, and the kit must follow. |
 
@@ -410,6 +417,9 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | D24 | Recent activity gains the chats an agent answered, and the Activity tab gains the agent's replies in rooms (3 Dec 2026). Closes O5. |
 | D25 | The two buttons on the Knowledge Base's Processing page that call a function which does not exist are fixed in this PRD (3 Dec 2026). |
 | D26 | The public docs site is brought in line, in its own repository (3 Dec 2026). |
+| D27 | The run feed lists the reader's own chats and the workspace's visitor conversations. A chat row links to the chat only for the person whose chat it is (3 Dec 2026). |
+| D28 | Widget conversations and phone calls record the agent that answered, as chats in the app do, so they are in that agent's Recent activity (3 Dec 2026). |
+| D29 | `AgentFactory.create_agent` and `AgentService.create_agent`, which nothing calls, are deleted with what only they used (3 Dec 2026). |
 
 **The author's, standing unless the owner changes them:**
 
