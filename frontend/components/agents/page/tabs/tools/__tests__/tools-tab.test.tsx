@@ -67,13 +67,13 @@ describe('ToolsTab', () => {
     for (const call of Object.values(world.api)) expect(call).not.toHaveBeenCalled()
   })
 
-  it('reads only for a viewer: the picker is read-only and a click changes nothing', () => {
+  // What a read-only picker does with a click is proved on the picker itself
+  // (tools-picker/__tests__/agent-tools-picker-readonly.test.tsx); the stand-in here cannot prove it.
+  it('reads only for a viewer: the picker is told to be read-only', () => {
     world.canEdit = false
     render(<ToolsTab />)
-    const box = screen.getByLabelText('Gmail')
     expect(world.picker.mock.calls[0][0].readOnly).toBe(true)
-    expect(box).toBeDisabled()
-    fireEvent.click(box)
+    expect(screen.getByLabelText('Gmail')).toBeDisabled()
     expect(world.updateToolIds).not.toHaveBeenCalled()
   })
 })

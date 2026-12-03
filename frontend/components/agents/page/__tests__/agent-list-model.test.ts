@@ -76,7 +76,7 @@ describe('listRows', () => {
   })
 
   it('keeps only the matches', () => {
-    const rows = listRows([invoice, research, site, ledger], { query: 'desk', cannotRun: new Set(), pinnedIds: [] })
+    const rows = listRows([invoice, research, site, ledger], { query: 'invoice', cannotRun: new Set(), pinnedIds: [] })
     expect(rows.map((row) => row.agent.id)).toEqual([1])
   })
 })

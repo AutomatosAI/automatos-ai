@@ -92,7 +92,7 @@ def _ticket(db, ws, agent_id, hours, status="done") -> str:
 def _playbook_run(db, ws, step_agent_ids, hours, status="completed") -> str:
     playbook = WorkflowTemplate(template_id=f"prd291-{uuid.uuid4().hex[:12]}", name="Weekly report",
                                 description="Writes the weekly report", workspace_id=ws,
-                                template_definition={"steps": []})
+                                template_definition={"steps": []}, created_by="prd291-test")
     db.add(playbook)
     db.flush()
     execution_id = f"prd291-run-{uuid.uuid4().hex[:12]}"
