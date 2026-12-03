@@ -74,7 +74,7 @@ import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
 |---|---|
 | `TAB_BODY_CLASS` | The box every tab is drawn in. The shell's (open agent, New agent form, loading); a tab never uses it. |
 | `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side`. |
-| `TabPair({ children, testId? })` | Two or more equal areas side by side, each at least 26rem, stacked otherwise. Test id `tab-pair`. |
+| `TabPair({ children, of?, testId? })` | Two or more equal areas side by side, stacked otherwise. `of="section"` (default): each at least 26rem. `of="field"`: two fields of one form, each at least 15rem. Test id `tab-pair`. |
 | `TileGrid({ children, tile?, as?, className?, testId? })` | Tiles that fill the width: as many equal columns as fit at the tile's minimum. Test id `tile-grid`. |
 | `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph, a hint or a long text field. |
 

@@ -82,6 +82,48 @@ describe('the New agent form', () => {
     expect(screen.getByLabelText('Tags')).toBeInTheDocument()
   })
 
+  it('puts the fields in the main column and the category in the side, with Create after both inside the form', () => {
+    renderForm()
+    const form = screen.getByTestId('new-agent-form')
+    const main = screen.getByTestId('tab-main')
+    const side = screen.getByTestId('tab-side')
+    expect(within(main).getByLabelText(/Agent name/)).toBeInTheDocument()
+    expect(within(main).getByLabelText('Description')).toBeInTheDocument()
+    expect(within(main).getByLabelText('Tags')).toBeInTheDocument()
+    expect(within(side).getByTestId('new-agent-category')).toBeInTheDocument()
+    expect(within(main).queryByTestId('new-agent-category')).toBeNull()
+    const create = screen.getByRole('button', { name: 'Create agent' })
+    expect(form).toContainElement(create)
+    expect(main).not.toContainElement(create)
+    expect(side).not.toContainElement(create)
+    const after = Node.DOCUMENT_POSITION_FOLLOWING
+    expect(main.compareDocumentPosition(side) & after).toBeTruthy()
+    expect(side.compareDocumentPosition(create) & after).toBeTruthy()
+  })
+
+  it('puts the Runtime choice in the side column where session mode is on', () => {
+    world.session = true
+    renderForm()
+    expect(within(screen.getByTestId('tab-side')).getByTestId('new-agent-runtime')).toBeInTheDocument()
+  })
+
+  it('keeps a refusal and Create after both columns', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    world.create.mockRejectedValue(Object.assign(new Error('Agent with this name already exists'), { status: 400 }))
+    renderForm()
+    fill()
+    await pressCreate()
+    const refusal = screen.getByTestId('new-agent-refusal')
+    expect(screen.getByTestId('tab-side').compareDocumentPosition(refusal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws the categories as a tile grid, with no viewport breakpoint', () => {
+    renderForm()
+    const grid = within(screen.getByTestId('new-agent-category')).getByTestId('tile-grid')
+    expect(within(grid).getAllByRole('radio').length).toBeGreaterThan(1)
+    expect(grid.className).not.toMatch(/(?:^|\s)(?:sm|md|lg|xl|2xl):/)
+  })
+
   it('says beside each required field that it is required, and creates nothing', async () => {
     renderForm()
     await pressCreate()

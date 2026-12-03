@@ -28,8 +28,8 @@ export const READABLE_CLASS = 'max-w-prose'
 const COLUMNS_GAP_CLASS = 'gap-10'
 /** Each column stacks its sections. */
 const AREA_STACK_CLASS = `flex flex-col ${COLUMNS_GAP_CLASS}`
-/** The gap between the areas of a pair, across and down. */
-const PAIR_GAP_CLASS = 'gap-8'
+/** The gap between the areas of a pair, across and down: two sections, or two fields of one form. */
+const PAIR_GAP_CLASS = { section: 'gap-8', field: 'gap-5' } as const
 /** The gap between tiles. */
 const TILE_GAP_CLASS = 'gap-3'
 
@@ -44,8 +44,8 @@ const SIDE_AREA_CLASS = 'min-w-0 grow'
 /** The side column's basis: `narrow` for facts and actions, `wide` for rows with a description and a switch. */
 const SIDE_BASIS_CLASS = { narrow: 'basis-[22rem]', wide: 'basis-[28rem]' } as const
 
-/** The smallest an area of a pair is before the pair stacks. */
-const PAIR_MIN_WIDTH = '26rem'
+/** The smallest an area of a pair is before the pair stacks: a section needs more room than a form field. */
+const PAIR_MIN_WIDTH = { section: '26rem', field: '15rem' } as const
 /** The smallest a tile is, by size. */
 const TILE_MIN_WIDTH = { small: '15rem', medium: '20rem', large: '24rem' } as const
 
@@ -56,6 +56,7 @@ function fluidTracks(repeat: 'auto-fit' | 'auto-fill', min: string): string {
 
 export type TabSideWidth = keyof typeof SIDE_BASIS_CLASS
 export type TileSize = keyof typeof TILE_MIN_WIDTH
+export type TabPairOf = keyof typeof PAIR_MIN_WIDTH
 
 export interface TabColumnsProps {
   /** What the person edits. */
@@ -93,18 +94,21 @@ export function TabColumns({ main, side, sideAt = 'end', sideWidth = 'narrow', t
 export interface TabPairProps {
   /** Two or more areas, each one child. */
   readonly children: ReactNode
+  /** What is paired: `'section'` (default, each at least 26rem) or `'field'`, two fields of one form (15rem). */
+  readonly of?: TabPairOf
   /** The grid's test id; `tab-pair` by default. */
   readonly testId?: string
 }
 
 /**
- * Equal areas side by side when each can be at least 26rem wide, stacked in document order otherwise. For two
- * sections of the same weight (Activity's Recent activity beside Reports, Asks beside Replies in rooms).
+ * Equal areas side by side when each can have its minimum width, stacked in document order otherwise. For two
+ * sections of the same weight (Activity's Recent activity beside Reports, Asks beside Replies in rooms), and,
+ * with `of="field"`, for two fields of one form (a name beside a job title), which need less room each.
  */
-export function TabPair({ children, testId = 'tab-pair' }: TabPairProps) {
+export function TabPair({ children, of = 'section', testId = 'tab-pair' }: TabPairProps) {
   return (
-    <div className={`grid w-full items-start ${PAIR_GAP_CLASS}`} style={{ gridTemplateColumns: fluidTracks('auto-fit', PAIR_MIN_WIDTH) }}
-      data-testid={testId}>
+    <div className={`grid w-full items-start ${PAIR_GAP_CLASS[of]}`}
+      style={{ gridTemplateColumns: fluidTracks('auto-fit', PAIR_MIN_WIDTH[of]) }} data-testid={testId}>
       {children}
     </div>
   )

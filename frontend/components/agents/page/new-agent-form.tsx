@@ -1,9 +1,10 @@
 'use client'
 
 /**
- * PRD-291 §4.6 (US-107), D15, O4 — the New agent form, in place of the tabs at `/agents/new`: Category
- * (required, first), Agent name (required), Description, Tags, the Runtime choice where session mode is on,
- * then Create agent. The agent opens on General with every tab available.
+ * PRD-291 §4.6 (US-107), §4.9a, D15, O4 — the New agent form, in place of the tabs at `/agents/new`: the main
+ * column holds Agent name (required), Description and Tags; the side column holds Category (required) and the
+ * Runtime choice where session mode is on. Create agent and any error line come after both columns, last in
+ * reading order at every width. The agent opens on General with every tab available.
  *
  * It sits inside the page's `DraftProvider` and `LeaveGuard` (so `useDraftPart` and `useLeaveNavigate`
  * work), but outside any open agent: `useAgentPage()` and `useSettingsDraft()` are not available here.
@@ -15,6 +16,7 @@ import { Loader2, Lock, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import { BACK_TO_ROSTER, READ_ONLY } from './agent-page-copy'
+import { TabColumns } from './tab-layout'
 import { CategoryPicker } from './new-agent/category-picker'
 import {
   CANCEL, CREATE_AGENT, CREATING, NEW_AGENT_INTRO, NEW_AGENT_TITLE, OPENS_ON_GENERAL, REQUIRED_MESSAGES,
@@ -59,9 +61,16 @@ function CreatingForm() {
   return (
     <form noValidate className="flex flex-col gap-6 pt-7" data-testid="new-agent-form"
       onSubmit={(event) => { event.preventDefault(); void form.submit() }}>
-      <CategoryPicker value={values.category} error={errorOf('category')} onChange={(category) => setValue('category', category)} />
-      <NewAgentFields values={values} nameError={errorOf('name')} setValue={setValue} />
-      {form.sessionModeOn === true && <RuntimeChoice value={values.runtime} onChange={(runtime) => setValue('runtime', runtime)} />}
+      <TabColumns
+        sideWidth="wide"
+        main={<NewAgentFields values={values} nameError={errorOf('name')} setValue={setValue} />}
+        side={(
+          <>
+            <CategoryPicker value={values.category} error={errorOf('category')} onChange={(category) => setValue('category', category)} />
+            {form.sessionModeOn === true && <RuntimeChoice value={values.runtime} onChange={(runtime) => setValue('runtime', runtime)} />}
+          </>
+        )}
+      />
       {refusal && <p role="alert" data-testid="new-agent-refusal" className="text-sm text-destructive">{refusal}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={creating}>

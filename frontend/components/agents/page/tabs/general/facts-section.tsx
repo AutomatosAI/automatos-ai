@@ -20,9 +20,9 @@ async function copyText(value: string): Promise<void> {
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-sm text-foreground">{value}</dd>
+      <dd className="m-0 min-w-0 break-words text-sm text-foreground">{value}</dd>
     </div>
   )
 }
@@ -40,13 +40,13 @@ export function FactsSection({ agent }: { agent: PageAgent }) {
   return (
     <section className="flex flex-col gap-4" aria-labelledby="agent-general-facts">
       <h2 id="agent-general-facts" className={SECTION_HEADING}>{copy.FACTS_HEADING}</h2>
-      <dl data-testid="agent-facts" className="m-0 grid grid-cols-1 gap-4 rounded-md border border-border bg-card px-5 py-4 sm:grid-cols-3">
+      <dl data-testid="agent-facts" className="m-0 flex min-w-0 flex-col gap-3 rounded-md border border-border bg-card px-5 py-4">
         <Fact label={copy.TYPE_LABEL} value={agentTypeWord(agent.agent_type)} />
         <Fact label={copy.CREATED_LABEL} value={factDate(agent.created_at)} />
         <Fact label={copy.UPDATED_LABEL} value={factDate(agent.updated_at)} />
-        <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-border pt-3.5">
+        <div className="flex min-w-0 flex-col items-start gap-2 border-t border-border pt-3.5">
           <dt className="text-xs text-muted-foreground">{copy.AGENT_ID_LABEL}</dt>
-          <dd className="m-0 break-all font-mono text-[13px] text-foreground" data-testid="agent-id">{shownAgentId(agent)}</dd>
+          <dd className="m-0 min-w-0 max-w-full break-all font-mono text-[13px] text-foreground" data-testid="agent-id" title={shownAgentId(agent)}>{shownAgentId(agent)}</dd>
           <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" aria-label={copy.COPY_ID_LABEL} onClick={() => { void onCopy() }}>
             <Copy className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
             {copy.COPY}

@@ -86,6 +86,13 @@ describe('TabPair', () => {
     expect(pair.style.gridTemplateColumns).toBe('repeat(auto-fit, minmax(min(100%, 26rem), 1fr))')
     expect(classesOf(pair).filter((c) => VIEWPORT_BREAKPOINT.test(c))).toEqual([])
   })
+
+  it('pairs two fields of a form at a smaller minimum, so they stay side by side in a main column', () => {
+    render(<TabPair of="field"><label>Name</label><label>Job title</label></TabPair>)
+    const pair = screen.getByTestId('tab-pair')
+    expect(pair.style.gridTemplateColumns).toBe('repeat(auto-fit, minmax(min(100%, 15rem), 1fr))')
+    expect(pair).toHaveClass('gap-5')
+  })
 })
 
 describe('TileGrid', () => {

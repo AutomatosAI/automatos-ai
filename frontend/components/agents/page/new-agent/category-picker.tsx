@@ -8,6 +8,7 @@
 import { AGENT_CATEGORIES } from '@/lib/agent-constants'
 import { cn } from '@/lib/utils'
 import { CategoryIcon, useCategoryIcons } from '../category-icon'
+import { TileGrid } from '../tab-layout'
 import { CATEGORY_HINT, CATEGORY_LABEL } from './new-agent-copy'
 
 const RADIO_NAME = 'new-agent-category'
@@ -28,10 +29,10 @@ export function CategoryPicker({ value, error, onChange }: CategoryPickerProps) 
         {CATEGORY_LABEL} <span aria-hidden="true">*</span>
         <span className="text-xs font-normal text-muted-foreground">{CATEGORY_HINT}</span>
       </legend>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <TileGrid tile="small" className="gap-2">
         {AGENT_CATEGORIES.map((category) => (
           <label key={category.id}
-            className={cn('relative flex h-11 cursor-pointer items-center gap-2.5 rounded-md border px-3 text-sm text-foreground focus-within:ring-2 focus-within:ring-ring',
+            className={cn('relative flex h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-md border px-3 text-sm text-foreground focus-within:ring-2 focus-within:ring-ring',
               value === category.id ? 'border-foreground bg-card' : 'border-border')}>
             <input type="radio" name={RADIO_NAME} value={category.id} checked={value === category.id}
               onChange={() => onChange(category.id)} className="absolute opacity-0" />
@@ -39,7 +40,7 @@ export function CategoryPicker({ value, error, onChange }: CategoryPickerProps) 
             {category.name}
           </label>
         ))}
-      </div>
+      </TileGrid>
       {error && <p id={CATEGORY_ERROR_ID} role="alert" className="text-xs text-destructive">{error}</p>}
     </fieldset>
   )
