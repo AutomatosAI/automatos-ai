@@ -494,7 +494,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # ix_messages_chat_created on messages (chat_id, created_at, id); the guard follows it.
     chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
     assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
-    assert 'EXPECTED_HEAD = "messages_chat_created_index_20261203"' in guard
+    # 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto the messages chat
+    # index — user_api_keys.check_tried_at; the guard follows it.
+    key_tried = (versions / "prd287_w4_key_tried_at_20261203.py").read_text()
+    assert 'down_revision = "messages_chat_created_index_20261203"' in key_tried
+    assert 'EXPECTED_HEAD = "prd287_w4_key_tried_at_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

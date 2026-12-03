@@ -21,13 +21,13 @@ A database ``create_all`` built already holds the column: ``ADD COLUMN IF NOT EX
 second run changes nothing. The downgrade drops only the column this revision added, with ``IF EXISTS``.
 
 Revision ID: prd287_w4_key_tried_at_20261203
-Revises: prd289_w1_rooms_20261202
+Revises: messages_chat_created_index_20261203
 Create Date: 2026-12-03
 """
 from alembic import op
 
 revision = "prd287_w4_key_tried_at_20261203"
-down_revision = "prd289_w1_rooms_20261202"
+down_revision = "messages_chat_created_index_20261203"
 branch_labels = None
 depends_on = None
 

@@ -1,6 +1,6 @@
 """PRD-287 Wave 4 (US-410, D30): prd287_w4_key_tried_at_20261203, the wave's one migration.
 
-* The revision chains onto ``prd289_w1_rooms_20261202`` (PRD-289 Wave 1's) and is the one head both head
+* The revision chains onto ``messages_chat_created_index_20261203`` (the messages chat index) and is the one head both head
   pins name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s
   chain).
 * ``user_api_keys`` gains ``check_tried_at`` (naive UTC, nullable) with ``ADD COLUMN IF NOT EXISTS``: what
@@ -29,7 +29,7 @@ from core.models.core import UserApiKey
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd287_w4_key_tried_at_20261203", "prd289_w1_rooms_20261202"
+REVISION, PARENT = "prd287_w4_key_tried_at_20261203", "messages_chat_created_index_20261203"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 COLUMN = "check_tried_at"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
