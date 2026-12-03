@@ -70,7 +70,8 @@ export interface KeyCardSave {
 
 export function useKeyCardSave(onPassed?: (saved: ApiKeyOut) => void): KeyCardSave {
   const [outcome, setOutcome] = useState<KeyCardOutcome | null>(null)
-  const addKey = useAddApiKey((saved) => onPassed?.(saved), { quiet: true })
+  // The shared hook reports every save it does not know to have failed; the card passes on only a key that passed.
+  const addKey = useAddApiKey((saved) => { if (outcomeOf(saved).ok) onPassed?.(saved) }, { quiet: true })
   const save = (entry: KeyEntry, clearKey: () => void) => {
     setOutcome(null)
     addKey.mutate(keyPayload(entry), {

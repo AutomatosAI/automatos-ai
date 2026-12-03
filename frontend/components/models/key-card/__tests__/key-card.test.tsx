@@ -60,13 +60,18 @@ function connect() {
   fireEvent.click(screen.getByTestId('model-key-connect'))
 }
 
-/** Everything the page and the client still hold, as text; `fields` includes what the inputs hold. */
+/**
+ * Everything the page and the client still hold, as text; `fields` includes what the inputs hold. Without it
+ * the inputs' own values are left out of the page too (React mirrors a field's value into its attribute).
+ */
 function everythingKept(fields = true): string {
+  const page = document.body.cloneNode(true) as HTMLElement
+  if (!fields) page.querySelectorAll('input').forEach((input) => input.removeAttribute('value'))
   const inputs = fields ? Array.from(document.querySelectorAll('input')).map((input) => input.value) : []
   const queries = client.getQueryCache().getAll().map((query) => query.state)
   const mutations = client.getMutationCache().getAll().map((mutation) => mutation.state)
   const stores = [window.localStorage, window.sessionStorage].map((store) => JSON.stringify({ ...store }))
-  return JSON.stringify([document.body.innerHTML, inputs, queries, mutations, stores, window.location.href])
+  return JSON.stringify([page.innerHTML, inputs, queries, mutations, stores, window.location.href])
 }
 
 beforeEach(() => {
