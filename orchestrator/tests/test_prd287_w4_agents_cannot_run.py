@@ -193,8 +193,8 @@ def test_the_read_runs_the_same_statements_for_one_agent_as_for_four(world):
     seen = statements(world.sessions)
     _read(world)
     one = len(seen)
-    for name in ("A2", "A3", "A4"):
-        add_agent(world.db, world.workspace, name, ANTHROPIC, OTHER if name == "A2" else GPT)
+    for name in ("A2", "A3", "A4"):  # A2 runs on the workspace's key; A3 and A4 are on OpenAI, which has none
+        add_agent(world.db, world.workspace, name, *((ANTHROPIC, OTHER) if name == "A2" else (OPENAI, GPT)))
     del seen[:]
 
     body = _read(world)
