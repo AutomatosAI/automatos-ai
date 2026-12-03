@@ -60,7 +60,7 @@ After fetching, it merges these items, applies status filters, and sorts them by
 
 The `orchestrator/api/activity.py` module defines the following endpoints:
 
-*   **`GET /api/activity/feed`**: Returns the unified activity feed. It accepts query parameters for `type` (e.g., `chat`, `routine`, `recipe`), `status` (e.g., `working`, `done`, `attention`, `upcoming`), `period` (e.g., `7d`), `limit`, and `offset` [orchestrator/api/activity.py:32-67]().
+*   **`GET /api/activity/feed`**: Returns the unified activity feed. It accepts query parameters for `type` (e.g., `chat`, `routine`, `recipe`), `status` (e.g., `working`, `done`, `attention`, `upcoming`), `period` (e.g., `7d`), `limit`, and `offset` [orchestrator/api/activity.py:32-67](). With `agent_id` it returns one agent's items, from the caller's workspace only: its routines, the Playbook runs it ran a step of, the tickets assigned to it and the chats it answered in. A chat records each agent that answers in it in `chats.last_context` (`answered_by`, every agent's id; `agent_id` and `agent_name`, the last to answer: `orchestrator/services/chat_answered_by.py`), so a chat from before that record, and any room, is no agent's.
 *   **`GET /api/activity/digest`**: Provides a plain-English summary of the workspace, cached per (workspace, state\_hash) [orchestrator/api/activity.py:69-87]().
 *   **`POST /api/activity/digest/feedback`**: Records user feedback (thumbs up/down) on a digest [orchestrator/api/activity.py:94-119]().
 *   **`GET /api/activity/schedule`**: Returns upcoming scheduled routines and recipes for the calendar widget [orchestrator/api/activity.py:122-141]().

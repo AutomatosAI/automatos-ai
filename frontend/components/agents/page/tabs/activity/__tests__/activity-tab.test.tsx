@@ -64,8 +64,12 @@ function item(id: string, type: string, extra: Record<string, unknown> = {}) {
   }
 }
 
+// US-306: a chat the agent answered in, between the others as the feed orders it.
+const CHAT_ID = '6a0f3c1e-2b4d-4e8f-9a1b-0291c0a7c4a7'
+
 const FEED = [
   item('routine-1', 'routine'),
+  item(CHAT_ID, 'chat', { name: 'Launch plan', source_id: CHAT_ID, source_url: `/chat/${CHAT_ID}` }),
   item('routine-2', 'routine', { source_url: '/deliverables/explorer?path=r.md' }),
   item('recipe-77', 'recipe', { source_id: '3' }),
   item('task-9', 'task', { source_id: '9', number: '#0009', board_status: 'blocked', status: 'failed' }),
@@ -148,7 +152,7 @@ describe('Summary, Tasks and Usage', () => {
     expect(within(section('summary')).getByText("This agent's numbers did not load.")).toBeTruthy()
     fireEvent.click(within(section('summary')).getByRole('button', { name: 'Retry' }))
     expect(world.refetch).toHaveBeenCalled()
-    expect(within(section('recent')).getAllByTestId('recent-activity-row')).toHaveLength(4)
+    expect(within(section('recent')).getAllByTestId('recent-activity-row')).toHaveLength(5)
     expect(within(section('reports')).getAllByTestId('report-row')).toHaveLength(2)
   })
 })
@@ -161,14 +165,24 @@ describe('Recent activity', () => {
     const hrefOf = (row: HTMLElement) => within(row).queryByRole('link')?.getAttribute('href') ?? null
     expect(rows.map(hrefOf)).toEqual([
       null,
+      `/chat?chatId=${CHAT_ID}`,
       '/deliverables/explorer?path=r.md',
       '/activity/execution?id=77&recipeId=3',
       '/command-center?tab=board&task_id=9',
     ])
-    expect(within(rows[2]).getByText('Playbook')).toBeTruthy()
-    expect(within(rows[3]).getByText('#0009 · Run')).toBeTruthy()
-    expect(within(rows[3]).getByText('Blocked')).toBeTruthy()
+    expect(within(rows[3]).getByText('Playbook')).toBeTruthy()
+    expect(within(rows[4]).getByText('#0009 · Run')).toBeTruthy()
+    expect(within(rows[4]).getByText('Blocked')).toBeTruthy()
     expect(section('recent').textContent).not.toMatch(/recipe/i)
+  })
+
+  it("lists a chat the agent answered in as Chat, with the chat's title as its link, in the feed's order", () => {
+    renderTab()
+    const rows = within(section('recent')).getAllByTestId('recent-activity-row')
+    expect(rows.map((row) => row.getAttribute('data-type'))).toEqual(['routine', 'chat', 'routine', 'recipe', 'task'])
+    expect(within(rows[1]).getByText('Chat')).toBeTruthy()
+    expect(within(rows[1]).getByRole('link', { name: 'Launch plan' }).getAttribute('href')).toBe(`/chat?chatId=${CHAT_ID}`)
+    expect(section('recent').textContent).toContain('Chats it answered')
   })
 
   it('reads the next page by offset on Show more', () => {
@@ -182,7 +196,7 @@ describe('Recent activity', () => {
     world.feedItems = []
     world.feedTotal = 0
     renderTab()
-    expect(within(section('recent')).getByText('No routines, Playbook runs or tasks in the last 30 days.')).toBeTruthy()
+    expect(within(section('recent')).getByText('No chats, routines, Playbook runs or tasks in the last 30 days.')).toBeTruthy()
     cleanup()
     world.feedError = new Error('HTTP 500')
     renderTab()
@@ -249,6 +263,61 @@ describe('Asks (D17)', () => {
     world.get.mockRejectedValue(new Error('HTTP 500'))
     renderTab()
     expect(await within(section('asks')).findByText("This agent's asks did not load.")).toBeTruthy()
+    expect(within(section('summary')).getByText('96.4%')).toBeTruthy()
+  })
+})
+
+// PRD-291 US-307 (D24): Replies in rooms is absent and never read with rooms off; with rooms on its rows link the room,
+// show the excerpt and page back with `before`; its empty and failed states leave Asks and the rest standing.
+function reply(id: string, title: string, excerpt: string) {
+  return { id, room: { id: `room-${id}`, title }, createdAt: NOW, excerpt }
+}
+
+function answerRepliesWith(replies: (path: string) => unknown) {
+  const asksAnswer = world.get.getMockImplementation()
+  world.get.mockImplementation((path: string) => (
+    path.startsWith('/api/rooms/replies') ? replies(path) : asksAnswer?.(path)
+  ))
+}
+
+describe('Replies in rooms (US-307)', () => {
+  it('is absent and never read while rooms are off', () => {
+    renderTab()
+    expect(screen.queryByTestId('activity-section-replies')).toBeNull()
+    expect(calledPaths().some((path) => path.includes('/api/rooms/replies'))).toBe(false)
+  })
+
+  it('lists the replies with the room as a link and the excerpt, and pages back with before', async () => {
+    world.rooms = true
+    answerRepliesWith((path) => Promise.resolve(path.includes('before=')
+      ? { replies: [reply('m3', 'Pricing', 'Third.')], hasMore: false, nextBefore: null }
+      : { replies: [reply('m1', 'Launch', 'Ten euros.'), reply('m2', 'Pricing', 'Second.')], hasMore: true, nextBefore: 'm2' }))
+    renderTab()
+    const rows = await waitFor(() => {
+      const found = within(section('replies')).getAllByTestId('reply-row')
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(world.get).toHaveBeenCalledWith('/api/rooms/replies?agent_id=12')
+    expect(within(rows[0]).getByRole('link', { name: 'Launch' }).getAttribute('href')).toBe('/rooms?room=room-m1')
+    expect(within(rows[0]).getByTestId('reply-excerpt').textContent).toBe('Ten euros.')
+    fireEvent.click(within(section('replies')).getByRole('button', { name: 'Show more' }))
+    await waitFor(() => expect(within(section('replies')).getAllByTestId('reply-row')).toHaveLength(3))
+    expect(world.get).toHaveBeenCalledWith('/api/rooms/replies?agent_id=12&before=m2')
+    expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4)
+  })
+
+  it('says so in one line when there are none, and plainly when the read fails, leaving Asks standing', async () => {
+    world.rooms = true
+    answerRepliesWith(() => Promise.resolve({ replies: [], hasMore: false, nextBefore: null }))
+    renderTab()
+    expect(await within(section('replies')).findByText('No replies in your rooms yet')).toBeTruthy()
+    cleanup()
+    answerRepliesWith(() => Promise.reject(new Error('HTTP 500')))
+    renderTab()
+    expect(await within(section('replies')).findByText("This agent's replies in rooms did not load.")).toBeTruthy()
+    expect(within(section('replies')).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    await waitFor(() => expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4))
     expect(within(section('summary')).getByText('96.4%')).toBeTruthy()
   })
 })

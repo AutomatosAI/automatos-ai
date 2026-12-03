@@ -28,7 +28,7 @@ from core.models.core import (
     WorkflowTemplate,
 )
 from services.activity_agent_filter import (
-    agent_feed_types, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
+    agent_feed_types, chat_agent_filter, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
 )
 from services.activity_scheduled_task_items import scheduled_task_items
 from services.activity_social_items import social_post_items
@@ -98,7 +98,7 @@ class ActivityService:
 
         Parameters
         ----------
-        types : list of 'chat' | 'routine' | 'recipe'
+        types : list of 'chat' | 'routine' | 'recipe' | 'task'
             Filter to specific activity types.  None = all.
         status : str or None
             Filter by mapped status (working / done / attention / upcoming).
@@ -119,7 +119,7 @@ class ActivityService:
         want_types = set(types) if types else set()
 
         if want_all or "chat" in want_types:
-            items.extend(self._fetch_chats(since, limit + offset))
+            items.extend(self._fetch_chats(since, limit + offset, agent_id))
 
         if want_all or "routine" in want_types:
             items.extend(self._fetch_routines(since, limit + offset, agent_id))
@@ -225,8 +225,8 @@ class ActivityService:
 
     # ── Chat Fetching ─────────────────────────────────────────────
 
-    def _fetch_chats(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent chats scoped to workspace via messages join."""
+    def _fetch_chats(self, since: datetime, max_rows: int, agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent chats scoped to workspace via messages join (the ones ``agent_id`` answered in, given it)."""
         try:
             # Subquery: chats that have messages in this workspace
             ws_filter = exists().where(
@@ -234,8 +234,8 @@ class ActivityService:
                 & (Message.workspace_id == self.workspace_id)
             )
             chats = (
-                self.db.query(Chat)
-                .filter(ws_filter, Chat.updated_at >= since, Chat.room_kind.is_(None))  # PRD-289: only a room has a room_kind; its members alone see it
+                self.db.query(Chat)  # PRD-289: only a room has a room_kind; its members alone see it
+                .filter(ws_filter, Chat.updated_at >= since, Chat.room_kind.is_(None), *chat_agent_filter(agent_id))
                 .order_by(desc(Chat.updated_at))
                 .limit(max_rows)
                 .all()
@@ -255,7 +255,7 @@ class ActivityService:
                 )
                 summary = self._extract_message_text(first_msg)
 
-                # Get the agent used (from last_context if available)
+                # The agent that answered last (services.chat_answered_by records it in last_context)
                 agent_info = self._agent_from_chat_context(chat.last_context)
 
                 items.append(

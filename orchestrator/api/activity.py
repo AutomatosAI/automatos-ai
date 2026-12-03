@@ -57,8 +57,8 @@ def get_activity_feed(
         None,
         gt=0,
         description=(
-            "One agent's items only: its routines, the Playbook runs it ran a step of and the "
-            "tickets assigned to it (chats carry no agent). Another workspace's agent gives an empty feed."
+            "One agent's items only: its routines, the Playbook runs it ran a step of, the tickets "
+            "assigned to it and the chats it answered in. Another workspace's agent gives an empty feed."
         ),
     ),
     db: Session = Depends(get_db),

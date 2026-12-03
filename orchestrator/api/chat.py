@@ -42,6 +42,7 @@ from core.session_queue import get_session_queue
 from core.utils.timestamps import utc_iso
 from services.board_events import notify_chat_event
 from services.chat_agent_switch import record_agent_switch
+from services.chat_answered_by import answered_by
 from services.chat_turns import get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
 from services.rooms.access import personal_chat, personal_chat_or_none
@@ -350,7 +351,7 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
         handler = service.streaming_handler  # B-5: a narration frame names the text the phone was sent
         reply = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
-    async for chunk in reply:
+    async for chunk in answered_by(reply, SessionLocal, turn.chat_id, lane.agent_id):  # PRD-291 US-306: then the chat records it
         yield chunk
 
 

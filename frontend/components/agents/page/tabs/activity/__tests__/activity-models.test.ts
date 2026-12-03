@@ -81,7 +81,15 @@ describe('the feed rows', () => {
     expect(feedTypeLabel('recipe')).toBe('Playbook')
     expect(feedTypeLabel('routine')).toBe('Routine')
     expect(feedTypeLabel('task')).toBe('Task')
+    expect(feedTypeLabel('chat')).toBe('Chat')
     expect(feedTypeLabel('something')).toBe('something')
+  })
+
+  it("titles a chat row with the chat's title and opens the chat as the rest of the app does (US-306)", () => {
+    const chat = feedItem({ id: 'c-1', type: 'chat', name: 'Launch plan', source_id: 'c-1', source_url: '/chat/c-1' })
+    expect(feedItemTitle(chat)).toBe('Launch plan')
+    expect(feedRowHref(chat, 12)).toBe('/chat?chatId=c-1')
+    expect(feedRowHref(feedItem({ type: 'chat', source_id: null }), 12)).toBeNull()
   })
 
   it("words a ticket's result in the board's words, else the run's status", () => {
