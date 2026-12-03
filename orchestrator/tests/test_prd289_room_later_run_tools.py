@@ -1,10 +1,10 @@
 """PRD-289 §5.11: in a room's later run every tool is refused unless it is known to only read.
 
 The seam is ``UnifiedToolExecutor.execute_tool``, the one every tool call passes
-(``modules.tools.discovery.later_run_tools``). In a later run a tool runs only when it is a platform action (its
-registry then judges it: ``test_prd289_room_later_runs_read_only``) or is on the short list of tools whose reads
-are narrowed to the room. Every family the executor routes is walked here, so a family added later is refused in
-a later run until someone lists it. A room's live turn and every turn outside a room run as before.
+(``modules.tools.discovery.later_run_tools``). In a later run a tool runs only when it is a platform action (the
+platform executor then judges it by ``READ_IN_A_LATER_RUN``: ``test_prd289_room_later_runs_read_only``) or is on
+the short list of tools whose reads are narrowed to the room. Every family the executor routes is walked here, so
+a family added later is refused in a later run until someone lists it. A room's live turn and every turn outside a room run as before.
 
 No database: the seam is called on an executor whose routes are recorded. Not run locally: CI is the first run.
 """
@@ -53,7 +53,7 @@ def test_every_tool_family_is_refused_in_a_later_run_unless_it_is_listed(tool):
         assert not known_to_only_read(tool)
 
 
-def test_platform_actions_are_left_to_their_registry():
+def test_platform_actions_are_left_to_the_platform_executor():
     assert known_to_only_read("platform_list_agents") and known_to_only_read("platform_execute")
     assert known_to_only_read("search_documents")  # an alias of platform_search_documents
 

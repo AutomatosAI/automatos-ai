@@ -30,9 +30,10 @@ and the platform executor reads the mark, never a parameter the model can write:
   on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
   ``room_watches``), and is refused in a later run, which starts no more work.
 * **A later run reads and reports** (``LATER_READS_ONLY``): in a room's later run an allowed action runs only when
-  the action registry marks it a read (``read_by_its_registry``, by the action's name) and it is not one of the
-  reads a later run does not make (``NOT_READ_IN_A_LATER_RUN``: a fetch of an address, a wait); every write is
-  refused with one sentence, and no admin, owner or super-admin judgement admits anyone (``asker_is_an_admin``).
+  it is on ``READ_IN_A_LATER_RUN``, by the action's name: reads of the workspace's own rows and stores that ask no
+  service outside the install but the model provider and wait for nothing. Every other action, a registry read
+  not listed (a fetch, a web search, a wait, an operations read) and an action added later included, is refused
+  with one sentence, and no admin, owner or super-admin judgement admits anyone (``asker_is_an_admin``).
 * **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
   no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
@@ -220,14 +221,57 @@ NOT_ON_THE_WORKSPACE = ("The workspace's files and commands are not used in a ro
 NOT_FROM_A_LATER_RUN = ("Work that runs later from a room cannot set or cancel more work. Nothing ran. Ask me in "
                         "the room.")
 NOT_CLEARED = "That has not been cleared for use in a room yet. Nothing ran. Ask me in your own chat."
-# A room's later run reads what the room may read and posts its one reply: any action its registry does not mark a
-# read is refused with this sentence (``read_by_its_registry``).
+# A room's later run reads what the room may read and posts its one reply: any action not on
+# ``READ_IN_A_LATER_RUN`` is refused with this sentence.
 LATER_READS_ONLY = "A schedule can read and report. It cannot change anything. Ask me in the room."
 READ_LEVEL = "read"  # an ActionDefinition's permission_level for a read
-# Reads its registry marks a read that a later run still does not make, refused with ``LATER_READS_ONLY``: a
-# request to an address the model chose can carry the room's words out with nobody watching, and a later run waits
-# for nothing. The room's live turn calls them as before.
-NOT_READ_IN_A_LATER_RUN = frozenset({"platform_web_fetch", "platform_wait_for_task"})
+# The only actions a room's later run calls. Each is a read by its registry and allowed in a room, and its handler
+# reads this workspace's own rows and stores (database, vector store, graphs), asks no service outside the install
+# but the model provider (a search's embedding), waits for nothing, and is no operations or system surface. Nobody
+# watches a later run: a registry read that sends words the model chose to an outside service (a fetch, a web
+# search, a package or marketplace search, a connected database), waits, or reads the platform's operations is
+# not listed, and an action added later is refused until it is listed. The room's live turn calls them as before.
+READ_IN_A_LATER_RUN = frozenset({
+    # the board
+    "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks",
+    "platform_get_intake_status", "platform_get_queue_depth",
+    # agents
+    "platform_get_agent", "platform_list_agents", "platform_get_agent_heartbeat", "platform_get_agent_ranking",
+    "platform_recommend_agent", "platform_fleet_status",
+    # documents and the Knowledge Graph
+    "platform_list_documents", "platform_read_document", "platform_search_documents", "platform_grep_documents",
+    "platform_query_graph", "platform_graph_impact", "platform_graph_neighbors", "platform_graph_path",
+    "platform_graph_stats",
+    # the code graph
+    "platform_codegraph_architecture", "platform_codegraph_call_graph", "platform_codegraph_dependencies",
+    "platform_codegraph_get_symbol", "platform_codegraph_list_projects", "platform_codegraph_search",
+    # reports and Deliverables
+    "platform_browse_reports", "platform_get_latest_report", "platform_get_deliverable", "platform_list_deliverables",
+    # analytics: the workspace's aggregates
+    "platform_get_bottlenecks", "platform_get_completion_time", "platform_get_cost_breakdown",
+    "platform_get_cost_per_execution", "platform_get_efficiency_score", "platform_get_error_rates",
+    "platform_get_llm_usage", "platform_get_peak_hours", "platform_get_predictive_alerts",
+    "platform_get_sla_compliance", "platform_get_success_rate", "platform_check_budget", "platform_workspace_stats",
+    # Playbooks, Missions, templates and blueprints
+    "platform_get_playbook", "platform_get_playbook_execution", "platform_list_playbooks", "platform_list_missions",
+    "platform_get_template_schema", "platform_list_templates", "platform_get_blueprint", "platform_list_blueprints",
+    # schedules and Watches
+    "platform_get_schedule", "platform_list_scheduled_tasks", "platform_get_watch", "platform_list_watches",
+    # the room's chat, memory and the Mission field
+    "platform_search_chat_history", "platform_search_memory", "platform_field_stability",
+    # content: the blog, the brand kit, Socials
+    "platform_get_blog_post", "platform_list_blog_posts", "platform_get_brand_kit", "platform_get_social_history",
+    "platform_get_social_plan", "platform_get_social_plan_slots", "platform_get_social_post",
+    "platform_list_social_posts",
+    # tools and skills
+    "platform_find_tools", "platform_list_tools", "platform_load_skill", "platform_get_skill_content",
+    "platform_list_workspace_skills",
+    # the workspace
+    "platform_get_workspace_info", "platform_list_members", "platform_list_channels", "platform_list_connected_apps",
+    "platform_list_datasources", "platform_list_llms", "platform_list_workspace_models",
+    "platform_list_workspace_plugins", "platform_get_autonomy_level", "platform_get_power_mode",
+    "platform_get_auto_reporting_prefs", "platform_get_widget_config",
+})
 NOT_READABLE = ("That call's details could not be read as named values, so it is not run in a room. Nothing ran. "
                 "Send them as an object.")
 
@@ -270,23 +314,24 @@ def refused_in_a_room(action_name: str) -> bool:
 
 def read_by_its_registry(action_name: str) -> bool:
     """Whether the action registry marks ``action_name`` a read (its ``permission_level``), by its name alone. An
-    action with no definition, or whose definition cannot be read, is not a read."""
+    action with no definition, or whose definition cannot be read, is not a read. Every member of
+    ``READ_IN_A_LATER_RUN`` is one (the later-run tests check it)."""
     try:
         from modules.tools.discovery import get_action_registry
 
         definition = get_action_registry().get(action_name)
-    except Exception:  # noqa: BLE001 -- fails closed: not a read, so refused in a later run
+    except Exception:  # noqa: BLE001 -- fails closed: not a read
         logger.exception("[rooms] could not read the definition of %s; not a read", action_name)
         return False
     return definition is not None and getattr(definition, "permission_level", None) == READ_LEVEL
 
 
 def writes_in_a_later_run(action_name: str) -> bool:
-    """Whether this is a room's later run and ``action_name`` is not a read by its registry, or is one of the reads
-    a later run does not make (``NOT_READ_IN_A_LATER_RUN``): refused there."""
+    """Whether this is a room's later run and ``action_name`` is not on ``READ_IN_A_LATER_RUN``: refused there,
+    whatever its registry says. On any other turn, False."""
     if not in_a_later_room_run():
         return False
-    return action_name in NOT_READ_IN_A_LATER_RUN or not read_by_its_registry(action_name)
+    return action_name not in READ_IN_A_LATER_RUN
 
 
 def _said_for(action_name: str) -> str:
@@ -349,8 +394,8 @@ def kept_to_the_room(execute: Execute) -> Execute:
 
 def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     """In a room's turn, the refusal a platform call answers with before anything runs: ``params`` that are not
-    an object (``NOT_READABLE``), an action ``refused_in_a_room``, or in a later run one that is not a read
-    (``LATER_READS_ONLY``); None when it runs, and on any other turn."""
+    an object (``NOT_READABLE``), an action ``refused_in_a_room``, or in a later run one not on
+    ``READ_IN_A_LATER_RUN`` (``LATER_READS_ONLY``); None when it runs, and on any other turn."""
     if not in_a_room_turn():
         return None
     from modules.tools.execution.owner_reasons import refused
@@ -434,7 +479,7 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["LATER_READS_ONLY", "NOT_READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",
