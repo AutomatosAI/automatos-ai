@@ -12,6 +12,8 @@ The entries live in the field's store (``modules.context.adapters.room_field``),
   something) is deleted and erased without a call to the store, and a turn in it reads no field. The mark
   is set and the entry written while the room's row is locked (``marked_for_a_write``): a delete or an
   erasure, which lock the row first, either sees the mark or finds the room gone.
+* **Whether the field holds entries** (``field_has_entries``, US-303): the mark, then one point of the store;
+  a turn whose room has entries reads a shorter window of the room. A failed read is "no entries".
 * **Deleting a room deletes its field** (``delete_with_the_room``): under the room's row lock, before its
   row goes; when the store does not take the delete, the room is kept (``RoomFieldNotDeleted``, a
   ``RoomNotSaved``: the route answers 503 and nothing changed), so no field outlives its room.
@@ -112,6 +114,20 @@ def mark_the_room(db: Any, room_id: Any) -> bool:
     return db.execute(_MARK, _params(room_id)).first() is not None
 
 
+async def field_has_entries(db: Any, room_id: Any) -> bool:
+    """Whether the room's field holds at least one entry (US-303), read cheaply: the room's mark first (its row,
+    by id), and only for a marked room one scroll of one point, no payload. False when the store cannot be
+    reached or does not answer (logged): the turn then reads the room's full window, as before the field."""
+    if not room_is_marked(db, room_id):
+        return False
+    try:
+        store = shared_room_field()
+        return bool(store is not None and await store.has_entries(str(room_id)))
+    except Exception:  # noqa: BLE001 — logged with its trace; the turn falls back to the full window
+        logger.exception("[rooms] whether room %s's field holds entries could not be read", room_id)
+        return False
+
+
 def _params(room_id: Any) -> dict:
     return {"room": str(room_id), "kind": CHAT_KIND_ROOM, "mark": FIELD_MARK}
 
@@ -144,5 +160,5 @@ def clear_fields(room_ids: Iterable[Any]) -> int:
 
 
 __all__ = ["FIELD_MARK", "NOT_DELETED", "RoomFieldNotDeleted", "RoomFieldUnavailable", "clear_fields",
-           "delete_with_the_room", "field_on", "mark_the_room", "room_is_marked", "shared_room_field",
+           "delete_with_the_room", "field_has_entries", "field_on", "mark_the_room", "room_is_marked", "shared_room_field",
            "with_a_store"]

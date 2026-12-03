@@ -2575,6 +2575,9 @@ class Config:
     # the most entries one agent's turn may keep in it. Past either the write is refused, never cut.
     ROOM_FIELD_ENTRY_MAX_CHARS: int = int(os.getenv("ROOM_FIELD_ENTRY_MAX_CHARS", "4000"))
     ROOM_FIELD_WRITES_PER_TURN: int = int(os.getenv("ROOM_FIELD_WRITES_PER_TURN", "5"))
+    # The room's most recent messages an agent is given when the room's field holds entries (US-303): fewer than
+    # ROOM_CONTEXT_MESSAGES, since it can search the field and read earlier messages with the chat-history tool.
+    ROOM_CONTEXT_MESSAGES_WITH_FIELD: int = int(os.getenv("ROOM_CONTEXT_MESSAGES_WITH_FIELD", "8"))
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))

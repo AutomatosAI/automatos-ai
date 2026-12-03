@@ -16,7 +16,8 @@ Each agent's turn:
   asker), its reply's id announced on its ``chat-id`` frame (``consumers.chatbot.reply_id``);
 * runs under the room's mark (``core.security.room_turn``): reads follow the room, actions follow the asker;
   it may keep a few entries in the room's field, each naming the person's message (``services.rooms.field_turn``);
-* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history;
+* is given the room's own input (``services.rooms.turn_input``), never the personal chat's history; a shorter
+  window of it when the room's field holds entries (``services.rooms.field.field_has_entries``);
 * saves its reply, and a failure's note, as the agent, answering the person's message, in the INSERT
   (``RoomReplies`` over ``services.rooms.messages.agents_chat_service``), and emits the room's event for
   each (``notify_room_event``): every reply emits, the one its asker is watching included;
@@ -48,6 +49,7 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
 from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
+from services.rooms.field import field_has_entries
 from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
@@ -186,7 +188,9 @@ def _room_and_message(db: Any, plan: RoomTurnPlan) -> Tuple[Any, Any]:
 async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress,
                   roster: Roster) -> AsyncIterator[str]:
     """The agent's turn, under the room's mark, its saves the agent's."""
-    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster)
+    with_field = await field_has_entries(db, room.id)  # W3 US-303: a shorter window when the field has entries
+    messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster,
+                                  with_field=with_field)
     service = streaming_service(db, plan.workspace_id)
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
