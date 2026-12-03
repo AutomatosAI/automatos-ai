@@ -2607,6 +2607,10 @@ class Config:
     # How often the job that removes records older than their type's remove_after_days runs, in seconds
     # (D37, services/module_host/records/retention.py). Daily by default.
     MODULE_RECORD_RETENTION_INTERVAL_SECONDS: int = int(os.getenv("MODULE_RECORD_RETENTION_INTERVAL_SECONDS", "86400"))
+    # An agent's record tools (PRD-290 §5.3, US-104): the most record writes one turn makes through them, and the
+    # most seconds a read waits for a field to change (a larger wait asked for is cut to this).
+    MODULE_RECORD_TOOL_WRITES_PER_TURN: int = int(os.getenv("MODULE_RECORD_TOOL_WRITES_PER_TURN", "20"))
+    MODULE_RECORD_WAIT_MAX_SECONDS: int = int(os.getenv("MODULE_RECORD_WAIT_MAX_SECONDS", "60"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()

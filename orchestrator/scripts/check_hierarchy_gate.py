@@ -131,6 +131,11 @@ ALLOW_LIST: Set[str] = {
     # agent_asks row; no agent, ticket or member is changed.
     "platform_ask_agent",
     "platform_reply_to_ask",
+    # PRD-290 US-104: a module's records, written as the person who asked with the records routes' own access
+    # (services/module_host/records/reach.py: the module's permission keys on the asker's role), audited naming
+    # the agent and bounded per turn; no agent, ticket or member to scope.
+    "platform_create_module_record",
+    "platform_change_module_record",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

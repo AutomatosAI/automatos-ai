@@ -100,6 +100,10 @@ ALLOWED_IN_A_ROOM = frozenset({
     # settings: reads; members: one-off changes the gates judge on the asker
     "platform_get_autonomy_level", "platform_get_power_mode", "platform_list_channels", "platform_get_widget_config",
     "platform_read_module_page",
+    # a module's records as the asker may use them (PRD-290 US-104): reads, and one-off writes the asker asked
+    # for, each judged on the asker by the records' own access; a later run reads none and writes none
+    "platform_list_module_records", "platform_get_module_record", "platform_create_module_record",
+    "platform_change_module_record",
     "platform_list_members", "platform_invite_member", "platform_set_member_role", "platform_remove_member",
     "platform_list_system_settings", "platform_list_api_keys",
     "platform_get_auto_reporting_prefs",

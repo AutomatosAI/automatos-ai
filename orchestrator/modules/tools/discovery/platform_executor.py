@@ -192,6 +192,10 @@ from modules.tools.discovery.handlers_assignments import (
 from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
+from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
+    change_module_record, create_module_record, list_module_records,
+)
+from modules.tools.discovery.handlers_module_record_wait import get_module_record  # PRD-290 US-104
 from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
     field_query, field_inject, field_stability, room_summary,
@@ -371,6 +375,8 @@ _DRIVER_AWARE_ACTIONS = (
     "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
     "platform_get_task",   # N17-6 (F445): the card's send-backs, on the owner's own turn only
     "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
+    "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
+    "platform_create_module_record", "platform_change_module_record",
 )
 
 
@@ -1436,6 +1442,11 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     # PRD-288 Wave 3 (D43): Auto reads a module's page and saves a workspace's version of it
     "platform_read_module_page": read_module_page,
     "platform_change_module_page": change_module_page,
+    # PRD-290 US-104: an agent's record tools, as the person who asked
+    "platform_list_module_records": list_module_records,
+    "platform_get_module_record": get_module_record,
+    "platform_create_module_record": create_module_record,
+    "platform_change_module_record": change_module_record,
     # PRD-222 W1S3: Auto-led onboarding spine (the ONLY state writer)
     "platform_update_onboarding": update_onboarding,
     # PRD-222 W1S8: business-intake pipeline as Auto tools
