@@ -61,7 +61,7 @@ def key_card_offer(provider: str, access: Any) -> Optional[Dict[str, str]]:
     return {
         "key_card_provider": provider,
         "next_step": (f"You may offer the key card: call {SHOW_KEY_CARD} with provider '{provider}' so the "
-                      f"person can add a {provider_label(provider)} key here. Never ask them to type a key "
+                      f"person can add a key for {provider_label(provider)} here. Never ask them to type a key "
                       "into the chat."),
     }
 
