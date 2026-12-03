@@ -112,8 +112,10 @@ ALLOWED_IN_A_ROOM = frozenset({
 READ_AS_NO_ONE = frozenset({"platform_get_task", "platform_search_chat_history"})
 # PRD-289 W3: the field tools work on the room's own field and no other: the room is the mark's, never a param
 # (``handlers_room_field``). A write into it is room content kept in the room's own store, so it is allowed in
-# a room even though a room's turn writes no memory.
-KEPT_IN_THE_ROOMS_FIELD = frozenset({"platform_field_query", "platform_field_inject", "platform_field_stability"})
+# a room even though a room's turn writes no memory. A room's summary (US-302) is kept there too, and is refused
+# on any other turn by its handler.
+KEPT_IN_THE_ROOMS_FIELD = frozenset({"platform_field_query", "platform_field_inject", "platform_field_stability",
+                                     "platform_room_summary"})
 NARROWED_IN_A_ROOM = READ_AS_NO_ONE | KEPT_IN_THE_ROOMS_FIELD | frozenset({
     "platform_list_documents", "platform_read_document", "platform_grep_documents", "platform_search_documents",
     "platform_search_memory", "platform_query_graph", "platform_graph_neighbors", "platform_graph_impact",

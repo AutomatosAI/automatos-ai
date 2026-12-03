@@ -15,6 +15,10 @@ handlers, chosen by the room's mark (``core.security.room_turn``), never by a pa
 * **On any other turn**, exactly as before (``handlers_field``): the same calls, the same answers. None of them
   can reach a room's entry: a room's entry carries no ``field_id`` and no ``workspace_id``, which are all those
   handlers filter on (``modules.context.adapters.room_field_keys``).
+
+``platform_room_summary`` (US-302) keeps the summary an agent has just written of the room as an entry of kind
+``summary`` in the room's field, by the same write and within the same bounds. It is offered only in a room's
+turn (``offered_in_a_room``), and refused on any other turn: there is no room to keep it in.
 """
 from __future__ import annotations
 
@@ -25,7 +29,7 @@ from typing import Any, Awaitable, Callable, Dict
 from starlette.concurrency import run_in_threadpool
 
 from config import config
-from core.security.room_turn import RoomTurn, current_room_turn
+from core.security.room_turn import RoomTurn, current_room_turn, in_a_room_turn
 from modules.tools.discovery import handlers_field
 
 logger = logging.getLogger(__name__)
@@ -43,6 +47,10 @@ NO_MORE = ("This turn has kept {limit} entries in the room's field already, the 
            "was kept.")
 EMPTY = "The room's field is empty so far: nothing has been kept in it yet."
 KEPT = "Kept in this room's field."
+# US-302: a room's summary, kept as an entry of kind "summary".
+SUMMARY_KEY = "summary"
+NO_ROOM_HERE = ("A summary is kept only in a room, during a turn there. This is not a room's turn, so nothing was "
+                "kept.")
 
 RoomHandler = Callable[[Any, Any, Dict[str, Any], RoomTurn], Awaitable[Dict[str, Any]]]
 Handler = Callable[..., Awaitable[Dict[str, Any]]]
@@ -192,10 +200,35 @@ async def room_field_stability(db: Any, workspace_id: Any, params: Dict[str, Any
     return {"success": True, **stats, "scope": "room"}
 
 
+async def summary_outside_a_room(db: Any, workspace_id: Any, params: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+    """``platform_room_summary`` outside a room's turn: there is no room, so nothing is kept anywhere."""
+    return _failed(NO_ROOM_HERE)
+
+
+async def room_summary_kept(db: Any, workspace_id: Any, params: Dict[str, Any], turn: RoomTurn) -> Dict[str, Any]:
+    """Keep the summary of the room the agent has just written as an entry of kind ``summary`` in the room's
+    field (the room the mark names), bounded as any entry is."""
+    from modules.context.adapters.room_field import KIND_SUMMARY
+
+    summary = str(params.get("summary") or "").strip()
+    if not summary:
+        return _failed("summary is required")
+    return await keep_in_the_room(db, turn, key=SUMMARY_KEY, value=summary, kind=KIND_SUMMARY)
+
+
+def offered_in_a_room() -> bool:
+    """Whether ``platform_room_summary`` is offered now: in a room's turn, on an install that keeps fields."""
+    from services.rooms.field import field_on
+
+    return in_a_room_turn() and field_on()
+
+
 field_query = kept_to_the_rooms_field(handlers_field.field_query, room_field_query)
 field_inject = kept_to_the_rooms_field(handlers_field.field_inject, room_field_inject)
 field_stability = kept_to_the_rooms_field(handlers_field.field_stability, room_field_stability)
+room_summary = kept_to_the_rooms_field(summary_outside_a_room, room_summary_kept)
 
 __all__ = ["EMPTY", "FIELD_OFF", "KEPT", "KEY_MAX_CHARS", "NOT_KEPT", "NOT_SEARCHED", "NOT_THIS_WORKSPACE", "NO_MORE",
-           "ROOM_GONE", "TOO_LONG", "field_inject", "field_query", "field_stability", "keep_in_the_room",
-           "kept_to_the_rooms_field", "room_field_inject", "room_field_query", "room_field_stability"]
+           "NO_ROOM_HERE", "ROOM_GONE", "SUMMARY_KEY", "TOO_LONG", "field_inject", "field_query", "field_stability",
+           "keep_in_the_room", "kept_to_the_rooms_field", "offered_in_a_room", "room_field_inject",
+           "room_field_query", "room_field_stability", "room_summary", "room_summary_kept", "summary_outside_a_room"]
