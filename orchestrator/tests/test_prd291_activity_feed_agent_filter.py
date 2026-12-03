@@ -11,6 +11,10 @@
   caller's agent, and a system agent's feed (it has no workspace) is the caller's workspace's rows only.
 * It combines with the type, status and period filters, and paging neither repeats nor skips.
 
+The feed's chats are its reader's own and the workspace's visitor conversations (PRD-291 D27,
+``services.activity_chat_reader``): here the reader is one person, and every chat is theirs, so the agent filter is
+seen on its own. ``test_prd291_c_feed_lists_the_readers_chats`` covers which chats a reader gets.
+
 Real Postgres (the schema ``create_all`` built), inside the suite's rolled-back transaction (``db_session``).
 ``heartbeat_results`` and ``agent_reports`` are made by migrations only: where the test database lacks one, it
 is made here as a temporary table with the columns the feed reads, and rolled back with the rest.
@@ -69,10 +73,12 @@ def _system_agent(db):
     return agent
 
 
-def _one_of_each(db, ws, agent_id, hours) -> NS:
-    """A routine, a done ticket, a Playbook run and a chat it answered in, for the agent, in workspace ``ws``."""
+def _one_of_each(db, ws, agent_id, hours, owner) -> NS:
+    """A routine, a done ticket, a Playbook run and a chat of ``owner``'s it answered in, for the agent, in
+    workspace ``ws``."""
     return NS(routine=_routine(db, ws, "agent", agent_id, hours), task=_ticket(db, ws, agent_id, hours),
-              recipe=_playbook_run(db, ws, [agent_id], hours), chat=_chat(db, ws, hours, _answered(agent_id)))
+              recipe=_playbook_run(db, ws, [agent_id], hours),
+              chat=_chat(db, ws, hours, _answered(agent_id), owner=owner))
 
 
 def _answered(*agent_ids) -> dict:
@@ -113,14 +119,18 @@ def _playbook_run(db, ws, step_agent_ids, hours, status="completed") -> str:
     return f"recipe-{execution_id}"
 
 
-def _chat(db, ws, hours, last_context, *, room=False) -> str:
-    """A chat of workspace ``ws`` (its message is there), started and last touched ``hours`` ago, holding
-    ``last_context``; a room (``kind`` 'room', a ``room_kind``) with ``room``."""
+def _person(db) -> int:
     tag = uuid.uuid4().hex[:10]
-    person = db.execute(text("INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
-                        {"u": f"prd291-{tag}", "e": f"prd291-{tag}@example.invalid"}).scalar_one()
+    return db.execute(text("INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
+                      {"u": f"prd291-{tag}", "e": f"prd291-{tag}@example.invalid"}).scalar_one()
+
+
+def _chat(db, ws, hours, last_context, *, owner, room=False) -> str:
+    """A chat of ``owner``'s in workspace ``ws`` (its message is there), started and last touched ``hours`` ago,
+    holding ``last_context``; a room (``kind`` 'room', a ``room_kind``) with ``room``."""
+    tag = uuid.uuid4().hex[:10]
     kind = {"kind": CHAT_KIND_ROOM, "room_kind": ROOM_KIND_CHANNEL} if room else {}
-    chat = Chat(user_id=person, workspace_id=ws, title=f"Plans {tag}", last_context=last_context,
+    chat = Chat(user_id=owner, workspace_id=ws, title=f"Plans {tag}", last_context=last_context,
                 created_at=_hours_ago(hours), updated_at=_hours_ago(hours), **kind)
     db.add(chat)
     db.flush()
@@ -141,31 +151,35 @@ def world(db_session, seed_workspace):
     C's id is recorded in, and a ticket assigned to C; and, apart, a room A answered in. V holds C's own
     routine and ticket, and, naming W's agent A, a routine, a ticket, a Playbook run and a chat. A system
     agent S (no workspace) has a routine, a ticket, a run and a chat in each of W and V.
+
+    Every chat, in W and in V, is the reader's (``me``), the person the route's caller is.
     """
     db = db_session
     for table, ddl in MIGRATION_ONLY.items():
         if not db.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar():
             db.execute(text(ddl))
     w, v = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
+    me = _person(db)
     a, b, c = _agent(db, w, "Analyst"), _agent(db, w, "Builder"), _agent(db, v, "Elsewhere")
     mine = NS(
         r1=_routine(db, w, "agent", a.id, 1), t1=_ticket(db, w, a.id, 2), r2=_routine(db, w, "agent", a.id, 3, "error"),
         x1=_playbook_run(db, w, [a.id], 4), t2=_ticket(db, w, a.id, 5, "in_progress"),
         x2=_playbook_run(db, w, [b.id, str(a.id)], 6, "failed"), r_old=_routine(db, w, "agent", a.id, 30),
-        c1=_chat(db, w, 4.5, {**_answered(a.id, b.id), LAST_AGENT_NAME_FIELD: "Builder", "topic": "launch"}),
+        c1=_chat(db, w, 4.5, {**_answered(a.id, b.id), LAST_AGENT_NAME_FIELD: "Builder", "topic": "launch"}, owner=me),
     )
-    theirs = NS(c=_chat(db, w, 0.4, _answered(b.id)), r=_routine(db, w, "agent", b.id, 1.5),
+    theirs = NS(c=_chat(db, w, 0.4, _answered(b.id), owner=me), r=_routine(db, w, "agent", b.id, 1.5),
                 t=_ticket(db, w, b.id, 2.5, "blocked"), x=_playbook_run(db, w, [b.id], 3.5))
-    others = NS(watch=_routine(db, w, "orchestrator", w, 0.5), chat=_chat(db, w, 0.6, {}),
-                c_chat_here=_chat(db, w, 0.7, _answered(c.id)), c_ticket_here=_ticket(db, w, c.id, 0.25))
-    room = _chat(db, w, 0.8, _answered(a.id), room=True)
+    others = NS(watch=_routine(db, w, "orchestrator", w, 0.5), chat=_chat(db, w, 0.6, {}, owner=me),
+                c_chat_here=_chat(db, w, 0.7, _answered(c.id), owner=me), c_ticket_here=_ticket(db, w, c.id, 0.25))
+    room = _chat(db, w, 0.8, _answered(a.id), owner=me, room=True)
     _routine(db, v, "agent", c.id, 1)
     _ticket(db, v, c.id, 1)
-    a_in_v = _one_of_each(db, v, a.id, 0.75)
+    a_in_v = _one_of_each(db, v, a.id, 0.75, me)
     s = _system_agent(db)
-    system_here, system_in_v = _one_of_each(db, w, s.id, 7), _one_of_each(db, v, s.id, 7.5)
-    return NS(db=db, w=w, a=a, b=b, c=c, s=s, mine=mine, theirs=theirs, others=others, room=room, a_in_v=a_in_v,
-              system_here=system_here, system_in_v=system_in_v, svc=ActivityService(db, w), ctx=NS(workspace_id=w))
+    system_here, system_in_v = _one_of_each(db, w, s.id, 7, me), _one_of_each(db, v, s.id, 7.5, me)
+    return NS(db=db, w=w, me=me, a=a, b=b, c=c, s=s, mine=mine, theirs=theirs, others=others, room=room,
+              a_in_v=a_in_v, system_here=system_here, system_in_v=system_in_v, svc=ActivityService(db, w),
+              ctx=NS(workspace_id=w, user=NS(id=me)))
 
 
 def _ids(feed) -> list:
@@ -238,7 +252,7 @@ def test_without_agent_id_the_feed_is_unchanged(world):
     assert set(unfiltered) == FEED_KEYS
     assert set(_ids(unfiltered)) == everything
     assert unfiltered["total"] == len(everything)
-    assert unfiltered == world.svc.get_feed(limit=WIDE_PAGE)
+    assert unfiltered == world.svc.get_feed(limit=WIDE_PAGE, reader_id=world.me)
 
 
 # --------------------------------------------------------------------------- scoping

@@ -64,7 +64,11 @@ def get_activity_feed(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return a unified activity feed merging chats, routines, and recipes (PRD-291 US-104: or one agent's)."""
+    """Return a unified activity feed merging chats, routines, and recipes (PRD-291 US-104: or one agent's).
+
+    Its chats are the caller's own and the workspace's visitor conversations; a caller that is no person
+    (a server key) gets the visitor conversations alone (``services.activity_chat_reader``).
+    """
     try:
         types = [t.strip() for t in type.split(",") if t.strip()] if type else None
 
@@ -76,6 +80,7 @@ def get_activity_feed(
             limit=limit,
             offset=offset,
             agent_id=agent_id,
+            reader_id=caller_person_id(db, ctx),
         )
         return result
     except Exception as e:

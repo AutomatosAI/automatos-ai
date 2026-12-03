@@ -73,7 +73,7 @@ A workspace viewer sees the same page and tabs read-only: there is no Save, stat
 | Model | Runtime (an API model, or a session on your own machine, where the install has session mode), the model, its settings, the runtime profile (Full or Lean), a Lean agent's allowed models and the memory profile. | Save (`PUT /api/agents/{id}/model-config` for the model; `PUT /api/agents/{id}` for the rest) |
 | Tools | The apps the agent may use (the shared tools picker). | Save (`tool_ids` on `PUT /api/agents/{id}`) |
 | Heartbeat | Enable, Interval, Active hours, Heartbeat prompt, Auto-act on findings, Report to, Run now and the last result. | Save (`PUT /api/heartbeat/agents/{id}/config`) |
-| Activity | Summary, tasks, usage, Recent activity, Reports and, where rooms are on, Asks. Recent activity is the run feed for this agent: the chats it answered in, its routines, the Playbook runs it ran a step of and the tasks assigned to it, from the last 30 days. A chat is listed once it records the agent (from PRD-291 Wave 3); older chats and rooms are not. Read-only. | — |
+| Activity | Summary, tasks, usage, Recent activity, Reports and, where rooms are on, Asks. Recent activity is the run feed for this agent: the chats it answered in (your own chats and the workspace's visitor conversations; only your own open), its routines, the Playbook runs it ran a step of and the tasks assigned to it, from the last 30 days. A chat is listed once it records the agent (from PRD-291 Wave 3); older chats and rooms are not. Read-only. | — |
 
 ### Saving
 

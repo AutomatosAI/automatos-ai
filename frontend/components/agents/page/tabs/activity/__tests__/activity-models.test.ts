@@ -93,6 +93,12 @@ describe('the feed rows', () => {
     expect(feedRowHref(feedItem({ type: 'chat', source_id: null }), 12)).toBeNull()
   })
 
+  it("draws a chat the feed gave no link as plain text: a visitor conversation of someone else's", () => {
+    const visitor = feedItem({ id: 'c-2', type: 'chat', name: 'Pricing question', source_id: 'c-2', source_url: null })
+    expect(feedItemTitle(visitor)).toBe('Pricing question')
+    expect(feedRowHref(visitor, 12)).toBeNull()
+  })
+
   it("words a ticket's result in the board's words, else the run's status", () => {
     expect(feedResultWord({ status: 'failed', board_status: 'blocked' })).toBe('Blocked')
     expect(feedResultWord({ status: 'completed', board_status: null })).toBe('Completed')
