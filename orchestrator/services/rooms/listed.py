@@ -96,6 +96,14 @@ _WATCHES_KEPT_SQL = """
                                             AND wm.user_id = CAST(:reader AS INTEGER)
                                             AND wm.is_active = true))))))
 """
+# A Watch that is no room's, for every reader and on every turn (the first branch of the rule above): it carries no
+# server room mark and its origin chat is no room of its workspace. Fleet state counts these alone
+# (``services.fleet_state``).
+_NO_ROOMS_WATCH_SQL = """
+    ((CAST(watches.lineage AS jsonb) -> 0 -> 'origin_room') IS DISTINCT FROM CAST('true' AS jsonb)
+     AND NOT EXISTS (SELECT 1 FROM chats rc WHERE rc.id = watches.origin_chat_id
+                       AND rc.workspace_id = watches.workspace_id AND rc.kind = :room_kind))
+"""
 
 
 def kept_params(reader_id: Optional[int]) -> Dict[str, Any]:
@@ -112,4 +120,9 @@ def watches_kept(reader_id: Optional[int]) -> Any:
     return text(_WATCHES_KEPT_SQL).bindparams(**kept_params(reader_id))
 
 
-__all__ = ["TASKS_COUNT_SQL", "TASKS_LIST_SQL", "kept_params", "watches_kept"]
+def no_rooms_watch() -> Any:
+    """A filter on ``watches`` that leaves out every room's Watch, whoever reads and on whatever turn."""
+    return text(_NO_ROOMS_WATCH_SQL).bindparams(room_kind=CHAT_KIND_ROOM)
+
+
+__all__ = ["TASKS_COUNT_SQL", "TASKS_LIST_SQL", "kept_params", "no_rooms_watch", "watches_kept"]
