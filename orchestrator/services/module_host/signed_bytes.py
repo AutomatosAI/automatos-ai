@@ -19,10 +19,15 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from services.module_host.manifest import Manifest, manifest_digest
-from services.themes.digest import CANONICAL_TEXT_ENCODING, canonical_text
+from services.themes.digest import CANONICAL_TEXT_ENCODING, SIGNATURE_ALGORITHM, SIGNATURE_TEXT_MAX, canonical_text
 
 SIGNATURE_FORM = "automatos-module-signature/v1"
 SIGNED_TEXT_ENCODING = CANONICAL_TEXT_ENCODING
+
+# The envelope that travels beside a manifest: exactly these keys, this form and this algorithm, a ``keyId`` of 1 to
+# ``KEY_ID_MAX`` characters and a ``signature`` of 1 to ``SIGNATURE_TEXT_MAX`` (``signature.py`` checks it).
+ENVELOPE_KEYS = frozenset({"form", "algorithm", "keyId", "signature"})
+KEY_ID_MAX = 64
 
 
 def signed_payload(manifest: Manifest) -> Dict[str, Any]:
@@ -35,4 +40,5 @@ def signed_bytes(manifest: Manifest) -> bytes:
     return canonical_text(signed_payload(manifest)).encode(SIGNED_TEXT_ENCODING)
 
 
-__all__ = ["SIGNATURE_FORM", "SIGNED_TEXT_ENCODING", "signed_bytes", "signed_payload"]
+__all__ = ["ENVELOPE_KEYS", "KEY_ID_MAX", "SIGNATURE_ALGORITHM", "SIGNATURE_FORM", "SIGNATURE_TEXT_MAX",
+           "SIGNED_TEXT_ENCODING", "signed_bytes", "signed_payload"]

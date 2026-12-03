@@ -16,6 +16,13 @@
 /orchestrator/config.py                  @AutomatosAI
 /orchestrator/alembic/versions/          @AutomatosAI
 /orchestrator/.importlinter              @AutomatosAI
+# Module signing (PRD-290): the signer, its requirements, the keys and the signed bytes.
+/orchestrator/scripts/sign_module.py     @AutomatosAI
+/orchestrator/scripts/module_signer.py   @AutomatosAI
+/orchestrator/scripts/module-signer-requirements.txt @AutomatosAI
+/orchestrator/services/themes/data/signing-keys.json @AutomatosAI
+/orchestrator/services/module_host/signed_bytes.py @AutomatosAI
+/orchestrator/services/themes/signature_verify.py @AutomatosAI
 /.github/                                @AutomatosAI
 /AGENTS.md                               @AutomatosAI
 /SECURITY.md                             @AutomatosAI

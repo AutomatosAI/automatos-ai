@@ -35,15 +35,14 @@ from sqlalchemy.orm import Session
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import RESERVED_NAMESPACES
 from services.module_host.manifest import Manifest
-from services.module_host.signed_bytes import SIGNATURE_FORM, signed_payload
+from services.module_host.signed_bytes import (
+    ENVELOPE_KEYS, KEY_ID_MAX, SIGNATURE_ALGORITHM, SIGNATURE_FORM, SIGNATURE_TEXT_MAX, signed_payload,
+)
 from services.themes.signature_state import feed_checked
 from services.themes.signature_verify import SIGNS_MODULES, SigningKey, SigningKeysError, verify
-from services.themes.signing import SIGNATURE_ALGORITHM, SIGNATURE_TEXT_MAX
 
 logger = logging.getLogger(__name__)
 
-ENVELOPE_KEYS = frozenset({"form", "algorithm", "keyId", "signature"})
-KEY_ID_MAX = 64
 
 UNSIGNED_RESERVED = (
     "The {namespace} namespace takes only modules Automatos has signed, and {module} has no signature."

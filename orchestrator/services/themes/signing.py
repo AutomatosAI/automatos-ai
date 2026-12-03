@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 
 from core.models.themes import ThemePackage, ThemeReviewEvent
 from services.themes.choices import CONFLICT, ThemeInstallError
-from services.themes.digest import canonical_text, package_digest, sha256_hex
+from services.themes.digest import SIGNATURE_ALGORITHM, SIGNATURE_TEXT_MAX, canonical_text, package_digest, sha256_hex
 
 if TYPE_CHECKING:  # the type only: signature_verify imports this module
     from services.themes.signature_verify import Verdict
@@ -53,9 +53,7 @@ logger = logging.getLogger(__name__)
 EVENT_SIGNATURE_REQUESTED = "signature_requested"
 EVENT_SIGNED = "signed"
 SIGNED_FORM = "automatos-theme-sign/v1: canonical JSON of {id, version, digest, files}, sorted keys, no spaces, ASCII"
-SIGNATURE_ALGORITHM = "ed25519"
 SIGNATURE_BYTES = 64  # an Ed25519 signature is always 64 bytes
-SIGNATURE_TEXT_MAX = 200  # base64 of 64 bytes is 88 characters; room for pasted padding variants
 BAD_REQUEST = 400
 STATUS_APPROVED = "approved"
 _BASE64_TEXT = re.compile(r"[A-Za-z0-9+/_-]+={0,2}")
