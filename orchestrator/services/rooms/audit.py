@@ -28,6 +28,14 @@ ROOM_SCHEDULE_PAUSED = "room:schedule_paused"
 ROOM_SCHEDULE_RESUMED = "room:schedule_resumed"
 ROOM_WATCH_SET = "room:watch_set"
 ROOM_WATCH_CANCELLED = "room:watch_cancelled"
+# Agents ask agents (PRD-289 Wave 2, services.rooms.ask_store): ids only, never an ask's or a reply's text. The
+# actor is the agent that asked or replied, or the server (``system``) for a refusal at delivery and a time-out.
+ROOM_AGENT_ASKED = "room:agent_asked"
+ROOM_AGENT_REPLIED = "room:agent_replied"
+ROOM_ASK_REFUSED = "room:ask_refused"
+ROOM_ASK_TIMED_OUT = "room:ask_timed_out"
+ACTOR_AGENT = "agent"
+ACTOR_SYSTEM = "system"
 ROOM_RESOURCE = "room"
 NOT_SAVED = "That change to the room could not be saved. Try again."
 
@@ -54,8 +62,29 @@ def commit_audited(db: Any, room: Any, *, actor_user_id: Optional[int], action: 
         raise RoomNotSaved(NOT_SAVED)
 
 
+def audited_unsaved(db: Any, room: Any, *, actor_type: str, action: str, details: Mapping[str, Any]) -> None:
+    """Write an audit row with no person as its actor (an agent's, or the server's: ``actor_type``) in the
+    caller's transaction, uncommitted (``services.rooms.one_transaction.HeldOpen``); ``RoomNotSaved`` when it
+    could not be written (the caller's transaction is rolled back with it). ``details`` hold ids only."""
+    from services.rooms.one_transaction import HeldOpen
+
+    entry = AuditService(HeldOpen(db)).log(
+        workspace_id=str(room.workspace_id), user_id=None, action=action, resource_type=ROOM_RESOURCE,
+        resource_id=str(room.id), resource_name=room.title, details=dict(details), actor_type=actor_type,
+    )
+    if entry is None:
+        raise RoomNotSaved(NOT_SAVED)
+
+
 __all__ = [
+    "ACTOR_AGENT",
+    "ACTOR_SYSTEM",
     "NOT_SAVED",
+    "ROOM_AGENT_ASKED",
+    "ROOM_AGENT_REPLIED",
+    "ROOM_ASK_REFUSED",
+    "ROOM_ASK_TIMED_OUT",
+    "audited_unsaved",
     "ROOM_CREATED",
     "ROOM_DELETED",
     "ROOM_MEMBER_ADDED",

@@ -26,6 +26,11 @@ scheduled task's run (``services.rooms.schedules``), carries the mark with ``lat
 it the same way; what differs is that a later run sets no schedule and cancels none
 (``modules.tools.discovery.room_reads``), and never waits for a person: nobody is there to answer a card
 (``modules.tools.execution.tool_grants``, ``modules.policy.gate``).
+
+**The message answered** (``message_id``, PRD-289 Wave 2): the message this turn answers: the person's message for a
+mention, the ask's message for a turn another agent's ask started, the reply's message for a turn a late reply
+started (``services.rooms.turns``). The ask tools read it, never a parameter, to find the chain the turn belongs
+to (``services.rooms.ask_store``); a mark that names none (a card's resume, a later run) asks no agent.
 """
 from __future__ import annotations
 
@@ -38,13 +43,15 @@ from typing import Iterator, Optional
 @dataclass(frozen=True)
 class RoomTurn:
     """A turn in room ``room_id`` of ``workspace_id``, asked for by the person ``asker_id``, answered by
-    ``agent_id``; ``later`` when it is work set from a live turn that runs afterwards, not the live turn."""
+    ``agent_id``; ``later`` when it is work set from a live turn that runs afterwards, not the live turn;
+    ``message_id`` the message the turn answers, when it answers one."""
 
     room_id: str
     workspace_id: str
     asker_id: int
     agent_id: Optional[int] = None
     later: bool = False
+    message_id: Optional[str] = None
 
 
 # What a later run answers where a call would wait for a person's yes: nobody is there to give it.
