@@ -3,11 +3,15 @@
 ``bring_in`` runs inside ``switching.switch_on``'s transaction, after its refusals and before the module is marked on,
 so the key, the module's rows, the copies and the audit row commit together or not at all:
 
-1. **The quota (D3).** The agents to add are the module's agent documents the workspace has no copy of yet.
-   ``agent_quota.require_agent_room(adding=N)`` answers for all of them at once, before anything is written:
-   past the plan's agents it raises ``AgentLimitReached`` with the plan's sentence, and the switch is refused.
-2. **The source rows.** Each agent document, then each Playbook document, is written as the module's own source
-   row (``marketplace_bundles.module_items``): new, or updated in place by a newer package. Never a Marketplace row.
+1. **The quota (D3).** Under the workspace's agent-count lock (``bring_guards.hold_agent_count``, so two modules
+   switched on at once can't both pass it), the agents to add are the module's agent documents the workspace has
+   no copy of yet. ``agent_quota.require_agent_room(adding=N)`` answers for all of them at once, before anything is
+   written: past the plan's agents it raises ``AgentLimitReached`` with the plan's sentence, and the switch is
+   refused.
+2. **The source rows.** Under the module's source-row lock (``bring_guards.hold_module_sources``, so two workspaces
+   switching it on at once write each row once), each agent document, then each Playbook document, is written as
+   the module's own source row (``marketplace_bundles.module_items``): new, or updated in place by a newer
+   package. Never a Marketplace row.
 3. **The workspace's copies,** through the one installer every Marketplace install uses
    (``package_installer.install_agent_from`` / ``install_playbook_from``): the copy (its model chosen by
    ``agent_install_model``, the rule every install follows), its skills, plugins and apps; a Playbook's helpers are
@@ -19,13 +23,13 @@ so the key, the module's rows, the copies and the audit row commit together or n
 
 The installer is ``async`` (its skill and plugin steps are coroutines that never wait on I/O: they read and flush the
 caller's session). A switch is a plain ``def`` route run in the threadpool, with no event loop in its thread, so the
-installs run on a loop of their own (``asyncio.run``), in the same session and transaction. Nothing in them commits.
+installs run on a loop of their own (``bring_guards.run_without_a_loop``), in the same session and transaction.
+Nothing in them commits. Called from inside a running loop, ``bring_in`` raises ``RuntimeError`` before it writes.
 
 The answer lists what was added, by kind and name, for the switch's audit row.
 """
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -33,11 +37,14 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent
 from services.marketplace_bundles import module_items
+from services.module_host.bring_guards import (hold_agent_count, hold_module_sources, require_no_running_loop,
+                                               run_without_a_loop)
 from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, KIND_SKILL, Brought
 from services.module_host.module_paused import resume_copies
 from services.module_host.module_skills import give_skills
 
 ADDED_STATUS = "cloned"
+BRING_IN = "Switching a module on"
 
 
 @dataclass(frozen=True)
@@ -74,15 +81,18 @@ def bring_in(db: Session, workspace_id: Any, user_id: Optional[int], module_id: 
 
     if not brought:
         return BroughtIn()
+    require_no_running_loop(BRING_IN)
+    hold_agent_count(db, workspace_id)
     adding = agents_to_add(db, workspace_id, module_id, brought)
     if adding:
         require_agent_room(db, workspace_id, adding=adding)
+    hold_module_sources(db, module_id)
     agents = [module_items.upsert_module_agent(db, module_id, item.document, item.revision)
               for item in brought if item.kind == KIND_AGENT]
     playbooks = [module_items.upsert_module_playbook(db, module_id, item.document, item.revision)
                  for item in brought if item.kind == KIND_PLAYBOOK]
-    added_agents, added_playbooks, warnings = asyncio.run(_install(db, workspace_id, user_id, module_id,
-                                                                   agents, playbooks))
+    added_agents, added_playbooks, warnings = run_without_a_loop(
+        BRING_IN, lambda: _install(db, workspace_id, user_id, module_id, agents, playbooks))
     resumed = resume_copies(db, workspace_id, module_id)
     copies = _copies(db, workspace_id, module_id)
     skills = give_skills(db, workspace_id, module_id, [item for item in brought if item.kind == KIND_SKILL], copies,

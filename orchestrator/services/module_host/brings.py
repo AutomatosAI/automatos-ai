@@ -191,7 +191,13 @@ def read_item(listed: PartFile, text: str) -> Brought:
 def check_brought(manifest: Manifest, files: Mapping[str, str]) -> Tuple[Brought, ...]:
     """Every file of the manifest's ``marketplace-item`` parts read (``read_item``) and checked together (module
     docstring). ``ManifestRefused`` ('item') naming the first file that breaks a rule."""
-    brought = tuple(read_item(listed, files[listed.path]) for listed in item_files(manifest))
+    return checked_together(tuple(read_item(listed, files[listed.path]) for listed in item_files(manifest)))
+
+
+def checked_together(brought: Tuple[Brought, ...]) -> Tuple[Brought, ...]:
+    """The files a module brings, each already read, checked together: each key and name once, each Playbook's
+    agents and each skill's agents the module's own. ``ManifestRefused`` ('item') naming the first file that breaks
+    a rule."""
     _check_keys(brought)
     agent_ids = frozenset(item.key for item in brought if item.kind == KIND_AGENT)
     for item in brought:
@@ -297,10 +303,13 @@ def _check_keys(brought: Tuple[Brought, ...]) -> None:
 
 
 def _check_playbook_agents(item: Brought, agent_ids: frozenset) -> None:
-    """Each of the Playbook's agents is ``{"item": <externalId>}`` of one of the module's agent documents."""
-    refs: Mapping[str, Mapping[str, Any]] = item.document[KIND_PLAYBOOK]["agents"]
-    for local_id, ref in refs.items():
-        if ref.get(ITEM_REF) not in agent_ids:
+    """Each of the Playbook's agents is ``{"item": <externalId>}`` of one of the module's agent documents. A
+    reference of any other shape (not an object, or an ``item`` that is not text, such as a list) is refused the
+    same way, naming the file."""
+    refs: Any = item.document[KIND_PLAYBOOK]["agents"]
+    for local_id, ref in (refs.items() if isinstance(refs, Mapping) else [(KIND_PLAYBOOK, refs)]):
+        found = ref.get(ITEM_REF) if isinstance(ref, Mapping) else None
+        if not isinstance(found, str) or found not in agent_ids:
             raise _refused(FOREIGN_AGENT, path=item.path, local_id=local_id)
 
 
@@ -318,6 +327,7 @@ def previews(brought: Tuple[Brought, ...]) -> List[Dict[str, Any]]:
 
 
 __all__ = [
-    "AUTO", "Brought", "ITEM_SOCKET", "agent_carries", "skill_given", "KIND_AGENT", "KIND_PLAYBOOK", "KIND_SKILL", "ModuleSkill", "brought_cache",
-    "check_brought", "is_skill_file", "item_files", "previews", "read_item",
+    "AUTO", "Brought", "ITEM_SOCKET", "KIND_AGENT", "KIND_PLAYBOOK", "KIND_SKILL", "ModuleSkill", "agent_carries",
+    "brought_cache", "check_brought", "checked_together", "is_skill_file", "item_files", "previews", "read_item",
+    "skill_given",
 ]

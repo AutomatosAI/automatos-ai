@@ -37,7 +37,7 @@ from config import config
 from core.models.core import BoardTask
 from core.models.sdk_api_keys import SdkApiKey
 from services.module_host.brings import previews
-from services.module_host.brings_store import stored_brought
+from services.module_host.brings_store import brought_or_nothing
 from services.module_host.ids import page_href, page_path
 from services.module_host.manifest import Part
 from services.module_host.module_defaults import newer_defaults
@@ -53,7 +53,7 @@ def module_row(db: Session, ctx: Any, state: ModuleState, *, viewer: Optional[Vi
     """The row §9.3 shows for ``state``, for this caller. A list passes ``viewer`` once for every row."""
     seen_by = viewer or viewer_of(db, ctx)
     manifest = state.manifest
-    brought = stored_brought(db, state.package, manifest)
+    brought = brought_or_nothing(db, state.package, manifest)
     return {
         **_card(state),
         "state": state.state,

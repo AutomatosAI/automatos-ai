@@ -14,6 +14,8 @@ order: the package row, then the workspace's row, then the rows of the modules i
   while it checks, so a concurrent ``switch_off`` of one cannot leave this module on and it off;
 * refused with the plan's sentence, changing nothing, when the agents the module brings would take the workspace
   past its plan's agents (PRD-290 D3);
+* refused, changing nothing, when a stored document of what it brings no longer reads (naming the file), or when
+  writing what it brings fails (a plain sentence; the cause is logged);
 * otherwise what the module brings comes into the workspace (PRD-290 §5.2, ``bring_in``: its agents, Playbooks and
   skills, and its paused copies resumed), the row is marked on, the module's key is minted when its manifest lists
   scopes (``module_keys.add_module_key``) and an audit row is written, naming what was added. All of it commits
@@ -34,15 +36,18 @@ Every read and write is scoped to the actor's workspace.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.module_host import ModulePackage, WorkspaceModule
 from services.agent_quota import AgentLimitReached
+from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.module_items import SourceRefused
 from services.module_host.bring_in import BroughtIn, bring_in
 from services.module_host.brings_store import stored_brought
@@ -52,6 +57,9 @@ from services.module_host.module_keys import MintedKey, add_module_key, revoke_m
 from services.module_host.module_paused import pause_copies
 from services.module_host.packages import Actor, audit_row, locked_package, manifest_of
 from services.module_host.states import ModuleState, state_of
+from services.package_installer import PackageInstallError
+
+logger = logging.getLogger(__name__)
 
 SWITCHED_ON = "module:switched_on"
 SWITCHED_OFF = "module:switched_off"
@@ -64,6 +72,8 @@ NEED_NOT_ON = "{module} needs the module {need}, which is not on in this workspa
 NEEDED_BY = "{needed_by} needs {module}, and it is on in this workspace. Switch {needed_by} off first."
 UNREADABLE = "The stored manifest of {module} no longer reads, so it can't be switched on."
 CANNOT_BRING = "{module} can't be switched on: one of its documents can't be added here. {reason}"
+NOT_BROUGHT = ("{module} can't be switched on: what it brings could not be added to this workspace, so nothing was "
+               "changed. Try again in a moment; if it happens again, ask whoever added the module to check it.")
 
 
 GONE = "This install no longer holds {module}."
@@ -177,16 +187,23 @@ def switch_off_without_package(db: Session, actor: Actor, module_id: str) -> boo
 
 def _bring_in_or_refuse(db: Session, actor: Actor, package: ModulePackage, manifest: Manifest) -> BroughtIn:
     """What the module brings, brought into the actor's workspace in this transaction (``bring_in``). Past the
-    plan's agents, or a document that can't be written, it rolls back and is ``SwitchRefused``: nothing changed."""
+    plan's agents, a stored document that no longer reads, or a document that can't be written, it rolls back and
+    is ``SwitchRefused``: nothing changed. A failure the installer or the database raises while writing (a row that
+    clashes, a reference it can't resolve, a document its check refuses) is logged with its cause and refused in a
+    plain sentence (``NOT_BROUGHT``)."""
+    module_id = package.module_id
     try:
-        return bring_in(db, actor.workspace_id, actor.user_id, package.module_id,
-                        stored_brought(db, package, manifest))
+        return bring_in(db, actor.workspace_id, actor.user_id, module_id, stored_brought(db, package, manifest))
     except AgentLimitReached as limit:
         db.rollback()
         raise SwitchRefused(limit.refusal["message"]) from None
-    except SourceRefused as refused:
+    except (SourceRefused, ManifestRefused) as refused:
         db.rollback()
-        raise SwitchRefused(CANNOT_BRING.format(module=package.module_id, reason=refused.message)) from None
+        raise SwitchRefused(CANNOT_BRING.format(module=module_id, reason=refused.message)) from None
+    except (IntegrityError, PackageInstallError, BundleError, ValueError):
+        db.rollback()
+        logger.exception("[module-host] bringing %s into workspace %s failed", module_id, actor.workspace_id)
+        raise SwitchRefused(NOT_BROUGHT.format(module=module_id)) from None
 
 
 def _on_refusal(db: Session, state: ModuleState, shown_scopes: Sequence[str]) -> Optional[str]:
@@ -250,6 +267,6 @@ def _fresh_state(db: Session, workspace_id: Any, package: ModulePackage) -> Modu
 
 
 __all__ = [
-    "GONE", "SWITCHED_OFF", "SWITCHED_ON", "PackageGone", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off",
+    "CANNOT_BRING", "GONE", "NOT_BROUGHT", "SWITCHED_OFF", "SWITCHED_ON", "PackageGone", "SwitchRefused", "SwitchedOn", "locked_choice", "switch_off",
     "switch_off_without_package", "switch_on",
 ]

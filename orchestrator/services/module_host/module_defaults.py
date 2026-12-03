@@ -14,12 +14,12 @@ to the workspace's own copies. The copy's name and model are not compared: the n
 ``replace_default`` replaces one copy's compared fields and version with the default's, in the caller's
 transaction: the module's source row is written again from the stored document (``module_items``), the copy takes
 its fields, and the shared installer's cascade adds what the newer document links (its skills, plugins and apps;
-a Playbook's steps are put back on the workspace's copies of the module's agents). Nothing the copy has is deleted,
-and its status (paused or not) is kept.
+a Playbook's steps are put back on the workspace's copies of the module's agents), on a loop of its own
+(``bring_guards.run_without_a_loop``: a ``RuntimeError`` from inside a running loop). Nothing the copy has is
+deleted, and its status (paused or not) is kept.
 """
 from __future__ import annotations
 
-import asyncio
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent, WorkflowTemplate
 from services.marketplace_bundles import import_agents, import_playbooks, module_items
+from services.module_host.bring_guards import run_without_a_loop
 from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, Brought
 
 AGENT_FIELDS = ("description", "agent_type", "tags", "custom_persona_prompt", "use_custom_persona")
@@ -35,6 +36,7 @@ PLAYBOOK_FIELDS = ("description", "steps", "inputs", "outputs", "execution_confi
 STEP_AGENT_KEYS = ("agent_id",)
 UNCHANGED_STATUSES = frozenset({"already_installed", "already_assigned", "skipped"})
 WORKSPACE_OWNER = "workspace"
+REPLACING = "Replacing a copy with its module's newer default"
 
 NOTHING_NEWER = "There is no newer default of that {kind} for this workspace's copy."
 
@@ -175,7 +177,8 @@ def _replace_agent(db: Session, workspace_id: Any, user_id: Optional[int], modul
     for field in AGENT_FIELDS:
         setattr(copy, field, deepcopy(getattr(source, field)))
     copy.version = source.version
-    manifest = asyncio.run(install_agent_from(db, workspace_id, source, user_id))  # the copy is reused
+    manifest = run_without_a_loop(REPLACING, lambda: install_agent_from(db, workspace_id, source, user_id))
+    # the copy is reused, never overwritten
     return tuple({"type": reg.type, "name": reg.name, "status": reg.status} for reg in manifest.registrations
                  if reg.type != KIND_AGENT and reg.status not in UNCHANGED_STATUSES)
 
@@ -191,7 +194,7 @@ def _replace_playbook(db: Session, workspace_id: Any, user_id: Optional[int], mo
         setattr(copy, field, deepcopy(getattr(source, field)))  # new objects: each column is written
     copy.version = source.version
     db.flush()
-    cascade = asyncio.run(cascade_recipe_dependencies(
+    cascade = run_without_a_loop(REPLACING, lambda: cascade_recipe_dependencies(
         db=db, workspace_id=workspace_id, marketplace_recipe=source, cloned_recipe=copy, user_id_int=user_id,
         remap_steps=True, helper_named=module_items.module_agent_named(module_id)))
     return _cascade_added(cascade)
