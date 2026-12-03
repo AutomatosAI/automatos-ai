@@ -16,13 +16,25 @@
  * way and goes on the reply as `connectApps`; the
  * reply draws the inline connect card for each. The app's name goes into the connect route's path, so only a name of
  * letters, digits, `_` and `-` is read; each app counts once.
+ *
+ * PRD-287 D12: `{type: 'model_key@1', provider, label, needs_address, reason}`, one for each provider Auto asked the
+ * person to add a key for (`platform_show_key_card`), comes the same way and goes on the reply as `modelKeys`; the reply
+ * draws the shared key card for each, in order. The part never carries a key. Only a provider slug (lower-case letters,
+ * digits, `_` and `-`) is read, since it goes back in the key save's body; a part without one is not drawn. The label
+ * is cut to 80 characters (the provider's slug when there is none), `needs_address` is true only when it says true,
+ * and a reason that is not some text is none. Unknown fields are ignored; each provider counts once.
  */
 import { recordOf } from '@/lib/proactive/wire'
-import type { ChatMessage, TurnConnectApp, TurnFollowUp } from '@/types'
+import type { ChatMessage, TurnConnectApp, TurnFollowUp, TurnModelKey } from '@/types'
 
 export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
 export const CONNECT_APP_PART = 'connect_app@1'
+export const MODEL_KEY_PART = 'model_key@1'
+/** A provider's slug as the provider registry spells it (openai, own_server): the key save's body names it. */
+const PROVIDER_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/
+/** The longest provider label a `model_key@1` part is drawn with. */
+export const MODEL_KEY_LABEL_MAX = 80
 /** An app name as Composio spells it (GMAIL, GOOGLE_DRIVE): the connect route takes it in its path. */
 const APP_NAME = /^[A-Za-z0-9_-]{1,64}$/
 /** The `tool-data` key the backend puts the turn's parts under (consumers/chatbot/turn_parts.py LIVE_KEY). */
@@ -30,7 +42,7 @@ export const LIVE_KEY = 'turn_parts'
 /** The composer runs a message that starts with this as a command (`/mission …`): a chip never does. */
 const SLASH_COMMAND = '/'
 
-export type LiveTurnParts = Pick<ChatMessage, 'replyChips' | 'followUps' | 'connectApps'>
+export type LiveTurnParts = Pick<ChatMessage, 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys'>
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
 function chipsOfPart(value: unknown): string[] | undefined {
@@ -63,13 +75,32 @@ function connectAppOfPart(value: unknown): TurnConnectApp | undefined {
   return { appName: appName.trim().toUpperCase(), displayName: displayName.trim() }
 }
 
+/** Some trimmed text, or undefined for anything else and for blank text. */
+function trimmedTextOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+/** The provider a `model_key@1` part asks a key for; undefined for any other value and for a part with no provider. */
+function modelKeyOfPart(value: unknown): TurnModelKey | undefined {
+  const part = recordOf(value)
+  if (part?.type !== MODEL_KEY_PART) return undefined
+  const provider = trimmedTextOf(part.provider)?.toLowerCase()
+  if (provider === undefined || !PROVIDER_SLUG.test(provider)) return undefined
+  return {
+    provider,
+    label: (trimmedTextOf(part.label) ?? provider).slice(0, MODEL_KEY_LABEL_MAX),
+    needsAddress: part.needs_address === true,
+    reason: trimmedTextOf(part.reason) ?? null,
+  }
+}
+
 /** Each value once, the first of each key, in order. */
 function onceEach<T>(values: readonly T[], keyOf: (value: T) => unknown): T[] {
   return values.filter((value, index) => values.findIndex((other) => keyOf(other) === keyOf(value)) === index)
 }
 
 /** The turn's parts in a list of parts, live or saved: the first chips part with a reply left, each follow-up once,
- * and each app to connect once. */
+ * each app to connect once, and each provider to add a key for once. */
 export function turnPartsOf(parts: unknown): LiveTurnParts {
   const list: readonly unknown[] = Array.isArray(parts) ? parts : []
   const replyChips = list.map(chipsOfPart).find((chips) => chips !== undefined && chips.length > 0)
@@ -77,10 +108,13 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
   const followUps = onceEach(named, (followUp) => followUp.followUpId)
   const asked = list.map(connectAppOfPart).filter((app): app is TurnConnectApp => app !== undefined)
   const connectApps = onceEach(asked, (app) => app.appName)
+  const keysAsked = list.map(modelKeyOfPart).filter((key): key is TurnModelKey => key !== undefined)
+  const modelKeys = onceEach(keysAsked, (key) => key.provider)
   return {
     ...(replyChips && replyChips.length > 0 ? { replyChips } : {}),
     ...(followUps.length > 0 ? { followUps } : {}),
     ...(connectApps.length > 0 ? { connectApps } : {}),
+    ...(modelKeys.length > 0 ? { modelKeys } : {}),
   }
 }
 
@@ -90,7 +124,7 @@ export function liveTurnPartsFromToolData(part: unknown): LiveTurnParts | undefi
   const forwarded = recordOf(part)
   if (forwarded?.type !== 'tool-data') return undefined
   const live = turnPartsOf(recordOf(forwarded.data)?.[LIVE_KEY])
-  return live.replyChips || live.followUps || live.connectApps ? live : undefined
+  return live.replyChips || live.followUps || live.connectApps || live.modelKeys ? live : undefined
 }
 
 /** `messages` with the turn's live parts on the reply being streamed (the last assistant message). Never mutates. */
@@ -99,7 +133,7 @@ export function withTurnPartsOnTheReply(messages: ChatMessage[], live: LiveTurnP
   return at < 0 ? messages : messages.map((m, i) => (i === at ? { ...m, ...live } : m))
 }
 
-type WithTurnParts = Pick<ChatMessage, 'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps'>
+type WithTurnParts = Pick<ChatMessage, 'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys'>
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
 export function replyChipsOfMessage(message: WithTurnParts): string[] | undefined {
@@ -117,4 +151,10 @@ export function followUpsOfMessage(message: WithTurnParts): TurnFollowUp[] {
 export function connectAppsOfMessage(message: WithTurnParts): TurnConnectApp[] {
   if (message.role !== 'assistant') return []
   return message.connectApps ?? turnPartsOf(message.parts).connectApps ?? []
+}
+
+/** The providers an assistant message asked a key for: live from the frame, else from its saved parts, in order. */
+export function modelKeysOfMessage(message: WithTurnParts): TurnModelKey[] {
+  if (message.role !== 'assistant') return []
+  return message.modelKeys ?? turnPartsOf(message.parts).modelKeys ?? []
 }
