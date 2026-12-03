@@ -222,12 +222,12 @@ def test_an_unlisted_model_is_refused_on_an_agent(own_lock):
         allowed, reason = check_model_for_agent(db, uuid4(), UNLISTED, orchestrator_seat=seat, provider=OWN)
         assert allowed is False and UNLISTED in reason and "install model policy" in reason
 
-    from api.agent_endpoints import _enforce_switch_model_policy
+    from api.agent_model_config import _refuse_a_model_the_policy_bars  # the model-config save's check
 
     agent = SimpleNamespace(is_system_agent=False, slug="analyst-1")
     model_row = SimpleNamespace(provider=OWN, serving_provider=OWN)
     with pytest.raises(HTTPException) as refused:
-        _enforce_switch_model_policy(db, uuid4(), agent, model_row, UNLISTED)
+        _refuse_a_model_the_policy_bars(db, uuid4(), agent, model_row, UNLISTED)
     assert refused.value.status_code == 422
 
 

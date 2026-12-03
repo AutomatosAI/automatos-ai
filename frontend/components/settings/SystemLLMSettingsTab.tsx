@@ -19,7 +19,7 @@ import { Save, Loader2 } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
 import { HarnessSettingsSection } from './harness-settings-section'
 import { OrchestratorHeartbeatSection } from './orchestrator-heartbeat-section'
-import { OrchestratorLLMSection, useOrchestratorModelOptions } from './orchestrator-llm-section'
+import { OrchestratorLLMSection } from './orchestrator-llm-section'
 import { OrchestratorSoulSection } from './orchestrator-soul-section'
 import {
   useConnectedChannels,
@@ -49,9 +49,6 @@ export default function SystemLLMSettingsTab({
   const config = useOrchestratorConfig()
   const { orchConfig, orchLoading } = config
 
-  // Load workspace-installed models (same catalog agents use)
-  const modelOptions = useOrchestratorModelOptions(orchConfig?.llm?.provider || '')
-
   // Heartbeat: connected channels, run now, last result
   const connectedChannels = useConnectedChannels()
   const heartbeatRun = useOrchestratorHeartbeatRun()
@@ -73,7 +70,6 @@ export default function SystemLLMSettingsTab({
     <div className="space-y-6">
       <OrchestratorLLMSection
         orchConfig={orchConfig}
-        modelOptions={modelOptions}
         formData={formData}
         saving={saving}
         onLLMChange={config.handleLLMChange}

@@ -157,11 +157,10 @@ from api.chat import router as chat_router  # PRD-27: New streaming chat with hi
 # document_processing removed - use api/documents.py instead
 from api.agent_endpoints import router as agent_endpoints_router
 # redis_websocket removed - using AI SDK SSE streaming instead
-from api.models_endpoints import router as models_router  # PRD-15: Model management
+from api.models_endpoints import router as models_router  # PRD-15: the install's model settings
 from api.suggested_models import router as suggested_models_router  # PRD-287 US-205: each provider's suggested model
 from api.llm_marketplace import router as llm_marketplace_router  # PRD-54: LLM Marketplace
 from api.own_server_models import router as own_server_models_router  # PRD-285: your own model server's models
-from api.openrouter_marketplace import router as openrouter_marketplace_router  # OpenRouter Model Cache
 from api.llm_analytics import router as llm_analytics_router, admin_router as llm_admin_analytics_router, sync_router as llm_sync_analytics_router  # PRD-54: LLM Analytics
 from api.composio_analytics import router as composio_analytics_router  # PRD-54: Composio Analytics
 from api.analytics_charts import router as analytics_charts_router  # PRD-54: PandasAI Charts
@@ -1194,7 +1193,6 @@ app.include_router(billing_manage_router)  # PRD-265 W2: card, invoices, cancel,
 app.include_router(marketplace_plugins_router)  # PRD-42: Public Marketplace Plugins
 app.include_router(llm_marketplace_router)  # PRD-54: LLM Provider Marketplace
 app.include_router(own_server_models_router)  # PRD-285: your own model server's models
-app.include_router(openrouter_marketplace_router)  # OpenRouter Model Cache (separate sync)
 app.include_router(llm_analytics_router)  # PRD-54: LLM Usage Analytics
 app.include_router(llm_sync_analytics_router)  # su-only mutating sync (same prefix)
 app.include_router(llm_admin_analytics_router)  # PRD-54: Admin Cost Analytics

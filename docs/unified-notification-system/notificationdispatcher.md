@@ -143,6 +143,7 @@ Sources: [orchestrator/core/services/notification_dispatcher.py:29-31] [orchestr
 | `daily_digest` | Daily-digest switch event; the comment specifies that the digest itself is posted as Auto’s message and pushed as `auto_message`. [orchestrator/core/services/notification_dispatcher.py:116-119]() |
 | `suggestion_ready` | Proactive suggestion event. [orchestrator/core/services/notification_dispatcher.py:120-123]() |
 | `app_sign_in_expired` | An app's sign-in ended at the provider; one per expiry, linked to the app on Tools & Integrations. [orchestrator/core/composio/expiry_notice.py]() |
+| `model_stopped_working` | A key in use went from `works` to `refused`, or a model a workspace's agents are on was retired. One per change, to each owner and admin, in the "needs you" push; linked to Settings → Models (`link_type` `model_key` or `model`). [orchestrator/core/llm/model_notice.py]() |
 | `agent_error` | Agent error event. [orchestrator/core/services/notification_dispatcher.py:124-125]() |
 
 Sources: [orchestrator/core/services/notification_dispatcher.py:58-126]()

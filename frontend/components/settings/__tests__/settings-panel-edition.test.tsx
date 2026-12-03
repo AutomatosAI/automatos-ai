@@ -2,7 +2,7 @@
  * PRD-233 S6/S7 — the Settings tabs per edition.
  *
  * local → only what exists locally: Profile (S6), Session mode (PRD-234 S4),
- *         System Settings, Orchestrator, Model keys, Credentials, Channels (Telegram polls — no
+ *         System Settings, Orchestrator, Models, Credentials, Channels (Telegram polls — no
  *         public URL needed), Notifications, Socials (PRD-251B US-B106: the workspace switch),
  *         Voice (the workspace's Auto Live switch), Appearance (PRD-261 A-07d: Themes, both
  *         editions), Phones & devices (PRD-266 US-005c, both editions), Modules (PRD-288 US-106, both
@@ -54,7 +54,7 @@ vi.mock('../CredentialsTab', () => ({ CredentialsTab: () => null }))
 vi.mock('../SystemSettingsTab', () => ({ default: () => null }))
 vi.mock('../SystemLLMSettingsTab', () => ({ default: () => null }))
 vi.mock('../WebhooksSettingsTab', () => ({ default: () => null }))
-vi.mock('../ApiKeysSettingsTab', () => ({ ApiKeysSettingsTab: () => null }))
+vi.mock('../models/models-tab', () => ({ ModelsTab: () => null }))  // PRD-287 §4.5: Models (was Model keys)
 vi.mock('../ChannelsSettingsTab', () => ({ ChannelsSettingsTab: () => null }))
 vi.mock('../ApiKeyManager', () => ({ ApiKeyManager: () => null }))
 vi.mock('../WidgetSdkTab', () => ({ WidgetSdkTab: () => null }))
@@ -100,7 +100,7 @@ describe('SettingsPanel edition gating (PRD-233 S6/S7)', () => {
       'Session mode',
       'System Settings',
       'Orchestrator',
-      'Model keys',
+      'Models',
       'Credentials',
       'Channels',
       'Notifications',
@@ -140,7 +140,7 @@ describe('SettingsPanel edition gating (PRD-233 S6/S7)', () => {
       'Orchestrator',
       'Webhooks',
       'API keys',
-      'Model keys',
+      'Models',
       'Billing',
       'Credentials',
       'Channels',

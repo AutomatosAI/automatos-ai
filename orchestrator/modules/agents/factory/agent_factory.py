@@ -28,7 +28,7 @@ from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
 from core.llm.providers import (
-    model_is_deployment_name, never_rerouted, platform_key_allowed, runs_on_workload_identity, stored_provider_enum,
+    model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
 )
 from core.models import Agent, Base, PriorityLevel, Skill
@@ -50,7 +50,7 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
         return ValueError(not_set_up)
     return ValueError(
         f"No API key available for {provider}. "
-        f"Add one in Settings → Model keys, or set platform fallback "
+        f"Add one in Settings → Models, or set platform fallback "
         f"({provider.upper()}_API_KEY env var on the API service)."
     )
 
@@ -95,7 +95,6 @@ class ModelConfiguration:
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
-    fallback_model_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -106,7 +105,6 @@ class ModelConfiguration:
             "top_p": self.top_p,
             "frequency_penalty": self.frequency_penalty,
             "presence_penalty": self.presence_penalty,
-            "fallback_model_id": self.fallback_model_id,
         }
 
     @staticmethod
@@ -120,7 +118,6 @@ class ModelConfiguration:
             top_p=data.get("top_p", 1.0),
             frequency_penalty=data.get("frequency_penalty", 0.0),
             presence_penalty=data.get("presence_penalty", 0.0),
-            fallback_model_id=data.get("fallback_model_id"),
         )
 
     @staticmethod
@@ -615,9 +612,9 @@ class AgentFactory:
 
     @staticmethod
     def _stays_put(provider: str) -> bool:
-        """Is a keyless call for ``provider`` never moved to OpenRouter: one the install's role
-        signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?"""
-        return runs_on_workload_identity(provider) or never_rerouted(provider)
+        """Is a keyless call for ``provider`` never moved to OpenRouter? The registry's one rule
+        (``providers.stays_put``), which an installed agent's model also asks (PRD-287 US-404)."""
+        return stays_put(provider)
 
     async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
         """Verify LLM connection with minimal test."""
@@ -694,24 +691,6 @@ class AgentFactory:
 
             if auto_verify:
                 verification_result = await self._verify_llm_connection(llm_manager)
-                if not verification_result["success"] and model_config.fallback_model_id:
-                    self.logger.warning(
-                        f"Primary model '{model_config.model_id}' failed, trying fallback '{model_config.fallback_model_id}'"
-                    )
-                    fallback_config = ModelConfiguration(
-                        provider=model_config.provider,
-                        model_id=model_config.fallback_model_id,
-                        temperature=model_config.temperature,
-                        max_tokens=model_config.max_tokens,
-                    )
-                    llm_manager, resolved = await self._create_llm_manager(
-                        fallback_config, db_agent.name, workspace_id=db_agent.workspace_id, agent_id=db_agent.id,
-                    )
-                    verification_result = await self._verify_llm_connection(llm_manager)
-                    if verification_result["success"]:
-                        db_agent.model_config = fallback_config.to_dict()
-                        self.db_session.commit()
-
                 if not verification_result["success"]:
                     self.db_session.delete(db_agent)
                     self.db_session.commit()

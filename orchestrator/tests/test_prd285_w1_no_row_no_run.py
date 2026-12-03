@@ -98,7 +98,7 @@ def test_a_model_only_the_installs_list_names_is_refused_on_a_workspaces_own_ser
     sentence = _refused(_manager(workspace, on_workspace_server=True))
 
     assert sentence == own.not_added_sentence(MODEL, True)
-    assert "Settings → Model keys → Models" in sentence
+    assert "Settings → Models → Your own model server → Models" in sentence
 
 
 def test_a_model_the_workspace_added_runs_on_its_own_server(db):

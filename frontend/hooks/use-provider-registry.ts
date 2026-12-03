@@ -58,6 +58,11 @@ export interface ProviderSpec {
 
 export interface ProviderRegistry {
   edition: 'local' | 'saas' | 'enterprise' | null
+  /**
+   * May a workspace keep a key of its own on this install (PRD-287 D14, `WORKSPACE_KEYS_ALLOWED`).
+   * The static fallback leaves it out, read as yes: today's behaviour.
+   */
+  workspace_keys?: boolean
   providers: ProviderSpec[]
 }
 
@@ -171,6 +176,11 @@ export function providersForByok(registry: ProviderRegistry): ProviderSpec[] {
 
 export function providersForPlatformKeys(registry: ProviderRegistry): ProviderSpec[] {
   return registry.providers.filter((p) => p.platform_key)
+}
+
+/** False only where the install keeps keys to itself (PRD-287 D14): no screen offers "Add a key" there. */
+export function workspaceKeysAllowed(registry: ProviderRegistry): boolean {
+  return registry.workspace_keys !== false
 }
 
 export function chatProviders(registry: ProviderRegistry): ProviderSpec[] {

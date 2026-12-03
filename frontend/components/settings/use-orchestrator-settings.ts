@@ -15,6 +15,7 @@ import { SystemSetting, getSettingsForCategory } from '@/lib/api/system-settings
 import {
   ConnectedChannel,
   EMPTY_LLM_CONFIG,
+  LLMValue,
   OrchestratorConfig,
   connectedChannelsFrom,
   fallbackOrchestratorConfig,
@@ -24,6 +25,11 @@ import {
 const ORCHESTRATOR_ROUTE = '/api/workspaces/current/orchestrator'
 
 type SetOrchConfig = (config: OrchestratorConfig | null) => void
+
+/** What a save of the orchestrator settings answers: the settings as stored, Auto's LLM block included. */
+interface SavedOrchestrator {
+  orchestrator?: Partial<OrchestratorConfig>
+}
 
 /** The orchestrator_llm system settings (performance only), self-loaded when no props pass them. */
 export function useStandaloneLLMSettings(externalSettings?: SystemSetting[]) {
@@ -92,12 +98,12 @@ export function useOrchestratorConfig() {
   const handleOrchChange = (key: string, value: string | boolean) => {
     setOrchConfig((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
-  const handleLLMChange = (key: string, value: string | number | string[] | null) => {
+  const handleLLMChange = (key: string, value: LLMValue) => {
     setOrchConfig((prev) =>
       prev ? { ...prev, llm: { ...(prev.llm || EMPTY_LLM_CONFIG), [key]: value } } : prev,
     )
   }
-  const handleLLMPatch = (patch: Record<string, string | number | string[] | null>) => {
+  const handleLLMPatch = (patch: Record<string, LLMValue>) => {
     setOrchConfig((prev) =>
       prev ? { ...prev, llm: { ...(prev.llm || EMPTY_LLM_CONFIG), ...patch } } : prev,
     )
@@ -133,7 +139,9 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
       setSelfSaving(true)
       const normalizedProvider = canonicalProvider(orchConfig.llm.provider) || orchConfig.llm.provider
       const llmPayload = { ...orchConfig.llm, provider: normalizedProvider }
-      await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm: llmPayload }) })
+      const saved = await apiClient.request<SavedOrchestrator>(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm: llmPayload }) })
+      // PRD-287 US-303: the server's LLM block says whether Auto now follows the install's default
+      if (saved?.orchestrator?.llm) setOrchConfig({ ...orchConfig, llm: saved.orchestrator.llm })
       toast.success('LLM settings saved')
     } catch (err) {
       toast.error('Failed to save LLM settings')

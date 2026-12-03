@@ -8,8 +8,10 @@
  *   - embeddings        (RAG/memory/search vectors)
  *
  * Renders fields directly from system_settings rows. Tooltips come from
- * each row's `description`. Field kind is driven by `value_type`:
- *   string  → <Input type="text"> (or <Select> when key is "provider"/"model")
+ * each row's `description`. The two chat tiers choose their model with the
+ * closed field (PRD-287 US-303, tier-model-field.tsx): it stands in for the
+ * "provider" and "model" rows. Otherwise field kind is driven by `value_type`:
+ *   string  → <Input type="text"> (or <Select> for the embeddings "provider"/"model")
  *   integer → <Input type="number">
  *   float   → <Input type="number" step="0.1">
  *   boolean → <Switch>
@@ -32,9 +34,9 @@ import { HelpCircle } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
 import type { ModelPolicy } from '@/lib/api/model-policy'
 import { useModelPolicy } from '@/hooks/use-model-policy'
-import { chatProviders, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
 import { OWN_SERVER_LABEL, OWN_SERVER_PROVIDER } from './own-server/own-server-types'
+import { TIER_MODEL_KEYS, TierModelField, tierModelPurpose } from './tier-model-field'
 
 const LLM_BASIC = ['provider', 'model', 'temperature', 'max_tokens'] as const
 const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as const
@@ -54,8 +56,7 @@ const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = 
   },
 }
 
-// PRD-236 / PRD-284 US-302: LLM providers come from the backend registry (see
-// LLMTierCard body); embeddings include Bedrock and S3 Vectors for enterprise.
+// PRD-284 US-302: embeddings include Bedrock and S3 Vectors for enterprise.
 // PRD-285: the embeddings provider's options are the ones the backend hands out
 // on the setting row (validation_rules.options): it leaves out huggingface_local
 // where that embedder cannot load (D-10). This list is used only when a row
@@ -71,7 +72,6 @@ export const EMBEDDING_PROVIDER_OPTIONS = [
   'huggingface_api',
   'disabled',
 ]
-const LOCAL_MODEL_OPTION = 'local'
 
 export const VECTOR_STORE_OPTIONS = ['pgvector', 's3vectors', 'faiss', 'chroma', 'pinecone', 'weaviate']
 
@@ -115,14 +115,9 @@ function offeredOptions(setting: SystemSetting): string[] | null {
   return options.every((opt) => typeof opt === 'string') ? (options as string[]) : null
 }
 
-function providerOptionsFor(
-  category: string,
-  llmProviderOptions: string[],
-  policy: ModelPolicy,
-  setting: SystemSetting,
-): string[] {
+/** The embeddings provider's options (the chat tiers choose provider and model with the closed field). */
+function providerOptionsFor(policy: ModelPolicy, setting: SystemSetting): string[] {
   if (policy.locked && policy.provider) return [policy.provider]
-  if (category !== 'embeddings') return llmProviderOptions
   return withStoredValue(offeredOptions(setting) ?? EMBEDDING_PROVIDER_OPTIONS, setting.value)
 }
 
@@ -143,12 +138,9 @@ function providerOptionLabel(slug: string): string {
   return slug === OWN_SERVER_PROVIDER ? OWN_SERVER_LABEL : slug
 }
 
-function lockedModelOptionsFor(category: string, policy: ModelPolicy): string[] | null {
-  if (!policy.locked) return null
-  if (category === 'embeddings') {
-    return policy.embedding_model ? [policy.embedding_model] : null
-  }
-  return policy.allowed_models.length > 0 ? policy.allowed_models : null
+/** The embeddings model under the install lock: the lock's own, and nothing else. */
+function lockedEmbeddingModel(policy: ModelPolicy): string[] | null {
+  return policy.locked && policy.embedding_model ? [policy.embedding_model] : null
 }
 
 function SelectField(props: {
@@ -181,7 +173,6 @@ function renderField(
   category: string,
   value: string,
   onChange: (next: string) => void,
-  llmProviderOptions: string[],
   policy: ModelPolicy,
 ) {
   const id = `${category}_${setting.key}`
@@ -198,7 +189,7 @@ function renderField(
   )
 
   if (setting.key === 'provider') {
-    const options = providerOptionsFor(category, llmProviderOptions, policy, setting)
+    const options = providerOptionsFor(policy, setting)
     return (
       <SelectField
         key={id}
@@ -229,7 +220,7 @@ function renderField(
   }
 
   if (setting.key === 'model') {
-    const lockedModels = lockedModelOptionsFor(category, policy)
+    const lockedModels = lockedEmbeddingModel(policy)
     if (lockedModels) {
       return (
         <SelectField
@@ -239,7 +230,7 @@ function renderField(
           value={value}
           placeholder="Select model"
           options={lockedModels}
-          disabled={category === 'embeddings'}
+          disabled
           onChange={onChange}
         />
       )
@@ -307,13 +298,8 @@ export default function LLMTierCard({
   const [formData, setFormData] = useState<Record<string, string>>({})
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const policy = useModelPolicy(modelPolicy)
-
-  // PRD-236: the LLM provider options are the registry's chat providers + local.
-  const registry = useProviderRegistry()
-  const llmProviderOptions = useMemo(
-    () => [...chatProviders(registry).map((p) => p.slug), LOCAL_MODEL_OPTION],
-    [registry],
-  )
+  // PRD-287 US-303: a chat tier's provider and model rows are one closed field.
+  const modelPurpose = tierModelPurpose(category)
 
   useEffect(() => {
     const initial: Record<string, string> = {}
@@ -338,11 +324,12 @@ export default function LLMTierCard({
       if (!knownKeys.has(s.key)) ordered.push(s)
     })
     ordered.forEach((s) => {
+      if (modelPurpose && TIER_MODEL_KEYS.has(s.key)) return
       if (config.basic.includes(s.key)) basic.push(s)
       else advanced.push(s)
     })
     return { basicSettings: basic, advancedSettings: advanced }
-  }, [settings, config])
+  }, [settings, config, modelPurpose])
 
   const handleChange = (key: string, value: string) => {
     setFormData((prev) => ({ ...prev, [key]: value }))
@@ -364,10 +351,19 @@ export default function LLMTierCard({
       <CardContent className="space-y-6">
         <ModelPolicyNotice locked={policy.locked} policy={policy} />
 
+        {modelPurpose && (
+          <TierModelField
+            purpose={modelPurpose}
+            model={formData.model ?? ''}
+            provider={formData.provider ?? ''}
+            onPick={(model, provider) => setFormData((prev) => ({ ...prev, model, provider }))}
+          />
+        )}
+
         {/* Basic fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {basicSettings.map((s) =>
-            renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions, policy),
+            renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), policy),
           )}
         </div>
 
@@ -383,7 +379,7 @@ export default function LLMTierCard({
             <CollapsibleContent className="mt-3">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {advancedSettings.map((s) =>
-                  renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), llmProviderOptions, policy),
+                  renderField(s, category, formData[s.key] ?? '', (v) => handleChange(s.key, v), policy),
                 )}
               </div>
             </CollapsibleContent>

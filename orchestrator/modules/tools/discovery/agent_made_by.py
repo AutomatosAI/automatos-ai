@@ -97,19 +97,22 @@ def says_who_made_it(handler: Handler) -> Handler:
 
 
 def lists_the_team(handler: Handler) -> Handler:
-    """Wrap platform_list_agents: who made each agent (here), then whether it can run now
-    (F244), the listing made to fit after both (F362)."""
+    """Wrap platform_list_agents: who made each agent (here), whether its model lets it run
+    (PRD-287 US-501), then whether it can run now (F244), the listing made to fit after all (F362)."""
+    from modules.tools.discovery.agent_model_state import says_if_its_model_runs
     from services.agent_availability import says_who_can_run
 
-    return says_who_can_run(says_who_made_it(handler))
+    return says_who_can_run(says_if_its_model_runs(says_who_made_it(handler)))
 
 
 def describes_the_agent(handler: Handler) -> Handler:
     """Wrap platform_get_agent: who made the agent and how it runs (here), then whether it can
-    run now and its last run (N15-6: asked whether WRITER can take a job, Auto read its flag)."""
+    run now and its last run (N15-6: asked whether WRITER can take a job, Auto read its flag); whether
+    its model lets it run, why not and the fix, or the provider serving it by the fallback (PRD-287)."""
+    from modules.tools.discovery.agent_model_state import says_if_its_model_runs
     from services.agent_availability import says_who_can_run
 
-    return says_who_can_run(says_who_made_it(handler))
+    return says_who_can_run(says_if_its_model_runs(says_who_made_it(handler)))
 
 
 __all__ = ["MADE_BY", "NOT_RECORDED", "describes_the_agent", "lists_the_team", "made_by", "says_who_made_it"]

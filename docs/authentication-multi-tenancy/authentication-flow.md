@@ -41,7 +41,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/core/composio/entity_manager.py](orchestrator/core/composio/entity_manager.py)
 - [orchestrator/core/models/workspaces.py](orchestrator/core/models/workspaces.py)
 - [orchestrator/services/trial_ledger.py](orchestrator/services/trial_ledger.py)
-- [orchestrator/services/workspace_model_seeding.py](orchestrator/services/workspace_model_seeding.py)
 - [orchestrator/tests/test_clerk_azp_check.py](orchestrator/tests/test_clerk_azp_check.py)
 - [orchestrator/tests/test_invitation_routing.py](orchestrator/tests/test_invitation_routing.py)
 - [orchestrator/tests/test_prd264_content_provenance.py](orchestrator/tests/test_prd264_content_provenance.py)

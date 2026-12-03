@@ -141,7 +141,12 @@ class _KeysDB:
 
     def __init__(self, row=None):
         self.workspace = SimpleNamespace(settings={})
-        self.row, self.added, self.commits = row, [], 0
+        self.row, self.added, self.commits, self.executed = row, [], 0, []
+
+    def execute(self, _statement, params):
+        """Test's claim of a refusal (PRD-287 US-406): the row held ``works`` when it was written."""
+        self.executed.append(params)
+        return SimpleNamespace(rowcount=1)
 
     def query(self, _model):
         return self
@@ -180,6 +185,9 @@ def routes(monkeypatch):
     monkeypatch.setattr("sqlalchemy.orm.attributes.flag_modified", lambda *a, **k: None)  # a plain workspace
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: s, decrypt=lambda s: s))
+    answer["told"] = []  # PRD-287 US-406: who Test told that a key stopped working
+    monkeypatch.setattr(uak.model_notice, "tell_key_refused",
+                        lambda db, key_id, workspace_id: answer["told"].append((key_id, workspace_id)))
     return answer
 
 
@@ -240,6 +248,7 @@ def test_a_key_that_test_refuses_is_refused_in_the_providers_words(routes):
     assert result.valid is False and db.commits == 1
     assert (row.check_status, row.check_message) == (KEY_REFUSED, f"Invalid key: {key_state.KEY_CUT}")
     assert db.workspace.settings == {}
+    assert routes["told"] == [(1, "ws-1")]  # PRD-287 US-406: the claim changed a key that worked
 
 
 def test_a_test_that_cannot_tell_whether_the_key_is_at_fault_writes_nothing(routes):

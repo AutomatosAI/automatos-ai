@@ -2,14 +2,19 @@
 
 /**
  * Settings › API keys: lists the workspace's API keys (public and server), creates one (under step-up,
- * PRD-261 A-07f), shows its secret once and revokes keys. The pieces live in ./api-keys/.
+ * PRD-261 A-07f), shows its secret once and revokes keys; an owner or admin changes a server key's allowed
+ * models (PRD-287 US-408). The pieces live in ./api-keys/.
  */
 import { useState } from "react";
+import { canManageThemes } from "@/components/settings/themes/theme-labels";
+import { useWorkspaceOptional } from "@/components/workspace-provider";
 import { ApiKeysHeaderCard, ApiKeysListCard } from "./api-keys/api-keys-list";
 import { CreateKeyDialog } from "./api-keys/create-key-dialog";
 import { CreatedKeyDialog } from "./api-keys/created-key-dialog";
+import { EditKeyModelsDialog } from "./api-keys/edit-key-models-dialog";
 import { RevokeKeyDialog } from "./api-keys/revoke-key-dialog";
 import { useApiKeys, useRevokeKey } from "./api-keys/use-api-keys";
+import { useEditKeyModels } from "./api-keys/use-edit-key-models";
 
 // ---------------------------------------------------------------------------
 // Component
@@ -29,6 +34,11 @@ export function ApiKeyManager() {
   // Revoke confirmation
   const { revokeTarget, setRevokeTarget, revokeLoading, handleRevoke } = useRevokeKey(fetchKeys);
 
+  // A server key's allowed models (PRD-287 US-408): changed by owners and admins, as the route's
+  // `workspace:manage` gate allows (the rule Settings › Appearance and Models use).
+  const canManage = canManageThemes(useWorkspaceOptional()?.workspace?.role);
+  const editModels = useEditKeyModels(fetchKeys);
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
@@ -46,7 +56,10 @@ export function ApiKeyManager() {
         onRetry={fetchKeys}
         onCreate={() => setCreateOpen(true)}
         onRevoke={setRevokeTarget}
+        onEditModels={canManage ? editModels.open : undefined}
       />
+
+      <EditKeyModelsDialog edit={editModels} />
 
       {/* ------------------------------------------------------------------ */}
       {/* Create Key Dialog                                                   */}

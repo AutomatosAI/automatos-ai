@@ -76,6 +76,10 @@ actions:
     source: example
   - text: show models with vision capability
     source: example
+  - text: which models can I use?
+    source: example
+  - text: what would an OpenAI key add?
+    source: example
   - text: what models
     source: phrase_map
   - text: available models
@@ -89,6 +93,14 @@ actions:
   - text: show models
     source: phrase_map
   - text: openrouter models
+    source: phrase_map
+  - text: models i can use
+    source: phrase_map
+  - text: what would a key add
+    source: phrase_map
+  - text: my models
+    source: phrase_map
+  - text: what models do i have
     source: phrase_map
   - text: which models support reasoning
     source: authored

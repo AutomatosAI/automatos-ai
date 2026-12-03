@@ -4,7 +4,7 @@
  * One Marketplace page for everyone (PRD-270 §5.7) — a signed-out visitor's Marketplace link,
  * `/marketplace?tab=<tab>&item=<key>` (a share card's URL, US-270-10), opens that item's detail:
  * - an agent or a Playbook: the member item dialog, read through the Marketplace seam;
- * - a package, an LLM, a plugin or a skill: the public detail (public-item-detail.tsx);
+ * - a package, a plugin or a skill: the public detail (public-item-detail.tsx);
  * - a theme: the Themes tab shows it in the hero itself (visitor-themes.tsx).
  *
  * The member page's deep link (deep-link/marketplace-deep-link.tsx) reads member routes, so it

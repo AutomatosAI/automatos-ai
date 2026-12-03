@@ -1164,7 +1164,7 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "1. Use platform_browse_marketplace_agents to see all available agent templates\n"
                     "2. Use platform_browse_marketplace_skills to see all available skills\n"
                     "3. Use platform_browse_marketplace_plugins to see all available plugins\n"
-                    "4. Use platform_list_llms to see available models by tier (budget, mid, premium)\n"
+                    "4. Use platform_list_llms to see the models this workspace can use, who pays and their price tier\n"
                     "5. Categorize findings by department: Engineering, Marketing, Sales, "
                     "Finance, Operations, Content, Support, HR, Research\n\n"
                     "Output a marketplace catalog organized by department with recommendations "

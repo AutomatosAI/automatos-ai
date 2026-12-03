@@ -106,13 +106,15 @@ interface ApiKeysListProps {
   onRetry: () => void;
   onCreate: () => void;
   onRevoke: (key: SdkApiKey) => void;
+  /** Opens a server key's allowed models (PRD-287 US-408); left out for someone who may not manage keys. */
+  onEditModels?: (key: SdkApiKey) => void;
 }
 
-function ApiKeysListBody({ keys, isLoading, error, onRetry, onCreate, onRevoke }: ApiKeysListProps) {
+function ApiKeysListBody({ keys, isLoading, error, onRetry, onCreate, onRevoke, onEditModels }: ApiKeysListProps) {
   if (isLoading) return <ApiKeysLoading />;
   if (error) return <ApiKeysError error={error} onRetry={onRetry} />;
   if (keys.length === 0) return <ApiKeysEmpty onCreate={onCreate} />;
-  return <ApiKeysTable keys={keys} onRevoke={onRevoke} />;
+  return <ApiKeysTable keys={keys} onRevoke={onRevoke} onEditModels={onEditModels} />;
 }
 
 /** The key list card: loading, the load error with Retry, the empty state, or the table. */

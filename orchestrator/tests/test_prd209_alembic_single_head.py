@@ -223,7 +223,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-03: messages_chat_created_index_20261203 chains onto prd289_w1_rooms_20261202 —
 # ix_messages_chat_created on messages (chat_id, created_at, id), built CONCURRENTLY: a chat's messages
 # read without scanning the table. No column, no row.
-EXPECTED_HEAD = "messages_chat_created_index_20261203"
+# 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto
+# messages_chat_created_index_20261203 — user_api_keys.check_tried_at (nullable): when the daily
+# key check last tried a key. No row is written.
+EXPECTED_HEAD = "prd287_w4_key_tried_at_20261203"
 
 
 def _literal(node: ast.AST):

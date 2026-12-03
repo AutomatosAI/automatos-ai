@@ -82,8 +82,8 @@ The system maintains a registry of available models and tracks their usage for a
 
 | Model | Table Name | Purpose |
 |-------|------------|---------|
-| `LLMModel` | `llm_models` | Registry of available models (GPT-4, Claude, etc.) with cost and capability metadata [orchestrator/core/models/core.py:43-94](). |
-| `WorkspaceModel` | `workspace_models` | Tracks which marketplace models are installed in a specific workspace [orchestrator/core/models/core.py:103-119](). |
+| `LLMModel` | `llm_models` | The model catalogue, one row per route (a model as one provider serves it), with its limits, prices and what it can do [orchestrator/core/models/core.py:58-128](). |
+| `WorkspaceModel` | `workspace_models` | A workspace's own row for a model: its approval state (a quarantine, the roles it is approved for) and, while the owner's limit is on, the list of models the workspace may choose. A model with no row is not restricted [orchestrator/core/models/core.py:131-150](). |
 | `LLMUsage` | `llm_usage` | Granular tracking of token usage, latency, and costs per request [orchestrator/core/models/core.py:138-169](). |
 | `UserApiKey` | `user_api_keys` | Encrypted BYOK storage for workspace-specific provider keys [orchestrator/core/models/core.py:122-136](). |
 

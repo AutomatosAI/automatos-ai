@@ -97,7 +97,7 @@ graph TB
     WorkspaceModel --> PlatformExecutor
 ```
 
-Sources: `[orchestrator/core/models/core.py:36-49]()`, `[orchestrator/core/models/core.py:55-65]()`, `[orchestrator/core/models/core.py:127-136]()`, `[orchestrator/modules/agents/factory/agent_factory.py:67-103]()`, `[orchestrator/modules/agents/factory/agent_factory.py:111-173]()`
+Sources: `[orchestrator/core/models/core.py:36-49]()`, `[orchestrator/core/models/core.py:55-65]()`, `[orchestrator/core/models/core.py:127-136]()`, `[orchestrator/modules/agents/factory/agent_factory.py:88-126]()`, `[orchestrator/modules/agents/factory/agent_factory.py:129-216]()`
 
 ---
 
@@ -110,12 +110,12 @@ An **agent** is an execution unit configured with metadata and a model route. Th
 | Concept | Code representation | Role |
 |---|---|---|
 | Agent metadata | `AgentMetadata` | Carries agent identity, persona, skills, model configuration, and custom metadata. `[orchestrator/modules/agents/factory/agent_factory.py:111-125]()` |
-| Model route | `ModelConfiguration` | Holds provider, model ID, generation settings, and optional fallback model. `[orchestrator/modules/agents/factory/agent_factory.py:67-103]()` |
+| Model route | `ModelConfiguration` | Holds provider, model ID and generation settings (temperature, max tokens, top-p, penalties). With no model given it takes the workspace's default. `[orchestrator/modules/agents/factory/agent_factory.py:88-126]()` |
 | Runtime state | `AgentRuntime` | Holds execution-time agent state, manager, counters, tools, and workspace association. `[orchestrator/modules/agents/factory/agent_factory.py:156-173]()` |
 | Lifecycle | `AgentLifecycle` | Defines runtime lifecycle states (`INITIALIZING`, `ACTIVE`, `BUSY`, etc.). `[orchestrator/modules/agents/factory/agent_factory.py:58-65]()` |
-| Model catalog | `LLMModel` | Stores provider, model identity, capabilities, context limits, and marketplace routing metadata. `[orchestrator/core/models/core.py:55-95]()` |
+| Model catalog | `LLMModel` | One row per route: the model's maker, the provider that serves it, its id, context and output limits, prices, what it does (tool calling, vision, JSON output, reasoning, the inputs it accepts), its status, and whether it is its provider's suggested model. A row a workspace named itself belongs to that workspace. `[orchestrator/core/models/core.py:58-128]()` |
 
-Sources: `[orchestrator/modules/agents/factory/agent_factory.py:1-173]()`, `[orchestrator/core/models/core.py:55-95]()`
+Sources: `[orchestrator/modules/agents/factory/agent_factory.py:1-173]()`, `[orchestrator/core/models/core.py:58-128]()`
 
 ---
 
@@ -172,9 +172,9 @@ Sources: `[orchestrator/consumers/chatbot/service.py:27-36]`, `[orchestrator/mod
 
 ## Workspaces & Multi-Tenancy
 
-Workspaces isolate resources, models, and memory spaces. `WorkspaceModel` ties installed models to a specific `workspace_id`, and agent resolution functions (`_explicitly_chosen_agent`, `get_default_agent_id`) enforce strict workspace boundaries. `[orchestrator/core/models/core.py:127-136]`, `[orchestrator/api/chat.py:106-155]()`
+Workspaces isolate resources, models, and memory spaces. A workspace chooses from the whole model catalogue: a model can be chosen when its provider is callable by the workspace (its own key that works, the install's key, or credits where the edition bills; `orchestrator/services/provider_access.py`), it is saved on an agent with its route, and nothing has to be added to the workspace first. Keys and models live in Settings → Models. A model a workspace adds itself (on its own model server, or an Azure deployment it names) is a catalogue row of its own (`llm_models.workspace_id`), which no other workspace sees. `WorkspaceModel` (`workspace_models`) holds a workspace's own approval state for a model, a quarantine or the roles it is approved for; a model with no row there is not restricted. When an owner or admin switches on "Limit this workspace to chosen models" (off by default), the workspace's active rows are the list, a model off it cannot be chosen, and an agent on one cannot run. Agent resolution functions (`_explicitly_chosen_agent`, `get_default_agent_id`) enforce strict workspace boundaries. `[orchestrator/core/models/core.py:131-156]`, `[orchestrator/api/chat.py:106-155]()`
 
-Sources: `[orchestrator/core/models/core.py:127-136]`, `[orchestrator/api/chat.py:106-155]()`
+Sources: `[orchestrator/core/models/core.py:131-156]`, `[orchestrator/api/chat.py:106-155]()`
 
 ---
 

@@ -68,7 +68,7 @@ flowchart TD
   Tabs --> System["system-settings"]
   Tabs --> Orchestrator["orchestrator"]
   Tabs --> ApiKeys["api-keys"]
-  Tabs --> ModelKeys["model-keys"]
+  Tabs --> Models["models"]
   Tabs --> Webhooks["webhooks"]
   Tabs --> Channels["channels"]
   Tabs --> Notifications["notifications"]
@@ -77,7 +77,7 @@ flowchart TD
   System --> SystemComponent["SystemSettingsTab"]
   Orchestrator --> LLMComponent["SystemLLMSettingsTab"]
   ApiKeys --> ApiComponent["ApiKeyManager"]
-  ModelKeys --> ModelComponent["ApiKeysSettingsTab"]
+  Models --> ModelComponent["ModelsTab"]
   Webhooks --> WebhookComponent["WebhooksSettingsTab"]
   Channels --> ChannelComponent["ChannelsSettingsTab"]
   Notifications --> NotificationComponent["NotificationsSettingsTab"]
@@ -90,7 +90,7 @@ Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/comp
 
 ### Edition and Role Gating
 
-`SettingsPanel` reads `isAdmin` from `useSystemRole()` and includes `system-settings` in `allTabs` only for administrators. In local edition, `LOCAL_EDITION_SETTINGS_TABS` is the allowlist used to filter the available tabs. The visible allowlist includes profile, system settings, orchestrator, API keys, credentials, channels, notifications, voice, socials, session mode, appearance, phones/devices, and Automatos Cloud [frontend/components/settings/SettingsPanel.tsx:28-73](), [frontend/components/settings/SettingsPanel.tsx:75-99]().
+`SettingsPanel` reads `isAdmin` from `useSystemRole()` and includes `system-settings` in `allTabs` only for administrators. In local edition, `LOCAL_EDITION_SETTINGS_TABS` is the allowlist used to filter the available tabs. The allowlist includes profile, system settings, orchestrator, models, credentials, channels, notifications, voice, socials, session mode, appearance, modules, phones/devices, and Automatos Cloud [frontend/components/settings/SettingsPanel.tsx:28-73](), [frontend/components/settings/SettingsPanel.tsx:75-99]().
 
 The component’s comments identify webhooks and Widget SDK as hosted-edition surfaces and explain that local edition filters tabs through the explicit allowlist rather than role [frontend/components/settings/SettingsPanel.tsx:28-39](). The supplied lines show `webhooks` and `widget-sdk` in `allTabs`, but not in the local allowlist [frontend/components/settings/SettingsPanel.tsx:59-73](), [frontend/components/settings/SettingsPanel.tsx:79-97]().
 
@@ -130,7 +130,8 @@ Sources: [frontend/components/settings/SettingsPanel.tsx:59-100](), [frontend/co
 |---|---|---|
 | `system-settings` | `SystemSettingsTab` | Admin-gated tab for database-backed system configuration [frontend/components/settings/SettingsPanel.tsx:6-8](), [frontend/components/settings/SettingsPanel.tsx:79-83](), [frontend/components/settings/SystemSettingsTab.tsx:1-7]() |
 | `orchestrator` | `SystemLLMSettingsTab` | Orchestrator configuration component; supplied code shows LLM, soul/personality, heartbeat, and HARNESS sections [frontend/components/settings/SettingsPanel.tsx:7](), [frontend/components/settings/SystemLLMSettingsTab.tsx:5-13](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]() |
-| `api-keys` | `ApiKeysSettingsTab` | API keys tab is imported and registered [frontend/components/settings/SettingsPanel.tsx:9](), [frontend/components/settings/SettingsPanel.tsx:84-87]() |
+| `api-keys` | `ApiKeyManager` | The workspace's own API keys (widget and server keys), hosted only [frontend/components/settings/SettingsPanel.tsx]() |
+| `models` | `ModelsTab` | Model provider keys and models, both editions: the header, the agents that cannot run (only when there are any), the default model, the providers (`ApiKeysSettingsTab`), the owner's limit and all models [frontend/components/settings/models/models-tab.tsx]() |
 | `webhooks` | `WebhooksSettingsTab` | Webhooks tab is imported and registered; panel comments identify it as hosted-only [frontend/components/settings/SettingsPanel.tsx:8](), [frontend/components/settings/SettingsPanel.tsx:28-39](), [frontend/components/settings/SettingsPanel.tsx:83-86]() |
 | `channels` | `ChannelsSettingsTab` | Channels tab is imported and registered; panel comments state that channels are available in local edition [frontend/components/settings/SettingsPanel.tsx:10](), [frontend/components/settings/SettingsPanel.tsx:35-39](), [frontend/components/settings/SettingsPanel.tsx:87-90]() |
 | `notifications` | `NotificationsSettingsTab` | Notifications tab is imported and registered [frontend/components/settings/SettingsPanel.tsx:13](), [frontend/components/settings/SettingsPanel.tsx:87-90]() |
@@ -213,17 +214,17 @@ Sources: [orchestrator/core/llm/manager.py:40-67](), [orchestrator/core/llm/mana
 
 The manager distinguishes strict and lenient setting reads. `read_system_setting()` returns the stored value or `None` and allows read failures to propagate; `get_system_setting()` catches read failures and returns the supplied default [orchestrator/core/llm/manager.py:70-120](). Provider credentials are resolved through `get_credential_data()`, which is cached with a five-minute TTL; its documented resolution strategy checks settings mappings, naming patterns, credential types, and environment variables [orchestrator/core/llm/manager.py:156-179]().
 
-The `SystemLLMSettingsTab` frontend component composes `OrchestratorLLMSection`, `OrchestratorSoulSection`, `OrchestratorHeartbeatSection`, and `HarnessSettingsSection`. It loads standalone LLM form data and orchestrator configuration through hooks, obtains model options for the configured provider, and exposes separate save handling for LLM and orchestrator settings [frontend/components/settings/SystemLLMSettingsTab.tsx:1-31](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]().
+The `SystemLLMSettingsTab` frontend component composes `OrchestratorLLMSection`, `OrchestratorSoulSection`, `OrchestratorHeartbeatSection`, and `HarnessSettingsSection`. It loads standalone LLM form data and orchestrator configuration through hooks, and exposes separate save handling for LLM and orchestrator settings; Auto's model is the closed model field (`AutoModelField` in `OrchestratorLLMSection`), which opens the model popup [frontend/components/settings/SystemLLMSettingsTab.tsx:1-31](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]().
 
 Sources: [orchestrator/core/llm/manager.py:70-179](), [frontend/components/settings/SystemLLMSettingsTab.tsx:1-31](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]()
 
 ---
 
-## 5. API keys, Model keys, Credentials, Webhooks, Channels, Notifications, and Widget SDK
+## 5. API keys, Models, Credentials, Webhooks, Channels, Notifications, and Widget SDK
 
-**API keys** (`api-keys`, hosted only) holds the workspace's own keys through `ApiKeyManager`: public keys for the widget in a web page, and server keys for a product's backend. **Model keys** (`model-keys`, both editions) holds the person's own model-provider keys (BYOK) through `ApiKeysSettingsTab`.
+**API keys** (`api-keys`, hosted only) holds the workspace's own keys through `ApiKeyManager`: public keys for the widget in a web page, and server keys for a product's backend. **Models** (`models`, both editions; PRD-287 §4.5) is `ModelsTab` (`components/settings/models/`): how many models from how many providers (a system admin also sees when the list was last updated and Update list), the agents that cannot run with a one-press fix (drawn only when there are any; `GET /api/models/agents/cannot-run`, `POST /api/models/agents/move`), the default model (Auto's model, the same setting as Auto's settings), the providers (`ApiKeysSettingsTab`: one block each with key state, who pays, the model count, the key row, Add key, Replace and, for Azure, the deployments), "Limit this workspace to chosen models" (off by default; `/api/models/limit/*`) and all models (the model popup's list, read only; `?model=` opens one). An old `?tab=model-keys` link lands on `models`.
 
-The panel registers separate tabs for API keys, model keys, credentials, webhooks, channels, notifications, and Widget SDK. The supplied code establishes their component names and edition visibility, but does not include the implementations of the corresponding API-key, webhook, channel, notification, or widget components [frontend/components/settings/SettingsPanel.tsx:3-15](), [frontend/components/settings/SettingsPanel.tsx:59-97]().
+The panel registers separate tabs for API keys, models, credentials, webhooks, channels, notifications, and Widget SDK. The supplied code establishes their component names and edition visibility, but does not include the implementations of the corresponding API-key, webhook, channel, notification, or widget components [frontend/components/settings/SettingsPanel.tsx:3-15](), [frontend/components/settings/SettingsPanel.tsx:59-97]().
 
 The credentials API uses `CredentialStore` through a dependency provider and exposes credential-type listing. The API code describes credential types as schemas used for dynamic form generation. Credential access is workspace-scoped: `_check_credential_workspace()` rejects a credential with a mismatched workspace, and denies a null-workspace credential to non-admin callers except for the specified API-key lane [orchestrator/api/credentials.py:33-37](), [orchestrator/api/credentials.py:53-56](), [orchestrator/api/credentials.py:66-84](), [orchestrator/api/credentials.py:90-109]().
 
@@ -235,7 +236,8 @@ The workspace endpoint returns a computed `webhook_url` based on the workspace w
 
 ```mermaid
 flowchart LR
-  SettingsPanel["SettingsPanel"] --> ApiKeysTab["ApiKeysSettingsTab"]
+  SettingsPanel["SettingsPanel"] --> ApiKeysTab["ApiKeyManager"]
+  SettingsPanel --> ModelsTab["ModelsTab"]
   SettingsPanel --> CredentialsTab["CredentialsTab"]
   SettingsPanel --> WebhooksTab["WebhooksSettingsTab"]
   SettingsPanel --> ChannelsTab["ChannelsSettingsTab"]

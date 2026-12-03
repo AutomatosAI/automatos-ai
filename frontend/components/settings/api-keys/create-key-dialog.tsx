@@ -20,6 +20,7 @@ import {
   KeyNameField,
   KeyPermissionsField,
   KeyTypeField,
+  ModelAllowListField,
   RateLimitField,
 } from "./create-key-fields";
 import { useCreateKey, useCreateKeyForm } from "./use-create-key";
@@ -71,6 +72,9 @@ export function CreateKeyDialog({ open, setOpen, onCreated, refresh }: CreateKey
 
           {/* Allowed Domains (public keys only) */}
           {form.formKeyType === "public" && <AllowedDomainsField form={form} />}
+
+          {/* Allowed models (server keys only; PRD-287 US-408) */}
+          {form.formKeyType === "server" && <ModelAllowListField form={form} />}
 
           {/* Rate Limit */}
           <RateLimitField form={form} />

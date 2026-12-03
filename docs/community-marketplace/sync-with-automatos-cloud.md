@@ -543,7 +543,7 @@ the same page under a slim header, reading only the public routes (`components/m
 - **What a visitor sees:** the same page, read-only. The item and install counts (`/counts`), the Featured hero and
   rail and a **Popular** strip in place of the personal "Recommended for You" (`/featured`), the Themes storefront
   from the catalogue, with its web and phone screenshots, and the other tabs (Packages, Agents,
-  Playbooks, LLMs, and Capabilities' plugins and skills) from `GET /api/public/marketplace/<type>`, which answers
+  Playbooks, and Capabilities' plugins and skills) from `GET /api/public/marketplace/<type>`, which answers
   each type's approved Marketplace rows with display fields only. Nothing a workspace holds is shown: no installed
   marks, no update badges, no Publish form, no admin approve or reject, no GitHub import.
 - **The header:** the Automatos logo and **Studio** (both back to the Studio product site), **Sign in** and

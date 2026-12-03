@@ -7,7 +7,7 @@
  * never resolves, but it still appears here — marked Inactive, with Test
  * still reachable — instead of looking like no key was ever saved.
  */
-import { Loader2, TestTube, Trash2 } from 'lucide-react'
+import { Loader2, RefreshCw, TestTube, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -18,7 +18,7 @@ import { OWN_SERVER_PROVIDER } from './own-server/own-server-types'
 
 type ActiveSource = 'byok' | 'platform' | 'managed' | 'none'
 
-interface ApiKeyProviderRowProps {
+export interface ApiKeyProviderRowProps {
   provider: ProviderOption
   keys: ApiKeyOut[]
   byokOn: boolean
@@ -29,6 +29,13 @@ interface ApiKeyProviderRowProps {
   onToggleByok: (enabled: boolean) => void
   onTest: (id: number) => void
   onDelete: (key: ApiKeyOut) => void
+  /** Settings → Models' Replace (PRD-287 §4.5): offered only when given. */
+  onReplace?: () => void
+  /**
+   * Whether the person may manage keys. Without it the row shows the key's state and draws no switch,
+   * Test or Delete: the server refuses them. Settings' own list passes nothing: every control stays.
+   */
+  canManage?: boolean
 }
 
 const SOURCE_BADGE: Record<ActiveSource, { label: string; className: string }> = {
@@ -70,6 +77,8 @@ export function ApiKeyProviderRow({
   onToggleByok,
   onTest,
   onDelete,
+  onReplace,
+  canManage = true,
 }: ApiKeyProviderRowProps) {
   const key = keys[0]
   const hasKey = !!key
@@ -88,12 +97,14 @@ export function ApiKeyProviderRow({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium w-24">{provider.label}</span>
-          <Switch
-            checked={byokOn}
-            onCheckedChange={onToggleByok}
-            disabled={toggleDisabled}
-            aria-label={`Use your ${provider.label} key`}
-          />
+          {canManage && (
+            <Switch
+              checked={byokOn}
+              onCheckedChange={onToggleByok}
+              disabled={toggleDisabled}
+              aria-label={`Use your ${provider.label} key`}
+            />
+          )}
           <Badge
             variant={activeSource === 'none' ? 'secondary' : undefined}
             className={`text-xs ${badge.className}`}
@@ -125,29 +136,38 @@ export function ApiKeyProviderRow({
                 Inactive
               </Badge>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0"
-              disabled={testing || locked}
-              onClick={() => onTest(key.id)}
-              title="Test key"
-            >
-              {testing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <TestTube className="h-3.5 w-3.5" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-              onClick={() => onDelete(key)}
-              title="Delete key"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+            {canManage && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0"
+                disabled={testing || locked}
+                onClick={() => onTest(key.id)}
+                title="Test key"
+              >
+                {testing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <TestTube className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            )}
+            {onReplace && (
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onReplace} title="Replace key">
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {canManage && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                onClick={() => onDelete(key)}
+                title="Delete key"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
           </div>
         )}
       </div>

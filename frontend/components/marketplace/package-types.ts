@@ -59,6 +59,8 @@ export interface InstallRegistration {
   name: string
   status: string
   workspace_owned: boolean
+  /** The plain sentence a model's answer gives: the model an agent copy was given, or what a model member needs (PRD-287 US-404). */
+  message?: string | null
 }
 
 /** The install response — a success manifest, or an honest non-install payload
@@ -98,6 +100,13 @@ export const MEMBER_TYPE_LABELS: Record<string, { singular: string; plural: stri
   plugin: { singular: 'Plugin', plural: 'Plugins' },
   llm: { singular: 'LLM', plural: 'LLMs' },
 }
+
+/**
+ * PRD-287 (D4): a package that lists a model installs nothing for it. The member list still names
+ * the model, with this line: the model runs once the workspace has a key for its provider.
+ */
+export const MODEL_MEMBER_TYPE: MemberType = 'llm'
+export const MODEL_MEMBER_NOTE = 'Needs a key for its provider. This package does not install it.'
 
 export function memberRef(m: PackageMember): string {
   return String(m.ref ?? m.id ?? m.slug ?? '')

@@ -26,10 +26,15 @@ def _cascade(deps=None, warnings=None, cloned_items=None):
     return r
 
 
+# The model a new copy was given: reported, never installed (PRD-287 US-404).
+ON_TEMPLATE = {"type": "model", "name": "gpt-4o", "status": "template_model", "agent_id": 500,
+               "message": "Installed on OpenAI gpt-4o, the template's model."}
+
+
 def _agent_a_deps():
-    # D2: agent A = 3 tools (plugins) + 2 skills + 1 LLM.
+    # D2: agent A = 3 tools (plugins) + 2 skills + the model it was given.
     return [
-        {"type": "model", "name": "gpt-4o", "status": "installed"},
+        dict(ON_TEMPLATE),
         {"type": "skill", "name": "s1", "status": "installed"},
         {"type": "skill", "name": "s2", "status": "installed"},
         {"type": "plugin", "name": "p1", "status": "installed"},
@@ -61,9 +66,9 @@ def test_install_agent_registers_full_closure_of_seven(monkeypatch):
     _patch_agent_install(monkeypatch)
     m = asyncio.run(pi.install_marketplace_agent(db=None, workspace_id="ws", agent_ref="100"))
 
-    assert len(m.registrations) == 7  # agent + 1 LLM + 2 skills + 3 plugins
+    assert len(m.registrations) == 7  # agent + its model's answer + 2 skills + 3 plugins
     assert len(m.by_type("agent")) == 1
-    assert len(m.by_type("llm")) == 1
+    assert [(r.status, r.message) for r in m.by_type("llm")] == [("template_model", ON_TEMPLATE["message"])]
     assert len(m.by_type("skill")) == 2
     assert len(m.by_type("plugin")) == 3
 
@@ -72,7 +77,7 @@ def test_every_registration_is_workspace_owned(monkeypatch):
     _patch_agent_install(monkeypatch)
     m = asyncio.run(pi.install_marketplace_agent(db=None, workspace_id="ws", agent_ref="100"))
     assert all(r.workspace_owned for r in m.registrations)  # D3
-    assert len(m.added) == 7  # all newly registered on first install
+    assert len(m.added) == 6  # all newly registered on first install; the model's answer adds nothing
 
 
 def test_unknown_marketplace_agent_raises(monkeypatch):
@@ -89,8 +94,7 @@ def test_unknown_marketplace_agent_raises(monkeypatch):
 def test_reinstall_reuses_clone_and_adds_nothing(monkeypatch):
     existing = SimpleNamespace(id=500, name="Agent A")
     # cascade on re-install reports everything already present
-    already = [
-        {"type": "model", "name": "gpt-4o", "status": "already_installed"},
+    already = [  # a reused copy keeps its model: the cascade reports none (PRD-287 US-404)
         {"type": "skill", "name": "s1", "status": "already_installed"},
         {"type": "plugin", "name": "p1", "status": "already_installed"},
     ]
@@ -111,7 +115,7 @@ def test_reinstall_reuses_clone_and_adds_nothing(monkeypatch):
 
 def test_oauth_tool_becomes_required_connect(monkeypatch):
     cascade = _cascade([
-        {"type": "model", "name": "gpt-4o", "status": "installed"},
+        dict(ON_TEMPLATE),
         {"type": "tool", "name": "SHOPIFY", "status": "assigned", "oauth_required": True},
     ])
     _patch_agent_install(monkeypatch, cascade=cascade)
@@ -127,13 +131,17 @@ def test_oauth_tool_becomes_required_connect(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_absorb_maps_model_to_llm_and_dedups():
+def test_absorb_maps_model_to_llm_one_row_per_agent_copy():
     m = InstallManifest()
     pi._absorb_cascade(m, _cascade([
-        {"type": "model", "name": "gpt-4o", "status": "installed"},
-        {"type": "model", "name": "gpt-4o", "status": "installed"},  # dup
+        dict(ON_TEMPLATE),
+        dict(ON_TEMPLATE),  # dup: the same copy's answer
+        {**ON_TEMPLATE, "agent_id": 501, "status": "workspace_default", "message": "Installed on the default."},
     ]))
-    assert len(m.by_type("llm")) == 1  # model→llm, deduped
+    rows = m.by_type("llm")
+    assert [(r.ref, r.status) for r in rows] == [("agent:500", "template_model"), ("agent:501", "workspace_default")]
+    assert m.added == []  # an agent's model answer installs nothing
+    assert m.to_dict()["registrations"][1]["message"] == "Installed on the default."
 
 
 # --------------------------------------------------------------------------- #

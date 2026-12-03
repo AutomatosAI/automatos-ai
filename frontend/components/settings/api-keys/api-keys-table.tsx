@@ -14,9 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import type { Permission, SdkApiKey } from "./api-key-types";
 import { formatDate, formatRelative, getKeyStatus } from "./api-key-format";
+import { EDIT_KEY_MODELS, KEY_MODELS_COLUMN, keyModelsText } from "./key-models-copy";
 
 // ---------------------------------------------------------------------------
 // Permissions cell
@@ -60,16 +61,47 @@ function PermissionBadges({ permissions }: { permissions: Permission[] }) {
 }
 
 // ---------------------------------------------------------------------------
+// Allowed models cell (PRD-287 US-408)
+// ---------------------------------------------------------------------------
+
+/**
+ * How many models a server key's requests may name ("None" when it names none), and, for someone who may
+ * manage keys (`onEditModels` set), the "Edit allowed models" button on an active server key.
+ */
+function KeyModelsCell({ apiKey: key, onEditModels }: { apiKey: SdkApiKey; onEditModels?: (key: SdkApiKey) => void }) {
+  const editable = !!onEditModels && key.key_type === "server" && key.is_active;
+  return (
+    <div className="flex items-center gap-1 text-xs text-muted-foreground" data-testid="key-models">
+      <span>{keyModelsText(key)}</span>
+      {editable && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 w-7 p-0"
+          onClick={() => onEditModels?.(key)}
+          title={EDIT_KEY_MODELS}
+          aria-label={`${EDIT_KEY_MODELS}: ${key.name}`}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Row
 // ---------------------------------------------------------------------------
 
 interface ApiKeyRowProps {
   apiKey: SdkApiKey;
   onRevoke: (key: SdkApiKey) => void;
+  /** Set only for someone who may manage keys. */
+  onEditModels?: (key: SdkApiKey) => void;
 }
 
 /** One key's row; the revoke button is disabled once the key is inactive. */
-function ApiKeyRow({ apiKey: key, onRevoke }: ApiKeyRowProps) {
+function ApiKeyRow({ apiKey: key, onRevoke, onEditModels }: ApiKeyRowProps) {
   const status = getKeyStatus(key);
   return (
     <TableRow>
@@ -95,6 +127,9 @@ function ApiKeyRow({ apiKey: key, onRevoke }: ApiKeyRowProps) {
       </TableCell>
       <TableCell>
         <PermissionBadges permissions={key.permissions} />
+      </TableCell>
+      <TableCell>
+        <KeyModelsCell apiKey={key} onEditModels={onEditModels} />
       </TableCell>
       <TableCell className="text-xs text-muted-foreground">
         {formatDate(key.created_at)}
@@ -130,8 +165,15 @@ function ApiKeyRow({ apiKey: key, onRevoke }: ApiKeyRowProps) {
 // Table
 // ---------------------------------------------------------------------------
 
+interface ApiKeysTableProps {
+  keys: SdkApiKey[];
+  onRevoke: (key: SdkApiKey) => void;
+  /** Opens a server key's allowed models to change them; left out for someone who may not manage keys. */
+  onEditModels?: (key: SdkApiKey) => void;
+}
+
 /** The keys table; `onRevoke` asks to confirm revoking a key. */
-export function ApiKeysTable({ keys, onRevoke }: { keys: SdkApiKey[]; onRevoke: (key: SdkApiKey) => void }) {
+export function ApiKeysTable({ keys, onRevoke, onEditModels }: ApiKeysTableProps) {
   return (
     <div className="rounded-md border border-border/40">
       <Table>
@@ -141,6 +183,7 @@ export function ApiKeysTable({ keys, onRevoke }: { keys: SdkApiKey[]; onRevoke: 
             <TableHead>Key</TableHead>
             <TableHead>Type</TableHead>
             <TableHead>Permissions</TableHead>
+            <TableHead>{KEY_MODELS_COLUMN}</TableHead>
             <TableHead>Created</TableHead>
             <TableHead>Last Used</TableHead>
             <TableHead>Status</TableHead>
@@ -149,7 +192,7 @@ export function ApiKeysTable({ keys, onRevoke }: { keys: SdkApiKey[]; onRevoke: 
         </TableHeader>
         <TableBody>
           {keys.map((key) => (
-            <ApiKeyRow key={key.id} apiKey={key} onRevoke={onRevoke} />
+            <ApiKeyRow key={key.id} apiKey={key} onRevoke={onRevoke} onEditModels={onEditModels} />
           ))}
         </TableBody>
       </Table>
