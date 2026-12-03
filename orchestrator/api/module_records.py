@@ -18,7 +18,8 @@ The writes' member gate is ``members:read``, which every role holds: the real de
 keys (§11.1's ``keys``, D16), made in the handler, which answers 403 with a sentence. ``DELETE /records``
 is the owner's (``workspace:delete``, owner only), after the fresh sign-in check, and no key reaches it.
 
-A refusal from the store maps to 422 (``data``), 409 (``kept``, ``export``) or 404 (``missing``). Each
+A refusal from the store maps to 422 (``data``), 409 (``kept``, ``export``) or 404 (``missing``). Nobody
+filters, counts or sorts on a sensitive field: the store's parser refuses it as ``data`` (422). Each
 write commits once, here, after the store has added the record and its audit row. Plain ``def`` routes:
 FastAPI runs them in its threadpool, off the event loop. Every read and write is scoped to the caller's
 workspace.
@@ -29,7 +30,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -52,7 +53,7 @@ from services.module_host.ids import is_module_id
 from services.module_host.packages import package_of
 from services.module_host.records.access import (
     FORBIDDEN, NOT_FOUND, UNKNOWN_MODULE, Caller, Decision, holds_change, may_change, may_delete_all, may_export,
-    may_filter, may_reach, may_read_type, sees_sensitive, write_block,
+    may_reach, may_read_type, sees_sensitive, write_block,
 )
 from services.module_host.records.declared import EMPTY, Action, Declared, RecordType, declared_for
 from services.module_host.records.export import delete_all, export_page, exported_at
@@ -221,13 +222,6 @@ def _where(request: Request) -> Dict[str, str]:
             if name.startswith(WHERE_PREFIX)}
 
 
-def _enforce_hidden(target: Target, record_type: RecordType, where: Mapping[str, Any], sort: Optional[str]) -> None:
-    """403 naming the field when a caller not served the type's sensitive values filters or sorts on one, or on a
-    name that resolves to no declared field: asked on what the store's parser resolved, so the two never differ."""
-    sees = sees_sensitive(target.caller, target.module_id, record_type.change_key)
-    _enforce(may_filter(record_type, tuple(where), sort, sees))
-
-
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value is not None else None
 
@@ -282,10 +276,6 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
     target, record_type = _readable(db, ctx, module_id, type)
     try:
         query = parse_query(record_type, dict(request.query_params))
-    except RecordRefused as refusal:
-        raise _refusal(db, refusal) from None
-    _enforce_hidden(target, record_type, query.where, query.sort)
-    try:
         page = list_records(db, ctx.workspace_id, module_id, record_type, query)
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
@@ -297,12 +287,11 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
 def count_module_records(module_id: str, type: str, request: Request, ctx: RequestContext = Depends(READ_CALLER),
                          db: Session = Depends(get_db)) -> Dict[str, Any]:
     """How many of the type's records match the ``where.<field>`` filters."""
-    target, record_type = _readable(db, ctx, module_id, type)
+    _, record_type = _readable(db, ctx, module_id, type)
     try:
         where = parse_where(record_type, _where(request))
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
-    _enforce_hidden(target, record_type, where, None)
     return {"count": count_records(db, ctx.workspace_id, module_id, record_type, where)}
 
 
