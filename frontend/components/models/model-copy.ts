@@ -138,3 +138,11 @@ export function upTo(max: number): string {
 export function chosenCount(count: number, max: number | null): string {
   return max ? `${count} of ${max} chosen` : `${count} chosen`
 }
+
+// An allowed-model list on a screen (D15: a lean agent's, a server key's)
+export const CHOOSE_MODELS = 'Choose models'
+export const DONE_CHOOSING = 'Done'
+
+export function routeText(modelId: string, provider: string): string {
+  return `${modelId} on ${provider}`
+}

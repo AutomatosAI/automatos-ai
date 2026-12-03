@@ -84,6 +84,7 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-details.tsx` | A model's details, facts only. |
 | `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |
 | `model-multi-picker.tsx` | The several-at-once form. |
+| `allowed-models-field.tsx` | An allowed-model list on a screen (D15: a lean agent's, a server key's): the list, and "Choose models" opening the several-at-once form in place, loaded only then. |
 | `pick-scope.ts` | What the several-at-once form offers when adding to a list: `hide` and `tickableReason`. |
 | `pick-mode.ts` | One, many, or `READ_ONLY` (the list read in a page: Settings → Models' All models); what is picked; the arrow-key walk. |
 

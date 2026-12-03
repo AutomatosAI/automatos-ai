@@ -73,6 +73,15 @@ function expiresAt(formExpiry: ExpiryOption): Pick<CreateKeyPayload, "expires_at
   return { expires_at: exp.toISOString() };
 }
 
+/** A server key's allowed models (PRD-287 US-408), as `{ provider, model_id }`; none chosen, or a public key, sends none. */
+function modelAllowList(
+  formKeyType: KeyType,
+  routes: CreateKeyFormValues["formModelAllowList"],
+): Pick<CreateKeyPayload, "model_allow_list"> {
+  if (formKeyType !== "server" || routes.length === 0) return {};
+  return { model_allow_list: routes.map((route) => ({ provider: route.provider, model_id: route.model_id })) };
+}
+
 /** The request body for a new key, from the form as it stands (fields in the API's order). */
 export function buildCreatePayload(values: CreateKeyFormValues): CreateKeyPayload {
   return {
@@ -82,5 +91,6 @@ export function buildCreatePayload(values: CreateKeyFormValues): CreateKeyPayloa
     ...allowedDomains(values.formKeyType, values.formDomains),
     ...rateLimit(values.formRateLimit),
     ...expiresAt(values.formExpiry),
+    ...modelAllowList(values.formKeyType, values.formModelAllowList),
   };
 }

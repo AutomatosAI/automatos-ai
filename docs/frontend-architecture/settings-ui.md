@@ -281,6 +281,8 @@ Sources:
 
 The full key is shown once, when it is created, and creating one needs step-up.
 
+A server key can be given the models a request through it may ask a lean agent for (PRD-287 US-408): "Models a request may ask for" in the create form opens the several-at-once model form and sends `model_allow_list`. The list is set when the key is made: the key list does not return it and no route changes it. A lean agent's own list is on its Model tab, under the runtime profile.
+
 Sources:
 * [frontend/components/settings/ApiKeyManager.tsx]()
 * [frontend/components/settings/api-keys/]()

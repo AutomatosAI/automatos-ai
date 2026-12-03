@@ -2,6 +2,7 @@
  * Types and option lists for the SDK API Keys surface (Settings › API keys).
  * Mirrors the `/api/api-keys` request and response shapes in orchestrator/api/api_keys.py.
  */
+import type { ModelRoute } from "@/components/models/model-types";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -60,6 +61,12 @@ export interface CreateKeyPayload {
   allowed_domains?: string[];
   rate_limit_requests?: number | null;
   expires_at?: string | null;
+  /**
+   * PRD-274, PRD-287 US-408: the models a request through a server key may ask a lean agent for, as
+   * `{ provider, model_id }`; each must be on the agent's own list too. Set only when the key is made:
+   * no route reads or changes it afterwards.
+   */
+  model_allow_list?: ModelRoute[];
 }
 
 export interface CreateKeyResponse {
@@ -79,6 +86,8 @@ export interface CreateKeyFormValues {
   formDomains: string;
   formRateLimit: string;
   formExpiry: ExpiryOption;
+  /** A server key's allowed models (PRD-287 US-408); a public key sends none. */
+  formModelAllowList: ModelRoute[];
 }
 
 /** A key's status badge: its label, the Badge variant and the token colours. */
