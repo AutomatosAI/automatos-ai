@@ -63,7 +63,7 @@ def _the_callers(db: Session, ctx: RequestContext, watch: Any, *, runs: bool = F
     try:
         return the_callers_watch(db, ctx, watch, runs=runs)
     except NotTheirs:
-        raise HTTPException(status_code=404, detail="Watch not found")
+        raise HTTPException(status_code=404, detail="Watch not found") from None
 
 
 def _committed(db: Session, ctx: RequestContext, change: Optional[RoomChange], watch_id: str) -> None:
