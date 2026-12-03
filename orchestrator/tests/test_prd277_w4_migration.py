@@ -55,7 +55,7 @@ PART_2 = "prd277_w4b_step_up_20261120"
 PART_2_COLUMNS = ("step_up_session_id",)
 # Wave 6 part 2 (US-603) adds four more: what a phone's start asked for.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 PHONE_COLUMNS = ("phone_app_link", "phone_code_challenge", "phone_install_id", "phone_platform")
 TABLE = "oidc_pending_sign_ins"
 COLUMNS = ("id", "state_hash", "nonce_hash", "binding_hash", "client_hash", "code_verifier", "return_to", "created_at",

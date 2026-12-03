@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  DEFAULT_HEARTBEAT, INTERVAL_OPTIONS, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, heartbeatConfigOf, heartbeatPayload,
+  DEFAULT_HEARTBEAT, INTERVAL_OPTIONS, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, heartbeatConfigOf,
   intervalOptionsFor, reportChoiceOf, sameHeartbeat, withHeartbeatField,
 } from '../heartbeat-model'
 
@@ -27,9 +27,11 @@ describe('the interval choices', () => {
 })
 
 describe('heartbeatConfigOf', () => {
-  it('lays the read over the defaults and keeps channel_id', () => {
+  it('lays the read over the defaults and leaves out a key the API no longer answers (channel_id)', () => {
     const config = heartbeatConfigOf({ enabled: true, interval_minutes: 30, channel_id: 'C01', report_to: 'slack' })
-    expect(config).toMatchObject({ enabled: true, interval_minutes: 30, channel_id: 'C01', prompt: '' })
+    expect(config).toMatchObject({ enabled: true, interval_minutes: 30, report_to: 'slack', prompt: '' })
+    expect(config).not.toHaveProperty('channel_id')
+    expect(Object.keys(config).sort()).toEqual(Object.keys(DEFAULT_HEARTBEAT).sort())
   })
 
   it('keeps the default for a field of the wrong type, and for a non-object', () => {
@@ -38,19 +40,13 @@ describe('heartbeatConfigOf', () => {
   })
 })
 
-describe('sameHeartbeat and the payload', () => {
-  it('compares drawn fields only and is clean again when a change is put back', () => {
-    const base = heartbeatConfigOf({ enabled: true, channel_id: 'C01' })
+describe('sameHeartbeat', () => {
+  it('compares every field and is clean again when a change is put back', () => {
+    const base = heartbeatConfigOf({ enabled: true })
     const changed = withHeartbeatField(base, 'prompt', 'check')
     expect(sameHeartbeat(base, changed)).toBe(false)
     expect(sameHeartbeat(base, withHeartbeatField(changed, 'prompt', ''))).toBe(true)
-    expect(sameHeartbeat(base, { ...base, channel_id: 'other' })).toBe(true)
-  })
-
-  it('sends the stored channel_id as read', () => {
-    const saved = heartbeatConfigOf({ channel_id: 'C01' })
-    const draft = withHeartbeatField(saved, 'enabled', true)
-    expect(heartbeatPayload(draft, saved)).toEqual({ ...saved, enabled: true })
+    expect(sameHeartbeat(base, withHeartbeatField(base, 'webhook_url', 'https://example.test/hook'))).toBe(false)
   })
 })
 

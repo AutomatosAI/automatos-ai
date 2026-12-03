@@ -41,7 +41,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
 CHILD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
-HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
+HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"

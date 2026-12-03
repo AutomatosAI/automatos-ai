@@ -511,7 +511,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # the agent_asks table; the guard follows it.
     agent_asks = (versions / "prd289_w2_agent_asks_20261203.py").read_text()
     assert 'down_revision = "prd289_w4_room_mute_20261203"' in agent_asks
-    assert 'EXPECTED_HEAD = "prd289_w2_agent_asks_20261203"' in guard
+    # 2026-12-03 (PRD-291 Wave 3, US-304): prd291_w3_agents_unmapped_columns_20261203 chains onto the agent
+    # asks revision — the three agents columns no model maps, dropped IF EXISTS; the guard follows it.
+    agent_columns = (versions / "prd291_w3_agents_unmapped_columns_20261203.py").read_text()
+    assert 'down_revision = "prd289_w2_agent_asks_20261203"' in agent_columns
+    assert 'EXPECTED_HEAD = "prd291_w3_agents_unmapped_columns_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

@@ -9,7 +9,6 @@ import logging
 from core.database.database import get_db
 from core.utils.background_tasks import launch_guarded, on_the_event_loop
 from services.agent_availability import with_unavailable
-from core.models import PriorityLevel
 from core.models import Agent, Skill, Pattern, agent_skills
 # New cache tables (rewrite)
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
@@ -354,9 +353,6 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
         ).model_dump() for skill in agent.skills] if agent.skills else [],
         tools=tools,
         plugins=plugins,
-        priority_level=getattr(agent, 'priority_level', 'medium') or 'medium',
-        max_concurrent_tasks=getattr(agent, 'max_concurrent_tasks', 5) or 5,
-        auto_start=getattr(agent, 'auto_start', False) or False,
         tags=_normalize_tags(agent.tags) if getattr(agent, 'tags', None) else [],
         created_at=agent.created_at,
         updated_at=agent.updated_at or agent.created_at,
@@ -669,7 +665,7 @@ def _list_agents_scope(ctx: RequestContext):
 
 
 def _list_agents_filtered(query, status: Optional[AgentStatus], agent_type: Optional[AgentType],
-                          priority_level: Optional[PriorityLevel], search: Optional[str]):
+                          search: Optional[str]):
     """The roster query with the list's filters applied, to workspace and system agents alike."""
     # Apply filters uniformly to all agents (workspace + system)
     if status:
@@ -677,9 +673,6 @@ def _list_agents_filtered(query, status: Optional[AgentStatus], agent_type: Opti
 
     if agent_type:
         query = query.filter(Agent.agent_type == agent_type.value)
-
-    if priority_level:
-        query = query.filter(Agent.priority_level == priority_level.value)
 
     if search:
         search_filter = or_(
@@ -697,7 +690,6 @@ def list_agents(
     limit: int = Query(100, ge=1, le=1000),
     status: Optional[AgentStatus] = None,
     agent_type: Optional[AgentType] = None,
-    priority_level: Optional[PriorityLevel] = None,
     search: Optional[str] = None,
     include_workspace_system: bool = Query(
         False,
@@ -730,7 +722,7 @@ def list_agents(
                 ~and_(Agent.is_system_agent.is_(True), Agent.workspace_id.isnot(None))
             )
 
-        query = _list_agents_filtered(query, status, agent_type, priority_level, search)
+        query = _list_agents_filtered(query, status, agent_type, search)
 
         # Deduplicate by id (system agents with workspace_id=NULL won't overlap,
         # but guard against edge cases) and apply pagination
@@ -876,9 +868,6 @@ def get_agent_status(agent_id: int, ctx: RequestContext = Depends(get_request_co
             "name": agent.name,
             "status": agent.status,
             "agent_type": agent.agent_type,
-            "priority_level": getattr(agent, 'priority_level', 'medium'),
-            "max_concurrent_tasks": getattr(agent, 'max_concurrent_tasks', 5),
-            "auto_start": getattr(agent, 'auto_start', False),
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
             "configuration": agent.configuration or {}

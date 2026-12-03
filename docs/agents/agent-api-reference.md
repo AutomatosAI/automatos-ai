@@ -37,7 +37,7 @@ Five routers share the `/api/agents` prefix:
 | Router | File | Holds |
 |---|---|---|
 | `agents` | `orchestrator/api/agents.py` | List, create, read, update and delete; skills; status; stats; types; the org chart; embeddings |
-| `agent-endpoints` | `orchestrator/api/agent_endpoints.py` | Performance, logs, capability test, the runtime's active agents and health, model configuration and model usage |
+| `agent-endpoints` | `orchestrator/api/agent_endpoints.py` | Performance, capability test, the runtime's active agents and health, model configuration and model usage |
 | `Agent Plugins` | `orchestrator/api/agent_plugins.py` | Plugin assignments and the assembled context |
 | `agents` | `orchestrator/api/agent_execute.py` | Starting an agent's run from a product's own server |
 | `agent-telemetry` | `orchestrator/api/missions.py` | An agent's mission history |
@@ -50,7 +50,7 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/api/agents/` | Lists the workspace's agents (`List[AgentResponse]`). Filters: `skip`, `limit`, `status`, `agent_type`, `priority_level`, `search`, `include_workspace_system` (adds the workspace's system agents, such as Auto, for task assignee pickers). Each agent carries `unavailable` when it cannot run now. |
+| GET | `/api/agents/` | Lists the workspace's agents (`List[AgentResponse]`). Filters: `skip`, `limit`, `status`, `agent_type`, `search`, `include_workspace_system` (adds the workspace's system agents, such as Auto, for task assignee pickers). Each agent carries `unavailable` when it cannot run now. |
 | POST | `/api/agents/` | Creates an agent (`AgentCreate`). It starts on the workspace's default model, the one Auto runs on, and is refused with 422 when the owner's limit is on and that model is off its list. |
 | POST | `/api/agents/bulk` | Creates several agents at once, by the same rules. |
 | GET | `/api/agents/{agent_id}` | One agent, with its skills, tools and session tool groups; `?groups=a,b` previews other groups. |
@@ -70,7 +70,6 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | PUT | `/api/agents/{agent_id}/model-config` | Saves the model and its settings (see Model configuration). |
 | GET | `/api/agents/{agent_id}/model-usage` | The agent's model usage. |
 | GET | `/api/agents/{agent_id}/performance` | The agent's performance figures (see below). |
-| GET | `/api/agents/{agent_id}/logs` | Entries for this agent read from stored workflow executions. No screen reads it. |
 | GET | `/api/agents/{agent_id}/mission-history` | The missions the agent took part in. |
 | POST | `/api/agents/{agent_id}/test-capabilities` | Runs capability tests on the agent. |
 | POST | `/api/agents/{agent_id}/execute` | Starts the agent's run from a product's own server (a server key with `agents:execute`). The run is a board task assigned to the agent; it answers 202. |
@@ -93,9 +92,9 @@ All three are in `orchestrator/core/models/core.py`.
 
 **`AgentUpdate`**: the same fields, all optional, plus `status` (`active`, `inactive` or `training`). An empty `team` clears it, and `reports_to_id: 0` clears the manager.
 
-**`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `priority_level`, `max_concurrent_tasks`, `auto_start`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (a session agent's skills that name tools its sessions cannot call) and `unavailable` (why the agent cannot run now, or null).
+**`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (a session agent's skills that name tools its sessions cannot call) and `unavailable` (why the agent cannot run now, or null).
 
-The `Agent` table model maps no `priority_level`, `max_concurrent_tasks` or `auto_start` column. The answer therefore always carries `medium`, `5` and `false`, and a list request with `?priority_level=` fails with 500. The same three appear in `GET /api/agents/{agent_id}/status`. No screen reads them.
+The list takes no priority filter: a request that still sends `?priority_level=` is answered as if it had not, since FastAPI ignores a query parameter the route does not declare. An agent has no priority, start-on-boot or task-limit setting.
 
 ### Status
 
@@ -141,9 +140,6 @@ The frontend calls them through `apiClient` (`frontend/lib/api-client.ts`) and t
     "total_tokens_used": 50000,
     "total_cost": 0.50,
     "total_requests": 100,
-    "average_memory_usage": 0,
-    "average_cpu_usage": 0,
-    "uptime_percentage": 99.8,
     "runtime": null,
     "llm_info": null,
     "raw_performance_metrics": {},
@@ -151,7 +147,7 @@ The frontend calls them through `apiClient` (`frontend/lib/api-client.ts`) and t
 }
 ```
 
-`average_memory_usage` and `average_cpu_usage` are always 0, and `uptime_percentage` is 99.8 for an agent the runtime reports active and 0 otherwise: nothing measures them. `overall_score` is 85 when the agent has no metrics. The Activity tab reads the success rate, task counts, average response time and usage; it does not read the three fixed values.
+`overall_score` is 85 when the agent has no metrics. The Activity tab reads the success rate, task counts, average response time and usage.
 
 ---
 

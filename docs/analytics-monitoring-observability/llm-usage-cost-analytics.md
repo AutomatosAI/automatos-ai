@@ -123,9 +123,9 @@ Sources: [orchestrator/api/llm_analytics.py:27-55](), [orchestrator/api/llm_anal
 
 `_agent_facts()` builds agent labels from the `Agent` table and falls back to a name stamped on usage rows for deleted agents. It groups calls by `agent_id`, `model_id`, and `provider`, then selects each agent’s dominant route by request count and token volume. [orchestrator/api/llm_analytics.py:58-102]()
 
-A separate agent endpoint, `GET /api/agents/{agent_id}/performance`, reads an agent within the request workspace and returns performance and model-usage fields. Its response includes task counts, success rate, response time, average tokens per task, total tokens, total cost, and total requests from `Agent.performance_metrics` and `Agent.model_usage_stats`. [orchestrator/api/agent_endpoints.py:118-180]()
+A separate agent endpoint, `GET /api/agents/{agent_id}/performance`, reads an agent within the request workspace and returns performance and model-usage fields. Its response includes task counts, success rate, response time, average tokens per task, total tokens, total cost, and total requests from `Agent.performance_metrics` and `Agent.model_usage_stats`. [orchestrator/api/agent_endpoints.py:42-118]()
 
-Sources: [orchestrator/api/llm_analytics.py:58-102](), [orchestrator/api/agent_endpoints.py:118-180]()
+Sources: [orchestrator/api/llm_analytics.py:58-102](), [orchestrator/api/agent_endpoints.py:42-118]()
 
 ### Diagram: Natural-Language Agent Cost Attribution to Code Entities
 

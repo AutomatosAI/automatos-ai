@@ -332,9 +332,6 @@ def seed_marketplace_agents_v2():
                     "tool_names": tool_names,
                     "tool_icons": tool_icons,
                     "skills": agent_config['skills'],
-                    "priority_level": "medium",
-                    "max_concurrent_tasks": 3,
-                    "auto_start": False,
                     "tags": agent_config['tags'],
                     "configuration": {}
                 }

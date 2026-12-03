@@ -39,7 +39,7 @@ VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w6b_phone_sign_in_20261121", "prd277_w4b_step_up_20261120"
 # PRD-286 Wave 2 (R2, R5) chains its one migration onto this revision: composio_connections 'added' rows.
 MOVE = "prd286_w2_added_to_disconnected_20261201"
-HEAD = "prd289_w2_agent_asks_20261203"  # PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("mobile_devices", "oidc_pending_sign_ins")
 DEVICE_COLUMNS = {"sign_in_challenge": 43, "sign_in_install_id": 128, "sign_in_app_link": 16,

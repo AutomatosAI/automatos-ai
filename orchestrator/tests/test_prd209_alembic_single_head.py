@@ -233,7 +233,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # (BOOLEAN NOT NULL DEFAULT false) and the push-type CHECK widened to room_mention.
 # 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto that — the agent_asks table
 # (an agent's ask of another agent in a room).
-EXPECTED_HEAD = "prd289_w2_agent_asks_20261203"
+# 2026-12-03 (PRD-291 Wave 3, US-304, D23): prd291_w3_agents_unmapped_columns_20261203 chains onto that —
+# agents.priority_level, agents.max_concurrent_tasks and agents.auto_start dropped IF EXISTS (no model
+# ever mapped them; a database create_all built never had them). No row is read or written.
+EXPECTED_HEAD = "prd291_w3_agents_unmapped_columns_20261203"
 
 
 def _literal(node: ast.AST):

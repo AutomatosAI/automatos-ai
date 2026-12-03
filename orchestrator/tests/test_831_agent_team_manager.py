@@ -107,7 +107,6 @@ def test_build_agent_response_carries_team_and_manager():
     agent = MagicMock()
     agent.id, agent.name, agent.description = 42, "Ops Bot", "desc"
     agent.agent_type, agent.status, agent.configuration = "chatbot", "active", {}
-    agent.priority_level, agent.max_concurrent_tasks, agent.auto_start = "medium", 5, False
     agent.tags, agent.created_by, agent.performance_metrics = [], "api", {}
     agent.created_at = agent.updated_at = datetime(2026, 1, 1)
     agent.model_config, agent.skills, agent.assigned_plugins = {}, [], []
