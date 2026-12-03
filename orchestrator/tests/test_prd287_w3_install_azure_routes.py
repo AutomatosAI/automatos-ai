@@ -84,7 +84,7 @@ def test_a_named_deployment_is_the_installs_and_borrows_its_models_facts(client,
     body = answer.json()
     assert (body["model_id"], body["serving_provider"], body["model_family"], body["display_name"]) == (
         NAME, AZURE, "gpt-4o", "Team GPT")
-    assert (body["is_installed"], body["key_available"]) == (False, True)
+    assert body["key_available"] is True and "is_installed" not in body
     (row,) = install_rows_named(db, NAME)
     assert (row.workspace_id, row.status, row.provider, row.external_id) == (None, own.ACTIVE, AZURE, NAME)
     assert (row.context_window, row.max_output_tokens) == (GPT_4O["context_length"], GPT_4O["max_completion_tokens"])

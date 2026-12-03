@@ -1,7 +1,7 @@
 """The model catalogue read the model popup uses (PRD-287 §4.3, US-301).
 
-``GET /api/marketplace/llm/catalog`` keeps its path, its filters, its paging and its order. This module
-adds what the popup needs, beside them:
+``GET /api/marketplace/llm/catalog`` keeps its path, its filters and its paging. This module adds what the
+popup needs, beside them:
 
 * **the new parameters** (``CatalogChoice``): what the model is chosen for (``purpose``), only what the
   workspace can call (``callable_only``), what it accepts (``accepts``, from ``input_modalities``), what
@@ -10,10 +10,15 @@ adds what the popup needs, beside them:
 * **under the install lock**, the lock's models and nothing else (``lock_clause``), and no providers block;
 * **each model judged** for the purpose asked (``services.model_choice``);
 * **the providers block** (``provider_groups``): every chat provider in the registry, as this workspace
-  can call it, with its key's state, how many models it has and what a key would add.
+  can call it, with its key's state, how many models it has and what a key would add;
+* **the order** (``catalog_order``), the same for every purpose: the providers this workspace can call
+  first, then each provider's suggested model, then the name; the route ends on the row id, so paging is
+  stable. The catalogue records no release date (``llm_models.release_date`` has no writer), so "newest"
+  is not a key.
 
 What one request reads, each once: the access answer (``services.provider_access``), the workspace's rows
-of the models on the page (``workspace_rows``), the workspace's own key states (``key_states``), and for
+of the models on the page (``workspace_rows``, for the quarantine), the workspace's own key states
+(``key_states``), and for
 Auto's seat the platform's two orchestrator lists. Nothing is read per model. Every read is scoped to the
 caller's workspace: the providers block describes that workspace only.
 """
@@ -22,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from sqlalchemy import String, and_, cast, or_, true
+from sqlalchemy import String, and_, case, cast, or_, true
 from sqlalchemy.orm import Session
 
 from core.llm import key_resolver
@@ -155,28 +160,33 @@ def narrowed(query: Any, read: CatalogRead) -> Any:
     return query
 
 
+def catalog_order(read: CatalogRead) -> Tuple[Any, ...]:
+    """The catalogue's order, the same for every purpose: the providers this workspace can call first (the
+    access answer already read, no query of its own), then each provider's suggested model, then the
+    display name. The route adds the row id last."""
+    callable_first = case((LLMModel.serving_provider.in_(sorted(read.callable_slugs)), 0), else_=1)
+    return callable_first, LLMModel.is_suggested.desc(), LLMModel.display_name.asc()
+
+
 def workspace_rows(db: Session, workspace_id: Any, model_ids: Sequence[int]) -> Dict[int, Any]:
     """The workspace's own rows (``workspace_models``) of the models on the page, by ``llm_models.id``, in
-    one query: whether each is added (``is_installed``) and its approval state (PRD-223)."""
+    one query: each row's approval state (PRD-223). A model with no row is not quarantined."""
     if not workspace_id or not model_ids:
         return {}
     rows = (
-        db.query(WorkspaceModel.model_id, WorkspaceModel.is_active, WorkspaceModel.approval_status,
-                 WorkspaceModel.approved_roles)
+        db.query(WorkspaceModel.model_id, WorkspaceModel.approval_status, WorkspaceModel.approved_roles)
         .filter(WorkspaceModel.workspace_id == workspace_id, WorkspaceModel.model_id.in_(list(model_ids)))
         .all()
     )
     return {row.model_id: row for row in rows}
 
 
-def judged(db: Session, workspace_id: Any, read: CatalogRead,
-           models: Sequence[Any]) -> Tuple[Dict[int, ModelChoice], FrozenSet[int]]:
-    """Each model on the page judged for the purpose asked, and the ids of those the workspace added."""
+def judged(db: Session, workspace_id: Any, read: CatalogRead, models: Sequence[Any]) -> Dict[int, ModelChoice]:
+    """Each model on the page judged for the purpose asked, by ``llm_models.id``."""
     rows = workspace_rows(db, workspace_id, [model.id for model in models])
     rules = ChoiceRules(purpose=read.choice.purpose, access=read.access, workspace_rows=rows,
                         auto_lists=auto_lists_for(read.choice.purpose), lock=read.lock)
-    installed = frozenset(model_id for model_id, row in rows.items() if row.is_active)
-    return {model.id: judge(model, rules) for model in models}, installed
+    return {model.id: judge(model, rules) for model in models}
 
 
 def key_states(db: Session, workspace_id: Any) -> Dict[str, str]:
@@ -221,6 +231,6 @@ def provider_groups(db: Session, workspace_id: Any, read: CatalogRead,
 
 __all__ = [
     "ABILITIES", "ACCEPTS", "CAN_JSON", "CAN_REASONING", "CAN_TOOLS", "CAN_VISION", "WHO_PAYS", "CatalogChoice",
-    "CatalogRead", "ProviderGroup", "judged", "key_states", "lock_clause", "narrowed", "prepare",
+    "CatalogRead", "ProviderGroup", "catalog_order", "judged", "key_states", "lock_clause", "narrowed", "prepare",
     "provider_groups", "workspace_rows",
 ]

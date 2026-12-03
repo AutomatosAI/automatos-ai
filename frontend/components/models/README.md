@@ -84,9 +84,10 @@ Tests are in `__tests__/`, over an apiClient double that answers the routes in t
 
 ## Known limits
 
-- The server orders the list by popularity, not callable providers first, so a page of sixty can
-  hold few of a provider's models. An open group then says how many are not loaded yet, with a
-  button that loads the next page.
+- The server orders the list the same for every purpose: the providers the workspace can call
+  first, then each provider's suggested model, then the name, then the row id (§4.3). Providers'
+  models still interleave by name, so a page of sixty can hold few of one provider's models. An open
+  group then says how many are not loaded yet, with a button that loads the next page.
 - The field finds its model by searching for its id (200 at most). When the exact id is not in an
   answer that did not hold every match, it says it could not check the model, never "retired".
 

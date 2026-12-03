@@ -46,8 +46,6 @@ from core.llm.model_policy_install import check_install_provider
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/models/azure", tags=["models"])
 
-NOT_INSTALLED = frozenset()  # an install's deployment is installed for no workspace: every one lists it
-
 
 def _who(ctx: RequestContext) -> str:
     user = getattr(ctx, "user", None)
@@ -80,7 +78,7 @@ def _callable(db: Session) -> FrozenSet[str]:
 
 def _row_out(row: Any, available: FrozenSet[str]) -> LLMModelOut:
     """The row as the workspace's deployments are sent (``LLMModelOut``)."""
-    return _model_to_out(row, NOT_INSTALLED, available)
+    return _model_to_out(row, available)
 
 
 def _install_row_or_404(db: Session, model_row_id: int) -> Any:

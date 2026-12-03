@@ -102,7 +102,7 @@ def test_a_role_list_without_autos_seat_bars_it_for_auto_only(world):
     assert for_auto["not_choosable_reason"] == {
         "code": "not_approved_for_auto", "message": _save_says(world, "vendor/kept", auto=True)}
     assert _reason(world, "vendor/kept", purpose="agent")["choosable"] is True
-    assert _reason(world, "vendor/kept")["is_installed"] is True
+    assert "is_installed" not in _reason(world, "vendor/kept")  # PRD-287 §4.3: the row bars, it lists nothing
 
 
 def test_the_platforms_orchestrator_quarantine_bars_it_for_auto_only(world, monkeypatch):

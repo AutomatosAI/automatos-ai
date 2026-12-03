@@ -541,18 +541,18 @@ def test_model_to_out_labels_the_route_free_and_missing_key():
 
     nv = _row(id=2, serving_provider="nvidia", sourcing="hosted_open",
               input_cost_per_1k_tokens=0, output_cost_per_1k_tokens=0)
-    out = _model_to_out(nv, installed_row_ids={2}, available_providers={"openrouter"})
+    out = _model_to_out(nv, available_providers={"openrouter"})
     assert out.serving_provider == "nvidia" and out.serving_provider_label == "NVIDIA"
     assert out.route_label == "Kimi K3 · NVIDIA"
     assert out.vendor == "moonshotai" and out.provider == "moonshotai"
     assert out.is_free and out.price_tier == "free"
-    assert out.is_installed is True
     assert out.key_available is False
+    assert not hasattr(out, "is_installed") and not hasattr(out, "install_count")  # PRD-287 §4.3
     assert "trial" in (out.terms_note or "").lower()
 
-    orr = _model_to_out(_row(), installed_row_ids=set(), available_providers={"openrouter"})
+    orr = _model_to_out(_row(), available_providers={"openrouter"})
     assert orr.route_label == "Kimi K3 · OpenRouter" and not orr.is_free
-    assert orr.price_tier == "mid" and orr.key_available is True and orr.is_installed is False
+    assert orr.price_tier == "mid" and orr.key_available is True
 
 
 # --------------------------------------------------------------------------- #

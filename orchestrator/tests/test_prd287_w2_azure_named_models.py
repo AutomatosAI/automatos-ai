@@ -74,8 +74,8 @@ def test_a_named_deployment_is_this_workspaces_installed_and_borrows_its_models_
 
     assert answer.status_code == 201, answer.text
     body = answer.json()
-    assert (body["model_id"], body["serving_provider"], body["model_family"], body["is_installed"]) == (
-        NAME, AZURE, "gpt-4o", True)
+    assert (body["model_id"], body["serving_provider"], body["model_family"]) == (NAME, AZURE, "gpt-4o")
+    assert "is_installed" not in body  # PRD-287 §4.3
     (row,) = deployments_named(db, NAME)
     assert (row.workspace_id, row.status, row.provider, row.external_id) == (workspace, "active", AZURE, NAME)
     assert (row.context_window, row.max_output_tokens) == (120_000, 16_384)

@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from api.llm_marketplace import (
     LLMModelOut,
     _enforce_marketplace_model_policy,
-    _get_installed_ids,
     _model_to_out,
 )
 from core.auth.dependencies import RequestContext
@@ -117,8 +116,8 @@ def _listed(listed: List[Any], added: set) -> List[Dict[str, Any]]:
 
 
 def _row_out(db: Session, row: Any, workspace_id: Any) -> LLMModelOut:
-    """The row as ``GET /api/marketplace/llm/installed`` sends it."""
-    return _model_to_out(row, _get_installed_ids(db, workspace_id), callable_providers(db, workspace_id))
+    """The row as the catalogue sends it (``LLMModelOut``)."""
+    return _model_to_out(row, callable_providers(db, workspace_id))
 
 
 def _refuse_a_size(context_window: Any, max_output_tokens: Any) -> None:

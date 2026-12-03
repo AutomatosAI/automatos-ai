@@ -115,7 +115,8 @@ def test_an_added_model_is_free_this_workspaces_and_installed_for_it(sessions, d
 
     assert answer.status_code == 201, answer.text
     body = answer.json()
-    assert (body["model_id"], body["serving_provider"], body["is_free"], body["is_installed"]) == (MODEL, OWN, True, True)
+    assert (body["model_id"], body["serving_provider"], body["is_free"]) == (MODEL, OWN, True)
+    assert "is_installed" not in body  # PRD-287 §4.3
     assert body["max_output_tokens"] == 4_096  # a quarter of 32,768 is 8,192: capped at 4,096
     (row,) = _rows(db)
     assert (row.provider, row.workspace_id, row.sourcing, row.status) == (OWN, workspace, "own", "active")

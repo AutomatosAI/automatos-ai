@@ -29,7 +29,7 @@ from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
-from core.models.core import LLMModel, WorkspaceModel
+from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache
 from core.llm import own_server_models as own_server
 from core.llm import providers as registry
@@ -86,8 +86,6 @@ class LLMModelOut(BaseModel):
     is_default: bool = False
     is_suggested: bool = False         # its serving provider's suggested model (PRD-287 R12)
     requires_plan: Optional[str]
-    install_count: int = 0
-    is_installed: bool = False         # THIS route, in this workspace
     key_available: bool = True         # callable for this workspace now (services.provider_access, PRD-287 R1)
     terms_note: Optional[str] = None
     rate_limit_note: Optional[str] = None
@@ -195,7 +193,6 @@ def _access_out(serving_provider: str, available_providers: Optional[set],
 
 def _model_to_out(
     m: LLMModel,
-    installed_row_ids: set = None,
     available_providers: set = None,
     choice: Optional[ModelChoice] = None,
 ) -> LLMModelOut:
@@ -239,8 +236,6 @@ def _model_to_out(
         is_default=m.is_default or False,
         is_suggested=m.is_suggested or False,  # PRD-287 R12
         requires_plan=m.requires_plan,
-        install_count=m.install_count or 0,
-        is_installed=m.id in (installed_row_ids or set()),
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
         **facts_out(m),
@@ -348,17 +343,6 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
     return m
 
 
-def _get_installed_ids(db: Session, workspace_id) -> set:
-    if not workspace_id:
-        return set()
-    rows = (
-        db.query(WorkspaceModel.model_id)
-        .filter(WorkspaceModel.workspace_id == workspace_id, WorkspaceModel.is_active == True)
-        .all()
-    )
-    return {r[0] for r in rows}
-
-
 def _apply_filters(query, *, provider, vendor, category, price_tier, min_context,
                    max_cost, capability, supports_tools, supports_vision, search):
     if provider:
@@ -399,16 +383,18 @@ def _apply_filters(query, *, provider, vendor, category, price_tier, min_context
     return query
 
 
-def _apply_sort(query, sort_by: Optional[str]):
-    if sort_by == "cost":
-        return query.order_by(LLMModel.input_cost_per_1k_tokens.asc(), LLMModel.display_name.asc())
-    if sort_by == "context":
-        return query.order_by(LLMModel.context_window.desc())
-    if sort_by == "name":
-        return query.order_by(LLMModel.display_name.asc())
-    if sort_by == "newest":
-        return query.order_by(LLMModel.created_at.desc().nullslast())
-    return query.order_by(LLMModel.install_count.desc(), LLMModel.is_featured.desc(), LLMModel.display_name.asc())
+_SORTS = {
+    "cost": (LLMModel.input_cost_per_1k_tokens.asc(), LLMModel.display_name.asc()),
+    "context": (LLMModel.context_window.desc(),),
+    "name": (LLMModel.display_name.asc(),),
+    "newest": (LLMModel.created_at.desc().nullslast(),),
+}
+
+
+def _apply_sort(query, sort_by: Optional[str], read: catalog_read.CatalogRead):
+    """An asked-for sort, else the catalogue's own order (``model_catalog_read.catalog_order``: the providers
+    this workspace can call first). Every sort ends on the row id, so a page never repeats or skips a row."""
+    return query.order_by(*_SORTS.get(sort_by, catalog_read.catalog_order(read)), LLMModel.id.asc())
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -461,7 +447,7 @@ def browse_catalog(
     supports_tools: Optional[bool] = Query(None),
     supports_vision: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
-    sort_by: Optional[str] = Query("popularity", description="cost|context|popularity|name|newest"),
+    sort_by: Optional[str] = Query(None, description="cost|context|name|newest; none: callable providers first"),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -488,11 +474,11 @@ def browse_catalog(
         supports_tools=supports_tools, supports_vision=supports_vision, search=search,
     ), read)
     total = query.count()
-    models = _apply_sort(query, sort_by).offset(offset).limit(limit).all()
+    models = _apply_sort(query, sort_by, read).offset(offset).limit(limit).all()
     provider_counts, vendor_counts = _browse_catalog_counts(db, provider, read.listed)
-    choices, installed = catalog_read.judged(db, ctx.workspace_id, read, models)
+    choices = catalog_read.judged(db, ctx.workspace_id, read, models)
     return CatalogOut(
-        models=[_model_to_out(m, installed, read.callable_slugs, choices[m.id]) for m in models],
+        models=[_model_to_out(m, read.callable_slugs, choices[m.id]) for m in models],
         total=total,
         providers=provider_counts,
         provider_labels=_provider_labels(provider_counts),

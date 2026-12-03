@@ -39,7 +39,7 @@ export interface ModelCatalog {
   retry: () => void
 }
 
-/** Every loaded row once: offset paging over a sort with ties can bring a row back on a later page. */
+/** Every loaded row once: a model added between two pages shifts the offsets and can bring a row back. */
 function loadedModels(pages: readonly CatalogAnswer[] | undefined): CatalogModel[] {
   const rows = (pages ?? []).flatMap((page) => page.models)
   return rows.filter((row, index) => rows.findIndex((other) => other.id === row.id) === index)

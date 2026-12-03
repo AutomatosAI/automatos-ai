@@ -36,7 +36,6 @@ from sqlalchemy.orm import Session
 from api.llm_marketplace import (
     LLMModelOut,
     _enforce_marketplace_model_policy,
-    _get_installed_ids,
     _model_to_out,
 )
 from core.auth.dependencies import RequestContext
@@ -127,8 +126,8 @@ def shown_or_422(display_name: Optional[str], model_id: str) -> str:
 
 
 def _row_out(db: Session, row: Any, workspace: UUID) -> LLMModelOut:
-    """The row as ``GET /api/marketplace/llm/installed`` sends it."""
-    return _model_to_out(row, _get_installed_ids(db, workspace), callable_providers(db, workspace))
+    """The row as the catalogue sends it (``LLMModelOut``)."""
+    return _model_to_out(row, callable_providers(db, workspace))
 
 
 def _named_row_or_404(db: Session, model_row_id: int, workspace: UUID) -> Any:
@@ -185,8 +184,8 @@ def list_deployments(
     rows = (db.query(LLMModel)
             .filter(LLMModel.serving_provider == azure.AZURE, LLMModel.workspace_id == workspace)
             .order_by(LLMModel.model_id).all())
-    installed, available = _get_installed_ids(db, workspace), callable_providers(db, workspace)
-    return [_model_to_out(row, installed, available) for row in rows]
+    available = callable_providers(db, workspace)
+    return [_model_to_out(row, available) for row in rows]
 
 
 @router.post("/deployments", response_model=LLMModelOut, status_code=status.HTTP_201_CREATED,

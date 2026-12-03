@@ -2,8 +2,11 @@
 
 What is pinned here (policy reasons and the install lock are in ``test_prd287_w3_catalog_policy``):
 
-- with none of the new parameters the answer lists the same models in the same order as before, and
-  every field it carried before, plus the new ones;
+- with none of the new parameters the answer lists the same models, every field it carried before but
+  ``is_installed`` and ``install_count`` (US-306), plus the new ones;
+- the order, the same for every purpose: the providers this workspace can call first, then each provider's
+  suggested model, then the name, then the row id, so paging neither repeats nor skips a model; how often a
+  model was installed or featured moves nothing;
 - each model says whether this workspace can call it, who pays, its facts, whether it is the suggested
   model, and why it cannot be chosen (no key);
 - the ``provider_groups`` block: every chat provider, callable first, each closed one with its reason and
@@ -49,7 +52,8 @@ def world(monkeypatch):
     """A workspace with its own Anthropic key (switch on); the install's OpenRouter key; no OpenAI key.
 
     Models: two on Anthropic, two on OpenRouter (one without tool calling, one whose tool calling is not
-    known), two on OpenAI. Popularity (installs, then featured, then name) sets the default order."""
+    known), two on OpenAI. Their install counts and the featured mark, which set the old order, are kept
+    so the tests show they no longer move a model."""
     open_world(monkeypatch)
     sessions = sqlite_sessions()
     db = sessions()
@@ -67,17 +71,19 @@ def world(monkeypatch):
     db.close()
 
 
-# Installs desc, featured first, then name: the order the catalogue has always sorted by popularity.
-BEFORE = [
-    (OPENROUTER, "vendor/no-tools"), (ANTHROPIC, "claude-a"), (OPENAI, "gpt-a"), (OPENAI, "gpt-b"),
-    (OPENROUTER, "vendor/unknown-tools"), (ANTHROPIC, "claude-b"),
+# Callable providers first (Anthropic on the workspace's key, OpenRouter on the install's; OpenAI has no key),
+# then the suggested model (Claude A), then the name. "No Tools" has the most installs and comes third.
+ORDER = [
+    (ANTHROPIC, "claude-a"), (ANTHROPIC, "claude-b"), (OPENROUTER, "vendor/no-tools"),
+    (OPENROUTER, "vendor/unknown-tools"), (OPENAI, "gpt-a"), (OPENAI, "gpt-b"),
 ]
+GONE_FIELDS = {"install_count", "is_installed"}  # PRD-287 §4.3, US-306
 FIELDS_BEFORE = {
     "id", "provider", "vendor", "serving_provider", "serving_provider_label", "route_label", "model_id",
     "display_name", "model_family", "description", "context_window", "max_output_tokens", "input_cost_per_1k",
     "output_cost_per_1k", "is_free", "price_known", "price_tier", "capabilities", "recommended_for",
     "supports_functions", "supports_vision", "supports_streaming", "status", "sourcing", "category", "tags",
-    "is_featured", "is_default", "is_suggested", "requires_plan", "install_count", "is_installed",
+    "is_featured", "is_default", "is_suggested", "requires_plan",
     "key_available", "terms_note", "rate_limit_note", "input_modalities", "supports_json_mode",
     "supports_reasoning",
 }
@@ -87,24 +93,58 @@ NEW_FIELDS = {"callable", "who_pays", "choosable", "not_choosable_reason", "note
 # ── with no new parameter: what it answered before, plus the new fields ──────
 
 
-def test_with_no_new_parameter_the_same_models_in_the_same_order_and_every_old_field(world):
+def test_with_no_new_parameter_the_same_models_and_every_old_field_but_the_installed_ones(world):
     answer = catalog(world.sessions, world.workspace)
 
-    assert routes(answer) == BEFORE
-    assert answer["total"] == len(BEFORE)
+    assert routes(answer) == ORDER
+    assert answer["total"] == len(ORDER)
     assert answer["providers"] == {ANTHROPIC: 2, OPENROUTER: 2, OPENAI: 2}
     assert {"provider_labels", "vendors", "last_synced", "syncable"} <= set(answer)
     for model in answer["models"]:
         assert FIELDS_BEFORE | NEW_FIELDS <= set(model), model["model_id"]
+        assert not GONE_FIELDS & set(model), model["model_id"]
         assert model["note"] is None  # a list judges no tool calling
-    assert routes(catalog(world.sessions, world.workspace, purpose="list")) == BEFORE
+    assert routes(catalog(world.sessions, world.workspace, purpose="list")) == ORDER
 
 
 def test_the_old_filters_and_paging_still_apply(world):
     assert routes(catalog(world.sessions, world.workspace, provider=OPENAI)) == [(OPENAI, "gpt-a"), (OPENAI, "gpt-b")]
-    assert routes(catalog(world.sessions, world.workspace, limit=2, offset=1)) == BEFORE[1:3]
+    assert routes(catalog(world.sessions, world.workspace, limit=2, offset=1)) == ORDER[1:3]
     assert routes(catalog(world.sessions, world.workspace, search="Claude", sort_by="name")) == [
         (ANTHROPIC, "claude-a"), (ANTHROPIC, "claude-b")]
+
+
+# ── the order (US-306) ──────────────────────────────────────────────────────
+
+
+def test_the_providers_this_workspace_can_call_come_first_whatever_the_name(world):
+    add_model(world.db, OPENAI, "aaa-first-by-name", name="AAA First By Name", installs=99, featured=True)
+    add_model(world.db, ANTHROPIC, "zzz-last-by-name", name="ZZZ Last By Name")
+
+    listed = routes(catalog(world.sessions, world.workspace))
+    closed = [index for index, route in enumerate(listed) if route[0] == OPENAI]
+    open_ = [index for index, route in enumerate(listed) if route[0] != OPENAI]
+
+    assert max(open_) < min(closed)  # every callable provider's model before any closed one
+    assert listed.index((ANTHROPIC, "zzz-last-by-name")) < listed.index((OPENAI, "aaa-first-by-name"))
+    assert listed[0] == (ANTHROPIC, "claude-a")  # the suggested model leads its callable run
+    assert routes(catalog(world.sessions, world.workspace, purpose="agent"))[0] == (ANTHROPIC, "claude-a")
+
+
+def test_paging_through_models_of_one_name_neither_repeats_nor_skips_one(world):
+    for index in range(5):  # the same name on both sides of the callable line: only the row id parts them
+        add_model(world.db, ANTHROPIC, f"same-{index}", name="Same Name")
+        add_model(world.db, OPENAI, f"same-closed-{index}", name="Same Name")
+    whole = routes(catalog(world.sessions, world.workspace, limit=100))
+
+    paged = []
+    for offset in range(0, len(whole), 3):
+        paged += routes(catalog(world.sessions, world.workspace, limit=3, offset=offset))
+
+    assert paged == whole and len(set(paged)) == len(whole) == 16
+    assert [route for route in whole if route[1].startswith("same-")] == (
+        [(ANTHROPIC, f"same-{index}") for index in range(5)]
+        + [(OPENAI, f"same-closed-{index}") for index in range(5)])
 
 
 # ── each model ──────────────────────────────────────────────────────────────
@@ -180,7 +220,7 @@ def test_the_key_state_is_the_callers_own_and_never_the_providers_words(world):
 
 def test_callable_only_lists_only_what_this_workspace_can_call(world):
     assert routes(catalog(world.sessions, world.workspace, callable_only=True)) == [
-        route for route in BEFORE if route[0] != OPENAI]
+        route for route in ORDER if route[0] != OPENAI]
 
 
 def test_who_pays_lists_the_models_paid_that_way(world):
@@ -197,9 +237,9 @@ def test_accepts_reads_what_a_model_takes_in(world):
 
 
 @pytest.mark.parametrize("ability, listed", [
-    ("tools", [(ANTHROPIC, "claude-a"), (OPENAI, "gpt-a"), (OPENAI, "gpt-b"), (ANTHROPIC, "claude-b")]),
+    ("tools", [(ANTHROPIC, "claude-a"), (ANTHROPIC, "claude-b"), (OPENAI, "gpt-a"), (OPENAI, "gpt-b")]),
     ("vision", [(OPENAI, "gpt-a")]),
-    ("json", [(OPENROUTER, "vendor/no-tools"), (ANTHROPIC, "claude-a")]),
+    ("json", [(ANTHROPIC, "claude-a"), (OPENROUTER, "vendor/no-tools")]),
     ("reasoning", [(ANTHROPIC, "claude-a"), (OPENAI, "gpt-b")]),
 ])
 def test_can_lists_the_models_that_say_they_can(world, ability, listed):
@@ -222,7 +262,7 @@ def test_an_unknown_value_is_refused_not_ignored(world, params):
 def test_for_auto_and_an_agent_models_without_tool_calling_are_left_out(world, purpose):
     listed = routes(catalog(world.sessions, world.workspace, purpose=purpose))
 
-    assert listed == [route for route in BEFORE if route[0] != OPENROUTER]
+    assert listed == [route for route in ORDER if route[0] != OPENROUTER]
 
 
 @pytest.mark.parametrize("purpose", ["auto", "agent"])
@@ -230,7 +270,7 @@ def test_shown_on_request_they_stay_choosable_and_carry_the_reason(world, purpos
     answer = catalog(world.sessions, world.workspace, purpose=purpose, include_no_tools=True)
     models = by_id(answer)
 
-    assert routes(answer) == BEFORE
+    assert routes(answer) == ORDER
     assert models["vendor/no-tools"]["note"] == {
         "code": NOTE_NO_TOOL_CALLING, "message": NOTE_MESSAGES[NOTE_NO_TOOL_CALLING]}
     assert models["vendor/unknown-tools"]["note"] == {
@@ -243,7 +283,7 @@ def test_shown_on_request_they_stay_choosable_and_carry_the_reason(world, purpos
 def test_a_list_shows_every_model_and_judges_no_tool_calling(world):
     answer = catalog(world.sessions, world.workspace, purpose="list", include_no_tools=False)
 
-    assert routes(answer) == BEFORE
+    assert routes(answer) == ORDER
     assert all(model["note"] is None for model in answer["models"])
 
 
