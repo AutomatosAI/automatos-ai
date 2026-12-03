@@ -180,11 +180,14 @@ def catalog_order(read: CatalogRead) -> Tuple[Any, ...]:
 
 def workspace_rows(db: Session, workspace_id: Any, model_ids: Sequence[int]) -> Dict[int, Any]:
     """The workspace's own rows (``workspace_models``) of the models on the page, by ``llm_models.id``, in
-    one query: each row's approval state (PRD-223). A model with no row is not quarantined."""
+    one query: each row's approval state (PRD-223) and whether it is active, which is what puts a model
+    on the owner's list while the workspace is limited (US-401). A model with no row is not quarantined,
+    and is not on the list."""
     if not workspace_id or not model_ids:
         return {}
     rows = (
-        db.query(WorkspaceModel.model_id, WorkspaceModel.approval_status, WorkspaceModel.approved_roles)
+        db.query(WorkspaceModel.model_id, WorkspaceModel.approval_status, WorkspaceModel.approved_roles,
+                 WorkspaceModel.is_active)
         .filter(WorkspaceModel.workspace_id == workspace_id, WorkspaceModel.model_id.in_(list(model_ids)))
         .all()
     )
