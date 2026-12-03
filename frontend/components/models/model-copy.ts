@@ -57,6 +57,8 @@ export const CURRENT = 'In use'
 export const DETAILS = 'Details'
 export const BACK_TO_LIST = 'Back to the list'
 export const CHOOSE_THIS_MODEL = 'Choose this model'
+export const TICK_THIS_MODEL = 'Add this model to the list'
+export const UNTICK_THIS_MODEL = 'Remove this model from the list'
 
 export function modelCount(loaded: number, total: number): string {
   const noun = total === 1 ? 'model' : 'models'

@@ -3,18 +3,20 @@
 /**
  * PRD-287 D7 — a model's details, inside the popup: facts only. What it accepts, what it can do,
  * its size, its price, who makes it, who serves it and who pays. No rating, no "recommended for",
- * no calculator. When it cannot be chosen the server's reason is shown, and it offers no choice.
+ * no calculator. When it cannot be chosen the server's reason is shown, and it offers no choice. In the
+ * several-at-once form it ticks or unticks the model under the list's own rule (`canTick`).
  */
 import { ArrowLeft } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
   BACK_TO_LIST, CHOOSE_THIS_MODEL, FACT_ACCEPTS, FACT_CAN, FACT_MAKER, FACT_PRICE, FACT_SERVED_BY, FACT_SIZE,
-  FACT_WHO_PAYS, NOT_CALLABLE_NOW, whoPaysLabel,
+  FACT_WHO_PAYS, NOT_CALLABLE_NOW, TICK_THIS_MODEL, UNTICK_THIS_MODEL, whoPaysLabel,
 } from './model-copy'
 import { abilityFacts, acceptsText, priceText, sizeText } from './model-facts'
 import { isChoosable } from './model-types'
 import type { CatalogModel } from './model-types'
+import { canTick, isPicked } from './pick-mode'
 import type { PickMode } from './pick-mode'
 
 function Fact({ term, children }: { term: string; children: string }) {
@@ -58,6 +60,11 @@ export function ModelDetails({ model, mode, onBack }: ModelDetailsProps) {
       {model.not_choosable_reason && <p className="text-sm text-warning">{model.not_choosable_reason.message}</p>}
       {mode.kind === 'one' && choosable && (
         <Button type="button" onClick={() => mode.onPick(model)}>{CHOOSE_THIS_MODEL}</Button>
+      )}
+      {mode.kind === 'many' && (
+        <Button type="button" disabled={!canTick(mode, model)} onClick={() => mode.onToggle(model)}>
+          {isPicked(mode, model) ? UNTICK_THIS_MODEL : TICK_THIS_MODEL}
+        </Button>
       )}
     </div>
   )
