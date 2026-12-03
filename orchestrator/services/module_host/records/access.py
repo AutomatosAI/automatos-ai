@@ -113,15 +113,20 @@ def write_block(state: Optional[ModuleState], module_id: str) -> Optional[str]:
     return STATE_STOPS.format(module=module_id, reason=reason).strip()
 
 
+def _key_reach(caller: Caller, module_id: str, state: Optional[ModuleState]) -> Decision:
+    """A server key reaches only its own module's records: a key of no module, or of another, is refused."""
+    if caller.key_module is None:
+        return refused(FORBIDDEN, PLAIN_KEY.format(module=module_id))
+    if caller.key_module != module_id:
+        return refused(FORBIDDEN, OTHER_MODULES_KEY.format(module=module_id))
+    return ALLOWED if state is not None else refused(NOT_FOUND, UNKNOWN_MODULE)
+
+
 def may_reach(caller: Caller, module_id: str, state: Optional[ModuleState], has_records: bool) -> Decision:
     """Whether the caller reaches the module's records at all. ``state`` is None when the install holds no
     readable package; ``has_records`` says whether the workspace still holds records of the module."""
     if caller.is_key:
-        if caller.key_module is None:
-            return refused(FORBIDDEN, PLAIN_KEY.format(module=module_id))
-        if caller.key_module != module_id:
-            return refused(FORBIDDEN, OTHER_MODULES_KEY.format(module=module_id))
-        return ALLOWED if state is not None else refused(NOT_FOUND, UNKNOWN_MODULE)
+        return _key_reach(caller, module_id, state)
     if caller.role is None:
         return refused(FORBIDDEN, NO_ROLE.format(module=module_id))
     if is_manager(caller, module_id):
