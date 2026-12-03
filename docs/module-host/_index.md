@@ -50,7 +50,7 @@ A person sees a module only when all three hold, and their role holds one of the
 | State | Who decides | How |
 |---|---|---|
 | **Present** | The operator | The install holds every file the manifest lists, the operator has confirmed any service the module brings, and the module has no built-in part |
-| **Allowed** | The contract | Open core allows a module made only of data parts. The hosted service answers from the workspace's plan |
+| **Allowed** | The contract | Open core allows a module made only of data parts, and one the operator names in `MODULES_ALLOWED`. The hosted service answers from the workspace's plan. The Modules screen says why a module is allowed |
 | **On** | A workspace manager | Settings → Modules, for that workspace |
 
 Settings → Modules shows one word for each module, and one action:
@@ -200,7 +200,7 @@ def register(host):
 - **Pages.** A built-in `screens` part of the manifest lists its pages, each `{id, path, label, menu}`. The page at `/m/<namespace>/<slug>/<path>` draws the screen the build ships for that id, inside whichever theme is active. A page whose `menu` is true has an entry in the module's section of the menu. The pages of a part that is left out have no entry and do not draw. Screens are compiled in through one file, `frontend/lib/modules/built-in-pages.ts`, which is committed empty and written again before a build from a `frontend/ee/<name>/pages.ts` file when one exists.
 - **Tables.** A module's tables are on metadata of their own, named `m_<namespace>__<slug>__<name>`, with their own migration folder and their own version table, `m_<namespace>__<slug>__version`. The step of a deploy that runs core's migrations runs each loaded module's chain after them, one chain at a time across the install. Core's own migrations and their one head are untouched.
 - **Present.** A module with a built-in part is present when its package is loaded on this install and every page its manifest names is one the build registered.
-- **Allowed.** Open core's default allows only a module made of data parts. A module with built-in parts is allowed by the hosted plan that lists it, or by the code that answers the question on an enterprise install, which registers its answer through `services.module_host.entitlement.register_provider` from its own `register`.
+- **Allowed.** Open core's default allows only a module made of data parts, and a module the operator names in `MODULES_ALLOWED`. A module with built-in parts is also allowed by the hosted plan that lists it, or by the code that answers the question on an enterprise install, which registers its answer through `services.module_host.entitlement.register_provider` from its own `register`. The provider answers first, then a plan with a list, which answers alone; `MODULES_ALLOWED` widens only core's default.
 
 **Built-in code is trusted code.** It runs inside the app with the app's own rights: its process, its settings and its database. The checks above (the prefix, the gates, the table names) catch mistakes; they are not a sandbox, and a module's migration can do anything core's own can. Only load a package you would let change core. A screen is a file anyone can fetch, so it holds no secret: everything it shows comes through the module's gated routes.
 
@@ -407,5 +407,6 @@ The document a module ships is the page's **default**. A workspace may keep its 
 | `BUILT_IN_MODULES` | The built-in packages this install loads, separated by commas. Empty by default |
 | `MODULE_PACKAGE_MAX_BYTES` | The most a package may hold: its manifest and its files together |
 | `MODULES_CONTACT` | The sentence shown under "Ask for it" |
+| `MODULES_ALLOWED` | The ids of modules the install allows although they have a service or built-in part, separated by commas. Empty by default. An entry that is not a module id is ignored, with one warning in the log |
 | `MODULE_RECORD_MAX_BYTES` | The most one record may hold, as JSON. 64 KiB by default |
 | `MODULE_RECORD_RETENTION_INTERVAL_SECONDS` | How often the job runs that removes records older than their type's `remove_after_days`. One day by default |

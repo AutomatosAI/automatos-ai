@@ -1,6 +1,6 @@
 """prd291_w3_agents_unmapped_columns_20261203: the three agent columns nothing maps go (PRD-291 US-304, D23).
 
-* The revision chains onto ``prd289_w2_agent_asks_20261203`` and sits under the one head: it is the head,
+* The revision chains onto ``prd290_w1_module_owner_20261203`` and sits under the one head: it is the head,
   or an ancestor of it (another revision may chain onto it later; then only the head pins move). Both
   head pins name it.
 * The upgrade, between a bounded wait for a lock (``SET LOCAL lock_timeout``) and its reset, drops
@@ -31,7 +31,7 @@ from core.models import Agent
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd291_w3_agents_unmapped_columns_20261203", "prd289_w2_agent_asks_20261203"
+REVISION, PARENT = "prd291_w3_agents_unmapped_columns_20261203", "prd290_w1_module_owner_20261203"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 COLUMNS = ("priority_level", "max_concurrent_tasks", "auto_start")
 SET_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '10s';"

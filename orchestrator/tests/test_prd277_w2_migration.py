@@ -49,7 +49,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w2_identities_20261120", "merge_heads_20261117"
 WAVE_3 = "prd277_w3_sessions_20261120"
-HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLE = "user_identities"
 COLUMNS = ("id", "user_id", "issuer", "subject", "created_at", "updated_at")
@@ -112,8 +112,8 @@ def test_the_revision_chains_onto_the_merge_and_wave_3_chains_onto_it():
     # prd287_w1_key_state_and_facts_20261202 onto that, and PRD-288 Wave 1 prd288_w1_module_host_20261202
     # onto that, and PRD-287 Wave 2 prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1
     # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, and
-    # prd287_w4_key_tried_at_20261203 onto that, and prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, so the one head
-    # is PRD-289 Wave 2's and the head pins name it.
+    # prd287_w4_key_tried_at_20261203 onto that, and prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that, so the one head
+    # is PRD-291 Wave 3's and the head pins name it.
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [WAVE_3]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}

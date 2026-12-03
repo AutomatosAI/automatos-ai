@@ -13,6 +13,9 @@ cannot decide must deny.
 
 F302 (night 9): an integration's categories join them while the workspace has not connected
 the integration (``integration_categories``): no Shopify actions for a workspace with no store.
+
+PRD-290 US-104: the ``modules`` category joins them while no module is on in the workspace
+(``module_categories``): no record or page tool for a workspace that has no module to use.
 """
 
 from __future__ import annotations
@@ -29,21 +32,23 @@ READ_FAILED_LOG = "[Socials] workspace %s's Socials switch could not be read; it
 
 def hidden_categories_for(workspace: Any, db: Any = None) -> Tuple[str, ...]:
     """The categories ``workspace`` (a ``Workspace`` row, or ``None``) is not shown: Socials
-    while it is off, and each integration it has not connected (read through ``db``, else the
-    row's own session)."""
+    while it is off, each integration it has not connected, and the modules' tools while no
+    module is on in it (read through ``db``, else the row's own session)."""
     from modules.socials.settings import SOCIALS_ACTION_CATEGORY, socials_actions_hidden
     from modules.tools.discovery.integration_categories import unconnected_categories
+    from modules.tools.discovery.module_categories import module_categories_hidden
 
     socials = (SOCIALS_ACTION_CATEGORY,) if socials_actions_hidden(workspace) else NO_HIDDEN_CATEGORIES
-    return socials + unconnected_categories(workspace, db)
+    return socials + unconnected_categories(workspace, db) + module_categories_hidden(workspace, db)
 
 
 def _all_hidden() -> Tuple[str, ...]:
     """What a workspace that cannot be read is not shown: every gated category."""
     from modules.socials.settings import SOCIALS_ACTION_CATEGORY
     from modules.tools.discovery.integration_categories import all_integration_categories
+    from modules.tools.discovery.module_categories import all_module_categories
 
-    return (SOCIALS_ACTION_CATEGORY,) + all_integration_categories()
+    return (SOCIALS_ACTION_CATEGORY,) + all_integration_categories() + all_module_categories()
 
 
 def hidden_categories_for_workspace(workspace_id: Any, db: Any = None) -> Tuple[str, ...]:

@@ -31,6 +31,7 @@ vi.mock('sonner', () => ({ toast }))
 
 import { ModulesTab } from '../modules-tab'
 import {
+  ALLOWED_BASIS_LABELS,
   ASK_FOR_IT,
   ASK_NO_CONTACT,
   MEMBERS_SEE_ONLY,
@@ -116,6 +117,18 @@ describe('each state shows its badge and its one action (§4.5)', () => {
     serve(ROWS_BY_STATE.not_allowed)
     const { row } = await renderTab()
     expect(within(row).getByText(NOT_ALLOWED_REASON)).toBeInTheDocument()
+  })
+
+  it('says why a module is allowed: by the operator of this install (PRD-290 §5.1)', async () => {
+    serve(moduleRow({ allowed: { value: true, reason: null, basis: 'operator' } }))
+    const { row } = await renderTab()
+    expect(within(row).getByTestId('module-allowed-basis')).toHaveTextContent(ALLOWED_BASIS_LABELS.operator)
+  })
+
+  it('says nothing about why while a module is not allowed', async () => {
+    serve(ROWS_BY_STATE.not_allowed)
+    const { row } = await renderTab()
+    expect(within(row).queryByTestId('module-allowed-basis')).toBeNull()
   })
 
   it('a read-only module offers nothing and says what still works', async () => {

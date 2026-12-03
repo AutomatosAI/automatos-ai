@@ -729,6 +729,7 @@ class AgentStatus(str, Enum):
     ACTIVE = "active"
     INACTIVE = "inactive"
     TRAINING = "training"
+    PAUSED = "paused"  # PRD-290 D4: set by a module while it is off; a person may only keep it (services/agent_status.py)
 
 class AgentType(str, Enum):
     CUSTOM = "custom"

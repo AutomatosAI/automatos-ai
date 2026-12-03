@@ -9,6 +9,7 @@ from uuid import UUID
 
 from starlette.concurrency import run_in_threadpool
 
+from modules.tools.discovery.record_tool_agent import with_calling_agent
 from modules.tools.discovery.room_reads import decoded_in_a_room
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,7 @@ async def execute_platform_action(
             parameters["_agent_id"] = agent_id
             # F105: a database read, so in FastAPI's threadpool, never on the event loop.
             parameters.update(await run_in_threadpool(_agent_name_param, executor.db, agent_id, workspace_id))
+    caller_context = with_calling_agent(caller_context, tool_name, agent_id)  # PRD-290: a record's agent
 
     try:
         from modules.tools.discovery.platform_executor import PlatformActionExecutor

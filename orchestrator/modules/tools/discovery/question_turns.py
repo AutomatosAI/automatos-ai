@@ -32,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 # The calls a how-to question never makes: an agent and what it carries, a connection, the board's
-# work, the brand kit and the settings.
+# work, the brand kit, the settings and a module's records.
 REFUSED_ON_A_QUESTION = frozenset({
     "platform_create_agent", "platform_update_agent", "platform_delete_agent", "platform_configure_agent_heartbeat",
     "platform_assign_tool_to_agent", "platform_unassign_tool_from_agent", "platform_assign_plugin_to_agent",
@@ -45,6 +45,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_create_workspace_skill", "platform_update_skill", "platform_set_skill_script_execution",
     "platform_connect_app", "platform_disconnect_app",  # PRD-286 Wave 4: a connection, as the channel's
     "platform_change_module_page",  # PRD-288 Wave 3: a module's page, as a setting
+    "platform_create_module_record", "platform_change_module_record",  # PRD-290 US-104: a module's records
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
              "and where they do it themselves, in the product. Then offer to do it for them; if they say yes in "

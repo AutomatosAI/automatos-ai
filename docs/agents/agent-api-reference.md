@@ -90,7 +90,7 @@ All three are in `orchestrator/core/models/core.py`.
 
 **`AgentCreate`**: `name` (required), `agent_type` (required), `description`, `job_title`, `configuration`, `skill_ids`, `tool_ids`, `tags`, `marketplace_category`, `team`, `reports_to_id`.
 
-**`AgentUpdate`**: the same fields, all optional, plus `status` (`active`, `inactive` or `training`). An empty `team` clears it, and `reports_to_id: 0` clears the manager.
+**`AgentUpdate`**: the same fields, all optional, plus `status` (`active`, `inactive`, `training`, or `paused`, which the route accepts only for an agent of a module that is off). An empty `team` clears it, and `reports_to_id: 0` clears the manager.
 
 **`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (a session agent's skills that name tools its sessions cannot call) and `unavailable` (why the agent cannot run now, or null).
 
@@ -98,7 +98,7 @@ The list takes no priority filter: a request that still sends `?priority_level=`
 
 ### Status
 
-An agent's stored status is `active`, `inactive` or `training`. The agent page offers **Active** and **Paused**; Paused is stored as `inactive`. **Error** is never stored: the page shows it when the agent cannot run (`unavailable`, or `GET /api/models/agents/cannot-run`).
+An agent's stored status is `active`, `inactive`, `training` or `paused`. A module sets `paused` on its agents while it is switched off; a person never sets it. The agent page offers **Active** and **Paused**; its Paused is stored as `inactive`, and any stored status but `active` reads as Paused. **Error** is never stored: the page shows it when the agent cannot run (`unavailable`, or `GET /api/models/agents/cannot-run`).
 
 ---
 

@@ -20,13 +20,13 @@ file for the tables a revision makes, and everything above the downgrade's defin
 the downgrade's statements sit below it.)
 
 Revision ID: prd291_w3_agents_unmapped_columns_20261203
-Revises: prd289_w2_agent_asks_20261203
+Revises: prd290_w1_module_owner_20261203
 Create Date: 2026-12-03
 """
 from alembic import op
 
 revision = "prd291_w3_agents_unmapped_columns_20261203"
-down_revision = "prd289_w2_agent_asks_20261203"
+down_revision = "prd290_w1_module_owner_20261203"
 branch_labels = None
 depends_on = None
 

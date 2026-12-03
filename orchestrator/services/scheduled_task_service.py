@@ -28,7 +28,8 @@ from core.security.room_turn import in_a_later_room_run
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
     DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run, one_shot_time,
-    request_error, schedule_error, scheduled_message, skipped_for_credits, tell_the_chat, ticket_for,
+    request_error, schedule_error, scheduled_message, skipped_for_credits, skipped_while_paused, tell_the_chat,
+    ticket_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -447,6 +448,8 @@ class ScheduledTaskService:
                 logger.warning("[ScheduledTask] Task %d not found or not active", task_id)
                 return
             if skipped_for_credits(db, task, task_id):
+                return
+            if skipped_while_paused(db, task, task_id):
                 return
 
             logger.info(

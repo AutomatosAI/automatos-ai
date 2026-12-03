@@ -18,6 +18,18 @@ export interface ModuleStateFlag {
   readonly reason: string | null
 }
 
+/**
+ * Why a module is allowed (PRD-290 §5.1): the install's registered provider, the workspace's plan, the
+ * operator's list (`MODULES_ALLOWED`), or because it is made only of data parts.
+ */
+export type ModuleAllowedBasis = 'provider' | 'plan' | 'operator' | 'data_only'
+
+/** The allowed state: a flag that also says why while it is true; null while it is false. */
+export interface ModuleAllowedFlag extends ModuleStateFlag {
+  /** A server older than PRD-290 sends no field at all, which reads as no reason shown. */
+  readonly basis?: ModuleAllowedBasis | null
+}
+
 /** One page a `screens` part names: built-in (§10.4, D28) or described (§11.5, D40). */
 export interface ModulePartPage {
   readonly id: string
@@ -72,6 +84,46 @@ export interface ModuleNeeds {
   readonly optional: readonly string[]
 }
 
+/** PRD-290 §5.2 — one thing switching the module on adds to the workspace. */
+export type ModuleBroughtKind = 'agent' | 'playbook' | 'skill'
+
+export interface ModuleBrought {
+  readonly kind: ModuleBroughtKind
+  readonly name: string
+  /** An agent's or a Playbook's externalId; a skill's name. */
+  readonly key: string
+  /** An agent: the apps and plugins its document names (a server older than the review fix sends none). */
+  readonly apps?: readonly string[]
+  readonly plugins?: readonly string[]
+  /** An agent: the shared persona it names, by slug; null when none. */
+  readonly persona?: string | null
+  /** An agent: whether it carries a prompt of its own. */
+  readonly own_prompt?: boolean
+  /** A skill: the module's agents it is given to, by name. */
+  readonly given_to?: readonly string[]
+  /** A skill: whether it is given to Auto. */
+  readonly gives_to_auto?: boolean
+}
+
+/** One compared field of a copy with a newer default: the copy's value and the default's. */
+export interface ModuleDefaultField {
+  readonly field: string
+  readonly current: unknown
+  readonly default: unknown
+}
+
+/** PRD-290 US-103 — this workspace's copy of a module's agent or Playbook, whose module document is newer. */
+export interface ModuleNewerDefault {
+  readonly kind: 'agent' | 'playbook'
+  readonly key: string
+  readonly name: string
+  readonly copy_id: number
+  readonly copy_name: string
+  readonly copy_version: string | null
+  readonly new_version: string | null
+  readonly fields: readonly ModuleDefaultField[]
+}
+
 /** A module's row (§9.3). */
 export interface ModuleRow {
   /** `<namespace>.<slug>` */
@@ -87,7 +139,7 @@ export interface ModuleRow {
   readonly href: string
   readonly state: ModuleState
   readonly present: ModuleStateFlag
-  readonly allowed: ModuleStateFlag
+  readonly allowed: ModuleAllowedFlag
   readonly on: ModuleStateFlag
   readonly read_only: boolean
   /** Present, allowed and on, and the caller's role holds one of its permission keys (D16). */
@@ -102,6 +154,10 @@ export interface ModuleRow {
   readonly install_request: ModuleInstallRequest | null
   /** The install's `MODULES_CONTACT` setting, shown under "Ask for it"; null when unset. */
   readonly contact: string | null
+  /** What switching on adds (agents, Playbooks, skills), shown before switching on (PRD-290 §5.2). */
+  readonly brings: readonly ModuleBrought[]
+  /** This workspace's copies whose module document is newer; never overwritten until replaced (US-103). */
+  readonly newer_defaults: readonly ModuleNewerDefault[]
 }
 
 /** The new key's secret, answered once by `POST /api/modules/{id}/on`. */
@@ -127,4 +183,19 @@ export interface ModuleInstallRequestResult {
   readonly task_id: number
   readonly number: string | null
   readonly already_filed: boolean
+}
+
+/** `POST /api/modules/{id}/defaults/{kind}/{key}/replace`: the row after, and what was replaced. */
+export interface ModuleReplaceDefaultResult {
+  readonly module: ModuleRow
+  readonly replaced: {
+    readonly kind: 'agent' | 'playbook'
+    readonly key: string
+    readonly copy_id: number
+    readonly from_version: string | null
+    readonly to_version: string | null
+    readonly fields: readonly string[]
+    /** What the replacement's cascade added: apps, plugins, skills. */
+    readonly added?: readonly { readonly type: string; readonly name: string; readonly status: string }[]
+  }
 }

@@ -32,7 +32,7 @@ import logging
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import chain, count
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
@@ -217,14 +217,25 @@ async def install_marketplace_agent(
     Idempotent: an already-installed agent is reused (not re-cloned); its cascade
     is re-run (a no-op) so any missing dependency is back-filled.
     """
+    marketplace_agent = _find_marketplace_agent(db, agent_ref)
+    if marketplace_agent is None:
+        raise PackageInstallError(f"Marketplace agent not found: {agent_ref}")
+    return await install_agent_from(db, workspace_id, marketplace_agent, user_id)
+
+
+async def install_agent_from(db: Any, workspace_id: UUID, marketplace_agent: Any,
+                             user_id: Optional[int] = None) -> InstallManifest:
+    """Install the agent row ``marketplace_agent`` with its full closure, workspace-owned: a Marketplace row
+    (``install_marketplace_agent`` finds one by reference), or a module's own source row (PRD-290 §5.2,
+    ``services.module_host.bring_in``). One installer for both: the copy, its model, its skills, plugins and apps.
+
+    Idempotent: an already-installed agent is reused (not re-cloned); its cascade
+    is re-run (a no-op) so any missing dependency is back-filled.
+    """
     from modules.tools.discovery.cascade_installer import (
         cascade_agent_dependencies,
         clone_agent_to_workspace,
     )
-
-    marketplace_agent = _find_marketplace_agent(db, agent_ref)
-    if marketplace_agent is None:
-        raise PackageInstallError(f"Marketplace agent not found: {agent_ref}")
 
     manifest = InstallManifest()
     existing = _existing_workspace_clone(db, workspace_id, marketplace_agent)
@@ -316,7 +327,6 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
     agents its steps run, workspace-owned. Idempotent: the workspace's existing copy is left
     as it is. Also used alone: a Socials plan's save installs the Content bank research
     playbook this way (PRD-251C US-C101, ``services/socials_research_setup.py``)."""
-    from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
     from core.models.core import WorkflowTemplate
 
     marketplace_recipe = (
@@ -331,6 +341,17 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
             marketplace_recipe = None
     if marketplace_recipe is None:
         raise PackageInstallError(f"Marketplace playbook not found: {ref}")
+    return await install_playbook_from(db, workspace_id, marketplace_recipe, user_id)
+
+
+async def install_playbook_from(db: Any, workspace_id: UUID, marketplace_recipe: Any, user_id: Optional[int] = None,
+                                helper_named: Optional[Callable[[Any, str], Any]] = None) -> InstallManifest:
+    """Install the Playbook row ``marketplace_recipe`` with the agents its steps run, workspace-owned: a
+    Marketplace row (``install_playbook``), or a module's own source row (PRD-290 §5.2), whose helpers
+    ``helper_named`` finds among the module's own agents (by default, the Marketplace's). Idempotent: the
+    workspace's existing copy is left as it is."""
+    from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
+    from core.models.core import WorkflowTemplate
 
     manifest = InstallManifest()
     existing = (
@@ -353,7 +374,7 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
     # own copy of the playbook (its steps' agents included) as the workspace has it.
     cascade = await cascade_recipe_dependencies(
         db=db, workspace_id=workspace_id, marketplace_recipe=marketplace_recipe,
-        cloned_recipe=cloned_recipe, user_id_int=user_id, remap_steps=status == "cloned",
+        cloned_recipe=cloned_recipe, user_id_int=user_id, remap_steps=status == "cloned", helper_named=helper_named,
     )
     _absorb_cascade(manifest, cascade)
     return manifest

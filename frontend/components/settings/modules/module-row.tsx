@@ -2,8 +2,10 @@
 
 /**
  * PRD-288 Wave 1 (US-106) — one module: its name, version, publisher and description, a badge for its
- * state, "Not reviewed" for a package no signing key verified, the reason of each state that is false,
- * and the one action its state offers (§4.5), for a workspace manager only. The classes are the
+ * state, "Not reviewed" for a package no signing key verified, why it is allowed (PRD-290 §5.1), the
+ * reason of each state that is false, and the one action its state offers (§4.5), for a workspace manager
+ * only; for them also each copy of the module's agents and Playbooks with a newer default (PRD-290 US-103,
+ * `NewerDefaults`). The classes are the
  * installed themes row's (themes/installed-row.tsx).
  */
 import { Badge } from '@/components/ui/badge'
@@ -14,6 +16,7 @@ import {
   SCOPES_CHANGED,
   STATE_BADGE_VARIANTS,
   STATE_LABELS,
+  allowedBasisSentence,
   falseReasons,
   installRequestedSentence,
   scopesChanged,
@@ -22,6 +25,7 @@ import type { ModuleRow } from '@/lib/modules/types'
 
 import { ModuleAction } from './module-action'
 import { ModuleData, keepsRecords } from './module-data'
+import { NewerDefaults } from './newer-defaults'
 
 function RowBadges({ row }: { row: ModuleRow }) {
   return (
@@ -34,10 +38,16 @@ function RowBadges({ row }: { row: ModuleRow }) {
   )
 }
 
-/** The sentences under the badges: each false state's reason, then what the row's state adds. */
+/** The sentences under the badges: why it is allowed, each false state's reason, then what the row's state adds. */
 function RowNotes({ row }: { row: ModuleRow }) {
+  const allowedBy = allowedBasisSentence(row)
   return (
     <>
+      {allowedBy && (
+        <p className="text-xs text-muted-foreground" data-testid="module-allowed-basis">
+          {allowedBy}
+        </p>
+      )}
       {falseReasons(row).map((reason, index) => (
         <p key={index} className="text-xs text-muted-foreground" data-testid="module-reason">
           {reason}
@@ -81,6 +91,7 @@ export function ModuleRowItem({ row, canManage, onKeyMinted }: ModuleRowItemProp
         {canManage && <ModuleAction row={row} onKeyMinted={onKeyMinted} />}
       </div>
       {canManage && keepsRecords(row) && <ModuleData row={row} />}
+      {canManage && <NewerDefaults row={row} />}
     </li>
   )
 }

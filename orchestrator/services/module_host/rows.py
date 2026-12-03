@@ -5,8 +5,9 @@
 * the card: id, name, description, icon, version, publisher, ``reviewed`` (a signing key verified
   the package, and that key is still trusted: ``signer.py``) and ``href`` (the module's page,
   ``/m/<namespace>/<slug>``);
-* ``state`` and the three states, each ``{value, reason}``, ``read_only`` and ``visible`` (for this
-  caller, D16);
+* ``state`` and the three states, each ``{value, reason}``, ``allowed`` also with ``basis``: why it is
+  allowed (``provider``, ``plan``, ``operator`` or ``data_only``; null while not allowed, PRD-290 §5.1),
+  ``read_only`` and ``visible`` (for this caller, D16);
 * ``core_version``: the range it needs, and whether this build's version could be compared (D14);
 * ``needs``, ``parts`` (each with its ``pages``, §10.4 and §11.5: ``{id, path, label, menu, href}`` for each page
   a screens part lists, built-in or described alike, ``href`` from ``ids.page_href``, and an empty list on every
@@ -16,7 +17,13 @@
   workspace, told only to a caller who holds ``workspace:manage``; ``scopes_match`` is false once
   an upgrade changed the manifest's scopes, because a minted key is never widened;
 * ``install_request``: ``{task_id, number}`` while the workspace's request ticket is open;
-* ``contact``: the install's ``MODULES_CONTACT``, or null.
+* ``contact``: the install's ``MODULES_CONTACT``, or null;
+* ``brings`` (PRD-290 §5.2, US-102): what switching on adds, ``{kind, name, key}`` each (agent, playbook, skill),
+  in the package's order, shown before switching on; an agent also with what it carries (``apps``, ``plugins``,
+  ``persona``, ``own_prompt``), a skill with who it is given to (``given_to``, ``gives_to_auto``);
+* ``newer_defaults`` (PRD-290 US-103): each copy in this workspace whose module document is newer, with the
+  fields that differ (``module_defaults.NewerDefault.as_dict``). Told only to a caller who holds
+  ``workspace:manage``, as the key is: the values are the workspace's agents' prompts and steps.
 
 Every read is scoped to the state's workspace.
 """
@@ -29,8 +36,11 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.core import BoardTask
 from core.models.sdk_api_keys import SdkApiKey
+from services.module_host.brings import previews
+from services.module_host.brings_store import brought_or_nothing
 from services.module_host.ids import page_href, page_path
 from services.module_host.manifest import Part
+from services.module_host.module_defaults import newer_defaults
 from services.module_host.states import ModuleState
 from services.module_host.visible import Viewer, is_visible, viewer_of
 from services.ticket_numbers import ticket_number
@@ -43,6 +53,7 @@ def module_row(db: Session, ctx: Any, state: ModuleState, *, viewer: Optional[Vi
     """The row §9.3 shows for ``state``, for this caller. A list passes ``viewer`` once for every row."""
     seen_by = viewer or viewer_of(db, ctx)
     manifest = state.manifest
+    brought = brought_or_nothing(db, state.package, manifest)
     return {
         **_card(state),
         "state": state.state,
@@ -59,7 +70,13 @@ def module_row(db: Session, ctx: Any, state: ModuleState, *, viewer: Optional[Vi
         "key": module_key(db, state) if seen_by.manages else None,
         "install_request": install_request(db, state),
         "contact": config.MODULES_CONTACT or None,
+        "brings": previews(brought),
+        "newer_defaults": _newer_defaults(db, state, brought) if seen_by.manages else [],
     }
+
+
+def _newer_defaults(db: Session, state: ModuleState, brought: Any) -> List[Dict[str, Any]]:
+    return [newer.as_dict() for newer in newer_defaults(db, state.workspace_id, state.module_id, brought)]
 
 
 def module_key(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:

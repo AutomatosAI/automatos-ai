@@ -12,6 +12,8 @@
  *   straight through.
  * - Every write refreshes the modules and the menu (`['menu']`, the prefix the menu is fetched
  *   under), because switching a module on or off adds or removes its menu entry.
+ * - Replacing a copy with its module's newer default (PRD-290 US-103) is one more write, refreshed the same way,
+ *   and through `useStepUp` too.
  * - A refusal shows the server's sentence (`themeErrorMessage`). One that means the row on screen is
  *   out of date (404 gone; 409, which is every refusal of switching, among them the scopes shown no
  *   longer being the manifest's) also reloads the rows, so the next try starts from what the server
@@ -22,9 +24,10 @@ import { toast } from 'sonner'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
-import { SWITCHED_OFF } from '@/lib/modules/labels'
+import { DEFAULT_REPLACED, SWITCHED_OFF } from '@/lib/modules/labels'
 import type {
   ModuleInstallRequestResult,
+  ModuleReplaceDefaultResult,
   ModuleRow,
   ModuleSwitchOffResult,
   ModuleSwitchOnResult,
@@ -146,5 +149,24 @@ export function useRequestModuleInstall() {
   return useModuleWrite<string, ModuleInstallRequestResult>(
     (moduleId) => apiClient.requestModuleInstall(moduleId),
     null,
+  )
+}
+
+export interface ReplaceModuleDefault {
+  readonly moduleId: string
+  readonly kind: 'agent' | 'playbook'
+  /** The document's externalId. */
+  readonly key: string
+}
+
+/**
+ * Replace this workspace's copy of a module's agent or Playbook with its newer default (manage + a fresh sign-in
+ * check, as switching on: it adds the newer document's apps, plugins and skills; PRD-290 US-103).
+ */
+export function useReplaceModuleDefault() {
+  const replace = useStepUp(apiClient.replaceModuleDefault.bind(apiClient))
+  return useModuleWrite<ReplaceModuleDefault, ModuleReplaceDefaultResult>(
+    ({ moduleId, kind, key }) => replace(moduleId, kind, key),
+    DEFAULT_REPLACED,
   )
 }
