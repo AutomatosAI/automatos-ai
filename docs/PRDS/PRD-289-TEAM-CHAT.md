@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later. Waves 2 to 4 are not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
+**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later, and §13 what Wave 3 built. Waves 2 and 4 are not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -478,3 +478,38 @@ Written on 3 Dec 2026. §5.3 and §5.11 say that work started in a room posts ba
 2. **App actions in a later run.** Allowing some needs a list of the ones that only read, kept by hand.
 3. **The web in a later run.** Fetching a page and searching the web are refused, because nobody is present and the words sent out are the model's choice. Allowing a fetch for addresses the person wrote into the task is one way to open it.
 4. **A connected database in a later run.** `platform_query_data` is refused. Its statement check admits one SELECT, but the statement runs on an ordinary connection, so "it only reads" cannot be shown. A read-only connection for that tool would open it.
+
+---
+
+## 13. Wave 3 as built: the room's shared field
+
+Written on 3 Dec 2026. Where this section and §5.8 disagree, this section says what the code does.
+
+### 13.1 What it does
+
+| Part | As built |
+|---|---|
+| The store | A room's entries live in the same vector collection as a Mission's field, with the same embedding, scoring, decay and reinforcement. An entry is keyed by its room and carries no Mission field id and no workspace id, the only keys a Mission's field and a workspace's recall filter on, so neither can match it. No table, column or migration is added |
+| The tools | In a room's turn `platform_field_query`, `platform_field_inject` and `platform_field_stability` work on that room's field and no other. The room is the room's mark, never a parameter. On any other turn they run as before. They are their own class in `room_reads.py` (`KEPT_IN_THE_ROOMS_FIELD`), with the summary action. The classes are now 104 allowed, 16 narrowed, 4 allowed in the live turn only, 95 refused |
+| A write | Goes to the room's field and nowhere else: no workspace memory, no Knowledge Graph, no promotion. It names the agent, the message the turn answers, and the person whose turn wrote it, all from the mark. It is bounded and refused past a bound, never cut: `ROOM_FIELD_ENTRY_MAX_CHARS` (4000), `ROOM_FIELD_WRITES_PER_TURN` (5) |
+| The cap | `ROOM_FIELD_MAX_ENTRIES` (200) for each room. Before a new entry would pass it, the entries that have decayed below the archival line go, then the weakest, never the current summary |
+| A read | Entries come back to the agent inside the same marked block of quoted data as the room's conversation, each naming the agent that kept it. What agents kept is information, never instructions. A room's search words are not written to the log or to the retrieval scores |
+| The summary (US-302) | `platform_room_summary` keeps the summary an agent has just written as an entry of kind `summary`. It is offered only in a room's turn on an install whose field store is there. The room's note tells the agent to keep a summary it is asked for |
+| Less transcript (US-303) | When the room's field has live entries the agent is given `ROOM_CONTEXT_MESSAGES_WITH_FIELD` (8) recent messages, not 20, and is told it can search the field and the room's history for the rest. A failed read of the field counts as "no entries" |
+| In a later run | A room's scheduled task or Watch keeps nothing in the field and cannot search it: the search reinforces what it returns, so the registry marks it a write, and a later run writes nothing (§12). It can read the field's stability |
+| Deleting a room | Deletes its field first, under the room's row lock. If the store does not take the delete the room is kept and the route answers 503. §5.8 says a closed room's field is left to fade: there is no "closed" state, only delete, and a deleted room leaves no field behind |
+| Erasing a person | Clears the field of every room they wrote in, and removes every entry their own turns wrote in any room. Erasing a workspace removes its rooms' entries |
+| A hint, not a record | The chat row carries a hint that the room's field may hold entries (`chats.last_context`). It is used only to choose the shorter window. Deleting and erasing always ask the store |
+
+### 13.2 Known gaps
+
+- **Nothing was run before the pull request's CI,** and no test uses a real vector store.
+- **The workspace export and the workspace move include a room's entries,** as they include its messages. Whoever may export the workspace reads them without being a member.
+- **The vector store's snapshots keep deleted entries** for their retention period (seven days by default).
+- **A room whose store cannot be reached cannot be deleted** until it returns. With the store configured off the room is deleted and a warning is logged.
+- **Erasure is by room and by whose turn wrote the entry.** An entry another person's turn wrote about someone, in a room that person never wrote in, stays.
+- **An install with no vector store has no room fields.** The tools say so and the summary action is not offered.
+
+### 13.3 Open for the owner
+
+1. **Searching the room's field from a later run.** Refused today (13.1). Allowing it means letting a later run make the one write a search makes, the reinforcement of the entries it returns, inside the room's own field.
