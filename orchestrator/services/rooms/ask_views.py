@@ -26,21 +26,37 @@ SENT, RECEIVED = "sent", "received"
 NOT_AN_ASK = "That is not an ask's id."
 
 # One agent's asks in the rooms of this workspace the caller is an active member of, newest first, from below
-# the cursor ask (read under the same predicate: a cursor the caller may not see pages nothing).
+# the cursor ask (read under the same predicate: a cursor the caller may not see pages nothing). Two branches,
+# its sent asks and its received ones, each read newest first along its own index (``ix_agent_asks_from_agent``,
+# ``ix_agent_asks_to_agent``) under the same membership predicate and cursor, each cut at the page's size; then
+# the two together ordered and cut again. An OR of the two would sort every ask the agent ever had.
 _AGENT_ASKS_SQL = text(
-    "SELECT a.id, a.from_agent_id, a.to_agent_id, a.state, a.created_at, a.answered_at, a.chat_id, "
-    "c.title AS room_title, o.name AS other_name "
-    "FROM agent_asks a "
-    "JOIN chats c ON c.id = a.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
-    "JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
-    "LEFT JOIN agents o ON o.id = CASE WHEN a.from_agent_id = :agent THEN a.to_agent_id ELSE a.from_agent_id END "
-    "WHERE a.workspace_id = CAST(:ws AS uuid) AND (a.from_agent_id = :agent OR a.to_agent_id = :agent) "
-    "AND (CAST(:before AS uuid) IS NULL OR (a.created_at, a.id) < ("
+    "WITH cursor_ask AS ("
     "  SELECT b.created_at, b.id FROM agent_asks b "
     "  JOIN chats bc ON bc.id = b.chat_id AND bc.kind = :kind AND bc.workspace_id = CAST(:ws AS uuid) "
     "  JOIN chat_members bm ON bm.chat_id = bc.id AND bm.user_id = :me AND bm.left_at IS NULL "
     "  WHERE b.id = CAST(:before AS uuid) AND b.workspace_id = CAST(:ws AS uuid) "
-    "  AND (b.from_agent_id = :agent OR b.to_agent_id = :agent))) "
+    "  AND (b.from_agent_id = :agent OR b.to_agent_id = :agent)"
+    "), picked AS ("
+    "  (SELECT a.id, a.created_at FROM agent_asks a "
+    "   JOIN chats c ON c.id = a.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
+    "   JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
+    "   WHERE a.from_agent_id = :agent AND a.workspace_id = CAST(:ws AS uuid) "
+    "   AND (CAST(:before AS uuid) IS NULL OR (a.created_at, a.id) < (SELECT created_at, id FROM cursor_ask)) "
+    "   ORDER BY a.created_at DESC, a.id DESC LIMIT :lim) "
+    "  UNION ALL "
+    "  (SELECT a.id, a.created_at FROM agent_asks a "
+    "   JOIN chats c ON c.id = a.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
+    "   JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
+    "   WHERE a.to_agent_id = :agent AND a.from_agent_id <> :agent AND a.workspace_id = CAST(:ws AS uuid) "
+    "   AND (CAST(:before AS uuid) IS NULL OR (a.created_at, a.id) < (SELECT created_at, id FROM cursor_ask)) "
+    "   ORDER BY a.created_at DESC, a.id DESC LIMIT :lim)"
+    ") "
+    "SELECT a.id, a.from_agent_id, a.to_agent_id, a.state, a.created_at, a.answered_at, a.chat_id, "
+    "c.title AS room_title, o.name AS other_name "
+    "FROM picked p JOIN agent_asks a ON a.id = p.id "
+    "JOIN chats c ON c.id = a.chat_id "
+    "LEFT JOIN agents o ON o.id = CASE WHEN a.from_agent_id = :agent THEN a.to_agent_id ELSE a.from_agent_id END "
     "ORDER BY a.created_at DESC, a.id DESC LIMIT :lim"
 )
 

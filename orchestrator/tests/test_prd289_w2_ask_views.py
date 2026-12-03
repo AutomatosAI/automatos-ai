@@ -3,7 +3,8 @@
 * ``GET /api/rooms/{id}/messages`` (and the single-message shape): a message that is an ask carries ``ask``
   ``{id, state, reason, to: {type, id, name}, waits, replyMessageId}``; every other message ``"ask": null``; the
   asks of a page are read in ONE query. The reply is an ordinary message whose ``replyTo`` is the ask's message.
-* ``GET /api/rooms/asks?agent_id=&limit=&before=``: one agent's asks, sent and received, newest first, only from
+* ``GET /api/rooms/asks?agent_id=&limit=&before=``: one agent's asks, sent and received, newest first (read along
+  its sent and its received index, each cut at the page, then merged), only from
   rooms the caller is an active member of, whatever their role (an owner or an admin of the workspace who is not
   in the room sees nothing of it); another workspace's agent, nothing; a server key and a widget key refused;
   404 while rooms are off. No ask text. Paged by ``before`` (an ask id) and ``limit``.
@@ -19,6 +20,7 @@ from sqlalchemy import event, text
 
 from config import config
 from core.models.agent_asks import ASK_ANSWERED, ASK_REFUSED, ASK_WAITING, REASON_HOP_LIMIT
+from core.models.rooms import CHAT_KIND_ROOM
 from services.rooms import members, reads
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_asks import BODY, an_ask, ask_tables, asks, posted  # noqa: F401
@@ -181,6 +183,39 @@ def test_the_read_pages_back_by_before_under_the_same_rule(world, asks):
     newest_first = [str(ask.id) for ask in reversed(made)]
     assert [row["id"] for page in (first, second, third) for row in page["asks"]] == newest_first
     assert (first["hasMore"], second["hasMore"], third["hasMore"], third["nextBefore"]) == (True, True, False, None)
+
+
+def test_an_agent_that_sent_and_received_reads_both_in_one_order_page_by_page(world, asks):
+    """Scout sends and receives in turn; pages of two read every ask once, newest first, across both."""
+    root = posted(world)
+    made = []
+    for n in range(7):
+        sender, receiver = (world.scout, asks.ada) if n % 2 == 0 else (asks.bo, world.scout)
+        made.append(an_ask(world, from_agent=sender, to_agent=receiver, root=root))
+
+    pages, before = [], None
+    for _ in range(4):
+        page = _asks_of(world, "ed", world.scout, limit=2, **({"before": before} if before else {})).json()
+        pages.append(page)
+        before = page["nextBefore"]
+
+    shown = [(row["id"], row["direction"]) for page in pages for row in page["asks"]]
+    assert shown == [(str(ask.id), "sent" if n % 2 == 0 else "received") for n, ask in reversed(list(enumerate(made)))]
+    assert [page["hasMore"] for page in pages] == [True, True, True, False] and pages[-1]["nextBefore"] is None
+
+
+def test_the_agents_asks_are_read_along_its_sent_and_received_indexes(world, asks):
+    from services.rooms.ask_views import _AGENT_ASKS_SQL
+
+    _two_asks(world, asks)
+    world.db.execute(text("SET LOCAL enable_seqscan = off"))
+    world.db.execute(text("SET LOCAL enable_bitmapscan = off"))
+
+    plan = "\n".join(world.db.execute(text(f"EXPLAIN {_AGENT_ASKS_SQL.text}"), {  # noqa: S608 — a fixed query
+        "kind": CHAT_KIND_ROOM, "ws": str(world.home), "me": world.ed.pk, "agent": world.scout, "before": None,
+        "lim": 3}).scalars().all())
+
+    assert "ix_agent_asks_from_agent" in plan and "ix_agent_asks_to_agent" in plan, plan
 
 
 def test_a_cursor_that_is_no_id_is_refused_and_one_the_caller_cannot_see_pages_nothing(world, asks):
