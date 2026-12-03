@@ -1,0 +1,359 @@
+# PRD-290: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
+
+**Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15, D18 and D19 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
+**Owner:** Gerard
+**Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
+**Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
+**Relates to:** `PRD-244` (the two styles and the Studio pages), `PRD-261` (themes, the theme SDK and its page slots), `PRD-286` (the agent Tools picker), `PRD-287` (the model picker and the fallback control, which this page hosts), `PRD-288` (the module host and the served menu, §9.4), `PRD-289` (rooms; what an agent does in a room belongs on the Activity tab, §4.3).
+**Type:** Rehouse and consolidation. One page replaces three popups and a tab that all edit the same agent. Tabs that sat inside pages become sub-entries of the menu. Controls that nothing reads are deleted with their code.
+**Build order:** after `PRD-287`, which replaces the model control on the agent screens, deletes the fallback control and adds the read that says why an agent cannot run (D16). This PRD is built on those, not beside them.
+**Design:** the owner's design canvas of 2 Dec 2026, 26 frames. Its sizes and states are written into §4, so this PRD can be built from without it.
+
+Paths are under `frontend/` unless they start with `orchestrator/` or `docs/`.
+
+---
+
+## 1. Introduction
+
+An agent can be opened in four places today, and three of them are popups:
+
+1. **Details**, a popup: facts, performance, workload, reports, and Share to Marketplace.
+2. **Configure**, a popup: seven tabs of settings.
+3. **Create agent**, a popup: a five-step wizard over the same settings.
+4. **Configuration**, a tab of Agent Management: the same settings a fourth time, plus two controls found nowhere else.
+
+The same form is written three times (3,832 lines), and each copy has drifted. Agent Management, Tools & Integrations and Knowledge Base each open with a row of four number cards that take the top of the page.
+
+This PRD makes three changes:
+
+- **One agent page.** The agents are a scrolling list on the left. The open agent is on the right, with seven tabs. It serves looking, editing and creating, and it has an address.
+- **Sub-menus.** Agent Management and Knowledge Base lose their in-page tab rows; the sidebar entry gains sub-entries.
+- **Plain heads.** The three pages lose their number cards.
+
+The rule for the whole PRD is the owner's: **nothing that works is lost, and what nothing reads is removed together with its code** (D6).
+
+---
+
+## 2. What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| The Agents page | Two implementations, chosen by style. Tabs Roster, Org Chart, Configuration, Skills, read from `?tab=`. | `app/agents/page.tsx`, `components/agents/agent-management.tsx` (317), `components/agents/studio/agent-management-studio.tsx` (243), `lib/agents/tabs.ts` **[T]** |
+| The roster | Grid or list. A card opens Details; its "⋮" menu holds View Details, Configure, Pin to Chat, Pause Agent, Delete. Six agents can be pinned. | `components/agents/agent-roster.tsx` (674), `hooks/use-pinned-agents.ts:6` **[T]** |
+| Details popup | Tabs Overview, Performance, Workload, Capabilities, Reports. Holds Share to Marketplace and the copyable agent id, which are nowhere else. | `components/agents/agent-details-modal.tsx` (709) **[T]** |
+| Configure popup | Tabs General, Persona, Resources, Capabilities, Model, Tools, Heartbeat, in one component. It has no read-only handling. | `components/agents/agent-configuration-modal.tsx` (1,869), `configured-agent-modal.tsx`, `configured-agent-context.ts` **[T]** |
+| Saving in Configure | Four behaviours: a main Save; Persona's own button; Heartbeat's own save; Capabilities and Skills save on each tick. | `agent-configuration-modal.tsx:476-628` **[T]** |
+| Create popup | Five steps: Configuration (category first), Persona, Model, Tools, Capabilities. The session tool picker does not render, because no agent exists yet. | `components/agents/create-agent-modal.tsx` (1,018), `configured-agent-context.ts` **[T]** |
+| Configuration tab | The settings again, plus Priority Level and Auto Start. | `components/agents/agent-configuration.tsx` (945) **[T]** |
+| Status popup | Four statuses, a shutdown type and impact warnings. The warnings are fixed text written in the browser. | `components/agents/agent-status-control-modal.tsx` (598) **[T]** |
+| What status does | Run paths test `status == 'active'` and nothing else. No code sets an agent to error, failed, paused or maintenance. | `orchestrator/modules/agents/registry/agent_registry.py:245-278`, and the same test in the discovery handlers and the context service **[T]** |
+| Why an agent cannot run | Said beside the status, from the database: the AI credit is out, or no CLI host is online. | `orchestrator/services/agent_availability.py` **[T]** |
+| Links to one agent | Nine places link to `/agents?agent=<id>`, some with `panel=reports`. Global search sends `agent_id`, which the page does not read. The run detail sends `tab=heartbeat`, which lands on Details' overview. | `lib/ticket-links.ts:102`, `lib/proactive/evidence.ts:58`, `components/notifications/notification-bell.tsx:69`, `components/activity/activity-feed-item.tsx:119`, `routine-card.tsx:78`, `execution-detail.tsx:327`, `components/command-center/calendar-actions.ts:45`, `hooks/use-global-search.ts:132`, `orchestrator/consumers/chatbot/receipts.py:108` **[T]** |
+| Performance numbers | Success rate, task counts, tokens and cost are real: chat and Playbook runs write them. Uptime is never written; the route answers a fixed 99.8%. Memory and CPU are fixed zeros. | `orchestrator/api/agent_endpoints.py:118-190`, `orchestrator/consumers/chatbot/service.py:1238-1262` **[T]** |
+| Recent activity | Reads workflow-execution rows and looks for `subtasks[].selected_agent`, which nothing writes. | `orchestrator/api/agent_endpoints.py:194-260` **[T]** |
+| The run feed | Chats, routines, Playbook runs and tickets for the workspace, by type, status and period. No filter by agent. A routine, a Playbook step and a ticket each record their agent. A chat does not: the feed reads `chats.last_context['agent_id']`, which nothing writes. | `orchestrator/api/activity.py:38-74`, `orchestrator/services/activity_service.py` **[T]** |
+| Controls nothing reads | Memory, CPU and network limits and the logging level; Priority Level and Auto Start; the heartbeat's Slack channel id. | saved in `agent-configuration-modal.tsx:650-672`; no reader in `orchestrator/` **[T]** |
+| Priority and Auto Start in the database | The `agents` table has both columns from an early migration. The model does not map them, so the API always answers the defaults, and the list's priority filter would raise if used. | `orchestrator/alembic/versions/208275450a15_*.py:33-35`, `orchestrator/core/models/core.py:281`, `orchestrator/api/agents.py:682` **[T]** |
+| Number cards | Agents: four cells, in both styles. Tools: four, in both styles. Knowledge Base: four, on the Documents section. The agents' total comes from the backend's count and can differ from the list. | `lib/agents/stats.ts`, `components/tools/tools-header.tsx:97-129`, `components/documents/document-management.tsx:431-480` **[T]** |
+| Knowledge Base sections | Documents, Database, CodeGraph, Knowledge Graph, Memory, held in component state, not in the address. Documents and Database each have six tabs of their own. | `components/documents/document-management.tsx:337-362` **[T]** |
+| The menu | One document served by core (`GET /api/menu`, schema `automatos-menu/v1`). An entry has no sub-entries. A module contributes one section. | `orchestrator/services/core_menu/entries.py`, `document.py`, `lib/menu/types.ts` **[T]** |
+| Who draws the menu | Studio's sidebar, the classic rail, the classic phone menu, and every theme's own frame through the SDK's `useCoreNav()`, a flat list. | `components/layout/studio-sidebar.tsx`, `sidebar.tsx`, `mobile-sidebar.tsx`, `lib/theme-sdk/internal/core-nav.ts` **[T]** |
+| Theme pages | A theme may register its own `/agents` or `/documents` page. The slot matches the exact route, and `tab`, `agent` and `panel` in the query keep the core page. A clone copies the files in `PAGE_SOURCES`. | `app/agents/layout.tsx`, `components/theme-host/theme-slot.tsx:75-82`, `lib/theme-host/package-manifest.ts:48-58` **[T]** |
+
+---
+
+## 3. Goals and non-goals
+
+### Goals
+
+1. One page shows, edits and creates an agent. No popup does any of the three.
+2. Everything the three popups and the Configuration tab did that works is on that page.
+3. Every link to an agent opens that agent, on the right tab.
+4. A viewer can read every setting and change none.
+5. Agent Management and Knowledge Base are reached through sub-entries of the menu, in Studio, in Classic, on a phone and in an installed theme.
+6. The three pages open with their content, not with number cards.
+7. Controls and fields that nothing reads are gone from the screens, the API and the seeds.
+
+### Non-goals
+
+- The model popup and its closed field. `PRD-287` builds them; this page gives the field a place (§4.4).
+- A redesign of Org Chart, Skills, or anything under the heads of Tools & Integrations and Knowledge Base.
+- New agent features. Nothing is added to what an agent can be set to do.
+- Automatos Go. Its screens and its menu are its own.
+
+---
+
+## 4. Design
+
+### 4.1 Addresses (Wave 1)
+
+| Address | Shows |
+|---|---|
+| `/agents` | The Roster. |
+| `/agents/new` | The New agent form. |
+| `/agents/<id>` | The agent, on General. |
+| `/agents/<id>/<tab>` | The agent on `general`, `persona`, `capabilities`, `model`, `tools`, `heartbeat` or `activity`. An unknown tab shows General. |
+
+`<id>` is the agent's number (D10). `/agents?agent=<id>` redirects to `/agents/<id>`, and with `panel=reports` to `/agents/<id>/activity`. The nine callers in §2 are changed to the new addresses in the same wave; the redirect stays for links already sent in notifications and chat.
+
+One page serves both styles and every width (D12). It is built on tokens only, so an installed theme recolours it.
+
+### 4.2 The page (Wave 1)
+
+Three columns at 1440: the sidebar (248, or the 56 rail), the agent list (296), the open agent (the rest; fields at most 720 wide).
+
+**The agent list.** A link back to the Roster; a search box that matches name, job title, category and capabilities as the person types; the count; **New agent**. One row per agent: icon, name, job title, a pin mark when pinned, and the status as a dot with its word. Agents that need attention come first, then A to Z. The open agent's row is marked and scrolled into view. The list folds to a 48 strip, and the choice is remembered for the person. Only the rows scroll.
+
+**The head** (132 high). Icon, name, job title and category, and the model line in mono. Then:
+
+- **The status control.** It shows the status and offers Active and Paused (D9). Changing an agent that has tasks in progress asks once. An agent with none changes at once.
+- **Chat**, which opens `/chat?agent=<id>`.
+- **Pin to Chat** or **Unpin from Chat**, disabled with "Max 6 agents" when six are pinned.
+- **Save**, enabled when something has changed.
+- **The cannot-run band,** under the head on every tab, with the reason and, where there is one, the fix. The reasons come from two reads: today's (the AI credit is out, no CLI host is online) and `PRD-287` §4.7's (no key, a refused key, a retired model, a model outside the limit). Such an agent reads "Error" in the head, the list and the Roster.
+
+**The tab row** (44 high): General, Persona, Capabilities, Model, Tools, Heartbeat, Activity. A tab with unsaved changes carries a mark.
+
+### 4.3 The tabs (Wave 1)
+
+Each tab is its own component in its own file, moved from the Configure popup and using the same reads and saves.
+
+| Tab | Holds |
+|---|---|
+| General | Agent name (required), Job title, Description, Category, Tags. Facts, read-only: Type, Created, Last updated, and the agent id with Copy. Share to Marketplace, which asks once in place. Delete agent, in a block of its own at the foot, with today's confirm (a box to tick before Delete works). |
+| Persona | No persona, Predefined (filter by category; each opens to show its system prompt; the chosen one reads "Selected"), or Custom (a text field with a character count). |
+| Capabilities | Two lists of switches: Capabilities and Skills. Empty: "No Capabilities Available", with a link to the Marketplace. |
+| Model | Runtime, where the install has session mode: an API model, or a session on the person's own machine. The tab then has one of two shapes (§4.4). Under either, for a saved agent: Runtime profile (Full or Lean), a Lean agent's allowed models (`PRD-287` US-408) and Memory profile. |
+| Tools | The `PRD-286` picker, unchanged. |
+| Heartbeat | Enable, Interval, Active hours, Heartbeat prompt, Auto-act on findings, Report to (DB only, Auto, Webhook URL), Run now, and the last result. When the settings did not load, the tab says so and saves nothing. |
+| Activity | Summary (success rate, tasks done, average response), Tasks (completed, failed), Usage (tokens, cost, average tokens per task, requests), Recent activity, Reports, and, once rooms exist, Asks (D17). |
+
+**Rooms (`PRD-289`).** A room's members are managed from the room, so the page needs no new tab. Three things belong here once rooms exist. `PRD-289` merged first, so this PRD carries them, in Wave 1, and each is shown only on an install where rooms are switched on:
+
+- **Asks, on Activity (D17).** What this agent asked other agents and what they asked it, read-only: the other agent, the room (a link), the time, and whether the ask is waiting, answered, refused or timed out. It reads `PRD-289`'s read (its US-205), which answers only from rooms the reader is a member of. Empty: "No asks yet".
+- **General** lists the rooms the agent is a member of, read-only, each a link to the room. No read gave this, so Wave 1 adds a filter to the rooms list, `GET /api/rooms?agent_id=`. It answers only from the caller's own rooms, as the list does today.
+- **The agent's replies in rooms** are not in Recent activity. The run feed leaves rooms out on purpose (`PRD-289` §5.11), and no read lists an agent's replies in the rooms a reader is a member of (O5).
+
+**What Recent activity lists.** The agent's routines, Playbook runs and tickets, from the run feed. Chats are not listed, because nothing records which agent a chat ran (§2, O5).
+
+Left out, because nothing reads them (D6): the Resources tab, Priority Level, Auto Start, Uptime, the "Current workload" card (it repeats the summary) and the heartbeat's Slack channel id. The fallback model is left out too: `PRD-287` deletes it (its D17).
+
+### 4.4 The Model tab: two runtimes, three editions
+
+**The model field.** The Model tab mounts `PRD-287`'s closed field, which opens its popup. This PRD does not change either. `PRD-287` puts the field into the three agent screens that exist today; Wave 1 here moves it to the Model tab and deletes those three.
+
+**Two runtimes.** Runtime decides which of two shapes the tab has. Both are on the canvas (frames `Agent-Model-API` and `Agent-Model-Session`). The parts are today's, moved from `components/agents/runtime-section.tsx` and `agent-model-field.tsx` **[T]**.
+
+| | API model | Session |
+|---|---|---|
+| Beside Runtime | The note "What the choice changes" | The same note |
+| The model | The closed field | The line "This agent runs as a session on your machine. Its model is set there.", then CLI (the list comes from the host registry and says which CLI no online host runs) and Model (optional), the CLI's own word for a model |
+| Its settings | Temperature, Max output tokens, Top P, Frequency penalty, Presence penalty | Workspace folder, with what the host says of that folder; "Run each ticket in its own git worktree"; the permission mode |
+| Tools | The Tools tab | Session tools: the always-on list, a tick for each group, and one line for each skill of this agent that a session works differently on |
+
+- **A session agent does not show the five API settings (D18).** Today they are drawn under a session agent beside a sentence saying they do not apply **[T]**. The stored values are kept and come back if the agent returns to an API model.
+- **Runtime and every session field are saved by Save** (§4.5), as today: they ride the agent's configuration.
+- **The Tools tab** is unchanged for both runtimes.
+
+**Three editions.** There is one page. What differs comes from two things the server already answers, not from branches written for each edition.
+
+| Edition | Runtime choice | Whose key the closed field shows |
+|---|---|---|
+| Local (self-hosted, no accounts) | Drawn while session mode is on | The workspace's own ("Your key") or the install's ("Install's key"). Nothing is billed. |
+| Hosted | Not drawn. Every agent runs on an API model. | The workspace's own, or Automatos's ("Paid with credits"). A workspace that cannot pay sees those providers closed, with "Top up, or add your own key". |
+| Enterprise (self-hosted, the organisation's sign-in) | Not drawn. Session mode is off in this edition. | The install's, most often Bedrock or Azure ("Install's key"), or the workspace's own where it saved one and switched "use my key" on. Under an install lock the popup lists the lock's models and offers no key to add. An Azure deployment is chosen only on the key it belongs to. |
+
+Read in `orchestrator/core/editions.py` (`session_mode`, `billing`) and `PRD-287` §4.1 to §4.3 **[T]**.
+
+- **The Runtime choice follows the server, not the edition's name (D19).** Today the browser draws it on every local install (`runtime-section.tsx:557`), while a save of a session agent also needs `CLI_RUNTIME_ENABLED` (`orchestrator/core/cli_runtime.py:143`). So on a local install with session mode off the choice is drawn and Save is refused **[T]**. The page draws it only while `GET /health` answers `cli_runtime_enabled`, which Settings → Session mode already reads **[T]**.
+- **An agent stored as a session where session mode is off** shows the line, says that session mode is off on this install, and offers the one change that works: move the agent to an API model **[I]**.
+- **Nothing else on the page differs by edition.** The three checks in `runtime-section.tsx` are the only edition checks under `components/agents/`, `app/agents/` and `lib/agents/` today **[T]**. The credit reason in the cannot-run band comes from the server, which gives it only where the edition bills.
+
+### 4.5 Saving (Wave 1)
+
+- Fields, choices and sliders on General, Persona, Model and Heartbeat, and the ticks on Tools, are saved by **Save**. One press saves every changed tab, each through its own existing call, and reports which part failed if one does.
+- When anything has changed, a bar (64 high) sits at the foot of the open agent: "Unsaved changes", **Discard**, **Save**.
+- Leaving with unsaved changes asks once: **Save**, **Discard** or **Stay**. That covers another agent in the list, a menu entry, the Back button and closing the tab.
+- Switches on Capabilities save at once, as today, and show "Saved" beside the one that changed. The ticks on Tools ride the main save today **[T]** (`agent-configuration-modal.tsx`, `tool_ids`), and still do.
+
+### 4.6 New agent (Wave 1)
+
+`/agents/new` shows a short form in place of the tabs: Category (required, first), Agent name (required), Description, Tags, then **Create agent**. The agent is created on the model `PRD-287` gives a new agent (the one Auto runs on in that workspace) and opens on General with every tab available. Sharing to the Marketplace, which the wizard offered as a tick, is the Share action on General.
+
+The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.tsx:747`). The short form creates an API agent, and Runtime is then changed on the Model tab. Whether the form carries the Runtime choice where session mode is on is open (O4).
+
+### 4.7 Read-only and other states (Wave 1)
+
+- **A viewer** gets the same page and tabs. Fields read as text, switches read On or Off, and there is no Save, status control, Pin, Share or Delete. One line at the top says "You have read-only access." Copy and Chat still work.
+- **Loading** holds the shape of the list and the head.
+- **An agent that no longer exists** says so, with a link to the Roster.
+- **A failed load** says nothing was changed, with Retry.
+
+### 4.8 The Roster (Wave 1)
+
+- The head keeps its title, one line of text, Refresh and **New agent**.
+- The number cards, the tab row's Configuration tab and the "⋮" menu are removed.
+- The toolbar keeps search, the status pills and Grid or List, and gains **Needs attention**, shown only when its count is above zero. It counts agents that cannot run, for any of the reasons in §4.2.
+- A card opens the agent page. A pinned agent carries a pin mark.
+- Both style wrappers stay, each trimmed the same way.
+
+### 4.9 Narrower screens (Wave 1)
+
+- **At 1024** the sidebar is the rail and the agent list becomes a switcher above the head: a button with the open agent's name that opens the list.
+- **At 390** the Roster leads to the agent page, which has a back arrow. The tab row scrolls sideways, and the Save bar is fixed at the foot.
+
+### 4.10 Sub-entries in the menu (Wave 2)
+
+`automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. A reader that does not know the field ignores it.
+
+| Entry | Sub-entries |
+|---|---|
+| Agent Management | Roster `/agents`, Org Chart `/agents/org-chart`, Skills `/agents/skills` |
+| Tools & Integrations | none |
+| Knowledge Base | Documents `/documents`, Database `/documents/database`, CodeGraph `/documents/codegraph`, Knowledge Graph `/documents/knowledge-graph`, Memory `/documents/memory` |
+
+- **Studio's sidebar:** an entry with sub-entries shows a chevron. Pressing its name opens it and goes to its first sub-entry; the chevron only opens or closes. It opens by itself on one of its pages. The active sub-entry gets the fill; the parent gets none.
+- **The 56 rail:** such an icon carries a small corner mark. Pressing it, or Enter, or the right arrow, opens a small menu of its sub-entries beside the rail. Esc closes it and returns focus.
+- **The classic rail and the phone menu** draw the same list, indented.
+- **Org Chart, Skills and the Knowledge Base sections become addresses.** `?tab=` on `/agents` redirects. Documents and Database keep their own tab rows inside the page.
+- **The theme SDK:** `CoreNavItem` gains `children`, and the SDK's version rises. A theme's frame that draws them needs nothing else.
+- **A theme that does not draw them yet** (O2): the core page keeps its tab row while such a theme is installed, so no page becomes unreachable.
+- **The kit's four themes** draw sub-entries in a kit change that follows the core merge.
+
+### 4.11 Plain heads and clean-up (Wave 3)
+
+- **Tools & Integrations:** the number cards are removed in both styles. "Last synced" and **Sync** stay in the head. "Needs connecting" is already its own section.
+- **Knowledge Base:** the number cards are removed. Documents still being processed, and documents that failed, show as counts on the Processing tab.
+- **Recent activity.** Wave 1 gives the run feed its `agent_id` filter and the Activity tab reads it, so the new tab does not open on a list that is always empty. Wave 3 deletes the old logs route and its client call.
+- **Deleted with their code:** the resource limits and logging level; Priority Level and Auto Start, in the API's answers, the list filter and the seeds; the fixed uptime, memory and CPU values; the heartbeat's Slack channel id; the two statuses nothing sets apart from Paused, in the screens.
+- **Auto's ops skill, the API description and the docs** are brought in line with the new places.
+
+---
+
+## 5. User stories and waves
+
+Each wave is one pull request, with its tests. Every wave leaves `main` working on its own.
+
+### Wave 1 — The agent page
+
+| Story | Done when |
+|---|---|
+| US-101 Addresses | The four addresses of §4.1 work. An old `?agent=` link lands on the right agent and tab. |
+| US-102 The shell | The list, the head, the tab row and the cannot-run band are drawn as §4.2 says, on tokens only. |
+| US-103 Six setting tabs | General, Persona, Capabilities, Model, Tools and Heartbeat hold every field in §4.3, each in its own file under 400 lines, with the popup's reads and saves. |
+| US-104 Activity | The tab shows the summary, tasks, usage, recent activity and reports that Details showed. The run feed takes `agent_id`, scoped to the caller's workspace, and Recent activity reads it. Where rooms are on, Asks is shown (D17). |
+| US-105 Saving | One Save, the bar, the marks and the leave question work as §4.5 says. A failed part is named. |
+| US-106 Status, pin, share, delete | Each works from the page. Delete keeps today's confirm. |
+| US-107 New agent | `/agents/new` creates an agent and opens it on General. |
+| US-108 Read-only | A viewer can open every tab and change nothing. |
+| US-109 States | Loading, not found, failed and cannot-run are drawn. |
+| US-110 The Roster | §4.8, in both styles. |
+| US-111 Callers | The nine callers of §2 use the new addresses. Global search opens the agent. The run detail's edit opens Heartbeat. |
+| US-112 Narrower screens | §4.9. |
+| US-114 Runtimes and editions | §4.4. The Model tab has its two shapes. A session agent shows no API setting, and a change to API and back keeps the stored values. With session mode off the Runtime choice is not drawn, tested for each of the three editions. An agent stored as a session where session mode is off can be moved to an API model. |
+| US-113 Deleted | The three popups, the Configuration tab, the status popup and the popup's context wrapper are deleted, with their tests moved or removed. The theme slot's kept parameters and the clone's source list are updated. |
+
+### Wave 2 — Sub-menus
+
+| Story | Done when |
+|---|---|
+| US-201 The contract | `GET /api/menu` carries `children` for the two entries. A reader without the field still parses the document. |
+| US-202 Studio's sidebar and rail | §4.10's states, by mouse and by keyboard. |
+| US-203 Classic rail and phone menu | The same list, indented. |
+| US-204 Addresses | Org Chart, Skills and the five Knowledge Base sections have addresses. `?tab=` redirects. The in-page tab rows are removed where the sidebar draws sub-entries. |
+| US-205 The SDK | `useCoreNav()` carries `children`; the SDK's version rises by a minor step, so a theme that asks for the current range still loads; its types and docs say so. The roster agent's optional `priority_level` leaves the SDK's types in the same step, so the SDK changes once for this PRD. |
+| US-206 Themes that do not draw them | With such a theme installed, the page's tab row is shown (O2). |
+| US-207 Modules | A module's manifest may declare sub-entries for its entry (O1). |
+| US-208 The kit | Play, HUD, Arcade and Candy draw sub-entries. A kit change, after the core merge and after any kit release already waiting, since both raise the same theme versions. |
+
+### Wave 3 — Plain heads and clean-up
+
+| Story | Done when |
+|---|---|
+| US-301 Tools & Integrations | No number cards, in both styles. |
+| US-302 Knowledge Base | No number cards. The Processing tab carries the two counts. |
+| US-303 The old logs route | `GET /api/agents/{id}/logs` and its client call are deleted. Nothing reads them after Wave 1. |
+| US-304 Dead fields | §4.11's list is gone from the screens, the API, the schemas and the seeds. |
+| US-305 Words | Auto's ops skill, the API description and the docs name the new places. |
+
+---
+
+## 6. Changes that need the maintainer's yes
+
+| Change | Why it is listed |
+|---|---|
+| Deleting `GET /api/agents/{id}/logs` (US-303) | Removal of an API route. |
+| Removing `priority_level` from the list's filters and both fields from the API's answers (US-304) | A public route's shape changes. The theme SDK types name `priority_level` as optional. |
+| Dropping the `priority_level` and `auto_start` columns (O3) | A migration that drops columns. |
+| `children` in `automatos-menu/v1` (US-201) | `PRD-288` §9.4's contract changes, additively. |
+| `children` in the theme SDK (US-205) | The SDK's version rises, and the kit must follow. |
+
+---
+
+## 7. Decisions
+
+**The owner's, 2 Dec 2026:**
+
+| # | Decision |
+|---|---|
+| D1 | The number cards are removed from Agent Management, Tools & Integrations and Knowledge Base. |
+| D2 | The Configuration tab of Agent Management is removed. |
+| D3 | In-page tabs become sub-entries of the menu: Agent Management has Roster, Org Chart, Skills; Tools & Integrations has none; Knowledge Base has Documents, Database, CodeGraph, Knowledge Graph, Memory. |
+| D4 | The Details, Configure and Create popups become one page: agents in a scrolling list on the left, tabs on the right. Grid and List stay on the Roster. |
+| D5 | The card's "⋮" menu is removed. Pin to Chat, pause and delete move to the page. |
+| D6 | Nothing that works is lost. What is not required or serves no purpose is removed, and its code with it. |
+| D7 | What only Details held (performance, activity, reports, the agent id, Share to Marketplace) moves to the page. |
+| D8 | The look comes from the design canvas of 2 Dec 2026. |
+| D16 | This PRD starts after `PRD-287` is finished. |
+| D17 | An agent's asks to and from other agents are shown on its Activity tab, read-only, from the rooms the reader is a member of (3 Dec 2026). |
+
+**The author's, standing unless the owner changes them:**
+
+| # | Decision | Reason |
+|---|---|---|
+| D9 | The status control offers Active and Paused. A stored status that is neither reads as Paused. No data is changed. | The backend tests only for active (§2). |
+| D10 | The address carries the agent's number. | Names change and repeat. |
+| D11 | Knowledge Base stays under `/documents`. | No address in use changes. |
+| D12 | One agent page for both styles and all widths. | It is new, and built on tokens. |
+| D13 | Recent activity reads the run feed. | Its present source is never written (§2). |
+| D14 | Uptime, the Slack channel id and the fallback model, all drawn on the canvas, are left out. | D6, and `PRD-287` D17 for the fallback. |
+| D15 | New agent is a short form, then the page. | Heartbeat, Activity and the session tool picker need a saved agent. |
+| D18 | A session agent does not show Temperature, Max output tokens or the three Advanced values. The stored values are kept. | The page's own sentence says they do not apply to a session (§4.4), and D6. |
+| D19 | The Runtime choice is drawn while the server says session mode is on, not by the edition's name. | A local install with session mode off draws the choice today and refuses the save (§4.4). |
+
+**Open:**
+
+| # | Question | Recommendation |
+|---|---|---|
+| O1 | May a module's entry have sub-entries too? | Yes, in Wave 2, so the contract changes once. |
+| O2 | What does an installed theme show until its frame draws sub-entries? | The page keeps its tab row while such a theme is installed. |
+| O3 | Are the two unused columns dropped from the database? | Yes, in Wave 3's migration. |
+| O4 | Does the New agent form carry the Runtime choice where session mode is on? | Yes: one choice, drawn only there. A session agent saved with no other session field runs on the CLI's default model and the host's default folder, so the form needs nothing more. |
+| O5 | Recent activity has no chats and no replies in rooms, because neither records its agent in a way a read can use. Does this PRD build the two links? | Chats: yes, as one more story. The chat path writes the agent it ran and the feed reads it. Replies in rooms: no, they need a read of their own in the rooms API, which is `PRD-289`'s. Neither is built until the owner answers. |
+
+---
+
+## 8. How we will know it worked
+
+- No file under `components/agents/` is over 800 lines, and the three popups and the Configuration tab are gone.
+- Every field in §4.3 can be changed and saved from the page, and reads back after a reload.
+- Each of the nine callers opens the right agent on the right tab.
+- A viewer's page has no control that changes anything.
+- With Studio, Classic and one kit theme, every sub-entry's page can be reached.
+- A search of `orchestrator/` and `frontend/` for the names in §4.11 finds nothing.
+
+---
+
+## 9. Not checked
+
+- The designer's hand-off note. Only the canvas's frames were read.
+- Live data. Whether any install still has workflow-execution rows that the old Recent activity would show was not looked at.
+- Automatos Go's reader of `GET /api/menu`. It is expected to ignore a field it does not know **[I]**.
+- Whether a client outside this repository sends the list's priority filter or the two removed status values.
+- Where "Add AI credit" in the cannot-run band should lead on each edition. `PRD-287`'s read gives the fix for its four reasons; the credit reason has none yet.
+- `PRD-287` Waves 3 to 5 as built, apart from the Model tab. §4.4 was read against `main @ 3fd579905` on 3 Dec 2026, after those waves merged. The rest of §2 and §4 was written from that PRD's text and is read again against `main` before the build starts.
+- Whether any hosted or enterprise workspace holds an agent stored as a session. Before `PRD-287`, installing a template marked as a session agent copied it as one on any edition.
+- Whether a session reads any of the five API settings. The three session files read (`core/cli_runtime.py`, `core/cli_presets.py`, `services/cli_host_service.py`) name none of them; the path from a ticket to the host was not traced end to end.
+- The enterprise edition in a browser. Its rows in §4.4 come from the capability table and `PRD-287`'s text.
+- What a mention does when the agent is Paused or cannot run. `PRD-289` does not say; the page's pause question should name it once that is settled.
+- The look in a browser. Nothing was run.
