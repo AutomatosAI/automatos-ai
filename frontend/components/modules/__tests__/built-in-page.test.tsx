@@ -50,6 +50,10 @@ vi.mock('next/link', () => ({
 vi.mock('@/components/layout/main-layout', () => ({
   MainLayout: ({ children }: { children: ReactNode }) => <div data-testid="main-layout">{children}</div>,
 }))
+// The route can draw a described page, whose change bar is lane E's (PRD-288 §11.7): not under test here.
+vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
+  PageChangeBar: () => <div data-testid="page-change-bar-stub" />,
+}))
 vi.mock('@/lib/modules/built-in-pages', () => ({
   BUILT_IN_PAGES: registry.loaders,
   builtInScreen: (moduleId: string, pageId: string) => registry.loaders.get(`${moduleId}/${pageId}`) ?? null,

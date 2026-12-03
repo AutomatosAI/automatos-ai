@@ -2,10 +2,10 @@
 
 /**
  * PRD-288 Wave 1 (US-105, §9.4) — the host's own plain page for a module, at /m/<namespace>/<slug> and
- * any path under it, until the module brings a page of its own (built-in pages in Wave 2, described
- * pages in Wave 3). It shows the module's name, version and state, the parts it has (socket, form and
- * file names), any part left out and the module it waits for, and, when the caller can't use it, why,
- * with a link to Settings › Modules. A module the install does not know (404) is the shared empty state.
+ * any path under it no page of the module names (built-in pages since Wave 2, described pages since
+ * Wave 3: an address no page names lists them all). It shows the module's name, version and state, the
+ * parts it has (socket, form and file names), any part left out and the module it waits for, and, when
+ * the caller can't use it, why, with a link to Settings › Modules. A module the install does not know (404) is the shared empty state.
  *
  * It renders inside MainLayout, so it wears whichever theme is active; it adds no theme slot.
  */
@@ -33,7 +33,7 @@ import {
   UNKNOWN_MODULE_HINT,
   notVisibleReasons,
 } from '@/lib/modules/labels'
-import { builtInPagesOf } from '@/lib/modules/module-pages'
+import { modulePagesOf } from '@/lib/modules/module-pages'
 import type { ModuleRow } from '@/lib/modules/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
@@ -47,7 +47,7 @@ function SettingsLink() {
   )
 }
 
-/** Why the caller can't use the module, and where it is switched on. A built-in page says it too. */
+/** Why the caller can't use the module, and where it is switched on. A built-in or described page says it too. */
 export function CannotUse({ row }: { row: ModuleRow }) {
   return (
     <Card data-testid="module-cannot-use">
@@ -72,7 +72,7 @@ function PageLinks({ row }: { row: ModuleRow }) {
     <div className="space-y-2" data-testid="module-page-links">
       <p className="text-sm text-muted-foreground">{PAGE_NOT_HERE}</p>
       <ul className="space-y-1 text-sm">
-        {builtInPagesOf(row).map((page) => (
+        {modulePagesOf(row).map(({ page }) => (
           <li key={page.id}>
             <Link href={page.href} className="font-medium text-foreground underline">
               {page.label}
@@ -85,7 +85,7 @@ function PageLinks({ row }: { row: ModuleRow }) {
 }
 
 function ModuleFacts({ row, path }: { row: ModuleRow; path: string }) {
-  const hasPages = path !== '' && builtInPagesOf(row).length > 0
+  const hasPages = path !== '' && modulePagesOf(row).length > 0
   return (
     <Card data-testid="module-facts">
       <CardHeader>
