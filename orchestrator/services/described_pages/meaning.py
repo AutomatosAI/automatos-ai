@@ -100,8 +100,8 @@ class _At:
 def check_meaning(components: Sequence[Mapping[str, Any]], declared: Declared, page_ids: FrozenSet[str],
                   where: str) -> None:
     """Every name ``components`` use is the module's (module docstring); ``PageRefused('name')`` otherwise."""
-    shown = tuple(dict.fromkeys(item[TYPE_KEY] for item in components if item[COMPONENT_KEY] in RECORD_VIEWS))
-    scope = _Scope(declared=declared, page_ids=page_ids, where=where, record_types=shown)
+    record_types = tuple(dict.fromkeys(item[TYPE_KEY] for item in components if item[COMPONENT_KEY] in RECORD_VIEWS))
+    scope = _Scope(declared=declared, page_ids=page_ids, where=where, record_types=record_types)
     for item in components:
         check = _CHECKS.get(item[COMPONENT_KEY])
         if check is not None:
