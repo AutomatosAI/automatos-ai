@@ -15,6 +15,7 @@ Each agent's turn:
   (``StreamingChatService.stream_response_with_agent``, with ``chat_id`` the room's id and ``user_id`` the
   asker), its reply's id announced on its ``chat-id`` frame (``consumers.chatbot.reply_id``);
 * runs under the room's mark (``core.security.room_turn``): reads follow the room, actions follow the asker;
+  it may keep a few entries in the room's field, each naming the person's message (``services.rooms.field_turn``);
 * is given the room's own input (``services.rooms.turn_input``), never the personal chat's history;
 * saves its reply, and a failure's note, as the agent, answering the person's message, in the INSERT
   (``RoomReplies`` over ``services.rooms.messages.agents_chat_service``), and emits the room's event for
@@ -47,6 +48,7 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.session_queue import get_session_queue
 from services.chat_turns import error_frame, get_turn_registry
 from services.rooms.eligibility import JoinRefused, check_agent
+from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
 from services.rooms.roster import Roster, room_roster
@@ -189,7 +191,7 @@ async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: Agen
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
                     agent_id=call.agent_id)
-    with room_turn(mark):
+    with room_turn(mark), field_turn(plan.message_id):  # W3: what the turn may keep in the room's field
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
             is_super_admin=asker_is_super_admin_now(db, plan),

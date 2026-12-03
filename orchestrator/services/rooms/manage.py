@@ -14,7 +14,7 @@ pass a limit.
   in the same transaction (``_hand_over``). A room with no people left, or only viewers, stays, with
   its agents; only ``rooms:manage`` can manage it then.
 * ``rename_room`` / ``delete_room``: deleting removes the room's messages and memberships with it (the
-  foreign keys cascade).
+  foreign keys cascade), and its shared field (Wave 3), or keeps the room when the field cannot go.
 
 Who may do each is the routes' check (``services.rooms.access``); what a member is shown as is
 ``services.rooms.roster``.
@@ -35,6 +35,7 @@ from services.rooms.audit import (
     commit_audited, member_detail,
 )
 from services.rooms.eligibility import JoinRefused, check_limits, check_member
+from services.rooms.field import delete_with_the_room
 from services.rooms.members import MemberRefused, add_member, mark_left
 from services.rooms.roster import shown_rows
 
@@ -186,7 +187,10 @@ def rename_room(db: Any, room: Any, *, actor_id: Optional[int], title: str) -> C
 
 
 def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
-    """``room`` deleted, with its messages and memberships (the foreign keys cascade); committed."""
+    """``room`` deleted, with its messages and memberships (the foreign keys cascade) and its shared field
+    (``services.rooms.field``, first: when the field's store does not take its delete the room is kept,
+    ``RoomFieldNotDeleted``); committed."""
+    delete_with_the_room(db, room.id)
     notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
     db.query(Chat).filter(Chat.id == room.id, Chat.kind == CHAT_KIND_ROOM).delete(synchronize_session=False)
     commit_audited(db, room, actor_user_id=actor_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})

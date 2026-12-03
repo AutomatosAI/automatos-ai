@@ -468,10 +468,12 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
     their memberships go, a room they created passes to another member (or the workspace's owner) or,
     when nothing in it is anyone else's, is deleted, and a room left with people but no owner gets one
     (``services.rooms.erasure``). Without it the row's cascade would delete every room they created,
-    other people's words with it, and keep the words they wrote in other people's rooms."""
-    from services.rooms.erasure import erase_person_from_rooms
+    other people's words with it, and keep the words they wrote in other people's rooms. In the same pass the
+    shared fields of the rooms they wrote in are cleared (``services.rooms.field_erasure``); when that cannot
+    be done it raises, and the purge is rolled back to run again."""
+    from services.rooms.field_erasure import erase_person_and_their_room_fields
 
-    erased = erase_person_from_rooms(db, user_id)
+    erased = erase_person_and_their_room_fields(db, user_id)
     db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
     result.rows_deleted["users"] = 1
     if erased.rooms_deleted:

@@ -193,10 +193,8 @@ from modules.tools.discovery.handlers_assignments import (
 from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_activity import get_activity_feed
-from modules.tools.discovery.handlers_field import (
-    field_query,
-    field_inject,
-    field_stability,
+from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
+    field_query, field_inject, field_stability,
 )
 from modules.tools.discovery.handlers_blog import (
     publish_blog_post,

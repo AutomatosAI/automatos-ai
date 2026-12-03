@@ -133,10 +133,11 @@ def _export_field_memory(workspace_id: UUID | str, subject_id: Optional[str] = N
 
     if not getattr(_config, "QDRANT_URL", ""):
         return []  # PRD-238 S10: field memory is off in this edition — nothing to export
+    from modules.context.adapters.room_field import export_with_rooms
     from modules.context.adapters.vector_field import VectorFieldSharedContext
 
     svc = VectorFieldSharedContext()
-    return _run_async(svc.export_workspace(str(workspace_id)))
+    return _run_async(export_with_rooms(svc, str(workspace_id)))  # PRD-289 W3: its rooms' fields travel too
 
 
 def _export_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = None) -> List[dict]:
