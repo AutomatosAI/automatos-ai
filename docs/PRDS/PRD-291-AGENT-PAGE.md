@@ -1,6 +1,6 @@
 # PRD-291: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
-**Status:** In build. Waves 1 and 2 merged on 3 Dec 2026; Wave 3 is in two pull requests (§4.14). The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1, O2 and O4 are built on their recommendations (§7). O3 and O5 are decided (D23, D24). D21 to D26 are the owner's, 3 Dec 2026.
+**Status:** In build. Waves 1 to 3 merged on 3 Dec 2026 (§4.12 to §4.14). Wave 4, the agent page on a wide screen (§4.9a, §4.15), is in its pull request. The kit's step of Wave 2 (US-208) is not built. The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1, O2 and O4 are built on their recommendations (§7). O3 and O5 are decided (D23, D24). D21 to D32 are the owner's, 3 Dec 2026.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
@@ -178,7 +178,7 @@ Read in `orchestrator/core/editions.py` (`session_mode`, `billing`) and `PRD-287
 
 ### 4.6 New agent (Wave 1)
 
-`/agents/new` shows a short form in place of the tabs: Category (required, first), Agent name (required), Description, Tags, then **Create agent**. The agent is created on the model `PRD-287` gives a new agent (the one Auto runs on in that workspace) and opens on General with every tab available. Sharing to the Marketplace, which the wizard offered as a tick, is the Share action on General.
+`/agents/new` shows a short form in place of the tabs: Category (required), Agent name (required), Description, Tags, then **Create agent**. Wave 1 drew the category first; since Wave 4 the name comes first and the category is in the side column (§4.9a). The agent is created on the model `PRD-287` gives a new agent (the one Auto runs on in that workspace) and opens on General with every tab available. Sharing to the Marketplace, which the wizard offered as a tick, is the Share action on General.
 
 The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.tsx:747`). The short form creates an API agent, and Runtime is then changed on the Model tab. Whether the form carries the Runtime choice where session mode is on is open (O4).
 
@@ -207,7 +207,7 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 Waves 1 to 3 drew every tab as one column 720 pixels wide, as the design frames had it. On a wide screen that leaves half the page empty, and more with the sidebar closed. From Wave 4 a tab uses the room it has (D30).
 
 - **One rule for every tab: a main column and a side column.** What the person edits is in the main column. What they read or do once (facts, the last result, Share, Delete) is in the side column, at a fixed comfortable width. Lists and grids of tiles fill the width they are given.
-- **The room that counts is the tab's own,** not the window's: the sidebar may be open or closed and the agent list shown or hidden. So the two columns sit side by side when the tab is wide enough for both and stack, main first, when it is not. Nothing in a tab asks how wide the window is.
+- **The room that counts is the tab's own,** not the window's: the sidebar may be open or closed and the agent list shown or hidden. So the two columns sit side by side when the tab is wide enough for both and stack, in reading order, when it is not: the main first, except on Capabilities, where the side is on the left and so comes first. Nothing in a tab asks how wide the window is.
 - **A line of text stays readable.** A paragraph or a hint is never wider than a comfortable measure, however wide the tab is.
 - **Narrow screens are as §4.9 has them:** one column, in today's order.
 
@@ -382,6 +382,40 @@ Wave 3 is two pull requests. The first holds what needed no further decision. Th
 
 **Not in this PRD's repositories:** the public docs site is its own repository. Its pages are rewritten in a pull request there, to be merged once this wave is deployed (D26).
 
+### 4.15 As built in Wave 4
+
+*The shared parts* (`components/agents/page/tab-layout.tsx`; the page's README, "Laying out a tab", is the contract)
+- **`TabColumns`** draws a tab's main and side columns by wrapping, with no question about the window. The side has a fixed starting width: 22rem on every tab but one, and 28rem for a session agent's tools on Model. The main takes the rest and never less than 55% of the tab. When the main could not keep that share, the side moves to a row of its own, under the main.
+  - So the two stand side by side from a tab about 870 pixels wide with the narrower side and about 1,085 with the wider one, and stack below that.
+  - Given no side, it draws the main alone, at most 48rem wide, in the same place in the page. A tab whose side comes and goes (Heartbeat when it is switched on, Model when the runtime changes) therefore keeps its main column as it is: what was typed, and the keyboard's focus, stay.
+- **`TabPair`** puts two areas of equal weight side by side when each can be 26rem wide, or 15rem for two fields of one form. **`TileGrid`** fills the width with tiles of at least 10, 15, 20 or 24rem.
+- A tab's body is at most 1,600 pixels wide. A paragraph or a hint is at most 65 characters wide.
+- Document order is reading order everywhere: nothing is moved with CSS alone, so the keyboard and a screen reader follow what is seen.
+
+*The tabs*
+- **General.** About is the main. Facts, Share to Marketplace, Rooms and Delete are the side. Facts read as rows, and the agent's id wraps inside its column.
+- **New agent.** The fields are the main; the category and, where session mode is on, the runtime are the side. The sixteen categories stand two across in the side column and more across when the form stacks. Create, Cancel and a refusal line come after both columns, so they are last at every width. On a narrow screen the category now comes after the name and description, not before them.
+- **Model.** The main card holds where it runs, the model and the profile. The side card holds the five sliders for an API model, or a session agent's tools. The model and the sliders are now in two cards and still one draft and one Save.
+  - A session agent's side says it is loading while its two reads are out, says so plainly when the read failed, and is not drawn when there is nothing to show. The two notices (session mode off, session mode not known) have no side.
+- **Heartbeat.** The main card holds the switch and the fields. The side holds Run now, while the heartbeat is on, and the last result. With neither, there is no side.
+- **Capabilities.** The Marketplace capabilities are the side, on the left and first in reading order. The skills are the main, as tiles: two across in a tab 1,040 pixels wide, three in one of 1,300. A skill's tile keeps one shape: its name, its description, and a foot row with the save's outcome and the switch.
+  - The filter box matches a skill's name or description, whatever the case. "On only" shows the skills switched on. Neither is saved, and neither changes which skills are on. While one is in use the heading's count reads "12 of 117".
+  - With "On only" in use, a skill the person switches off stays in the list, reading Off, until the filter changes. So its "Saved" is seen, and the row the person was on does not vanish under them.
+- **Persona.** The three ways of choosing and the personas are tiles. An opened persona takes a full row, so its text has room. A custom persona's text is at most 60rem wide.
+- **Tools.** The apps are tiles that fill the width. A tile's source badge moves under the name when the two cannot share a line.
+- **Activity.** Summary, Tasks and Usage are one row from a tab about 1,180 pixels wide. In a narrower tab Usage takes a second row, so a long number is not broken in two. Recent activity stands beside Reports, and, where rooms are on, Asks beside Replies in rooms.
+
+*The three defects (US-406)*
+- **The badge** left its tile because the name could not shrink and the row could not wrap. Both are fixed.
+- **The magnifier.** Read, not seen: the shared text input blurs what is behind it, which makes the browser paint it over an icon placed before it. The icon in the two boxes of this page is now drawn above the input. About thirty other places in the app put a magnifier before the same input; those built the same way would show the same square, and none is changed here.
+- **The ring on a clicked tab.** The tabs had no focus style of their own, so the ring was the browser's. A tab now draws its own ring for keyboard focus only, and a tab opened with a mouse or a pen gives up focus after the click; a touch, the keyboard and assistive technology keep it. Why the browser drew its ring after a click was not found, so this removes what was seen and may not remove its cause.
+
+*Limits*
+- Under the Classic style the whole app is held to 1,720 pixels by the main layout, so there a tab is at most about 1,340 pixels wide. That limit is every page's and is not changed.
+- An installed theme draws its own frame; how wide it lets a page be is the theme's.
+
+**Not checked in Wave 4:** nothing was run or seen in a browser while it was built. The arrangement, the widths at which columns stack, and two of the three defect fixes are from reading the code.
+
 ---
 
 ## 5. User stories and waves
@@ -547,3 +581,4 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 - The enterprise edition in a browser. Its rows in §4.4 come from the capability table and `PRD-287`'s text.
 - What a mention does when the agent is Paused or cannot run. `PRD-289` does not say; the page's pause question should name it once that is settled.
 - The look in a browser. Nothing was run.
+- Wave 4 in a browser. The owner saw Waves 1 to 3 on the hosted product on 3 Dec 2026 and asked for the wide-screen arrangement (D30). Wave 4 itself was built without running anything: where each tab's columns stack, how the tiles fill, and whether the magnifier and the tab's ring are right were not looked at on a screen.
