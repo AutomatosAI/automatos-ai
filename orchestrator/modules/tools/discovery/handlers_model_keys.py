@@ -1,6 +1,7 @@
 """``platform_show_key_card`` (PRD-287 US-501): Auto offers the key card for one model provider.
 
-The action carries no key and takes no key. It names a provider and a reason; on success the reply carries
+The action carries no key and takes no key. It names a provider and, optionally, the agent the key is for;
+the card's reason line is written here from that agent's own row, never from anything the model wrote. On success the reply carries
 one ``model_key@1`` part (``consumers.chatbot.turn_parts``), from which the web chat draws a card that saves
 through ``POST /api/keys``, the Settings form's own route. A parameter shaped like a key refuses the call;
 the value is never echoed, logged or kept.
@@ -30,6 +31,7 @@ from modules.tools.execution.key_card import (
     REASON_MAX,
     SHOW_KEY_CARD,
     key_shaped_parameter,
+    looks_like_a_key,
     one_line,
 )
 
@@ -41,6 +43,7 @@ MAY_NOT_ADD = admin_refusal(SHOW_KEY_CARD)  # the admin gate's own words for thi
 SHOWN = ("The key card for {label} is on the reply. The person types the key into the card, never into the "
          "chat; it saves to Settings → Models and is checked there. Tell them the card is below and why it "
          "helps; never ask for the key or repeat any of it.")
+AGENT_NAME_MAX = 60   # an agent's name in the reason line, cut to one line
 CODE_KEY_IN_CHAT = "key_in_chat"
 CODE_NOT_ALLOWED = "not_allowed"
 CODE_KEYS_KEPT = "keys_kept_to_install"
@@ -79,12 +82,30 @@ def _provider_refusal(slug: Optional[str]) -> Optional[Dict[str, Any]]:
     return _refused(CODE_KEY_REFUSED_HERE, refusal) if refusal else None
 
 
-def _card(slug: str, reason: Any) -> Dict[str, Any]:
+def _reason_for(db: Session, workspace_id: UUID, agent_id: Any) -> Optional[str]:
+    """The card's reason line, written from the row of ``agent_id`` when it is an agent of this workspace:
+    "So <name> can run on <model id>." (without the model part when the agent names none). None for no id,
+    an id that is no agent here, or a line shaped like a key. Nothing the model wrote reaches it."""
+    from core.models import Agent
+    from services.workspace_default_model import agent_runs_on
+
+    if isinstance(agent_id, bool) or not isinstance(agent_id, int):
+        return None
+    agent = db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.id == agent_id).first()
+    name = one_line(getattr(agent, "name", None), AGENT_NAME_MAX)
+    if agent is None or name is None:
+        return None
+    _, model_id = agent_runs_on(agent.model_config, None)
+    line = one_line(f"So {name} can run on {model_id}." if model_id else f"So {name} can run.", REASON_MAX)
+    return None if looks_like_a_key(line) else line
+
+
+def _card(slug: str, reason: Optional[str]) -> Dict[str, Any]:
     from core.llm.byok_endpoint import endpoint_required
     from core.llm.no_key import provider_label
 
     return {"provider": slug, "label": provider_label(slug), "needs_address": bool(endpoint_required(slug)),
-            "reason": one_line(reason, REASON_MAX)}
+            "reason": reason}
 
 
 async def show_key_card(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -102,7 +123,7 @@ async def show_key_card(db: Session, workspace_id: UUID, params: Dict[str, Any])
     refused = _provider_refusal(slug)
     if refused is not None:
         return refused
-    card = _card(slug, params.get("reason"))
+    card = _card(slug, _reason_for(db, workspace_id, params.get("agent_id")))
     return {"success": True, "name": KEY_CARD_NAME, "key_card": card, "message": SHOWN.format(label=card["label"])}
 
 

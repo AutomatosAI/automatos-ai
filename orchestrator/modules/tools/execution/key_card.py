@@ -31,7 +31,8 @@ _LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
 _MIN_LETTERS = 2
 _MIN_DIGITS = 2
 KEY_IN_A_PARAMETER = ("I can't take a key in the chat. The key card asks for it and saves it straight to "
-                      "Settings; call this again with only the provider and a reason.")
+                      "Settings; call this again with only the provider and, if it is for one agent, "
+                      "that agent's id.")
 
 
 def _mixed(run: str) -> bool:

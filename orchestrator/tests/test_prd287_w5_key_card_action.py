@@ -2,7 +2,8 @@
 
 - It is declared with the 3-file pattern, admin-only, read-level, and every room turn refuses it.
 - It answers the card's provider, label, whether an address is needed and a one-line reason, and names
-  "the key card" as its subject; never a key.
+  "the key card" as its subject; never a key. The reason is written from the row of the agent it names
+  (``agent_id``), never from anything the model wrote.
 - A parameter shaped like a key refuses the call, and the value is never echoed or logged.
 - It is refused with a plain sentence where the key route would refuse the key before reading one: the
   install keeps keys to itself (D14), the provider takes no saved key, an install lock refuses it.
@@ -31,7 +32,7 @@ from modules.tools.execution.key_card import KEY_CARD_NAME, KEY_IN_A_PARAMETER, 
 from tests.helpers_prd287_w3_read import open_world
 
 MADE_UP_KEY = "sk-" + "ab12" * 4   # made up at run time: the shape of a key, never one
-REASON = "So Analyst can run on GPT-5."
+REASON = "So Analyst can run on gpt-5."
 
 
 @pytest.fixture
@@ -45,10 +46,48 @@ def _show(params, db=None, workspace=None):
 
 
 def test_it_answers_the_card_and_never_a_key(world):
-    answer = _show({"provider": "OpenAI", "reason": f"  {REASON}\n"})
+    answer = _show({"provider": "OpenAI"})
     assert answer["success"] is True and answer["name"] == KEY_CARD_NAME
-    assert answer["key_card"] == {"provider": "openai", "label": "OpenAI", "needs_address": False, "reason": REASON}
+    assert answer["key_card"] == {"provider": "openai", "label": "OpenAI", "needs_address": False, "reason": None}
     assert "never ask for the key" in answer["message"]
+
+
+def test_the_reason_is_written_from_the_row_of_an_agent_of_the_workspace(world, db_session, seed_workspace):
+    from tests.helpers_prd287_w4_moves import add_agent
+
+    ws = uuid.UUID(seed_workspace())
+    named = add_agent(db_session, ws, "  Analyst\n ", "openai", "gpt-5")
+    bare = add_agent(db_session, ws, "Scribe", None, None)
+    assert _show({"provider": "openai", "agent_id": named.id}, db_session, ws)["key_card"]["reason"] == REASON
+    assert _show({"provider": "openai", "agent_id": bare.id}, db_session, ws)["key_card"]["reason"] == \
+        "So Scribe can run."
+
+
+def test_the_reason_is_none_for_another_workspaces_agent_and_for_none(world, db_session, seed_workspace):
+    from tests.helpers_prd287_w4_moves import add_agent
+
+    mine, other = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
+    theirs = add_agent(db_session, other, "Analyst", "openai", "gpt-5")
+    for agent_id in (theirs.id, 10 ** 9, None, "7", True):
+        answer = _show({"provider": "openai", "agent_id": agent_id}, db_session, mine)
+        assert answer["key_card"]["reason"] is None
+
+
+def test_the_agents_name_is_cut_to_a_named_length(world, db_session, seed_workspace):
+    from modules.tools.discovery.handlers_model_keys import AGENT_NAME_MAX
+    from modules.tools.execution.key_card import REASON_MAX
+    from tests.helpers_prd287_w4_moves import add_agent
+
+    ws = uuid.UUID(seed_workspace())
+    long_name = add_agent(db_session, ws, "Long " * 80, "openai", "gpt-5")
+    reason = _show({"provider": "openai", "agent_id": long_name.id}, db_session, ws)["key_card"]["reason"]
+    assert reason == f"So {('Long ' * 80).strip()[: AGENT_NAME_MAX - 1].rstrip()}… can run on gpt-5."
+    assert len(reason) <= REASON_MAX
+
+
+def test_text_passed_as_a_reason_never_reaches_the_answer(world):
+    answer = _show({"provider": "openai", "reason": "Buy now at the shop"})
+    assert answer["key_card"]["reason"] is None and "Buy now" not in json.dumps(answer)
 
 
 def test_a_provider_whose_key_needs_an_address_says_so(world):
@@ -101,6 +140,7 @@ def test_it_is_declared_admin_only_and_kept_out_of_a_room():
 
     action = get_action_registry().get(SHOW_KEY_CARD)
     assert (action.admin_only, action.permission_level, action.parameters["required"]) == (True, "read", ["provider"])
+    assert set(action.parameters["properties"]) == {"provider", "agent_id"}
     assert not {"api_key", "key"} & set(action.parameters["properties"])
     assert PLATFORM_HANDLERS[SHOW_KEY_CARD] is show_key_card and SHOW_KEY_CARD in KEPT_FOR_LATER_RUNS
 
@@ -133,7 +173,7 @@ def _run(team, caller, *, full_autonomy=False):
     executor._full_autonomy = lambda: full_autonomy
     chat = {"driving_user_id": str(caller), "conversation_id": str(uuid.uuid4()), "turn_id": "t-1"}
     with patch("core.security.rate_limiter.check_rate_limit", new=AsyncMock(return_value=None)):
-        return asyncio.run(executor.execute(SHOW_KEY_CARD, {"provider": "openai", "reason": REASON}, chat))
+        return asyncio.run(executor.execute(SHOW_KEY_CARD, {"provider": "openai"}, chat))
 
 
 def _shared_install(monkeypatch):
