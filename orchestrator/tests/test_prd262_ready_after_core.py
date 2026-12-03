@@ -176,7 +176,9 @@ def test_a_failed_background_stage_still_ends_in_ready_and_shows_in_the_report(m
     assert ready == (200, {"status": "ready"})
     assert report["failed_stages"] == ["tool_sync"]
     assert [stage["stage"] for stage in report["stages"]] == CORE_STAGES + BACKGROUND_STAGES
-    assert "composio down" in next(s["error"] for s in report["stages"] if s["stage"] == "tool_sync")
+    # The report names the error's type; its text goes to the log only.
+    assert next(s["error"] for s in report["stages"] if s["stage"] == "tool_sync") == "RuntimeError"
+    assert "composio down" not in str(report)
 
 
 def test_a_failed_trust_gate_skips_phase_2_and_still_ends_in_ready(monkeypatch):

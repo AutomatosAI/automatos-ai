@@ -310,7 +310,8 @@ class Config:
     # The `local` edition *implies* the no-login posture: REQUIRE_AUTH is forced
     # false so operators set ONE flag, not three that can silently contradict
     # (PRD §4.1/§4.3). `enterprise` forces it true: it can never be turned off there
-    # (PRD-277 §5.1). In `saas`, REQUIRE_AUTH stays secure-by-default from env.
+    # (PRD-277 §5.1). In `saas`, REQUIRE_AUTH stays secure-by-default from env, and
+    # start-up refuses it false (validate_auth_edition).
     REQUIRE_AUTH: bool = (
         False if AUTH_EDITION == "local"
         else True if AUTH_EDITION == "enterprise"
@@ -3110,7 +3111,8 @@ class Config:
         - Clerk sign-in (``saas``) requires the Clerk env (``CLERK_JWKS_URL`` +
           ``CLERK_SECRET_KEY``). A saas boot with no Clerk is a misconfiguration,
           not a silent anonymous downgrade (the one real danger, review §5.3) —
-          it must be a loud boot failure.
+          it must be a loud boot failure. It also requires ``REQUIRE_AUTH`` true
+          (``_require_sign_in_on_clerk_edition``).
         - The anonymous operator (``local``) requires a ``DEFAULT_WORKSPACE_ID`` —
           the single local workspace the auto-authenticated local session resolves
           to (W6 seeds it). It requires NO Clerk env.
@@ -3159,6 +3161,7 @@ class Config:
                     "unauthenticated). Set the Clerk env, or set AUTH_EDITION=local "
                     "for a no-login local instance."
                 )
+            self._require_sign_in_on_clerk_edition()
         elif capabilities.anonymous_operator:
             if not (self.DEFAULT_WORKSPACE_ID or "").strip():
                 raise RuntimeError(
@@ -3176,6 +3179,20 @@ class Config:
                                       **self._install_model_env(),
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
+
+    def _require_sign_in_on_clerk_edition(self) -> None:
+        """The hosted edition (``AUTH_EDITION=saas``, Clerk sign-in) starts only with
+        ``REQUIRE_AUTH`` true. It is the one edition that reads ``REQUIRE_AUTH`` from the
+        environment: ``local`` forces it false and ``enterprise`` forces it true.
+
+        Raises ``RuntimeError`` (aborting boot) when it is false.
+        """
+        if not self.REQUIRE_AUTH:
+            raise RuntimeError(
+                "AUTH_EDITION=saas requires REQUIRE_AUTH=true: the hosted edition does not start "
+                "with sign-in off. Unset REQUIRE_AUTH (it defaults to true) or set it to true, or "
+                "set AUTH_EDITION=local for a no-login local instance."
+            )
 
     def _install_model_env(self) -> dict[str, object]:
         """Raw env snapshot for PRD-284 install-wide model lock validation.

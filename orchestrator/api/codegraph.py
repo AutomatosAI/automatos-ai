@@ -7,8 +7,6 @@ REST API for code indexing and intelligent search.
 
 import logging
 import asyncio
-import hashlib
-import hmac
 import json
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Header
@@ -16,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from pydantic import BaseModel, Field
 
+from api.github_webhooks import require_github_signature
 from core.database.database import get_db
 from modules.codegraph import CodeGraphService
 from core.auth.hybrid import get_request_context_hybrid
@@ -676,16 +675,13 @@ async def github_push_webhook(
 ):
     """GitHub push webhook → reindex matching projects that have auto_reindex on.
 
-    Signature-verified with GITHUB_WEBHOOK_SECRET. Returns immediately; each
-    reindex runs in the background (PRD-165 S4 / Q33).
+    Signature-verified with GITHUB_WEBHOOK_SECRET as ``POST /api/github/webhook`` is
+    (``require_github_signature``): with no secret configured every delivery is refused.
+    Returns immediately; each reindex runs in the background (PRD-165 S4 / Q33).
     """
     body = await request.body()
 
-    secret = config.GITHUB_WEBHOOK_SECRET
-    if secret:
-        expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, x_hub_signature_256 or ""):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
+    require_github_signature(body, x_hub_signature_256)
 
     if x_github_event and x_github_event != "push":
         return {"success": True, "ignored_event": x_github_event}

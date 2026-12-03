@@ -10,6 +10,7 @@ Usage:
 """
 
 import hashlib
+import hmac
 import json
 import logging
 from datetime import datetime, timezone
@@ -23,8 +24,8 @@ from core.auth.super_admin import require_super_admin
 
 logger = logging.getLogger(__name__)
 
-# PRD-142 W3-S5 / G7 — env read routed through config.
-ALERT_INGEST_TOKEN = config.ALERT_INGEST_TOKEN
+BEARER_PREFIX = "Bearer "
+TOKEN_NOT_CONFIGURED = "Alert ingest token not configured"
 
 
 # ─────────────────────────────────────────────
@@ -167,15 +168,31 @@ def _upsert_alert(db, alert: "Alert", receiver: Optional[str]) -> None:
     )
 
 
+def require_ingest_token(authorization: Optional[str]) -> None:
+    """Accept an ingest only when ``ALERT_INGEST_TOKEN`` is configured and ``authorization`` is
+    ``Bearer <token>`` (compared in constant time).
+
+    The answers follow ``POST /api/github/webhook``: no token configured is 500; no
+    ``Authorization`` header is 401 "Missing token"; any other value is 401 "Invalid token".
+    """
+    token = config.ALERT_INGEST_TOKEN or ""
+    if not token:
+        logger.error("ALERT_INGEST_TOKEN not configured — rejecting alert ingest")
+        raise HTTPException(status_code=500, detail=TOKEN_NOT_CONFIGURED)
+    if not authorization:
+        logger.warning("Alert ingest rejected: no Authorization header")
+        raise HTTPException(status_code=401, detail="Missing token")
+    expected = f"{BEARER_PREFIX}{token}"
+    if not hmac.compare_digest(authorization.encode(), expected.encode()):
+        logger.warning("Alert ingest rejected: invalid token")
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+
 def _ingest_alerts(payload: "AlertManagerPayload", db, authorization: Optional[str],
                    x_alert_source: Optional[str], x_alert_priority: Optional[str]) -> dict:
     """The ingest route's work (F105: a plain def, run in the threadpool): check the bearer
     token, upsert each alert, and count what was stored and what failed."""
-    # Validate Bearer token
-    if ALERT_INGEST_TOKEN:
-        expected = f"Bearer {ALERT_INGEST_TOKEN}"
-        if authorization != expected:
-            raise HTTPException(status_code=401, detail="Invalid token")
+    require_ingest_token(authorization)
 
     processed = 0
     errors = 0

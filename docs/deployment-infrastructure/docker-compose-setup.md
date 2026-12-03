@@ -173,6 +173,7 @@ Enables real-time TTS and STT capabilities for agents.
 A complete Prometheus/Grafana stack is included for system health tracking.
 - **log-relay**: Receives Railway log drains and pushes to **Loki** [infrastructure/railway-manifest.json:46]().
 - **exporters**: `postgres-exporter` and `redis-exporter` provide service-specific metrics to Prometheus [infrastructure/railway-manifest.json:49-50]().
+- **The API's `/metrics`**: served to a scraper that reaches the service directly, over the private network; a request that came through a proxy (it carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP`) gets 404 [orchestrator/core/monitoring/automatos_metrics.py]().
 
 Sources: [infrastructure/railway-manifest.json:1-66]()
 

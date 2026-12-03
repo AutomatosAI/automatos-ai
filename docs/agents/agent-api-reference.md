@@ -60,7 +60,7 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | GET | `/api/agents/{agent_id}/skills` | The agent's skills. |
 | POST | `/api/agents/{agent_id}/skills` | Adds skills (a list of skill ids). |
 | DELETE | `/api/agents/{agent_id}/skills/{skill_id}` | Removes one skill. |
-| POST | `/api/agents/{agent_id}/add-skills` | Adds skills, by name, to an agent loaded in the runtime and to its system prompt; 404 when the agent is not loaded. |
+| POST | `/api/agents/{agent_id}/add-skills` | Adds skills, by name, to an agent loaded in the runtime and to its system prompt; 404 when the agent is not loaded or is not the caller's workspace's. |
 | GET | `/api/agents/{agent_id}/plugins` | The agent's plugins, joined with the Marketplace plugin rows. |
 | PUT | `/api/agents/{agent_id}/plugins` | Replaces the agent's plugin list. |
 | GET | `/api/agents/{agent_id}/assembled-context` | The context a turn of this agent would be given. |
@@ -77,8 +77,8 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | GET | `/api/agents/stats` | Counts of the workspace's agents: total, active, inactive and by type. |
 | GET | `/api/agents/types` | The agent types. |
 | GET | `/api/agents/org-chart` | The org chart: one node per agent and an edge for each `reports_to_id`. |
-| GET | `/api/agents/active` | The agents active in the runtime. |
-| GET | `/api/agents/health` | The agent runtime's health. |
+| GET | `/api/agents/active` | The caller's workspace's agents active in the runtime, with their status; `total` is the number listed. |
+| GET | `/api/agents/health` | The agent runtime's health for the caller's workspace: each of the workspace's agents active in this process, with its state, run count and model provider. |
 | POST | `/api/agents/reindex-embeddings` | Re-embeds the workspace's agents for routing. |
 | GET | `/api/models/agents/cannot-run` | Agents whose model cannot run, with the reason and a fix (`agents:read`). |
 | POST | `/api/models/agents/move` | Moves agents to the default model or to their fix (`agents:update`). |

@@ -45,11 +45,16 @@ from itertools import islice
 from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from core import client_ip_settings
-from core.client_ip_settings import FORWARDED_FOR
+from core.client_ip_settings import FORWARDED_FOR, PARAMETER_HEADERS
 
 logger = logging.getLogger(__name__)
 
 UNKNOWN = "unknown"
+# The header a proxy sets to the address it received the request from, lower-case.
+REAL_IP = "x-real-ip"
+# Headers a reverse proxy adds to every request it passes on, lower-case: X-Forwarded-For, RFC 7239's
+# Forwarded and X-Real-IP. A request that carries none of them reached the service directly.
+PROXY_HEADERS: Tuple[str, ...] = (FORWARDED_FOR, *PARAMETER_HEADERS, REAL_IP)
 # RFC 9110 §5.6.1.2: a recipient ignores "a reasonable number" of empty list elements. This many
 # items, counted from the end, are the most one request's header is searched.
 ITEMS_EXAMINED_MAX = 64
@@ -190,6 +195,12 @@ def client_ip_of(headers: Iterable[Tuple[str, str]], peer: Optional[str], *, for
         lines = _lines(headers, FORWARDED_FOR)
         return (_first_value(lines[-1]) if lines else None) or peer or UNKNOWN
     return peer or UNKNOWN
+
+
+def came_through_a_proxy(headers: Iterable[Tuple[str, str]]) -> bool:
+    """True when ``headers`` (every ``(name, value)`` line) carry one of ``PROXY_HEADERS``: the
+    request came through a reverse proxy rather than straight to the service."""
+    return any(name.lower() in PROXY_HEADERS for name, _value in headers)
 
 
 def client_ip(request: Any) -> str:
