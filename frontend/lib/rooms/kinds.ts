@@ -4,7 +4,7 @@
  * they cannot be: a module's kind is offered only once the server says its module is on.
  */
 import { ROOM_KIND_LABELS, ROOM_KINDS } from './constants'
-import type { RoomKindOption, RoomLeftOut } from './types'
+import type { RoomKindOption, RoomLeftOut, RoomSummary } from './types'
 
 /** Core's own kinds, as the server names them. */
 export const CORE_KIND_OPTIONS: readonly RoomKindOption[] = ROOM_KINDS.map((name) => ({
@@ -18,6 +18,15 @@ export const CORE_KIND_OPTIONS: readonly RoomKindOption[] = ROOM_KINDS.map((name
 /** The kinds to offer: the server's answer, or core's own until it comes (or when it cannot be read). */
 export function kindOptions(answer: readonly RoomKindOption[] | undefined): readonly RoomKindOption[] {
   return answer && answer.length > 0 ? answer : CORE_KIND_OPTIONS
+}
+
+/**
+ * A room's kind as a person reads it: the server's `roomKindLabel`; from a server that sends none, core's label, or
+ * a module kind's own name (the part after `/`). Never the whole `<module id>/<name>`.
+ */
+export function roomKindLabel(room: Pick<RoomSummary, 'roomKind' | 'roomKindLabel'>): string {
+  if (room.roomKindLabel) return room.roomKindLabel
+  return ROOM_KIND_LABELS[room.roomKind] ?? room.roomKind.slice(room.roomKind.indexOf('/') + 1)
 }
 
 /** A module kind's line under the picker: who joins with it. Null for core's kinds. */

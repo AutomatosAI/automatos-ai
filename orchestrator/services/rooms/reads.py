@@ -4,6 +4,7 @@
   with its counts and latest message; with an agent's id, only those the agent is an active member of
   (PRD-291 §4.3, the agent page's General tab).
 * ``room_detail``: a room with its shown members (``services.rooms.roster``) and whether the caller muted it.
+* Each room answers its kind's label (``services.rooms.kinds.kind_label``), each kind read once per answer.
 * ``messages_page``: a room's messages, oldest first within a page, paged back by a ``before`` cursor.
 * ``search_messages``: messages that contain the words, over the rooms the caller is an active member of
   in this workspace, and no others (§5.11: search over rooms is by membership), from the last ``days``
@@ -24,6 +25,7 @@ from core.models.core import Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM, ChatMember
 from core.utils.timestamps import utc_iso
 from services.rooms.ask_views import asks_of
+from services.rooms.kinds import kind_label, kind_labels
 from services.rooms.roster import names_of, room_roster, shown_rows_by_room
 from services.rooms.views import (
     author_ids, author_view, last_message_view, message_view, preview, room_summary, room_view,
@@ -99,17 +101,18 @@ def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int,
     members = shown_rows_by_room(db, workspace, room_ids)
     latest = _latest_messages(db, room_ids)
     user_names, agent_names = names_of(db, *author_ids(list(latest.values())))
+    labels = kind_labels(db, (room.room_kind for room, _role, _muted in rows))
     return [
         room_summary(room, role, members.get(room.id, []),
                      last_message_view(latest[room.id], user_names, agent_names) if room.id in latest else None,
-                     my_muted=muted)
+                     my_muted=muted, kind_label=labels[room.room_kind])
         for room, role, muted in rows
     ]
 
 
 def room_detail(db: Any, room: Any, my_role: Optional[str], my_muted: bool = False) -> Dict[str, Any]:
     """``room`` with its shown members, as the caller sees it (``my_muted``: their membership is muted)."""
-    return room_view(room, room_roster(db, room), my_role, my_muted)
+    return room_view(room, room_roster(db, room), my_role, my_muted, kind_label=kind_label(db, room.room_kind))
 
 
 def _anchor(db: Any, room: Any, before: Any) -> Any:

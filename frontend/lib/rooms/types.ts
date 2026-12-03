@@ -72,6 +72,8 @@ interface RoomBase {
   readonly id: string
   readonly title: string
   readonly roomKind: string
+  /** PRD-290 §5.4: the kind as a person reads it, decided by the server (a module's kind by its own label). */
+  readonly roomKindLabel?: string
   readonly createdAt: string | null
   readonly updatedAt: string | null
   /** The caller's room role; null for a workspace manager who is not a member. */

@@ -11,19 +11,27 @@
   workspace has no copy of, a copy that is paused (its module was off) or one that may not join is left out, and so
   is an agent past the room's limits; each one left out is reported by name with the reason.
 
+* **What a room of a kind shows.** ``kind_label``: core's label for core's kinds; a module's kind's label from the
+  module's stored package, whether or not the module is on (a room of the kind outlives the module being off); when
+  that cannot be read, the kind's own name, the part after ``/``. A room never shows the whole ``<module id>/<name>``.
+
 ``offered_kinds`` is what the Rooms page offers; ``kind_agents`` what a kind adds. Nothing here writes.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from core.models.rooms import CORE_ROOM_KINDS, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP
-from services.module_host.room_kinds import RoomKind, split_kind, stored_room_kinds
+from services.module_host.errors import ManifestRefused
+from services.module_host.room_kinds import KIND_SEPARATOR, RoomKind, split_kind, stored_room_kinds
 from services.rooms.eligibility import JoinRefused, check_agent
+
+logger = logging.getLogger(__name__)
 
 CORE_KIND_LABELS: Dict[str, str] = {ROOM_KIND_CHANNEL: "Channel", ROOM_KIND_STANDUP: "Stand-up"}
 AUTO_NAME = "Auto"
@@ -117,6 +125,41 @@ def kind_of(db: Session, workspace_id: Any, kind: str) -> RoomKind:
     return found
 
 
+def kind_labels(db: Session, kinds: Iterable[Any]) -> Dict[Any, str]:
+    """Each distinct kind of ``kinds`` with the label a room of it shows (``kind_label``), each read once."""
+    return {kind: kind_label(db, kind) for kind in dict.fromkeys(kinds)}
+
+
+def kind_label(db: Session, kind: Any) -> str:
+    """The label a room of ``kind`` shows (module docstring): core's own; a module's kind's from the stored package,
+    the module on or off; else the part of the kind after ``/``. Never the module's id."""
+    if kind in CORE_KIND_LABELS:
+        return CORE_KIND_LABELS[kind]
+    split = split_kind(kind)
+    if split is None:
+        text = kind if isinstance(kind, str) else ""
+        return text.partition(KIND_SEPARATOR)[2] or text
+    found = _stored_kind(db, *split)
+    return found.label if found is not None else split[1]
+
+
+def _stored_kind(db: Session, module_id: str, name: str) -> Optional[RoomKind]:
+    """The kind ``name`` of the module's stored package, whether or not the module is on anywhere; None when the
+    install holds no package for it, its manifest no longer reads (logged), or it has no such kind."""
+    from services.module_host.packages import manifest_of, package_of
+
+    package = package_of(db, module_id)
+    if package is None:
+        return None
+    try:
+        manifest = manifest_of(package)
+    except ManifestRefused as refused:
+        logger.warning("[rooms] the manifest of %s no longer reads (%s): its room kinds show their own names",
+                       module_id, refused.message)
+        return None
+    return next((item for item in stored_room_kinds(db, package, manifest) if item.name == name), None)
+
+
 def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
     """The agents ``kind`` adds in the workspace (module docstring), and those it leaves out with the reason."""
     from modules.tools.discovery.cascade_installer import workspace_clone_of
@@ -171,5 +214,5 @@ def _why_not(db: Session, workspace: uuid.UUID, name: str, agent: Any) -> Any:
 
 __all__ = [
     "CORE_KIND_LABELS", "KindAgent", "KindAgents", "KindRefused", "LeftOut", "MODULE_OFF", "NOT_HERE", "NO_SUCH_KIND",
-    "is_core_kind", "kind_agents", "kind_of", "kinds_on", "offered_kinds",
+    "is_core_kind", "kind_agents", "kind_label", "kind_labels", "kind_of", "kinds_on", "offered_kinds",
 ]
