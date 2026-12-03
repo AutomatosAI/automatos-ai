@@ -527,8 +527,14 @@ def delete_workflow(workflow_id: int, ctx: RequestContext = Depends(get_request_
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
 
+CLEANUP_DAYS_DEFAULT = 30
+CLEANUP_DAYS_MIN = 1  # a clean-up never reaches today's workflows
+CLEANUP_DAYS_MAX = 3650
+
+
 @router.delete("/cleanup/old", dependencies=[Depends(require_workspace_permission("missions:delete"))])
-def cleanup_old_workflows(days: int = 30, ctx: RequestContext = Depends(get_request_context_hybrid),
+def cleanup_old_workflows(days: int = Query(CLEANUP_DAYS_DEFAULT, ge=CLEANUP_DAYS_MIN, le=CLEANUP_DAYS_MAX),
+                          ctx: RequestContext = Depends(get_request_context_hybrid),
                           db: Session = Depends(get_db)):
     """Delete the caller's workspace's workflows older than ``days`` days, with their executions."""
     try:
@@ -1312,10 +1318,6 @@ def cancel_execution(execution_id: int, ctx: RequestContext = Depends(get_reques
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
 
-
-# The run streams were deleted here: `GET /executions/{execution_id}/stream`,
-# `GET /executions/{execution_id}/stream/aisdk` and `POST /stream`. No screen of the
-# web app opened them.
 
 
 async def execute_workflow_with_progress(execution_id: int, options: Dict[str, Any]):
