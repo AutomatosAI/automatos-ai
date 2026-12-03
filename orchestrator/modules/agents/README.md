@@ -46,34 +46,15 @@ modules/agents/
 
 ## 🎯 Agent Types
 
-### **System Agents** (Built-in Specialists)
-```python
-# Pre-configured for specific tasks
-strategy_agent = factory.create_agent(
-    name="Strategy Agent",
-    agent_type="strategy",
-    skills=["planning", "architecture", "analysis"]
-)
+Agents are created with `POST /api/agents` (`create_agent` in `orchestrator/api/agents.py`), by Auto in chat (`platform_create_agent`), or by installing a template from the Marketplace. `AgentFactory` does not create agents: it activates a stored agent (`activate_agent`) and runs it.
 
-security_agent = factory.create_agent(
-    name="Security Agent",
-    agent_type="security",
-    skills=["vulnerability_scan", "compliance", "audit"]
-)
-```
+### **System Agents** (Built-in Specialists)
+
+Pre-configured agents for specific tasks, such as strategy or security review. Like every agent, each is a row in the `agents` table.
 
 ### **Custom Agents** (Your Creations)
-```python
-# Build agents for your domain
-data_scientist = factory.create_agent(
-    name="Data Scientist",
-    agent_type="custom",
-    provider="anthropic",
-    model="claude-3-opus",
-    skills=["data_analysis", "ml_modeling", "visualization"],
-    system_prompt="You are an expert data scientist..."
-)
-```
+
+An agent you define for your domain: its name, type, model, skills and persona are stored on its row and read back when the factory activates it.
 
 ---
 
@@ -306,21 +287,11 @@ learnings = await agent.analyze_performance(
 from modules.agents import AgentFactory
 from modules.agents.coordination import collaborative_reasoning
 
-# 1. Create agents
-factory = AgentFactory()
+# 1. Activate two agents already created with POST /api/agents
+factory = AgentFactory(db_session)
 
-strategy = factory.create_agent(
-    name="Strategic Planner",
-    agent_type="strategy",
-    model="gpt-4"
-)
-
-executor = factory.create_agent(
-    name="Execution Specialist",
-    agent_type="custom",
-    model="claude-3-opus",
-    skills=["implementation", "testing"]
-)
+strategy = await factory.activate_agent(strategy_agent_id)
+executor = await factory.activate_agent(executor_agent_id)
 
 # 2. Set them loose!
 result = await collaborative_reasoning(

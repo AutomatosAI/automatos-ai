@@ -28,7 +28,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import AsyncIterator, Awaitable, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional
 
 from core.monitoring import turn_clock
 from modules.voice.spoken_stream import TEXT_FRAME_PREFIX
@@ -176,13 +176,23 @@ def get_turn_registry() -> TurnRegistry:
     return _registry
 
 
+#: The AI-SDK data-stream error line starts with this (the streaming handler's
+#: ``format_aisdk_error`` writes the same prefix).
+ERROR_FRAME_PREFIX = "e:"
+
+
 def error_frame(message: str, code: Optional[str] = None) -> str:
     """The AI-SDK data-stream error line the frontend parses (``e:``) — the same
     ``{"message", "code"}`` shape the streaming handler emits (PRD-239 S4)."""
     payload = {"message": message}
     if code:
         payload["code"] = code
-    return "e:" + json.dumps(payload) + "\n"
+    return ERROR_FRAME_PREFIX + json.dumps(payload) + "\n"
+
+
+def is_error_frame(frame: Any) -> bool:
+    """Whether ``frame`` is an error line: a string that starts with ``ERROR_FRAME_PREFIX``."""
+    return isinstance(frame, str) and frame.startswith(ERROR_FRAME_PREFIX)
 
 
 async def _produce_into(

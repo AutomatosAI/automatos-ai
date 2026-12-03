@@ -187,6 +187,8 @@ def _endpoint_events(monkeypatch, db) -> list[tuple[str, dict]]:
     monkeypatch.setattr(chat_mod, "_resolve_workspace_vertical", lambda db, workspace_id: "generic")
     monkeypatch.setattr(chat_mod, "_effective_agent_id", lambda *args: 7)
     monkeypatch.setattr(chat_mod, "_retrieval_team", lambda *args: None)
+    # The turn's stream session and its record that the agent answered (PRD-291 US-310): no database.
+    monkeypatch.setattr(chat_mod, "SessionLocal", MagicMock)
 
     auth = WidgetAuthContext(workspace_id=uuid4(), api_key_id=uuid4(), permissions=["chat"])
 

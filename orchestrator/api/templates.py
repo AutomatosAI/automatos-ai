@@ -12,7 +12,7 @@ from typing import List, Dict, Any
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.models import AgentTemplate, AgentType, PriorityLevel, SkillCategory
+from core.models import AgentTemplate, AgentType, SkillCategory
 import logging
 
 logger = logging.getLogger(__name__)
@@ -29,9 +29,7 @@ AGENT_TEMPLATES = [
             "programming_languages": ["python", "javascript", "java"],
             "frameworks": ["fastapi", "react", "spring"],
             "focus_areas": ["architecture", "patterns", "quality"]
-        },
-        "priority_level": PriorityLevel.HIGH,
-        "max_concurrent_tasks": 3
+        }
     },
     {
         "name": "Security Expert",
@@ -42,9 +40,7 @@ AGENT_TEMPLATES = [
             "security_frameworks": ["OWASP", "NIST", "ISO27001"],
             "scan_types": ["static", "dynamic", "interactive"],
             "focus_areas": ["vulnerabilities", "compliance", "monitoring"]
-        },
-        "priority_level": PriorityLevel.CRITICAL,
-        "max_concurrent_tasks": 2
+        }
     },
     {
         "name": "Performance Optimizer",
@@ -55,9 +51,7 @@ AGENT_TEMPLATES = [
             "optimization_areas": ["cpu", "memory", "io", "network"],
             "monitoring_tools": ["prometheus", "grafana", "datadog"],
             "focus_areas": ["performance", "scalability", "efficiency"]
-        },
-        "priority_level": PriorityLevel.HIGH,
-        "max_concurrent_tasks": 4
+        }
     },
     {
         "name": "Data Analyst",
@@ -68,9 +62,7 @@ AGENT_TEMPLATES = [
             "data_formats": ["csv", "json", "parquet", "sql"],
             "analysis_tools": ["pandas", "numpy", "plotly", "tableau"],
             "focus_areas": ["analysis", "visualization", "insights"]
-        },
-        "priority_level": PriorityLevel.MEDIUM,
-        "max_concurrent_tasks": 5
+        }
     },
     {
         "name": "Infrastructure Manager",
@@ -81,9 +73,7 @@ AGENT_TEMPLATES = [
             "platforms": ["kubernetes", "docker", "aws", "terraform"],
             "deployment_strategies": ["blue-green", "canary", "rolling"],
             "focus_areas": ["deployment", "scaling", "automation"]
-        },
-        "priority_level": PriorityLevel.HIGH,
-        "max_concurrent_tasks": 3
+        }
     },
     {
         "name": "Full-Stack Developer",
@@ -94,9 +84,7 @@ AGENT_TEMPLATES = [
             "frontend_technologies": ["react", "vue", "angular"],
             "backend_technologies": ["nodejs", "python", "java"],
             "focus_areas": ["development", "testing", "documentation"]
-        },
-        "priority_level": PriorityLevel.MEDIUM,
-        "max_concurrent_tasks": 4
+        }
     },
     {
         "name": "DevOps Engineer",
@@ -107,9 +95,7 @@ AGENT_TEMPLATES = [
             "ci_cd_tools": ["jenkins", "gitlab-ci", "github-actions"],
             "infrastructure_tools": ["terraform", "ansible", "kubernetes"],
             "focus_areas": ["automation", "deployment", "monitoring"]
-        },
-        "priority_level": PriorityLevel.HIGH,
-        "max_concurrent_tasks": 3
+        }
     },
     {
         "name": "Quality Assurance",
@@ -120,9 +106,7 @@ AGENT_TEMPLATES = [
             "testing_frameworks": ["pytest", "jest", "selenium"],
             "quality_metrics": ["coverage", "complexity", "maintainability"],
             "focus_areas": ["testing", "quality", "compliance"]
-        },
-        "priority_level": PriorityLevel.MEDIUM,
-        "max_concurrent_tasks": 5
+        }
     }
 ]
 
@@ -138,8 +122,6 @@ async def get_agent_templates(ctx: RequestContext = Depends(get_request_context_
                 agent_type=template_data["agent_type"],
                 default_skills=template_data["default_skills"],
                 default_configuration=template_data["default_configuration"],
-                priority_level=template_data["priority_level"],
-                max_concurrent_tasks=template_data["max_concurrent_tasks"]
             )
             templates.append(template)
         
@@ -161,8 +143,6 @@ async def get_template_by_type(agent_type: AgentType, ctx: RequestContext = Depe
                     agent_type=template_data["agent_type"],
                     default_skills=template_data["default_skills"],
                     default_configuration=template_data["default_configuration"],
-                    priority_level=template_data["priority_level"],
-                    max_concurrent_tasks=template_data["max_concurrent_tasks"]
                 )
         
         raise HTTPException(status_code=404, detail="Template not found")
@@ -241,13 +221,6 @@ async def get_creation_wizard_config(ctx: RequestContext = Depends(get_request_c
                     "description": f"Agent specialized in {agent_type.value.replace('_', ' ')}"
                 } for agent_type in AgentType
             ],
-            "priority_levels": [
-                {
-                    "value": priority.value,
-                    "label": priority.value.title(),
-                    "description": f"{priority.value.title()} priority level"
-                } for priority in PriorityLevel
-            ],
             "skill_categories": [
                 {
                     "value": category.value,
@@ -255,18 +228,6 @@ async def get_creation_wizard_config(ctx: RequestContext = Depends(get_request_c
                     "description": f"Skills related to {category.value}"
                 } for category in SkillCategory
             ],
-            "default_settings": {
-                "max_concurrent_tasks": {
-                    "min": 1,
-                    "max": 100,
-                    "default": 5,
-                    "step": 1
-                },
-                "auto_start": {
-                    "default": False,
-                    "description": "Automatically start agent when system boots"
-                }
-            }
         }
         
     except Exception as e:

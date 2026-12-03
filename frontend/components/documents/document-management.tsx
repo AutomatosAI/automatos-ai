@@ -45,7 +45,7 @@ export function DocumentManagement() {
   const { workspace, canEdit } = useWorkspace()
   // PRD-158 S3: page-level team filter (also the agent-eye-view scope). Kept across the sections' addresses.
   const [teamFilter, setTeamFilter] = useKeptTeamFilter(workspace?.id)
-  const { data: documents = [] } = useDocuments(teamFilter ?? undefined)
+  const { data: documents = [], refetch: refreshDocuments } = useDocuments(teamFilter ?? undefined)
   const typedDocuments = documents as BackendDocument[]
   const upload = useDocumentUpload()
   const [showUploadModal, setShowUploadModal] = useState(false)
@@ -102,6 +102,7 @@ export function DocumentManagement() {
           upload={upload}
           onOpenUpload={openUpload}
           canEdit={canEdit}
+          onRefreshDocuments={refreshDocuments}
         />
       </motion.div>
 

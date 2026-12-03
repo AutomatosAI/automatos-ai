@@ -99,6 +99,6 @@ def test_a_run_that_wrote_keeps_its_transaction(engine):
 def test_every_model_call_of_an_agent_run_goes_through_the_seam():
     source = inspect.getsource(AgentFactory)
     body_calls = source.count("llm_manager.generate_response(")
-    # _call_model itself, plus the connection check that runs outside any run
-    assert body_calls == 2, body_calls
+    # _call_model itself is the only direct call
+    assert body_calls == 1, body_calls
     assert source.count("self._call_model(agent_runtime") == 3

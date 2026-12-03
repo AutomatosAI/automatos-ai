@@ -235,7 +235,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # (an agent's ask of another agent in a room).
 # 2026-12-03 (PRD-290 Wave 1, US-102): prd290_w1_module_owner_20261203 chains onto that — the owner_type rules
 # of agents and Playbooks widened to a module's own rows (``module``).
-EXPECTED_HEAD = "prd290_w1_module_owner_20261203"
+# 2026-12-03 (PRD-291 Wave 3, US-304, D23): prd291_w3_agents_unmapped_columns_20261203 chains onto
+# prd290_w1_module_owner_20261203 — agents.priority_level, agents.max_concurrent_tasks and agents.auto_start
+# dropped IF EXISTS (no model ever mapped them; a database create_all built never had them). No row is read
+# or written.
+EXPECTED_HEAD = "prd291_w3_agents_unmapped_columns_20261203"
 
 
 def _literal(node: ast.AST):

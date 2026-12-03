@@ -327,10 +327,6 @@
     },
     {
       "method": "GET",
-      "path": "/api/agents/{agent_id}/logs"
-    },
-    {
-      "method": "GET",
       "path": "/api/agents/{agent_id}/mission-history"
     },
     {
@@ -2464,6 +2460,10 @@
     {
       "method": "GET",
       "path": "/api/rooms/kinds"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/replies"
     },
     {
       "method": "GET",

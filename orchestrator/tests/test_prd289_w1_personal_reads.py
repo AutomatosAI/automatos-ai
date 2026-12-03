@@ -164,7 +164,8 @@ def test_what_auto_did_reads_the_persons_own_chats_only(world):
 def test_the_command_center_feed_lists_no_room(world):
     from services.activity_service import ActivityService
 
-    items = ActivityService(world.db, world.workspace)._fetch_chats(datetime.utcnow() - timedelta(days=1), 50)
+    items = ActivityService(world.db, world.workspace)._fetch_chats(datetime.utcnow() - timedelta(days=1), 50,
+                                                                    reader_id=world.owner)  # the creator reads
 
     ids = {item["source_id"] for item in items}
     assert str(world.personal.id) in ids and str(world.room.id) not in ids

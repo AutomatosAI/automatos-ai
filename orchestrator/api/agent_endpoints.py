@@ -97,12 +97,7 @@ async def get_agent_performance(
             "total_tokens_used": model_stats.get("total_tokens", 0),
             "total_cost": model_stats.get("total_cost", 0.0),
             "total_requests": model_stats.get("total_requests", 0),
-            
-            # Resource metrics (PLACEHOLDER - not tracking real CPU/Memory yet)
-            "average_memory_usage": 0,  # TODO: Track real memory usage
-            "average_cpu_usage": 0,     # TODO: Track real CPU usage
-            "uptime_percentage": 99.8 if agent_status.get("status") == "active" else 0,
-            
+
             # Runtime info (if agent is active)
             "runtime": agent_status.get("runtime") if agent_status.get("status") == "active" else None,
             "llm_info": agent_status.get("llm") if agent_status.get("status") == "active" else None,
@@ -118,83 +113,6 @@ async def get_agent_performance(
         raise
     except Exception as e:
         logger.error(f"Performance query error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Internal server error"
-        )
-
-
-def _get_agent_logs_entries(execution, agent_id):
-    """Log entries for this agent from one workflow execution's subtasks."""
-    entries = []
-    # Extract subtask data if available
-    output_data = execution.output_data or {}
-    subtasks = output_data.get("subtasks", []) if output_data else []
-            
-    # Create log entries for each subtask for this agent
-    if subtasks:
-        for subtask in subtasks:
-            if subtask and isinstance(subtask, dict):
-                selected_agent = subtask.get("selected_agent") or {}
-                if selected_agent.get("agent_id") == agent_id:
-                    result = subtask.get("execution_result") or {}
-                    entries.append({
-                        "timestamp": execution.started_at.isoformat() if execution.started_at else None,
-                        "level": "error" if result.get("status") == "failed" else "info",
-                        "message": subtask.get("description", "Task executed"),
-                        "details": (result.get("llm_response") or result.get("response") or "")[:200],
-                        "tokens_used": result.get("tokens_used", 0),
-                        "execution_time_ms": result.get("execution_time_ms", 0),
-                        "status": result.get("status", "unknown"),
-                        "workflow_id": execution.workflow_id,
-                        "execution_id": execution.id
-                    })
-    return entries
-
-
-@router.get("/{agent_id}/logs")
-def get_agent_logs(
-    agent_id: int,
-    limit: int = 50,
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db)
-):
-    """
-    Get agent activity logs from workflow executions.
-    
-    Returns recent execution logs for the agent.
-    """
-    try:
-        from core.models import WorkflowExecution
-        from sqlalchemy import desc
-        
-        # Verify agent exists
-        agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id).first()
-        if not agent:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Agent {agent_id} not found"
-            )
-
-        # Get recent workflow executions (check all, filter by agent in subtasks)
-        executions = db.query(WorkflowExecution).order_by(
-            desc(WorkflowExecution.started_at)
-        ).limit(limit * 5).all()  # Get more to filter down
-        
-        logs = []
-        for execution in executions:
-            logs.extend(_get_agent_logs_entries(execution, agent_id))
-            
-            # Stop if we have enough logs
-            if len(logs) >= limit:
-                break
-        
-        return logs[:limit]  # Return only requested limit
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Logs query error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error"

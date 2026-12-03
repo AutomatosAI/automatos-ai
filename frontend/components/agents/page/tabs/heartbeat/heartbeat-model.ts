@@ -1,9 +1,6 @@
 /**
  * PRD-291 §4.3 — the Heartbeat tab's shapes and pure helpers: the config as the route answers it, the
- * editable fields, what counts as a change, and the body Save sends.
- *
- * `channel_id` is not drawn (D14) but is part of the stored config: it travels in the draft untouched, so
- * a saved value is never wiped by this page.
+ * editable fields and what counts as a change. Save sends the draft as it is: every field the route reads.
  */
 export interface HeartbeatConfig {
   readonly enabled: boolean
@@ -15,11 +12,9 @@ export interface HeartbeatConfig {
   readonly auto_act: boolean
   readonly report_to: string
   readonly webhook_url: string
-  /** Not drawn; kept as the read returned it. */
-  readonly channel_id: string
 }
 
-export type HeartbeatField = Exclude<keyof HeartbeatConfig, 'channel_id'>
+export type HeartbeatField = keyof HeartbeatConfig
 
 export interface HeartbeatResult {
   readonly status?: string
@@ -38,7 +33,6 @@ export const DEFAULT_HEARTBEAT: HeartbeatConfig = {
   auto_act: false,
   report_to: 'orchestrator',
   webhook_url: '',
-  channel_id: '',
 }
 
 export const HEARTBEAT_FIELDS: readonly HeartbeatField[] = [
@@ -118,7 +112,6 @@ export function heartbeatConfigOf(read: unknown): HeartbeatConfig {
     auto_act: typeof read.auto_act === 'boolean' ? read.auto_act : base.auto_act,
     report_to: textOr(read.report_to, base.report_to),
     webhook_url: textOr(read.webhook_url, base.webhook_url),
-    channel_id: textOr(read.channel_id, base.channel_id),
   }
 }
 
@@ -132,11 +125,6 @@ export function withHeartbeatField<K extends HeartbeatField>(
   config: HeartbeatConfig, key: K, value: HeartbeatConfig[K],
 ): HeartbeatConfig {
   return { ...config, [key]: value }
-}
-
-/** The body of the config's PUT: the whole config, `channel_id` as it was read. */
-export function heartbeatPayload(draft: HeartbeatConfig, saved: HeartbeatConfig): HeartbeatConfig {
-  return { ...draft, channel_id: saved.channel_id }
 }
 
 /**

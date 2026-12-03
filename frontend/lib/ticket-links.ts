@@ -82,7 +82,9 @@ export function chatHref(chatId: string): string {
  * Where an activity row opens: the thing itself (the Activity tab, the classic
  * feed, the Activity widget and global search). Only playbooks (recipes) belong
  * in the ExecutionKitchen viewer. Routines are heartbeats: they go to the report
- * they produced, else to the agent that owns them.
+ * they produced, else to the agent that owns them. A chat opens only when the feed
+ * gave it a link (`source_url`): the reader's own chats carry one, and a visitor
+ * conversation of someone else's opens nothing.
  */
 export function feedItemHref(item: ActivityFeedItem): string | null {
   const id = item.source_id
@@ -90,7 +92,7 @@ export function feedItemHref(item: ActivityFeedItem): string | null {
     case 'mission':
       return id ? missionHref(id) : null
     case 'chat':
-      return id ? chatHref(id) : null
+      return id && item.source_url ? chatHref(id) : null
     case 'recipe':
       // The feed id is "recipe-<execId>"; source_id is the recipe id.
       return id

@@ -37,6 +37,7 @@ from modules.policy.ai_disclosure import AIDisclosure
 from core.security.log_safe import log_safe
 from core.database.database import SessionLocal, end_open_transaction, get_db
 from integrations import PLUGIN_REGISTRY
+from services.chat_answered_by import answered_by
 
 logger = logging.getLogger(__name__)
 
@@ -406,10 +407,15 @@ async def _turn_chunks(streaming_service_cls: Any, auth: WidgetAuthContext, call
         # with text_count=0). force_text_only=True clears use_tools
         # entirely so the LLM can only emit text. Keeps openers within
         # the <2s latency budget.
-        async for chunk in streaming_service.stream_response_with_agent(
+        reply = streaming_service.stream_response_with_agent(
             chat_id=call.chat_id, messages=call.messages, agent_id=call.agent_id, user_id=call.user_id,
             team=call.team, skip_composio=call.is_proactive, force_text_only=call.is_proactive,
-        ):
+        )
+        if not call.is_proactive:
+            # PRD-291 US-310: a visitor's turn records on the conversation the agent that answered it. An
+            # opener (the agent speaks first, unasked) is not an answer and records nothing.
+            reply = answered_by(reply, SessionLocal, auth.workspace_id, call.chat_id, call.agent_id)
+        async for chunk in reply:
             yield chunk
     finally:
         stream_db.close()
