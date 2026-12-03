@@ -82,6 +82,7 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-row.tsx` | One model: pick button (popup) or tick box (several-at-once), suggested mark, note, reason, Details. |
 | `model-details.tsx` | A model's details, facts only. |
 | `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |
+| `key-card/` | The one key card (PRD-287 D12): onboarding's power-up, the trial-ended banner and Auto's `model_key@1` card in chat. The key form's fields and `useAddApiKey`, fixed to a provider or with the provider picker; the follow-up in place after a pass. |
 | `model-multi-picker.tsx` | The several-at-once form. |
 | `allowed-models-field.tsx` | An allowed-model list on a screen (D15: a lean agent's, a server key's): the list, and "Choose models" opening the several-at-once form in place, loaded only then. |
 | `pick-scope.ts` | What the several-at-once form offers when adding to a list: `hide` and `tickableReason`. |
