@@ -28,6 +28,8 @@ from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_page_versions as p
 
 PAGE = p.ONE_PAGE
+# The list page's columns: fields of this test's records file, which has no ``severity`` (p.LIST_COLUMNS names it).
+LIST_COLUMNS = ("summary", "status")
 
 
 def _records_file():
@@ -73,7 +75,7 @@ def owner(db, ws):
 
 @pytest.fixture
 def mid(db, ws, owner):
-    return p.install_on(db, ws, owner[1], records=_records_file(), one=_one_page())
+    return p.install_on(db, ws, owner[1], records=_records_file(), listed=p.list_page(LIST_COLUMNS), one=_one_page())
 
 
 def _room(db, ws, owner_pk) -> Chat:
