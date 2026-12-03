@@ -447,7 +447,9 @@ class ScheduledTaskService:
             if not task:
                 logger.warning("[ScheduledTask] Task %d not found or not active", task_id)
                 return
-            if skipped_for_credits(db, task, task_id) or skipped_while_paused(db, task, task_id):
+            if skipped_for_credits(db, task, task_id):
+                return
+            if skipped_while_paused(db, task, task_id):
                 return
 
             logger.info(

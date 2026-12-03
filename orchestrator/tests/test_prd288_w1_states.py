@@ -159,6 +159,7 @@ def test_the_row_is_the_shape_section_9_3_shows(db, ws):
                    "left_out_for": absent}],
         "permissions": [f"{mid}:read", f"{mid}:manage"], "scopes": ["tasks:write"],
         "key": None, "install_request": None, "contact": None,
+        "brings": [], "newer_defaults": [],  # PRD-290 §5.2: a module made of records and screens brings nothing
     }
 
 
