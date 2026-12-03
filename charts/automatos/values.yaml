@@ -219,6 +219,10 @@ config:
   # LOG_FORMAT: json
   # The log relay targets Railway's internal Loki by default.
   LOG_RELAY_ENABLED: "false"
+  # PRD-290: the ids of modules (<namespace>.<slug>, comma-separated) you allow although they have
+  # a service or built-in part, such as a program of your own. Unset: only modules made of data
+  # parts are allowed. An entry that is not a module id is ignored, with a warning in the API's log.
+  # MODULES_ALLOWED: "acme.example"
   # Optional services are OFF unless you point at one. Unset, config.py
   # defaults them to localhost addresses that don't exist in a pod, and the
   # API logs connection errors (the same choice envs/api.defaults makes).

@@ -5,8 +5,9 @@
 * the card: id, name, description, icon, version, publisher, ``reviewed`` (a signing key verified
   the package, and that key is still trusted: ``signer.py``) and ``href`` (the module's page,
   ``/m/<namespace>/<slug>``);
-* ``state`` and the three states, each ``{value, reason}``, ``read_only`` and ``visible`` (for this
-  caller, D16);
+* ``state`` and the three states, each ``{value, reason}``, ``allowed`` also with ``basis``: why it is
+  allowed (``provider``, ``plan``, ``operator`` or ``data_only``; null while not allowed, PRD-290 §5.1),
+  ``read_only`` and ``visible`` (for this caller, D16);
 * ``core_version``: the range it needs, and whether this build's version could be compared (D14);
 * ``needs``, ``parts`` (each with its ``pages``, §10.4 and §11.5: ``{id, path, label, menu, href}`` for each page
   a screens part lists, built-in or described alike, ``href`` from ``ids.page_href``, and an empty list on every

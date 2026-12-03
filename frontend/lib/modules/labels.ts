@@ -2,7 +2,9 @@
  * PRD-288 Wave 1 — the words the Modules screen and a module's plain page show, and the small
  * pure rules behind them (§4.5, §9.3). Every sentence a person reads is here, once.
  */
-import type { ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag } from './types'
+import type {
+  ModuleAllowedBasis, ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag,
+} from './types'
 
 /** Settings › Modules, as the address names it (`/settings?tab=modules`). */
 export const MODULES_SETTINGS_HREF = '/settings?tab=modules'
@@ -40,6 +42,14 @@ export const SCOPES_CHANGED =
   'This module’s access changed in a newer version. Switch it off and on again to give its key the new access.'
 export const CORE_VERSION_UNKNOWN =
   'This build of Automatos has no release number, so the version this module needs could not be checked.'
+
+/** Why a module is allowed (PRD-290 §5.1), shown under its badges. */
+export const ALLOWED_BASIS_LABELS: Readonly<Record<ModuleAllowedBasis, string>> = {
+  provider: 'Allowed by this install’s module provider.',
+  plan: 'Allowed by this workspace’s plan.',
+  operator: 'Allowed by this install’s operator.',
+  data_only: 'Allowed because it is made only of data parts.',
+}
 
 // ===== Ask for it =====
 export const ASK_TITLE = 'Ask for this module'
@@ -120,6 +130,12 @@ export function falseReasons(row: Pick<ModuleRow, 'present' | 'allowed' | 'on'>)
   const flags: readonly ModuleStateFlag[] = [row.allowed, row.present, row.on]
   const first = flags.find((flag) => !flag.value)
   return first && typeof first.reason === 'string' && first.reason.trim() !== '' ? [first.reason] : []
+}
+
+/** Why the module is allowed, in plain words; null while it is not allowed or the server gave no reason. */
+export function allowedBasisSentence(row: Pick<ModuleRow, 'allowed'>): string | null {
+  const basis = row.allowed.value ? row.allowed.basis : null
+  return basis ? (ALLOWED_BASIS_LABELS[basis] ?? null) : null
 }
 
 /**

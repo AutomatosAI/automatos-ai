@@ -18,6 +18,18 @@ export interface ModuleStateFlag {
   readonly reason: string | null
 }
 
+/**
+ * Why a module is allowed (PRD-290 §5.1): the install's registered provider, the workspace's plan, the
+ * operator's list (`MODULES_ALLOWED`), or because it is made only of data parts.
+ */
+export type ModuleAllowedBasis = 'provider' | 'plan' | 'operator' | 'data_only'
+
+/** The allowed state: a flag that also says why while it is true; null while it is false. */
+export interface ModuleAllowedFlag extends ModuleStateFlag {
+  /** A server older than PRD-290 sends no field at all, which reads as no reason shown. */
+  readonly basis?: ModuleAllowedBasis | null
+}
+
 /** One page a `screens` part names: built-in (§10.4, D28) or described (§11.5, D40). */
 export interface ModulePartPage {
   readonly id: string
@@ -116,7 +128,7 @@ export interface ModuleRow {
   readonly href: string
   readonly state: ModuleState
   readonly present: ModuleStateFlag
-  readonly allowed: ModuleStateFlag
+  readonly allowed: ModuleAllowedFlag
   readonly on: ModuleStateFlag
   readonly read_only: boolean
   /** Present, allowed and on, and the caller's role holds one of its permission keys (D16). */

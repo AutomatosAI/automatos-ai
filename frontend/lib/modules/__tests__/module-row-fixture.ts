@@ -18,7 +18,7 @@ export function moduleRow(overrides: Partial<ModuleRow> = {}): ModuleRow {
     href: '/m/automatos/example',
     state: 'off',
     present: { value: true, reason: null },
-    allowed: { value: true, reason: null },
+    allowed: { value: true, reason: null, basis: 'data_only' },
     on: { value: false, reason: 'A workspace owner or admin has not switched it on.' },
     read_only: false,
     visible: false,
@@ -43,7 +43,7 @@ const NOT_PRESENT_REASON = 'This install does not have this module’s files yet
 export const ROWS_BY_STATE: Readonly<Record<ModuleState, ModuleRow>> = {
   not_allowed: moduleRow({
     state: 'not_allowed',
-    allowed: { value: false, reason: NOT_ALLOWED_REASON },
+    allowed: { value: false, reason: NOT_ALLOWED_REASON, basis: null },
   }),
   not_present: moduleRow({
     state: 'not_present',

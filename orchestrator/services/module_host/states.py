@@ -2,7 +2,8 @@
 
 * **Present**, the operator's: the install has every part (``presence.presence_of``).
 * **Allowed**, the contract's: the answer to the one question (``entitlement.may_use``), with
-  ``read_only`` when the answer says reads still work and writes stop.
+  ``read_only`` when the answer says reads still work and writes stop, and, while it allows, ``basis``:
+  why (a provider, the plan, the operator's list, or data parts only; ``entitlement.BASES``, PRD-290 §5.1).
 * **On**, a workspace manager's: the workspace's ``workspace_modules`` row says so.
 
 ``state`` is one of ``not_allowed``, ``not_present``, ``read_only``, ``off`` and ``on``, tried in
@@ -70,6 +71,17 @@ class Flag:
 
 
 @dataclass(frozen=True)
+class AllowedFlag(Flag):
+    """The allowed state, which also says why while it is true (``entitlement.BASES``); None while false."""
+
+    basis: Optional[str] = None
+
+    def as_dict(self) -> Dict[str, Any]:
+        """``{"value", "reason", "basis"}``, as a module's row carries it."""
+        return {**super().as_dict(), "basis": self.basis}
+
+
+@dataclass(frozen=True)
 class ModuleState:
     """A module as one workspace sees it: its package and manifest, its states and what is left out."""
 
@@ -78,7 +90,7 @@ class ModuleState:
     manifest: Manifest
     choice: Optional[WorkspaceModule]
     present: Flag
-    allowed: Flag
+    allowed: AllowedFlag
     on: Flag
     read_only: bool
     state: str
@@ -151,7 +163,8 @@ def _state(db: Session, workspace_id: Any, package: ModulePackage, manifest: Man
     present_now = presence(package, manifest, known.trusted)
     answer = may_use(db, workspace_id, manifest, known.listing)
     present = Flag(present_now.value, present_now.reason)
-    allowed = Flag(answer.allowed, None if answer.allowed else (answer.reason or NOT_ALLOWED_REASON))
+    allowed = AllowedFlag(answer.allowed, None if answer.allowed else (answer.reason or NOT_ALLOWED_REASON),
+                          basis=answer.basis if answer.allowed else None)
     on = _on(choice)
     read_only = bool(answer.allowed and answer.read_only)
     return ModuleState(
@@ -200,6 +213,6 @@ def _readable(package: ModulePackage) -> Optional[Manifest]:
 
 __all__ = [
     "NEVER_SWITCHED_ON", "NOT_ALLOWED", "NOT_ALLOWED_REASON", "NOT_PRESENT", "OFF", "ON", "READ_ONLY", "READ_ONLY_REASON",
-    "STATE_WORDS", "SWITCHED_OFF", "Flag", "ModuleState", "presence", "state_of", "state_word",
+    "STATE_WORDS", "SWITCHED_OFF", "AllowedFlag", "Flag", "ModuleState", "presence", "state_of", "state_word",
     "states_for_workspace",
 ]

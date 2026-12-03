@@ -89,14 +89,14 @@ def test_not_allowed_a_module_with_a_service_under_the_default(db, ws):
     raw = h.manifest(h.module_id(), parts=[h.data_part("records", h.RECORDS), h.service_part()])
     state = _state(db, ws, _package(db, ws, raw, h.files_of(raw, h.ALL_TEXTS), services_confirmed=True))
     assert state.state == states.NOT_ALLOWED
-    assert state.allowed.as_dict() == {"value": False, "reason": entitlement.DEFAULT_REFUSED}
+    assert state.allowed.as_dict() == {"value": False, "reason": entitlement.DEFAULT_REFUSED, "basis": None}
     assert state.present.value is True
 
 
 def test_not_present_a_manifest_alone(db, ws):
     state = _state(db, ws, _package(db, ws, h.manifest(h.module_id())))
     assert state.state == states.NOT_PRESENT and state.present.reason
-    assert state.allowed.as_dict() == {"value": True, "reason": None}
+    assert state.allowed.as_dict() == {"value": True, "reason": None, "basis": entitlement.BASIS_DATA_ONLY}
 
 
 def test_off_until_switched_on_then_on_then_off_again(db, ws):
@@ -150,7 +150,7 @@ def test_the_row_is_the_shape_section_9_3_shows(db, ws):
     assert row == {
         "id": mid, "name": "Example", "description": raw["description"], "icon": "box", "version": "0.1.0",
         "publisher": "Acme", "reviewed": False, "href": f"/m/acme/{mid.split('.', 1)[1]}", "state": "off",
-        "present": {"value": True, "reason": None}, "allowed": {"value": True, "reason": None},
+        "present": {"value": True, "reason": None}, "allowed": {"value": True, "reason": None, "basis": "data_only"},
         "on": {"value": False, "reason": states.NEVER_SWITCHED_ON}, "read_only": False, "visible": False,
         "core_version": {"needs": h.CORE_RANGE, "known": False},
         "needs": {"modules": [], "optional": [absent]},

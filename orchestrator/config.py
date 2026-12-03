@@ -2610,6 +2610,14 @@ class Config:
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()
+    # The operator's list (PRD-290 §5.1, D1): the ids of modules (<namespace>.<slug>) the person who runs
+    # this install allows although they have a service or built-in part, comma-separated. It widens only
+    # core's default answer: a registered provider and a hosted plan's list still answer first
+    # (services/module_host/entitlement.py, which ignores an entry that is not a module id, with one
+    # warning naming it). Empty by default: only modules made of data parts are allowed.
+    MODULES_ALLOWED: tuple[str, ...] = tuple(
+        name.strip() for name in os.getenv("MODULES_ALLOWED", "").split(",") if name.strip()
+    )
     # Built-in modules (PRD-288 Wave 2, D25): the importable Python packages of built-in module code that
     # start-up loads (services/module_host/built_in/loader.py), comma-separated. Empty by default: core then
     # imports no built-in code, and serves exactly the routes it serves without it.
