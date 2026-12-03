@@ -71,7 +71,6 @@ def _seed_bedrock_catalog() -> None:
     """The catalogue held to the install's model lock: PRD-284 US-104 upserts a Bedrock lock's allowed
     models and deactivates the rest; PRD-285 §5.9 keeps active only the install's own server's rows a
     lock on that server allows. Each is a no-op under any other lock."""
-    from config import config
     from core.database.database import get_db_session
     from core.llm.bedrock_catalog import sync_locked_bedrock_catalog
     from core.llm.own_server_lock import sync_locked_own_server_catalog
@@ -81,8 +80,8 @@ def _seed_bedrock_catalog() -> None:
     if policy is None:
         return
     with get_db_session() as db:
-        sync_locked_bedrock_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
-        sync_locked_own_server_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+        sync_locked_bedrock_catalog(db, policy)
+        sync_locked_own_server_catalog(db, policy)
 
 
 def _seed_suggested_models() -> None:
@@ -110,7 +109,7 @@ def _seed_own_server_models() -> None:
     logger.info("Own model server models judged with CONTEXT_FIT_MARGIN %s and OWN_MODEL_MIN_INPUT_TOKENS %s",
                 config.CONTEXT_FIT_MARGIN, config.OWN_MODEL_MIN_INPUT_TOKENS)
     with get_db_session() as db:
-        sync_own_server_catalog(db, config.OWN_MODEL_MODELS, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+        sync_own_server_catalog(db, config.OWN_MODEL_MODELS)
 
 
 def _seed_credential_types() -> None:

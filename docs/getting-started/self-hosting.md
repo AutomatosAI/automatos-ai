@@ -434,19 +434,30 @@ volumes, and the next `make up` generates all three.
 one, but chat, agents and embeddings have no model to call until you set one of
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`
 or `DEEPSEEK_API_KEY` in `.env` — or add a key later in the UI under
-**Settings → Model keys**, which lists every provider in the registry (OpenAI,
+**Settings → Models**, which lists every provider in the registry (OpenAI,
 Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure OpenAI, AWS Bedrock,
-Grok / xAI, Cohere, HuggingFace), validates a key live on save, and stores it
-encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+Grok / xAI, Cohere, HuggingFace, your own model server), validates a key live on
+save, and stores it encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
 are not a Bedrock chat key by default, because the default compose file sets them
 to the file store's user: an install that runs Bedrock chat on environment
 credentials sets `BEDROCK_USES_ENVIRONMENT_CREDENTIALS=true` in `envs/api.local`
 (compose does not pass this one from `.env` to the backend) and restarts the
-backend. Models are installed *per route* in
-**Marketplace → LLMs** (one tab per provider): the same model served by NVIDIA
-and by OpenRouter is two cards with two prices, and an installed model is bound
-to the route you chose — the runtime never reroutes a free route to a paid one.
-NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
+backend. A model is chosen *per route*, in the model popup that every model
+field opens (grouped by provider, the providers with a working key first): the
+same model served by NVIDIA and by OpenRouter is two rows with two prices, and
+the model you choose is bound to its route — the runtime never reroutes a free
+route to a paid one. A key that works brings in its provider's models.
+One rule decides what can be chosen: a model can be chosen when its provider can
+be called by this workspace, on a key saved under Settings → Models or on the
+install's own key (one in `.env`, or under Settings → System Settings); nothing
+is added to the workspace first. Each model says who pays: *Your key* for a key
+saved under Settings → Models, *Install's key* for the install's, *Free* for
+NVIDIA and *Your server* for your own model server; the local edition bills
+nothing. When the first key saved there works and Auto cannot run
+on its model, Auto moves to that provider's suggested model and the save says so.
+Settings → Models lists any agent that cannot run, with the reason and, where
+another provider can be called, a one-press move to that provider's suggested
+model. NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
 under NVIDIA's own trial terms and a rate limit of about 40 requests a minute;
 the key is your agreement with NVIDIA, and Automatos only routes to it
 (details in [QUICKSTART.md](../../QUICKSTART.md)). While no key is stored the chat page shows a banner,
@@ -494,7 +505,7 @@ except the LLM provider you chose (and Composio, if you add a key).
 | `redis` | `automatos_redis` | `redis:7-alpine` | 6379 (`REDIS_PORT`) | Cache, pub/sub, queues. `FLUSHDB`, `FLUSHALL` and `DEBUG` are disabled; 256 MB `allkeys-lru`. Compose sets the backend's `REDIS_URL` to this service, so a `REDIS_URL` for a hosted Redis in `orchestrator/.env` is not picked up inside the container. |
 | `minio-volume-owner` | `automatos_minio_volume_owner` | `redis:7-alpine`, the same image as `redis` | none, and no network | One-shot, before MinIO starts: when root owns MinIO's volume, as on an install made while MinIO still ran as root, it re-owns the volume to uid 65532 once, says so in its log and exits; otherwise it exits at once. It runs as root with only the capabilities `chown` needs. MinIO starts only after it succeeds. |
 | `minio` | `automatos_minio` | `cgr.dev/chainguard/minio` (Chainguard's maintained MinIO build) | 9000 API (`MINIO_PORT`), 9001 console (`MINIO_CONSOLE_PORT`) | S3-compatible object store for documents, generated outputs, plugin packages and images. Runs as the image's own user, uid 65532, never root. The backend creates the documents bucket (`S3_DOCUMENTS_BUCKET`, default `automatos-ai`) and the others the first time it uses them. |
-| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → Model keys**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
+| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → Models**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
 | `backend` | `automatos_backend` | `ghcr.io/automatosai/automatos-api`, pulled: CI's build of `./orchestrator` (`production` target); `make build` builds it here | 8000 (`API_PORT`) | The FastAPI API, as CI builds and scans it: the code is inside the image and nothing reloads. `make dev` runs the `development` target instead, with the source bind-mounted and served by `uvicorn --reload`. |
 | `frontend` | `automatos_frontend` | `ghcr.io/automatosai/automatos-frontend`, pulled: CI's build of `./frontend` (`production` target); built here when `.env` changes its `NEXT_PUBLIC_*` values (§1b) | 3000 (`FRONTEND_PORT`) | The Next.js UI (the standalone server). Starts once the backend health check passes. `make dev` runs the `development` target instead (`npm run dev`, source bind-mounted). |
 | `workspace-worker` | `automatos_workspace_worker` | `ghcr.io/automatosai/automatos-workspace-worker`, pulled: CI's build of `./services/workspace-worker` | none — port 8081 stays inside the compose network | The Code Canvas runtime: the container in which agents read, write and run things, confined to your workspace directory (§5). |
@@ -844,8 +855,8 @@ every agent has:
 
 1. **OpenRouter** — an OpenRouter key from the environment
    (`OPENROUTER_API_KEY`), the credential store, or the operator workspace's
-   Settings → Model keys (on a local install, the operator workspace is yours).
-   A key saved only in another workspace's Model keys is not used. The
+   Settings → Models (on a local install, the operator workspace is yours).
+   A key saved only in another workspace's Settings → Models is not used. The
    action runs one cheap completion (`WEB_SEARCH_OPENROUTER_MODEL`, default
    `openai/gpt-4o-mini`) carrying OpenRouter's `openrouter:web_search` server
    tool; the engine (Exa by default) does the searching and the pages come
@@ -1345,7 +1356,7 @@ table that `create_all` had already built. That is a bug in the migration
 edit `alembic_version` or stamp revisions by hand.
 
 **Chat answers nothing; banner "Add an LLM key to bring Auto to life".** No
-model key is stored. Settings → Model keys, or one of the keys in §2.
+model key is stored. Settings → Models, or one of the keys in §2.
 
 **Tools page: "Integrations are disabled".** No `COMPOSIO_KEY` (§7) — check the
 variable actually reached the container (`docker compose exec backend env | grep
@@ -1384,6 +1395,7 @@ There is **one codebase**. The edition is a runtime flag:
 | Configuration | `docker-compose.yml` + `envs/*.defaults` + `.env` | Railway sets each service's environment itself and **never reads** the compose file or `envs/*` — local defaults cost the hosted edition nothing | — |
 | Storage / RAG | MinIO + pgvector | AWS S3 + S3 Vectors | — |
 | Tools | native tools; Composio with your own key | native tools; Composio with the platform key | — |
+| Model calls | on a key saved in Settings → Models or the install's own keys; nothing is billed | on the workspace's own key, never charged, or on Automatos's keys, paid with credits. A refused key of the workspace's own stops that provider's calls, and a model with no known price is not run on Automatos's keys | — |
 
 The same CI gates both: every change is compose-only, fresh-clone-only, or
 guarded by `AUTH_EDITION`, and the fresh-clone smoke lane boots this exact

@@ -47,8 +47,8 @@ def test_onboarding_02_discover_agents(client):
 
 
 def test_onboarding_03_discover_models(client):
-    """Step 3: User browses available models for their first agent."""
-    r = client.get("/api/models/")
+    """Step 3: User browses available models for their first agent (the model popup's read)."""
+    r = client.get("/api/marketplace/llm/catalog", params={"purpose": "agent", "limit": 60})
     assert r.status_code == 200
 
 

@@ -106,16 +106,15 @@ from modules.tools.discovery.handlers_tools_llms import (
     list_llms,
     list_datasources,
 )
+from modules.tools.discovery.handlers_model_keys import show_key_card  # PRD-287 US-501: the key card
 from modules.tools.discovery.handlers_marketplace import (
     browse_marketplace_agents,
     browse_marketplace_plugins,
     browse_marketplace_skills,
     list_workspace_plugins,
     list_workspace_skills,
-    list_workspace_models,
     install_plugin,
     install_skill,
-    install_model,
     uninstall_plugin,  # PRD-143 S11
 )
 from modules.tools.discovery.handlers_packages import (  # PRD-230 US-006
@@ -365,7 +364,7 @@ _HIERARCHY_TARGETS: Dict[str, tuple[str, Optional[str]]] = {
 # (server-injected _driving_user_id / _driving_super_admin; see execute()).
 _DRIVER_AWARE_ACTIONS = (
     "platform_create_playbook", "platform_resume_context",   # FX-015: on local the person is the viewer
-    "platform_invite_member",
+    "platform_invite_member", "platform_show_key_card",   # PRD-287 US-501: a key card only for who may save a key
     "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
     "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
     "platform_get_task",   # N17-6 (F445): the card's send-backs, on the owner's own turn only
@@ -1384,6 +1383,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_find_tools": find_tools,  # PR-B: search the action catalog itself
     "platform_list_tools": list_tools,
     "platform_list_llms": list_llms,
+    "platform_show_key_card": show_key_card,
     "platform_list_datasources": list_datasources,
     "platform_workspace_stats": workspace_stats,
     # Self-management
@@ -1400,10 +1400,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_browse_marketplace_skills": browse_marketplace_skills,
     "platform_list_workspace_plugins": list_workspace_plugins,
     "platform_list_workspace_skills": list_workspace_skills,
-    "platform_list_workspace_models": list_workspace_models,
     "platform_install_plugin": install_plugin,
     "platform_install_skill": install_skill,
-    "platform_install_model": install_model,
     # PRD-230 US-006: package search/install (full-closure, workspace-owned)
     "platform_search_packages": search_packages,
     "platform_install_package": install_package_tool,

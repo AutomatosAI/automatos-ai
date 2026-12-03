@@ -7,7 +7,10 @@ It follows ``core.llm.key_resolver.resolve_provider_key`` lane by lane, in the r
 1. under an install lock that names its key (``key_resolver.names_its_key``), only the lock's
    provider, by the lock's key (``key_resolver.locked_key``), whatever the workspace's credits;
 2. the workspace's own key: an active row of this workspace whose "use my key" switch is on (R2),
-   read only where ``key_resolver.own_keys_readable`` says a workspace's key is read at all;
+   read only where ``key_resolver.own_keys_readable`` says a workspace's key is read at all. Where the
+   edition bills, a key its provider refused stops the provider with ``key_refused`` and no later lane
+   counts (PRD-287 D26, ``core.llm.refused_key``); where it does not, a refused row is not usable and the
+   install's lanes answer, as the resolver's do;
 3. on an edition that bills, the install's lanes count only while the workspace can pay for them
    (R3): the factory's own check (``AgentFactory._platform_unfunded``), for a call that is not
    background work;
@@ -17,8 +20,8 @@ It follows ``core.llm.key_resolver.resolve_provider_key`` lane by lane, in the r
    key, the install's own model server's address, the pod's role).
 
 It reads key PRESENCE only. Each store is read with one query that selects the ``provider`` or
-``name`` column, never a key column: nothing is decrypted, and no key value is returned, logged or
-cached. The install's stored key also needs an ``api_key`` or ``api_token`` field, which only
+``name`` column (and, for the workspace's own keys, the state and the name each was saved under, in the
+same query), never a key column: nothing is decrypted, and no key value is returned, logged or cached. The install's stored key also needs an ``api_key`` or ``api_token`` field, which only
 decrypting shows, so a row of the install's under one of the resolver's names counts: the answer errs
 towards "callable" there.
 
@@ -39,6 +42,7 @@ from config import config
 from core import editions
 from core.llm import install_credentials, key_resolver
 from core.llm import providers as registry
+from core.llm.refused_key import is_refused, refused_key_sentence
 from core.models.core import UserApiKey
 from core.models.workspaces import Workspace
 from services.credits import routing
@@ -69,11 +73,15 @@ REASON_NO_KEY = "no_key"
 REASON_NO_CREDITS = "no_credits"
 REASON_OWN_KEY_ONLY = "own_key_only"
 REASON_LOCKED = "locked"
+REASON_KEY_REFUSED = routing.KEY_REFUSED_CODE  # where it bills: the workspace's own key was refused (D26)
 REASON_MESSAGES: Dict[str, str] = {
     REASON_NO_KEY: "No key for this provider. Add one in Settings.",
     REASON_NO_CREDITS: "Top up, or add your own key.",
     REASON_OWN_KEY_ONLY: "This provider runs on your own key only. Add one in Settings.",
     REASON_LOCKED: "This install runs only the models its operator chose.",
+    # The words with no key to name; an answer that knows the key names it (``ProviderAccess.message``).
+    REASON_KEY_REFUSED: "This provider refused your own key. Replace it in Settings, or switch off 'use my "
+                        "key' for this provider to run on credits.",
 }
 # The same reasons where the install keeps keys to itself (``WORKSPACE_KEYS_ALLOWED`` off, PRD-287 D14): a
 # workspace cannot save a key there, so no sentence asks it to.
@@ -95,6 +103,7 @@ class ProviderLanes:
     own_key: bool = False
     install: Optional[str] = None   # the install lane that would serve it, or None
     locked_out: bool = False        # an install lock allows another provider
+    refused_key: Optional[str] = None  # where it bills: the refused own key's saved name ("" if none); no lane
 
 
 @dataclass(frozen=True)
@@ -106,10 +115,14 @@ class ProviderAccess:
     lane: Optional[str] = None
     pays: Optional[str] = None
     reason: Optional[str] = None
+    refused_key: Optional[str] = None  # with ``key_refused``: the name the refused key was saved under
 
     @property
     def message(self) -> Optional[str]:
-        """The reason's sentence, or None while callable (``reason_message``)."""
+        """The reason's sentence, or None while callable (``reason_message``); for ``key_refused`` with the
+        key known, the resolver's own sentence, naming the key (``refused_key_sentence``)."""
+        if self.reason == REASON_KEY_REFUSED and self.refused_key is not None:
+            return refused_key_sentence(self.provider, self.refused_key)
         return reason_message(self.reason) if self.reason else None
 
 
@@ -150,9 +163,17 @@ def provider_lanes(db: Session, workspace_id: Any) -> Dict[str, ProviderLanes]:
     policy = current_install_policy()
     if key_resolver.names_its_key(policy):
         return {slug: _locked_lanes(policy, slug) for slug in slugs}
-    own = own_key_slugs(db, workspace_id)
+    own = own_key_states(db, workspace_id)
     install = install_lanes(db, slugs)
-    return {slug: ProviderLanes(own_key=slug in own, install=install.get(slug)) for slug in slugs}
+    return {slug: _unlocked_lanes(slug, own, install) for slug in slugs}
+
+
+def _unlocked_lanes(slug: str, own: Dict[str, Optional[str]], install: Dict[str, str]) -> ProviderLanes:
+    """Its own key when usable; a refused one (where the edition bills) closes every lane; else the install's."""
+    refused = own.get(slug)
+    if refused is not None:
+        return ProviderLanes(refused_key=refused)
+    return ProviderLanes(own_key=slug in own, install=install.get(slug))
 
 
 def install_lanes_unfunded(db: Session, workspace_id: Any) -> bool:
@@ -175,8 +196,11 @@ def _locked_lanes(policy: Any, slug: str) -> ProviderLanes:
 
 
 def _access(slug: str, lanes: ProviderLanes, unfunded: bool, billing: bool) -> ProviderAccess:
-    """The answer for one provider: its own key first, then the lock's key (which no credit check
-    stops), then an install lane while the workspace can pay for it."""
+    """The answer for one provider: a refused own key stops it (D26); else its own key, then the lock's
+    key (which no credit check stops), then an install lane while the workspace can pay for it."""
+    if lanes.refused_key is not None:
+        return ProviderAccess(provider=slug, is_callable=False, reason=REASON_KEY_REFUSED,
+                              refused_key=lanes.refused_key)
     if lanes.own_key:
         return _callable(slug, LANE_OWN_KEY, billing)
     if lanes.install == LANE_INSTALL_LOCK or (lanes.install is not None and not unfunded):
@@ -217,21 +241,42 @@ def _closed_reason(slug: str, lanes: ProviderLanes, unfunded: bool) -> str:
 
 
 def own_key_slugs(db: Session, workspace_id: Any) -> FrozenSet[str]:
-    """The chat providers whose own key ``workspace_id`` holds usable with its switch on: the rows
-    ``key_resolver.own_key_row`` would pick, read by their ``provider`` column only, in one query."""
+    """The chat providers whose calls go out on ``workspace_id``'s own key: one held usable with its switch
+    on (``own_key_states``). Where the edition bills that counts a key its provider refused: the calls stay
+    on the workspace's own lane, and stop there (D26)."""
+    return frozenset(own_key_states(db, workspace_id))
+
+
+def own_key_states(db: Session, workspace_id: Any) -> Dict[str, Optional[str]]:
+    """For each chat provider whose own key ``workspace_id`` holds usable with its switch on: None when a call
+    would use it, or the name the key was saved under ("" when none) when its provider refused it, which
+    only happens where the edition bills (``key_resolver.usable_own_key_clauses``).
+
+    The rows ``key_resolver.own_key_row`` would pick, in its order (``own_key_order``), read in one query
+    by their provider, state and name only: never a key column."""
     if not workspace_id or not key_resolver.own_keys_readable():
-        return frozenset()
+        return {}
     workspace_uuid = uuid.UUID(str(workspace_id))
     switched_on = key_resolver.switched_on_providers(db.get(Workspace, workspace_uuid))
     if not switched_on:
-        return frozenset()
+        return {}
     rows = (
-        db.query(UserApiKey.provider)
+        db.query(UserApiKey.provider, UserApiKey.check_status, UserApiKey.display_name)
         .filter(*key_resolver.usable_own_key_clauses(workspace_uuid), UserApiKey.provider.in_(sorted(switched_on)))
-        .distinct()
+        .order_by(*key_resolver.own_key_order())
         .all()
     )
-    return frozenset(_chat_slugs_as_stored(row.provider for row in rows))
+    return _first_row_states(rows)
+
+
+def _first_row_states(rows: Iterable[Any]) -> Dict[str, Optional[str]]:
+    """The state of the first row of each chat provider, as ``own_key_states`` answers it."""
+    chat = set(registry.chat_slugs())
+    states: Dict[str, Optional[str]] = {}
+    for row in rows:
+        if row.provider in chat and row.provider not in states:
+            states = {**states, row.provider: (row.display_name or "") if is_refused(row) else None}
+    return states
 
 
 def install_lanes(db: Session, slugs: List[str]) -> Dict[str, str]:
@@ -308,10 +353,10 @@ def _is_own_kind(slug: str) -> bool:
 __all__ = [
     "CREDENTIAL_NAME_FORMS", "LANE_CREDENTIAL_STORE", "LANE_ENV", "LANE_INSTALL_LOCK", "LANE_INSTALL_SERVER",
     "LANE_OPERATOR_WORKSPACE", "LANE_OWN_KEY", "LANE_WORKLOAD_IDENTITY", "PAYS_CREDITS", "PAYS_FREE",
-    "PAYS_INSTALL_KEY", "PAYS_OWN_KEY", "PAYS_OWN_SERVER", "REASON_LOCKED", "REASON_MESSAGES",
+    "PAYS_INSTALL_KEY", "PAYS_OWN_KEY", "PAYS_OWN_SERVER", "REASON_KEY_REFUSED", "REASON_LOCKED", "REASON_MESSAGES",
     "REASON_MESSAGES_KEYS_KEPT_TO_INSTALL", "REASON_NO_CREDITS",
     "REASON_NO_KEY", "REASON_OWN_KEY_ONLY", "ProviderAccess", "ProviderLanes", "callable_providers",
     "credential_store_slugs", "install_lanes", "install_lanes_unfunded", "operator_workspace_id",
-    "operator_workspace_slugs", "own_key_slugs", "provider_lanes", "reason_message", "who_pays",
+    "operator_workspace_slugs", "own_key_slugs", "own_key_states", "provider_lanes", "reason_message", "who_pays",
     "workspace_provider_access",
 ]

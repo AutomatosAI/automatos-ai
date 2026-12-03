@@ -6,7 +6,7 @@ service layer as ``api/api_keys.py``. Revoke is ``destructive`` + confirmed
 or admin's. There is no create tool: a new key's full value exists only in
 its create response, so an owner or admin creates keys in Settings → API
 keys, which shows it once, and it never enters the LLM context.
-BYOK provider keys (Settings → Model keys) are not exposed either, for the
+BYOK provider keys (Settings → Models) are not exposed either, for the
 same reason.
 """
 

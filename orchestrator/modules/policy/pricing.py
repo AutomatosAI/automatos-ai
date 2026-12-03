@@ -132,7 +132,7 @@ class ModelPrice:
         self.output_per_1k = float(output_per_1k)
 
     def cost_for(self, input_tokens: int, output_tokens: int) -> float:
-        """USD cost for the given token counts, rounded to 6dp (matches ModelInfo)."""
+        """USD cost for the given token counts, rounded to 6dp."""
         cost = (max(0, int(input_tokens)) / 1000.0) * self.input_per_1k
         cost += (max(0, int(output_tokens)) / 1000.0) * self.output_per_1k
         return round(cost, 6)

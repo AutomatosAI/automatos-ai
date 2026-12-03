@@ -1,0 +1,95 @@
+'use client'
+
+/**
+ * PRD-287 US-204 and US-307 — one scope's deployments in the Azure OpenAI block: the list, "Name a
+ * deployment", Change and Remove. A refusal (a name already named, no own key, an install that cannot call
+ * Azure, a removal while agents use it) is shown in the server's own sentence. Where the list may not be
+ * changed (a workspace not on its own Azure key), it is drawn without actions, with `notice` saying why.
+ */
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { Plus } from 'lucide-react'
+
+import { ErrorState } from '@/components/shared/error-state'
+import { Button } from '@/components/ui/button'
+import { DEPLOYMENTS_FAILED, LOADING_DEPLOYMENTS, NAME_A_DEPLOYMENT, deploymentNamed, deploymentRemoved, deploymentSaved } from './deployment-copy'
+import { DeploymentForm } from './deployment-form'
+import { DeploymentList } from './deployment-list'
+import { EMPTY_DEPLOYMENT, changesBody, createBody, valuesOf } from './deployment-types'
+import type { AzureDeployment, DeploymentFormTarget, DeploymentFormValues, DeploymentScope } from './deployment-types'
+import { useAzureDeployments } from './use-azure-deployments'
+
+export interface AzureDeploymentsProps {
+  scope: DeploymentScope
+  title: string
+  description: string
+  writable: boolean
+  /** Why the list cannot be changed here, when it cannot. */
+  notice?: string | null
+}
+
+function useDeploymentActions(scope: DeploymentScope) {
+  const api = useAzureDeployments(scope)
+  const [target, setTarget] = useState<DeploymentFormTarget | null>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const refuse = (error: Error) => setRefusal(error.message)
+  const open = (next: DeploymentFormTarget | null) => {
+    setRefusal(null)
+    setTarget(next)
+  }
+  const save = (values: DeploymentFormValues) => {
+    setRefusal(null)
+    const name = values.model_id.trim()
+    const done = (message: string) => () => {
+      toast.success(message)
+      setTarget(null)
+    }
+    if (target?.mode === 'edit') {
+      const changes = changesBody(values, target.values)
+      api.change.mutate({ id: target.id, changes }, { onSuccess: done(deploymentSaved(name)), onError: refuse })
+      return
+    }
+    api.add.mutate(createBody(values), { onSuccess: done(deploymentNamed(name)), onError: refuse })
+  }
+  const remove = (deployment: AzureDeployment) => {
+    setRefusal(null)
+    api.remove.mutate(deployment.id, { onSuccess: () => toast.success(deploymentRemoved(deployment.model_id)), onError: refuse })
+  }
+  return { api, target, refusal, open, save, remove }
+}
+
+export function AzureDeployments({ scope, title, description, writable, notice = null }: AzureDeploymentsProps) {
+  const { api, target, refusal, open, save, remove } = useDeploymentActions(scope)
+  const { list } = api
+  return (
+    <section className="space-y-2" data-testid={`azure-deployments-${scope}`}>
+      <div>
+        <h4 className="text-sm font-medium">{title}</h4>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      {notice && <p className="text-xs text-muted-foreground" data-testid="deployments-notice">{notice}</p>}
+      {refusal && <p role="alert" className="text-sm text-destructive" data-testid="deployments-refusal">{refusal}</p>}
+      {list.isLoading && <p className="text-sm text-muted-foreground">{LOADING_DEPLOYMENTS}</p>}
+      {list.isError && <ErrorState description={list.error?.message || DEPLOYMENTS_FAILED} onRetry={() => void list.refetch()} className="py-3" />}
+      {list.data && (
+        <DeploymentList
+          deployments={list.data}
+          writable={writable && target === null}
+          removingId={api.remove.isLoading ? api.remove.variables ?? null : null}
+          onChange={(deployment) => open({ mode: 'edit', id: deployment.id, values: valuesOf(deployment) })}
+          onRemove={remove}
+        />
+      )}
+      {writable && target && (
+        <DeploymentForm key={target.mode === 'edit' ? `edit-${target.id}` : 'add'} target={target}
+          busy={api.add.isLoading || api.change.isLoading} onSave={save} onCancel={() => open(null)} />
+      )}
+      {writable && !target && (
+        <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={() => open({ mode: 'add', values: EMPTY_DEPLOYMENT })}>
+          <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          {NAME_A_DEPLOYMENT}
+        </Button>
+      )}
+    </section>
+  )
+}

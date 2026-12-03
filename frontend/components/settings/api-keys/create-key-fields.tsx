@@ -2,8 +2,10 @@
 
 /**
  * The create-key form's fields: name, key type, permissions, allowed domains (public keys),
- * rate limit and expiry. Each reads and writes the dialog's `useCreateKeyForm` state.
+ * a server key's allowed models, rate limit and expiry. Each reads and writes the dialog's
+ * `useCreateKeyForm` state.
  */
+import { AllowedModelsField } from "@/components/models/allowed-models-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -248,5 +250,25 @@ export function ExpiryField({ form }: FieldProps) {
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/** PRD-287 US-408: the server key's own list, first set here; "Edit allowed models" on its row changes it later. */
+export const KEY_MODELS_LABEL = "Models a request may ask for";
+export const KEY_MODELS_HELP =
+  "A request through this key may name one of these models for a lean agent's turn; the model must be on the agent's own list too. You can change the list later from the key's row.";
+export const KEY_MODELS_EMPTY = "None: every turn answers on the agent's own model.";
+
+/** A server key's allowed models, with the several-at-once form (PRD-287 US-408, D15). */
+export function ModelAllowListField({ form }: FieldProps) {
+  const { formModelAllowList, setFormModelAllowList } = form;
+  return (
+    <AllowedModelsField
+      label={KEY_MODELS_LABEL}
+      description={KEY_MODELS_HELP}
+      emptyText={KEY_MODELS_EMPTY}
+      value={formModelAllowList}
+      onChange={setFormModelAllowList}
+    />
   );
 }

@@ -50,9 +50,12 @@ SUGGESTION = "suggestion"
 SUGGESTION_EVENT = "suggestion_ready"
 # PRD-286 Wave 5 (US-505): an app's sign-in expired; the owner reconnects it (core/composio/expiry_notice.py).
 SIGN_IN_EXPIRED_EVENT = "app_sign_in_expired"
+# PRD-287 Wave 4 (US-406): a key in use was refused, or a model in use retired (core/llm/model_notice.py).
+MODEL_STOPPED_EVENT = "model_stopped_working"
 
 PUSH_TYPE_EVENTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "needs_answer": ("question_pending", "approval_pending", "mission_plan_ready", SIGN_IN_EXPIRED_EVENT),
+    "needs_answer": ("question_pending", "approval_pending", "mission_plan_ready", SIGN_IN_EXPIRED_EVENT,
+                     MODEL_STOPPED_EVENT),
     "review": ("review_pending",),
     "auto_message": ("auto_message",),
     "suggestion": ("suggestion_ready",),
@@ -64,7 +67,10 @@ _TYPE_BY_EVENT: Mapping[str, str] = MappingProxyType(
 # An event added to a push type after people set their switches: with no switch row of its own, a
 # person's (or the workspace's) switch for the named event of the same type governs it, so a person
 # who switched the type off before it joined is not pushed it (fanout._switched_off).
-FOLLOWS_SWITCH: Mapping[str, str] = MappingProxyType({SIGN_IN_EXPIRED_EVENT: "approval_pending"})
+FOLLOWS_SWITCH: Mapping[str, str] = MappingProxyType({
+    SIGN_IN_EXPIRED_EVENT: "approval_pending",
+    MODEL_STOPPED_EVENT: "approval_pending",
+})
 # The push types a phone gets only once its app registered their category (``push_categories`` on
 # POST /api/v1/mobile/devices, PRD-268 K9): an app that has no actions for one never receives it.
 OPTIONAL_PUSH_TYPES: tuple[str, ...] = (SUGGESTION,)
@@ -78,6 +84,7 @@ REVIEW_NUMBERED_LINE = "A ticket is ready for review · {number}"
 AUTO_MESSAGE_LINE = "Auto messaged you"
 SUGGESTION_LINE = "Auto has a suggestion"
 SIGN_IN_EXPIRED_LINE = "An app needs reconnecting"
+MODEL_STOPPED_LINE = "A model or key stopped working"
 GENERIC_LINES: Mapping[str, str] = MappingProxyType({
     "question_pending": QUESTION_LINE,
     "approval_pending": APPROVAL_LINE,
@@ -86,6 +93,7 @@ GENERIC_LINES: Mapping[str, str] = MappingProxyType({
     "auto_message": AUTO_MESSAGE_LINE,
     "suggestion_ready": SUGGESTION_LINE,
     SIGN_IN_EXPIRED_EVENT: SIGN_IN_EXPIRED_LINE,
+    MODEL_STOPPED_EVENT: MODEL_STOPPED_LINE,
 })
 # K16: a suggestion's line in each language the server writes; the phone's locale chooses (K7).
 SUGGESTION_LINES: Mapping[str, str] = MappingProxyType({

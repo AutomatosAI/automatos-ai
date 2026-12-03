@@ -186,13 +186,13 @@ Sources:
 
 ## LLM Provider Management
 
-`LLMManager` coordinates multi-model access through a 3-tier API key resolution hierarchy spanning BYOK, encrypted credential stores, and environment variables. The `ModelSelector` component (`frontend/components/agents/model-selector.tsx`) provides the UI for configuring LLM models for agents [frontend/components/agents/agent-configuration-modal.tsx:58](). The `getDefaultModelConfig` function provides initial model settings [frontend/components/agents/create-agent-modal.tsx:6]().
+`LLMManager` coordinates multi-model access. A call's key comes from one resolver: the workspace's own key while its "use my key" switch is on, then the operator workspace's key, the credential store, the environment key and the pod's cloud role [orchestrator/core/llm/key_resolver.py](). A model can be chosen when its provider can be called by the workspace (`orchestrator/services/provider_access.py`). The three agent screens choose it with one closed model field, `AgentModelField` [frontend/components/agents/agent-model-field.tsx](), which opens the model popup (`frontend/components/models/`); a new agent starts on the workspace's default model, the model Auto runs on (`useWorkspaceModelConfig`) [frontend/components/agents/use-workspace-model-config.ts]().
 
 For details, see [LLM Provider Management](#5.6).
 
 Sources:
-- [frontend/components/agents/agent-configuration-modal.tsx:58]()
-- [frontend/components/agents/create-agent-modal.tsx:39]()
+- [frontend/components/agents/agent-model-field.tsx]()
+- [frontend/components/agents/create-agent-modal.tsx:82]()
 - [frontend/components/agents/create-agent-modal.tsx:6]()
 
 ---

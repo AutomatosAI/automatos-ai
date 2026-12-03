@@ -6,7 +6,9 @@
   ``refused`` or ``not_checked``; ``checked_at`` is when it was last checked (naive UTC, as
   ``last_used_at``); ``check_message`` holds the provider's own words for a key it refused, or why the key
   was not checked, shortened and never holding the key. Save, Test, the daily check and a call refused
-  for the key itself write them (``core.llm.key_state``).
+  for the key itself write them (``core.llm.key_state``). ``check_tried_at`` (US-410) is when the daily
+  check last tried the key, whatever it concluded: the daily run takes the longest untried first
+  (``core.llm.key_daily_check``).
 * :class:`LLMModelFactsColumns` (US-104): facts about a model the catalogue keeps from its source,
   the OpenRouter cache (``core.services.model_facts``): ``input_modalities`` (a JSON list, such as
   ``["text", "image"]``), ``supports_json_mode`` and ``supports_reasoning``. A row with no source keeps
@@ -17,7 +19,8 @@
   one for each provider": a unique index on ``serving_provider`` over the marked rows only.
 
 The revision ``prd287_w1_key_state_and_facts_20261202`` adds the first two with ``IF NOT EXISTS``;
-``prd287_w2_suggested_model_20261202`` adds ``is_suggested`` and its index the same way.
+``prd287_w2_suggested_model_20261202`` adds ``is_suggested`` and its index the same way, and
+``prd287_w4_key_tried_at_20261203`` adds ``check_tried_at``.
 """
 from __future__ import annotations
 
@@ -39,6 +42,7 @@ class UserApiKeyCheckColumns:
                           server_default=KEY_NOT_CHECKED)
     checked_at = Column(DateTime, nullable=True)
     check_message = Column(String(CHECK_MESSAGE_LENGTH), nullable=True)
+    check_tried_at = Column(DateTime, nullable=True)
 
 
 class LLMModelFactsColumns:

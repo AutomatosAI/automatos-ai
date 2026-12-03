@@ -3,8 +3,9 @@ Cascading Marketplace Installs
 ==============================
 
 When a marketplace agent or recipe is installed, this module auto-installs
-all child dependencies: LLM models, skills, tools, and (for recipes)
-referenced agents.
+all child dependencies: skills, tools, and (for recipes) referenced agents.
+An agent's model is chosen for the new copy (``services.agent_install_model``)
+and reported; no model is installed into the workspace (PRD-287 US-404).
 
 The only manual step left is connecting apps that need a sign-in (PRD-286 §4.2, D2).
 """
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 # An installed app that needs a sign-in: where the person connects it (PRD-286: apps live on Tools & Integrations).
 OAUTH_WARNING = "{tool} requires an OAuth connection. Connect it on Tools & Integrations."
+# The model outcome a new copy carries until its cascade reports it (``agent_install_model.ModelOutcome``).
+MODEL_OUTCOME_ATTR = "_install_model_outcome"
 
 
 @dataclass
@@ -130,9 +133,14 @@ def clone_agent_to_workspace(
     Raises AgentLimitReached when the plan has no room for it (F200).
     """
     from core.models.core import Agent
+    from services.agent_install_model import installed_agent
     from services.agent_quota import require_agent_room
 
     require_agent_room(db, workspace_id)
+    # The copy's model: the template's where this workspace can choose it, else its fallback or the
+    # workspace's default; a session template becomes ordinary where session mode is off (US-404).
+    given = installed_agent(db, workspace_id, marketplace_agent,
+                            _configuration_with_runtime(marketplace_agent.configuration))
 
     # Name collision check
     name_exists = db.query(Agent).filter(
@@ -150,8 +158,8 @@ def clone_agent_to_workspace(
         name=agent_name,
         description=marketplace_agent.description,
         agent_type=marketplace_agent.agent_type,
-        configuration=_configuration_with_runtime(marketplace_agent.configuration),
-        model_config=marketplace_agent.model_config,
+        configuration=given.configuration,
+        model_config=given.model_config,
         tags=marketplace_agent.tags,
         status=marketplace_agent.status,
         owner_type='workspace',
@@ -172,12 +180,21 @@ def clone_agent_to_workspace(
     )
     db.add(cloned)
     db.flush()
+    # Kept on the new copy only (not a column): the cascade reports it as the install's model answer.
+    setattr(cloned, MODEL_OUTCOME_ATTR, given.outcome)
 
     # Copy skills M2M relationship
     if marketplace_agent.skills:
         cloned.skills = list(marketplace_agent.skills)
 
     return cloned, agent_name
+
+
+def install_message(agent_name: str, cascade: CascadeResult) -> str:
+    """The answer an agent install gives: that it installed, then the sentence its model outcome gives."""
+    said = [dep["message"] for dep in cascade.installed_dependencies
+            if dep.get("type") == "model" and dep.get("message")]
+    return " ".join([f"{agent_name} installed successfully.", *said])
 
 
 def workspace_clone_of(db: Session, workspace_id: UUID, marketplace_agent):
@@ -206,73 +223,22 @@ async def cascade_agent_dependencies(
     cloned_agent,
 ) -> CascadeResult:
     """
-    After cloning a marketplace agent, auto-install its dependencies:
-      1. LLM model → workspace
+    After cloning a marketplace agent, report its model and install its dependencies:
+      1. The model the new copy was given (``services.agent_install_model``): nothing is installed for it,
+         no ``workspace_models`` row (PRD-287 US-404); a reused copy keeps the model it has
       2. Skills → workspace
       3. Plugins → workspace + assigned to cloned agent
       4. Tools → assigned to cloned agent (both runtime + display tables)
       5. OAuth warnings for tools that need connection
     """
-    from .handlers_marketplace import install_model, install_plugin, install_skill
+    from .handlers_marketplace import install_plugin, install_skill
 
     result = CascadeResult()
 
-    # --- 1. Install LLM model ---
-    model_id = None
-    if marketplace_agent.model_config and isinstance(marketplace_agent.model_config, dict):
-        model_id = marketplace_agent.model_config.get("model_id")
-
-    # Fallback: check configuration dict or marketplace_items metadata
-    if not model_id:
-        config = getattr(marketplace_agent, 'configuration', None)
-        if isinstance(config, dict):
-            model_id = config.get("model_id")
-    if not model_id:
-        # Last resort: look up in marketplace_items table by name
-        mi_row = db.execute(
-            text("SELECT metadata FROM marketplace_items WHERE type='agent' AND name=:name LIMIT 1"),
-            {"name": marketplace_agent.name},
-        ).first()
-        if mi_row and mi_row[0]:
-            mi_meta = mi_row[0] if isinstance(mi_row[0], dict) else {}
-            model_id = mi_meta.get("model_id")
-
-    if model_id:
-        try:
-            model_result = await install_model(db, workspace_id, {"model_id": model_id})
-            status = "already_installed" if model_result.get("already_installed") else "installed"
-            if model_result.get("reactivated"):
-                status = "reactivated"
-            if not model_result.get("success"):
-                status = "failed"
-                result.warnings.append(f"Failed to install model {model_id}: {model_result.get('error', 'unknown')}")
-            else:
-                # Normalise cloned agent's model_config to match the resolved LLMModel.
-                # This overwrites any legacy provider value (e.g. 'aiml') copied from
-                # the marketplace row, so activation uses a valid LLMProvider enum.
-                resolved_model = model_result.get("model") or {}
-                resolved_model_id = resolved_model.get("model_id") or model_id
-                resolved_provider = resolved_model.get("provider")
-                existing_cfg = cloned_agent.model_config or {}
-                new_cfg = {
-                    **existing_cfg,
-                    "model_id": resolved_model_id,
-                }
-                if resolved_provider:
-                    new_cfg["provider"] = resolved_provider
-                cloned_agent.model_config = new_cfg
-                from sqlalchemy.orm.attributes import flag_modified
-                flag_modified(cloned_agent, "model_config")
-                db.flush()
-            result.installed_dependencies.append({
-                "type": "model",
-                "name": model_id,
-                "status": status,
-            })
-        except Exception as e:
-            logger.warning("Cascade: failed to install model %s: %s", model_id, e)
-            result.installed_dependencies.append({"type": "model", "name": model_id, "status": "failed"})
-            result.warnings.append(f"Failed to install model {model_id}: {e}")
+    # --- 1. The model the new copy was given ---
+    outcome = getattr(cloned_agent, MODEL_OUTCOME_ATTR, None)
+    if outcome is not None:
+        result.installed_dependencies.append(outcome.as_dependency(cloned_agent.id))
 
     # --- 2. Install skills to workspace ---
     if marketplace_agent.skills:

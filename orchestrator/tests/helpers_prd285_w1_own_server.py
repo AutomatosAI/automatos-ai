@@ -1,7 +1,8 @@
 """Shared set-up for the PRD-285 US-103 tests (``test_prd285_w1_*``): the models on your own model server.
 
 An in-memory SQLite database over the real ORM tables (``workspaces``, ``llm_models``,
-``workspace_models``, ``user_api_keys``, ``agents``), as ``test_prd284_bedrock_catalog_and_seeding.py``
+``workspace_models``, ``user_api_keys``, ``agents``, and the sync-job table the catalogue's ``last_synced``
+reads), as ``test_prd284_bedrock_catalog_and_seeding.py``
 builds it (its ``db_session``: JSONB and UUID compiled for SQLite, and the Postgres ``::jsonb`` casts,
 such as ``workspaces.onboarding``'s ``DEFAULT '{}'::jsonb``, stripped from every statement), and the
 rows those tests need: a workspace with or without its own server, the install's models (no
@@ -30,6 +31,7 @@ from core.auth.super_admin import SUPER_ADMIN_ROLE
 from core.llm import own_server_models as own
 from core.llm.providers import NO_KEY_PLACEHOLDER
 from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
+from core.models.openrouter_cache import OpenRouterSyncJob
 from core.models.workspaces import Workspace
 
 OWN = "own_server"
@@ -71,7 +73,7 @@ def sqlite_sessions() -> sessionmaker:
     """A session factory over a fresh in-memory database holding the tables these tests use."""
     engine = sqlite_engine()
     for table in (Workspace.__table__, LLMModel.__table__, WorkspaceModel.__table__, UserApiKey.__table__,
-                  Agent.__table__):
+                  Agent.__table__, OpenRouterSyncJob.__table__):
         table.create(bind=engine, checkfirst=True)
     return sessionmaker(bind=engine, expire_on_commit=False)
 
@@ -96,7 +98,7 @@ def forget_every_check(monkeypatch) -> None:
 
 def add_workspace(db: Any, *, own_server: bool = False, name: str = "Studio", address: str = SAVED) -> UUID:
     """A workspace; with ``own_server`` it has saved its own model server (an active key with an
-    address, the override switched on), as Settings → Model keys saves it."""
+    address, the override switched on), as Settings → Models saves it."""
     workspace_id = uuid4()
     settings = {"byok_overrides": {OWN: True}} if own_server else {}
     db.add(Workspace(id=workspace_id, name=name, slug=f"ws-{workspace_id.hex[:8]}", is_active=True, settings=settings))
@@ -118,7 +120,7 @@ def add_install_model(db: Any, model_id: str, *, window: int = WINDOW, status: s
 
 
 def add_workspace_model(db: Any, workspace_id: UUID, model_id: str, *, window: int = WINDOW) -> LLMModel:
-    """A model a workspace added to its own server, installed for it (``POST /models`` without HTTP)."""
+    """A model a workspace added to its own server (``POST /models`` without HTTP): its row is the model."""
     fields = own.row_fields(model_id, window, own.default_max_output_tokens(window), supports_functions=True,
                             supports_vision=False, display_name=None, workspace_id=workspace_id)
     row = own.add_row(db, workspace_id, fields)

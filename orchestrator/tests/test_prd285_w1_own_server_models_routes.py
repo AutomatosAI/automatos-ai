@@ -7,7 +7,10 @@
 - a model is added only with its context window; the size check refuses a model that would have
   no room to read; a name is once per server (Wave 4, §5.12): a name the install's list or another
   workspace holds is added beside it, and a name this workspace already added is refused with the reason;
-- an added model is free, this workspace's, listed by ``/installed`` and can be saved on an agent;
+- an added model is free, this workspace's, listed by the catalogue and can be saved on an agent;
+- the workspace's row is the model added (PRD-287 US-306): no ``workspace_models`` row is written, and
+  with none the model is listed (the catalogue, Auto's list), saved on an agent and called; removing it
+  removes a ``workspace_models`` row an earlier release wrote for it;
 - ``max_output_tokens: null`` resets to the default; the name cannot change;
 - another workspace's model, or the install's, is a 404 and nothing changes;
 - a model an agent uses cannot be removed, and the answer names the agent;
@@ -31,6 +34,7 @@ from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_models as own
 from core.models.core import LLMModel, WorkspaceModel
+from services import provider_access
 from tests.helpers_prd285_w1_own_server import (
     OWN,
     SAVED,
@@ -47,6 +51,7 @@ from tests.helpers_prd285_w1_own_server import (
 )
 
 MODELS = "/api/marketplace/llm/own-server/models"
+CATALOG = "/api/marketplace/llm/catalog"
 MODEL = "gpt-oss-20b"
 SMALL_TURN = 4_000  # PRD-285 US-104: the least room to read, lowered for the tests of an 8,000 window
 
@@ -56,10 +61,14 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
+    monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", True)
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})  # no credential store or env lookups
+    # PRD-287 US-301: an agent's model save asks the callable rule itself; the install's stores hold nothing
+    # here (the credential table is not built), so a workspace's own server is what it can call.
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
     return sqlite_sessions()
 
 
@@ -102,20 +111,20 @@ def test_adding_a_model_needs_its_context_window(sessions, db):
     assert _rows(db) == []
 
 
-def test_an_added_model_is_free_this_workspaces_and_installed_for_it(sessions, db):
+def test_an_added_model_is_free_this_workspaces_and_its_row_is_the_model(sessions, db):
     workspace = add_workspace(db, own_server=True)
 
     answer = _client(sessions, workspace).post(MODELS, json={"model_id": f"  {MODEL} ", "context_window": WINDOW})
 
     assert answer.status_code == 201, answer.text
     body = answer.json()
-    assert (body["model_id"], body["serving_provider"], body["is_free"], body["is_installed"]) == (MODEL, OWN, True, True)
+    assert (body["model_id"], body["serving_provider"], body["is_free"]) == (MODEL, OWN, True)
+    assert "is_installed" not in body  # PRD-287 §4.3
     assert body["max_output_tokens"] == 4_096  # a quarter of 32,768 is 8,192: capped at 4,096
     (row,) = _rows(db)
     assert (row.provider, row.workspace_id, row.sourcing, row.status) == (OWN, workspace, "own", "active")
     assert (row.input_cost_per_1k_tokens, row.output_cost_per_1k_tokens) == (0.0, 0.0)
-    assert db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace,
-                                           WorkspaceModel.model_id == row.id).count() == 1
+    assert db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace).count() == 0  # US-306
 
 
 def test_a_small_window_gets_a_quarter_of_it_to_write(sessions, db, monkeypatch):
@@ -188,33 +197,57 @@ def test_an_install_locked_to_bedrock_refuses_the_add(monkeypatch, sessions, db)
 # ── the added model is listed and can be saved on an agent ─────────────────
 
 
-def test_an_added_model_is_in_installed_and_can_be_saved_on_an_agent(sessions, db):
+def _catalogue(sessions, workspace) -> list:
+    """The catalogue's models as ``workspace`` reads them (the popup's read, PRD-287 §4.3)."""
+    answer = _client(sessions, workspace).get(CATALOG)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["models"]
+
+
+def test_an_added_model_is_in_the_catalogue_and_can_be_saved_on_an_agent(sessions, db):
     from api.agent_model_config import checked_model_config
 
     workspace = add_workspace(db, own_server=True)
     _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": WINDOW})
 
-    installed = _client(sessions, workspace).get("/api/marketplace/llm/installed")
-    assert [(m["model_id"], m["serving_provider"]) for m in installed.json()] == [(MODEL, OWN)]
+    assert [(m["model_id"], m["serving_provider"]) for m in _catalogue(sessions, workspace)] == [(MODEL, OWN)]
 
     agent = SimpleNamespace(name="Analyst", is_system_agent=False)
     saved = checked_model_config(db, workspace, agent, {"provider": OWN, "model_id": MODEL, "max_tokens": 1_000})
     assert (saved["provider"], saved["model_id"]) == (OWN, MODEL)
 
 
-def test_installed_lists_only_the_serving_servers_rows(sessions, db):
+def test_a_model_added_on_its_own_server_is_listed_saved_and_called_with_no_workspace_models_row(
+        sessions, db, monkeypatch):
+    from api.agent_model_config import checked_model_config
+    from core.llm.clients.base import LLMConfig, LLMProvider
+    from core.llm.providers import NO_KEY_PLACEHOLDER
+
+    monkeypatch.setattr(own, "_open_session", sessions)  # the no-row-no-run check reads this database
+    workspace = add_workspace(db, own_server=True)
+    added = _client(sessions, workspace).post(MODELS, json={"model_id": MODEL, "context_window": WINDOW})
+    assert added.status_code == 201, added.text
+    db.expire_all()
+    assert db.query(WorkspaceModel).count() == 0  # PRD-287 US-306: the workspace's row is the model added
+
+    [listed] = _catalogue(sessions, workspace)
+    assert (listed["model_id"], listed["serving_provider"], listed["callable"]) == (MODEL, OWN, True)
+    agent = SimpleNamespace(name="Analyst", is_system_agent=False)
+    saved = checked_model_config(db, workspace, agent, {"provider": OWN, "model_id": MODEL, "max_tokens": 1_000})
+    assert (saved["provider"], saved["model_id"]) == (OWN, MODEL)
+    call = LLMConfig(provider=LLMProvider.OWN_SERVER, model=MODEL, api_key=NO_KEY_PLACEHOLDER, max_tokens=1_024,
+                     base_url=SAVED, endpoint_from_key=True)
+    own.refuse_a_model_not_added(call, workspace)  # no raise: the call has its row
+
+
+def test_the_catalogue_lists_only_the_serving_servers_rows(sessions, db):
     on_own = add_workspace(db, own_server=True)
     on_install = add_workspace(db, name="Install's")
-    install_row = add_install_model(db, "install-model")
-    own_row = add_workspace_model(db, on_own, MODEL)
-    for workspace in (on_own, on_install):  # each has both installed: only its server's row is listed
-        for row in (install_row, own_row):
-            if not db.query(WorkspaceModel).filter_by(workspace_id=workspace, model_id=row.id).count():
-                db.add(WorkspaceModel(workspace_id=workspace, model_id=row.id, is_active=True, source="admin"))
-    db.commit()
+    add_install_model(db, "install-model")
+    add_workspace_model(db, on_own, MODEL)
 
     def listed(workspace):
-        return [m["model_id"] for m in _client(sessions, workspace).get("/api/marketplace/llm/installed").json()]
+        return [m["model_id"] for m in _catalogue(sessions, workspace)]
 
     assert listed(on_own) == [MODEL]
     assert listed(on_install) == ["install-model"]
@@ -301,14 +334,17 @@ def test_a_model_an_agent_uses_cannot_be_removed_and_the_answer_names_the_agent(
     assert len(_rows(db)) == 1
 
 
-def test_a_model_no_agent_uses_is_removed_with_its_install(sessions, db):
+def test_a_model_no_agent_uses_is_removed_with_the_install_an_earlier_release_wrote(sessions, db):
     workspace = add_workspace(db, own_server=True)
     row = add_workspace_model(db, workspace, MODEL)
+    db.add(WorkspaceModel(workspace_id=workspace, model_id=row.id, is_active=True, source="marketplace"))
+    db.commit()  # as a release before PRD-287 US-306 wrote it
 
     answer = _client(sessions, workspace).delete(f"{MODELS}/{row.id}")
 
     assert answer.status_code == 204 and answer.content == b""
     assert _rows(db) == []
+    assert db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace).count() == 0
 
 
 # ── the models the server lists ────────────────────────────────────────────

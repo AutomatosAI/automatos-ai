@@ -3,7 +3,7 @@
 
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { getDefaultModelConfig, LLM_DEFAULTS } from '@/lib/llm-defaults'
+import { getDefaultModelConfig } from '@/lib/llm-defaults'
 import { Settings, Save, RotateCcw, AlertTriangle, Info, Zap, Bot, Wrench, Sparkles, Terminal, Coins } from 'lucide-react'
 import { InlineHelp } from '@/components/ui/help-tooltip'
 import { runtimeBadge, runtimeFieldsFromConfiguration, useCliAvailability } from './runtime-section'
@@ -30,7 +30,7 @@ import { toast } from 'sonner'
 // API hooks
 import { useAgent, useAgentConfig, useUpdateAgentConfig } from '@/hooks/use-agent-api'
 import { useAgentModelConfig, useUpdateAgentModelConfig } from '@/hooks/use-model-api'
-import { ModelSelector } from './model-selector'
+import { AgentModelField } from './agent-model-field'
 import { Checkbox } from '@/components/ui/checkbox'
 import { apiClient } from '@/lib/api-client'
 import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
@@ -799,8 +799,8 @@ export function AgentConfiguration({
               ) : (
                 <> on the CLI&apos;s default model</>
               )}
-              . That is set in its Runtime section. Its sessions never touch the API model
-              below: these controls apply to API agents only.
+              . That is set in its Runtime section. Its sessions never use the controls
+              below: they apply to API agents only.
             </p>
           ) : (
             <p className="text-sm text-muted-foreground" data-testid="model-config-scope">
@@ -811,20 +811,7 @@ export function AgentConfiguration({
           )}
         </CardHeader>
         <CardContent className="space-y-6">
-          {/* Model Selection */}
-          <div className="space-y-3">
-            <Label>AI Model</Label>
-            <ModelSelector
-              value={modelConfigData?.model_id || LLM_DEFAULTS.model_id}
-              provider={modelConfigData?.provider}
-              onChange={(modelId, servingProvider) => {
-                // PRD-239 S5: the pick is a route — store the model AND who serves it
-                handleModelConfigChange('model_id', modelId)
-                handleModelConfigChange('provider', servingProvider)
-              }}
-              agentType={(agent as any)?.agent_type}
-            />
-          </div>
+          <AgentModelField config={modelConfigData} sessionAgent={isCliAgent} onFieldChange={handleModelConfigChange} />
 
           <Separator />
 

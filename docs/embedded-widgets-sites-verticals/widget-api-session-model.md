@@ -163,6 +163,7 @@ The `/api/api-keys` router [orchestrator/api/api_keys.py:26]() provides CRUD ope
 - `POST /api/api-keys`: Creates a new API key. The full key is returned only once [orchestrator/api/api_keys.py:123-162]().
 - `GET /api/api-keys`: Lists all API keys for a workspace, with keys masked to show only the prefix [orchestrator/api/api_keys.py:165-175]().
 - `DELETE /api/api-keys/{key_id}`: Revokes an API key by setting `is_active` to `False` [orchestrator/api/api_keys.py:178-183]().
+- `PATCH /api/api-keys/{key_id}`: Replaces a server key's `model_allow_list` (a list, or null to clear it) and nothing else, under the same `workspace:manage` permission and step-up as creating a key (PRD-287 US-408).
 
 #### SDK API Key Management
 ```mermaid

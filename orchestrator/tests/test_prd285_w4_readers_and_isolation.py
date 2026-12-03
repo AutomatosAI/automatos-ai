@@ -1,14 +1,15 @@
 """PRD-285 US-402 (§5.12): with one name on several servers, every reader picks the serving server's row.
 
 Since Wave 4 a model name is held once per server: two workspaces may each have ``llama3`` on their own
-model servers, and the install's list (``OWN_MODEL_MODELS``, seeded and installed for every workspace)
+model servers, and the install's list (``OWN_MODEL_MODELS``, seeded, and here added by every workspace)
 may hold it too. A workspace must never see, install, change, remove, be judged by or be sized by
 another workspace's row, by name or by row id, and a workspace on its own server never falls back to
 the install's row. In-memory SQLite over the real tables (``helpers_prd285_w1_own_server``):
 
-- the lists (``/installed``, ``/models``, ``/installed-ids``, Auto's ``platform_list_workspace_models``)
-  and the registry give each workspace its own server's row of the name, once;
-- detail, compare, install and uninstall by name act on the caller's server's row only;
+- the lists (the catalogue; Auto's own list of installed models went in PRD-287 US-501) and the registry
+  give each workspace its own server's row of the name, once;
+- a lookup by name (``route_for_workspace``, which the model saves use) reaches the caller's server's
+  row only;
 - change and remove by row id reach only the caller's own row, and another workspace's agents never
   block a removal;
 - the policy judges the caller's own install, and an agent's retired-route check reads no
@@ -19,7 +20,6 @@ the install's row. In-memory SQLite over the real tables (``helpers_prd285_w1_ow
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 
@@ -36,6 +36,7 @@ from core.llm import own_server_models as own
 from core.llm.model_registry import ModelRegistry
 from core.llm.own_server_catalog import sync_own_server_catalog
 from core.models.core import LLMModel, WorkspaceModel
+from services import provider_access
 from tests.helpers_prd285_w1_own_server import (
     OWN,
     add_agent,
@@ -57,14 +58,17 @@ OTHER_ADDRESS = "http://10.0.0.6:8000/v1"
 @pytest.fixture
 def world(monkeypatch):
     """Two workspaces on their own servers and one on the install's, ``llama3`` on all three servers,
-    the install's row seeded and installed for every workspace as start-up does."""
+    the install's row seeded as start-up does and added by every workspace (start-up adds it to none since
+    PRD-287 US-404; a workspace adds it, as before the change start-up did for each)."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):  # no credential store or env lookups: the providers a workspace can call
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})  # no credential store or env lookups
+    # The catalogue asks the callable rule itself; the install's stores hold nothing here.
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
     sessions = sqlite_sessions()
     db = sessions()
     first = add_workspace(db, own_server=True, name="First")
@@ -74,6 +78,9 @@ def world(monkeypatch):
             "second": add_workspace_model(db, second, NAME, window=WINDOWS["second"])}
     sync_own_server_catalog(db, json.dumps([{"model_id": NAME, "context_window": WINDOWS["install"]}]))
     rows["install"] = own.row_for_call(db, NAME, None)
+    db.add_all([WorkspaceModel(workspace_id=ws, model_id=rows["install"].id, is_active=True, source="admin")
+                for ws in (first, second, on_install)])
+    db.commit()
     yield SimpleNamespace(db=db, sessions=sessions, first=first, second=second, on_install=on_install, rows=rows)
     db.close()
 
@@ -104,6 +111,13 @@ def _windows_of_the_name(listed) -> list:
     return [m["context_window"] for m in listed if m["model_id"] == NAME]
 
 
+def _catalogue(client) -> list:
+    """The catalogue's models matching the name (the popup's read, PRD-287 §4.3)."""
+    answer = client.get(f"{MARKETPLACE}/catalog", params={"search": NAME})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["models"]
+
+
 def _install_of(world, workspace, key):
     world.db.expire_all()
     return world.db.query(WorkspaceModel).filter_by(workspace_id=workspace, model_id=world.rows[key].id).one_or_none()
@@ -113,46 +127,20 @@ def _install_of(world, workspace, key):
 
 
 def test_every_list_gives_each_workspace_its_own_servers_row_once(world):
-    from modules.tools.discovery.handlers_marketplace import list_workspace_models
-
     for workspace, window in _everyone(world):
         client = _client(world, workspace)
-        assert _windows_of_the_name(client.get(f"{MARKETPLACE}/installed").json()) == [window]
-        assert _windows_of_the_name(client.get(f"{MARKETPLACE}/models").json()) == [window]
-        assert client.get(f"{MARKETPLACE}/installed-ids").json()["routes"].count(f"{OWN}:{NAME}") == 1
-        listed = asyncio.run(list_workspace_models(world.db, workspace, {}))["models"]
-        assert [m["context_length"] for m in listed if m["model_id"] == NAME] == [window]
+        assert _windows_of_the_name(_catalogue(client)) == [window]
         registry = ModelRegistry(world.db, workspace)
         assert registry.get_model(NAME, provider=OWN).context_window == window
         assert [m.context_window for m in registry.get_all_models() if m.model_id == NAME] == [window]
 
 
-# ── by name: detail, compare, install, uninstall ───────────────────────────
+# ── by name: the lookup the model saves use ─────────────────────────────────
 
 
-def test_detail_and_compare_show_the_callers_servers_row(world):
+def test_a_lookup_by_name_reaches_the_callers_servers_row(world):
     for workspace, window in _everyone(world):
-        client = _client(world, workspace)
-        detail = client.get(f"{MARKETPLACE}/models/{NAME}", params={"provider": OWN})
-        assert (detail.status_code, detail.json()["context_window"]) == (200, window)
-        compared = client.get(f"{MARKETPLACE}/compare", params={"ids": f"{OWN}:{NAME},{NAME}"})
-        assert [m["context_window"] for m in compared.json()["models"]] == [window, window]
-
-
-def test_install_and_uninstall_by_name_act_on_the_callers_servers_row_only(world):
-    first = _client(world, world.first)
-    assert first.post(f"{MARKETPLACE}/models/{NAME}/uninstall", params={"provider": OWN}).status_code == 200
-    assert _install_of(world, world.first, "first").is_active is False
-    assert _install_of(world, world.first, "install").is_active is True  # the install's row: another server's
-    assert _install_of(world, world.second, "second").is_active is True
-
-    assert first.post(f"{MARKETPLACE}/models/{NAME}/install", params={"provider": OWN}).status_code == 200
-    assert _install_of(world, world.first, "first").is_active is True
-
-    on_install = _client(world, world.on_install)
-    assert on_install.post(f"{MARKETPLACE}/models/{NAME}/install", params={"provider": OWN}).status_code == 200
-    for key in ("first", "second"):  # never another workspace's row
-        assert _install_of(world, world.on_install, key) is None
+        assert mp.route_for_workspace(world.db, NAME, OWN, workspace).context_window == window
 
 
 # ── by row id: change and remove ───────────────────────────────────────────
@@ -195,7 +183,7 @@ def test_the_policy_judges_the_callers_own_servers_install_of_the_name(world):
 
     refused, reason = check_model_for_agent(world.db, world.on_install, NAME, orchestrator_seat=False, provider=OWN)
     assert refused is False and "quarantined" in reason
-    for workspace in (world.first, world.second):  # judged by their own rows' installs, never the install's
+    for workspace in (world.first, world.second):  # judged by their own rows (no install: none is quarantined)
         assert check_model_for_agent(world.db, workspace, NAME, orchestrator_seat=False, provider=OWN) == (
             True, "allowed")
 
@@ -253,6 +241,5 @@ def test_under_the_lock_only_the_installs_row_of_the_name_is_active_listed_and_c
     active = world.db.query(LLMModel).filter(LLMModel.model_id == NAME, LLMModel.status == own.ACTIVE).all()
     assert [(row.id, row.workspace_id) for row in active] == [(world.rows["install"].id, None)]
     for workspace, _window in _everyone(world):
-        assert _windows_of_the_name(_client(world, workspace).get(f"{MARKETPLACE}/installed").json()) == [
-            WINDOWS["install"]]
+        assert _windows_of_the_name(_catalogue(_client(world, workspace))) == [WINDOWS["install"]]
         assert own.own_server_row(world.db, NAME, workspace).id == world.rows["install"].id

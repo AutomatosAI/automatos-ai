@@ -22,9 +22,11 @@ from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
 from services.workspace_view import ai_providers_or_none, masked_settings
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
+from api.orchestrator_model_check import validate_orchestrator_model
 from services.orchestrator_auto_agent import (
     AUTO_CONFIG_FIELDS,
     auto_llm_view,
+    auto_row,
     sync_auto_configuration,
     sync_auto_llm,
 )
@@ -434,7 +436,7 @@ def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
     provider the lock holds (Bedrock, or the install's own model server).
 
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
-    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Models
     page sends only the override it switches, so another stale override left on never blocks it.
     The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
     """
@@ -692,12 +694,7 @@ def _resolve_persona_view(stored_mode: Optional[str], custom_persona_prompt: Opt
 
 def _get_or_seed_auto_agent(db: Session, workspace_id) -> Agent:
     """Return the Auto agent for a workspace, lazy-seeding if needed."""
-    slug = f"auto-{workspace_id}"
-    agent = (
-        db.query(Agent)
-        .filter(Agent.slug == slug, Agent.is_system_agent.is_(True), Agent.workspace_id == workspace_id)
-        .first()
-    )
+    agent = auto_row(db, workspace_id)
     if agent:
         return agent
     from core.seeds.seed_auto_agent import seed_auto_agent
@@ -781,7 +778,7 @@ def save_orchestrator_settings(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
     _validate_orchestrator_payload(payload)
-    _validate_orchestrator_model(db, ctx.workspace_id, payload.get("llm"))
+    validate_orchestrator_model(db, ctx.workspace_id, payload.get("llm"))
 
     # Merge into workspace settings
     settings = dict(workspace.settings or {})
@@ -882,37 +879,6 @@ def _validate_heartbeat(hb: Dict[str, Any]) -> None:
                 assert 0 <= int(parts[1]) <= 59
             except (ValueError, AssertionError):
                 raise HTTPException(400, f"heartbeat.{field} must be HH:MM format") from None
-
-
-def _validate_orchestrator_model(db: Session, workspace_id, llm_payload: Any) -> None:
-    """PRD-223 S0.1: validate the orchestrator model. This route was the
-    platform's only model-write path with no validation at all — the door
-    the 2026-07-31 quarantine incident walked through. Unknown model → 422;
-    model quarantined for the orchestrator seat → 422 with the policy reason."""
-    if not (llm_payload and isinstance(llm_payload, dict) and llm_payload.get("model_id")):
-        return
-    requested_model = str(llm_payload["model_id"]).strip()
-    from api.llm_marketplace import route_for_workspace
-    from core.llm.model_policy import check_model_for_agent
-
-    requested_provider = llm_payload.get("provider")
-    # PRD-285: a model on your own model server only through the row for the server serving this workspace
-    if not requested_model or route_for_workspace(db, requested_model, requested_provider, workspace_id) is None:
-        raise HTTPException(
-            422,
-            f"Unknown model '{requested_model}' — not found in the model catalog. "
-            "Sync the OpenRouter catalog or pick a listed model.",
-        )
-    allowed, reason = check_model_for_agent(
-        db, workspace_id, requested_model, orchestrator_seat=True,
-        provider=requested_provider,
-    )
-    if not allowed:
-        raise HTTPException(
-            422,
-            f"Model rejected for the orchestrator (Auto) role: {reason}. "
-            "See Settings → System → model_policy.",
-        )
 
 
 def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:

@@ -5,6 +5,7 @@
  */
 import { useState } from "react";
 import { toast } from "sonner";
+import type { ModelRoute } from "@/components/models/model-types";
 import { apiClient } from "@/lib/api-client";
 import { themeErrorMessage, useStepUp } from "@/lib/theme-host/api";
 import type {
@@ -38,6 +39,7 @@ export function useCreateKeyForm() {
   const [formDomains, setFormDomains] = useState("");
   const [formRateLimit, setFormRateLimit] = useState("");
   const [formExpiry, setFormExpiry] = useState<ExpiryOption>("none");
+  const [formModelAllowList, setFormModelAllowList] = useState<ModelRoute[]>([]);
 
   function resetForm() {
     setFormName("");
@@ -46,6 +48,7 @@ export function useCreateKeyForm() {
     setFormDomains("");
     setFormRateLimit("");
     setFormExpiry("none");
+    setFormModelAllowList([]);
   }
 
   function togglePermission(perm: Permission) {
@@ -67,6 +70,7 @@ export function useCreateKeyForm() {
     formDomains, setFormDomains,
     formRateLimit, setFormRateLimit,
     formExpiry, setFormExpiry,
+    formModelAllowList, setFormModelAllowList,
     resetForm, togglePermission,
   };
 }

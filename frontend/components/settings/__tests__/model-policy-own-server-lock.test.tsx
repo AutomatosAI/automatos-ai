@@ -4,10 +4,12 @@
  * - the policy client keeps `provider_label` and `host`, and a Bedrock answer keeps PRD-284's shape;
  * - the locked notice names "Your own model server", with the host when it is sent and without it
  *   when it is null, and a Bedrock lock's notice reads exactly as before;
- * - nobody can add a model key (Model keys and Platform API Keys), and the own-server "Models"
+ * - nobody can add or replace a model key (Settings → Models' providers, PRD-287, and Platform API
+ *   Keys), and the own-server "Models"
  *   button is not offered under the lock;
- * - the tier and orchestrator pickers offer only the lock's allowed models, and the provider
- *   option `own_server` reads "Your own model server".
+ * - the tier card and Auto's settings draw the closed model field (PRD-287 US-303), whose read
+ *   offers only the lock's models; the card still saves the lock's provider, and the embeddings
+ *   provider option `own_server` reads "Your own model server".
  */
 import React from 'react'
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
@@ -25,6 +27,8 @@ vi.mock('@/hooks/use-workspace', () => ({
 vi.mock('../own-server/own-server-models-dialog', () => ({
   OwnServerModelsDialog: () => <button type="button">Models</button>,
 }))
+// The closed model field has its own tests (components/models/__tests__).
+vi.mock('@/components/models/model-field', async () => ({ ModelField: (await import('./model-field-stub')).ModelFieldStub }))
 // Radix Select as a native <select>, so options, values and disabled state can be read in jsdom.
 vi.mock('@/components/ui/select', () => ({
   Select: ({ value, onValueChange, disabled, children }: any) => {
@@ -71,7 +75,8 @@ import LLMTierCard from '../LLMTierCard'
 import { ApiKeyProviderRow } from '../ApiKeyProviderRow'
 import { ApiKeysSettingsTab } from '../ApiKeysSettingsTab'
 import { PlatformApiKeysCard } from '../PlatformApiKeysCard'
-import { OrchestratorLLMSection, useOrchestratorModelOptions } from '../orchestrator-llm-section'
+import { OrchestratorLLMSection } from '../orchestrator-llm-section'
+import { PICK_BUTTON, stubPick } from './model-field-stub'
 import { fallbackOrchestratorConfig } from '../orchestrator-settings-config'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import {
@@ -140,16 +145,6 @@ const KEYS = [OWN_SERVER_KEY]
 const PLATFORM_STATUS = { platform_keys: {} }
 const BYOK_PREFS = { byok_overrides: {} }
 
-function installed(id: number, modelId: string, servingProvider: string) {
-  return { id, model_id: modelId, display_name: modelId, provider: servingProvider, serving_provider: servingProvider, context_window: 8192 }
-}
-
-const INSTALLED = [
-  installed(1, 'llama-3.3-70b-instruct', 'own_server'),
-  installed(2, 'gemma-3-27b-it', 'own_server'),
-  installed(3, 'anthropic/claude-opus-4.6', 'openrouter'),
-]
-
 function setting(category: string, key: string, value: string): SystemSetting {
   return {
     id: key.length,
@@ -176,14 +171,20 @@ const TIER_SETTINGS = [
 // Overrides switched on before the lock was set: one for the server, one stale for another provider.
 const STALE_BYOK_PREFS = { byok_overrides: { openrouter: true, own_server: true } }
 
-function answer(policy: ModelPolicy, byokPrefs: { byok_overrides: Record<string, boolean> } = BYOK_PREFS) {
+// The same edition with AWS Bedrock in its registry, for the Bedrock lock.
+const BEDROCK_REGISTRY = { ...REGISTRY, providers: [...REGISTRY.providers, spec('bedrock', 'AWS Bedrock')] }
+
+function answer(
+  policy: ModelPolicy,
+  byokPrefs: { byok_overrides: Record<string, boolean> } = BYOK_PREFS,
+  registry: typeof REGISTRY = REGISTRY,
+) {
   return async (path: string) => {
     if (path === MODEL_POLICY_PATH) return policy
-    if (path === PROVIDER_REGISTRY_PATH) return REGISTRY
+    if (path === PROVIDER_REGISTRY_PATH) return registry
     if (path === '/api/keys') return KEYS
     if (path === '/api/keys/platform-status') return PLATFORM_STATUS
     if (path === '/api/workspaces/current/byok-preferences') return byokPrefs
-    if (path === '/api/marketplace/llm/installed') return INSTALLED
     throw new Error(`unmocked ${path}`)
   }
 }
@@ -229,7 +230,7 @@ describe('the policy client under a lock on your own model server', () => {
   })
 })
 
-describe('Model keys under a lock on your own model server', () => {
+describe('Settings → Models providers under a lock on your own model server', () => {
   it('names the server and its host, offers no add, and no Models button on the server row', async () => {
     api.get.mockImplementation(answer(LOCKED_OWN_SERVER_POLICY))
     render(withQueryClient(<ApiKeysSettingsTab />))
@@ -238,7 +239,9 @@ describe('Model keys under a lock on your own model server', () => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(OWN_SERVER_NOTICE)
     })
     await waitFor(() => expect(screen.getByTestId('key-none-own_server')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
+    // PRD-287 §4.5: Add key and Replace are each provider's own; under the lock neither is offered.
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
+    expect(screen.queryByTitle('Replace key')).toBeNull()
     expect(screen.queryByText('OpenAI')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Models' })).toBeNull()
   })
@@ -254,14 +257,16 @@ describe('Model keys under a lock on your own model server', () => {
     })
   })
 
-  it('reads exactly as before under a Bedrock lock', async () => {
-    api.get.mockImplementation(answer(LOCKED_BEDROCK_POLICY))
+  it('reads exactly as before under a Bedrock lock, and offers no Add key on its block', async () => {
+    api.get.mockImplementation(answer(LOCKED_BEDROCK_POLICY, BYOK_PREFS, BEDROCK_REGISTRY))
     render(withQueryClient(<ApiKeysSettingsTab />))
 
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(MODEL_POLICY_LOCKED_NOTICE)
     })
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
+    await waitFor(() => expect(screen.getByTestId('provider-block')).toHaveAttribute('data-provider', 'bedrock'))
+    expect(screen.getByText('AWS Bedrock')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
   })
 })
 
@@ -330,8 +335,9 @@ describe('Platform API Keys under a lock on your own model server', () => {
 })
 
 describe('the tier card under a lock on your own model server', () => {
-  it('offers only your own model server and the allowed models, and saves them', async () => {
+  it('draws the closed field on the lock\'s provider, and saves the pick with it', async () => {
     api.get.mockRejectedValue(new Error('404'))
+    stubPick.current = { model_id: 'qwen3-32b', provider: 'own_server' }
     const onSave = vi.fn()
     render(
       <LLMTierCard
@@ -348,50 +354,44 @@ describe('the tier card under a lock on your own model server', () => {
     )
 
     expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(OWN_SERVER_NOTICE)
-    const providerSelect = screen.getByTestId('select-orchestrator_llm_provider') as HTMLSelectElement
-    expect(Array.from(providerSelect.options).map((o) => [o.value, o.textContent])).toEqual([
-      ['own_server', 'Your own model server'],
-    ])
-    expect(providerSelect.disabled).toBe(true)
-    const modelSelect = screen.getByTestId('select-orchestrator_llm_model') as HTMLSelectElement
-    expect(Array.from(modelSelect.options).map((o) => o.value)).toEqual(LOCKED_OWN_SERVER_POLICY.allowed_models)
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('anthropic/claude-opus-4.6|own_server')
+    expect(screen.queryByTestId('select-orchestrator_llm_provider')).toBeNull()
+    expect(screen.queryByTestId('select-orchestrator_llm_model')).toBeNull()
 
-    fireEvent.change(modelSelect, { target: { value: 'qwen3-32b' } })
-    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    fireEvent.click(screen.getByRole('button', { name: PICK_BUTTON }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     expect(onSave).toHaveBeenCalledWith({ provider: 'own_server', model: 'qwen3-32b' })
   })
 
-  it('labels own_server "Your own model server" when unlocked, and leaves other slugs as they read', async () => {
+  it('labels own_server "Your own model server" on the embeddings card, and leaves other slugs as they read', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === PROVIDER_REGISTRY_PATH) return REGISTRY
       throw new Error(`unmocked ${path}`)
     })
     render(
       <LLMTierCard
-        category="orchestrator_llm"
-        title="Auto"
-        description="Auto"
+        category="embeddings"
+        title="Embeddings"
+        description="Vectors"
         icon={Bot}
-        settings={TIER_SETTINGS}
+        settings={[setting('embeddings', 'provider', 'openai'), setting('embeddings', 'model', 'text-embedding-3-small')]}
         onSave={vi.fn()}
         onReset={vi.fn()}
         saving={false}
       />,
     )
 
-    const providerSelect = screen.getByTestId('select-orchestrator_llm_provider') as HTMLSelectElement
-    await waitFor(() => {
-      expect(Array.from(providerSelect.options).map((o) => [o.value, o.textContent])).toEqual([
-        ['openai', 'openai'],
-        ['own_server', 'Your own model server'],
-        ['local', 'local'],
-      ])
-    })
+    const providerSelect = screen.getByTestId('select-embeddings_provider') as HTMLSelectElement
+    const options = Array.from(providerSelect.options).map((o) => [o.value, o.textContent])
+    expect(options).toContainEqual(['own_server', 'Your own model server'])
+    expect(options).toContainEqual(['openai', 'openai'])
+    expect(screen.queryByTestId('model-field')).toBeNull()
     expect(screen.queryByTestId('model-policy-locked-notice')).toBeNull()
   })
 })
 
-describe('the orchestrator picker under a lock on your own model server', () => {
+describe('Auto\'s model under a lock on your own model server', () => {
   const lockedConfig = {
     ...fallbackOrchestratorConfig(),
     llm: {
@@ -404,42 +404,31 @@ describe('the orchestrator picker under a lock on your own model server', () => 
       presence_penalty: 0.0,
       stop: null,
       timeout: 180,
-      fallback_model_id: null,
     },
   }
 
-  function Harness() {
-    const modelOptions = useOrchestratorModelOptions('own_server')
-    return (
+  it('draws the closed field for Auto, with the notice and no provider list', async () => {
+    api.get.mockImplementation(answer(LOCKED_OWN_SERVER_POLICY))
+    render(withQueryClient(
       <OrchestratorLLMSection
         orchConfig={lockedConfig}
-        modelOptions={modelOptions}
         formData={{}}
         saving={false}
         onLLMChange={vi.fn()}
+        onLLMPatch={vi.fn()}
         onOrchChange={vi.fn()}
         onInputChange={vi.fn()}
         onSave={vi.fn()}
         onReset={vi.fn()}
-      />
-    )
-  }
-
-  it('offers only the allowed models, on your own model server, with no "free tier"', async () => {
-    api.get.mockImplementation(answer(LOCKED_OWN_SERVER_POLICY))
-    render(withQueryClient(<Harness />))
+      />,
+    ))
 
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice').textContent).toBe(OWN_SERVER_NOTICE)
     })
-    const [providerSelect, modelSelect] = screen.getAllByTestId('select') as HTMLSelectElement[]
-    await waitFor(() => {
-      expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual(['own_server'])
-    })
-    expect(providerSelect.disabled).toBe(true)
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('llama-3.3-70b-instruct|own_server')
     expect(screen.queryByText(/free tier/)).toBeNull()
-    await waitFor(() => {
-      expect(Array.from(modelSelect.options).map((o) => o.value)).toEqual(LOCKED_OWN_SERVER_POLICY.allowed_models)
-    })
+    expect(screen.queryByText('Local Model')).toBeNull()
   })
 })

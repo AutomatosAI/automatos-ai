@@ -115,6 +115,8 @@ ADMIN_ONLY = {
     "platform_update_brand_kit",
     # PRD-286 Wave 4: connecting and disconnecting an app, as REST (both routes are workspace:manage).
     "platform_connect_app", "platform_disconnect_app",
+    # PRD-287 US-501: the key card, as REST (POST /api/keys is workspace:manage).
+    "platform_show_key_card",
 }
 
 

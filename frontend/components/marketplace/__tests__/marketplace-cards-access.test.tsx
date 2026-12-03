@@ -3,12 +3,11 @@
  *
  * Signed in (no provider: the member's access) every card is today's: its counts show and its Add
  * installs through the member route. Signed out, a card shows none of the counts the public reads
- * don't carry (installs, enables, steps, prices, max output) and its Add goes through
- * `requireSignIn` instead of installing.
+ * don't carry (installs, enables, steps). (PRD-287 D4: the LLM route card left with the LLMs tab.)
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -18,8 +17,6 @@ vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), err
 import { MarketplaceAccessProvider } from '../access/marketplace-access'
 import type { MarketplaceAccess } from '../access/marketplace-access'
 import { MEMBER_SOURCE } from '../access/member-source'
-import { LLMModelCard, routeActionPath } from '../llm-model-card'
-import type { LLMModel } from '../llm-model-card'
 import { AgentGridCard } from '../marketplace-agent-cards'
 import type { MarketplaceAgent } from '../marketplace-agent-cards'
 import { PlaybookGridCard } from '../marketplace-playbook-cards'
@@ -29,13 +26,6 @@ import type { PluginSummary } from '../plugin-types'
 const requireSignIn = vi.fn(() => true)
 const VISITOR: MarketplaceAccess = { signedIn: false, requireSignIn, source: MEMBER_SOURCE }
 
-const MODEL: LLMModel = {
-  id: 1, provider: 'anthropic', serving_provider: 'anthropic', model_id: 'claude-opus', display_name: 'Claude Opus',
-  model_family: null, description: null, context_window: 200000, max_output_tokens: 32000, input_cost_per_1k: 0.015,
-  output_cost_per_1k: 0.075, capabilities: {}, recommended_for: [], supports_functions: true, supports_vision: false,
-  supports_streaming: true, status: 'active', category: null, tags: [], is_featured: false, is_default: false,
-  requires_plan: null, install_count: 1234, is_installed: false,
-}
 const AGENT: MarketplaceAgent = {
   id: 7, name: 'Research Assistant', description: 'Finds sources.', creator_name: 'Automatos', category: 'research',
   install_count: 42, metadata: {},
@@ -81,16 +71,6 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('signed in: today’s cards', () => {
-  it('an LLM route shows its max output, prices and installs, and Add installs that route', async () => {
-    renderAs(null, <LLMModelCard model={MODEL} />)
-
-    expect(screen.getByText('Max Output')).toBeInTheDocument()
-    expect(screen.getByText('Cost / 1M tokens')).toBeInTheDocument()
-    expect(screen.getByText('1.2k')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add to Workspace' }))
-    await vi.waitFor(() => expect(api.post).toHaveBeenCalledWith(routeActionPath(MODEL, 'install')))
-  })
-
   it('an agent, a plugin and a Playbook show their installs, enables and steps', () => {
     renderAs(null, <>{agentCard()}{pluginCard()}{playbookCard()}</>)
 
@@ -102,24 +82,7 @@ describe('signed in: today’s cards', () => {
   })
 })
 
-describe('signed out: what the public reads carry, and Add goes to sign-in', () => {
-  it('an LLM route shows no max output, prices or installs, and Add asks for sign-in with its route', () => {
-    renderAs(VISITOR, <LLMModelCard model={MODEL} />)
-
-    expect(screen.getByText('Context')).toBeInTheDocument()
-    expect(screen.queryByText('Max Output')).not.toBeInTheDocument()
-    expect(screen.queryByText('Cost / 1M tokens')).not.toBeInTheDocument()
-    expect(screen.queryByText('1.2k')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add to Workspace' }))
-    expect(requireSignIn).toHaveBeenCalledWith('llms', 'anthropic:claude-opus')
-    expect(api.post).not.toHaveBeenCalled()
-  })
-
-  it('a free route still says Free', () => {
-    renderAs(VISITOR, <LLMModelCard model={{ ...MODEL, is_free: true }} />)
-    expect(screen.getAllByText('Free').length).toBeGreaterThan(0)
-  })
-
+describe('signed out: what the public reads carry', () => {
   it('an agent, a plugin and a Playbook show no installs, enables or steps', () => {
     renderAs(VISITOR, <>{agentCard()}{pluginCard()}{playbookCard()}</>)
 
