@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  AGENT_PAGE_TABS, NEW_AGENT_HREF, ROSTER_HREF, agentHref, agentSegmentOf, isAgentPageTab, legacyAgentHref,
-  parseAgentId, parseAgentTab,
+  AGENT_PAGE_TABS, NEW_AGENT_HREF, ORG_CHART_HREF, RESERVED_AGENT_SEGMENTS, ROSTER_HREF, SKILLS_HREF, agentHref,
+  agentSegmentOf, isAgentPageTab, legacyAgentHref, parseAgentId, parseAgentTab,
 } from '../agent-address'
 
 const query = (search: string) => new URLSearchParams(search)
@@ -80,6 +80,24 @@ describe('agentSegmentOf', () => {
     expect(agentSegmentOf('/agents/new')).toBeNull()
     expect(agentSegmentOf('/chat')).toBeNull()
     expect(agentSegmentOf('/agentsx/12')).toBeNull()
+  })
+
+  it('gives nothing for Org Chart and Skills, which are pages of their own (PRD-291 §4.10)', () => {
+    expect(agentSegmentOf(ORG_CHART_HREF)).toBeNull()
+    expect(agentSegmentOf(SKILLS_HREF)).toBeNull()
+    expect(agentSegmentOf('/agents/skills?q=x')).toBeNull()
+  })
+})
+
+describe('the segments under /agents that are never an agent', () => {
+  it('are new, org-chart and skills, one list', () => {
+    expect([...RESERVED_AGENT_SEGMENTS]).toEqual(['new', 'org-chart', 'skills'])
+    expect(ORG_CHART_HREF).toBe('/agents/org-chart')
+    expect(SKILLS_HREF).toBe('/agents/skills')
+  })
+
+  it.each(['new', 'org-chart', 'skills'])('%s is not an agent number', (segment) => {
+    expect(parseAgentId(segment)).toBeNull()
   })
 })
 

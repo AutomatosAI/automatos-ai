@@ -128,6 +128,11 @@ describe('CapabilitiesTab, plugins', () => {
     expect(world.refetch).not.toHaveBeenCalled()
   })
 
+  it('links to the Skills page at its own address, not an old ?tab= link (PRD-291 §4.10)', async () => {
+    await renderTab()
+    expect(screen.getByRole('link', { name: 'Skills' })).toHaveAttribute('href', '/agents/skills')
+  })
+
   it('shows the empty state with a link to the Marketplace', async () => {
     answer({ '/api/workspaces/ws-1/plugins': { items: [] } })
     await renderTab()

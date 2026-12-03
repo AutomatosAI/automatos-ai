@@ -5,6 +5,8 @@
  * |----------------------|-----------------------------------------|
  * | `/agents`            | the Roster                              |
  * | `/agents/new`        | the New agent form                      |
+ * | `/agents/org-chart`  | Org Chart (Wave 2, §4.10)               |
+ * | `/agents/skills`     | Skills (Wave 2, §4.10)                  |
  * | `/agents/<id>`       | the agent, on General                   |
  * | `/agents/<id>/<tab>` | the agent on that tab; an unknown tab shows General |
  *
@@ -23,6 +25,13 @@ export const ROSTER_HREF = '/agents'
 /** The segment under `/agents` that is the New agent form, never an agent. */
 export const NEW_AGENT_SEGMENT = 'new'
 export const NEW_AGENT_HREF = `${ROSTER_HREF}/${NEW_AGENT_SEGMENT}`
+/** Agent Management's Org Chart and Skills pages (PRD-291 §4.10): segments under `/agents` that are never an agent. */
+export const ORG_CHART_SEGMENT = 'org-chart'
+export const SKILLS_SEGMENT = 'skills'
+export const ORG_CHART_HREF = `${ROSTER_HREF}/${ORG_CHART_SEGMENT}`
+export const SKILLS_HREF = `${ROSTER_HREF}/${SKILLS_SEGMENT}`
+/** Every segment under `/agents` that is a page of its own, not an agent (Next's static folders beside `[agentId]`). */
+export const RESERVED_AGENT_SEGMENTS: readonly string[] = [NEW_AGENT_SEGMENT, ORG_CHART_SEGMENT, SKILLS_SEGMENT]
 
 /** The old query parameters an agent link carried before the page had an address. */
 export const LEGACY_AGENT_PARAM = 'agent'
@@ -66,11 +75,11 @@ export function parseAgentTab(segments: string | readonly string[] | null | unde
 
 /**
  * The agent segment of a path under `/agents/` (`'12'` for `/agents/12/model`), or null for the Roster,
- * the New agent form and any other page. Two paths with the same segment show the same agent.
+ * the New agent form, Org Chart, Skills and any other page. Two paths with the same segment show the same agent.
  */
 export function agentSegmentOf(pathname: string): string | null {
   const match = AGENT_PATH_PATTERN.exec(pathname)
-  if (!match || match[1] === NEW_AGENT_SEGMENT) return null
+  if (!match || RESERVED_AGENT_SEGMENTS.includes(match[1])) return null
   return match[1]
 }
 
