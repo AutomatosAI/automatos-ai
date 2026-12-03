@@ -100,6 +100,10 @@ describe('legacyAgentHref', () => {
     expect(legacyAgentHref(query('agent_id=31'))).toBe('/agents/31')
   })
 
+  it('treats an empty agent= as absent and opens the agent_id beside it', () => {
+    expect(legacyAgentHref(query('agent=&agent_id=5'))).toBe('/agents/5')
+  })
+
   it('prefers the reports panel over a tab', () => {
     expect(legacyAgentHref(query('agent=12&panel=reports&tab=heartbeat'))).toBe('/agents/12/activity')
   })

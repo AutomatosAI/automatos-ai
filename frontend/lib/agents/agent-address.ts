@@ -87,7 +87,8 @@ function legacyTab(params: Pick<URLSearchParams, 'get'>): AgentPageTab {
  */
 export function legacyAgentHref(params: Pick<URLSearchParams, 'get'> | null | undefined): string | null {
   if (!params) return null
-  const id = (params.get(LEGACY_AGENT_PARAM) ?? params.get(LEGACY_SEARCH_AGENT_PARAM) ?? '').trim()
+  // An empty value counts as absent, so `?agent=&agent_id=5` still opens agent 5
+  const id = params.get(LEGACY_AGENT_PARAM)?.trim() || params.get(LEGACY_SEARCH_AGENT_PARAM)?.trim() || ''
   if (!id) return null
   return agentHref(id, legacyTab(params))
 }

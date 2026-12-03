@@ -22,7 +22,16 @@ const reached = vi.fn()
 function DirtyPart({ startDirty }: { startDirty: boolean }) {
   const [dirty, setDirty] = useState(startDirty)
   useDraftPart({ id: 'persona', tab: 'persona', label: 'Persona', dirty, save: async () => setDirty(false), discard: () => setDirty(false) })
-  return <span data-testid="part-dirty">{String(dirty)}</span>
+  return (
+    <span>
+      <span data-testid="part-dirty">{String(dirty)}</span>
+      <button type="button" onClick={() => setDirty(true)}>change</button>
+    </span>
+  )
+}
+
+function browserBack() {
+  act(() => { window.dispatchEvent(new PopStateEvent('popstate')) })
 }
 
 function Links() {
@@ -52,7 +61,10 @@ beforeEach(() => {
   nav.push.mockClear()
   reached.mockClear()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('LeaveGuard', () => {
   it('asks before a link to another page, and the click never reaches the link', () => {
@@ -100,6 +112,23 @@ describe('LeaveGuard', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
     expect(screen.getByTestId('part-dirty')).toHaveTextContent('false')
     expect(nav.push).toHaveBeenCalledWith('/agents/13')
+  })
+
+  it.each(['Save', 'Discard'])('asks again on a later Back after %s went back while the page was clean', async (choice) => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined)
+    vi.spyOn(window.history, 'pushState').mockImplementation(() => undefined)
+    renderGuard()
+    browserBack()
+    expect(screen.getByText('Leave with unsaved changes?')).toBeInTheDocument()
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: choice })) })
+    expect(back).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('part-dirty')).toHaveTextContent('false')
+    browserBack() // the guard's own Back arrives after the page went clean and its listener was removed
+
+    fireEvent.click(screen.getByText('change'))
+    browserBack()
+    expect(screen.getByText('Leave with unsaved changes?')).toBeInTheDocument()
   })
 
   it('asks the browser to confirm closing or reloading the tab', () => {

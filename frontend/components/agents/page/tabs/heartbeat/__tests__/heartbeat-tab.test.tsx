@@ -110,6 +110,15 @@ describe('the settings part', () => {
     await waitFor(() => expect(dirty()).toBe('true'))
   })
 
+  it('shows a stored interval that is not offered as its own choice, clean, and offers no Weekly', async () => {
+    world.config = { ...STORED, interval_minutes: 45 }
+    renderTab()
+    await waitFor(() => expect(prompt().value).toBe('check mail'))
+    expect(screen.getByRole('option', { name: 'Every 45 minutes' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('option', { name: 'Weekly' })).toBeNull()
+    expect(dirty()).toBe('false')
+  })
+
   it('saves through the config PUT with channel_id untouched, then is clean', async () => {
     renderTab()
     await waitFor(() => expect(prompt().value).toBe('check mail'))

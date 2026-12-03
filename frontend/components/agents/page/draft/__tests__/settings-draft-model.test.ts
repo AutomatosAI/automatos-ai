@@ -64,6 +64,12 @@ describe('settingsFormOf', () => {
     expect(categoryOf({ marketplace_category: null, configuration: null, agent_type: 'unknown' })).toBe('custom')
   })
 
+  it('reads an old Title Case category as its category id', () => {
+    expect(categoryOf({ marketplace_category: 'DevOps', configuration: null, agent_type: 'devops' })).toBe('development')
+    expect(categoryOf({ marketplace_category: 'Customer Support', configuration: null, agent_type: 'custom' })).toBe('support')
+    expect(categoryOf({ marketplace_category: null, configuration: { category: 'Data Analysis' }, agent_type: 'custom' })).toBe('analytics')
+  })
+
   it("uses a new agent's defaults when no model_config is stored", () => {
     expect(modelConfigOf({ model_config: {} })).toMatchObject({ temperature: 0.7, max_tokens: 2000 })
     expect(modelConfigOf(MODEL_READ)).toEqual(MODEL_READ.model_config)
@@ -94,31 +100,48 @@ describe('dirtySettingsTabs', () => {
 })
 
 describe('agentUpdatePayload', () => {
-  it('sends the identity, the category rule, the tags and the tools, and none of the values nothing reads', () => {
+  it('sends the changed identity fields and tags, cleaned, and none of the values nothing reads', () => {
     const saved = formOf()
-    const payload = agentUpdatePayload({ ...saved, name: 'Invoices', job_title: '  Clerk  ', tags: [' a ', '', 'b'] }, saved, 'security_expert')
-    expect(payload).toEqual({
-      name: 'Invoices', description: 'Reads invoices', job_title: 'Clerk', agent_type: 'security_expert',
-      marketplace_category: 'development', tags: ['a', 'b'], tool_ids: [5, 9],
-    })
+    const payload = agentUpdatePayload({ ...saved, name: 'Invoices', job_title: '  Senior clerk  ', tags: [' a ', '', 'b'] }, saved, 'security_expert')
+    expect(payload).toEqual({ name: 'Invoices', job_title: 'Senior clerk', tags: ['a', 'b'] })
     expect(keysIn(payload).filter((key) => DEAD_KEYS.includes(key))).toEqual([])
   })
 
-  it('carries the configuration, with the runtime keys, when the category changes', () => {
+  it('sends only the name for a rename', () => {
     const saved = formOf()
-    const payload = agentUpdatePayload({ ...saved, agent_type: 'analytics' }, saved, 'security_expert')
-    expect(payload.agent_type).toBe('data_analyst')
-    expect(payload.configuration).toEqual({ category: 'analytics', runtime: 'api' })
-    expect(keysIn(payload).filter((key) => DEAD_KEYS.includes(key) || key === 'tags')).toEqual(['tags'])
+    expect(agentUpdatePayload({ ...saved, name: 'Invoices' }, saved, 'security_expert')).toEqual({ name: 'Invoices' })
   })
 
-  it("carries a session agent's runtime keys when the runtime changes", () => {
+  it('sends only the tool ids for a tool tick', () => {
+    const saved = formOf()
+    expect(agentUpdatePayload({ ...saved, assigned_tools: [5, 9, 11] }, saved, 'security_expert')).toEqual({ tool_ids: [5, 9, 11] })
+  })
+
+  it('carries the type, the Marketplace category and the configuration category when the category changes, without the runtime keys', () => {
+    const saved = formOf()
+    const payload = agentUpdatePayload({ ...saved, agent_type: 'analytics' }, saved, 'security_expert')
+    expect(payload).toEqual({
+      agent_type: 'data_analyst', marketplace_category: 'analytics', configuration: { category: 'analytics' },
+    })
+  })
+
+  it("carries a session agent's runtime keys, and not the category, when the runtime changes", () => {
     const saved = formOf()
     const runtime_fields = { ...saved.runtime_fields, runtime: 'cli' as const, cli_provider: 'claude', cli_working_directory: ' /w ' }
     const payload = agentUpdatePayload({ ...saved, runtime_fields }, saved, 'security_expert')
     expect(payload.configuration).toMatchObject({
-      category: 'development', runtime: 'cli', provider: 'claude', working_directory: '/w', worktree_per_ticket: true,
+      runtime: 'cli', provider: 'claude', working_directory: '/w', worktree_per_ticket: true,
     })
+    expect(payload.configuration).not.toHaveProperty('category')
+    expect(Object.keys(payload)).toEqual(['configuration'])
+  })
+
+  it('does not send the type of an agent with an old Title Case category when only its name changed', () => {
+    const saved = formOf({ marketplace_category: 'DevOps', agent_type: 'devops', configuration: { runtime: 'api' } })
+    expect(saved.agent_type).toBe('development')
+    const payload = agentUpdatePayload({ ...saved, name: 'Deploy Desk' }, saved, 'devops')
+    expect(payload).toEqual({ name: 'Deploy Desk' })
+    expect(payload).not.toHaveProperty('agent_type')
   })
 })
 

@@ -46,7 +46,19 @@ export const HEARTBEAT_FIELDS: readonly HeartbeatField[] = [
   'prompt', 'auto_act', 'report_to', 'webhook_url',
 ]
 
-export const INTERVAL_OPTIONS: readonly { readonly minutes: number; readonly label: string }[] = [
+/**
+ * The interval `PUT /api/heartbeat/agents/{id}/config` accepts: `HeartbeatConfigPayload.interval_minutes`
+ * in `orchestrator/api/heartbeat.py` is `Field(60, ge=5, le=1440)`. An option outside it is refused (422).
+ */
+export const MIN_INTERVAL_MINUTES = 5
+export const MAX_INTERVAL_MINUTES = 1440
+
+export interface IntervalOption {
+  readonly minutes: number
+  readonly label: string
+}
+
+const OFFERED_INTERVALS: readonly IntervalOption[] = [
   { minutes: 15, label: 'Every 15 minutes' },
   { minutes: 30, label: 'Every 30 minutes' },
   { minutes: 60, label: 'Every hour' },
@@ -54,8 +66,26 @@ export const INTERVAL_OPTIONS: readonly { readonly minutes: number; readonly lab
   { minutes: 240, label: 'Every 4 hours' },
   { minutes: 480, label: 'Every 8 hours' },
   { minutes: 1440, label: 'Daily' },
-  { minutes: 10080, label: 'Weekly' },
 ]
+
+/** The choices offered, each one the route accepts. */
+export const INTERVAL_OPTIONS: readonly IntervalOption[] = OFFERED_INTERVALS.filter(
+  (option) => option.minutes >= MIN_INTERVAL_MINUTES && option.minutes <= MAX_INTERVAL_MINUTES,
+)
+
+/** A stored interval that is not one of the choices, in the list's own wording. */
+export function intervalLabel(minutes: number): string {
+  return `Every ${minutes} minutes`
+}
+
+/**
+ * The choices for a stored interval: the offered ones, plus the stored one in its place when it is not
+ * among them, so the field always shows what is stored and opening it changes nothing.
+ */
+export function intervalOptionsFor(stored: number): readonly IntervalOption[] {
+  if (INTERVAL_OPTIONS.some((option) => option.minutes === stored)) return INTERVAL_OPTIONS
+  return [...INTERVAL_OPTIONS, { minutes: stored, label: intervalLabel(stored) }].sort((a, b) => a.minutes - b.minutes)
+}
 
 /** What the popup's default was; sent when the person picks the workspace's notifications. */
 export const REPORT_TO_WORKSPACE = 'orchestrator'

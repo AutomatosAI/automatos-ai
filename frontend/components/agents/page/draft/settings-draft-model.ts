@@ -13,7 +13,7 @@
 import { normalizeRuntimeFields, runtimeConfiguration, runtimeFieldsFromConfiguration } from '@/components/agents/runtime-section'
 import type { RuntimeFields } from '@/components/agents/runtime-section'
 import { assignedToolIds } from '@/components/agents/tools-picker/agent-tool'
-import { CATEGORY_TO_DB_MAP, DB_TO_CATEGORY_MAP } from '@/lib/agent-constants'
+import { CATEGORY_TO_DB_MAP, DB_TO_CATEGORY_MAP, LEGACY_CATEGORY_MAP } from '@/lib/agent-constants'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
 import { getDefaultModelConfig } from '@/lib/llm-defaults'
 import type { PageAgent } from '../agent-page-types'
@@ -62,26 +62,34 @@ const SETTINGS_FIELDS = Object.keys(SETTINGS_FIELD_TABS) as SettingsField[]
 const SETTINGS_TABS: readonly AgentPageTab[] = ['general', 'model', 'tools']
 const DEFAULT_CATEGORY = 'custom'
 
-/** The body of `PUT /api/agents/{id}`. */
+/**
+ * The body of `PUT /api/agents/{id}`: only what changed. Every field of the route's `AgentUpdate` is
+ * optional and applied only when sent, so a field left out keeps its stored value (an unchanged category
+ * is not rewritten, and a tool assignment made elsewhere meanwhile is not overwritten).
+ */
 export interface AgentUpdatePayload {
-  readonly name: string
-  readonly description: string
-  readonly job_title: string
-  readonly agent_type: string
-  readonly marketplace_category: string
-  readonly tags: string[]
-  /** Only when the category or a runtime field changed: the route validates the merged configuration. */
+  readonly name?: string
+  readonly description?: string
+  readonly job_title?: string
+  readonly agent_type?: string
+  readonly marketplace_category?: string
+  readonly tags?: string[]
+  /** The category when it changed, the runtime keys when a runtime field changed: merged into the stored one. */
   readonly configuration?: Record<string, unknown>
-  readonly tool_ids: number[]
+  readonly tool_ids?: number[]
 }
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-/** The popup's precedence: the Marketplace category, then the configuration's, then the type's. */
+/**
+ * The popup's precedence: the Marketplace category, then the configuration's, then the type's. An old
+ * Title Case category ('DevOps') reads as its category id ('development').
+ */
 export function categoryOf(agent: Pick<PageAgent, 'marketplace_category' | 'configuration' | 'agent_type'>): string {
-  return agent.marketplace_category || str(agent.configuration?.category) || DB_TO_CATEGORY_MAP[agent.agent_type] || DEFAULT_CATEGORY
+  const stored = agent.marketplace_category || str(agent.configuration?.category) || DB_TO_CATEGORY_MAP[agent.agent_type] || DEFAULT_CATEGORY
+  return LEGACY_CATEGORY_MAP[stored] ?? stored
 }
 
 /** The stored model_config, or a new agent's defaults when none is stored (as the popup did). */
@@ -149,20 +157,44 @@ function cleanTags(tags: readonly string[]): string[] {
   return tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0)
 }
 
-/** The body of the agent's update, from the form; `saved` decides whether `configuration` rides it. */
+type Dirty = ReadonlySet<SettingsField>
+
+/** `part` when `changed`, else nothing, to spread into the payload. */
+function when<T extends object>(changed: boolean, part: () => T): Partial<T> {
+  return changed ? part() : {}
+}
+
+/** Who the agent is: each of name, description, job title and tags only when it changed. */
+function identityPart(form: SettingsForm, dirty: Dirty): AgentUpdatePayload {
+  return {
+    ...when(dirty.has('name'), () => ({ name: form.name })),
+    ...when(dirty.has('description'), () => ({ description: form.description })),
+    ...when(dirty.has('job_title'), () => ({ job_title: form.job_title.trim() })),
+    ...when(dirty.has('tags'), () => ({ tags: cleanTags(form.tags) })),
+  }
+}
+
+/** The configuration keys that changed: the category, the runtime keys; null when neither did. */
+function configurationPart(form: SettingsForm, dirty: Dirty, category: string): Record<string, unknown> | null {
+  const configuration = {
+    ...when(dirty.has('agent_type'), () => ({ category })),
+    ...when(dirty.has('runtime_fields'), () => runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields))),
+  }
+  return Object.keys(configuration).length > 0 ? configuration : null
+}
+
+/** The body of the agent's update: only the fields that differ from `saved`. */
 export function agentUpdatePayload(form: SettingsForm, saved: SettingsForm, originalAgentType: string): AgentUpdatePayload {
   const category = form.agent_type || DEFAULT_CATEGORY
-  const dirty = dirtyFieldsOf(form, saved)
-  const withConfiguration = dirty.includes('agent_type') || dirty.includes('runtime_fields')
-  const configuration = { category, ...runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields)) }
+  const dirty: Dirty = new Set(dirtyFieldsOf(form, saved))
+  const configuration = configurationPart(form, dirty, category)
   return {
-    name: form.name,
-    description: form.description,
-    job_title: form.job_title.trim(),
-    agent_type: storedAgentType(category, originalAgentType),
-    marketplace_category: category,
-    tags: cleanTags(form.tags),
-    ...(withConfiguration ? { configuration } : {}),
-    tool_ids: form.assigned_tools.filter((id) => id != null),
+    ...identityPart(form, dirty),
+    ...when(dirty.has('agent_type'), () => ({
+      agent_type: storedAgentType(category, originalAgentType),
+      marketplace_category: category,
+    })),
+    ...(configuration ? { configuration } : {}),
+    ...when(dirty.has('assigned_tools'), () => ({ tool_ids: form.assigned_tools.filter((id) => id != null) })),
   }
 }

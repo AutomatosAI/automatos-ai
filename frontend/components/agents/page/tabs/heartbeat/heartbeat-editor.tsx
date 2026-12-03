@@ -54,7 +54,7 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
       <EnableField draft={draft} onChange={change} />
       {draft.enabled && (
         <>
-          <IntervalField draft={draft} onChange={change} />
+          <IntervalField draft={draft} stored={saved.interval_minutes} onChange={change} />
           <ActiveHoursField draft={draft} onChange={change} />
           <PromptField draft={draft} onChange={change} />
           <AutoActField draft={draft} onChange={change} />

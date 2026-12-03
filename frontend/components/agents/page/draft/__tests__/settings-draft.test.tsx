@@ -1,6 +1,6 @@
 /**
  * PRD-290 US-105 — the settings part keeps the person's edit against the agent's poll. Moved from the old
- * Configuration tab's guard on its ticked apps (`use-agent-tool-ids`): a newer read of the agent replaces
+ * Configuration tab's guard on its ticked apps (a hook this page replaced): a newer read of the agent replaces
  * the form while it holds no change, so the ticks follow the agent's apps; once the person has changed
  * them, a poll overwrites nothing, and Discard goes back to what was loaded.
  */

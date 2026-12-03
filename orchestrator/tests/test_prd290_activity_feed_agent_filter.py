@@ -5,7 +5,8 @@
   a run of several agents is each one's) and the tickets assigned to it. A chat carries no agent and is left out.
 * Without it, the feed is what it was: every type, every agent, the workspace watch and chats.
 * Another workspace's agent, or an unknown id, gives an empty feed of the same shape, even where a row of the
-  caller's workspace names that agent.
+  caller's workspace names that agent. Another workspace's rows never show, even where they name the
+  caller's agent, and a system agent's feed (it has no workspace) is the caller's workspace's rows only.
 * It combines with the type, status and period filters, and paging neither repeats nor skips.
 
 Real Postgres (the schema ``create_all`` built), inside the suite's rolled-back transaction (``db_session``).
@@ -53,6 +54,21 @@ def _agent(db, ws, name):
     db.add(agent)
     db.flush()
     return agent
+
+
+def _system_agent(db):
+    """A platform system agent: no workspace, ``is_system_agent``, so every workspace's feed may name it."""
+    agent = Agent(name=f"Platform helper {uuid.uuid4().hex[:8]}", agent_type="custom", workspace_id=None,
+                  status="active", is_system_agent=True)
+    db.add(agent)
+    db.flush()
+    return agent
+
+
+def _one_of_each(db, ws, agent_id, hours) -> NS:
+    """A routine, a done ticket and a Playbook run for the agent, in workspace ``ws``."""
+    return NS(routine=_routine(db, ws, "agent", agent_id, hours), task=_ticket(db, ws, agent_id, hours),
+              recipe=_playbook_run(db, ws, [agent_id], hours))
 
 
 def _routine(db, ws, source_type, source_id, hours, status="success") -> str:
@@ -106,7 +122,9 @@ def world(db_session, seed_workspace):
     A: routines at 1h, 3h (error) and 30h; tickets at 2h (done) and 5h (in progress); Playbook runs at 4h
     (A's step, a number) and 6h (failed; B's step, then A's as text). B: a routine at 1.5h, a blocked ticket
     at 2.5h, a run at 3.5h, and its step in the 6h run. W also holds the workspace watch's routine, a chat
-    naming A and a ticket assigned to C. V holds C's own routine and ticket.
+    naming A and a ticket assigned to C. V holds C's own routine and ticket, and, naming W's agent A, a
+    routine, a ticket and a Playbook run. A system agent S (no workspace) has a routine, a ticket and a run
+    in each of W and V.
     """
     db = db_session
     for table, ddl in MIGRATION_ONLY.items():
@@ -125,8 +143,11 @@ def world(db_session, seed_workspace):
                 c_ticket_here=_ticket(db, w, c.id, 0.25))
     _routine(db, v, "agent", c.id, 1)
     _ticket(db, v, c.id, 1)
-    return NS(db=db, w=w, a=a, b=b, c=c, mine=mine, theirs=theirs, others=others,
-              svc=ActivityService(db, w), ctx=NS(workspace_id=w))
+    a_in_v = _one_of_each(db, v, a.id, 0.75)
+    s = _system_agent(db)
+    system_here, system_in_v = _one_of_each(db, w, s.id, 7), _one_of_each(db, v, s.id, 7.5)
+    return NS(db=db, w=w, a=a, b=b, c=c, s=s, mine=mine, theirs=theirs, others=others, a_in_v=a_in_v,
+              system_here=system_here, system_in_v=system_in_v, svc=ActivityService(db, w), ctx=NS(workspace_id=w))
 
 
 def _ids(feed) -> list:
@@ -167,7 +188,8 @@ def test_a_chat_is_never_an_agents_item_even_when_it_names_the_agent(world):
 
 
 def test_without_agent_id_the_feed_is_unchanged(world):
-    everything = {*vars(world.mine).values(), *vars(world.theirs).values(), *vars(world.others).values()}
+    everything = {*vars(world.mine).values(), *vars(world.theirs).values(), *vars(world.others).values(),
+                  *vars(world.system_here).values()}
 
     unfiltered = _route(world)
 
@@ -185,6 +207,27 @@ def test_another_workspaces_agent_gives_an_empty_feed(world):
     feed = _route(world, agent_id=world.c.id)
 
     assert feed == {"items": [], "total": 0, "limit": WIDE_PAGE, "offset": 0}
+
+
+@pytest.mark.parametrize("kind", ["routine", "task", "recipe"])
+def test_another_workspaces_rows_naming_this_workspaces_agent_stay_out(world, kind):
+    """V holds a routine, a ticket and a Playbook run naming W's agent A: W's feed for A shows none of them,
+    each type on its own, so each of the three item queries must keep its workspace condition."""
+    elsewhere = getattr(world.a_in_v, kind)
+    feed = _ids(_route(world, agent_id=world.a.id, type=kind))
+
+    assert feed, "W's own rows of this type must show, or the test proves nothing"
+    assert elsewhere not in feed
+
+
+def test_a_system_agents_feed_holds_only_the_callers_workspace_rows(world):
+    """A system agent (no workspace) passes the workspace check from any workspace; its feed from W is W's
+    rows only, never V's."""
+    feed = _route(world, agent_id=world.s.id)
+
+    assert set(_ids(feed)) == set(vars(world.system_here).values())
+    assert not set(_ids(feed)) & set(vars(world.system_in_v).values())
+    assert feed["total"] == 3
 
 
 def test_an_unknown_agent_id_gives_an_empty_feed(world):

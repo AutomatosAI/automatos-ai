@@ -7,6 +7,7 @@
  * so two presses never race on one route. No draft part: nothing here waits for the page's Save.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
 
 import { toggled } from './capabilities-model'
 
@@ -70,16 +71,58 @@ function useListRead<R, K>(options: SwitchListOptions<R, K>) {
   }, [readKey, attempt])
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
-  const reload = useCallback(() => {
-    read.current()
-      .then((data) => setList({ state: 'ready', ...data }))
-      .catch((error: unknown) => console.error('A Capabilities list did not read again:', error))
+  return { list, setList, retry, read }
+}
+
+interface SaveGate {
+  readonly inFlight: boolean
+  /** How many saves have started, so a read can tell that one started after it. */
+  readonly started: number
+  /** A read was asked for, or overtaken, while a save was in flight: read once that save settles. */
+  readonly rereadWanted: boolean
+}
+
+type SetList<R, K> = (list: SwitchListRead<R, K>) => void
+
+/**
+ * Reading the list again without undoing a switch: a read never lands over a save in flight (its answer may
+ * predate the press). It waits for the save, or, when a save started after it, is dropped and read again
+ * once that save settles. An answer after unmount is ignored.
+ */
+function useGuardedReload<R, K>(read: MutableRefObject<() => Promise<SwitchListData<R, K>>>, setList: SetList<R, K>) {
+  const mounted = useRef(true)
+  const gate = useRef<SaveGate>({ inFlight: false, started: 0, rereadWanted: false })
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
   }, [])
-  return { list, setList, retry, reload }
+
+  const reload = useCallback(function reloadList(): void {
+    if (gate.current.inFlight) { gate.current = { ...gate.current, rereadWanted: true }; return }
+    const startedBefore = gate.current.started
+    read.current()
+      .then((data) => {
+        if (!mounted.current) return
+        if (gate.current.started !== startedBefore) { reloadList(); return }
+        setList({ state: 'ready', ...data })
+      })
+      .catch((error: unknown) => console.error('A Capabilities list did not read again:', error))
+  }, [read, setList])
+
+  const saveStarted = useCallback(() => {
+    gate.current = { ...gate.current, inFlight: true, started: gate.current.started + 1 }
+  }, [])
+  const saveSettled = useCallback(() => {
+    const { rereadWanted } = gate.current
+    gate.current = { ...gate.current, inFlight: false, rereadWanted: false }
+    if (rereadWanted && mounted.current) reload()
+  }, [reload])
+  return { reload, saveStarted, saveSettled }
 }
 
 export function useSwitchList<R, K>(options: SwitchListOptions<R, K>): SwitchList<R, K> {
-  const { list, setList, retry, reload } = useListRead(options)
+  const { list, setList, retry, read } = useListRead(options)
+  const { reload, saveStarted, saveSettled } = useGuardedReload(read, setList)
   const [saving, setSaving] = useState(false)
   const [outcome, setOutcome] = useState<RowOutcome<K> | null>(null)
 
@@ -90,6 +133,7 @@ export function useSwitchList<R, K>(options: SwitchListOptions<R, K>): SwitchLis
     setList((prev) => withOn(prev, next))
     setSaving(true)
     setOutcome(null)
+    saveStarted()
     try {
       await options.persist(next, id, before.has(id))
       setOutcome({ id, saved: true })
@@ -100,6 +144,7 @@ export function useSwitchList<R, K>(options: SwitchListOptions<R, K>): SwitchLis
       setOutcome({ id, saved: false })
     } finally {
       setSaving(false)
+      saveSettled()
     }
   }
 

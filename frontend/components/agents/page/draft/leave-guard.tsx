@@ -78,6 +78,17 @@ function useBackGuard(dirty: boolean, asks: Asks, onAsk: OnAsk, leaving: Mutable
   }, [dirty, asks, onAsk, leaving])
 }
 
+/**
+ * Goes back for real after Save or Discard. `leaving` lets that one popstate through the guard; the
+ * once-only listener clears it on that same popstate even when the guard's listener is already gone (the
+ * page went clean first), so the flag can never wait, set, for a later Back that should ask.
+ */
+function goBackOnce(leaving: MutableRefObject<boolean>): void {
+  leaving.current = true
+  window.addEventListener('popstate', () => { leaving.current = false }, { once: true })
+  window.history.back()
+}
+
 function useUnloadGuard(dirty: boolean): void {
   useEffect(() => {
     if (!dirty) return undefined
@@ -115,8 +126,7 @@ export function LeaveGuard({ agentName, children }: LeaveGuardProps) {
 
   const proceed = (move: Pending) => {
     if (move.kind === 'push') { router.push(move.href); return }
-    leaving.current = true
-    window.history.back()
+    goBackOnce(leaving)
   }
   const decide = async (choice: 'save' | 'discard') => {
     const move = pending

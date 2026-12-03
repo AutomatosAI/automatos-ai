@@ -345,11 +345,17 @@ export function useUpdateAgentConfig() {
   const queryClient = useQueryClient()
 
   return useMutation({
+    // A read of the agent that started before the update would land after it with the old record and put
+    // the old values back on the page; cancel it, as react-query's optimistic-update pattern does.
+    onMutate: async ({ agentId }: { agentId: string; config: any }) => {
+      await queryClient.cancelQueries({ queryKey: agentQueryKeys.agent(agentId) })
+    },
     mutationFn: ({ agentId, config }: { agentId: string; config: any }) =>
       agentApiClient.updateAgentConfig(agentId, config),
-    onSuccess: (data, variables) => {
-      // Invalidate the agent's read; the caller (the agent page's Save) says what was saved
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agent(variables.agentId) })
+    onSuccess: (data) => {
+      // The whole agents family: the agent's own read and the list (its rows, the Roster, the list-borne
+      // cannot-run sentence) both carry the name and status; the caller says what was saved
+      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agents })
       return data
     },
     onError: (error) => {

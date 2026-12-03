@@ -1,8 +1,9 @@
 /**
  * PRD-290 §4.2 — the agent list's search and order, as pure functions.
  *
- * Search matches, as the person types, the agent's name, job title, category and capabilities (its skills
- * and its plugins, by name), ignoring case and the spaces around the query. The order: agents that need
+ * Search matches, as the person types, the agent's name, job title, category and capabilities (its assigned
+ * tools, the apps its card shows as logos, its skills and its plugins, by name), ignoring case and the spaces
+ * around the query. The order: agents that need
  * attention (cannot run, for either read) first, then A to Z by name.
  */
 import { getAgentCategoryDisplay } from '@/lib/agent-constants'
@@ -26,6 +27,7 @@ export interface ListInputs {
 /** The words an agent is found by. */
 export function searchWordsOf(agent: PageAgent): readonly string[] {
   const capabilities = [
+    ...agent.tools.map((tool) => tool.name),
     ...agent.skills.map((skill) => skill.name),
     ...agent.plugins.map((plugin) => (typeof plugin.name === 'string' ? plugin.name : '')),
   ]

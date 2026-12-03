@@ -5,7 +5,7 @@
  * reads On or Off and has no switch.
  */
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const world = vi.hoisted(() => ({
@@ -64,6 +64,13 @@ async function renderTab() {
 
 function row(name: string): HTMLElement {
   return screen.getByText(name).closest('li') as HTMLElement
+}
+
+/** A promise the test answers when it chooses. */
+function deferred() {
+  let resolve: (value: unknown) => void = () => undefined
+  const promise = new Promise<unknown>((settle) => { resolve = settle })
+  return { promise, resolve: (value: unknown) => resolve(value) }
 }
 
 async function press(name: string) {
@@ -153,6 +160,26 @@ describe('CapabilitiesTab, skills', () => {
     await press('Approval policy')
     expect(world.api.delete).toHaveBeenCalledWith('/api/agents/12/skills/7')
     expect(screen.getByRole('switch', { name: 'Approval policy' })).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('keeps a skill switch while the read after a plugin save is on its way, and reads again once the skill saved', async () => {
+    await renderTab()
+    const staleSkills = deferred()
+    world.routes['/api/agents/12/skills'] = staleSkills.promise
+    await press('Converter')
+    const skillSave = deferred()
+    world.api.post.mockReturnValue(skillSave.promise)
+    await press('Brand voice')
+    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
+
+    await act(async () => { staleSkills.resolve({ data: [{ id: 7, name: 'Approval policy' }] }) })
+    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
+
+    world.routes['/api/agents/12/skills'] = { data: [{ id: 7, name: 'Approval policy' }, { id: 8, name: 'Brand voice' }] }
+    await act(async () => { skillSave.resolve({ data: {} }) })
+    const skillReads = () => world.api.get.mock.calls.filter(([path]) => path === '/api/agents/12/skills').length
+    await waitFor(() => expect(skillReads()).toBe(3))
+    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('puts a skill switch back when the save fails', async () => {

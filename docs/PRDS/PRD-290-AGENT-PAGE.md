@@ -228,6 +228,48 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 - **Deleted with their code:** the resource limits and logging level; Priority Level and Auto Start, in the API's answers, the list filter and the seeds; the fixed uptime, memory and CPU values; the heartbeat's Slack channel id; the two statuses nothing sets apart from Paused, in the screens.
 - **Auto's ops skill, the API description and the docs** are brought in line with the new places.
 
+### 4.12 As built in Wave 1
+
+Where the build differs from the sections above, or settles something they left open. The page's contract for anyone adding a tab is `frontend/components/agents/page/README.md`.
+
+**The page**
+- The page is drawn by the layout of the agent's segment (`app/agents/[agentId]/layout.tsx`), and the tab's own page draws nothing. So a tab that was opened stays mounted, hidden, while another is open, and keeps its unsaved changes.
+- Old links are redirected before the Roster draws: `?agent=<id>`, with `panel=reports` to Activity, with `tab=heartbeat` to Heartbeat, and `?agent_id=<id>` from global search.
+- The agent list becomes a switcher below 1280 wide and a back arrow below 768. Those are the two widths the canvas's 1024 and 390 frames were built to.
+- Leaving with unsaved changes is asked for every in-app link, the Back button, closing or reloading the tab, and the page's own moves. A move started by code outside the page (the command palette, a toast's button) is not asked.
+
+**Saving**
+- A save sends only what changed. The popup sent the category, description, tags and tools with every save, so saving one field could rewrite the stored type of an agent with an old-style category, or overwrite a tool assignment made elsewhere in the meantime.
+- The agent's update carries `configuration` only when the category or a Runtime field changed. The route checks the merged configuration, so a rename would otherwise be refused for a session agent on an install where session mode is off.
+- After a save or a status change the agent list and the Roster are read again.
+- The form waits for the stored model before it is built. The popup did not, and could save the default model over a stored one.
+- `skill_assignments` is not sent. The update route has no such field; the popup's list was dropped by the server.
+
+**The head**
+- Paused is stored as `inactive` (D9).
+- Pausing asks only when the board says the agent has tickets in progress, and names how many. When the board does not answer, it asks and says so.
+
+**New agent**
+- The form sends no model. The create route gives a new agent the model Auto runs on and refuses, with the limit's sentence, when that model is outside the workspace's limit.
+
+**The tabs**
+- General: tags are a list of chips. Share sends the agent's saved category, as the wizard's tick did; the Details popup sent the stored type.
+- Persona: the list of personas carries no system prompt, so the popup's "show the prompt" and "start Custom from a persona" showed nothing. The tab reads the one persona when it is needed. Predefined with no persona chosen is refused; the popup cleared the stored persona.
+- Capabilities: after a Capabilities switch saves, the Skills list is read again, because the server attaches that plugin's skills. A list that did not load says so, with Retry; the popup showed "No Capabilities Available".
+- Model: the Runtime choice is two cards, as the canvas draws it. Session mode is read from the health answer Settings → Session mode already reads, so the page adds no request.
+- Heartbeat: Run now runs the saved settings, and says so while the tab has unsaved changes. Interval offers only what the route accepts, 5 minutes to one day; the popup's "Weekly" could never be saved. A stored interval that is not on the list is offered as itself.
+- Activity: Recent activity covers 30 days, 20 rows at a time. The Details popup's progress bars are not carried over (their scales were fixed numbers), nor its Reports "View all" link (it opened the whole board). A report's grade reads "4/5".
+
+**The Roster**
+- The status pills are All, Active, Paused and Needs attention. Classic's pill filtered on a stored status of exactly `idle` and Studio's counted every agent that was not active; both now follow the word on the card.
+- Search uses the agent list's rule: name, job title, category, skills, plugins and tools.
+- The Roster also reads `PRD-287`'s cannot-run answer, for Needs attention and the Error word.
+
+**Deleted**
+- The Details, Configure and Create popups, the Configuration tab, the status popup, the popup's context wrapper, the agent reports card that only Details used, and two hooks only they used.
+- Kept for Wave 3: the old logs route's client call.
+- The delete confirm read a field of a later version of the query library, so its button never locked while a delete ran. It does now.
+
 ---
 
 ## 5. User stories and waves
@@ -347,6 +389,9 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 ## 9. Not checked
 
+- Wave 1 in a browser. Nothing was run while it was built: its tests ran in CI only, and the page, the Back-button guard and the two narrower layouts were not looked at on a screen.
+- Agents beyond the cap of `PRD-287`'s cannot-run answer. One past the cap is not marked Error.
+- The browser's Forward button with unsaved changes. The guard cannot tell Forward from Back, so Forward, then "Stay", leaves the history one entry out: the next Back lands on the page Forward was going to. Back, a link and closing the tab behave as §4.5 says.
 - The designer's hand-off note. Only the canvas's frames were read.
 - Live data. Whether any install still has workflow-execution rows that the old Recent activity would show was not looked at.
 - Automatos Go's reader of `GET /api/menu`. It is expected to ignore a field it does not know **[I]**.

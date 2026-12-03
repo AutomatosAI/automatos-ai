@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import * as copy from './heartbeat-copy'
 import {
-  INTERVAL_OPTIONS, REPORT_TO_AUTO, REPORT_TO_WEBHOOK, REPORT_TO_WORKSPACE, reportChoiceOf,
+  REPORT_TO_AUTO, REPORT_TO_WEBHOOK, REPORT_TO_WORKSPACE, intervalOptionsFor, reportChoiceOf,
 } from './heartbeat-model'
 import type { HeartbeatConfig, HeartbeatField } from './heartbeat-model'
 
@@ -35,14 +35,19 @@ export function EnableField({ draft, onChange }: FieldsProps) {
   )
 }
 
-export function IntervalField({ draft, onChange }: FieldsProps) {
+interface IntervalFieldProps extends FieldsProps {
+  /** The saved interval: offered as its own choice when it is not one of the list's. */
+  readonly stored: number
+}
+
+export function IntervalField({ draft, stored, onChange }: IntervalFieldProps) {
   return (
     <div className="space-y-2">
       <Label className="flex items-center gap-1">{copy.INTERVAL_LABEL} <InlineHelp id="agents.config.heartbeat.interval" size="sm" /></Label>
       <Select value={String(draft.interval_minutes)} onValueChange={(v) => onChange('interval_minutes', Number(v))}>
         <SelectTrigger aria-label={copy.INTERVAL_LABEL}><SelectValue /></SelectTrigger>
         <SelectContent>
-          {INTERVAL_OPTIONS.map((option) => (
+          {intervalOptionsFor(stored).map((option) => (
             <SelectItem key={option.minutes} value={String(option.minutes)}>{option.label}</SelectItem>
           ))}
         </SelectContent>

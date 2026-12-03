@@ -85,6 +85,12 @@ describe('the pills', () => {
     expect(visibleEntries(entries, '', 'paused').map((entry) => entry.agent.id)).toEqual([2, 4])
     expect(visibleEntries(entries, 'clerk', 'all').map((entry) => entry.agent.id)).toEqual([1])
   })
+
+  it("find an agent by an assigned tool's name", () => {
+    const withSlack = agent(6, 'Notifier', { tools: [{ id: 41, name: 'SLACK' }] })
+    const entries = rosterEntries([...AGENTS, withSlack], null, editor, [])
+    expect(visibleEntries(entries, 'slack', 'all').map((entry) => entry.agent.id)).toEqual([6])
+  })
 })
 
 describe('the lines a card shows', () => {

@@ -2,7 +2,7 @@
  * PRD-290 §4.6, D15, O4 — the New agent form's values, what it requires, and the body of the create, as pure
  * functions.
  *
- * Moved from the create wizard (`create-agent-modal.tsx`): the create call (`POST /api/agents/`), the
+ * Moved from the old create wizard (a popup this page replaced): the create call (`POST /api/agents/`), the
  * category-to-stored-type rule (`CATEGORY_TO_DB_MAP`, the category itself kept as `marketplace_category` and
  * `configuration.category`), and the runtime riding `configuration`. Left out, because nothing reads them
  * (D6): `configuration.specializations`, and `configuration.tags` (the backend strips it on read; the

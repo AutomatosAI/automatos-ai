@@ -35,6 +35,13 @@ describe('matchesQuery', () => {
     expect(matchesQuery(site, 'zendesk')).toBe(true)
   })
 
+  it("matches an assigned tool by name, the app its card shows as a logo", () => {
+    const mailer = agent(5, 'Mailer', { tools: [{ id: 41, name: 'SLACK' }, { id: 42, name: 'GMAIL' }] })
+    expect(matchesQuery(mailer, 'slack')).toBe(true)
+    expect(searchWordsOf(mailer)).toEqual(['Mailer', 'Custom', 'SLACK', 'GMAIL'])
+    expect(matchesQuery(invoice, 'slack')).toBe(false)
+  })
+
   it('does not match what the agent has nowhere', () => {
     expect(matchesQuery(invoice, 'zendesk')).toBe(false)
   })

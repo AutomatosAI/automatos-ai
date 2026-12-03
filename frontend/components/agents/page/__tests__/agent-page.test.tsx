@@ -155,10 +155,7 @@ describe('the agent page', () => {
     expect(screen.getByTestId('agent-save-bar')).toHaveTextContent('Unsaved changes')
     expect(screen.getByTestId('agent-save-bar')).toHaveTextContent('on General')
     await act(async () => { fireEvent.click(screen.getByTestId('agent-save')) })
-    expect(world.updateAgent).toHaveBeenCalledWith({
-      agentId: '12',
-      config: expect.objectContaining({ name: 'Invoices', tool_ids: [5], marketplace_category: 'business' }),
-    })
+    expect(world.updateAgent).toHaveBeenCalledWith({ agentId: '12', config: { name: 'Invoices' } })
     expect(world.updateAgent.mock.calls[0][0].config).not.toHaveProperty('configuration')
     expect(world.updateModel).not.toHaveBeenCalled()
     expect(screen.queryByTestId('agent-save-bar')).toBeNull()

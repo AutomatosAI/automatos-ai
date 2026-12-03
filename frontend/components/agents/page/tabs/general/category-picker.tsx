@@ -27,13 +27,21 @@ export interface CategoryPickerProps {
   onChange(value: string): void
 }
 
-export function CategoryPicker({ value, labelId, onChange }: CategoryPickerProps) {
+/** What the closed picker shows: the category, a stored category the list does not have by its name, or the placeholder. */
+function TriggerWord({ value }: { value: string }) {
   const icons = useCategoryIcons()
   const selected = categoryById(value)
+  if (selected) return <CategoryWord category={selected} premiumName={icons[selected.id]} />
+  if (value) return <span>{categoryName(value)}</span>
+  return <SelectValue placeholder={CATEGORY_PLACEHOLDER} />
+}
+
+export function CategoryPicker({ value, labelId, onChange }: CategoryPickerProps) {
+  const icons = useCategoryIcons()
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger aria-labelledby={labelId} data-testid="category-picker">
-        {selected ? <CategoryWord category={selected} premiumName={icons[selected.id]} /> : <SelectValue placeholder={CATEGORY_PLACEHOLDER} />}
+        <TriggerWord value={value} />
       </SelectTrigger>
       <SelectContent>
         {AGENT_CATEGORIES.map((category) => (
