@@ -1,5 +1,5 @@
 {
-  "route_count": 1082,
+  "route_count": 1098,
   "routes": [
     {
       "method": "GET",
@@ -2136,6 +2136,70 @@
     {
       "method": "PUT",
       "path": "/api/modules/{module_id}/package"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}/compare"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/pages/{page_id}/version"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/modules/{module_id}/pages/{page_id}/version"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/pages/{page_id}/versions/{version_id}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/pages/{page_id}/versions/{version_id}/refuse"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records-export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records/{type}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}/count"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}/actions/{action}"
     },
     {
       "method": "GET",

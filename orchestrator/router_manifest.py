@@ -175,6 +175,12 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-288 W1 -- the operator adds, replaces or removes a module's package
     # (PUT/DELETE /api/modules/{module_id}/package): a system admin, after a fresh sign-in check.
     RouterSpec("api.module_packages"),
+    # PRD-288 W3 -- a module's records (/api/modules/{module_id}/records...): a member by the module's own
+    # keys, a manager in every state, the module's own key by records:read and records:write (§11.3).
+    RouterSpec("api.module_records"),
+    # PRD-288 W3 -- a module's described pages and a workspace's own versions of them
+    # (/api/modules/{module_id}/pages/{page_id}...), §11.6.
+    RouterSpec("api.module_pages"),
     RouterSpec("api.menu"),  # PRD-288 US-105 -- GET /api/menu: the one menu, any member
     # PRD-287 US-204 -- a workspace's named Azure OpenAI deployments: list, name, change, remove
     # (/api/marketplace/llm/azure/deployments*), owners and admins, the caller's workspace only.

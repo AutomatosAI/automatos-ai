@@ -18,7 +18,7 @@ export interface ModuleStateFlag {
   readonly reason: string | null
 }
 
-/** One page a built-in `screens` part names (§10.4, D28). */
+/** One page a `screens` part names: built-in (§10.4, D28) or described (§11.5, D40). */
 export interface ModulePartPage {
   readonly id: string
   /** The page's path under `/m/<namespace>/<slug>/`: '' for the module's own page. */
@@ -28,6 +28,8 @@ export interface ModulePartPage {
   readonly menu: boolean
   /** `/m/<namespace>/<slug>`, or `/m/<namespace>/<slug>/<path>`. */
   readonly href: string
+  /** A described page's document: the path of one of its data part's files. A built-in page has none. */
+  readonly document?: string
 }
 
 /** One part of the module: the socket it fills, its form, its file names and the module it waits for. */
@@ -38,8 +40,8 @@ export interface ModulePart {
   /** The optional module this part waits for while it is left out; null when the part is in. */
   readonly left_out_for: string | null
   /**
-   * The pages a built-in `screens` part names (§10.4); an empty list on any other part. A server
-   * older than Wave 2 sends no field at all, which reads as no pages.
+   * The pages a `screens` part names: a built-in part's (§10.4) or a data part's (§11.5); an empty list
+   * on any other part. A server older than Wave 2 sends no field at all, which reads as no pages.
    */
   readonly pages?: readonly ModulePartPage[]
 }

@@ -58,6 +58,7 @@ from .actions_members import register_members_actions  # PRD-143 S11
 from .actions_api_keys import register_api_keys_actions  # PRD-143 S11
 from .actions_power import register_power_actions  # PRD-142 Wave 4 (W4-S5)
 from .actions_autonomy import register_autonomy_actions
+from .actions_module_pages import register_module_page_actions  # PRD-288 Wave 3: Auto reads and changes a module's page
 from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
@@ -161,6 +162,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_api_keys_actions(registry)  # PRD-143 S11: SDK API-key administration surface
     register_power_actions(registry)  # PRD-142 Wave 4 (W4-S5): power-mode tool
     register_autonomy_actions(registry)
+    register_module_page_actions(registry)  # PRD-288 Wave 3 (D43): read a module's page, save a workspace's version
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)

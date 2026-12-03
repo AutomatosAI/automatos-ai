@@ -1,8 +1,9 @@
 """PRD-287 Wave 4 (US-410, D30): prd287_w4_key_tried_at_20261203, the wave's one migration.
 
-* The revision chains onto ``messages_chat_created_index_20261203`` (the messages chat index) and is the one head both head
-  pins name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s
-  chain).
+* The revision chains onto ``messages_chat_created_index_20261203`` (the messages chat index) and sits under the one head:
+  ``prd288_w3_records_and_pages_20261203`` (``CHILD``) chains onto it, so it is an ancestor of the head (a revision
+  chained on later moves only the head pins). Both head pins name it in their history
+  (``test_prd209_alembic_single_head.py``, ``test_prd236_w1_routes.py``'s chain).
 * ``user_api_keys`` gains ``check_tried_at`` (naive UTC, nullable) with ``ADD COLUMN IF NOT EXISTS``: what
   the model declares, so a database ``create_all`` built is already there. No row is written.
 * The upgrade bounds its wait for a lock and sets it back to the default as its last statement. The
@@ -30,6 +31,7 @@ from core.models.core import UserApiKey
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w4_key_tried_at_20261203", "messages_chat_created_index_20261203"
+CHILD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's revision, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 COLUMN = "check_tried_at"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -71,18 +73,32 @@ def _revisions() -> dict:
     return revisions
 
 
+def _ancestors(revisions: dict, revision: str) -> set:
+    seen, todo = set(), [revision]
+    while todo:
+        for parent in _parents(revisions.get(todo.pop())):
+            if parent not in seen:
+                seen.add(parent)
+                todo.append(parent)
+    return seen
+
+
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_prd289_w1_and_is_the_one_head_both_pins_name():
+def test_the_revision_chains_onto_the_messages_chat_index_and_sits_under_the_one_head():
     module = _module()
     assert (module.revision, module.down_revision) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    # PRD-288 Wave 3 chained its revision onto this one (tests/test_prd288_w3_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
-    assert heads == {REVISION}
+    assert len(heads) == 1
+    (head,) = heads
+    assert head == REVISION or REVISION in _ancestors(revisions, head)
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert REVISION in single_head and f'EXPECTED_HEAD = "{head}"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")

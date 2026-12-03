@@ -32,7 +32,7 @@
 
 A **module** is something a workspace switches on and then sees in its menu. It has one id, one version and one manifest. The module host is the part of Automatos that reads manifests, keeps the list of modules an install knows, and answers one question: may this workspace use this module?
 
-The requirement is [PRD-288](../PRDS/PRD-288-MODULES.md). This page describes what its first two waves built.
+The requirement is [PRD-288](../PRDS/PRD-288-MODULES.md). This page describes what its first three waves built.
 
 ## What works today, and what does not
 
@@ -40,7 +40,8 @@ The requirement is [PRD-288](../PRDS/PRD-288-MODULES.md). This page describes wh
 |---|---|
 | Works | An operator adds a module's package. Every workspace sees it under Settings → Modules, with its state. A workspace manager switches it on and off. A module that is on gets a section in the menu and a page of its own, and a server key if its manifest asks for one. |
 | Works | Core can load built-in code: routes, pages, job handlers and tables of a module's own, compiled into the install (see [Built-in code](#built-in-code)). No built-in module ships in core. |
-| Not yet | Nothing reads inside a module's files. A module's agents, Playbooks and packs are stored and listed, not installed into the workspace. A module has no records. |
+| Works | A module made only of data parts keeps records (see [Records](#records)) and ships pages described in JSON (see [Described pages](#described-pages)). A workspace manager can keep the workspace's own version of such a page (see [A workspace's own version of a page](#a-workspaces-own-version-of-a-page)). |
+| Not yet | A module's agents, Playbooks and packs are stored and listed, not installed into the workspace. Automatos Go does not draw a described page. A page cannot show data from a connected tool, and an action cannot run an agent or a Playbook. |
 
 ## Three states
 
@@ -205,6 +206,198 @@ def register(host):
 
 Core is tested without built-in code: nothing loads it unless the setting names it, a test fails when a file of core imports the built-in folder, and the jobs that test core delete that folder first.
 
+## Records
+
+A module made of data parts can keep records. It ships no table and no SQL: every module's records live in one table, `module_records`, with the module's id and the type's name on each row.
+
+### Declaring types
+
+A `records` data part's files each declare types and actions:
+
+```json
+{
+  "format": "automatos-records/v1",
+  "types": [
+    {
+      "name": "incident", "label": "Incident", "title": "summary",
+      "keys": {"read": "read", "change": "manage"},
+      "keep_days": 30, "remove_after_days": 730,
+      "fields": [
+        {"name": "summary", "label": "Summary", "type": "text", "required": true},
+        {"name": "status", "label": "Status", "type": "choice", "choices": ["open", "closed"], "required": true},
+        {"name": "reporter", "label": "Reporter", "type": "text", "sensitive": true}
+      ]
+    }
+  ],
+  "actions": [
+    {"name": "close", "label": "Close", "type": "incident", "set": {"status": "closed"}, "confirm": "Close this incident?"}
+  ]
+}
+```
+
+- **Names.** A type, a field and an action are each named by a lower-case letter, then up to 31 lower-case letters, digits or underscores. Each name is used once in the module, across all its records files. A label is 1 to 60 characters.
+- **`title`** names a `text` field of the type: what a list and a link show for one record.
+- **`keys`** names the permission key a role must hold to read the type and to change it. The defaults are `read` and `manage`. Each must be a name the manifest's `permissions` lists.
+- **`evidence`** is false when left out. A page that shows an evidence type is locked unless it says otherwise.
+- **Caps.** 30 types and 30 actions in a module, 40 fields in a type.
+- **An action** is a declared change to one record: it names a type, the fields it sets, optionally the key it needs (the type's change key when left out) and a sentence to confirm. It does nothing else.
+- **A records file that breaks a rule** is refused when the package's files are added. The refusal names the file and the name that broke the rule.
+
+| Field type | Holds |
+|---|---|
+| `text` | Up to 500 characters |
+| `long_text` | Up to 20,000 characters |
+| `number` | A number |
+| `boolean` | True or false |
+| `date` | `YYYY-MM-DD` |
+| `datetime` | ISO 8601 with an offset, kept in UTC |
+| `choice` | One of its `choices`: 1 to 50, each 1 to 60 characters |
+| `record` | The id of a record of the type its `of` names, in the same module and workspace |
+
+A field is optional unless it says `required`. A field marked `sensitive` is covered below.
+
+### What is checked, and what an upgrade does
+
+- **A record is checked when it is written,** against the type as the installed package declares it: no field the type lacks, every required field present, every value of its field's type, and at most `MODULE_RECORD_MAX_BYTES` as JSON.
+- **An upgrade never rewrites a record.** A read serves the fields the installed version declares whose stored values still fit. What no longer fits is kept and not served.
+- **Switching a module off keeps every record.** Switched on again, the module shows them all.
+- **Erasing a workspace** removes its records, and the workspace's own export holds them. A workspace move leaves a module's records behind, as it leaves which modules are on.
+
+### Who may read and change
+
+| Caller | Read | Change (make, change, delete, run an action) |
+|---|---|---|
+| A member | The module is present, allowed and on here (read-only counts), and their role holds the type's read key | The module is on and not read-only, and their role holds the type's change key. For an action, the action's key |
+| A workspace manager (owner or admin) | Also when the module is switched off, not present or not allowed: the records are the workspace's | As a member |
+| The module's own key | Scope `records:read`, its own module's records only, in its own workspace | Scope `records:write`. The key's gate refuses it while the module is not on, and refuses its writes while the module is read-only |
+| Any other server key | Refused | Refused |
+
+- **A sensitive field's value** is served to a caller who may change the type, to a manager's export and to the module's own key. For anyone else it is left out of the record and named in its `withheld` list.
+- **A caller who may change a type but not read it** gets the record back with its data withheld: the record's id, type and times, and every field named in `withheld`.
+- **Every write leaves an audit row** in the same transaction: who (a person, or the module by its key), the module's id, the type, the record's id, what was done and the names of the fields it changed. Never a value. A write whose audit row cannot be written does not happen.
+- **A refusal** is a 404 for a module, a type, an action or a record that is not there; a 403 with a sentence when the role or key does not allow it; a 409 with the reason while the module's state forbids the write; a 422 naming the field when the data breaks the type.
+
+### Keeping and removing
+
+- A record younger than its type's `keep_days` cannot be deleted: not one at a time, not by deleting the module's data. The refusal names the rule and the day it ends. Erasing the whole workspace still removes it.
+- A record older than its type's `remove_after_days` is removed by a daily job. It leaves one audit row for each workspace, module and type, saying how many.
+- Both are 1 to 36,500 days. When both are set, `remove_after_days` is not less than `keep_days`.
+
+### Routes
+
+All under `/api/modules/{module_id}`.
+
+| Route | What it does |
+|---|---|
+| `GET /records` | The module's types and actions as this caller may use them, whether anything may be written (`writable`, with a `reason`) and when the records were last exported |
+| `GET /records/{type}` | A page of records: `limit` (1 to 100, 25 when left out), `cursor`, `sort` (a `text`, `number`, `date` or `datetime` field, or `created_at`), `order`, and filters as `where.<field>=<value>` on `choice`, `boolean`, `record` and `text` fields |
+| `GET /records/{type}/count` | `{count}`, with the same filters |
+| `POST /records/{type}` | Makes a record from `{data}` |
+| `GET /records/{type}/{record_id}` | One record |
+| `PATCH /records/{type}/{record_id}` | Changes the fields in `{data}`; a null removes an optional field. The whole record is checked again |
+| `DELETE /records/{type}/{record_id}` | Removes it |
+| `POST /records/{type}/{record_id}/actions/{action}` | Runs a declared action on the record |
+| `POST /records-export` | Body `{cursor?}`. The module's records in this workspace, for a manager, at most 500 at a time in a fixed order; `cursor` continues, and a cursor from another export is refused. The last page marks the export as taken |
+| `DELETE /records` | Deletes every record of the module in this workspace |
+
+### Export, and deleting a module's data
+
+- **The export** answers `{module, version, exported_at, types, records, next_cursor}`. It holds every record as it is stored, sensitive values included. The server remembers when an export started, and a cursor from another export is refused. The answer with no `next_cursor` marks the export as taken.
+- **`DELETE /records`** is for the workspace's owner, who has just signed in again, and who has taken an export that finished after the newest change to any of the module's records here. Otherwise it is refused with the reason.
+- It works in any state of the module. It deletes records only: never an audit row, and never a record its type's `keep_days` still holds. The answer is `{deleted, kept}`.
+- Settings → Modules offers the export, and, to the owner, the delete after an export.
+
+### What the module's own key may do
+
+The key's scopes are the manifest's `scopes`. Two of them concern records:
+
+| Scope | Allows |
+|---|---|
+| `records:read` | Reading the module's own records, in its own workspace |
+| `records:write` | Making, changing and deleting them, and running its actions |
+
+## Described pages
+
+A module can ship pages as data. A `screens` part of form `data` lists its pages as a built-in part does, and each page names a document, one of the part's files:
+
+```json
+{"socket": "screens", "form": "data",
+ "files": [{"path": "pages/incidents.json", "sha256": "…"}],
+ "pages": [{"id": "incidents", "path": "", "label": "Incidents", "menu": true, "document": "pages/incidents.json"}]}
+```
+
+```json
+{
+  "format": "automatos-page/v1",
+  "components": [
+    {"id": "root", "component": "Stack", "children": ["counts", "open"]},
+    {"id": "counts", "component": "Tiles", "tiles": [
+      {"label": "Open", "type": "incident", "where": {"status": "open"}},
+      {"label": "All", "type": "incident"}]},
+    {"id": "open", "component": "RecordList", "type": "incident",
+     "columns": ["summary", "status"], "filters": ["status"], "open": "incident", "create": "new-incident"}
+  ]
+}
+```
+
+- **A document is a flat list** of 1 to 40 components. Each has an `id` (a lower-case letter, then up to 31 lower-case letters, digits or hyphens, used once) and a `component` from the catalogue. A container names its `children` by id. Exactly one component has the id `root`, and every other one is a child of exactly one container: no loop, nothing left over.
+- **`document`** is the path of one of the part's files. Every file of the part is the document of exactly one page. Ids and paths follow the same rules as a built-in page's, once in the manifest across both kinds. A module may have both kinds, in different parts.
+- **The row, the menu and presence** treat a described page as a built-in one. A data part is present when its files are stored.
+- **`open`, `create` and `then`** name a page of the same module by its id. The record a page shows is named by `?record=<id>` on the page's own address.
+
+### The catalogue
+
+The catalogue is `automatos-catalogue/v1`. Core owns it, and a page may use nothing else.
+
+| Component | Properties | What it draws |
+|---|---|---|
+| `Stack` | `children` (1 to 20) | Its children, top to bottom |
+| `Columns` | `children` (2 or 3) | Its children side by side; one under another on a narrow screen |
+| `Heading` | `text` (1 to 120 characters) | A heading |
+| `Text` | `text` (1 to 2,000) | A paragraph |
+| `Tiles` | `tiles` (1 to 8), each `{label, type, where?}` | One count for each tile: how many records of the type match |
+| `RecordList` | `type`, `columns` (1 to 8 fields), `filters?` (up to 6 `choice` or `boolean` fields), `where?`, `of?`, `sort?` (`{by, order}`), `open?`, `create?` | A table of the type's records with its filters and a pager. A row opens the page `open` for that record. A button opens the page `create` |
+| `Record` | `type`, `fields` (1 to 40) | The fields of the record the address names |
+| `RecordForm` | `type`, `fields` (1 to 40), `then?` | A form. It makes a record when the address names none, and changes the one it names. After saving it opens the page `then` |
+| `Timeline` | `type`, `at`, `title`, `body?`, `of?` | The type's records as dated entries, newest first |
+| `Button` | `label`, and either `action` or `open` | Runs the action on the record the address names, after its sentence to confirm; or opens a page |
+
+`where` maps a field of the type to the value it must equal. `of` names a `record` field of the type: only the records whose field is the record the address names are shown.
+
+### What is refused
+
+- A property the catalogue entry does not list, at any depth. There are no expressions, no functions, no addresses outside the module and no HTML. Text is plain text.
+- A page that names a type, a field, an action or a page the module does not have; a filter on a field that is not `choice` or `boolean`; a `sort` on a field that cannot be ordered; a `where` value that does not fit its field.
+- These are checked when `PUT /api/modules/{module_id}/package` arrives with every file the manifest lists, and again whenever a workspace saves a version. The refusal says what broke. A package with no files yet is checked when they come.
+
+### How the page is drawn
+
+The page at `/m/<namespace>/<slug>/<path>` reads `GET /api/modules/{module_id}/pages/{page_id}` and draws the document with one component for each catalogue entry, inside `MainLayout`, so inside whichever theme is active. It uses the shared components and theme tokens only, and adds no theme slot. The records it shows are read by the viewer's own keys. A document the browser cannot read is refused whole, with one plain sentence: half a page is never drawn. Nothing is read from the browser's own storage at page load.
+
+**Automatos Go does not draw described pages yet.** Discovery lists the capabilities `module_records` and `module_pages`, and the routes answer a phone's sign-in as they answer a browser's. Drawing the page natively is Go's own work.
+
+## A workspace's own version of a page
+
+The document a module ships is the page's **default**. A workspace may keep its own version of a page, and then that one is shown.
+
+| Route | What it does |
+|---|---|
+| `GET /api/modules/{module_id}/pages/{page_id}` | The page as this caller sees it: its document, `source` (`default` or `workspace`), `locked`, `can_change`, `needs_approval`, `default_digest`, `newer_default`, `stale` and `waiting` |
+| `PUT /api/modules/{module_id}/pages/{page_id}/version` | Saves the workspace's version from `{document, note?}` |
+| `DELETE /api/modules/{module_id}/pages/{page_id}/version` | Back to the default, in one action. A version that was waiting goes too |
+| `GET /api/modules/{module_id}/pages/{page_id}/compare?against=default` | The workspace's version beside the default, with the changes by component id. `against=waiting` puts what is shown beside the version that waits |
+| `POST /api/modules/{module_id}/pages/{page_id}/versions/{version_id}/approve`, and `/refuse` | Answers a version that waits |
+
+- **Who reads a page:** a caller who may use the module.
+- **Who changes a page:** a workspace manager, while the module is on and not read-only and the page is not locked.
+- **By hand.** A manager sees "Change this page" on a page that can be changed: the columns and filters of a list, the tiles, the order of the page's parts, adding a part from the catalogue and removing one. Then save, compare with the default, or go back to the default.
+- **By asking Auto.** Auto has two tools: one reads a page (its document, the catalogue, and the module's types and actions), one saves a workspace's version. The second is for a workspace manager, asks before it saves, and runs the same checks as the route, so Auto can place only what is in the catalogue.
+- **A version is a page document and nothing else.** It has nowhere to put a record type, a permission key or an action. A request that tries is refused as a document with a key the format does not have.
+- **Every save is a new row.** The last one is shown and the earlier ones are kept.
+- **An upgrade never overwrites a version.** Each version remembers the digest of the default it was made from. When the installed default's digest differs, `newer_default` is true: the page says so and offers the comparison. When a version no longer fits the module after an upgrade (it names a field the type lost), the default is shown, `stale` says why, and the version is kept.
+- **Locked pages.** A page is locked when its default document says `"locked": true`, or when it says nothing and shows a record type marked `evidence`. A module unlocks such a page only by saying `"locked": false`. A locked page has no workspace version: saving one is refused.
+- **Approval on an enterprise install.** Where the edition says page changes need approval, a saved version waits. Until another manager approves it, everyone sees what was shown before. The person who saved it cannot approve it. Refusing drops it. The approver sees it beside what is shown now. The approval is answered on the page itself, not in the Command Center's approvals. On the other editions a saved version is shown at once and `needs_approval` is false.
+
 ## Settings
 
 | Setting | What it does |
@@ -212,3 +405,5 @@ Core is tested without built-in code: nothing loads it unless the setting names 
 | `BUILT_IN_MODULES` | The built-in packages this install loads, separated by commas. Empty by default |
 | `MODULE_PACKAGE_MAX_BYTES` | The most a package may hold: its manifest and its files together |
 | `MODULES_CONTACT` | The sentence shown under "Ask for it" |
+| `MODULE_RECORD_MAX_BYTES` | The most one record may hold, as JSON. 64 KiB by default |
+| `MODULE_RECORD_RETENTION_INTERVAL_SECONDS` | How often the job runs that removes records older than their type's `remove_after_days`. One day by default |

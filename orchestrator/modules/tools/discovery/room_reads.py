@@ -94,6 +94,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_search_packages", "platform_get_skill_content", "platform_load_skill",
     # settings: reads; members: one-off changes the gates judge on the asker
     "platform_get_autonomy_level", "platform_get_power_mode", "platform_list_channels", "platform_get_widget_config",
+    "platform_read_module_page",
     "platform_list_members", "platform_invite_member", "platform_set_member_role", "platform_remove_member",
     "platform_list_system_settings", "platform_list_api_keys",
     "platform_get_auto_reporting_prefs",
@@ -182,6 +183,7 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_save_approved_brand_kit", "platform_add_social_topics", "platform_update_onboarding",
     "platform_field_inject", "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
+    "platform_change_module_page",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

@@ -498,7 +498,12 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # index — user_api_keys.check_tried_at; the guard follows it.
     key_tried = (versions / "prd287_w4_key_tried_at_20261203.py").read_text()
     assert 'down_revision = "messages_chat_created_index_20261203"' in key_tried
-    assert 'EXPECTED_HEAD = "prd287_w4_key_tried_at_20261203"' in guard
+    # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto PRD-287
+    # Wave 4's revision — module_records, page_documents and two export times on workspace_modules; the guard
+    # follows it.
+    records = (versions / "prd288_w3_records_and_pages_20261203.py").read_text()
+    assert 'down_revision = "prd287_w4_key_tried_at_20261203"' in records
+    assert 'EXPECTED_HEAD = "prd288_w3_records_and_pages_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

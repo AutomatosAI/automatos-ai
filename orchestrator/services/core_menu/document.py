@@ -5,8 +5,8 @@ caller may see (``gates``), a group with none left not sent; then one section fo
 caller may see (``services.module_host.visible.visible_modules``), in the order given. Then
 ``footer``: Docs, and Settings for a system admin.
 
-A module's section holds one entry for each of its pages whose ``menu`` is true, in the manifest's
-order (§10.4): its id ``<module id>/<page id>``, the page's label, no description, the page's href
+A module's section holds one entry for each of its pages whose ``menu`` is true, built-in or
+described alike, in the manifest's order (§10.4, §11.5): its id ``<module id>/<page id>``, the page's label, no description, the page's href
 (``ids.page_href``) and ``match`` that href alone. The browser's resolver lets the longest match
 win (``frontend/lib/menu/active.ts``), so, when the module's own page (the one with the empty path)
 has an entry, it is active on every path under it that no other entry of the section claims; when
@@ -69,7 +69,7 @@ def _own_entry(module: VisibleModule) -> Dict[str, Any]:
 
 
 def _page_entry(module: VisibleModule, page: Page) -> Dict[str, Any]:
-    """One of the module's built-in pages, as its menu entry (§10.4)."""
+    """One of the module's pages, built-in or described, as its menu entry (§10.4, §11.5)."""
     href = page_href(module.id, page.path)
     return {
         "id": f"{module.id}{PAGE_ENTRY_SEPARATOR}{page.id}",

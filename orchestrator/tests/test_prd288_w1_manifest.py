@@ -205,8 +205,9 @@ MEANING_REFUSALS: Dict[str, Tuple[Callable[[Dict[str, Any]], None], str, Tuple[s
     # scopes
     "a scope core cannot give": (_set(BODY + ("scopes",), ["admin:everything"]), "scope",
                                  ("bundle.module.scopes[0]", '"admin:everything"')),
-    "a records scope before its routes (D15)": (_set(BODY + ("scopes",), ["records:write"]), "scope",
-                                                ('"records:write"',)),
+    # The records scopes arrived with their routes in Wave 3 (D44); audit, approvals and notify have not yet.
+    "an audit scope before its routes (D15)": (_set(BODY + ("scopes",), ["audit:write"]), "scope",
+                                               ('"audit:write"',)),
     "a scope twice": (_set(BODY + ("scopes",), [TASKS_WRITE, TASKS_WRITE]), "scope",
                       ("bundle.module.scopes[1]", f'"{TASKS_WRITE}"')),
 }
