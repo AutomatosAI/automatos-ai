@@ -79,9 +79,10 @@ def test_the_agents_name_is_cut_to_a_named_length(world, db_session, seed_worksp
     from tests.helpers_prd287_w4_moves import add_agent
 
     ws = uuid.UUID(seed_workspace())
-    long_name = add_agent(db_session, ws, "Long " * 80, "openai", "gpt-5")
+    name = ("Long " * 40).strip()  # 199 characters: over the cut, inside what the agents table holds
+    long_name = add_agent(db_session, ws, name, "openai", "gpt-5")
     reason = _show({"provider": "openai", "agent_id": long_name.id}, db_session, ws)["key_card"]["reason"]
-    assert reason == f"So {('Long ' * 80).strip()[: AGENT_NAME_MAX - 1].rstrip()}… can run on gpt-5."
+    assert reason == f"So {name[: AGENT_NAME_MAX - 1].rstrip()}… can run on gpt-5."
     assert len(reason) <= REASON_MAX
 
 

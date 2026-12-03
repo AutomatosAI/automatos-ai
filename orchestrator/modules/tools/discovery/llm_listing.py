@@ -180,8 +180,8 @@ def list_llms(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[st
     query, ordered = _query(db, read, filters)
     total = query.count()
     models = ordered.limit(limit).all()
-    choices, installed = catalog_read.judged(db, workspace_id, read, models)
-    lines = [model_line(_model_to_out(m, installed, read.callable_slugs, choices[m.id])) for m in models]
+    choices = catalog_read.judged(db, workspace_id, read, models)
+    lines = [model_line(_model_to_out(m, read.callable_slugs, choices[m.id])) for m in models]
     answer = _answer(read, lines, total, limit)
     if params.get("what_a_key_would_add") or (total == 0 and not _narrowed(filters)):
         closed = closed_providers(db, workspace_id, read)

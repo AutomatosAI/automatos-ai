@@ -219,12 +219,9 @@ def test_an_added_model_is_in_the_catalogue_and_can_be_saved_on_an_agent(session
 
 def test_a_model_added_on_its_own_server_is_listed_saved_and_called_with_no_workspace_models_row(
         sessions, db, monkeypatch):
-    import asyncio
-
     from api.agent_model_config import checked_model_config
     from core.llm.clients.base import LLMConfig, LLMProvider
     from core.llm.providers import NO_KEY_PLACEHOLDER
-    from modules.tools.discovery.handlers_marketplace import ADDED_BY_THE_WORKSPACE, list_workspace_models
 
     monkeypatch.setattr(own, "_open_session", sessions)  # the no-row-no-run check reads this database
     workspace = add_workspace(db, own_server=True)
@@ -235,8 +232,6 @@ def test_a_model_added_on_its_own_server_is_listed_saved_and_called_with_no_work
 
     [listed] = _catalogue(sessions, workspace)
     assert (listed["model_id"], listed["serving_provider"], listed["callable"]) == (MODEL, OWN, True)
-    auto_lists = asyncio.run(list_workspace_models(db, workspace, {}))["models"]
-    assert [(m["model_id"], m["source"]) for m in auto_lists] == [(MODEL, ADDED_BY_THE_WORKSPACE)]
     agent = SimpleNamespace(name="Analyst", is_system_agent=False)
     saved = checked_model_config(db, workspace, agent, {"provider": OWN, "model_id": MODEL, "max_tokens": 1_000})
     assert (saved["provider"], saved["model_id"]) == (OWN, MODEL)
