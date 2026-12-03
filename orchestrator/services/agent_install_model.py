@@ -230,7 +230,7 @@ def _why(bar: Reason) -> str:
 
 
 def _on_fallback(twin: Any, bar: Reason, template: Route) -> ModelOutcome:
-    why = _why(bar).format(provider=provider_label(template[0]), sentence=bar.message)
+    why = _why(bar).format(provider=provider_label(template[0]), sentence=bar.message or "").strip()
     message = ON_FALLBACK.format(route=route_words(twin.serving_provider, twin.model_id),
                                  via=provider_label(twin.serving_provider), why=why)
     return ModelOutcome(code=CODE_TEMPLATE_MODEL_ELSEWHERE, provider=twin.serving_provider, model_id=twin.model_id,
