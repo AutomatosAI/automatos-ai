@@ -243,3 +243,18 @@ def test_in_the_hosted_edition_bringing_in_past_the_plan_is_refused_before_anyth
     assert "2 more agents" in refused.value.refusal["message"]
     assert module_items.source_agents(db, crew.id) == {}
     assert db.query(WorkflowTemplate).filter(WorkflowTemplate.owner_id == crew.id).count() == 0
+
+
+def test_a_skill_name_the_workspace_already_holds_refuses_the_switch_and_nothing_changes(db, ws, auto, crew):
+    from services.module_host.module_skills import NAME_TAKEN
+
+    db.add(Skill(name="watch-handover", skill_type="cognitive", workspace_id=ws, is_active=True))
+    db.commit()
+
+    with pytest.raises(switching.SwitchRefused) as refused:
+        _on(db, ws, crew)
+
+    assert refused.value.message == switching.CANNOT_BRING.format(
+        module=crew.id, reason=NAME_TAKEN.format(name="watch-handover"))
+    assert (len(b.copies(db, ws, crew.id)), len(module_items.source_agents(db, crew.id))) == (0, 0)
+    assert _audits(db, ws, crew.id, switching.SWITCHED_ON) == []

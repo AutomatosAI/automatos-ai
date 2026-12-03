@@ -10,8 +10,10 @@ It is given (``agent_skills``) to each agent its ``agents`` key names: the works
 document with that externalId, and, for ``auto``, the workspace's own Auto.
 
 Switching on again adds nothing twice: a skill is found by workspace, source, module and name, and an agent that
-already has it keeps its link. A skill the workspace has is never overwritten by a newer package. Rows are flushed,
-never committed: the switch's transaction commits them.
+already has it keeps its link. A skill the workspace has is never overwritten by a newer package. A workspace's skill
+names are unique (``uq_skills_workspace_id_name``): a name another of the workspace's skills holds refuses the switch
+(``SourceRefused``, ``NAME_TAKEN``) before the row is written, so the switch rolls back with a sentence. Rows are
+flushed, never committed: the switch's transaction commits them.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent, Skill, agent_skills
 from core.models.marketplace_plugins import WorkspaceEnabledSkill
+from services.marketplace_bundles.module_items import SourceRefused
 from services.module_host.brings import AUTO, Brought, ModuleSkill
 
 MODULE_SOURCE = "module"
@@ -30,6 +33,8 @@ MODULE_KEY = "module"
 SKILL_TYPE = "cognitive"
 DEFAULT_VERSION = "1.0.0"
 SKILL_VERSION_MAX = 20
+NAME_TAKEN = ("This workspace already has a skill called {name}. Rename or remove that skill, then switch the "
+              "module on.")
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,8 @@ def _skill_row(db: Session, workspace_id: Any, module_id: str, skill: ModuleSkil
     found = module_skill(db, workspace_id, module_id, skill.name)
     if found is not None:
         return found, False
+    if db.query(Skill.id).filter(Skill.workspace_id == workspace_id, Skill.name == skill.name).first() is not None:
+        raise SourceRefused(NAME_TAKEN.format(name=skill.name))
     row = Skill(
         name=skill.name, description=skill.description, skill_type=SKILL_TYPE, category=skill.category,
         tags=list(skill.tags) if skill.tags is not None else None, prompt_template=skill.text,
@@ -105,4 +112,4 @@ def _give(db: Session, skill: Skill, agents: List[Agent]) -> Tuple[int, ...]:
     return tuple(new)
 
 
-__all__ = ["GivenSkill", "MODULE_KEY", "MODULE_SOURCE", "give_skills", "module_skill"]
+__all__ = ["GivenSkill", "MODULE_KEY", "MODULE_SOURCE", "NAME_TAKEN", "give_skills", "module_skill"]
