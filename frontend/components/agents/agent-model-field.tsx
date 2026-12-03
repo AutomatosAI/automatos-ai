@@ -1,10 +1,11 @@
 'use client'
 
 /**
- * PRD-287 §4.4 (US-303) — the model part of the three agent screens (create, the configure popup
- * and the configure page): the closed field, saving the same `{ model_id, provider }` pair through
- * the screen's own save. A session agent has no field: its model is set where the session runs,
- * so one line stands in its place.
+ * PRD-287 §4.4 (US-303), PRD-290 §4.4 — the model part of the agent page's Model tab: the closed
+ * field, writing the `{ model_id, provider }` pair to the page's settings form, which the page's Save
+ * sends. A session agent has no field: its model is set where the session runs, so one line stands in
+ * its place. A viewer gets the field locked (`ModelField`'s `disabled`): it shows the model and who
+ * pays, with no chevron and no popup mounted.
  */
 import { Label } from '@/components/ui/label'
 import { ModelField } from '@/components/models/model-field'
@@ -24,6 +25,8 @@ export interface AgentModelFieldProps {
   sessionAgent: boolean
   /** The screen's own setter for one model_config key. */
   onFieldChange: (key: AgentModelKey, value: string) => void
+  /** A viewer: the field shows the model and does not open its popup. */
+  readOnly?: boolean
 }
 
 /** The stored pair; the install's default while the agent names no model yet. */
@@ -32,7 +35,7 @@ export function agentModelValue(config: ModelValue | null | undefined): ModelVal
   return { model_id: LLM_DEFAULTS.model_id, provider: LLM_DEFAULTS.provider }
 }
 
-export function AgentModelField({ config, sessionAgent, onFieldChange }: AgentModelFieldProps) {
+export function AgentModelField({ config, sessionAgent, onFieldChange, readOnly = false }: AgentModelFieldProps) {
   if (sessionAgent) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="agent-model-session">
@@ -48,7 +51,7 @@ export function AgentModelField({ config, sessionAgent, onFieldChange }: AgentMo
   return (
     <div className="space-y-2">
       <Label>{AGENT_MODEL_LABEL}</Label>
-      <ModelField label={AGENT_MODEL_LABEL} purpose="agent" value={agentModelValue(config)} onChange={pick} />
+      <ModelField label={AGENT_MODEL_LABEL} purpose="agent" value={agentModelValue(config)} onChange={pick} disabled={readOnly} />
     </div>
   )
 }

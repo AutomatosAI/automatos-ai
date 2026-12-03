@@ -1,19 +1,25 @@
 /**
  * PRD-274 Wave 4 — the "Memory profile" choice of a saved agent, under its runtime profile on the
- * Model tab of its configuration modal.
+ * agent page's Model tab.
  *
  * The picker lists the profiles `GET /api/v1/memory/profiles` answers, by name, with General when
  * the list does not hold it. An agent with no `configuration.memory_profile` follows its workspace
- * until a person picks one; the pick rides the form, so the modal's existing save sends
+ * until a person picks one; the pick rides the page's settings form, so the page's Save sends
  * `memory_profile` only then, beside everything it already sent.
  *
  * The <Select> is mocked as a native <select> (Radix's listbox needs pointer capture and
- * scrollIntoView, which jsdom does not implement). The hosted edition is used so it is the only
- * select on the page: the local-only Runtime group has selects of its own.
+ * scrollIntoView, which jsdom does not implement). The agents here run on an API model, so it is the
+ * only select on the tab: a session agent's fields have selects of their own.
+ *
+ * PRD-290: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
  */
-import { useState, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react'
+
+import {
+  loadModelTab, renderModelTab, unloadModelTab, lastSavedConfiguration, DEFAULT_AGENT_ID, type LoadedModelTab, type RenderedModelTab,
+} from '@/components/agents/page/tabs/model/__tests__/model-tab-stand-in'
 
 type WrapperProps = { children?: ReactNode }
 type MockSelectProps = WrapperProps & { value: string; onValueChange: (value: string) => void; disabled?: boolean }
@@ -30,7 +36,7 @@ vi.mock('@/components/ui/select', () => ({
   SelectItem: ({ value, children }: WrapperProps & { value: string }) => <option value={value}>{children}</option>,
 }))
 
-const AGENT_ID = 7
+const AGENT_ID = DEFAULT_AGENT_ID
 const PROFILES_PATH = '/api/v1/memory/profiles'
 
 type Detail = Record<string, unknown>
@@ -55,54 +61,26 @@ function apiMock(saved: Detail, profiles: Detail | Error) {
   })
 }
 
-async function load(request: ReturnType<typeof apiMock>) {
-  vi.resetModules()
-  vi.doMock('@/lib/auth-edition', () => ({ authEdition: 'saas', isLocal: false, isSaaS: true }))
-  vi.doMock('@/lib/api-client', () => ({ apiClient: { request } }))
-  const runtime = await import('../runtime-section')
-  const { ConfiguredAgentContext } = await import('../configured-agent-context')
-  return { ...runtime, ConfiguredAgentContext }
-}
+const load = (request: ReturnType<typeof apiMock>) => loadModelTab(request)
 
 afterEach(() => {
-  vi.doUnmock('@/lib/auth-edition')
-  vi.doUnmock('@/lib/api-client')
-  vi.resetModules()
+  cleanup()
+  unloadModelTab()
   vi.restoreAllMocks()
 })
 
-type Loaded = Awaited<ReturnType<typeof load>>
+/** Session mode is off, as on a hosted install: the Runtime choice is not drawn. */
+const HOSTED = { on: false, failed: false }
 
-/**
- * The modal's own wiring, in miniature (as in session-tool-groups.test.tsx): form state seeded
- * from the saved configuration, every edit through `onChange(field, value)`, and the save
- * fragment from `runtimeConfiguration(normalizeRuntimeFields(form))`, which is what handleSave
- * spreads into the `configuration` it sends with `PUT /api/agents/{id}`.
- */
-function renderForm(mod: Loaded, configuration: Detail) {
-  const onSave = vi.fn()
-  function Form() {
-    const [form, setForm] = useState<Detail>(() => ({ ...mod.runtimeFieldsFromConfiguration(configuration) }))
-    return (
-      <mod.ConfiguredAgentContext.Provider value={AGENT_ID}>
-        <mod.RuntimeSection
-          value={mod.normalizeRuntimeFields(form)}
-          onChange={(field, value) => setForm((prev) => ({ ...prev, [field]: value }))}
-        />
-        <button type="button" onClick={() => onSave(mod.runtimeConfiguration(mod.normalizeRuntimeFields(form)))}>
-          save
-        </button>
-      </mod.ConfiguredAgentContext.Provider>
-    )
-  }
-  render(<Form />)
-  return onSave
+/** The Model tab of the saved agent, on the page's settings form (see model-tab-stand-in.tsx). */
+function renderForm(mod: LoadedModelTab, configuration: Detail) {
+  return renderModelTab(mod, { configuration, sessionMode: HOSTED })
 }
 
-/** Press the form's save and return the configuration fragment it sent. */
-function save(onSave: ReturnType<typeof renderForm>) {
+/** Press the page's save and return the configuration fragment it sent. */
+function save(page: RenderedModelTab) {
   fireEvent.click(screen.getByRole('button', { name: 'save' }))
-  return onSave.mock.calls[onSave.mock.calls.length - 1][0]
+  return lastSavedConfiguration(page)
 }
 
 const picker = () => screen.getByRole('combobox') as HTMLSelectElement
@@ -174,7 +152,7 @@ describe('Memory profile: what it lists and shows', () => {
   })
 })
 
-describe('Memory profile: saving through the existing save', () => {
+describe("Memory profile: saving through the page's Save", () => {
   it('choosing a profile adds exactly memory_profile to what the save already sends', async () => {
     const mod = await load(apiMock({ configuration: API_AGENT }, { profiles: [CUSTOMER, INCIDENT], enabled: true }))
     const onSave = renderForm(mod, API_AGENT)
@@ -182,7 +160,7 @@ describe('Memory profile: saving through the existing save', () => {
     fireEvent.change(picker(), { target: { value: 'customer' } })
     expect(shownName()).toBe('Customer')
     expect(screen.getByTestId('memory-profile-help')).toHaveTextContent('For an agent that serves one customer at a time.')
-    const before = mod.runtimeConfiguration(mod.runtimeFieldsFromConfiguration(API_AGENT))
+    const before = mod.runtime.runtimeConfiguration(mod.runtime.runtimeFieldsFromConfiguration(API_AGENT))
     expect(save(onSave)).toEqual({ ...before, memory_profile: 'customer' })
   })
 
@@ -232,7 +210,7 @@ describe('Memory profile: back to the workspace default', () => {
     expect(screen.queryByText('For an agent that serves one customer at a time.')).not.toBeInTheDocument()
     const sent = save(onSave)
     expect(sent).toHaveProperty('memory_profile', null)
-    expect(sent).toEqual({ ...mod.runtimeConfiguration(mod.runtimeFieldsFromConfiguration(WITH_CUSTOMER)), memory_profile: null })
+    expect(sent).toEqual({ ...mod.runtime.runtimeConfiguration(mod.runtime.runtimeFieldsFromConfiguration(WITH_CUSTOMER)), memory_profile: null })
   })
 
   it('an agent with none that picks it again sends no key', async () => {

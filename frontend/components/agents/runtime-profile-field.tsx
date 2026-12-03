@@ -1,17 +1,17 @@
 'use client'
 
 /**
- * PRD-274 — the "Runtime profile" choice of a saved agent, Full or Lean, on the Model tab of its
- * configuration modal, under the Runtime group. Both editions: the Runtime group above it is
- * local only, this is not.
+ * PRD-274 — the "Runtime profile" choice of a saved agent, Full or Lean, on the agent page's Model
+ * tab, whatever the runtime and in every edition (the Runtime choice above it is drawn only while
+ * session mode is on; this always is).
  *
- * The pick rides the form as `runtime_profile` (undefined until the person chooses), so the
- * modal's existing save sends `configuration.runtime_profile` only when they did, through
+ * The pick rides the page's settings form as `runtime_profile` (undefined until the person
+ * chooses), so the page's Save sends `configuration.runtime_profile` only when they did, through
  * `PUT /api/agents/{id}`, which merges it into the stored configuration.
  *
  * The saved profile, and whether the agent is a system agent, come from the saved agent's read
  * (`use-saved-agent.ts`). The choice stays disabled until that read answers, when it fails, and
- * for a system agent.
+ * for a system agent. A viewer (PRD-290 US-108) reads the profile as text.
  */
 
 import { Layers } from 'lucide-react'
@@ -30,6 +30,39 @@ import type { SavedAgentRead } from './use-saved-agent'
 
 const LABEL_ID = 'runtime-profile-label'
 const RADIO_NAME = 'runtime-profile'
+const NOT_KNOWN = '—'
+const READ_ONLY_CLASS = 'rounded-md border border-dashed border-border px-3 py-2 text-sm text-foreground'
+
+/** The shown profile's name, for a viewer. */
+function profileName(profile: RuntimeProfile | null): string {
+  return RUNTIME_PROFILE_OPTIONS.find((option) => option.id === profile)?.label ?? NOT_KNOWN
+}
+
+interface ProfileRadiosProps {
+  shown: RuntimeProfile | null
+  editable: boolean
+  onChoose: (profile: RuntimeProfile) => void
+}
+
+function ProfileRadios({ shown, editable, onChoose }: ProfileRadiosProps) {
+  return (
+    <div className="flex flex-wrap gap-4 text-xs" role="radiogroup" aria-labelledby={LABEL_ID}>
+      {RUNTIME_PROFILE_OPTIONS.map(({ id, label }) => (
+        <label key={id} className="flex items-center gap-2 text-foreground">
+          <input
+            type="radio"
+            name={RADIO_NAME}
+            value={id}
+            checked={shown === id}
+            disabled={!editable}
+            onChange={() => onChoose(id)}
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
 
 /** Why the choice cannot change right now; null while loading or when it can. */
 function lockedReason(agent: SavedAgentRead, saved: SavedRuntimeProfile | null): string | null {
@@ -51,11 +84,13 @@ interface RuntimeProfileFieldProps {
   /** the person's pick on the form; undefined until they choose */
   value: RuntimeProfile | undefined
   onChange: (profile: RuntimeProfile) => void
+  /** a viewer: the profile reads as text and cannot change */
+  readOnly?: boolean
 }
 
-export function RuntimeProfileField({ agent, value, onChange }: RuntimeProfileFieldProps) {
+export function RuntimeProfileField({ agent, value, onChange, readOnly = false }: RuntimeProfileFieldProps) {
   const saved = agent.status === 'ready' ? savedRuntimeProfile(agent.detail) : null
-  const editable = saved !== null && !saved.systemAgent
+  const editable = saved !== null && !saved.systemAgent && !readOnly
   const shown = shownProfile(saved, value)
   const reason = lockedReason(agent, saved)
   const choose = (profile: RuntimeProfile) => {
@@ -67,22 +102,14 @@ export function RuntimeProfileField({ agent, value, onChange }: RuntimeProfileFi
         <Layers className="h-4 w-4 text-[hsl(var(--agent))]" aria-hidden />
         <Label id={LABEL_ID} className="text-sm font-medium">{RUNTIME_PROFILE_LABEL}</Label>
       </div>
-      <div className="flex flex-wrap gap-4 text-xs" role="radiogroup" aria-labelledby={LABEL_ID}>
-        {RUNTIME_PROFILE_OPTIONS.map(({ id, label }) => (
-          <label key={id} className="flex items-center gap-2 text-foreground">
-            <input
-              type="radio"
-              name={RADIO_NAME}
-              value={id}
-              checked={shown === id}
-              disabled={!editable}
-              onChange={() => choose(id)}
-            />
-            <span>{label}</span>
-          </label>
-        ))}
-      </div>
-      {reason && (
+      {readOnly ? (
+        <p className={READ_ONLY_CLASS} data-testid="runtime-profile-read-only">
+          {profileName(shown)}
+        </p>
+      ) : (
+        <ProfileRadios shown={shown} editable={editable} onChoose={choose} />
+      )}
+      {reason && !readOnly && (
         <p className="text-xs text-muted-foreground" data-testid="runtime-profile-locked">
           {reason}
         </p>

@@ -5,12 +5,19 @@
  * nothing on the agent page had said so. The page now reads `session_tool_groups` and
  * `session_tool_gaps` from `GET /api/agents/{id}`, previews a new selection with `?groups=`, and
  * saves `configuration.session_tool_groups` only when the owner changed the boxes.
+ *
+ * PRD-290: moved from the configuration popup's wiring to the agent page's Model tab
+ * (`model-tab-stand-in.tsx`), with session mode on. The popup's create wizard had no agent and so no
+ * picker; the page always has its agent, so that case has no screen left to test.
  */
-import { useState } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 
-const AGENT_ID = 7
+import {
+  loadModelTab, renderModelTab, unloadModelTab, DEFAULT_AGENT_ID, type LoadedModelTab,
+} from '@/components/agents/page/tabs/model/__tests__/model-tab-stand-in'
+
+const AGENT_ID = DEFAULT_AGENT_ID
 const ALL_GROUPS = ['data', 'graph', 'documents', 'playbooks', 'reports', 'missions']
 
 const GROUPS = {
@@ -51,6 +58,8 @@ function apiMock(saved: Detail, previews: Record<string, Detail> = {}) {
   return vi.fn(async (path: string) => {
     if (path === '/api/v1/cli-hosts/health') return { registry: [], providers_online: [] }
     if (path === '/api/v1/cli-hosts/settings') return SETTINGS
+    if (path.startsWith('/api/v1/cli-hosts/workspace-check')) return { path: '/w', valid: true, errors: [], explorer_root: null, browsable: false, allowed: true, allowed_roots: ['/w'], projects_dir: null }
+    if (path === '/api/v1/memory/profiles') return { profiles: [], enabled: true }
     if (path === `/api/agents/${AGENT_ID}`) return saved
     const groups = path.split('?groups=')[1]
     if (groups !== undefined) return previews[groups] ?? { ...saved, session_tool_gaps: [] }
@@ -58,48 +67,24 @@ function apiMock(saved: Detail, previews: Record<string, Detail> = {}) {
   })
 }
 
-async function load(request: ReturnType<typeof apiMock>) {
-  vi.resetModules()
-  vi.doMock('@/lib/auth-edition', () => ({ authEdition: 'local', isLocal: true, isSaaS: false }))
-  vi.doMock('@/lib/api-client', () => ({ apiClient: { request } }))
-  const runtime = await import('../runtime-section')
-  const { ConfiguredAgentContext } = await import('../configured-agent-context')
-  return { ...runtime, ConfiguredAgentContext }
-}
+const load = (request: ReturnType<typeof apiMock>) => loadModelTab(request)
 
 afterEach(() => {
-  vi.doUnmock('@/lib/auth-edition')
-  vi.doUnmock('@/lib/api-client')
-  vi.resetModules()
+  cleanup()
+  unloadModelTab()
 })
 
-type Loaded = Awaited<ReturnType<typeof load>>
-
 /**
- * The modal's own wiring, in miniature: form state seeded from the saved configuration, every
- * edit through `onChange(field, value)`, and the save fragment from
- * `runtimeConfiguration(normalizeRuntimeFields(form))` — exactly what handleSave sends.
+ * The Model tab of the saved agent, on the page's settings form, with session mode on: every edit
+ * through `setRuntimeField`, and "save" sends `runtimeConfiguration(normalizeRuntimeFields(form))`,
+ * the fragment the page's Save spreads into `configuration`.
  */
-function renderForm(mod: Loaded, configuration: Record<string, unknown>, savedGaps: unknown[] | null = null) {
-  const onSave = vi.fn()
-  function Form() {
-    const [form, setForm] = useState<Record<string, unknown>>(() => ({ ...mod.runtimeFieldsFromConfiguration(configuration) }))
-    return (
-      <mod.ConfiguredAgentContext.Provider value={AGENT_ID}>
-        <mod.RuntimeSection
-          value={mod.normalizeRuntimeFields(form)}
-          onChange={(field, value) => setForm((prev) => ({ ...prev, [field]: value }))}
-          sessionToolGaps={savedGaps as never}
-        />
-        <button type="button" onClick={() => onSave(mod.runtimeConfiguration(mod.normalizeRuntimeFields(form)))}>
-          save
-        </button>
-      </mod.ConfiguredAgentContext.Provider>
-    )
-  }
-  render(<Form />)
-  return onSave
+function renderForm(mod: LoadedModelTab, configuration: Record<string, unknown>, savedGaps: unknown[] | null = null) {
+  return renderModelTab(mod, { configuration, sessionToolGaps: savedGaps }).onSave
 }
+
+/** The configuration fragment of the n-th "save". */
+const sent = (onSave: ReturnType<typeof renderForm>, index = 0) => onSave.mock.calls[index][0].configuration
 
 const CLI_AGENT = { runtime: 'cli', provider: 'claude', working_directory: '/w' }
 
@@ -155,7 +140,7 @@ describe('Workspace gaps before and during a switch to cli', () => {
     expect(screen.getByRole('checkbox', { name: 'Data' })).toBeChecked()
     expect(screen.queryByRole('button', { name: 'Turn on Data' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'save' }))
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ session_tool_groups: ['data', 'graph'] }))
+    expect(sent(onSave)).toEqual(expect.objectContaining({ session_tool_groups: ['data', 'graph'] }))
   })
 
   it('asks for the gaps of a saved api agent being switched to cli (its own detail carries none)', async () => {
@@ -174,7 +159,7 @@ describe('Saving the session tool groups', () => {
     const onSave = renderForm(mod, CLI_AGENT, [])
     await screen.findByTestId('session-tool-groups')
     fireEvent.click(screen.getByRole('button', { name: 'save' }))
-    expect(onSave.mock.calls[0][0]).not.toHaveProperty('session_tool_groups')
+    expect(sent(onSave)).not.toHaveProperty('session_tool_groups')
   })
 
   it('sends the ticked groups in display order once the owner changed a box', async () => {
@@ -183,12 +168,12 @@ describe('Saving the session tool groups', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Documents' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Missions' }))
     fireEvent.click(screen.getByRole('button', { name: 'save' }))
-    expect(onSave.mock.calls[0][0].session_tool_groups).toEqual(['data', 'graph', 'playbooks', 'reports'])
+    expect(sent(onSave).session_tool_groups).toEqual(['data', 'graph', 'playbooks', 'reports'])
   })
 
   it('an api agent never carries the field, even after an edit', async () => {
     const mod = await load(apiMock({}))
-    expect(mod.runtimeConfiguration({ ...mod.DEFAULT_RUNTIME_FIELDS, cli_session_tool_groups: ['data'] })).toEqual({ runtime: 'api' })
+    expect(mod.runtime.runtimeConfiguration({ ...mod.runtime.DEFAULT_RUNTIME_FIELDS, cli_session_tool_groups: ['data'] })).toEqual({ runtime: 'api' })
   })
 })
 
@@ -201,15 +186,6 @@ describe('An older backend without session_tool_groups', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith(`/api/agents/${AGENT_ID}`))
     expect(screen.queryByTestId('session-tool-groups')).not.toBeInTheDocument()
     expect(request.mock.calls.some(([path]) => String(path).includes('?groups='))).toBe(false)
-  })
-
-  it('outside the configuration modal (the create wizard) there is no agent to read, so no picker', async () => {
-    const request = apiMock({ session_tool_groups: GROUPS })
-    const mod = await load(request)
-    render(<mod.RuntimeSection value={mod.normalizeRuntimeFields(CLI_AGENT)} onChange={vi.fn()} />)
-    await screen.findByTestId('session-tools')
-    expect(screen.queryByTestId('session-tool-groups')).not.toBeInTheDocument()
-    expect(request.mock.calls.some(([path]) => String(path).startsWith('/api/agents/'))).toBe(false)
   })
 })
 

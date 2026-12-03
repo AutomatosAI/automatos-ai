@@ -17,8 +17,9 @@ vi.mock('@/components/models/model-field', () => ({
     purpose: string
     value: { model_id?: string | null; provider?: string | null }
     onChange: (modelId: string, servingProvider: string) => void
+    disabled?: boolean
   }) => (
-    <div data-testid="model-field" data-purpose={props.purpose} data-label={props.label}>
+    <div data-testid="model-field" data-purpose={props.purpose} data-label={props.label} data-disabled={String(Boolean(props.disabled))}>
       <span data-testid="model-field-value">{`${props.value.model_id}|${props.value.provider}`}</span>
       <button type="button" onClick={() => props.onChange('anthropic/claude-sonnet-5.5', 'openrouter')}>pick</button>
     </div>
@@ -64,5 +65,13 @@ describe('the agent screens draw the closed field (PRD-287 US-303)', () => {
     expect(screen.getByTestId('agent-model-session')).toHaveTextContent(SESSION_AGENT_MODEL_LINE)
     expect(SESSION_AGENT_MODEL_LINE).toBe('This agent runs as a session on your machine. Its model is set there.')
     expect(screen.queryByTestId('model-field')).toBeNull()
+  })
+
+  it('PRD-290 US-108: a viewer gets the field locked, so its popup does not open', () => {
+    const { rerender } = render(<AgentModelField config={{ model_id: 'kimi-k3', provider: 'nvidia' }} sessionAgent={false} onFieldChange={vi.fn()} />)
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-disabled', 'false')
+    rerender(<AgentModelField config={{ model_id: 'kimi-k3', provider: 'nvidia' }} sessionAgent={false} onFieldChange={vi.fn()} readOnly />)
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-disabled', 'true')
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('kimi-k3|nvidia')
   })
 })

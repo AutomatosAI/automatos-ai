@@ -1,17 +1,21 @@
 /**
  * PRD-287 US-408 (D15) — a lean agent's allowed models get a screen: under the runtime profile on the
- * Model tab of its configuration modal, the list (`configuration.model_allow_list`) with the several-at-once
- * form.
+ * agent page's Model tab, the list (`configuration.model_allow_list`) with the several-at-once form.
  *
- * Drawn only while the profile is Lean. The list rides the form, so the modal's existing save sends
+ * Drawn only while the profile is Lean. The list rides the page's settings form, so the page's Save sends
  * `configuration.model_allow_list` (through `PUT /api/agents/{id}`) only when the person changed it. The
  * several-at-once form is a stand-in here (it has its own tests in components/models): it adds one model.
+ *
+ * PRD-290: moved from the configuration popup's wiring to the page's (`model-tab-stand-in.tsx`).
  */
-import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
-const AGENT_ID = 7
+import {
+  loadModelTab, renderModelTab, unloadModelTab, lastSavedConfiguration, DEFAULT_AGENT_ID, type LoadedModelTab, type RenderedModelTab,
+} from '@/components/agents/page/tabs/model/__tests__/model-tab-stand-in'
+
+const AGENT_ID = DEFAULT_AGENT_ID
 
 type Detail = Record<string, unknown>
 
@@ -24,9 +28,6 @@ function apiMock(saved: Detail) {
 }
 
 async function load(request: ReturnType<typeof apiMock>) {
-  vi.resetModules()
-  vi.doMock('@/lib/auth-edition', () => ({ authEdition: 'saas', isLocal: false, isSaaS: true }))
-  vi.doMock('@/lib/api-client', () => ({ apiClient: { request } }))
   vi.doMock('@/components/models/model-multi-picker', () => ({
     ModelMultiPicker: ({ label, value, onChange }: {
       label: string
@@ -38,45 +39,27 @@ async function load(request: ReturnType<typeof apiMock>) {
       </button>
     ),
   }))
-  const runtime = await import('../runtime-section')
-  const { ConfiguredAgentContext } = await import('../configured-agent-context')
-  return { ...runtime, ConfiguredAgentContext }
+  return loadModelTab(request)
 }
 
 afterEach(() => {
-  vi.doUnmock('@/lib/auth-edition')
-  vi.doUnmock('@/lib/api-client')
+  cleanup()
   vi.doUnmock('@/components/models/model-multi-picker')
-  vi.resetModules()
+  unloadModelTab()
   vi.restoreAllMocks()
 })
 
-type Loaded = Awaited<ReturnType<typeof load>>
+/** Session mode is off, as on a hosted install: the Runtime choice is not drawn. */
+const HOSTED = { on: false, failed: false }
 
-/** The modal's wiring in miniature (as in runtime-profile.test.tsx): what handleSave spreads into `configuration`. */
-function renderForm(mod: Loaded, configuration: Detail) {
-  const onSave = vi.fn()
-  function Form() {
-    const [form, setForm] = useState<Detail>(() => ({ ...mod.runtimeFieldsFromConfiguration(configuration) }))
-    return (
-      <mod.ConfiguredAgentContext.Provider value={AGENT_ID}>
-        <mod.RuntimeSection
-          value={mod.normalizeRuntimeFields(form)}
-          onChange={(field, value) => setForm((prev) => ({ ...prev, [field]: value }))}
-        />
-        <button type="button" onClick={() => onSave(mod.runtimeConfiguration(mod.normalizeRuntimeFields(form)))}>
-          save
-        </button>
-      </mod.ConfiguredAgentContext.Provider>
-    )
-  }
-  render(<Form />)
-  return onSave
+/** The Model tab of the saved agent, on the page's settings form (see model-tab-stand-in.tsx). */
+function renderForm(mod: LoadedModelTab, configuration: Detail) {
+  return renderModelTab(mod, { configuration, sessionMode: HOSTED })
 }
 
-function save(onSave: ReturnType<typeof renderForm>) {
+function save(page: RenderedModelTab) {
   fireEvent.click(screen.getByRole('button', { name: 'save' }))
-  return onSave.mock.calls[onSave.mock.calls.length - 1][0]
+  return lastSavedConfiguration(page)
 }
 
 const LEAN = { runtime: 'api', runtime_profile: 'lean', model_allow_list: [{ provider: 'anthropic', model_id: 'claude-a' }] }
@@ -115,5 +98,12 @@ describe('a lean agent’s allowed models', () => {
     renderForm(mod, LEAN)
     expect(await screen.findByText('A system agent always runs Full.')).toBeInTheDocument()
     expect(screen.queryByTestId('lean-model-allow-list')).toBeNull()
+  })
+
+  it('a viewer (PRD-290 US-108) reads the list and has nothing to open', async () => {
+    const mod = await load(apiMock({ configuration: LEAN }))
+    renderModelTab(mod, { configuration: LEAN, sessionMode: HOSTED, canEdit: false })
+    expect(await screen.findByTestId('allowed-models-list')).toHaveTextContent('claude-a on anthropic')
+    expect(screen.queryByRole('button', { name: 'Choose models' })).not.toBeInTheDocument()
   })
 })

@@ -2,11 +2,11 @@
 
 /**
  * PRD-274 Wave 4 — the "Memory profile" choice of a saved agent: what its distillation keeps as a
- * fact, from the profiles this workspace can pick. On the Model tab of its configuration modal,
- * under the runtime profile, in both editions.
+ * fact, from the profiles this workspace can pick. On the agent page's Model tab, under the runtime
+ * profile, whatever the runtime and in every edition.
  *
- * The pick rides the form as `memory_profile` (undefined until the person chooses), so the
- * modal's existing save sends `configuration.memory_profile` only when they did, through
+ * The pick rides the page's settings form as `memory_profile` (undefined until the person chooses),
+ * so the page's Save sends `configuration.memory_profile` only when they did, through
  * `PUT /api/agents/{id}`, which merges it into the stored configuration. "Workspace default" is
  * always offered: it is what an agent with no profile of its own shows, and choosing it on an
  * agent that has one saves `memory_profile: null`, which the backend reads as no profile of the
@@ -14,7 +14,7 @@
  * open for one too.
  *
  * A failed list shows the shared error state with a retry; the runtime profile above it keeps
- * working.
+ * working. A viewer (PRD-290 US-108) reads the profile's name as text.
  */
 
 import { Brain } from 'lucide-react'
@@ -24,6 +24,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   AGENT_LOAD_FAILED_TEXT,
   MEMORY_PROFILE_LABEL,
+  WORKSPACE_DEFAULT_NAME,
+  WORKSPACE_DEFAULT_VALUE,
   PROFILES_LOAD_FAILED_TEXT,
   PROFILES_LOAD_FAILED_TITLE,
   PROFILES_OFF_NOTE,
@@ -31,6 +33,7 @@ import {
   pickFor,
   savedMemoryProfile,
   shownMemoryProfile,
+  type MemoryProfileOption,
   type MemoryProfilePick,
 } from './memory-profile-model'
 import { useMemoryProfiles } from './use-memory-profiles'
@@ -40,6 +43,46 @@ const FIELD_ID = 'memory-profile'
 /** The shared error state, sized for one setting rather than a page. */
 const SETTING_ERROR_CLASS = 'py-4'
 const NOTE_CLASS = 'text-xs text-muted-foreground'
+const READ_ONLY_CLASS = 'rounded-md border border-dashed border-border px-3 py-2 text-sm text-foreground'
+
+/** The shown profile's name, for a viewer: the option's name, else the slug it is saved under. */
+function shownName(options: MemoryProfileOption[], shown: string): string {
+  const option = options.find((candidate) => candidate.slug === shown)
+  if (option) return option.name
+  return shown === WORKSPACE_DEFAULT_VALUE ? WORKSPACE_DEFAULT_NAME : shown
+}
+
+interface ProfileControlProps {
+  options: MemoryProfileOption[]
+  shown: string
+  ready: boolean
+  readOnly: boolean
+  onChoose: (next: string) => void
+}
+
+function ProfileControl({ options, shown, ready, readOnly, onChoose }: ProfileControlProps) {
+  if (readOnly) {
+    return (
+      <p className={READ_ONLY_CLASS} data-testid="memory-profile-read-only">
+        {shownName(options, shown)}
+      </p>
+    )
+  }
+  return (
+    <Select value={shown} onValueChange={onChoose} disabled={!ready}>
+      <SelectTrigger id={FIELD_ID}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.slug} value={option.slug}>
+            {option.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 interface MemoryProfileFieldProps {
   /** the saved agent's read, shared with the runtime profile choice */
@@ -47,9 +90,11 @@ interface MemoryProfileFieldProps {
   /** the person's pick on the form: a slug, null to clear a saved one, undefined until they choose */
   value: MemoryProfilePick
   onChange: (pick: MemoryProfilePick) => void
+  /** a viewer: the profile reads as text and cannot change */
+  readOnly?: boolean
 }
 
-export function MemoryProfileField({ agent, value, onChange }: MemoryProfileFieldProps) {
+export function MemoryProfileField({ agent, value, onChange, readOnly = false }: MemoryProfileFieldProps) {
   const { read, reload } = useMemoryProfiles()
   const saved = agent.status === 'ready' ? savedMemoryProfile(agent.detail) : null
   const ready = read.status === 'ready' && agent.status === 'ready'
@@ -57,7 +102,7 @@ export function MemoryProfileField({ agent, value, onChange }: MemoryProfileFiel
   const shown = shownMemoryProfile(value, saved)
   const help = options.find((option) => option.slug === shown)?.description ?? ''
   const choose = (next: string) => {
-    if (ready) onChange(pickFor(next, saved))
+    if (ready && !readOnly) onChange(pickFor(next, saved))
   }
   return (
     <div className="space-y-3 rounded-lg border border-border/40 p-4" data-testid="memory-profile">
@@ -74,18 +119,7 @@ export function MemoryProfileField({ agent, value, onChange }: MemoryProfileFiel
         />
       ) : (
         <>
-          <Select value={shown} onValueChange={choose} disabled={!ready}>
-            <SelectTrigger id={FIELD_ID}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((option) => (
-                <SelectItem key={option.slug} value={option.slug}>
-                  {option.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProfileControl options={options} shown={shown} ready={ready} readOnly={readOnly} onChoose={choose} />
           {help && (
             <p className={NOTE_CLASS} data-testid="memory-profile-help">
               {help}

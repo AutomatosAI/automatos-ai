@@ -1,11 +1,14 @@
 /**
- * PRD-234 S4 — the Runtime group shared by the create wizard and Configure.
+ * PRD-234 S4 — the runtime fields' pure helpers: the fields round-trip through `Agent.configuration`
+ * (runtime / provider / model / working_directory) with blanks saved as null, the CLI options, the
+ * workspace folder's verdict, the session tool line and the skill gap lines.
  *
- * Local edition only; the fields round-trip through `Agent.configuration`
- * (runtime / provider / model / working_directory) with blanks saved as null.
+ * PRD-290: the drawn parts moved to the agent page's Model tab, and so did their tests
+ * (`page/tabs/model/__tests__/session-shape.test.tsx`): the session fields and their edits, the gap
+ * lines and their tone. Whether the Runtime choice is drawn follows the server, not the edition
+ * (`model-tab-editions.test.tsx`).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
 
 const HEALTH = {
   registry: [
@@ -24,20 +27,14 @@ const SESSION_TOOLS = [
   { name: 'search_knowledge', description: "Search this workspace's knowledge." },
 ]
 
-async function load(edition: 'local' | 'saas') {
+async function load() {
   vi.resetModules()
-  vi.doMock('@/lib/auth-edition', () => ({
-    authEdition: edition,
-    isLocal: edition === 'local',
-    isSaaS: edition === 'saas',
-  }))
   // CLI adapter design §8.3: the picker asks the backend which CLIs exist and which are served.
   vi.doMock('@/lib/api-client', () => ({ apiClient: { request: vi.fn().mockResolvedValue(HEALTH) } }))
   return import('../runtime-section')
 }
 
 afterEach(() => {
-  vi.doUnmock('@/lib/auth-edition')
   vi.doUnmock('@/lib/api-client')
   vi.resetModules()
 })
@@ -46,7 +43,7 @@ afterEach(() => {
 // a saved choice survives an unreadable registry.
 describe('providerOptions', () => {
   it('lists every registry CLI and notes the ones no online host runs', async () => {
-    const { providerOptions } = await load('local')
+    const { providerOptions } = await load()
     const options = providerOptions(HEALTH, 'claude')
     expect(options.map((o) => o.id)).toEqual(['claude', 'codex'])
     expect(options[0]).toMatchObject({ label: 'Claude Code', served: true, note: null })
@@ -54,7 +51,7 @@ describe('providerOptions', () => {
   })
 
   it('keeps the current value when the registry is unavailable or does not know it', async () => {
-    const { providerOptions } = await load('local')
+    const { providerOptions } = await load()
     expect(providerOptions(null, 'codex')).toEqual([{ id: 'codex', label: 'codex', served: false, note: null }])
     const unknown = providerOptions(HEALTH, 'grok')
     expect(unknown.map((o) => o.id)).toEqual(['claude', 'codex', 'grok'])
@@ -64,12 +61,12 @@ describe('providerOptions', () => {
 
 describe('runtime configuration helpers', () => {
   it('an api agent saves only the runtime kind', async () => {
-    const { runtimeConfiguration, DEFAULT_RUNTIME_FIELDS } = await load('local')
+    const { runtimeConfiguration, DEFAULT_RUNTIME_FIELDS } = await load()
     expect(runtimeConfiguration(DEFAULT_RUNTIME_FIELDS)).toEqual({ runtime: 'api' })
   })
 
   it('a cli agent saves provider/model/working_directory with blanks as null, trimmed', async () => {
-    const { runtimeConfiguration } = await load('local')
+    const { runtimeConfiguration } = await load()
     expect(
       runtimeConfiguration({ runtime: 'cli', cli_provider: 'claude', cli_model: '  ', cli_working_directory: '', cli_worktree: true, cli_permission_mode: '' }),
     ).toEqual({ runtime: 'cli', provider: 'claude', model: null, working_directory: null, worktree_per_ticket: true, permission_mode: null })
@@ -79,7 +76,7 @@ describe('runtime configuration helpers', () => {
   })
 
   it('reads the fields back from an agent configuration, defaulting anything missing', async () => {
-    const { runtimeFieldsFromConfiguration, DEFAULT_RUNTIME_FIELDS } = await load('local')
+    const { runtimeFieldsFromConfiguration, DEFAULT_RUNTIME_FIELDS } = await load()
     expect(runtimeFieldsFromConfiguration(undefined)).toEqual(DEFAULT_RUNTIME_FIELDS)
     expect(runtimeFieldsFromConfiguration({ runtime: 'api', model: 'gpt-4o' })).toEqual({
       ...DEFAULT_RUNTIME_FIELDS,
@@ -89,36 +86,6 @@ describe('runtime configuration helpers', () => {
     expect(
       runtimeFieldsFromConfiguration({ runtime: 'cli', provider: 'claude', model: 'opus', working_directory: '/w' }),
     ).toEqual({ runtime: 'cli', cli_provider: 'claude', cli_model: 'opus', cli_working_directory: '/w', cli_worktree: true, cli_permission_mode: '' })
-  })
-})
-
-describe('RuntimeSection', () => {
-  it('does not exist in the saas edition', async () => {
-    const { RuntimeSection, DEFAULT_RUNTIME_FIELDS } = await load('saas')
-    const { container } = render(<RuntimeSection value={DEFAULT_RUNTIME_FIELDS} onChange={vi.fn()} />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('renders the runtime choice locally and hides the session fields for an api agent', async () => {
-    const { RuntimeSection, DEFAULT_RUNTIME_FIELDS } = await load('local')
-    render(<RuntimeSection value={DEFAULT_RUNTIME_FIELDS} onChange={vi.fn()} />)
-    expect(screen.getByLabelText('Runtime')).toBeInTheDocument()
-    expect(screen.queryByLabelText(/Workspace folder/)).not.toBeInTheDocument()
-  })
-
-  it('shows the session fields for a cli agent and reports edits field by field', async () => {
-    const { RuntimeSection } = await load('local')
-    const onChange = vi.fn()
-    render(
-      <RuntimeSection
-        value={{ runtime: 'cli', cli_provider: 'claude', cli_model: '', cli_working_directory: '' }}
-        onChange={onChange}
-      />,
-    )
-    fireEvent.change(screen.getByLabelText(/Model \(optional\)/), { target: { value: 'fable' } })
-    fireEvent.change(screen.getByLabelText(/Workspace folder/), { target: { value: '/w/repo' } })
-    expect(onChange).toHaveBeenCalledWith('cli_model', 'fable')
-    expect(onChange).toHaveBeenCalledWith('cli_working_directory', '/w/repo')
   })
 })
 
@@ -136,7 +103,7 @@ describe('describeWorkspaceCheck', () => {
   }
 
   it('names the Canvas root when the folder is browsable and allowed', async () => {
-    const { describeWorkspaceCheck } = await load('local')
+    const { describeWorkspaceCheck } = await load()
     const verdict = describeWorkspaceCheck(base)
     expect(verdict.tone).toBe('ok')
     expect(verdict.text).toContain('projects/repo')
@@ -144,14 +111,14 @@ describe('describeWorkspaceCheck', () => {
   })
 
   it('says when no host could confirm the folder', async () => {
-    const { describeWorkspaceCheck } = await load('local')
+    const { describeWorkspaceCheck } = await load()
     const verdict = describeWorkspaceCheck({ ...base, allowed: null, allowed_roots: [] })
     expect(verdict.tone).toBe('ok')
     expect(verdict.text).toContain('no host online')
   })
 
   it('refuses a folder outside the host allow-list before anything else', async () => {
-    const { describeWorkspaceCheck } = await load('local')
+    const { describeWorkspaceCheck } = await load()
     const verdict = describeWorkspaceCheck({ ...base, allowed: false, allowed_roots: ['/Users/me/ws'] })
     expect(verdict.tone).toBe('error')
     expect(verdict.text).toContain('/Users/me/ws')
@@ -159,7 +126,7 @@ describe('describeWorkspaceCheck', () => {
   })
 
   it('warns when sessions can run but the folder is not browsable', async () => {
-    const { describeWorkspaceCheck } = await load('local')
+    const { describeWorkspaceCheck } = await load()
     const verdict = describeWorkspaceCheck({ ...base, explorer_root: null, browsable: false })
     expect(verdict.tone).toBe('warn')
     expect(verdict.text).toContain('not browsable')
@@ -169,7 +136,7 @@ describe('describeWorkspaceCheck', () => {
   })
 
   it('surfaces the validation error verbatim', async () => {
-    const { describeWorkspaceCheck } = await load('local')
+    const { describeWorkspaceCheck } = await load()
     const verdict = describeWorkspaceCheck({ ...base, valid: false, errors: ['must be an absolute path'] })
     expect(verdict.tone).toBe('error')
     expect(verdict.text).toBe('must be an absolute path')
@@ -203,7 +170,7 @@ describe('worktree per ticket (PRD-239)', () => {
 // field at all and the line must simply not render.
 describe('normalizeSessionTools', () => {
   it('renders nothing when the backend does not carry the list', async () => {
-    const { normalizeSessionTools } = await load('local')
+    const { normalizeSessionTools } = await load()
     expect(normalizeSessionTools(undefined)).toEqual([])
     expect(normalizeSessionTools(null)).toEqual([])
     expect(normalizeSessionTools([])).toEqual([])
@@ -211,7 +178,7 @@ describe('normalizeSessionTools', () => {
   })
 
   it('keeps the wave-1 tools in the order the API returned them, with their descriptions', async () => {
-    const { normalizeSessionTools } = await load('local')
+    const { normalizeSessionTools } = await load()
     const tools = normalizeSessionTools(SESSION_TOOLS)
     expect(tools.map((t) => t.name)).toEqual([
       'board_summary',
@@ -224,7 +191,7 @@ describe('normalizeSessionTools', () => {
   })
 
   it('drops a row with no name and accepts one with no description', async () => {
-    const { normalizeSessionTools } = await load('local')
+    const { normalizeSessionTools } = await load()
     expect(normalizeSessionTools([{ name: '  ' }, { description: 'orphan' }, null, { name: ' board_summary ' }])).toEqual([
       { name: 'board_summary', description: '' },
     ])
@@ -236,7 +203,7 @@ describe('normalizeSessionTools', () => {
 // cannot do at all. Help text, never an error: the agent is not broken.
 describe('describeSessionToolGap', () => {
   it('says nothing when the entry has nothing to say', async () => {
-    const { describeSessionToolGap } = await load('local')
+    const { describeSessionToolGap } = await load()
     expect(describeSessionToolGap(undefined)).toBe('')
     expect(describeSessionToolGap(null)).toBe('')
     expect(describeSessionToolGap({ skill: 'web-research', tools: [] })).toBe('')
@@ -244,14 +211,14 @@ describe('describeSessionToolGap', () => {
   })
 
   it('names the session tool that does the same job', async () => {
-    const { describeSessionToolGap } = await load('local')
+    const { describeSessionToolGap } = await load()
     expect(
       describeSessionToolGap({ skill: 'web-research', tools: [], instead: { platform_submit_report: 'submit_report' } }),
     ).toBe('web-research calls `platform_submit_report` — in a session that work is `submit_report`.')
   })
 
   it('names the tools a session cannot use at all', async () => {
-    const { describeSessionToolGap } = await load('local')
+    const { describeSessionToolGap } = await load()
     expect(describeSessionToolGap({ skill: 'web-research', tools: ['composio_execute'] })).toBe(
       'web-research calls `composio_execute`, which a session cannot use.',
     )
@@ -261,7 +228,7 @@ describe('describeSessionToolGap', () => {
   })
 
   it('combines both shapes for one skill into one line, replacements first', async () => {
-    const { describeSessionToolGap } = await load('local')
+    const { describeSessionToolGap } = await load()
     expect(
       describeSessionToolGap({
         skill: 'web-research',
@@ -275,7 +242,7 @@ describe('describeSessionToolGap', () => {
   })
 
   it('survives a gap with no skill name and ignores half-written pairs', async () => {
-    const { describeSessionToolGap } = await load('local')
+    const { describeSessionToolGap } = await load()
     expect(describeSessionToolGap({ skill: '', tools: ['composio_execute'] })).toBe(
       'A skill calls `composio_execute`, which a session cannot use.',
     )
@@ -283,63 +250,11 @@ describe('describeSessionToolGap', () => {
   })
 })
 
-// PRD-245 S1.5: the gap lines come from the agent detail, not the form, so the
-// caller that fetched the agent passes them; the create wizard passes nothing.
-describe('RuntimeSection session tool gaps', () => {
-  const cliFields = {
-    runtime: 'cli' as const,
-    cli_provider: 'claude',
-    cli_model: '',
-    cli_working_directory: '',
-    cli_worktree: true,
-    cli_permission_mode: '',
-  }
-
-  it('reads one line per skill that calls tools a session works differently on', async () => {
-    const { RuntimeSection } = await load('local')
-    render(
-      <RuntimeSection
-        value={cliFields}
-        onChange={vi.fn()}
-        sessionToolGaps={[
-          { skill: 'web-research', tools: ['composio_execute'], instead: { platform_submit_report: 'submit_report' } },
-          { skill: 'note-taking', tools: [], instead: { platform_board_summary: 'board_summary' } },
-        ]}
-      />,
-    )
-    const gaps = screen.getByTestId('session-tool-gaps')
-    expect(gaps.textContent).toContain('web-research calls `platform_submit_report` — in a session that work is `submit_report`.')
-    expect(gaps.textContent).toContain('It also calls `composio_execute`, which a session cannot use.')
-    expect(gaps.textContent).toContain('note-taking calls `platform_board_summary`')
-  })
-
-  it('says nothing for an api-runtime agent (null), an agent with no gaps ([]), or an older backend', async () => {
-    const { RuntimeSection } = await load('local')
-    const { rerender } = render(<RuntimeSection value={cliFields} onChange={vi.fn()} sessionToolGaps={null} />)
-    expect(screen.queryByTestId('session-tool-gaps')).not.toBeInTheDocument()
-    // the settings response of an older backend carries no `session_tools` at all
-    expect(screen.queryByTestId('session-tools')).not.toBeInTheDocument()
-    rerender(<RuntimeSection value={cliFields} onChange={vi.fn()} sessionToolGaps={[]} />)
-    expect(screen.queryByTestId('session-tool-gaps')).not.toBeInTheDocument()
-    rerender(<RuntimeSection value={cliFields} onChange={vi.fn()} />)
-    expect(screen.queryByTestId('session-tool-gaps')).not.toBeInTheDocument()
-  })
-})
-
 // PRD-256 F430: a skill that calls a tool the agent's sessions cannot use is said in the warning
 // tone, not as muted help: the Director's posts failed while its page read like a footnote.
-describe('RuntimeSection gap tone', () => {
-  const cliFields = {
-    runtime: 'cli' as const,
-    cli_provider: 'claude',
-    cli_model: '',
-    cli_working_directory: '',
-    cli_worktree: true,
-    cli_permission_mode: '',
-  }
-
+describe('session gap tone', () => {
   it('marks a gap that names a missing tool, and only that one', async () => {
-    const { sessionGapLines } = await load('local')
+    const { sessionGapLines } = await load()
     expect(sessionGapLines([
       { skill: 'social-video-director', tools: ['platform_list_deliverables'] },
       { skill: 'note-taking', tools: [], instead: { platform_board_summary: 'board_summary' } },
@@ -347,25 +262,5 @@ describe('RuntimeSection gap tone', () => {
       { kind: 'workspace', capability: 'socials', group: 'socials', message: 'Turn on Socials.' },
     ]).map((entry) => entry.cannotUse)).toEqual([true, false])
     expect(sessionGapLines(null)).toEqual([])
-  })
-
-  it('renders a skill gap with missing tools in the warning tone and a renamed one muted', async () => {
-    const { RuntimeSection, GAP_WARNING_CLASS, GAP_NOTE_CLASS } = await load('local')
-    render(
-      <RuntimeSection
-        value={cliFields}
-        onChange={vi.fn()}
-        sessionToolGaps={[
-          { skill: 'social-video-director', tools: ['platform_list_deliverables'] },
-          { skill: 'note-taking', tools: [], instead: { platform_board_summary: 'board_summary' } },
-        ]}
-      />,
-    )
-    const [missing, renamed] = Array.from(screen.getByTestId('session-tool-gaps').querySelectorAll('p'))
-    expect(missing.textContent).toContain('which a session cannot use')
-    expect(missing).toHaveAttribute('data-tone', 'warning')
-    expect(missing.className).toBe(GAP_WARNING_CLASS)
-    expect(renamed).toHaveAttribute('data-tone', 'note')
-    expect(renamed.className).toBe(GAP_NOTE_CLASS)
   })
 })
