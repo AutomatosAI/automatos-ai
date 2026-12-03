@@ -5,8 +5,9 @@ chat it posts back to is a room, the post goes through here instead of the perso
 
 * **only a run that carries THIS room's mark posts into it** (``core.security.room_turn``): work run
   outside a room turn read under the ordinary rules, so what it made never reaches a room, whatever chat id it was given;
-* a room's scheduled run is re-checked again here, just before its post (``later_runs.refused_before_its_post``):
-  when the room's rule no longer lets it run, nothing is posted;
+* any post made under a room's later mark (a scheduled task's, a Watch's) is re-checked again here, just before
+  it is saved (``later_runs.refused_before_its_post``): when the room's rule no longer lets the run go on, nothing
+  is posted. Only the fixed note an agent posts when work does not run passes without it, by name;
 * it is saved through ``services.rooms.messages.save_room_message`` with the producing agent as its
   author (``author_agent_id``, role ``assistant``) and the same ``source`` provenance a chat post carries;
 * the agent must be an ACTIVE member of the room when it posts; a post with no agent, or by an agent
