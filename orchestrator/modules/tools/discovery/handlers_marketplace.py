@@ -279,76 +279,73 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
+# The ``source`` of a model the workspace added itself (its own server's model, or an Azure deployment it
+# named): its own catalogue row is the model, with no ``workspace_models`` row (PRD-287 US-306).
+ADDED_BY_THE_WORKSPACE = "added"
+
+
+def _model_entry(llm: Any, source: str, added_at: Any) -> Dict[str, Any]:
+    """One model as ``platform_list_workspace_models`` lists it."""
+    return {
+        "model_id": llm.model_id,
+        "display_name": llm.display_name,
+        "provider": llm.provider,
+        "input_cost_per_1k": llm.input_cost_per_1k_tokens,
+        "output_cost_per_1k": llm.output_cost_per_1k_tokens,
+        "context_length": llm.context_window,
+        "supports_tools": llm.supports_functions,
+        "supports_vision": llm.supports_vision,
+        "category": llm.category,
+        "source": source,
+        "installed_at": added_at.isoformat() if added_at else None,
+    }
+
+
+def _not_in(ids: set) -> Any:
+    from sqlalchemy import true
+
+    from core.models.core import LLMModel
+
+    return ~LLMModel.id.in_(ids) if ids else true()
+
+
 async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List LLM models installed for this workspace + default models. On your own model server only the
-    rows of the server that serves this workspace (PRD-285 §5.4, §5.12), as ``/installed`` lists them:
-    a name there can be held by the install's list and by this workspace's own server, with two sizes."""
-    from core.llm.own_server_models import listed_clause
+    """List the LLM models installed for this workspace, the models it added itself, and the default
+    models, each once. On your own model server only the rows of the server that serves this workspace
+    (PRD-285 §5.4, §5.12), as the catalogue lists them: a name there can be held by the install's list and
+    by this workspace's own server, with two sizes.
+
+    A model the workspace added itself (on its own server, or an Azure deployment it named) is its own
+    active catalogue row: it is listed with no ``workspace_models`` row (PRD-287 US-306)."""
+    from core.llm.own_server_models import ACTIVE, as_uuid, listed_clause
     from core.models.core import LLMModel, WorkspaceModel
 
     listed = listed_clause(db, workspace_id)
-    # Workspace-installed models
     installed = (
         db.query(WorkspaceModel, LLMModel)
         .join(LLMModel, WorkspaceModel.model_id == LLMModel.id)
-        .filter(
-            WorkspaceModel.workspace_id == workspace_id,
-            WorkspaceModel.is_active == True,
-            listed,
-        )
+        .filter(WorkspaceModel.workspace_id == workspace_id, WorkspaceModel.is_active.is_(True), listed)
         .all()
     )
-
-    installed_llm_ids = {wm.model_id for wm, _ in installed}
-
-    # Default models (available to all workspaces, not already in installed set)
+    seen = {llm.id for _, llm in installed}
+    owner = as_uuid(workspace_id)
+    added = [] if owner is None else (
+        db.query(LLMModel)
+        .filter(LLMModel.workspace_id == owner, LLMModel.status == ACTIVE, listed, _not_in(seen))
+        .all()
+    )
+    seen = seen | {llm.id for llm in added}
     defaults = (
         db.query(LLMModel)
-        .filter(
-            LLMModel.is_default == True,
-            LLMModel.status == "active",
-            listed,
-            ~LLMModel.id.in_(installed_llm_ids) if installed_llm_ids else True,
-        )
+        .filter(LLMModel.is_default.is_(True), LLMModel.status == ACTIVE, listed, _not_in(seen))
         .all()
     )
-
-    models = []
-    for wm, llm in installed:
-        models.append({
-            "model_id": llm.model_id,
-            "display_name": llm.display_name,
-            "provider": llm.provider,
-            "input_cost_per_1k": llm.input_cost_per_1k_tokens,
-            "output_cost_per_1k": llm.output_cost_per_1k_tokens,
-            "context_length": llm.context_window,
-            "supports_tools": llm.supports_functions,
-            "supports_vision": llm.supports_vision,
-            "category": llm.category,
-            "source": wm.source,
-            "installed_at": wm.installed_at.isoformat() if wm.installed_at else None,
-        })
-
-    for llm in defaults:
-        models.append({
-            "model_id": llm.model_id,
-            "display_name": llm.display_name,
-            "provider": llm.provider,
-            "input_cost_per_1k": llm.input_cost_per_1k_tokens,
-            "output_cost_per_1k": llm.output_cost_per_1k_tokens,
-            "context_length": llm.context_window,
-            "supports_tools": llm.supports_functions,
-            "supports_vision": llm.supports_vision,
-            "category": llm.category,
-            "source": "default",
-            "installed_at": None,
-        })
-
-    return {
-        "success": True,
-        "models": models,
-        "count": len(models),
-    }
+    models = (
+        [_model_entry(llm, wm.source, wm.installed_at) for wm, llm in installed]
+        + [_model_entry(llm, ADDED_BY_THE_WORKSPACE, llm.created_at) for llm in added]
+        + [_model_entry(llm, "default", None) for llm in defaults]
+    )
+    return {"success": True, "models": models, "count": len(models)}
 
 
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:

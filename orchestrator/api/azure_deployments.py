@@ -5,8 +5,8 @@ deployment and says which model it runs. Four routes under ``/api/marketplace/ll
 own model server's (``api/own_server_models.py``), acting on the calling workspace's deployments only:
 
 - ``GET    /deployments`` lists the deployments this workspace named;
-- ``POST   /deployments`` names one: a catalogue row on the ``azure`` route for this workspace, installed
-  for it so the agent model picker lists it, its facts borrowed from the catalogue's entry for the model
+- ``POST   /deployments`` names one: a catalogue row on the ``azure`` route for this workspace, which is the
+  deployment named (the model picker lists it; no ``workspace_models`` row, PRD-287 US-306), its facts borrowed from the catalogue's entry for the model
   it runs (``core/llm/azure_deployments.py``);
 - ``PATCH  /deployments/{model_row_id}`` changes which model it runs, its size or its shown name, never
   its name;
@@ -195,7 +195,7 @@ def add_deployment(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> LLMModelOut:
-    """Name a deployment: active, this workspace's, installed for it, its facts borrowed. A name this
+    """Name a deployment: active, this workspace's (the row is the deployment named), its facts borrowed. A name this
     workspace already named is a 409; another workspace's deployment of the same name is no clash."""
     workspace = _workspace(ctx)
     model_id = cleaned_or_422(body.model_id, azure.NAME_REQUIRED)

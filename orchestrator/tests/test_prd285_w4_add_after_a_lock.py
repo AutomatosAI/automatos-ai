@@ -1,12 +1,14 @@
 """PRD-285 US-402 (§5.12): adding a model on a workspace's own server, after a lock and in a race.
 
 Since Wave 4 the install's row of a name is seeded beside a workspace's row of it, so a lock on the
-install's own model server no longer takes a workspace's row over: its catalogue sync sets the row and
-its install inactive. In-memory SQLite over the real tables (``helpers_prd285_w1_own_server``):
+install's own model server no longer takes a workspace's row over: its catalogue sync sets the row
+inactive. In-memory SQLite over the real tables (``helpers_prd285_w1_own_server``):
 
 - once the lock is lifted, that row is not "added": the name can be added again, and the add brings
-  the same row back, active, with the sizes and abilities just given and its install active, never a
-  second row; a call is sized by it, nothing remembered from before is used, and a second add is a 409;
+  the same row back, active, with the sizes and abilities just given, never a second row; a call is
+  sized by it, nothing remembered from before is used, and a second add is a 409;
+- the row is the model added: no add writes a ``workspace_models`` row (PRD-287 US-306), and one an
+  earlier release wrote is kept as it was when the row comes back, a quarantine with it;
 - a retired row stays removable by its id;
 - when the add meets the unique rule after the name check missed, the answer says the name is already
   added, never that the workspace has no server;
@@ -105,9 +107,11 @@ def _client(world, workspace_id=None) -> TestClient:
     return TestClient(app)
 
 
-def _install(world, row_id: int) -> WorkspaceModel:
+def _installs(world, row_id: int) -> list:
+    """The workspace's ``workspace_models`` rows of ``row_id``: none since PRD-287 US-306, unless an
+    earlier release wrote one."""
     world.db.expire_all()
-    return world.db.query(WorkspaceModel).filter_by(workspace_id=world.first, model_id=row_id).one()
+    return world.db.query(WorkspaceModel).filter_by(workspace_id=world.first, model_id=row_id).all()
 
 
 def _retired_by_a_lock_then_lifted(world, monkeypatch, row_id: Optional[int] = None) -> int:
@@ -120,7 +124,7 @@ def _retired_by_a_lock_then_lifted(world, monkeypatch, row_id: Optional[int] = N
     sync_locked_own_server_catalog(world.db, current_install_policy())
     _unlocked(monkeypatch)
     world.db.expire_all()
-    assert (world.db.get(LLMModel, row_id).status, _install(world, row_id).is_active) == (own.INACTIVE, False)
+    assert world.db.get(LLMModel, row_id).status == own.INACTIVE
     return row_id
 
 
@@ -153,7 +157,7 @@ def test_adding_the_name_again_brings_the_same_row_back_with_the_new_sizes(world
     [row] = _rows_of_the_name(world)
     assert (row.id, row.status, row.context_window, row.max_output_tokens, row.supports_vision) == (
         row_id, own.ACTIVE, NEW_SIZES["context_window"], NEW_SIZES["max_output_tokens"], True)
-    assert _install(world, row_id).is_active is True
+    assert _installs(world, row_id) == []  # the row is the model added (PRD-287 US-306)
     assert NAME in own.added_names(world.db, world.first)
     assert cg.get_context_window(NAME, world.db, provider=OWN, workspace_id=world.first) == NEW_SIZES["context_window"]
     own.refuse_a_model_not_added(_call(), world.first)  # no raise: the call has its row again
@@ -171,6 +175,20 @@ def test_a_window_remembered_from_before_the_lock_is_forgotten_when_the_row_come
     assert _client(world).post(MODELS, json={"model_id": NAME, **NEW_SIZES}).status_code == 201
 
     assert cg.get_context_window(NAME, world.db, provider=OWN, workspace_id=world.first) == NEW_SIZES["context_window"]
+
+
+def test_an_install_row_an_earlier_release_wrote_is_kept_as_it_was_when_the_row_comes_back(world, monkeypatch):
+    row_id = add_workspace_model(world.db, world.first, NAME, window=FIRST_WINDOW).id
+    world.db.add(WorkspaceModel(workspace_id=world.first, model_id=row_id, is_active=False, source="marketplace",
+                                approval_status="quarantined"))  # as a release before PRD-287 US-306 left it
+    world.db.commit()
+    _retired_by_a_lock_then_lifted(world, monkeypatch, row_id)
+
+    assert _client(world).post(MODELS, json={"model_id": NAME, **NEW_SIZES}).status_code == 201
+
+    [install] = _installs(world, row_id)
+    assert (install.is_active, install.approval_status) == (False, "quarantined")  # the workspace's own restriction
+    assert NAME in own.added_names(world.db, world.first)
 
 
 def test_a_retired_row_stays_removable_by_its_id(world, monkeypatch):
@@ -212,7 +230,7 @@ def test_add_row_writes_the_workspaces_id_whatever_the_fields_say(world):
     row = own.add_row(world.db, str(world.first), _fields(workspace_id=None))
     world.db.commit()
     assert row.workspace_id == world.first
-    assert _install(world, row.id).is_active is True
+    assert _installs(world, row.id) == []  # the row is the model added (PRD-287 US-306)
 
 
 def test_the_route_with_an_id_that_is_not_a_workspaces_makes_no_row(world):

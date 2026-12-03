@@ -5,8 +5,9 @@ have added a model before the lock under a name that ``ENTERPRISE_ALLOWED_MODELS
 made the install take that row, because the table held one row per provider and model name. Since Wave 4
 (§5.12) the table holds a name once per server, so the seed adds the install's row beside the
 workspace's, locked or not, and leaves the workspace's row as it was. Under the lock the catalogue
-sync then keeps the install's row active, installed and approved, and sets the workspace's row and its
-install inactive; every call, the workspace's included, uses the install's row.
+sync then keeps the install's row active, installed and approved, and sets the workspace's row inactive
+(it has no install: the row is the model added, PRD-287 US-306); every call, the workspace's included,
+uses the install's row.
 
 **The stored settings of the callers Wave 2 gave a provider setting.** ``memory.distill_*`` and
 ``content_creation.blog_cover_*`` are refused when written under a lock, but they are not seeded, so the
@@ -111,7 +112,7 @@ def test_under_the_own_server_lock_the_installs_row_runs_and_the_workspaces_is_r
     assert counts["upserted"] == 2 and counts["skipped"] == 0
     installs = {i.model_id: (i.is_active, i.approval_status)
                 for i in db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace_id)}
-    assert installs[rows[None].id] == (True, "approved") and installs[held.id][0] is False
+    assert installs[rows[None].id] == (True, "approved") and held.id not in installs  # US-306: no install written
     # Under the lock a workspace's own key picks none of its rows: its calls use the install's row.
     assert own.own_server_row(db, CHAT, workspace_id).id == rows[None].id
 

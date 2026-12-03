@@ -120,7 +120,7 @@ def add_install_model(db: Any, model_id: str, *, window: int = WINDOW, status: s
 
 
 def add_workspace_model(db: Any, workspace_id: UUID, model_id: str, *, window: int = WINDOW) -> LLMModel:
-    """A model a workspace added to its own server, installed for it (``POST /models`` without HTTP)."""
+    """A model a workspace added to its own server (``POST /models`` without HTTP): its row is the model."""
     fields = own.row_fields(model_id, window, own.default_max_output_tokens(window), supports_functions=True,
                             supports_vision=False, display_name=None, workspace_id=workspace_id)
     row = own.add_row(db, workspace_id, fields)

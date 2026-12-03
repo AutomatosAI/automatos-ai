@@ -3,12 +3,14 @@
 ``/api/marketplace/llm/azure/deployments`` (list, name, change, remove) over an in-memory SQLite database
 (``helpers_prd287_w2_azure``). What is pinned here:
 
-- a deployment is named with the model it runs; it is this workspace's, active, installed for it, and its
+- a deployment is named with the model it runs; it is this workspace's and active, its row is the model
+  named (no ``workspace_models`` row, PRD-287 US-306), and its
   size, price, abilities and facts are borrowed from the catalogue's entry for that model (OpenRouter's
   cache, matched exactly: ``openai/<name>`` for a bare name); with no entry they stay empty, or the size is
   what the person typed, judged by the one size rule;
 - a change of the model it runs borrows again and keeps nothing of the last model; the name cannot change;
-- a deployment an agent uses cannot be removed, and the answer names the agents; one no agent uses is;
+- a deployment an agent uses cannot be removed, and the answer names the agents; one no agent uses is,
+  with a ``workspace_models`` row an earlier release wrote for it;
 - a name the workspace already named is a 409; under an install lock the lock refuses (422); a control
   character in a name is refused (a workspace with no Azure key of its own: ``..._azure_own_key_only``);
 - an agent saved on a named deployment keeps Azure and the deployment's name, and the Azure client sends
@@ -65,7 +67,7 @@ def _name(client, model_id=NAME, base_model="gpt-4o", **extra):
 # ── naming one ─────────────────────────────────────────────────────────────
 
 
-def test_a_named_deployment_is_this_workspaces_installed_and_borrows_its_models_facts(sessions, db):
+def test_a_named_deployment_is_this_workspaces_and_borrows_its_models_facts(sessions, db):
     add_catalogue_entry(db, GPT_4O)
     workspace = add_azure_workspace(db)
 
@@ -84,7 +86,7 @@ def test_a_named_deployment_is_this_workspaces_installed_and_borrows_its_models_
     assert (row.supports_functions, row.supports_vision, row.supports_json_mode, row.supports_reasoning) == (
         True, True, True, False)
     assert row.input_modalities == ["text", "image"]
-    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace, model_id=row.id).count() == 1
+    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 0  # US-306: the row is the model
     assert [d["model_id"] for d in client_for(sessions, workspace).get(DEPLOYMENTS).json()] == [NAME]
 
 
@@ -194,10 +196,12 @@ def test_a_deployment_in_use_cannot_be_removed_and_the_answer_names_the_agents(s
     assert len(deployments_named(db, NAME)) == 1
 
 
-def test_a_deployment_no_agent_uses_is_removed_with_its_install(sessions, db):
+def test_a_deployment_no_agent_uses_is_removed_with_the_install_an_earlier_release_wrote(sessions, db):
     workspace = add_azure_workspace(db)
     client = client_for(sessions, workspace)
     row_id = _name(client).json()["id"]
+    db.add(WorkspaceModel(workspace_id=workspace, model_id=row_id, is_active=True, source="marketplace"))
+    db.commit()  # as a release before PRD-287 US-306 wrote it
     add_agent(db, workspace, "On another provider", NAME, provider="openai")
 
     assert client.delete(f"{DEPLOYMENTS}/{row_id}").status_code == 204
@@ -311,7 +315,7 @@ def test_a_workspace_names_no_more_than_the_most_it_may(monkeypatch, sessions, d
 
     assert (refused.status_code, refused.json()["detail"]) == (409, azure.TOO_MANY)
     assert deployments_named(db, "third") == []
-    assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 2
+    assert len(deployments_named(db, "first") + deployments_named(db, "second")) == 2
     assert client_for(sessions, add_azure_workspace(db, name="Other")).post(
         DEPLOYMENTS, json={"model_id": "third", "base_model": "gpt-4o"}).status_code == 201  # per workspace
     assert client.delete(f"{DEPLOYMENTS}/{first}").status_code == 204

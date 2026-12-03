@@ -583,7 +583,12 @@ def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, su
 
 def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
     """The workspace's row of ``fields``' name on ``fields``' serving provider (``own_server``, or Azure
-    for a named deployment), installed for it so the pickers list it. Flushed, not committed.
+    for a named deployment). Flushed, not committed.
+
+    The row is the model being added: the workspace's own active catalogue row is what lists it, lets it
+    be chosen and lets it be called (:func:`listed_clause`, :func:`refuse_a_model_not_added`). No row is
+    written to ``workspace_models`` (PRD-287 US-306); a row an earlier release wrote there is kept, as the
+    workspace's own approval state of the model, and goes when the model is removed.
 
     Always the workspace's row: ``fields``' ``workspace_id`` is replaced by the workspace's, and an id that
     is not a workspace's raises ``ValueError`` (``NO_WORKSPACE``), so no add makes an install's row.
@@ -597,15 +602,15 @@ def add_row(db: Any, workspace_id: Any, fields: Dict[str, Any]) -> Any:
     retired = _named_row(db, owned["model_id"], workspace, owned.get("serving_provider") or OWN_SERVER)
     if retired is not None and retired.status != ACTIVE:
         return _revive(db, retired, owned)
-    return _insert(db, owned)
+    return insert_row(db, owned)
 
 
 def insert_row(db: Any, fields: Dict[str, Any]) -> Any:
     """A new ``llm_models`` row of ``fields`` exactly as given, installed for nobody. Flushed, not committed.
 
-    The one insert of a named row: a workspace's add (:func:`add_row`, which then installs it for the
-    workspace) and a deployment named on the install's own Azure (``core/llm/install_azure_deployments.py``,
-    ``fields``' ``workspace_id`` None) both make it."""
+    The one insert of a named row: a workspace's add (:func:`add_row`) and a deployment named on the
+    install's own Azure (``core/llm/install_azure_deployments.py``, ``fields``' ``workspace_id`` None) both
+    make it."""
     from sqlalchemy import null
 
     from core.models.core import LLMModel
@@ -618,33 +623,12 @@ def insert_row(db: Any, fields: Dict[str, Any]) -> Any:
     return row
 
 
-def _insert(db: Any, fields: Dict[str, Any]) -> Any:
-    from core.models.core import WorkspaceModel
-
-    row = insert_row(db, fields)
-    db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True, source="marketplace"))
-    row.install_count = 1
-    db.flush()
-    return row
-
-
 def _revive(db: Any, row: Any, fields: Dict[str, Any]) -> Any:
-    """``row`` with ``fields`` (active, the sizes and abilities just given) and its install for the
-    workspace active again; a new install when it has none. A quarantine on the install is the
+    """``row`` with ``fields``: active again, with the sizes and abilities just given. A
+    ``workspace_models`` row an earlier release wrote for it is left as it is: a quarantine there is the
     workspace's own restriction and is kept."""
-    from core.models.core import WorkspaceModel
-
     for column, value in fields.items():
         setattr(row, column, value)
-    install = (db.query(WorkspaceModel)
-               .filter(WorkspaceModel.workspace_id == fields["workspace_id"], WorkspaceModel.model_id == row.id)
-               .first())
-    if install is None:
-        db.add(WorkspaceModel(workspace_id=fields["workspace_id"], model_id=row.id, is_active=True,
-                              source="marketplace"))
-    else:
-        install.is_active = True
-    row.install_count = max(int(row.install_count or 0), 1)
     db.flush()
     return row
 

@@ -4,8 +4,8 @@ Four routes under ``/api/marketplace/llm/own-server``, acting on the calling wor
 only (the install's models come from ``OWN_MODEL_MODELS`` and nowhere else):
 
 - ``GET  /models/available`` asks the workspace's server for its model list;
-- ``POST /models`` adds a model: a catalogue row for this workspace, installed for it, so the agent
-  model picker lists it;
+- ``POST /models`` adds a model: a catalogue row for this workspace, which is the model added: the
+  model picker lists it and its calls run on it (no ``workspace_models`` row, PRD-287 US-306);
 - ``PATCH /models/{model_row_id}`` changes its size or abilities, never its name;
 - ``DELETE /models/{model_row_id}`` removes it, unless an agent of this workspace uses it.
 
@@ -162,8 +162,8 @@ def add_model(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> LLMModelOut:
-    """Add a model on the workspace's own server: free, active, this workspace's, installed for it. A
-    row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
+    """Add a model on the workspace's own server: free, active, this workspace's: the row is the model
+    added (PRD-287 US-306). A row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
     workspace_id = _workspace(ctx)
     model_id = body.model_id.strip()
     if not model_id:

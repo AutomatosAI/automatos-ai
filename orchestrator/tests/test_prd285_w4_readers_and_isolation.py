@@ -184,7 +184,7 @@ def test_the_policy_judges_the_callers_own_servers_install_of_the_name(world):
 
     refused, reason = check_model_for_agent(world.db, world.on_install, NAME, orchestrator_seat=False, provider=OWN)
     assert refused is False and "quarantined" in reason
-    for workspace in (world.first, world.second):  # judged by their own rows' installs, never the install's
+    for workspace in (world.first, world.second):  # judged by their own rows (no install: none is quarantined)
         assert check_model_for_agent(world.db, workspace, NAME, orchestrator_seat=False, provider=OWN) == (
             True, "allowed")
 
