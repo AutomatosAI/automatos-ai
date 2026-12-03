@@ -18,8 +18,9 @@ so the key, the module's rows, the copies and the audit row commit together or n
    the module's own agents, found by name among them. A copy that exists is reused, never overwritten, so switching
    on twice adds nothing twice.
 4. **Resumed.** Copies paused when the module was switched off are active again (``module_paused.resume_copies``).
-5. **The skills.** Each SKILL.md becomes a workspace skill, enabled and given to the agents it names
-   (``module_skills.give_skills``), Auto included.
+5. **The skills.** The module's skills it turned off when it was switched off are on again
+   (``module_skills_off.enable_skills``; one a person turned off stays off). Each SKILL.md becomes a workspace
+   skill, enabled and given to the agents it names (``module_skills.give_skills``), Auto included.
 
 The installer is ``async`` (its skill and plugin steps are coroutines that never wait on I/O: they read and flush the
 caller's session). A switch is a plain ``def`` route run in the threadpool, with no event loop in its thread, so the
@@ -42,6 +43,7 @@ from services.module_host.bring_guards import (hold_agent_count, hold_module_sou
 from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, KIND_SKILL, Brought
 from services.module_host.module_paused import resume_copies
 from services.module_host.module_skills import give_skills
+from services.module_host.module_skills_off import enable_skills
 
 ADDED_STATUS = "cloned"
 BRING_IN = "Switching a module on"
@@ -49,18 +51,21 @@ BRING_IN = "Switching a module on"
 
 @dataclass(frozen=True)
 class BroughtIn:
-    """What switching on added to the workspace, by name, and how many paused copies it resumed."""
+    """What switching on added to the workspace, by name, how many paused copies it resumed and how many of its
+    skills it turned on again."""
 
     agents: Tuple[str, ...] = ()
     playbooks: Tuple[str, ...] = ()
     skills: Tuple[str, ...] = ()
     resumed: int = 0
+    skills_enabled: int = 0
     warnings: Tuple[str, ...] = field(default_factory=tuple)
 
     def as_details(self) -> Dict[str, Any]:
         """The audit row's account of it."""
         return {"agents_added": list(self.agents), "playbooks_added": list(self.playbooks),
-                "skills_added": list(self.skills), "agents_resumed": self.resumed}
+                "skills_added": list(self.skills), "agents_resumed": self.resumed,
+                "skills_enabled": self.skills_enabled}
 
 
 def agents_to_add(db: Session, workspace_id: Any, module_id: str, brought: Sequence[Brought]) -> int:
@@ -94,12 +99,13 @@ def bring_in(db: Session, workspace_id: Any, user_id: Optional[int], module_id: 
     added_agents, added_playbooks, warnings = run_without_a_loop(
         BRING_IN, lambda: _install(db, workspace_id, user_id, module_id, agents, playbooks))
     resumed = resume_copies(db, workspace_id, module_id)
+    skills_on = enable_skills(db, workspace_id, module_id)
     copies = _copies(db, workspace_id, module_id)
     skills = give_skills(db, workspace_id, module_id, [item for item in brought if item.kind == KIND_SKILL], copies,
                          user_id)
     return BroughtIn(agents=added_agents, playbooks=added_playbooks,
                      skills=tuple(given.skill.name for given in skills if given.added), resumed=resumed,
-                     warnings=warnings)
+                     skills_enabled=skills_on, warnings=warnings)
 
 
 async def _install(db: Session, workspace_id: Any, user_id: Optional[int], module_id: str, agents: List[Agent],

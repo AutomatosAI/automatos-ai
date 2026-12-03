@@ -10,7 +10,8 @@ It is given (``agent_skills``) to each agent its ``agents`` key names: the works
 document with that externalId, and, for ``auto``, the workspace's own Auto.
 
 Switching on again adds nothing twice: a skill is found by workspace, source, module and name, and an agent that
-already has it keeps its link. A skill the workspace has is never overwritten by a newer package. A workspace's skill
+already has it keeps its link. A skill a person turned off (``module_skills_off.person_turned_off``) is given to no
+agent; one the module turned off when it was switched off is on again first (``module_skills_off.enable_skills``). A skill the workspace has is never overwritten by a newer package. A workspace's skill
 names are unique (``uq_skills_workspace_id_name``): a name another of the workspace's skills holds refuses the switch
 (``SourceRefused``, ``NAME_TAKEN``) before the row is written, so the switch rolls back with a sentence. Rows are
 flushed, never committed: the switch's transaction commits them.
@@ -27,9 +28,8 @@ from core.models.core import Agent, Skill, agent_skills
 from core.models.marketplace_plugins import WorkspaceEnabledSkill
 from services.marketplace_bundles.module_items import SourceRefused
 from services.module_host.brings import AUTO, Brought, ModuleSkill
+from services.module_host.module_skills_off import MODULE_KEY, MODULE_SOURCE, person_turned_off
 
-MODULE_SOURCE = "module"
-MODULE_KEY = "module"
 SKILL_TYPE = "cognitive"
 DEFAULT_VERSION = "1.0.0"
 SKILL_VERSION_MAX = 20
@@ -54,6 +54,9 @@ def give_skills(db: Session, workspace_id: Any, module_id: str, skills: Iterable
     given = []
     for item in skills:
         skill, added = _skill_row(db, workspace_id, module_id, item.skill, user_id)
+        if not added and person_turned_off(db, workspace_id, skill):
+            given.append(GivenSkill(skill=skill, added=False, given_to=()))
+            continue
         holders = [agent for agent in (_holder(name, copies, auto) for name in item.skill.agents) if agent is not None]
         given.append(GivenSkill(skill=skill, added=added, given_to=_give(db, skill, holders)))
     return given
