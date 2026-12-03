@@ -38,7 +38,7 @@ from modules.policy.roles import workspace_has_permission
 from services.described_pages import store
 from services.described_pages.catalogue import CATALOGUE_ID
 from services.described_pages.compare import changes_between
-from services.described_pages.document import PageRefused, checked_document, locked_by
+from services.described_pages.document import PageRefused, checked_document, digest_of, locked_by
 from services.module_host.ids import is_module_id, page_href
 from services.module_host.packages import Actor, audit_row, package_of
 from services.module_host.page_defaults import DefaultPage, default_pages_for
@@ -105,6 +105,7 @@ class _Page:
     state: ModuleState
     declared: Declared
     default: DefaultPage
+    default_digest: str  # the sha256 of the default document (``digest_of``)
     page_ids: FrozenSet[str]
     locked: bool
     key: store.PageKey
@@ -147,7 +148,7 @@ def save_page_version(db: Session, caller: PageCaller, module_id: str, page_id: 
         earlier = rows.waiting if waits else rows.shown
         if earlier is not None:
             store.retire(db, earlier, PAGE_WITHDRAWN if waits else PAGE_REPLACED, decided_by=caller.user_id)
-        row = store.add_row(db, page.key, document=checked, default_digest=page.default.digest, status=status,
+        row = store.add_row(db, page.key, document=checked, default_digest=page.default_digest, status=status,
                             note=note or None, created_by=caller.user_id)
     except store.PageRaced:
         raise PageProblem(CONFLICT, RACED) from None
@@ -234,8 +235,8 @@ def _page_in(state: ModuleState, caller: PageCaller, page_id: str) -> _Page:
     declared = declared_for(state.package)
     page_ids = frozenset(page.id for part in state.manifest.parts for page in part.pages)
     key = store.PageKey(workspace_id=caller.workspace_id, owner_id=state.module_id, page_id=page_id)
-    return _Page(state=state, declared=declared, default=default, page_ids=page_ids,
-                 locked=locked_by(default.document, declared), key=key)
+    return _Page(state=state, declared=declared, default=default, default_digest=digest_of(_plain(default.document)),
+                 page_ids=page_ids, locked=locked_by(default.document, declared), key=key)
 
 
 def _managed_page(db: Session, caller: PageCaller, module_id: str, page_id: str) -> _Page:
@@ -349,8 +350,8 @@ def _answer(db: Session, caller: PageCaller, page: _Page) -> Dict[str, Any]:
         "locked": page.locked,
         "can_change": manager and page.state.state == ON and not page.locked,
         "needs_approval": _needs_approval(),
-        "default_digest": page.default.digest,
-        "newer_default": shown.row is not None and shown.row.default_digest != page.default.digest,
+        "default_digest": page.default_digest,
+        "newer_default": shown.row is not None and shown.row.default_digest != page.default_digest,
         "stale": shown.stale,
         "waiting": _waiting_view(rows.waiting, caller) if manager else None,
         "catalogue": CATALOGUE_ID,
