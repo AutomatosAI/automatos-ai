@@ -18,7 +18,7 @@ import { SchemaBrowser } from './schema-browser'
 type Knowledge = ReturnType<typeof useDatabaseKnowledge>
 
 /** The Database section's own six tabs (PRD-244: one shared, style-aware strip). Not addresses (PRD-291 §4.10). */
-export const DATABASE_TABS: FilterTab[] = [
+const DATABASE_TABS: FilterTab[] = [
   { value: 'explorer', label: 'SQL Explorer' },
   { value: 'semantic', label: 'Semantic Layer' },
   { value: 'templates', label: 'Query Templates' },

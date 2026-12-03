@@ -17,6 +17,7 @@ import { KnowledgeSectionRow } from './sections/knowledge-section-row'
 import { KnowledgeUploadModal } from './sections/knowledge-upload-modal'
 import type { BackendDocument } from './sections/types'
 import { useDocumentUpload } from './sections/use-document-upload'
+import { useKeptTeamFilter } from './sections/use-kept-team-filter'
 import { useKnowledgeSection } from './sections/use-knowledge-section'
 
 /**
@@ -27,14 +28,16 @@ import { useKnowledgeSection } from './sections/use-knowledge-section'
  *
  * This shell draws the head, the documents' number cards and team filter (Classic above the sections, Studio inside
  * Documents, PRD-244), the optional row and the section. Each section's body is its own file under `./sections/`.
+ * The page mounts again on every move between sections, so the chosen team is kept per workspace for as long as
+ * the app is open (`./sections/use-kept-team-filter.ts`), as it was while the page stayed mounted.
  */
 export function DocumentManagement() {
   const section = useKnowledgeSection()
   const isStudio = useIsStudio()
   const rowShown = !useSubEntriesDrawn()
-  const { canEdit } = useWorkspace()
-  // PRD-158 S3: page-level team filter (also the agent-eye-view scope).
-  const [teamFilter, setTeamFilter] = useState<string | null>(null)
+  const { workspace, canEdit } = useWorkspace()
+  // PRD-158 S3: page-level team filter (also the agent-eye-view scope). Kept across the sections' addresses.
+  const [teamFilter, setTeamFilter] = useKeptTeamFilter(workspace?.id)
   const { data: documents = [] } = useDocuments(teamFilter ?? undefined)
   const typedDocuments = documents as BackendDocument[]
   const upload = useDocumentUpload()

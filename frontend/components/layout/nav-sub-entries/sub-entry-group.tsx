@@ -46,7 +46,7 @@ interface SubEntryToggleProps {
 }
 
 /** The chevron: a real button that opens or closes the group and goes nowhere. */
-export function SubEntryToggle({ label, open, controls, look, onToggle }: SubEntryToggleProps) {
+function SubEntryToggle({ label, open, controls, look, onToggle }: SubEntryToggleProps) {
   const Chevron = open ? ChevronDown : ChevronRight
   const name = groupToggleName(label, open)
   return (
@@ -72,7 +72,7 @@ interface SubEntryListProps {
 }
 
 /** The sub-entries, indented under their entry; the one that is the page has the fill. */
-export function SubEntryList({ id, view, look, onNavigate }: SubEntryListProps) {
+function SubEntryList({ id, view, look, onNavigate }: SubEntryListProps) {
   return (
     <ul id={id} className={look.list} hidden={!view.open}>
       {view.subEntries.map(({ child, isPage }) => (

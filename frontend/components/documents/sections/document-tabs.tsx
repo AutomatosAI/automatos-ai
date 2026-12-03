@@ -17,7 +17,7 @@ import type { BackendDocument } from './types'
 import type { DocumentActions } from './use-document-actions'
 
 /** The Documents section's own six tabs (PRD-244: one shared, style-aware strip). Not addresses (PRD-291 §4.10). */
-export const DOCUMENT_TABS: FilterTab[] = [
+const DOCUMENT_TABS: FilterTab[] = [
   { value: 'library', label: 'Library', icon: FileText },
   { value: 'processing', label: 'Processing', icon: Database },
   { value: 'multimodal', label: 'Multimodal', icon: Image },

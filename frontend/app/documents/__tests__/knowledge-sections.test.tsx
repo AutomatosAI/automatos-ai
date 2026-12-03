@@ -8,10 +8,12 @@
  */
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 
 const nav = vi.hoisted(() => ({ pathname: '/documents' as string | null, router: { replace: vi.fn(), push: vi.fn() } }))
 const view = vi.hoisted(() => ({ studio: true, subEntriesDrawn: true }))
+/** The workspace the page is in, and the team the page last asked useDocuments for (undefined: all teams). */
+const docs = vi.hoisted(() => ({ workspaceId: 'ws-1', lastTeam: undefined as string | undefined }))
 
 vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
@@ -50,7 +52,10 @@ vi.mock('@/components/shared/stats-bar', () => ({
   ),
 }))
 vi.mock('@/hooks/use-document-api', () => ({
-  useDocuments: () => ({ data: [{ id: 1, filename: 'terms.pdf', status: 'completed', file_size: 2048 }] }),
+  useDocuments: (team?: string) => {
+    docs.lastTeam = team
+    return { data: [{ id: 1, filename: 'terms.pdf', status: 'completed', file_size: 2048 }] }
+  },
   useUploadDocument: () => ({ mutateAsync: vi.fn(), isLoading: false }),
   useDeleteDocument: () => ({ mutateAsync: vi.fn() }),
 }))
@@ -66,7 +71,7 @@ vi.mock('@/hooks/use-database-knowledge', () => ({
     deleteSource: vi.fn(), syncSchema: vi.fn(), getSchemaMetadata: vi.fn(), fetchSources: vi.fn(),
   }),
 }))
-vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ canEdit: true }) }))
+vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ canEdit: true, workspace: { id: docs.workspaceId } }) }))
 // The section bodies, as markers: this test is about which one the address draws, not what they draw.
 vi.mock('@/components/knowledge/CodeGraphPanel', () => ({ CodeGraphPanel: () => <div data-testid="body-codegraph" /> }))
 vi.mock('@/components/knowledge/BusinessGraphPanel', () => ({ BusinessGraphPanel: () => <div data-testid="body-knowledge-graph" /> }))
@@ -91,6 +96,7 @@ vi.mock('@/components/documents/upload-provider-modal', () => ({ UploadProviderM
 
 import DocumentsSectionPage from '@/app/documents/[...section]/page'
 import DocumentsPage from '@/app/documents/page'
+import { useKeptTeamFilter } from '@/components/documents/sections/use-kept-team-filter'
 
 /** Each section's address and the marker only its body draws (Documents opens on its Library tab, Database on SQL Explorer). */
 const SECTIONS = [
@@ -119,6 +125,7 @@ const ownTabs = (container: HTMLElement) =>
 beforeEach(() => {
   nav.router.replace.mockClear()
   Object.assign(view, { studio: true, subEntriesDrawn: true })
+  Object.assign(docs, { workspaceId: 'ws-1', lastTeam: undefined })
 })
 afterEach(cleanup)
 
@@ -221,5 +228,60 @@ describe('the number cards stay where they were (PRD-291 §4.11 removes them lat
       expect(numberCards()).toEqual(NUMBER_CARDS)
       cleanup()
     }
+  })
+})
+
+/**
+ * D6 — the team filter survived a move between sections while the page was one mounted component. Each section is
+ * an address now and the page mounts again, so the chosen team is kept per workspace (use-kept-team-filter.ts).
+ * The pick is made through the same setter the filter calls; Radix's Select is not driven in jsdom here.
+ */
+describe('the team filter survives a move between sections, in its own workspace only', () => {
+  const KEPT_IN = 'ws-kb-team'
+  const AGENT_EYE = /Agent-eye view/
+
+  function pickTeam(team: string | null) {
+    const kept = renderHook(() => useKeptTeamFilter(KEPT_IN))
+    act(() => kept.result.current[1](team))
+    kept.unmount()
+  }
+
+  afterEach(() => pickTeam(null))
+
+  it('Classic: the filter shows on every section and keeps the team on each, and back on Documents', () => {
+    Object.assign(view, { studio: false })
+    docs.workspaceId = KEPT_IN
+    pickTeam('finance')
+    for (const [, address] of [...SECTIONS, SECTIONS[0]]) {
+      openAt(address)
+      expect(docs.lastTeam, address).toBe('finance')
+      expect(screen.getByText(AGENT_EYE), address).toHaveTextContent('finance')
+      cleanup()
+    }
+  })
+
+  it('Studio: the filter shows inside Documents, and the team is still chosen after Database and back', () => {
+    docs.workspaceId = KEPT_IN
+    pickTeam('finance')
+    openAt('/documents')
+    expect(screen.getByText(AGENT_EYE)).toHaveTextContent('finance')
+    cleanup()
+    openAt('/documents/database')
+    expect(screen.queryByText(AGENT_EYE)).toBeNull()
+    expect(docs.lastTeam).toBe('finance')
+    cleanup()
+    openAt('/documents')
+    expect(screen.getByText(AGENT_EYE)).toHaveTextContent('finance')
+  })
+
+  it("does not carry one workspace's team into another", () => {
+    docs.workspaceId = KEPT_IN
+    pickTeam('finance')
+    docs.workspaceId = 'ws-kb-other'
+    openAt('/documents/memory')
+    expect(docs.lastTeam).toBeUndefined()
+    cleanup()
+    openAt('/documents')
+    expect(screen.queryByText(AGENT_EYE)).toBeNull()
   })
 })

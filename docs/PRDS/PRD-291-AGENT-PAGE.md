@@ -272,6 +272,31 @@ Where the build differs from the sections above, or settles something they left 
 - Kept for Wave 3: the old logs route's client call.
 - The delete confirm read a field of a later version of the query library, so its button never locked while a delete ran. It does now.
 
+### 4.13 As built in Wave 2
+
+Where the build differs from §4.10, or settles something it left open. The menu's contract for any reader is `frontend/lib/menu/README.md`.
+
+**The served menu**
+- A sub-entry's id is `<entry id>/<slug>`: `agents/roster`, `agents/org-chart`, `agents/skills`, `kb/documents`, `kb/database`, `kb/codegraph`, `kb/knowledge-graph` and `kb/memory`. Each one's `match` is its own address.
+- An entry without sub-entries is served with no `children` key, never an empty list. The web app's parser reads an empty list as none, and one bad sub-entry refuses the whole document, as one bad entry does.
+- On an agent's own page (`/agents/<id>`, and `/agents/new`) Roster is the active sub-entry.
+- Modules get no sub-entries (US-207, O1). Nothing is built for them.
+
+**The menus**
+- The classic rail, folded to its icons (64 wide, its default), opens the same small menu of sub-entries as Studio's rail. §4.10 named it only for Studio's rail, but the pages drop their own tab rows wherever the core's chrome is drawn, so a folded classic rail would otherwise give no way to Org Chart, Skills or a Knowledge Base section.
+- On a folded rail, in both styles, the icon of an entry holding the page keeps the fill, because its sub-entries are not on screen to carry it. Expanded, the entry has no fill and the sub-entry has it, as §4.10 says.
+- The phone menu's chevron is a 44-pixel button and each sub-entry a 48-pixel row. The chevron only opens or closes the group and leaves the sheet open. Following a link closes the sheet.
+
+**The pages**
+- Studio's Org Chart and Skills pages show no agent count: neither reads the agents, so the head reads "Workforce · Org Chart". The Roster keeps its count.
+- The Knowledge Base's four other sections are one catch-all route, `app/documents/[...section]/page.tsx`, beside `/documents` (Documents). An address under `/documents` that names no section (`/documents/nowhere`, `/documents/database/extra`) shows Documents and is replaced with `/documents`. It never reaches the 404.
+- The section the page called `businessgraph` is named `knowledge-graph` inside the app, as its address is. Its panel keeps its file name.
+- Each section is its own address, so the page mounts again on every move between sections. These reset on a move: the open tab inside Documents or Database, the chosen database source, the storage provider opened from the Library, the search result picked and any open dialog. The team filter does not reset. It is kept per workspace, in memory, for as long as the app is open (`components/documents/sections/use-kept-team-filter.ts`). A reload shows all teams, as it did before, and a team chosen in one workspace never shows in another. Classic shows the filter on every section, as before. Studio shows it inside Documents only, as before.
+
+**The theme SDK**
+- SDK 1.8.0 adds two things. `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`, no `match`), and `navigation` gains `resolveActiveNavChildId(pathname)`. The roster agent's optional `priority_level` leaves the SDK's types in the same version.
+- The SDK's CDN workflow (`.github/workflows/theme-sdk-cdn.yml`) publishes the package for 1.8.0 when this change reaches `main`. It does so only if its five deploy secrets are set; without them it prints a notice and ends.
+
 ---
 
 ## 5. User stories and waves
@@ -392,6 +417,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 ## 9. Not checked
 
 - Wave 1 in a browser. Nothing was run while it was built: its tests ran in CI only, and the page, the Back-button guard and the two narrower layouts were not looked at on a screen.
+- Wave 2 in a browser. Nothing was run while it was built. Not looked at on a screen: where the rail's small menu opens beside the rail, the corner mark on a rail icon, the 44-pixel chevron and 48-pixel sub-entry rows of the phone menu, and Back and Forward between the Knowledge Base's sections and between Agent Management's pages.
 - Agents beyond the cap of `PRD-287`'s cannot-run answer. One past the cap is not marked Error.
 - The browser's Forward button with unsaved changes. The guard cannot tell Forward from Back, so Forward, then "Stay", leaves the history one entry out: the next Back lands on the page Forward was going to. Back, a link and closing the tab behave as §4.5 says.
 - The designer's hand-off note. Only the canvas's frames were read.

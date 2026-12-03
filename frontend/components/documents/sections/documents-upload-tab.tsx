@@ -66,7 +66,7 @@ export function DocumentsUploadTab({ uploading, onDropFiles, onOpenUpload, canEd
               <h3 className="text-lg font-semibold">Uploading...</h3>
               <div className="w-full bg-secondary rounded-full h-2">
                 <div
-                  className="bg-gradient-to-r from-warning to-red-500 h-2 rounded-full transition-all duration-300 animate-pulse"
+                  className="bg-gradient-to-r from-warning to-destructive h-2 rounded-full transition-all duration-300 animate-pulse"
                 />
               </div>
               <p className="text-sm text-muted-foreground">Processing files...</p>
