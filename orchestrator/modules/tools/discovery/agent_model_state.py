@@ -12,7 +12,8 @@ whole answer with the fixes (``services.agent_model_fix``), never per agent:
 
 ``services.agent_availability`` then reads ``model_cannot_run`` into ``can_run`` and ``why``, so the
 listing made to fit keeps it. A session agent (a CLI) runs on no model of ours and gets neither. Never on
-a public widget turn. If the judgement cannot be read, the answer stands without it, and that is logged.
+a public widget turn. If the judgement cannot be read, the answer stands without it, carries
+``model_state_unread`` with a sentence Auto can repeat, and that is logged.
 """
 from __future__ import annotations
 
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 Handler = Callable[..., Awaitable[Dict[str, Any]]]
 LISTS_THE_MODELS = "platform_list_llms"
 NO_FIX = f"Choose another model for it: {LISTS_THE_MODELS} lists the models this workspace can use."
+MODEL_STATE_UNREAD = "model_state_unread"
+MODEL_STATE_UNREAD_NOTE = ("I could not check whether each agent's model can run, so this answer does not say "
+                           "which agents are able to. Tell the person that, and do not call any agent ready.")
 OUTSIDE_LIMIT_FIX = ("Choose a model on the workspace's list for it, or ask the owner to add this one in "
                      "Settings → Models.")
 
@@ -87,13 +91,19 @@ def read_model_states(db: Any, workspace_id: Any) -> Dict[int, Dict[str, Any]]:
     return {agent_id: told for agent_id, told in fields.items() if told}
 
 
-async def _states(db: Any, workspace_id: Any) -> Dict[int, Dict[str, Any]]:
-    """``read_model_states`` (off the event loop), or nothing when it can't be read: the answer stands either way."""
+async def _states(db: Any, workspace_id: Any) -> Optional[Dict[int, Dict[str, Any]]]:
+    """``read_model_states`` (off the event loop), or None when it can't be read: the answer stands either
+    way, and says the judgement was not made (``_unread``)."""
     try:
         return await run_in_threadpool(read_model_states, db, workspace_id)
     except Exception:  # noqa: BLE001 — the model's state never fails the listing
         logger.exception("[agents] could not judge which agents' models run in workspace %s", workspace_id)
-        return {}
+        return None
+
+
+def _unread(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer, saying the judgement could not be made: no agent's silence here means it can run."""
+    return {**result, MODEL_STATE_UNREAD: True, "model_state_unread_note": MODEL_STATE_UNREAD_NOTE}
 
 
 def _told(agent: Any, states: Mapping[int, Dict[str, Any]]) -> Any:
@@ -115,11 +125,14 @@ def says_if_its_model_runs(handler: Handler) -> Handler:
         agents, agent = result.get("agents"), result.get("agent")
         if isinstance(agents, list) and agents:
             states = await _states(db, workspace_id)
+            if states is None:
+                return _unread(result)
             return {**result, "agents": [_told(one, states) for one in agents]}
         if isinstance(agent, dict) and "id" in agent:
-            return {**result, "agent": _told(agent, await _states(db, workspace_id))}
+            states = await _states(db, workspace_id)
+            return _unread(result) if states is None else {**result, "agent": _told(agent, states)}
         return result
     return wrapped
 
 
-__all__ = ["NO_FIX", "OUTSIDE_LIMIT_FIX", "model_fields", "read_model_states", "says_if_its_model_runs"]
+__all__ = ["MODEL_STATE_UNREAD", "MODEL_STATE_UNREAD_NOTE", "NO_FIX", "OUTSIDE_LIMIT_FIX", "model_fields", "read_model_states", "says_if_its_model_runs"]

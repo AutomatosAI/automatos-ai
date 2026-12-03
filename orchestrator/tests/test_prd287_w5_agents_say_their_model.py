@@ -160,3 +160,50 @@ def test_both_tools_are_wrapped(tool):
     wrapper_code = says_if_its_model_runs(lambda *_args: None).__code__
     inner = tool.__wrapped__  # the handler says_who_can_run wraps
     assert inner.__code__ is wrapper_code
+
+
+def test_a_judgement_that_could_not_be_made_is_said_for_a_list_and_for_one_agent(world, monkeypatch, caplog):
+    from modules.tools.discovery import agent_model_state
+    from modules.tools.discovery.agent_model_state import MODEL_STATE_UNREAD, MODEL_STATE_UNREAD_NOTE
+
+    def unreadable(_db, _workspace):
+        raise RuntimeError("the read failed")
+
+    monkeypatch.setattr(agent_model_state, "read_model_states", unreadable)
+    writer = add_agent(world.db, world.workspace, "Writer", OPENAI, GPT)
+
+    async def listing(_db, _workspace, _params):
+        return {"success": True, "agents": [{"id": writer.id, "name": "Writer"}]}
+
+    async def getting(_db, _workspace, _params):
+        return {"success": True, "agent": {"id": writer.id, "name": "Writer"}}
+
+    for handler in (listing, getting):
+        answer = asyncio.run(says_if_its_model_runs(handler)(world.db, world.workspace, {}))
+        assert answer[MODEL_STATE_UNREAD] is True and answer["model_state_unread_note"] == MODEL_STATE_UNREAD_NOTE
+        assert MODEL_CANNOT_RUN not in (answer.get("agents") or [answer["agent"]])[0]
+    assert "could not judge which agents' models run" in caplog.text
+
+
+def test_a_judgement_that_was_made_carries_no_unread_flag(world):
+    writer = add_agent(world.db, world.workspace, "Writer", OPENAI, GPT)
+
+    async def getting(_db, _workspace, _params):
+        return {"success": True, "agent": {"id": writer.id, "name": "Writer"}}
+
+    assert "model_state_unread" not in asyncio.run(says_if_its_model_runs(getting)(world.db, world.workspace, {}))
+
+
+def test_the_model_state_read_runs_off_the_event_loop(world, monkeypatch):
+    from modules.tools.discovery import agent_model_state
+
+    ran = []
+
+    async def threaded(function, *args, **kwargs):
+        ran.append(function.__name__)
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(agent_model_state, "run_in_threadpool", threaded)
+    writer = add_agent(world.db, world.workspace, "Writer", OPENAI, GPT)
+    _got(world, writer)
+    assert ran == ["read_model_states"]
