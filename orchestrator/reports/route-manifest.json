@@ -1,5 +1,5 @@
 {
-  "route_count": 1104,
+  "route_count": 1101,
   "routes": [
     {
       "method": "GET",
@@ -4091,19 +4091,7 @@
     },
     {
       "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream/aisdk"
-    },
-    {
-      "method": "GET",
       "path": "/api/workflows/stats/dashboard"
-    },
-    {
-      "method": "POST",
-      "path": "/api/workflows/stream"
     },
     {
       "method": "GET",

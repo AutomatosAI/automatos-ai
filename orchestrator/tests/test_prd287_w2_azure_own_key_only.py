@@ -266,8 +266,12 @@ def _in_logging_context(workspace):
 
 @pytest.fixture
 def no_default_workspace(monkeypatch):
-    """No local-edition default workspace: only the call's own sources name one."""
+    """No local-edition default workspace, and none in the logging context from a test that ran earlier in
+    the same process: only the call's own sources name one."""
     monkeypatch.setattr(config, "DEFAULT_WORKSPACE_ID", None)
+    token = workspace_id_var.set("")
+    yield
+    workspace_id_var.reset(token)
 
 
 @pytest.mark.parametrize("names_it", [_in_scope, _in_logging_context])
