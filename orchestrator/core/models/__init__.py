@@ -130,6 +130,7 @@ from .user_identities import UserIdentity  # noqa: F401  # PRD-277 W2: a person'
 from .auth_sessions import AuthSession  # noqa: F401  # PRD-277 W3: the sessions Automatos issues after sign-in
 from .oidc_pending_sign_ins import OidcPendingSignIn  # noqa: F401  # PRD-277 W4: sign-ins started, not finished
 from .rooms import ChatMember  # noqa: F401  # PRD-289 W1: a room's members, people and agents
+from .agent_asks import AgentAsk  # noqa: F401  # PRD-289 W2: an agent's ask of another, in a room
 from .module_host import ModulePackage, WorkspaceModule  # noqa: F401  # PRD-288 W1: modules the install knows, per workspace
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

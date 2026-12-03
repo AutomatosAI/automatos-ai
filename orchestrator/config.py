@@ -2575,6 +2575,15 @@ class Config:
     ROOM_MAX_SCHEDULED_TASKS: int = int(os.getenv("ROOM_MAX_SCHEDULED_TASKS", "10"))
     # The most live Watches one room holds, report-only, on board tickets (PRD-289 §5.11).
     ROOM_MAX_WATCHES: int = int(os.getenv("ROOM_MAX_WATCHES", "10"))
+    # Agents ask agents in a room (PRD-289 Wave 2, §5.5). The asks deep one person's message may go (each ask
+    # of an asked agent adds one); the agent turns one person's message may cause (each ask one, each late
+    # reply that wakes its asker one more); the most seconds an asker waits for a reply inside its own turn;
+    # the most characters an ask holds; the seconds after which an unanswered ask times out.
+    AGENT_ASK_MAX_HOPS: int = int(os.getenv("AGENT_ASK_MAX_HOPS", "5"))
+    AGENT_ASK_MAX_TURNS: int = int(os.getenv("AGENT_ASK_MAX_TURNS", "10"))
+    AGENT_ASK_MAX_WAIT_SECONDS: int = int(os.getenv("AGENT_ASK_MAX_WAIT_SECONDS", "90"))
+    AGENT_ASK_BODY_MAX_CHARS: int = int(os.getenv("AGENT_ASK_BODY_MAX_CHARS", "4000"))
+    AGENT_ASK_EXPIRES_SECONDS: int = int(os.getenv("AGENT_ASK_EXPIRES_SECONDS", "900"))
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))
