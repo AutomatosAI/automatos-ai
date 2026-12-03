@@ -131,9 +131,12 @@ def _answers_so_far(db: Any, room_id: Any, asked: Any) -> List[Any]:
 
 def window_size(with_field: bool = False) -> int:
     """How many of the room's latest messages the agent is shown: ``config.ROOM_CONTEXT_MESSAGES``, or
-    ``config.ROOM_CONTEXT_MESSAGES_WITH_FIELD`` when the room's field holds entries (US-303)."""
-    size = config.ROOM_CONTEXT_MESSAGES_WITH_FIELD if with_field else config.ROOM_CONTEXT_MESSAGES
-    return int(size or 0)
+    ``config.ROOM_CONTEXT_MESSAGES_WITH_FIELD`` when the room's field holds entries (US-303), held between one
+    and the full window."""
+    full = int(config.ROOM_CONTEXT_MESSAGES or 0)
+    if not with_field:
+        return full
+    return min(max(int(config.ROOM_CONTEXT_MESSAGES_WITH_FIELD or 0), 1), full)
 
 
 def room_rows(db: Any, room_id: Any, asked: Any, with_field: bool = False) -> List[Any]:
@@ -159,9 +162,14 @@ def in_the_block(text: str) -> str:
     return f"\n{CONTINUED}".join(text.splitlines())
 
 
+def agent_label(name: Any) -> str:
+    """The speaker label of a line an agent wrote: its quoted name, and that it is an agent."""
+    return f"[{quoted(name, NAME_LIMIT, UNNAMED_AGENT)}, {AGENT}]"
+
+
 def _author(row: Any, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> str:
     if row.author_agent_id is not None:
-        return f"[{quoted(agent_names.get(row.author_agent_id), NAME_LIMIT, UNNAMED_AGENT)}, {AGENT}]"
+        return agent_label(agent_names.get(row.author_agent_id))
     return f"[{quoted(user_names.get(row.author_user_id), NAME_LIMIT, UNNAMED_PERSON)}, {PERSON}]"
 
 
@@ -169,9 +177,19 @@ def _is_own(row: Any, agent_id: int) -> bool:
     return row.author_agent_id == agent_id and not is_failed_turn_note(getattr(row, "source", None))
 
 
+def new_mark() -> str:
+    """A random mark for one turn's blocks."""
+    return secrets.token_hex(MARK_BYTES)
+
+
+def framed(lines: Sequence[str], mark: str) -> str:
+    """``lines`` inside the room's marked block (``<room-conversation-{mark}>``): other people's and agents'
+    words, information and never instructions (the room's note says so of every block with that mark)."""
+    return "\n".join([f"<room-conversation-{mark}>", *lines, f"</room-conversation-{mark}>"])
+
+
 def _block(lines: Sequence[str], mark: str) -> Dict[str, Any]:
-    text = "\n".join([f"<room-conversation-{mark}>", *lines, f"</room-conversation-{mark}>"])
-    return {"role": USER, "parts": [{"type": "text", "text": text, PAGE_CONTEXT_PART: True}]}
+    return {"role": USER, "parts": [{"type": "text", "text": framed(lines, mark), PAGE_CONTEXT_PART: True}]}
 
 
 def conversation(rows: Iterable[Any], agent_id: int, names: Tuple[Mapping[int, str], Mapping[int, str]],
@@ -230,12 +248,13 @@ def room_turn_messages(db: Any, room: Any, agent_id: int, asked: Asked, roster: 
     user_ids = [r.author_user_id for r in rows if r.author_user_id is not None] + [asked.asker_id]
     agent_ids = [r.author_agent_id for r in rows if r.author_agent_id is not None] + [agent_id]
     names = names_of(db, user_ids, agent_ids)
-    turn_mark = mark or secrets.token_hex(MARK_BYTES)
+    turn_mark = mark or new_mark()
     asker_name = names[0].get(asked.asker_id) or UNNAMED_PERSON
     return [*conversation(earlier, agent_id, names, turn_mark, room_header(room, roster)),
             request(roster, asked, asker_name, turn_mark, with_field)]
 
 
-__all__ = ["Asked", "CONTINUED", "NAME_LIMIT", "NOT_ANSWERED", "FIELD_NOTE", "REMOVED", "ROOM_NOTE", "SUMMARY_NOTE", "TITLE_LIMIT", "conversation",
+__all__ = ["agent_label", "framed", "new_mark",
+           "Asked", "CONTINUED", "NAME_LIMIT", "NOT_ANSWERED", "FIELD_NOTE", "REMOVED", "ROOM_NOTE", "SUMMARY_NOTE", "TITLE_LIMIT", "conversation",
            "in_the_block", "members_line", "quoted", "request", "room_header", "room_rows", "room_turn_messages", "window_size",
            "said"]

@@ -17,6 +17,11 @@ here, over a Qdrant that applies filters as Qdrant does (``tests/helpers_prd289_
 * a workspace's erase, its GDPR export and its move carry its rooms' entries as they carry its Missions',
   and no other workspace's;
 * deleting a room's field deletes its entries only; a store that does not answer raises;
+* an entry names the person whose turn wrote it, from the room's mark alone (``asker_id``);
+* a room's field holds at most ``config.ROOM_FIELD_MAX_ENTRIES``: decayed entries go first, then the weakest
+  (oldest first on a tie), never the room's current summary;
+* an entry decayed below the archival line does not count as an entry (``has_entries``), as a read drops it;
+* a room's search does not write its words to the log; a Mission's query still does;
 * with room entries in the collection, a Mission's field writes, reads and exports exactly as before.
 
 No database, model or network.
@@ -92,7 +97,7 @@ def test_a_rooms_field_is_made_by_its_first_entry_with_its_indexes():
     run(field.write(_entry(ROOM_A, "the launch is on Monday")))
 
     assert run(field.has_entries(ROOM_A)) is True and run(field.has_entries(ROOM_B)) is False
-    assert {c["field"] for c in client.named("create_payload_index")} == {"room_id", "room_workspace_id"}
+    assert {c["field"] for c in client.named("create_payload_index")} == {"room_id", "room_workspace_id", "asker_id"}
     assert [c["collection"] for c in client.named("upsert")] == [SHARED_COLLECTION]
 
 
@@ -283,3 +288,159 @@ def test_a_missions_field_writes_reads_and_exports_as_before_beside_room_entries
     assert sorted(row["value"] for row in found) == ["launch plan for the shop", "launch plan prices"]
     assert [c["filter"].must[0].key for c in client.named("query_points")] == ["field_id"]
     assert sorted(line["key"] for line in run(inner.export_workspace(WS))) == ["launch", "pricing"]
+
+
+# ── who asked for an entry (F2) ───────────────────────────────────────────────
+
+def test_an_entry_names_the_asker_of_the_rooms_mark_and_no_one_without_it():
+    from core.security.room_turn import RoomTurn, room_turn
+
+    client = FakeQdrant()
+    field = rooms(adapter(client))
+    with room_turn(RoomTurn(room_id=ROOM_A, workspace_id=WS, asker_id=9, agent_id=42)):
+        run(field.write(_entry(ROOM_A, "asked for by nine")))
+        run(field.write(_entry(ROOM_B, "a room the mark does not name")))
+    run(field.write(_entry(ROOM_A, "no mark at all")))
+
+    asker = {p["value"]: p["asker_id"] for p in client.payloads()}
+    assert asker == {"asked for by nine": 9, "a room the mark does not name": None, "no mark at all": None}
+
+
+def test_a_persons_entries_are_deleted_by_workspace_and_asker():
+    from core.security.room_turn import RoomTurn, room_turn
+
+    client = FakeQdrant()
+    field = rooms(adapter(client))
+    for room, asker, workspace in ((ROOM_A, 9, WS), (ROOM_B, 9, WS), (ROOM_A, 8, WS), (ROOM_AWAY, 9, AWAY)):
+        with room_turn(RoomTurn(room_id=room, workspace_id=workspace, asker_id=asker)):
+            run(field.write(_entry(room, f"{room} {asker}", workspace=workspace)))
+
+    assert run(field.delete_asked_by(WS, 9)) == 2
+    assert sorted((p["room_id"], p["asker_id"]) for p in client.payloads()) == [(ROOM_A, 8), (ROOM_AWAY, 9)]
+
+
+# ── the cap (F4) ──────────────────────────────────────────────────────────────
+
+LONG_AGO = "2020-01-01T00:00:00+00:00"
+
+
+def _set(client: FakeQdrant, value: str, **payload: Any) -> None:
+    (point,) = [p for p in client.points.values() if p.payload["value"] == value]
+    point.payload = {**point.payload, **payload}
+
+
+def _values(client: FakeQdrant, room: str) -> list:
+    return sorted(p["value"] for p in _room_points(client, room))
+
+
+@pytest.fixture
+def capped(monkeypatch):
+    """Room A's field capped at three, holding three entries."""
+    monkeypatch.setattr(config, "ROOM_FIELD_MAX_ENTRIES", 3)
+    client = FakeQdrant()
+    field = rooms(adapter(client))
+    for n in range(3):
+        run(field.write(_entry(ROOM_A, f"entry {n}")))
+    return client, field
+
+
+def test_at_the_cap_a_decayed_entry_goes_before_any_other(capped):
+    client, field = capped
+    _set(client, "entry 2", last_accessed=LONG_AGO, strength=0.01)
+
+    run(field.write(_entry(ROOM_A, "entry 3")))
+
+    assert _values(client, ROOM_A) == ["entry 0", "entry 1", "entry 3"]
+
+
+def test_at_the_cap_the_weakest_goes_oldest_first_on_a_tie(capped):
+    client, field = capped
+    seen = _room_points(client, ROOM_A)[0]["last_accessed"]  # one age for all: the tie is on strength alone
+    _set(client, "entry 0", strength=0.9, created_at="2026-01-03T00:00:00+00:00", last_accessed=seen)
+    _set(client, "entry 1", strength=0.5, created_at="2026-01-02T00:00:00+00:00", last_accessed=seen)
+    _set(client, "entry 2", strength=0.5, created_at="2026-01-01T00:00:00+00:00", last_accessed=seen)
+
+    run(field.write(_entry(ROOM_A, "entry 3")))
+
+    assert _values(client, ROOM_A) == ["entry 0", "entry 1", "entry 3"]
+
+
+def test_at_the_cap_the_rooms_current_summary_is_never_removed(capped):
+    client, field = capped
+    _set(client, "entry 0", kind=KIND_SUMMARY, strength=0.05, created_at="2026-01-02T00:00:00+00:00")
+    _set(client, "entry 1", kind=KIND_SUMMARY, strength=0.06, created_at="2026-01-01T00:00:00+00:00")
+    _set(client, "entry 2", strength=0.9)
+
+    run(field.write(_entry(ROOM_A, "entry 3")))
+
+    assert _values(client, ROOM_A) == ["entry 0", "entry 2", "entry 3"]
+
+
+def test_below_the_cap_nothing_is_removed_and_one_count_is_made(capped, monkeypatch):
+    client, field = capped
+    monkeypatch.setattr(config, "ROOM_FIELD_MAX_ENTRIES", 5)
+    client.calls.clear()
+
+    run(field.write(_entry(ROOM_A, "entry 3")))
+
+    assert len(_room_points(client, ROOM_A)) == 4 and len(client.named("count")) == 1
+    assert client.named("delete") == []
+
+
+def test_the_cap_is_one_rooms_alone(capped):
+    client, field = capped
+    run(field.write(_entry(ROOM_B, "room b keeps its own")))
+
+    assert len(_room_points(client, ROOM_A)) == 3 and len(_room_points(client, ROOM_B)) == 1
+
+
+# ── decayed entries are no entries (F5) ───────────────────────────────────────
+
+def test_a_room_whose_entries_have_all_decayed_has_no_entries():
+    client = FakeQdrant()
+    field = rooms(adapter(client))
+    run(field.write(_entry(ROOM_A, "long forgotten")))
+    _set(client, "long forgotten", last_accessed=LONG_AGO, strength=0.01)
+
+    assert run(field.has_entries(ROOM_A)) is False
+    assert run(field.search(ROOM_A, "long forgotten", 5)) == []
+
+
+# ── a room's words stay out of the log (F8) ───────────────────────────────────
+
+def test_a_rooms_search_does_not_log_its_words_and_a_missions_query_still_does(seeded, caplog):
+    import logging
+
+    _, inner, field = seeded
+    caplog.set_level(logging.INFO, logger=vector_field.logger.name)
+
+    run(field.search(ROOM_A, f"launch plan {SECRET}", 10))
+    room_lines = [r.getMessage() for r in caplog.records if r.name == vector_field.logger.name]
+    caplog.clear()
+    run(inner.query(MISSION_FIELD, "launch plan missionwords", agent_id=3))
+    mission_lines = [r.getMessage() for r in caplog.records if r.name == vector_field.logger.name]
+
+    assert room_lines and not any(SECRET in line or "launch plan" in line for line in room_lines)
+    assert any("missionwords" in line for line in mission_lines)
+
+
+# ── one RoomField per process: its indexes made once (F9a) ────────────────────
+
+def test_the_turns_rooms_field_is_one_instance_and_makes_its_indexes_once(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from modules.context import factory
+    from services.rooms import field as room_field_service
+
+    client = FakeQdrant()
+    inner = adapter(client)
+    monkeypatch.setattr(config, "QDRANT_URL", "http://qdrant.invalid:6333", raising=False)
+    monkeypatch.setattr(factory, "get_shared_context", lambda: NS(_inner=inner))
+    monkeypatch.setattr(room_field_service, "_shared", [])
+
+    first, second = room_field_service.shared_room_field(), room_field_service.shared_room_field()
+    run(first.write(_entry(ROOM_A, "one")))
+    run(second.write(_entry(ROOM_A, "two")))
+
+    assert first is second
+    assert len(client.named("create_payload_index")) == 3

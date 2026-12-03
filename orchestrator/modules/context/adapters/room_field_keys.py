@@ -19,6 +19,8 @@ ROOM_WORKSPACE_KEY = "room_workspace_id"
 # The payload keys an entry's provenance adds; never ``field_id``, ``workspace_id`` or ``subject_id``.
 KIND_KEY = "kind"
 MESSAGE_KEY = "message_id"
+# The person whose turn wrote the entry (the room mark's asker), read to erase that person's entries.
+ASKER_KEY = "asker_id"
 
 
 def room_filter(room_id: str) -> Filter:
@@ -31,4 +33,11 @@ def rooms_of_workspace_filter(workspace_id: str) -> Filter:
     return Filter(must=[FieldCondition(key=ROOM_WORKSPACE_KEY, match=MatchValue(value=str(workspace_id)))])
 
 
-__all__ = ["KIND_KEY", "MESSAGE_KEY", "ROOM_KEY", "ROOM_WORKSPACE_KEY", "room_filter", "rooms_of_workspace_filter"]
+def asked_by_filter(workspace_id: str, asker_id: int) -> Filter:
+    """Every room entry of one workspace that one person's turns wrote (their erasure only)."""
+    return Filter(must=[FieldCondition(key=ROOM_WORKSPACE_KEY, match=MatchValue(value=str(workspace_id))),
+                        FieldCondition(key=ASKER_KEY, match=MatchValue(value=int(asker_id)))])
+
+
+__all__ = ["ASKER_KEY", "KIND_KEY", "MESSAGE_KEY", "ROOM_KEY", "ROOM_WORKSPACE_KEY", "asked_by_filter", "room_filter",
+           "rooms_of_workspace_filter"]

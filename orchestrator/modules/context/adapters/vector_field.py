@@ -490,6 +490,7 @@ class VectorFieldSharedContext(SharedContextPort):
         label: str,
         query_vector: Optional[list[float]] = None,
         record_access: bool = True,
+        log_query: bool = True,  # False: the query's words stay out of the log (a room's search)
     ) -> list[dict[str, Any]]:
         await self.ensure_shared_collection()
         top_k = top_k or config.FIELD_QUERY_TOP_K
@@ -546,7 +547,7 @@ class VectorFieldSharedContext(SharedContextPort):
             "[Field] Query %s results=%d top_score=%.4f query=%s",
             label, len(top_results),
             top_results[0]["score"] if top_results else 0.0,
-            query[:60],
+            query[:60] if log_query else "(not logged)",
         )
         return top_results
 

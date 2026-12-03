@@ -54,7 +54,7 @@ from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
 from services.rooms.roster import Roster, room_roster
-from services.rooms.turn_input import Asked, room_turn_messages
+from services.rooms.turn_input import Asked, new_mark, room_turn_messages
 
 logger = logging.getLogger(__name__)
 
@@ -189,13 +189,14 @@ async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: Agen
                   roster: Roster) -> AsyncIterator[str]:
     """The agent's turn, under the room's mark, its saves the agent's."""
     with_field = await field_has_entries(db, room.id)  # W3 US-303: a shorter window when the field has entries
+    turn_mark = new_mark()  # the input's blocks and the entries read back from the field share it
     messages = room_turn_messages(db, room, call.agent_id, Asked(asked, plan.asker_id), roster,
-                                  with_field=with_field)
+                                  mark=turn_mark, with_field=with_field)
     service = streaming_service(db, plan.workspace_id)
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
                     agent_id=call.agent_id)
-    with room_turn(mark), field_turn(plan.message_id):  # W3: what the turn may keep in the room's field
+    with room_turn(mark), field_turn(plan.message_id, turn_mark):  # W3: what the turn may keep in the room's field
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
             is_super_admin=asker_is_super_admin_now(db, plan),

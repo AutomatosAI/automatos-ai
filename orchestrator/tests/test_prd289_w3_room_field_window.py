@@ -4,8 +4,10 @@ Proven here, on real Postgres (the ``world`` of ``tests/helpers_prd289_rooms.py`
 fake Qdrant (``tests/helpers_prd289_field.py``):
 
 * whether the field holds entries (``services.rooms.field.field_has_entries``) is read cheaply: a room never
-  marked is answered from its row alone, without the store; a marked room by one scroll of one point, no
-  payload; an empty field, a store that does not answer, and an install without fields are each "no entries";
+  marked is answered from its row alone (read off the event loop), without the store; a marked room by the
+  store, a page of its entries; an empty field, a field whose entries have all decayed below the archival
+  line, a store that does not answer, and an install without fields are each "no entries";
+* the shorter window is held between one and ``config.ROOM_CONTEXT_MESSAGES``;
 * with entries, the agent is given ``config.ROOM_CONTEXT_MESSAGES_WITH_FIELD`` of the room's latest messages,
   and the note says the room has a field it can search (``platform_field_query``) and that earlier messages can
   be read with ``platform_search_chat_history``, on its first line (the note keeps its three lines);
@@ -192,3 +194,44 @@ def test_the_agents_turn_is_opened_for_the_persons_message(world, turns):
                              {"c": world.room.id}).scalar_one()
     assert [str(message_id) for message_id in seen] == [str(asked)]
     assert isinstance(turns.calls[0]["mark"], RoomTurn)
+
+
+# ── decayed entries, the clamp, and the loop (F5, F6, F9b) ───────────────────
+
+def test_a_marked_room_whose_entries_have_all_decayed_has_none(world, field):
+    _kept(world, field)
+    for point in field.points.values():
+        point.payload = {**point.payload, "last_accessed": "2020-01-01T00:00:00+00:00", "strength": 0.01}
+
+    assert _has(world) is False
+
+
+@pytest.mark.parametrize("with_field, full, expected", [(0, 4, 1), (-3, 4, 1), (50, 4, 4), (2, 4, 2)],
+                         ids=["zero", "below zero", "past the full window", "within"])
+def test_the_shorter_window_is_held_between_one_and_the_full_window(monkeypatch, with_field, full, expected):
+    from services.rooms.turn_input import window_size
+
+    monkeypatch.setattr(config, "ROOM_CONTEXT_MESSAGES", full)
+    monkeypatch.setattr(config, "ROOM_CONTEXT_MESSAGES_WITH_FIELD", with_field)
+
+    assert window_size(True) == expected and window_size(False) == full
+
+
+def test_the_rooms_mark_is_read_off_the_event_loop(world, field, monkeypatch):
+    import threading
+
+    threads = []
+
+    def marked(db: Any, room_id: Any, *, lock: bool = False) -> bool:
+        threads.append(threading.get_ident())
+        return False
+
+    monkeypatch.setattr(room_field_service, "room_is_marked", marked)
+
+    async def read() -> int:
+        await field_has_entries(world.db, world.room.id)
+        return threading.get_ident()
+
+    loop_thread = asyncio.run(read())
+
+    assert len(threads) == 1 and threads[0] != loop_thread

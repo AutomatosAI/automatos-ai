@@ -4,7 +4,9 @@
 
 * it is a registered write the platform runs, promoted, taking ``summary`` alone; the hierarchy gate accounts
   for it; it is kept to the room's field in a room (``KEPT_IN_THE_ROOMS_FIELD``);
-* it is offered only in a room's turn on an install that keeps fields: no surface outside a room carries it;
+* it is offered only in a room's turn when the room's field has the store its write uses (the handler's own
+  test): no surface outside a room carries it, and a room whose field backend is not the vector field is
+  never offered it only to refuse it;
 * in a room's turn it keeps the summary as an entry of kind ``summary`` in that room's field, as the mark's
   agent (any member agent, not only Auto) and from the message the turn answers, and in no other room;
 * outside a room's turn it is refused and nothing is kept anywhere; a call for another workspace than the
@@ -119,10 +121,16 @@ def test_in_a_room_it_is_kept_to_the_rooms_field():
 
 # ── where it is offered ──────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("mark, url, offered", [(IN_A, QDRANT, True), (None, QDRANT, False), (IN_A, "", False)],
-                         ids=["a room's turn", "any other turn", "a room on an install without fields"])
-def test_it_is_offered_only_in_a_rooms_turn_where_fields_are_kept(monkeypatch, mark, url, offered):
+@pytest.mark.parametrize("mark, url, has_store, offered", [
+    (IN_A, QDRANT, True, True), (None, QDRANT, True, False), (IN_A, "", False, False),
+    (IN_A, QDRANT, False, False),
+], ids=["a room's turn", "any other turn", "a room on an install without fields",
+        "a room whose field backend is not the vector field"])
+def test_it_is_offered_only_in_a_rooms_turn_where_the_field_has_its_store(monkeypatch, mark, url, has_store,
+                                                                          offered):
     monkeypatch.setattr(config, "QDRANT_URL", url, raising=False)
+    store = rooms(adapter(FakeQdrant())) if has_store else None
+    monkeypatch.setattr(room_field_service, "shared_room_field", lambda: store)
     registry = _registry()
     with room_turn(mark):
         available = action_is_available(registry.get(ACTION))

@@ -1,8 +1,10 @@
 """What one agent's turn in a room may write into the room's field (PRD-289 Wave 3, US-301).
 
 The room comes from the mark (``core.security.room_turn``), never from here. This adds what the mark does not
-carry: the message the turn answers (each entry names the message it came from) and how many entries the
-turn has written, against ``config.ROOM_FIELD_WRITES_PER_TURN``. The room's turn producer opens it for one
+carry: the message the turn answers (each entry names the message it came from), how many entries the
+turn has written, against ``config.ROOM_FIELD_WRITES_PER_TURN``, and the turn's block mark
+(``services.rooms.turn_input``), so entries read back from the field come inside the same marked block as the
+room's conversation. The room's turn producer opens it for one
 agent's turn (``services.rooms.turns._answer``), beside the mark; the turn's tool calls, and the tasks they
 start, see the same one.
 
@@ -17,14 +19,16 @@ from contextvars import ContextVar
 from typing import Iterator, Optional
 
 from config import config
+from services.rooms.turn_input import new_mark
 
 
 class FieldTurn:
-    """One turn's writes: the message it answers, and a count the turn's calls share (under a lock: the
-    turn's tool calls may run at once)."""
+    """One turn's writes: the message it answers, a count the turn's calls share (under a lock: the turn's tool
+    calls may run at once), and the turn's block mark (a fresh one when none is given)."""
 
-    def __init__(self, message_id: Optional[str], allowed: int) -> None:
+    def __init__(self, message_id: Optional[str], allowed: int, mark: Optional[str] = None) -> None:
         self.message_id = message_id
+        self.mark = mark or new_mark()
         self._allowed = max(int(allowed), 0)
         self._written = 0
         self._lock = threading.Lock()
@@ -49,10 +53,10 @@ def current_field_turn() -> FieldTurn:
 
 
 @contextmanager
-def field_turn(message_id: Optional[str]) -> Iterator[FieldTurn]:
+def field_turn(message_id: Optional[str], mark: Optional[str] = None) -> Iterator[FieldTurn]:
     """Open one agent's turn in a room, answering ``message_id``, with ``config.ROOM_FIELD_WRITES_PER_TURN``
-    writes."""
-    turn = FieldTurn(message_id, config.ROOM_FIELD_WRITES_PER_TURN)
+    writes; ``mark``: the block mark its input was built with."""
+    turn = FieldTurn(message_id, config.ROOM_FIELD_WRITES_PER_TURN, mark)
     token = _field_turn.set(turn)
     try:
         yield turn
