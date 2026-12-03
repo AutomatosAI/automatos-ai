@@ -629,16 +629,16 @@ class LLMManager:
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
         running cost has reached the workspace's balance).
 
-        First ``ModelNotAdded`` refuses a call with no row it may run on (``calling_workspace``'s), then
-        ``UnpricedModelError`` one the meter would book at nothing on the install's key (PRD-287 D28)."""
-        from core.llm.own_server_models import refuse_a_model_not_added
+        First ``call_checks`` refuses a call with no row it may run on, or outside the owner's limit (D21), for
+        ``calling_workspace``; then ``UnpricedModelError`` one the install's key would run at no price (D28)."""
+        from core.llm.call_checks import refuse_a_call_it_may_not_make
         from core.llm.unpriced_call import refuse_an_unpriced_call
         from core.llm.usage_tracker import calling_workspace
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
         caller, is_byok, workspace = calling_workspace(ctx.get("workspace_id")), bool(ctx.get("is_byok")), self._credit_workspace()
-        refuse_a_model_not_added(getattr(self, "config", None), caller, is_byok)
+        refuse_a_call_it_may_not_make(getattr(self, "config", None), caller, is_byok, getattr(self, "_from_settings", False))
         refuse_an_unpriced_call(getattr(self, "config", None), workspace, is_byok, self._credit_purpose())
         before_platform_call(workspace_id=workspace, is_byok=is_byok, purpose=self._credit_purpose())
 
