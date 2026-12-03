@@ -5,7 +5,9 @@ one module, and none commits: the route (or the tool) that calls them commits on
 (``audit.py``) commit together, or neither does.
 
 * **Writes** check the data against the type as the installed package declares it (``rules.py``), then that each
-  ``record`` field names a record of the right type that exists in the same module and workspace.
+  ``record`` field names a record of the right type that exists in the same module and workspace: every one when a
+  record is made, only those whose value the write changes on a change or an action (a record whose linked record
+  was deleted can still be changed).
 * **A change** is the fields to change, a null removing an optional field; the whole record is checked again.
   **An action** (D38) is a declared change to one record: the fields it sets, checked the same way. It never
   deletes.
@@ -52,16 +54,17 @@ def _iso(moment: Optional[datetime]) -> Optional[str]:
 
 
 def get_record(db: Session, workspace_id: Any, module_id: str, record_type: RecordType,
-               record_id: Any) -> Optional[ModuleRecord]:
+               record_id: Any, *, lock: bool = False) -> Optional[ModuleRecord]:
     """The record ``record_id`` of the type, the module and the workspace, or None (also for a text that is no
-    record id)."""
+    record id). With ``lock``, the row is read ``FOR UPDATE``, held to the caller's commit, so two changes to one
+    record at once never overwrite each other."""
     parsed = as_uuid(record_id)
     if parsed is None:
         return None
-    return (db.query(ModuleRecord)
+    rows = (db.query(ModuleRecord)
             .filter(ModuleRecord.id == parsed, ModuleRecord.workspace_id == as_uuid(workspace_id),
-                    ModuleRecord.module_id == module_id, ModuleRecord.type == record_type.name)
-            .first())
+                    ModuleRecord.module_id == module_id, ModuleRecord.type == record_type.name))
+    return (rows.with_for_update() if lock else rows).first()
 
 
 def served(record: ModuleRecord, record_type: RecordType, *, with_sensitive: bool) -> Dict[str, Any]:
@@ -141,16 +144,18 @@ def run_action(db: Session, module_id: str, declared: Declared, action: Action, 
 
 def _apply(db: Session, module_id: str, declared: Declared, record_type: RecordType, record: ModuleRecord,
            changes: Mapping[str, Any], writer: Writer, action: Optional[str]) -> ModuleRecord:
-    """A change (or an action's): the new data checked, its links, then the row and its audit row."""
+    """A change (or an action's): the new data checked, the links it changes, then the row and its audit row."""
     _check_owned(record, module_id, record_type, writer)
     before = dict(record.data or {})
     after = changed_data(record_type, before, changes)
-    _check_links(db, writer.workspace_id, module_id, declared, record_type, after)
+    changed = changed_fields(before, after)
+    relinked = {name: after[name] for name in changed if name in after}
+    _check_links(db, writer.workspace_id, module_id, declared, record_type, relinked)
     record.data = after
     record.updated_at = clock.now()
     record.updated_by, record.updated_by_key = writer.user_id, writer.key_id
     done = DONE_CHANGED if action is None else DONE_ACTION
-    db.add(record_row(writer, done, module_id, record.type, record.id, changed_fields(before, after), action))
+    db.add(record_row(writer, done, module_id, record.type, record.id, changed, action))
     db.flush()
     return record
 

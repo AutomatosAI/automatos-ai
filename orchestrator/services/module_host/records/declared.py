@@ -205,7 +205,7 @@ def _document(path: str, files: Mapping[str, str]) -> Mapping[str, Any]:
         raise _refused(NOT_GIVEN, path=path)
     try:
         document = json.loads(files[path])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):  # RecursionError: text nested too deeply to read
         raise _refused(NOT_JSON, path=path) from None
     try:
         check_value(document, DOCUMENT_SPEC, WHERE)

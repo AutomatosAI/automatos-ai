@@ -1,7 +1,8 @@
 """Shared helpers for the PRD-288 Wave 3 record tests: records files built in code, and the module that declares them.
 
-* ``EXAMPLE`` is §11.1's records document as the PRD prints it. ``RICH`` adds a third type, ``reading``, with a
-  field of every type, so the store's filters and sorts can be tried on each.
+* ``EXAMPLE`` is §11.1's records document as the PRD prints it, with one change: a note's ``subject`` is optional
+  here, so the store's tests can make a note from its incident, text and time alone. ``RICH`` adds a third
+  type, ``reading``, with a field of every type, so the store's filters and sorts can be tried on each.
 * ``module(docs, ...)`` builds a manifest (``helpers_prd288_w1_modules.manifest``) with one ``records`` data part
   listing each document's file, and the files a package carries for it; ``declared(docs, ...)`` reads them with
   ``declared_of``.
@@ -37,10 +38,11 @@ EXAMPLE: Dict[str, Any] = {
             ],
         },
         {
-            "name": "note", "label": "Note", "title": "text",
+            "name": "note", "label": "Note", "title": "subject",
             "fields": [
                 {"name": "incident", "label": "Incident", "type": "record", "of": "incident", "required": True},
-                {"name": "text", "label": "Note", "type": "long_text", "required": True},
+                {"name": "subject", "label": "Subject", "type": "text"},
+                {"name": "text", "label": "Note", "type": "long_text"},
                 {"name": "at", "label": "When", "type": "datetime", "required": True},
             ],
         },

@@ -20,6 +20,10 @@ is the owner's (``workspace:delete``, owner only), after the fresh sign-in check
 ``POST /records-export`` is a manager's (``workspace:manage``, as switching a module on and off is), and no key
 reaches it: it is a POST because its last page stamps the export that ``DELETE /records`` checks.
 
+The write routes answer 409 while the install no longer holds the module's package (before any type is looked
+up), and the three that change one record read it ``FOR UPDATE``, held to their commit. A write answers the
+record with no data, every field named in ``withheld``, to a caller who may change the type and not read it.
+
 A refusal from the store maps to 422 (``data``), 409 (``kept``, ``export``) or 404 (``missing``). Nobody
 filters, counts or sorts on a sensitive field: the store's parser refuses it as ``data`` (422). Each
 write commits once, here, after the store has added the record and its audit row. Plain ``def`` routes:
@@ -54,8 +58,8 @@ from core.models.sdk_api_keys import SdkApiKey
 from services.module_host.ids import is_module_id
 from services.module_host.packages import package_of
 from services.module_host.records.access import (
-    FORBIDDEN, NOT_FOUND, UNKNOWN_MODULE, Caller, Decision, holds_change, may_change, may_delete_all, may_export,
-    may_reach, may_read_type, sees_sensitive, write_block,
+    CONFLICT, FORBIDDEN, NOT_FOUND, PACKAGE_GONE, UNKNOWN_MODULE, Caller, Decision, holds_change, may_change,
+    may_delete_all, may_export, may_reach, may_read_type, sees_sensitive, write_block,
 )
 from services.module_host.records.declared import EMPTY, Action, Declared, RecordType, declared_for
 from services.module_host.records.export import delete_all, export_page, exported_at
@@ -175,6 +179,15 @@ def _target(db: Session, ctx: RequestContext, module_id: str) -> Target:
                   declared=declared, caller=caller)
 
 
+def _write_target(db: Session, ctx: RequestContext, module_id: str) -> Target:
+    """The module as this caller reaches it to write; 409 when the install no longer holds its package (only a
+    manager reaches it then), before any type is looked up."""
+    target = _target(db, ctx, module_id)
+    if target.state is None:
+        raise HTTPException(status_code=CONFLICT, detail=PACKAGE_GONE.format(module=module_id))
+    return target
+
+
 def _type_of(target: Target, name: str) -> RecordType:
     """The type the module declares by ``name``; 404 otherwise."""
     record_type = target.declared.type(name)
@@ -193,16 +206,18 @@ def _readable(db: Session, ctx: RequestContext, module_id: str, name: str) -> Tu
 
 def _changeable(db: Session, ctx: RequestContext, module_id: str, name: str) -> Tuple[Target, RecordType]:
     """The module and the type, once the caller may change its records now."""
-    target = _target(db, ctx, module_id)
+    target = _write_target(db, ctx, module_id)
     record_type = _type_of(target, name)
     _enforce(may_change(target.caller, module_id, target.state, record_type.change_key, record_type.label))
     return target, record_type
 
 
-def _record_of(db: Session, target: Target, record_type: RecordType, record_id: str) -> ModuleRecord:
-    """The record of the type in the caller's workspace; 404 otherwise."""
+def _record_of(db: Session, target: Target, record_type: RecordType, record_id: str, *,
+               lock: bool = False) -> ModuleRecord:
+    """The record of the type in the caller's workspace; 404 otherwise. ``lock`` reads it ``FOR UPDATE`` (the
+    routes that change it)."""
     found_id = _as_uuid(record_id)
-    record = (get_record(db, target.workspace_id, target.module_id, record_type, found_id)
+    record = (get_record(db, target.workspace_id, target.module_id, record_type, found_id, lock=lock)
               if found_id is not None else None)
     if record is None:
         raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_RECORD.format(type=record_type.label))
@@ -220,8 +235,13 @@ def _writer(db: Session, ctx: RequestContext, target: Target) -> Writer:
 
 
 def _shown(target: Target, record_type: RecordType, record: ModuleRecord) -> Dict[str, Any]:
-    """The record as this caller may see it: a sensitive value only for those D36 names."""
-    sensitive = sees_sensitive(target.caller, target.module_id, record_type.change_key)
+    """The record as this caller may see it: a sensitive value only for those D36 names, and no value at all
+    (every field named in ``withheld``) for a caller who may write the type and not read it."""
+    caller, module_id = target.caller, target.module_id
+    if not may_read_type(caller, module_id, record_type.read_key, record_type.label).allowed:
+        hidden = served(record, record_type, with_sensitive=False)
+        return {**hidden, "data": {}, "withheld": [field.name for field in record_type.fields]}
+    sensitive = sees_sensitive(caller, module_id, record_type.change_key)
     return served(record, record_type, with_sensitive=sensitive)
 
 
@@ -331,7 +351,7 @@ def change_module_record(module_id: str, type: str, record_id: str, body: Record
                          ctx: RequestContext = Depends(WRITE_CALLER), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Change the fields ``data`` names (a null removes an optional one); the whole record is checked again."""
     target, record_type = _changeable(db, ctx, module_id, type)
-    record = _record_of(db, target, record_type, record_id)
+    record = _record_of(db, target, record_type, record_id, lock=True)
     writer = _writer(db, ctx, target)
     try:
         changed = change_record(db, module_id, target.declared, record_type, record, body.data, writer)
@@ -346,7 +366,7 @@ def delete_module_record(module_id: str, type: str, record_id: str, ctx: Request
                          db: Session = Depends(get_db)) -> Response:
     """Remove the record: 204. A record its type still keeps (``keep_days``) is a 409 naming the day it ends."""
     target, record_type = _changeable(db, ctx, module_id, type)
-    record = _record_of(db, target, record_type, record_id)
+    record = _record_of(db, target, record_type, record_id, lock=True)
     writer = _writer(db, ctx, target)
     try:
         delete_record(db, module_id, record_type, record, writer)
@@ -361,7 +381,7 @@ def run_module_record_action(module_id: str, type: str, record_id: str, action: 
                              ctx: RequestContext = Depends(WRITE_CALLER),
                              db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Run a declared action of the type on the record: the record after it."""
-    target = _target(db, ctx, module_id)
+    target = _write_target(db, ctx, module_id)
     record_type = _type_of(target, type)
     declared_action = target.declared.action(action)
     if declared_action is None or declared_action.type != record_type.name:
@@ -369,7 +389,7 @@ def run_module_record_action(module_id: str, type: str, record_id: str, action: 
                             detail=UNKNOWN_ACTION.format(module=module_id, action=action, type=record_type.label))
     _enforce(may_change(target.caller, module_id, target.state, _action_key(target, declared_action),
                         record_type.label))
-    record = _record_of(db, target, record_type, record_id)
+    record = _record_of(db, target, record_type, record_id, lock=True)
     writer = _writer(db, ctx, target)
     try:
         after = run_action(db, module_id, target.declared, declared_action, record, writer)

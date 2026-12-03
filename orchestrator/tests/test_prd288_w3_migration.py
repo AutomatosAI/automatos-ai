@@ -3,15 +3,15 @@
 * The revision chains onto ``messages_chat_created_index_20261203`` and sits under the one head: it is the head,
   or an ancestor of it (a revision chained on later moves only the head pins). Both head pins name it.
 * Its upgrade makes ``module_records`` and ``page_documents``, their indexes, and adds
-  ``workspace_modules.records_exported_at``, each only when missing, writing no row; its downgrade removes
-  exactly those.
+  ``workspace_modules.records_exported_at`` and ``records_export_started_at``, each only when missing, writing
+  no row; its downgrade removes exactly those.
 * The file names no table to make or remove above ``def downgrade`` and no SQL words in its docstring:
   ``scripts/generate_schema_baseline.py`` reads migration files as text.
-* The models declare what the DDL builds: every column of both tables, the new column, every index.
+* The models declare what the DDL builds: every column of both tables, the new columns, every index.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s tables
   changes nothing; after the downgrade and the upgrade again the columns, keys and indexes are what
   ``create_all`` built; a workspace's records and page versions go with the workspace; a page has at most one
-  shown and one waiting version; an existing workspace row's ``records_exported_at`` is empty.
+  shown and one waiting version; an existing workspace row's two new times are empty.
 """
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_records", "page_documents")
 INDEXES = ("ix_module_records_workspace_module_type_created", "ix_page_documents_owner_page_created",
            "uq_page_documents_one_shown", "uq_page_documents_one_waiting")
+NEW_COLUMNS = ("records_exported_at", "records_export_started_at")
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 
 
@@ -118,13 +119,14 @@ def test_the_upgrade_makes_only_what_is_missing_and_writes_no_row():
     indexes = [s for s in statements if "INDEX" in s]
     assert all(s.startswith(("CREATE INDEX IF NOT EXISTS ", "CREATE UNIQUE INDEX IF NOT EXISTS ")) for s in indexes)
     assert [re.search(r"EXISTS (\w+)", s).group(1) for s in indexes] == list(INDEXES)
-    assert statements[-1] == ("ALTER TABLE workspace_modules ADD COLUMN IF NOT EXISTS records_exported_at "
-                              "TIMESTAMP WITH TIME ZONE;")
-    assert len(statements) == 7 and not [s for s in statements if ROW_WRITES.search(s)]
+    assert statements[-2:] == [f"ALTER TABLE workspace_modules ADD COLUMN IF NOT EXISTS {column} "
+                               "TIMESTAMP WITH TIME ZONE;" for column in NEW_COLUMNS]
+    assert len(statements) == 8 and not [s for s in statements if ROW_WRITES.search(s)]
 
 
 def test_the_downgrade_removes_exactly_what_the_upgrade_added():
     assert _statements("downgrade") == [
+        "ALTER TABLE workspace_modules DROP COLUMN IF EXISTS records_export_started_at;",
         "ALTER TABLE workspace_modules DROP COLUMN IF EXISTS records_exported_at;",
         "DROP TABLE IF EXISTS page_documents;",
         "DROP TABLE IF EXISTS module_records;",
@@ -150,8 +152,9 @@ def test_the_models_declare_every_column_and_index_the_ddl_builds():
             assert f"\n    {column.name} " in sql, (model.__tablename__, column.name)
     declared = {index.name for model in (ModuleRecord, PageDocument) for index in model.__table__.indexes}
     assert declared == set(INDEXES)
-    column = WorkspaceModule.__table__.columns["records_exported_at"]
-    assert column.nullable and "records_exported_at TIMESTAMP WITH TIME ZONE" in sql
+    for name in NEW_COLUMNS:
+        column = WorkspaceModule.__table__.columns[name]
+        assert column.nullable and f"{name} TIMESTAMP WITH TIME ZONE" in sql
 
 
 def test_the_new_tables_are_classified_and_stay_behind_on_a_move():
@@ -175,8 +178,8 @@ def _columns(db) -> list:
     return [tuple(row) for row in db.execute(text(
         "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
         "FROM information_schema.columns WHERE table_schema = current_schema() "
-        "AND (table_name = ANY(:tables) OR (table_name = 'workspace_modules' AND column_name = 'records_exported_at')) "
-        "ORDER BY table_name, column_name"), {"tables": list(TABLES)})]
+        "AND (table_name = ANY(:tables) OR (table_name = 'workspace_modules' AND column_name = ANY(:columns))) "
+        "ORDER BY table_name, column_name"), {"tables": list(TABLES), "columns": list(NEW_COLUMNS)})]
 
 
 def _constraints(db) -> list:
@@ -204,7 +207,7 @@ def pg(db_session, seed_workspace):
 
 def test_over_create_all_the_upgrade_twice_changes_nothing(pg):
     before = _schema(pg.db)
-    assert len(before[0]) == 11 + 13 + 1
+    assert len(before[0]) == 11 + 13 + len(NEW_COLUMNS)
     assert {name for name, _ in before[2]} >= set(INDEXES)
 
     _run(pg.db, "upgrade")
@@ -262,9 +265,10 @@ def test_a_page_has_at_most_one_version_with_that_status(pg, status):
     assert _count(pg.db, "page_documents", pg.module) == 3
 
 
-def test_an_existing_workspace_rows_export_time_is_empty(pg):
+def test_an_existing_workspace_rows_export_times_are_empty(pg):
     pg.db.execute(text("INSERT INTO workspace_modules (workspace_id, module_id) VALUES (CAST(:ws AS uuid), :m)"),
                   {"ws": pg.workspace, "m": pg.module})
     _run(pg.db, "upgrade")
-    assert pg.db.execute(text("SELECT records_exported_at FROM workspace_modules WHERE module_id = :m"),
-                         {"m": pg.module}).scalar_one() is None
+    row = pg.db.execute(text("SELECT records_exported_at, records_export_started_at FROM workspace_modules "
+                             "WHERE module_id = :m"), {"m": pg.module}).one()
+    assert tuple(row) == (None, None)

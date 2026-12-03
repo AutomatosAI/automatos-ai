@@ -37,9 +37,11 @@ HEAD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's, on the messag
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_packages", "workspace_modules")
 KEY_INDEX = "ix_sdk_api_keys_module_id"
-# Columns a later revision adds to these tables: PRD-288 Wave 3's records_exported_at
-# (prd288_w3_records_and_pages_20261203, tests/test_prd288_w3_migration.py). This file holds Wave 1's.
-LATER_COLUMNS = frozenset({("workspace_modules", "records_exported_at")})
+# Columns a later revision adds to these tables: PRD-288 Wave 3's records_exported_at and
+# records_export_started_at (prd288_w3_records_and_pages_20261203, tests/test_prd288_w3_migration.py). This file
+# holds Wave 1's.
+LATER_COLUMNS = frozenset({("workspace_modules", "records_exported_at"),
+                           ("workspace_modules", "records_export_started_at")})
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 
 

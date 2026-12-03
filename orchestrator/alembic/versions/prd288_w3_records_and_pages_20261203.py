@@ -12,13 +12,15 @@ PRD-288, the module host, Wave 3 (§11.2, §11.6):
   page's history; two unique partial indexes keep at most one shown and at most one waiting row per page.
 * ``workspace_modules.records_exported_at``: a nullable time, empty for every row that exists. When the last
   export of the module's records in that workspace finished (D39).
+* ``workspace_modules.records_export_started_at``: a nullable time, empty for every row that exists. When the
+  export under way started: the server keeps it, so the stamp above is never taken from a client's cursor.
 
 ``core/models/module_host.py`` declares the same shapes; ``tests/test_prd288_w3_migration.py`` holds them
 together.
 
 Safe over a database the models already built: each table and index is made only when it is missing and
-the column is added only when it is missing, so running it twice changes nothing. It writes no row and
-changes no existing value. The downgrade removes the column and both tables.
+each column is added only when it is missing, so running it twice changes nothing. It writes no row and
+changes no existing value. The downgrade removes both columns and both tables.
 
 Revision ID: prd288_w3_records_and_pages_20261203
 Revises: messages_chat_created_index_20261203
@@ -86,7 +88,11 @@ _ONE_WAITING = (
 
 _EXPORTED_COLUMN = "ALTER TABLE workspace_modules ADD COLUMN IF NOT EXISTS records_exported_at TIMESTAMP WITH TIME ZONE;"
 
-_UPGRADE = (_RECORDS, _RECORDS_INDEX, _PAGES, _PAGES_INDEX, _ONE_SHOWN, _ONE_WAITING, _EXPORTED_COLUMN)
+_STARTED_COLUMN = (
+    "ALTER TABLE workspace_modules ADD COLUMN IF NOT EXISTS records_export_started_at TIMESTAMP WITH TIME ZONE;"
+)
+
+_UPGRADE = (_RECORDS, _RECORDS_INDEX, _PAGES, _PAGES_INDEX, _ONE_SHOWN, _ONE_WAITING, _EXPORTED_COLUMN, _STARTED_COLUMN)
 
 
 def upgrade() -> None:
@@ -96,6 +102,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for statement in (
+        "ALTER TABLE workspace_modules DROP COLUMN IF EXISTS records_export_started_at;",
         "ALTER TABLE workspace_modules DROP COLUMN IF EXISTS records_exported_at;",
         "DROP TABLE IF EXISTS page_documents;",
         "DROP TABLE IF EXISTS module_records;",

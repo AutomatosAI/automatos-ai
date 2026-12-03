@@ -1,14 +1,16 @@
 """PRD-288 §11.3 (D39) — a module's records in a workspace, exported for a manager, and deleted after.
 
 * ``export_page`` serves the module's records here 500 at a time (``EXPORT_PAGE_SIZE``), in one fixed order
-  across types (the type's name, then when it was made, then its id), with an opaque cursor. Sensitive values
-  are included: the export is a manager's (D36). A type the installed package declares is served as a read
-  serves it, with every field; a type it does not declare (an upgrade dropped it, or the package was removed) is
-  served with its data as it is stored, so an export always works from the records alone.
-* The cursor carries the moment the export started. The page with no ``next_cursor`` stamps
-  ``workspace_modules.records_exported_at`` with that moment (making the row if the workspace has none), and
-  leaves one audit row. A record changed after the export started is newer than the stamp, so it counts as not
-  exported.
+  across types (the type's name, then when it was made, then its id), with an opaque cursor. Every record is
+  served with its data as it is stored, sensitive values included (the export is a manager's, D36) and nothing
+  withheld: a field an upgrade dropped is still stored (§11.2), and the delete that follows an export removes it,
+  so the file must hold it. ``types`` lists the declared types' views, then each stored type no longer declared.
+* The first page (no cursor) keeps the moment the export started on the server, in
+  ``workspace_modules.records_export_started_at`` (making the row, switched off, if the workspace has none), and
+  that moment rides in the cursor. A later page is served only when its cursor's start is the stored one: a
+  cursor made by hand, or one from an export started again since, is refused. The page with no ``next_cursor``
+  stamps ``records_exported_at`` with the stored start, never the cursor's, and leaves one audit row. A record
+  changed after the export started is newer than the stamp, so it counts as not exported.
 * ``delete_all`` (D39) is refused unless the last export's stamp is at or after the newest change to the module's
   records here. It deletes every one of them that the export holds (changed no later than its stamp) except those a
   type's ``keep_days`` still holds, which stay; one audit row with the counts; never an audit row deleted. It
@@ -37,12 +39,13 @@ from services.module_host.records.audit import DONE_DELETED_ALL, DONE_EXPORTED, 
 from services.module_host.records.declared import Declared
 from services.module_host.records.query import as_uuid
 from services.module_host.records.refusals import REFUSED_DATA, REFUSED_EXPORT, RecordRefused
-from services.module_host.records.store import served, served_as_stored, type_view
+from services.module_host.records.store import served_as_stored, type_view
 
 EXPORT_PAGE_SIZE = 500
 CURSOR_ENCODING = "ascii"
 
 BAD_CURSOR = "The cursor is not one this export gave: start the export again without it."
+RESTARTED = "This export was started again or its cursor was changed. Start the export again."
 NEVER_EXPORTED = ("Export this module's records first: they are deleted only after an export that finished after "
                   "the last change to any of them.")
 CHANGED_SINCE = ("A record of this module changed after the last export finished: export the records again, then "
@@ -60,9 +63,10 @@ def export_page(db: Session, workspace_id: Any, module_id: str, version: str, de
                 cursor: Optional[str], writer: Writer) -> Dict[str, Any]:
     """§11.3's export answer, ``{module, version, exported_at, types, records, next_cursor}``: ``records`` maps each
     type's name to its records on this page, ``exported_at`` is when this export started. The page with no
-    ``next_cursor`` stamps ``workspace_modules.records_exported_at``. ``RecordRefused("data")`` for a cursor this
-    export did not give."""
-    started, after = _read_cursor(cursor) if cursor else (clock.now(), None)
+    ``next_cursor`` stamps ``workspace_modules.records_exported_at`` with the start the server keeps.
+    ``RecordRefused("data")`` for a cursor this export did not give, or whose start is not the stored one."""
+    started, after = _continued(db, workspace_id, module_id, cursor) if cursor else (
+        _start(db, workspace_id, module_id), None)
     rows = db.query(ModuleRecord).filter(*_scope(workspace_id, module_id))
     if after is not None:
         rows = rows.filter(_after(*after))
@@ -73,8 +77,28 @@ def export_page(db: Session, workspace_id: Any, module_id: str, version: str, de
     if next_cursor is None:
         _stamp(db, workspace_id, module_id, started, writer)
     return {"module": module_id, "version": version, "exported_at": started.isoformat(),
-            "types": _types(db, workspace_id, module_id, declared), "records": _grouped(page, declared),
+            "types": _types(db, workspace_id, module_id, declared), "records": _grouped(page),
             "next_cursor": next_cursor}
+
+
+def _start(db: Session, workspace_id: Any, module_id: str) -> datetime:
+    """A new export: its start, kept on the workspace's row for the module (made, switched off, if none)."""
+    started = clock.now()
+    _upsert(db, workspace_id, module_id, {"records_export_started_at": started})
+    return started
+
+
+def _continued(db: Session, workspace_id: Any, module_id: str,
+               cursor: str) -> Tuple[datetime, Tuple[str, datetime, Any]]:
+    """(the stored start, the last record's (type, made, id)) for a cursor whose start is exactly the stored one;
+    ``RecordRefused("data")`` otherwise (a hand-made cursor, or an export started again since)."""
+    claimed, after = _read_cursor(cursor)
+    stored = (db.query(WorkspaceModule.records_export_started_at)
+              .filter(WorkspaceModule.workspace_id == as_uuid(workspace_id), WorkspaceModule.module_id == module_id)
+              .scalar())
+    if stored is None or stored != claimed:
+        raise RecordRefused(REFUSED_DATA, RESTARTED)
+    return stored, after
 
 
 def _after(type_name: str, made: datetime, record_id: Any) -> Any:
@@ -93,25 +117,29 @@ def _types(db: Session, workspace_id: Any, module_id: str, declared: Declared) -
     return [type_view(record_type) for record_type in declared.types] + undeclared
 
 
-def _grouped(page: Any, declared: Declared) -> Dict[str, list]:
+def _grouped(page: Any) -> Dict[str, list]:
+    """Each type's records on the page, each with its data as it is stored (nothing withheld or left out)."""
     grouped: Dict[str, list] = defaultdict(list)
     for record in page:
-        record_type = declared.type(record.type)
-        grouped[record.type].append(served_as_stored(record) if record_type is None
-                                    else served(record, record_type, with_sensitive=True))
+        grouped[record.type].append(served_as_stored(record))
     return dict(grouped)
 
 
 def _stamp(db: Session, workspace_id: Any, module_id: str, started: datetime, writer: Writer) -> None:
-    """``records_exported_at`` = ``started`` on the workspace's row for the module (made, switched off, if it has
-    none), and the export's audit row."""
-    statement = (insert(WorkspaceModule)
-                 .values(workspace_id=as_uuid(workspace_id), module_id=module_id, records_exported_at=started)
-                 .on_conflict_do_update(index_elements=[WorkspaceModule.workspace_id, WorkspaceModule.module_id],
-                                        set_={"records_exported_at": started}))
-    db.execute(statement)
+    """``records_exported_at`` = ``started`` (the stored start) on the workspace's row for the module, and the
+    export's audit row."""
+    _upsert(db, workspace_id, module_id, {"records_exported_at": started})
     db.add(summary_row(workspace_id, DONE_EXPORTED, module_id, {"exported_at": started.isoformat()}, writer))
     db.flush()
+
+
+def _upsert(db: Session, workspace_id: Any, module_id: str, values: Dict[str, Any]) -> None:
+    """``values`` on the workspace's row for the module, making the row (switched off) when there is none."""
+    statement = (insert(WorkspaceModule)
+                 .values(workspace_id=as_uuid(workspace_id), module_id=module_id, **values)
+                 .on_conflict_do_update(index_elements=[WorkspaceModule.workspace_id, WorkspaceModule.module_id],
+                                        set_=values))
+    db.execute(statement)
 
 
 def _cursor_text(started: datetime, record: ModuleRecord) -> str:

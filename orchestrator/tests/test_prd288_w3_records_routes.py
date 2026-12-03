@@ -10,8 +10,11 @@ its files and switched on through the real services. People stand in through the
 * each route's happy path and answer shape; a viewer reads and cannot change; an editor changes a type
   whose change key is ``write`` and not one whose key is ``manage``; a sensitive value is withheld and
   named; nobody, a manager included, filters, counts or sorts on a sensitive field (the store's 422);
+* a caller who may change a type and not read it gets the record back with no data, every field withheld;
 * a change while the module is off or read-only is 409 with the reason; a manager reads and exports while
-  it is off and after its package is removed, and nobody else does;
+  it is off and after its package is removed, and nobody else does; a manager's write after the package is
+  removed is 409 saying so;
+* the routes that change one record read it ``FOR UPDATE``; reading one does not;
 * a second workspace sees nothing and cannot reach a record by its id;
 * the export pages to the end and stamps ``exported_at``; deleting the module's data is refused for an
   admin and before an export, and works for the owner after one, keeping what a type still keeps.
@@ -24,6 +27,7 @@ import inspect
 import uuid
 
 import pytest
+from sqlalchemy import event
 
 from api import module_records
 from config import config
@@ -279,6 +283,24 @@ def test_nobody_filters_counts_or_sorts_on_a_sensitive_field(db, ws, mod, role):
     r.assert_no_sensitive_filter(_as(db, ws, role), mod.id)
 
 
+def test_a_caller_who_may_change_a_type_and_not_read_it_gets_no_data_back(db, ws):
+    mod = r.module_on(db, ws, doc=r.with_note_keys(read="manage", change="write"))
+    owner, editor = _as(db, ws, "owner"), _as(db, ws, "editor")
+    incident = _incident(owner, mod.id)
+    every_field = [field["name"] for field in r.NOTE_FIELDS]
+
+    made = editor.post(r.url(mod.id, "/note"), json={"data": r.note_of(incident["id"])})
+    assert made.status_code == 201, made.text
+    assert (made.json()["data"], made.json()["withheld"]) == ({}, every_field)
+    one = r.url(mod.id, f"/note/{made.json()['id']}")
+    changed = editor.patch(one, json={"data": {"subject": "Second look"}})
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["data"], changed.json()["withheld"]) == ({}, every_field)
+
+    assert editor.get(one).status_code == 403
+    assert owner.get(one).json()["data"]["subject"] == "Second look"
+
+
 # --------------------------------------------------------------------------- the module's state
 
 
@@ -328,6 +350,54 @@ def test_after_the_package_is_removed_a_manager_reads_and_exports_and_nobody_els
         member = _as(db, ws, role)
         assert member.get(r.url(mod.id)).status_code == 404 and member.post(r.url(mod.id, "-export")).status_code == 403
     assert owner.get(r.url(mod.id, "/incident")).status_code == 404  # no type is declared any more
+
+
+def test_a_managers_write_after_the_package_is_removed_is_409_saying_so(db, ws, mod):
+    owner = _as(db, ws, "owner")
+    one = r.url(mod.id, f"/incident/{_incident(owner, mod.id)['id']}")
+    remove_package(db, mod.id, Actor(workspace_id=ws, user_id=None))
+    gone = access.PACKAGE_GONE.format(module=mod.id)
+
+    for answer in (owner.post(r.url(mod.id, "/incident"), json={"data": r.INCIDENT}),
+                   owner.patch(one, json={"data": {"severity": "low"}}), owner.delete(one),
+                   owner.post(one + "/actions/close")):
+        assert (answer.status_code, answer.json()["detail"]) == (409, gone)
+    assert _as(db, ws, "editor").post(r.url(mod.id, "/incident"), json={"data": r.INCIDENT}).status_code == 404
+
+
+# --------------------------------------------------------------------------- locking
+
+
+def _sent(test_engine, run):
+    """``run()``'s answer and the SQL text of every statement it sent."""
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", record)
+    try:
+        return run(), statements
+    finally:
+        event.remove(test_engine, "before_cursor_execute", record)
+
+
+def _locked(statements) -> list:
+    return [s for s in statements if "FROM module_records" in s and "FOR UPDATE" in s]
+
+
+def test_the_routes_that_change_one_record_read_it_for_update(db, ws, mod, test_engine):
+    owner = _as(db, ws, "owner")
+    one = r.url(mod.id, f"/incident/{_incident(owner, mod.id)['id']}")
+    note = r.url(mod.id, f"/note/{_note(owner, mod.id, _incident(owner, mod.id)['id'])['id']}")
+
+    read, sent = _sent(test_engine, lambda: owner.get(one))
+    assert read.status_code == 200 and _locked(sent) == []
+    for run in (lambda: owner.patch(one, json={"data": {"severity": "low"}}),
+                lambda: owner.post(one + "/actions/close"), lambda: owner.delete(note)):
+        answer, sent = _sent(test_engine, run)
+        assert answer.status_code in (200, 204), answer.text
+        assert len(_locked(sent)) == 1, sent
 
 
 # --------------------------------------------------------------------------- tenancy

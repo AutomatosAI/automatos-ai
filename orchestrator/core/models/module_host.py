@@ -27,8 +27,10 @@ Wave 3 (§11.2, §11.6) adds:
   document, the digest of the default it was made from, its status and who decided it. Every save is a new row.
 * ``WorkspaceModule.records_exported_at``: when the last export of the module's records here finished
   (D39: deleting a module's data needs one later than the newest change).
+* ``WorkspaceModule.records_export_started_at``: when the export under way started. The server keeps it, and
+  the last page of that export stamps ``records_exported_at`` from it, never from the client's cursor.
 
-``alembic/versions/prd288_w3_records_and_pages_20261203.py`` makes all three;
+``alembic/versions/prd288_w3_records_and_pages_20261203.py`` makes them all;
 ``tests/test_prd288_w3_migration.py`` holds them together.
 """
 from __future__ import annotations
@@ -93,6 +95,7 @@ class WorkspaceModule(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
     records_exported_at = Column(DateTime(timezone=True), nullable=True)
+    records_export_started_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ModuleRecord(Base):

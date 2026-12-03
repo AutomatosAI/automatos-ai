@@ -2,7 +2,8 @@
 
 * ``RECORDS_DOC`` is §11.1's example with one change: the ``note`` type is changed by the ``write`` key (an
   editor holds it) and titled by a ``text`` field of its own, so a test can tell the two change keys apart.
-  ``records_manifest`` lists the ``read``, ``write`` and ``manage`` keys and, by default, both records scopes.
+  ``records_manifest`` lists the ``read``, ``write`` and ``manage`` keys and, by default, both records scopes;
+  ``doc`` gives another records document (``with_note_keys`` builds one whose notes have other keys).
 * ``add_module`` stores the module's package with every file (the content checks run then);
   ``switch_on`` switches it on in a workspace through the real service and returns the key it mints.
 * ``assert_no_sensitive_filter`` holds that nobody filters, counts or sorts on the sensitive field.
@@ -64,17 +65,25 @@ INCIDENT = {"summary": "The disk is full", "severity": "high", "status": "open",
             "reporter": "Dana"}
 
 
-def records_manifest(mid: str, scopes: Sequence[str] = BOTH_SCOPES) -> Dict[str, Any]:
-    """A module whose one part is a ``records`` data part holding ``RECORDS_DOC``."""
-    part = h.data_part("records", {RECORDS_FILE: json.dumps(RECORDS_DOC)})
+def with_note_keys(read: str, change: str) -> Dict[str, Any]:
+    """``RECORDS_DOC`` with the ``note`` type's read and change keys set to ``read`` and ``change``."""
+    note = {**RECORDS_DOC["types"][1], "keys": {"read": read, "change": change}}
+    return {**RECORDS_DOC, "types": [RECORDS_DOC["types"][0], note]}
+
+
+def records_manifest(mid: str, scopes: Sequence[str] = BOTH_SCOPES,
+                     doc: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A module whose one part is a ``records`` data part holding ``doc`` (``RECORDS_DOC`` when None)."""
+    part = h.data_part("records", {RECORDS_FILE: json.dumps(doc or RECORDS_DOC)})
     keys = [f"{mid}:read", f"{mid}:write", f"{mid}:manage"]
     return h.manifest(mid, parts=[part], permissions=keys, scopes=scopes)
 
 
-def add_module(db, ws, scopes: Sequence[str] = BOTH_SCOPES, mid: Optional[str] = None):
+def add_module(db, ws, scopes: Sequence[str] = BOTH_SCOPES, mid: Optional[str] = None,
+               doc: Optional[Dict[str, Any]] = None):
     """The module's package, stored with every file: ``(package, raw manifest)``."""
-    raw = records_manifest(mid or h.module_id(), scopes)
-    files = {RECORDS_FILE: json.dumps(RECORDS_DOC)}
+    raw = records_manifest(mid or h.module_id(), scopes, doc)
+    files = {RECORDS_FILE: json.dumps(doc or RECORDS_DOC)}
     package = add_package(db, PackageRequest(module_id=raw["module"]["id"], manifest=raw, files=files),
                           Actor(workspace_id=ws, user_id=None))
     return package, raw
@@ -91,9 +100,9 @@ def switch_off(db, ws, package) -> None:
     switching.switch_off(db, Actor(workspace_id=ws, user_id=None), package)
 
 
-def module_on(db, ws, scopes: Sequence[str] = BOTH_SCOPES) -> SimpleNamespace:
+def module_on(db, ws, scopes: Sequence[str] = BOTH_SCOPES, doc: Optional[Dict[str, Any]] = None) -> SimpleNamespace:
     """A records module stored and switched on in ``ws``: ``SimpleNamespace(id, package, key)``."""
-    package, _raw = add_module(db, ws, scopes)
+    package, _raw = add_module(db, ws, scopes, doc=doc)
     return SimpleNamespace(id=package.module_id, package=package, key=switch_on(db, ws, package))
 
 

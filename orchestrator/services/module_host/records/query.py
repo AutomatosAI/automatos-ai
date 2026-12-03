@@ -49,6 +49,11 @@ JSON_NUMBER = "number"
 CURSOR_ENCODING = "ascii"
 # What a sort key is, for reading it back from a cursor.
 KEY_TIME, KEY_NUMBER, KEY_TEXT = "time", "number", "text"
+# A cursor's number key, as a list gives it: Postgres writes a numeric without an exponent, and a stored JSON
+# number has at most a few hundred places after the point; its digits are at most the 131,072 a numeric holds
+# before the point. A key beyond either bound is not one a list gave, and never reaches the database.
+NUMBER_KEY_MAX_EXPONENT = 1_000
+NUMBER_KEY_MAX_DIGITS = 131_072
 
 BAD_LIMIT = "limit is a whole number from {low} to {high}."
 BAD_SORT = "sort {value} is not a field this list can be sorted by: use created_at or a text, number, date or datetime field."
@@ -252,11 +257,20 @@ def _key_of(value: Any, kind: str) -> Any:
     if kind == KEY_TIME:
         return datetime.fromisoformat(value)
     if kind == KEY_NUMBER:
-        number = Decimal(value)
-        if not number.is_finite():
-            raise ValueError("a number sort value is finite")
-        return number
+        return _number_key(value)
     return value
+
+
+def _number_key(value: str) -> Decimal:
+    """A cursor's number sort value: finite, and one Postgres's ``numeric`` can hold (``ValueError`` otherwise, so
+    a huge exponent is a bad cursor and never reaches the database)."""
+    number = Decimal(value)
+    if not number.is_finite():
+        raise ValueError("a number sort value is finite")
+    shape = number.as_tuple()
+    if abs(shape.exponent) > NUMBER_KEY_MAX_EXPONENT or len(shape.digits) > NUMBER_KEY_MAX_DIGITS:
+        raise ValueError("a number sort value fits Postgres's numeric")
+    return number
 
 
 __all__ = [

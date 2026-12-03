@@ -2,8 +2,11 @@
 
 * An export serves every record of the module in the workspace, sensitive values included, grouped by type, in a
   fixed order, a page at a time to the end with no record twice or missed. The last page stamps
-  ``workspace_modules.records_exported_at`` (making the row, switched off, when the workspace has none). A type the
-  package no longer declares is served with its data as stored.
+  ``workspace_modules.records_exported_at`` (making the row, switched off, when the workspace has none) with the
+  start the server kept on the first page. A cursor whose start is not the stored one (made by hand, or from an
+  export started again since) is refused and stamps nothing. Every record is served with its data as stored: a
+  type the package no longer declares, and a field an upgrade dropped.
+* The daily removal goes on past a type whose removal fails, and raises at the end.
 * Deleting everything is refused before an export and when a record changed after it; after one it deletes the
   records and keeps those a type's ``keep_days`` still holds, with one audit row of counts. With no declarations
   (a removed package) it works from the records alone.
@@ -16,7 +19,9 @@ Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import uuid
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -25,11 +30,11 @@ import pytest
 from core.models.module_host import ModuleRecord, WorkspaceModule
 from core.workspaces.audit import AuditLog
 from services import memory_jobs
-from services.module_host.records import clock, export
+from services.module_host.records import clock, export, retention
 from services.module_host.records import declared as declared_module
 from services.module_host.records.declared import EMPTY
 from services.module_host.records.export import delete_all, export_page, exported_at
-from services.module_host.records.retention import remove_expired_records
+from services.module_host.records.retention import RetentionFailed, remove_expired_records
 from services.module_host.records.store import RecordRefused, change_record, create_record
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_records as r
@@ -130,6 +135,77 @@ def test_another_workspaces_records_are_not_exported(db, person):
     assert export_page(db, ws, MID, "0.1.0", DECLARED, None, writer)["records"] == {}
 
 
+def _paged(db, writer, ws, pairs=3):
+    """``pairs`` incidents with a note each, and the export's page size cut to 2: the first page's answer."""
+    for _ in range(pairs):
+        _made(db, writer)
+    return export_page(db, ws, MID, "0.1.0", DECLARED, None, writer)
+
+
+def _refused_page(db, ws, writer, cursor):
+    with pytest.raises(RecordRefused) as refused:
+        export_page(db, ws, MID, "0.1.0", DECLARED, cursor, writer)
+    assert (refused.value.code, refused.value.message) == ("data", export.RESTARTED)
+    assert exported_at(db, ws, MID) is None and _summaries(db, ws, "exported") == []
+
+
+def test_a_hand_made_cursor_with_a_future_start_is_refused_and_stamps_nothing(db, person, monkeypatch):
+    writer, ws = person
+    monkeypatch.setattr(export, "EXPORT_PAGE_SIZE", 2)
+    incident, _ = _made(db, writer)
+    _refused_page(db, ws, writer, export._cursor_text(clock.now() + timedelta(days=1), incident))
+    _paged(db, writer, ws)
+    _refused_page(db, ws, writer, export._cursor_text(clock.now() + timedelta(days=1), incident))
+
+
+def test_a_cursor_past_the_last_record_whose_start_is_not_the_stored_one_is_refused(db, person, monkeypatch):
+    writer, ws = person
+    monkeypatch.setattr(export, "EXPORT_PAGE_SIZE", 2)
+    first = _paged(db, writer, ws)
+    stored = datetime.fromisoformat(first["exported_at"])
+    past_the_end = SimpleNamespace(type="zzz", created_at=clock.now(), id=uuid.uuid4())
+    _refused_page(db, ws, writer, export._cursor_text(stored - timedelta(seconds=1), past_the_end))
+
+
+def test_a_second_first_page_starts_again_and_the_first_exports_cursor_is_refused(db, person, monkeypatch):
+    writer, ws = person
+    monkeypatch.setattr(export, "EXPORT_PAGE_SIZE", 2)
+    first = _paged(db, writer, ws)
+    again = export_page(db, ws, MID, "0.1.0", DECLARED, None, writer)
+    assert first["next_cursor"] and again["next_cursor"] and again["exported_at"] != first["exported_at"]
+    _refused_page(db, ws, writer, first["next_cursor"])
+    answer = export_page(db, ws, MID, "0.1.0", DECLARED, again["next_cursor"], writer)
+    assert datetime.fromisoformat(answer["exported_at"]) == datetime.fromisoformat(again["exported_at"])
+
+
+def test_the_stamp_is_the_stored_start(db, person, monkeypatch):
+    writer, ws = person
+    monkeypatch.setattr(export, "EXPORT_PAGE_SIZE", 2)
+    answer = _paged(db, writer, ws, pairs=2)
+    started = db.query(WorkspaceModule.records_export_started_at).filter_by(workspace_id=ws, module_id=MID).scalar()
+    assert started == datetime.fromisoformat(answer["exported_at"])
+    while answer["next_cursor"] is not None:
+        answer = export_page(db, ws, MID, "0.1.0", DECLARED, answer["next_cursor"], writer)
+    assert exported_at(db, ws, MID) == started
+
+
+def test_a_field_an_upgrade_dropped_is_still_exported(db, person):
+    writer, ws = person
+    incident, _ = _made(db, writer)
+    document = copy.deepcopy(r.EXAMPLE)
+    document["types"][0]["fields"] = [f for f in document["types"][0]["fields"] if f["name"] != "opened_on"]
+    upgraded = r.declared({r.RECORDS_FILE: document})
+    assert upgraded.type("incident").field("opened_on") is None
+
+    answer = export_page(db, ws, MID, "0.2.0", upgraded, None, writer)
+
+    (exported,) = answer["records"]["incident"]
+    assert exported["data"]["opened_on"] == "2026-12-01" and exported["data"] == incident.data
+    assert exported["withheld"] == []
+    (view,) = [t for t in answer["types"] if t["name"] == "incident"]
+    assert "opened_on" not in [field["name"] for field in view["fields"]]
+
+
 # --------------------------------------------------------------------------- deleting everything
 
 
@@ -209,6 +285,30 @@ def test_the_daily_job_removes_what_is_past_remove_after_days(db, person, fresh_
         assert (audit.actor_type, audit.user_id) == ("system", None)
         assert audit.details == {"module": mid, "done": "removed_by_age", "type": "incident", "removed": 1,
                                  "remove_after_days": 730}
+
+
+def test_a_type_whose_removal_fails_does_not_stop_the_next_and_the_job_raises_at_the_end(db, person, fresh_cache,
+                                                                                         monkeypatch):
+    writer, _ = person
+    document = copy.deepcopy(r.EXAMPLE)
+    document["types"][1]["remove_after_days"] = 1  # notes go after a day; incidents after 730
+    mid = r.stored_package(db, {r.RECORDS_FILE: document}).module_id
+    incident, note = _made(db, writer, days_ago=800, module_id=mid)
+    incident_id, note_id = incident.id, note.id
+    db.commit()
+    real = retention._remove_type
+
+    def failing_for_incidents(session, module_id, record_type, now, batch_size):
+        if module_id == mid and record_type.name == "incident":
+            raise RuntimeError("store unavailable")
+        return real(session, module_id, record_type, now, batch_size)
+
+    monkeypatch.setattr(retention, "_remove_type", failing_for_incidents)
+    with pytest.raises(RetentionFailed, match=f"{mid}/incident"):
+        remove_expired_records(db, now=clock.now())
+
+    remaining = {row.id for row in db.query(ModuleRecord.id).filter(ModuleRecord.module_id == mid).all()}
+    assert remaining == {incident_id} and note_id not in remaining
 
 
 def test_the_daily_job_is_registered_and_scheduled_on_its_setting():

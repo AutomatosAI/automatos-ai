@@ -14,6 +14,7 @@ Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from datetime import timedelta
@@ -195,6 +196,24 @@ def test_a_record_field_names_an_existing_record_of_its_type_here(db, person):
         assert refused.value.code == "data" and 'The field "incident" names no Incident record' in refused.value.message
 
 
+def test_a_record_whose_linked_record_was_deleted_can_still_be_changed_but_not_relinked_to_nothing(db, person):
+    writer, ws = person
+    incident = _incident(db, writer)
+    note = create_record(db, MID, DECLARED, NOTE, {"incident": str(incident.id), "text": "Seen.",
+                                                   "at": "2026-12-03T09:00:00Z"}, writer)
+    incident_id = str(incident.id)
+    incident.created_at = incident.created_at - timedelta(days=31)
+    db.flush()
+    delete_record(db, MID, INCIDENT, incident, writer)
+
+    change_record(db, MID, DECLARED, NOTE, note, {"text": "Checked again."}, writer)
+    assert note.data["text"] == "Checked again." and note.data["incident"] == incident_id
+
+    with pytest.raises(RecordRefused) as refused:
+        change_record(db, MID, DECLARED, NOTE, note, {"incident": str(uuid.uuid4())}, writer)
+    assert refused.value.code == "data" and 'The field "incident" names no Incident record' in refused.value.message
+
+
 # --------------------------------------------------------------------------- lists
 
 
@@ -347,6 +366,16 @@ def test_a_cursor_this_list_did_not_give_is_refused(db, readings, cursor):
     ws, _, _ = readings
     with pytest.raises(RecordRefused) as refused:
         list_records(db, ws, MID, READING, parse_query(READING, {"cursor": cursor}))
+    assert refused.value.code == "data" and "cursor" in refused.value.message
+
+
+@pytest.mark.parametrize("key", ["1E+999999", "-1E+999999", "1E-999999", "1" * 200_000])
+def test_a_number_cursor_postgres_could_not_hold_is_refused_before_the_query(db, readings, key):
+    ws, _, _ = readings
+    body = {"s": "amount", "o": "desc", "k": key, "i": str(uuid.uuid4())}
+    cursor = base64.urlsafe_b64encode(json.dumps(body).encode("ascii")).decode("ascii")
+    with pytest.raises(RecordRefused) as refused:
+        list_records(db, ws, MID, READING, parse_query(READING, {"sort": "amount", "cursor": cursor}))
     assert refused.value.code == "data" and "cursor" in refused.value.message
 
 

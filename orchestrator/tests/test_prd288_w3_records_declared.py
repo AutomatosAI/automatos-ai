@@ -109,6 +109,11 @@ def test_a_file_that_is_not_json_is_refused():
     assert FILE in _refused({FILE: "{not json"}).message
 
 
+def test_a_file_nested_too_deeply_to_read_is_refused_as_not_json():
+    refused = _refused({FILE: "[" * 100_000})
+    assert FILE in refused.message and "is not a JSON document" in refused.message
+
+
 @pytest.mark.parametrize("change", [
     lambda d: d.update(format="automatos-records/v2"),
     lambda d: d.update(extra=True),
