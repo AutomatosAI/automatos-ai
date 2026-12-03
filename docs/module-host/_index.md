@@ -255,13 +255,38 @@ A `records` data part's files each declare types and actions:
 | `datetime` | ISO 8601 with an offset, kept in UTC |
 | `choice` | One of its `choices`: 1 to 50, each 1 to 60 characters |
 | `record` | The id of a record of the type its `of` names, in the same module and workspace |
+| `maker` | Who made the record. Core fills it when the record is made, and nobody sets it (see below) |
 
 A field is optional unless it says `required`. A field marked `sensitive` is covered below.
 
+#### Fields the module writes, defaults, and who made a record
+
+Two optional attributes of a field, and the `maker` field type:
+
+```json
+{"name": "state", "label": "State", "type": "choice", "choices": ["new", "answered"], "required": true,
+ "written_by": "module", "default": "new"},
+{"name": "answer", "label": "Answer", "type": "long_text", "written_by": "module"},
+{"name": "made_by", "label": "Made by", "type": "maker"}
+```
+
+- **`"written_by": "module"`** (the only value it takes): only the module's own key (scope `records:write`) writes the field. A create or a change by anyone else, a person through the routes or an agent through `platform_create_module_record` and `platform_change_module_record`, whose data names the field (a null included) is refused with a 422 naming the field. A declared action's `set` may name the field: running the action stays under the action's key.
+- **`"default": <value>`**: core writes it when a create leaves the field out (absent or null), whoever creates the record. It must fit the field, or the package is refused naming the field. A field that is `required` and `written_by` the module must have a default, or the package is refused. When a change meets a record stored without a required field that has a default (an upgrade added it), the change writes the default too.
+- **A `maker` field** is filled on create from whoever makes the record, and data that names it, on a create or a change, from anyone (the module's key included), is refused naming the field. It is never `required`, never `written_by` and never has a `default` (the package is refused otherwise); it may be `sensitive`. An action never sets it. Its stored value:
+
+  ```json
+  {"by": "person" | "agent" | "module", "person": <user id or null>, "agent": <agent id or null>, "module": <module id or null>}
+  ```
+
+  A person: `by` `person` and their id. An agent's tool call: `by` `agent`, the agent's id and the id of the person it acted for. The module's key: `by` `module` and the module's id. Every other slot is null.
+- **Reading a maker value.** The routes and the record tools serve it as stored, plus `names: {"person": <display name or null>, "agent": <name or null>}`: a person's display name (never their username) while they are active in the workspace, and the name of an agent of the workspace. Otherwise the name is null and the ids remain. A described page shows it as plain text: "Kube for Ana Silva", "Ana Silva" or "the module". A form has no input for a `maker` field or a field the module writes.
+- **A maker field is not a filter or a sort.** The export carries the value as stored (ids, no names), and so does the audit row of a create (`details.maker`).
+- `GET /records` and the export list each field's `written_by` (`"module"` or null).
+
 ### What is checked, and what an upgrade does
 
-- **A record is checked when it is written,** against the type as the installed package declares it: no field the type lacks, every required field present, every value of its field's type, and at most `MODULE_RECORD_MAX_BYTES` as JSON.
-- **An upgrade never rewrites a record.** A read serves the fields the installed version declares whose stored values still fit. What no longer fits is kept and not served.
+- **A record is checked when it is written,** against the type as the installed package declares it: no field the type lacks, no field the writer may not write, every required field present, every value of its field's type, and at most `MODULE_RECORD_MAX_BYTES` as JSON.
+- **An upgrade never rewrites a record.** A read serves the fields the installed version declares whose stored values still fit. What no longer fits is kept and not served. A record stored before a `maker` field existed reads without it.
 - **Switching a module off keeps every record.** Switched on again, the module shows them all.
 - **Erasing a workspace** removes its records, and the workspace's own export holds them. A workspace move leaves a module's records behind, as it leaves which modules are on.
 
@@ -276,7 +301,7 @@ A field is optional unless it says `required`. A field marked `sensitive` is cov
 
 - **A sensitive field's value** is served to a caller who may change the type, to a manager's export and to the module's own key. For anyone else it is left out of the record and named in its `withheld` list.
 - **A caller who may change a type but not read it** gets the record back with its data withheld: the record's id, type and times, and every field named in `withheld`.
-- **Every write leaves an audit row** in the same transaction: who (a person, or the module by its key), the module's id, the type, the record's id, what was done and the names of the fields it changed. Never a value. A write whose audit row cannot be written does not happen.
+- **Every write leaves an audit row** in the same transaction: who (a person, or the module by its key), the module's id, the type, the record's id, what was done and the names of the fields it changed. Never a field's value, except the maker value a create wrote, which holds only ids. A write whose audit row cannot be written does not happen.
 - **A refusal** is a 404 for a module, a type, an action or a record that is not there; a 403 with a sentence when the role or key does not allow it; a 409 with the reason while the module's state forbids the write; a 422 naming the field when the data breaks the type.
 
 ### Keeping and removing

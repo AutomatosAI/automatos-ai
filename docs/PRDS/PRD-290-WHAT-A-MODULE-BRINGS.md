@@ -87,16 +87,16 @@ Why it belongs in open core: the standard lets a customer build a program for it
 
 ### 5.2 A module's agents and Playbooks (Wave 1)
 
-**Which parts.** A `marketplace-item` part of data form. Each file it lists is one bundle document of the format the Marketplace already checks: an agent, a Playbook or a plugin, which is how a skill travels **[T]**.
+**Which parts.** A `marketplace-item` part of data form. It lists agent and Playbook bundle documents (JSON) of the format the Marketplace already checks **[T]**, and `SKILL.md` files, which is how a skill travels. A file is a skill when the last segment of its path is exactly `SKILL.md`. Its frontmatter: `name` (required), `description`, `version`, `category`, `tags`, and `agents`: the externalIds of the module's own agent documents and/or `auto`. A plugin document in a module is refused.
 
-**When the package is added.** Each document is checked with the Marketplace's own check. A document that fails refuses the package, with the file's name.
+**When the package is added.** Each agent and Playbook document is checked with the Marketplace's own check, and core's static scan runs on each `SKILL.md`. A document that fails, or a skill with a critical finding, refuses the package, with the file's name.
 
 **When the module is switched on,** in the same transaction as the key:
 
 1. **The module's own source row.** Each document becomes a row owned by the module (`owner_type` `module`, `owner_id` the module's id), through the importer bundles already use **[T]**. A row owned by a module is never listed in the Marketplace (B3).
 2. **The workspace's copy.** The shared installer clones it into the workspace, and finds an existing copy first, so switching on twice adds nothing twice **[T]**.
 3. **The model** is chosen as for any installed agent **[T]**.
-4. **A plugin's skills** are enabled for the workspace and given to the agents its document names. A document may name Auto, so a module can teach Auto its own part.
+4. **A module's skills** are enabled for the workspace and given to the agents each `SKILL.md` names. A skill may name Auto, so a module can teach Auto its own part.
 
 - **Where it came from.** An agent's module is the owner of the row it was cloned from. No new column **[I]**.
 - **Shown first.** Before switching on, the person sees the agents and Playbooks that will be added, beside the key's scopes.
@@ -171,6 +171,23 @@ A `Button` may open a room or a board ticket whose id is held in a field of the 
 
 Through `config.py`, and listed in the config surface: `MODULES_ALLOWED` (empty), `MODULE_RECORD_TOOL_WRITES_PER_TURN` (20), `MODULE_RECORD_WAIT_MAX_SECONDS` (60).
 
+### 5.8 Fields a module's program owns, defaults, and who made a record (Wave 2)
+
+Three additions to a field of `automatos-records/v1`:
+
+```json
+{"name": "state", "label": "State", "type": "choice", "choices": ["new", "answered"], "required": true,
+ "written_by": "module", "default": "new"},
+{"name": "answer", "label": "Answer", "type": "long_text", "written_by": "module"},
+{"name": "made_by", "label": "Made by", "type": "maker"}
+```
+
+- **`"written_by": "module"`.** Optional; `module` is its only value. Only the module's own key (scope `records:write`) writes the field. A create or a change by anyone else, a person through the routes or an agent through `platform_create_module_record` and `platform_change_module_record`, whose data names the field is refused with a sentence naming the field (the routes' 422; the tools return the same sentence). A declared action's `set` may name the field, and running the action stays under the action's key.
+- **`"default": <value>`.** Optional. Core writes it when a create leaves the field out, whoever creates. The value must fit the field, checked when the package is added, which refuses the file naming the field. A field that is `required` and `written_by` the module must have a default, or the package is refused. A change to a record stored without a required field that has a default writes the default.
+- **The field type `maker`.** Core fills it on create from the caller, and data naming it, on a create or a change, from anyone, the module's key included, is refused naming the field. Never `required`, never `written_by`, never a `default`, never set by an action; `sensitive` as any field. The stored value is `{"by": "person"|"agent"|"module", "person": <user id or null>, "agent": <agent id or null>, "module": <module id or null>}`: a person, with their id; an agent's tool call, with the agent's id and the person it acts for; the module's key, with the module's id.
+- **Reading it.** Served as stored, plus `names: {"person", "agent"}`: the person's display name while they are active in the workspace, and the name of an agent of the workspace, else null. A described page shows it as plain text: "Kube for Ana Silva", "Ana Silva", "the module". It is neither a filter nor a sort. The export and the audit row of a create carry the value as stored.
+- **An upgrade** that adds any of these to a type rewrites no stored record, and a record stored before a `maker` field existed reads without it.
+
 ---
 
 ## 6. Waves and user stories
@@ -184,12 +201,12 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
   - [ ] A registered provider and a plan's list still answer first. A test holds the order.
   - [ ] The module list gives the reason a module is allowed.
 - **US-102: A module's agents and Playbooks arrive.** As a workspace manager, I want a module's agents to be there when I switch it on, so that I do not build them by hand.
-  - [ ] A package whose agent, Playbook or plugin document fails the Marketplace's check is refused, naming the file.
+  - [ ] A package whose agent or Playbook document fails the Marketplace's check, whose `SKILL.md` has no `name` or a critical scan finding, or which lists a plugin document, is refused, naming the file.
   - [ ] Switching on adds each agent and Playbook to the workspace once. Switching on again adds none.
   - [ ] A row owned by a module is in no Marketplace list, in any workspace.
   - [ ] The agents and Playbooks to be added are shown before the switch, with the scopes.
   - [ ] An installed agent's model follows the install's rule, on an install locked to one provider too.
-  - [ ] A plugin's skills are enabled, and given to the agents the document names, Auto included.
+  - [ ] A module's skills (its `SKILL.md` files) are enabled, and given to the agents each names, Auto included.
   - [ ] Past the plan's quota, switching on is refused and changes nothing.
 - **US-103: Off, changed and removed.**
   - [ ] Switched off, the module's agents and Playbooks cannot run or be mentioned, and every one is still there. Switched on, they run again.
@@ -217,6 +234,16 @@ Every story ships with the test that fails without it. CI is the gate. Wave 1 is
 - **US-203: A page opens a room or a ticket.**
   - [ ] A button that names a record's field opens the room or ticket whose id the field holds.
   - [ ] A viewer who may not open it does not see the button.
+- **US-204: A module's program owns some fields; a record says who made it** (§5.8).
+  - [ ] A person whose role holds the type's change key is refused a create or a change that names a `written_by: module` field, with a sentence naming it, and nothing is written.
+  - [ ] The same through `platform_create_module_record` and `platform_change_module_record`.
+  - [ ] The module's key writes the field, and a declared action that sets it runs.
+  - [ ] A create that leaves out a field with a default gets the default, for a person, an agent and the module's key.
+  - [ ] A default that does not fit its field refuses the package, naming the field. A field that is required and `written_by` the module with no default refuses it too, and so does a `maker` field that is required, `written_by` or has a default.
+  - [ ] A `maker` field holds the caller: a person, an agent with the person it acted for, the module for its key. No caller sets it.
+  - [ ] A read serves the maker value with the names it points at in the workspace; a described page shows it as plain text.
+  - [ ] An upgrade that adds these to a type leaves stored records readable and unchanged.
+  - [ ] The export and the audit row of a create carry the maker value as stored.
 
 ---
 
