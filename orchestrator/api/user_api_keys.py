@@ -33,6 +33,8 @@ from core.llm.model_policy_install import byok_override_refusal, check_install_p
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.own_server_limits import checks_for
 from api.workspace_keys_gate import refuse_when_keys_kept_to_install
+from api.model_moves_out import AgentsToMoveOut, AutoMoveOut, follow_up_fields
+from services.key_follow_up import after_a_passing_key
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint,
 )
@@ -112,6 +114,10 @@ class ApiKeyOut(BaseModel):
     # PRD-287 §4.5: the endpoint or address saved with the key (Azure, your own model server), for the
     # people who manage keys only; None for everyone else and for a provider that takes none.
     base_url: Optional[str] = None
+    # PRD-287 R16: only on a Save or a Test that passed (services.key_follow_up): what the key did to Auto
+    # (US-402), and the agents whose model still cannot be called, for "Move them too" (US-403).
+    auto_move: Optional[AutoMoveOut] = None
+    agents_to_move: Optional[AgentsToMoveOut] = None
 
     class Config:
         from_attributes = True
@@ -121,6 +127,8 @@ class ApiKeyTestResult(BaseModel):
     valid: bool
     message: str
     provider: str
+    auto_move: Optional[AutoMoveOut] = None          # PRD-287 R16, as on the Save's answer
+    agents_to_move: Optional[AgentsToMoveOut] = None
 
 
 class PlatformKeyCreate(BaseModel):
@@ -410,7 +418,17 @@ async def add_api_key(
     else:
         logger.info("API key saved for provider=%s workspace=%s (failed validation, BYOK NOT enabled)",
                     slug, ctx.workspace_id)
-    return _row_to_out(row, encryption, validation=validation)
+    out = _row_to_out(row, encryption, validation=validation)
+    return await _with_follow_up(out, validation.valid, db, ctx.workspace_id, provider)
+
+
+async def _with_follow_up(answer: Any, passed: bool, db: Session, workspace_id: Any, provider: str) -> Any:
+    """A key's answer with what a passing key does next (PRD-287 R13 to R16, ``services.key_follow_up``),
+    run off the event loop after the key is committed; unchanged when it did not pass."""
+    if not passed:
+        return answer
+    follow_up = await asyncio.to_thread(after_a_passing_key, db, workspace_id, provider)
+    return answer.model_copy(update=follow_up_fields(follow_up))
 
 
 @router.get("", response_model=List[ApiKeyOut])
@@ -473,7 +491,8 @@ async def test_api_key(
             key.provider, key.raw_key, key.base_url, workspace_id=key.provider_workspace_id,
         )
     await asyncio.to_thread(_record_test, db, key, result, ctx.workspace_id)
-    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
+    answer = ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
+    return await _with_follow_up(answer, result.valid, db, ctx.workspace_id, key.provider)
 
 
 @router.get("/platform-status")

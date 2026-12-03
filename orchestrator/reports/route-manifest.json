@@ -1,5 +1,5 @@
 {
-  "route_count": 1079,
+  "route_count": 1081,
   "routes": [
     {
       "method": "GET",
@@ -2044,6 +2044,14 @@
     {
       "method": "PATCH",
       "path": "/api/missions/{mission_id}/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/agents/cannot-run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/agents/move"
     },
     {
       "method": "GET",

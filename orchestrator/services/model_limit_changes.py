@@ -145,20 +145,36 @@ def set_switch(db: Session, workspace_id: Any, limited: bool) -> None:
     flag_modified(workspace, "settings")
 
 
-def _move(db: Session, workspace_id: Any, agent: Any, default: DefaultModel) -> AgentOnModel:
-    """Move ``agent`` to the default through the model-config save's own checks; refused, say which and why."""
+class MoveRefused(LimitChangeRefused):
+    """The model-config save refused to move one agent. ``reason`` is the save's own sentence."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def move_agent(db: Session, workspace_id: Any, agent: Any, provider: str, model_id: str) -> AgentOnModel:
+    """Move ``agent`` to (provider, model id) through the model-config save's own checks
+    (``checked_model_config``), in the session; nothing is committed. Refused: ``MoveRefused``, which names
+    the agent and gives the save's reason. The one mover: the limit's confirm, "Move them too" and the fix
+    for an agent that cannot run (PRD-287 US-403, US-405) all move an agent here."""
     from api.agent_model_config import checked_model_config
 
-    body = {**(agent.model_config or {}), CONFIG_PROVIDER: default.provider, CONFIG_MODEL_ID: default.model_id}
+    body = {**(agent.model_config or {}), CONFIG_PROVIDER: provider, CONFIG_MODEL_ID: model_id}
     try:
         stored = checked_model_config(db, workspace_id, agent, body)
     except HTTPException as exc:
-        raise LimitChangeRefused(MOVE_FAILED.format(name=agent.name, model=default.model_id,
-                                                    reason=exc.detail)) from exc
+        raise MoveRefused(MOVE_FAILED.format(name=agent.name, model=model_id, reason=exc.detail),
+                          reason=str(exc.detail)) from exc
     agent.model_config = stored
     flag_modified(agent, "model_config")
     return AgentOnModel(agent_id=agent.id, name=agent.name, provider=stored[CONFIG_PROVIDER],
                         model_id=stored[CONFIG_MODEL_ID])
+
+
+def _move(db: Session, workspace_id: Any, agent: Any, default: DefaultModel) -> AgentOnModel:
+    """Move ``agent`` to the default (``move_agent``); refused, say which and why."""
+    return move_agent(db, workspace_id, agent, default.provider, default.model_id)
 
 
 def _moves(db: Session, workspace_id: Any, plan: Plan, move_agents: bool) -> Tuple[AgentOnModel, ...]:
@@ -191,7 +207,7 @@ def carry_out(db: Session, workspace_id: Any, plan: Plan, move_agents: bool,
 
 
 __all__ = [
-    "AgentOnModel", "DefaultModel", "LimitChangeRefused", "MOVE_FAILED", "NOTHING_CHANGED", "NO_MOVE", "Plan",
-    "StopPreview", "agent_route", "carry_out", "plan_for", "plan_removal", "plan_switch", "set_switch",
-    "stopping_agents",
+    "AgentOnModel", "DefaultModel", "LimitChangeRefused", "MOVE_FAILED", "MoveRefused", "NOTHING_CHANGED",
+    "NO_MOVE", "Plan", "StopPreview", "agent_route", "carry_out", "move_agent", "plan_for", "plan_removal",
+    "plan_switch", "set_switch", "stopping_agents",
 ]

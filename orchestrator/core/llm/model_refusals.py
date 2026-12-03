@@ -137,11 +137,24 @@ def unavailable_reason(db: Any, agent: Any) -> Optional[str]:
     if not isinstance(config, Mapping) or not config.get("model_id"):
         return None
     model = str(config["model_id"])
-    stamp = config.get(UNAVAILABLE_KEY)
-    refused = isinstance(stamp, Mapping) and stamp.get("model_id") == model
-    if not refused and not _route_is_retired(db, config.get("provider"), model):
+    if not refusal_stamped(config) and not _route_is_retired(db, config.get("provider"), model):
         return None
-    return f"{getattr(agent, 'name', None) or 'The agent'}'s model {model} is not available from its provider"
+    return unavailable_sentence(getattr(agent, "name", None), model)
+
+
+def refusal_stamped(config: Optional[Mapping[str, Any]]) -> bool:
+    """Does ``config`` (an agent's model_config) carry a provider's refusal of its own model? A stamp
+    that names another model is void."""
+    if not isinstance(config, Mapping) or not config.get("model_id"):
+        return False
+    stamp = config.get(UNAVAILABLE_KEY)
+    return isinstance(stamp, Mapping) and stamp.get("model_id") == str(config["model_id"])
+
+
+def unavailable_sentence(agent_name: Optional[str], model: str) -> str:
+    """"<agent>'s model <model> is not available from its provider": the one wording, for the chat's
+    routing (``unavailable_reason``) and for the list of agents that cannot run (PRD-287 §4.7)."""
+    return f"{agent_name or 'The agent'}'s model {model} is not available from its provider"
 
 
 def _route_is_retired(db: Any, provider: Optional[str], model: str) -> bool:

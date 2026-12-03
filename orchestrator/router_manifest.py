@@ -185,6 +185,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-287 US-401 -- the owner's limit: the switch and the list of chosen models, each change a preview
     # then a confirm (/api/models/limit/*); members read it, owners and admins change it, their workspace only.
     RouterSpec("api.model_limit"),
+    # PRD-287 US-403, US-405 -- the agents that cannot run, with their fix, and moving agents to the default or
+    # their fix through the checked save (/api/models/agents/*); members read, agent editors move, own workspace.
+    RouterSpec("api.agent_model_moves"),
 )
 
 
