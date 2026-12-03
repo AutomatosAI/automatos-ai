@@ -31,7 +31,7 @@ def verify_github_signature(payload: bytes, signature: str, secret: str) -> bool
         hashlib.sha256
     ).hexdigest()
     
-    return hmac.compare_digest(signature, expected_signature)
+    return hmac.compare_digest(signature.encode('utf-8'), expected_signature.encode('utf-8'))
 
 
 def require_github_signature(body: bytes, signature: Optional[str]) -> None:

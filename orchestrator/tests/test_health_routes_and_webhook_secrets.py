@@ -229,7 +229,11 @@ def test_metrics_are_served_to_a_direct_request_and_404_through_a_proxy():
 
 
 def test_a_proxy_header_in_any_case_marks_the_request_as_proxied():
-    assert set(PROXY_HEADERS) == {"x-forwarded-for", "forwarded", "x-real-ip"}
+    assert set(PROXY_HEADERS) == {
+        "x-forwarded-for", "x-original-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host",
+        "x-forwarded-proto", "x-forwarded-server", "via", "cf-connecting-ip", "true-client-ip", "fly-client-ip",
+    }
+    assert len(PROXY_HEADERS) == len(set(PROXY_HEADERS))
     for name in ("X-Forwarded-For", "FORWARDED", "x-real-ip"):
         assert came_through_a_proxy([("accept", "*/*"), (name, "198.51.100.7")]), name
     assert not came_through_a_proxy([("accept", "*/*"), ("x-request-id", "r-1")])

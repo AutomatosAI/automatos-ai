@@ -242,7 +242,7 @@ def _normalize_path(path: str) -> str:
     """Replace dynamic path segments with placeholders to keep cardinality low.
 
     A SHA-256 segment goes first (PRD-264 FR-17): each file hash checked at the public
-    provenance route would otherwise be its own label on the unauthenticated /metrics.
+    provenance route would otherwise be its own label on /metrics.
     So does a workspace webhook's key (#1642), the credential in its path.
     """
     import re

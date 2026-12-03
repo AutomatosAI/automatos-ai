@@ -60,7 +60,7 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | GET | `/api/agents/{agent_id}/skills` | The agent's skills. |
 | POST | `/api/agents/{agent_id}/skills` | Adds skills (a list of skill ids). |
 | DELETE | `/api/agents/{agent_id}/skills/{skill_id}` | Removes one skill. |
-| POST | `/api/agents/{agent_id}/add-skills` | Adds skills, by name, to an agent loaded in the runtime and to its system prompt; 404 when the agent is not loaded or is not the caller's workspace's. |
+| POST | `/api/agents/{agent_id}/add-skills` | Adds skills, by name, to an agent loaded in the runtime and to its system prompt; 404 when the agent is not loaded for the caller. |
 | GET | `/api/agents/{agent_id}/plugins` | The agent's plugins, joined with the Marketplace plugin rows. |
 | PUT | `/api/agents/{agent_id}/plugins` | Replaces the agent's plugin list. |
 | GET | `/api/agents/{agent_id}/assembled-context` | The context a turn of this agent would be given. |
