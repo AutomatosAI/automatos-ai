@@ -269,6 +269,19 @@ def test_an_agent_its_workspaces_own_deployment_serves_does_not_hold_the_install
     assert [row.workspace_id for row in deployments_named(db, NAME)] == [owner]
 
 
+def test_agents_on_other_models_are_not_counted(client, db):
+    name_on_install(client, NAME)
+    owner = add_azure_workspace(db, name="Elsewhere Co", own_key=False)
+    add_agent(db, owner, "Other deployment", "another-gpt", provider=AZURE)
+    add_agent(db, owner, "Other model", "openai/gpt-4o-mini", provider="openrouter")
+    db.commit()
+    assert install.agents_served(db, NAME) == (0, 0)
+
+    add_agent(db, owner, "On the deployment", NAME, provider="azure_openai")
+
+    assert install.agents_served(db, NAME) == (1, 1)
+
+
 def test_the_count_reads_one_agent_and_one_workspace_in_the_singular():
     assert install.in_use_sentence(NAME, 1, 1) == f"{NAME} is the model of 1 agent in 1 workspace. Give them another model first."
 

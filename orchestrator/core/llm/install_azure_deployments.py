@@ -17,7 +17,7 @@ offer; here a system admin names deployments on the install's Azure, for every w
   readers take it first for a call on that key, and a call to it off that key is refused
   (``own_server_models.refuse_a_model_not_added``). The install's row serves every other call of the name,
   and prices and sizes it (``own_server_models.deployment_row``).
-- **Not removed while it serves an agent** (:func:`agents_served`): any agent of any workspace saved on it,
+- **Not removed while it serves an agent** (:func:`agents_served`): any agent of any workspace saved on it (found by its model id in SQL, never by loading every agent),
   except in a workspace that named its own deployment of that name. The answer gives counts only, never
   an agent's or a workspace's name: a system admin of a hosted install is not a member of those workspaces.
 - **What this process keeps** (:func:`forget_install_deployment`): the windows kept for the name, for every
@@ -128,11 +128,14 @@ def _workspaces_with_their_own(db: Session, model_id: str) -> set:
 
 def agents_served(db: Session, model_id: str) -> Tuple[int, int]:
     """(agents, workspaces): how many agents of the install are saved on ``model_id`` on Azure and served by
-    the install's row, and in how many workspaces. Only each agent's workspace and model config are read."""
+    the install's row, and in how many workspaces. The database narrows to agents whose stored model id is
+    ``model_id`` (the portable JSON key read, ``as_string``); the provider is checked here, an alias counting.
+    Only each such agent's workspace and model config are read."""
     from core.models.core import Agent
 
     their_own = _workspaces_with_their_own(db, model_id)
-    saved = db.query(Agent.workspace_id, Agent.model_config).all()
+    saved = (db.query(Agent.workspace_id, Agent.model_config)
+             .filter(Agent.model_config["model_id"].as_string() == model_id).all())
     served = [workspace for workspace, model_config in saved
               if workspace not in their_own and own.names_this_model(model_config, model_id, AZURE)]
     return len(served), len({workspace for workspace in served if workspace is not None})
