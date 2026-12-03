@@ -29,7 +29,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, FrozenSet, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -74,7 +74,6 @@ WRITE_CALLER = require_workspace_permission_or_server_key(MEMBER, RECORDS_WRITE)
 # Deleting a module's data asks for a sign-in from the last STEP_UP_MAX_AGE_MINUTES minutes (D39).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 WHERE_PREFIX = "where."
-SORT_PARAM = "sort"
 NO_VERSION = ""  # the export's version once the install no longer holds the module's package
 CREATED, NO_CONTENT, UNPROCESSABLE = 201, 204, 422
 REFUSAL_STATUS = {"data": UNPROCESSABLE, "kept": 409, "export": 409, "missing": NOT_FOUND}
@@ -222,10 +221,11 @@ def _where(request: Request) -> Dict[str, str]:
             if name.startswith(WHERE_PREFIX)}
 
 
-def _enforce_hidden(target: Target, record_type: RecordType, request: Request, sort: Optional[str]) -> None:
-    """403 naming the field when a caller not served the type's sensitive values filters or sorts on one."""
+def _enforce_hidden(target: Target, record_type: RecordType, where: Mapping[str, Any], sort: Optional[str]) -> None:
+    """403 naming the field when a caller not served the type's sensitive values filters or sorts on one, or on a
+    name that resolves to no declared field: asked on what the store's parser resolved, so the two never differ."""
     sees = sees_sensitive(target.caller, target.module_id, record_type.change_key)
-    _enforce(may_filter(record_type, tuple(_where(request)), sort, sees))
+    _enforce(may_filter(record_type, tuple(where), sort, sees))
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
@@ -280,9 +280,12 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """A page of the type's records: ``limit``, ``cursor``, ``sort``, ``order`` and ``where.<field>`` filters."""
     target, record_type = _readable(db, ctx, module_id, type)
-    _enforce_hidden(target, record_type, request, request.query_params.get(SORT_PARAM))
     try:
         query = parse_query(record_type, dict(request.query_params))
+    except RecordRefused as refusal:
+        raise _refusal(db, refusal) from None
+    _enforce_hidden(target, record_type, query.where, query.sort)
+    try:
         page = list_records(db, ctx.workspace_id, module_id, record_type, query)
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
@@ -295,11 +298,11 @@ def count_module_records(module_id: str, type: str, request: Request, ctx: Reque
                          db: Session = Depends(get_db)) -> Dict[str, Any]:
     """How many of the type's records match the ``where.<field>`` filters."""
     target, record_type = _readable(db, ctx, module_id, type)
-    _enforce_hidden(target, record_type, request, None)
     try:
         where = parse_where(record_type, _where(request))
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
+    _enforce_hidden(target, record_type, where, None)
     return {"count": count_records(db, ctx.workspace_id, module_id, record_type, where)}
 
 

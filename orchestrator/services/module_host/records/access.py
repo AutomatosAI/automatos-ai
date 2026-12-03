@@ -19,7 +19,8 @@ the route resolves the caller (``Caller``) and the module's state, then asks.
 * **A sensitive value** goes to a caller whose role holds the type's change key and to the module's own key
   (D36); a manager's export carries it too (the export holds it, not these rules).
 * **A caller not served a sensitive value** cannot learn it by filtering, counting or sorting on its
-  field either (``may_filter``, 403 naming the field).
+  field either (``may_filter``, 403 naming the field), asked on the names the store's parser resolved and
+  failing closed on a name that resolves to no declared field.
 * **Deleting a module's data** (D39) is the workspace owner's alone.
 """
 from __future__ import annotations
@@ -49,6 +50,7 @@ KEY_NEVER_EXPORTS = "A module's key can't export its records: a workspace owner 
 DELETE_OWNER_ONLY = "Only the workspace's owner can delete the records of {module}."
 KEY_NEVER_DELETES = "A server key can't delete a module's records: the workspace's owner does."
 HIDDEN_FIELD = "You cannot filter or sort on {label}: its value is hidden from you."
+SORT_BY_CREATED = "created_at"  # the default order (§11.3): not a declared field, and never sensitive
 
 
 @dataclass(frozen=True)
@@ -169,16 +171,28 @@ def sees_sensitive(caller: Caller, module_id: str, change_key: str) -> bool:
     return is_own_key(caller, module_id) or holds(caller, module_id, change_key)
 
 
+def _hidden_name(record_type: RecordType, name: str) -> Optional[str]:
+    """What to name in the refusal when ``name`` is not a declared field of the type that is not sensitive:
+    the field's label, or the name itself when it resolves to no field. None when the field may be used."""
+    field = record_type.field(name)
+    if field is None:
+        return name
+    return (field.label or field.name) if field.sensitive else None
+
+
 def may_filter(record_type: RecordType, where_names: Iterable[str], sort: Optional[str], sees: bool) -> Decision:
-    """Filtering (``where_names``) and sorting (``sort``) a type's records: a caller who is not served its
-    sensitive values (``sees`` false) may name none of its sensitive fields, so a filter, a count or an order
-    never tells them a value they are not shown (D36). Names the type does not have are the store's to refuse."""
+    """Filtering and sorting a type's records, asked on what the store's parser resolved: the keys of the
+    parsed ``where`` map (``where_names``) and the parsed sort (``sort``). A caller who is not served the type's
+    sensitive values (``sees`` false) may name only declared fields that are not sensitive (and sort by
+    ``created_at``), so a filter, a count or an order never tells them a value they are not shown (D36). It
+    fails closed: a name that resolves to no declared field is refused too. A caller who sees them is not asked."""
     if sees:
         return ALLOWED
-    for name in (*where_names, *((sort,) if sort else ())):
-        field = record_type.field(name)
-        if field is not None and field.sensitive:
-            return refused(FORBIDDEN, HIDDEN_FIELD.format(label=field.label or field.name))
+    names = (*where_names, *((sort,) if sort and sort != SORT_BY_CREATED else ()))
+    for name in names:
+        hidden = _hidden_name(record_type, name)
+        if hidden is not None:
+            return refused(FORBIDDEN, HIDDEN_FIELD.format(label=hidden))
     return ALLOWED
 
 
@@ -204,7 +218,7 @@ def may_delete_all(caller: Caller, module_id: str) -> Decision:
 __all__ = [
     "ALLOWED", "CANT_CHANGE", "CANT_READ", "CONFLICT", "DELETE_OWNER_ONLY", "EXPORT_MANAGERS_ONLY", "FORBIDDEN",
     "HIDDEN_FIELD", "KEY_CANT_WRITE", "KEY_NEVER_DELETES", "KEY_NEVER_EXPORTS", "NOT_FOUND", "NOT_ON_HERE", "NO_ROLE",
-    "OTHER_MODULES_KEY", "PACKAGE_GONE", "PLAIN_KEY", "STATE_STOPS", "UNKNOWN_MODULE", "Caller", "Decision",
+    "OTHER_MODULES_KEY", "PACKAGE_GONE", "PLAIN_KEY", "SORT_BY_CREATED", "STATE_STOPS", "UNKNOWN_MODULE", "Caller", "Decision",
     "holds", "holds_change", "is_manager", "is_on_here", "is_own_key", "key_of", "may_change", "may_delete_all",
     "may_export", "may_filter", "may_reach", "may_read_type", "refused", "sees_sensitive", "write_block",
 ]
