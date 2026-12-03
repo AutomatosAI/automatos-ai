@@ -1,7 +1,7 @@
 """PRD-285 US-402 (§5.12): with one name on several servers, every reader picks the serving server's row.
 
 Since Wave 4 a model name is held once per server: two workspaces may each have ``llama3`` on their own
-model servers, and the install's list (``OWN_MODEL_MODELS``, seeded and installed for every workspace)
+model servers, and the install's list (``OWN_MODEL_MODELS``, seeded, and here added by every workspace)
 may hold it too. A workspace must never see, install, change, remove, be judged by or be sized by
 another workspace's row, by name or by row id, and a workspace on its own server never falls back to
 the install's row. In-memory SQLite over the real tables (``helpers_prd285_w1_own_server``):
@@ -59,7 +59,8 @@ OTHER_ADDRESS = "http://10.0.0.6:8000/v1"
 @pytest.fixture
 def world(monkeypatch):
     """Two workspaces on their own servers and one on the install's, ``llama3`` on all three servers,
-    the install's row seeded and installed for every workspace as start-up does."""
+    the install's row seeded as start-up does and added by every workspace (start-up adds it to none since
+    PRD-287 US-404; a workspace adds it, as before the change start-up did for each)."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
@@ -78,6 +79,9 @@ def world(monkeypatch):
             "second": add_workspace_model(db, second, NAME, window=WINDOWS["second"])}
     sync_own_server_catalog(db, json.dumps([{"model_id": NAME, "context_window": WINDOWS["install"]}]))
     rows["install"] = own.row_for_call(db, NAME, None)
+    db.add_all([WorkspaceModel(workspace_id=ws, model_id=rows["install"].id, is_active=True, source="admin")
+                for ws in (first, second, on_install)])
+    db.commit()
     yield SimpleNamespace(db=db, sessions=sessions, first=first, second=second, on_install=on_install, rows=rows)
     db.close()
 

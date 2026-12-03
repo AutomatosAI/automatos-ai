@@ -8,9 +8,10 @@ plus safe documented defaults for future unlisted Bedrock model IDs.
 
 When the enterprise install lock is active, :func:`sync_locked_bedrock_catalog`
 upserts every allowed model into ``llm_models`` (``serving_provider="bedrock"``,
-``status="active"``), installs them into ``workspace_models`` for the default
-workspace when present, and deactivates all non-allowed rows so Settings pickers,
-agent saves, and ``turn_cost_ceiling_usd`` work out of the box.
+``status="active"``) and deactivates all non-allowed rows (and every workspace's
+row of one) so Settings pickers, agent saves, and ``turn_cost_ceiling_usd`` work
+out of the box. No workspace is given a ``workspace_models`` row: an allowed model
+is usable with none (PRD-287 US-404, D10).
 
 On an install with no lock, the catalogue refresh reads Bedrock's own model list (PRD-287 US-203,
 ``core.services.bedrock_list_sync``) and takes from this table only the facts of an id it matches
@@ -26,7 +27,6 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
-from uuid import UUID
 
 from core.llm.model_policy_install import (
     BEDROCK_PROFILE_PREFIXES,
@@ -542,72 +542,31 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
     return row
 
 
-def _active_workspace_ids(db: Any, default_workspace_id: Optional[str]) -> List[UUID]:
-    from core.models.workspaces import Workspace
-
-    seen: Dict[UUID, None] = {}
-    for row in db.query(Workspace.id).filter(Workspace.is_active.is_(True)).all():
-        seen.setdefault(row[0], None)
-    if default_workspace_id:
-        try:
-            ws_uuid = UUID(str(default_workspace_id).strip())
-        except ValueError:
-            ws_uuid = None
-        if ws_uuid is not None and ws_uuid not in seen:
-            if db.query(Workspace.id).filter(Workspace.id == ws_uuid).first() is not None:
-                seen.setdefault(ws_uuid, None)
-    return list(seen.keys())
-
-
-def _sync_default_workspace_models(
-    db: Any,
-    workspace_id_raw: Optional[str],
-    allowed_rows: List[Any],
-) -> Tuple[int, int]:
+def deactivate_disallowed_workspace_rows(db: Any, allowed_ids: set) -> int:
+    """Set inactive every workspace's active ``workspace_models`` row of a model the lock does not allow, so
+    no list of a workspace's models (Auto's ``platform_list_workspace_models``) names one. Adds no row: a
+    model the lock allows is usable with none (PRD-287 US-404: no installer adds a row, D10)."""
     from core.models.core import WorkspaceModel
 
-    allowed_ids = {row.id for row in allowed_rows}
-    deactivated_ws = 0
+    deactivated = 0
     for ws_row in db.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all():
         if ws_row.model_id not in allowed_ids:
             ws_row.is_active = False
-            deactivated_ws += 1
-
-    installed = 0
-    for ws_uuid in _active_workspace_ids(db, workspace_id_raw):
-        for llm_row in allowed_rows:
-            existing = (
-                db.query(WorkspaceModel)
-                .filter(WorkspaceModel.workspace_id == ws_uuid, WorkspaceModel.model_id == llm_row.id)
-                .first()
-            )
-            if existing is None:
-                db.add(WorkspaceModel(
-                    workspace_id=ws_uuid,
-                    model_id=llm_row.id,
-                    is_active=True,
-                    source="admin",
-                    approval_status="approved",
-                ))
-                installed += 1
-            elif not existing.is_active:
-                existing.is_active = True
-                installed += 1
-    return installed, deactivated_ws
+            deactivated += 1
+    return deactivated
 
 
 def sync_locked_bedrock_catalog(
     db: Any,
     policy: Optional[InstallModelPolicy],
-    *,
-    default_workspace_id: Optional[str] = None,
 ) -> Dict[str, int]:
-    """Upsert allowed Bedrock models into ``llm_models`` and deactivate disallowed rows.
+    """Upsert allowed Bedrock models into ``llm_models`` and deactivate disallowed rows (and every
+    workspace's row of one); no workspace is given a row (PRD-287 US-404).
 
     No-op when ``policy`` is None or not locked to Bedrock.
     """
     if policy is None or policy.provider != SERVING_PROVIDER:
-        return {"upserted": 0, "deactivated_models": 0, "workspace_installed": 0, "workspace_deactivated": 0}
+        return {"upserted": 0, "deactivated_models": 0, "workspace_deactivated": 0}
 
     from core.models.core import LLMModel
 
@@ -626,17 +585,15 @@ def sync_locked_bedrock_catalog(
             model_row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             deactivated_models += 1
 
-    ws_installed, ws_deactivated = _sync_default_workspace_models(db, default_workspace_id, allowed_rows)
+    ws_deactivated = deactivate_disallowed_workspace_rows(db, allowed_db_ids)
     db.commit()
     logger.info(
-        "Bedrock catalog synced under install lock: %d upserted, %d deactivated, "
-        "%d workspace installs, %d workspace rows deactivated",
-        len(allowed_rows), deactivated_models, ws_installed, ws_deactivated,
+        "Bedrock catalog synced under install lock: %d upserted, %d deactivated, %d workspace rows deactivated",
+        len(allowed_rows), deactivated_models, ws_deactivated,
     )
     return {
         "upserted": len(allowed_rows),
         "deactivated_models": deactivated_models,
-        "workspace_installed": ws_installed,
         "workspace_deactivated": ws_deactivated,
     }
 
@@ -653,6 +610,7 @@ __all__ = [
     "SERVING_PROVIDER",
     "VENDOR_PROVIDER_LABEL",
     "bedrock_model_rates",
+    "deactivate_disallowed_workspace_rows",
     "resolve_bedrock_model_metadata",
     "strip_profile_prefix",
     "table_metadata",

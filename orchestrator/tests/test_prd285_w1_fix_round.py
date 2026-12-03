@@ -14,7 +14,7 @@ What is pinned here, one block per finding:
 - sizes have an upper bound; a model name with a control character is refused; an over-long name from
   the server is left out of the list;
 - removing a model reads only names and configs (the provider count's route is deleted, PRD-287 US-306);
-- a seed with no models asks nothing per workspace; the two size settings are in the seed fingerprint.
+- the two size settings are in the seed fingerprint.
 """
 from __future__ import annotations
 
@@ -413,12 +413,8 @@ def test_the_in_use_check_reads_only_each_agents_name_and_model_config(monkeypat
 # ── B13: the seed ──────────────────────────────────────────────────────────
 
 
-def test_a_seed_with_no_models_asks_nothing_per_workspace(monkeypatch, db):
-    import core.llm.bedrock_catalog as bedrock_catalog
-
-    monkeypatch.setattr(bedrock_catalog, "_active_workspace_ids",
-                        lambda *_a, **_k: pytest.fail("the workspaces were looked up"))
-    assert sync_own_server_catalog(db, "")["workspace_installed"] == 0
+# (A seed with no models asked nothing per workspace: the seed no longer installs for any workspace,
+# PRD-287 US-404, so there is no per-workspace step left to skip.)
 
 
 @pytest.mark.parametrize("name", ["CONTEXT_FIT_MARGIN", "OWN_MODEL_MIN_INPUT_TOKENS"])

@@ -14,8 +14,9 @@ registration rides an EXISTING pattern:
               ``agent_assigned_plugins``, tools → ``agent_app_assignments``).
   - playbook→ clone the ``workflow_recipes`` row (owner swap — D3) then
               ``cascade_recipe_dependencies`` (member agents + their closures).
-  - skill / plugin / llm → ``install_skill`` / ``install_plugin`` / ``install_model``
-              (idempotent enablement rows already carry the workspace id).
+  - skill / plugin → ``install_skill`` / ``install_plugin`` (idempotent enablement rows
+              already carry the workspace id).
+  - llm     → nothing installed; the answer says whether it needs a key (``model_member``).
   - tool    → recorded as a workspace-available registration; connect requirements
               come from agents' app assignments, surfaced as ``required_connects``.
 
@@ -376,18 +377,26 @@ def _reg_from_install_result(mtype: str, ref: str, result: dict) -> Registration
     return Registration(mtype, ref, name, status)
 
 
+def model_member(db: Any, workspace_id: UUID, ref: str) -> Registration:
+    """A package's model member: nothing is installed (no ``workspace_models`` row, PRD-287 US-404, D10);
+    its answer says where the model stands here (``services.package_model_member``)."""
+    from services.package_model_member import model_member_answer
+
+    name, status, message = model_member_answer(db, workspace_id, ref)
+    return Registration("llm", ref, name, status, message=message)
+
+
 async def _install_leaf(db: Any, workspace_id: UUID, mtype: str, ref: str) -> InstallManifest:
-    from modules.tools.discovery.handlers_marketplace import (
-        install_model, install_plugin, install_skill,
-    )
+    from modules.tools.discovery.handlers_marketplace import install_plugin, install_skill
 
     manifest = InstallManifest()
+    if mtype == "llm":
+        manifest.add(model_member(db, workspace_id, ref))
+        return manifest
     if mtype == "skill":
         result = await install_skill(db, workspace_id, {"skill_id": ref})
     elif mtype == "plugin":
         result = await install_plugin(db, workspace_id, {"plugin_id": ref})
-    elif mtype == "llm":
-        result = await install_model(db, workspace_id, {"model_id": ref})
     else:  # tool — globally available once present; connect needs ride agent apps
         manifest.add(Registration("tool", ref, ref, "installed"))
         return manifest

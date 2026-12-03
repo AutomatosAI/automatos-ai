@@ -1,6 +1,6 @@
 """PRD-285 US-103: the install's list of models (``OWN_MODEL_MODELS``), zero cost, and two small fixes.
 
-- The setting seeds rows with no workspace and zero prices, installed for the active workspaces; a row
+- The setting seeds rows with no workspace and zero prices, installed for no workspace (PRD-287 US-404); a row
   it no longer names is set inactive, never deleted; a malformed setting or a bad entry is logged and
   skipped without stopping start-up; a name a workspace already holds gets the install's row beside
   the workspace's (Wave 4, §5.12); the seed fingerprint changes with the setting.
@@ -57,7 +57,7 @@ def _install_rows(db):
 # ── seeding OWN_MODEL_MODELS ───────────────────────────────────────────────
 
 
-def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_workspace(db):
+def test_the_setting_seeds_free_rows_with_no_workspace_and_installs_them_for_none(db):
     first, second = add_workspace(db), add_workspace(db, name="Second")
     raw = json.dumps([{"model_id": MODEL, "context_window": 131_072},
                       {"model_id": "qwen3-8b", "context_window": 32_768, "max_output_tokens": 1_000,
@@ -73,8 +73,8 @@ def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_worksp
     assert (rows[MODEL].max_output_tokens, rows[MODEL].supports_functions) == (4_096, True)
     assert (rows["qwen3-8b"].max_output_tokens, rows["qwen3-8b"].supports_functions) == (1_000, False)
     for workspace in (first, second):
-        assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 2
-    assert counts == {"upserted": 2, "deactivated_models": 0, "workspace_installed": 4, "skipped": 0}
+        assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 0
+    assert counts == {"upserted": 2, "deactivated_models": 0, "skipped": 0}
 
 
 def test_a_row_the_setting_no_longer_names_is_set_inactive_not_deleted(db):
