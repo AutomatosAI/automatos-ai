@@ -7,7 +7,8 @@
  */
 import { BellOff, Hash } from 'lucide-react'
 import { formatRelative } from '@/lib/format-relative'
-import { FORMER_MEMBER, ROOM_KIND_LABELS } from '@/lib/rooms/constants'
+import { FORMER_MEMBER } from '@/lib/rooms/constants'
+import { roomKindLabel } from '@/lib/rooms/kinds'
 import type { RoomSummary } from '@/lib/rooms/types'
 import { cn } from '@/lib/utils'
 
@@ -51,7 +52,7 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
             {when && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatRelative(when)}</span>}
           </span>
           <span className="block truncate text-xs text-muted-foreground">
-            {`${ROOM_KIND_LABELS[room.roomKind] ?? room.roomKind} · ${preview(room)}`}
+            {`${roomKindLabel(room)} · ${preview(room)}`}
           </span>
         </span>
       </button>

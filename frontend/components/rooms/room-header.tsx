@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { deleteRoom, leaveRoom } from '@/lib/rooms/api'
-import { ROOM_KIND_LABELS } from '@/lib/rooms/constants'
+import { roomKindLabel } from '@/lib/rooms/kinds'
 import { roomErrorMessage } from '@/lib/rooms/errors'
 import type { RoomAbilities } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
@@ -65,7 +65,7 @@ export function RoomHeader({ room, abilities, me, workspaceId, onBack, onChanged
         <h2 className="truncate text-base font-semibold text-foreground">{room.title}</h2>
         <p className="text-xs text-muted-foreground">{`${room.peopleCount} people · ${room.agentCount} agents`}</p>
       </div>
-      <Badge variant="secondary">{ROOM_KIND_LABELS[room.roomKind] ?? room.roomKind}</Badge>
+      <Badge variant="secondary">{roomKindLabel(room)}</Badge>
       {room.myRole != null && <MuteToggle room={room} onChanged={onChanged} />}
       <Button variant="ghost" size="sm" onClick={() => setOpen('members')}>
         <Users aria-hidden className="mr-2 h-4 w-4" />

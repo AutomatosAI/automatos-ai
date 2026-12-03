@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from services.marketplace_bundles.schema import (
-    MODULE_PAGE_LABEL_MAX, Spec, choice, flag, listing, named, obj, scalars, tagged, text,
+    MODULE_PAGE_LABEL_MAX, Spec, choice, either, flag, listing, named, obj, scalars, tagged, text,
 )
 
 PAGE_FORMAT = "automatos-page/v1"
@@ -64,6 +64,14 @@ COMPONENT_ID = text(COMPONENT_ID_MAX, min_len=1, pattern=COMPONENT_ID_PATTERN)
 LABEL = text(LABEL_MAX, min_len=1)
 WHERE = named(RECORD_NAME_PATTERN, scalars(lists=False), WHERE_MAX)
 SORT = obj({"by": NAME, "order": choice(SORT_ORDERS)})
+# PRD-290 §5.6: what a Button's ``open`` may name besides a page: the room, or the board ticket, whose id a field of
+# the record the page shows holds. Exactly one of the two (``shape.py``); the field is the type's (``meaning.py``).
+OPEN_KEY, FIELD_KEY = "open", "field"
+OPEN_ROOM, OPEN_TICKET = "room", "ticket"
+OPEN_TARGETS: Tuple[str, ...] = (OPEN_ROOM, OPEN_TICKET)
+OPEN_TARGET = obj({target: obj({FIELD_KEY: NAME}) for target in OPEN_TARGETS}, optional=OPEN_TARGETS)
+# The components that show the record the address names (?record=<id>): the record a Button's target is read from.
+RECORD_VIEWS: Tuple[str, ...] = ("Record", "RecordForm")
 
 
 @dataclass(frozen=True)
@@ -169,8 +177,13 @@ COMPONENTS: Tuple[Component, ...] = (
         Prop("label", LABEL, True, f"Plain text of 1 to {LABEL_MAX} characters."),
         Prop("action", NAME, False, "The name of an action the module declares, run on the record the address "
                                     "names after its sentence to confirm. Give either action or open."),
-        _page("open", "the page the button opens. Give either action or open"),
-    ), "A button that runs an action on the record the address names, or opens a page."),
+        Prop(OPEN_KEY, either(PAGE, OPEN_TARGET), False,
+             "The id of a page of the same module the button opens; or {\"room\": {\"field\": <name>}} or "
+             "{\"ticket\": {\"field\": <name>}}: the room or the board ticket whose id that field of the record the "
+             "page shows (a Record or RecordForm) holds. A viewer who may not open it does not see the button. Give "
+             "either action or open."),
+    ), "A button that runs an action on the record the address names, opens a page, or opens the room or board "
+       "ticket a field of that record names."),
 )
 
 COMPONENT_NAMES: Tuple[str, ...] = tuple(component.name for component in COMPONENTS)
@@ -225,6 +238,7 @@ def describe_catalogue() -> Dict[str, Any]:
 __all__ = [
     "CATALOGUE", "CATALOGUE_ID", "CHILDREN_KEY", "COMPONENTS", "COMPONENTS_KEY", "COMPONENTS_MAX", "COMPONENTS_MIN",
     "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DOCUMENT_KEYS",
-    "DOCUMENT_SPEC", "FORMAT_KEY", "ID_KEY", "LOCKED_KEY", "PAGE_FORMAT", "Prop", "ROOT_ID", "RULES", "component_named",
+    "DOCUMENT_SPEC", "FIELD_KEY", "FORMAT_KEY", "ID_KEY", "LOCKED_KEY", "OPEN_KEY", "OPEN_ROOM", "OPEN_TARGETS",
+    "OPEN_TICKET", "PAGE_FORMAT", "Prop", "RECORD_VIEWS", "ROOT_ID", "RULES", "component_named",
     "describe_catalogue",
 ]

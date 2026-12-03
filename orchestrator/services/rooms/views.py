@@ -6,10 +6,11 @@ route that shows it.
   ``mentions`` is the server-checked list, ``[]`` for none. ``ask`` is the agent's ask the message is
   (``services.rooms.ask_views``, PRD-289 Wave 2), null for every other message.
 * A member: ``{type: "user" | "agent", id, name, role, addedAt}``.
-* A room: ``{id, title, roomKind, createdAt, updatedAt, myRole, myMuted, members, memberCount,
+* A room: ``{id, title, roomKind, roomKindLabel, createdAt, updatedAt, myRole, myMuted, members, memberCount,
   peopleCount, agentCount}``; in the caller's list, a summary without ``members`` and with
   ``lastMessage`` (``{id, author, text, createdAt}`` or null). ``myMuted`` (PRD-289 Wave 4, D12) is
-  whether the caller muted the room: false for a caller who is no member.
+  whether the caller muted the room: false for a caller who is no member. ``roomKindLabel`` (PRD-290 §5.4) is the
+  kind as a person reads it (``services.rooms.kinds.kind_label``): never a module's whole ``<module id>/<name>``.
 
 Times are ISO strings with an explicit offset (``core.utils.timestamps.utc_iso``).
 """
@@ -83,10 +84,12 @@ def _counts(people: int, agents: int) -> Dict[str, int]:
     return {"memberCount": people + agents, "peopleCount": people, "agentCount": agents}
 
 
-def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool = False) -> Dict[str, Any]:
-    """A room with its members, as the caller sees it (``my_role`` None for a manager who is no member)."""
+def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool = False, *,
+              kind_label: str) -> Dict[str, Any]:
+    """A room with its members, as the caller sees it (``my_role`` None for a manager who is no member);
+    ``kind_label`` is its kind's label."""
     return {
-        "id": str(room.id), "title": room.title, "roomKind": room.room_kind,
+        "id": str(room.id), "title": room.title, "roomKind": room.room_kind, "roomKindLabel": kind_label,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
         "myMuted": bool(my_muted),
         "members": [member_view(entry) for entry in roster.entries],
@@ -95,11 +98,12 @@ def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool 
 
 
 def room_summary(room: Any, my_role: str, members: Sequence[Any], last: Optional[Dict[str, Any]],
-                 my_muted: bool = False) -> Dict[str, Any]:
-    """A room in the caller's list: its counts (of ``members``, shown memberships) and latest message."""
+                 my_muted: bool = False, *, kind_label: str) -> Dict[str, Any]:
+    """A room in the caller's list: its counts (of ``members``, shown memberships), latest message and its kind's
+    label (``kind_label``)."""
     agents = sum(1 for row in members if row.agent_id is not None)
     return {
-        "id": str(room.id), "title": room.title, "roomKind": room.room_kind,
+        "id": str(room.id), "title": room.title, "roomKind": room.room_kind, "roomKindLabel": kind_label,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
         "myMuted": bool(my_muted),
         **_counts(len(members) - agents, agents), "lastMessage": last,

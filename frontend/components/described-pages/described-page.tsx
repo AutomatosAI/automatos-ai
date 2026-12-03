@@ -38,23 +38,25 @@ import { DescribedPageProvider, type DescribedPageScope } from './scope'
 
 interface DocumentProps {
   readonly row: ModuleRow
+  readonly pageId: string
   readonly document: PageDocument
   readonly records: RecordsAnswer | null
 }
 
 /** The document from `root` down, with the record the address names. */
-function AddressedDocument({ row, document, records }: DocumentProps) {
+function AddressedDocument({ row, pageId, document, records }: DocumentProps) {
   const recordId = recordIdOf(useSearchParams())
   const scope = useMemo<DescribedPageScope>(
     () => ({
       moduleId: row.id,
+      pageId,
       row,
       records,
       pages: pagesById(row),
       recordId,
       components: new Map(document.components.map((component) => [component.id, component])),
     }),
-    [row, document, records, recordId],
+    [row, pageId, document, records, recordId],
   )
   return (
     <DescribedPageProvider scope={scope}>
@@ -71,7 +73,7 @@ function DocumentArea({ row, page, document }: { row: ModuleRow; page: ModulePar
       {records.isError && <ErrorState description={themeErrorMessage(records.error)} onRetry={() => void records.refetch()} />}
       <PageBoundary key={`${row.id}/${page.id}`}>
         <Suspense fallback={<LoadingState variant="page" label={LOADING_DESCRIBED_PAGE} />}>
-          <AddressedDocument row={row} document={document} records={records.data ?? null} />
+          <AddressedDocument row={row} pageId={page.id} document={document} records={records.data ?? null} />
         </Suspense>
       </PageBoundary>
     </>

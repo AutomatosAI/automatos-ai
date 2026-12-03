@@ -7,6 +7,8 @@
  * page `then` for the saved record, or stays and says it saved. It is disabled, with the reason, while
  * nothing may be written or when the caller's role cannot change the type.
  *
+ * A field the person may not write (a `maker` field, or one `written_by` the module) has no input.
+ *
  * The inputs are plain state, started from the record when the form is drawn (never set in an effect).
  */
 import { useRouter } from 'next/navigation'
@@ -18,7 +20,15 @@ import { useModuleRecord, useSaveModuleRecord } from '@/hooks/use-module-records
 import { pageHref } from '@/lib/described-pages/address'
 import { CANNOT_CHANGE_TYPE, LOADING_RECORD, NOT_WRITABLE, SAVE, SAVED, SAVING } from '@/lib/described-pages/labels'
 import type { ComponentOf, ModuleRecord, RecordTypeView, RecordsAnswer } from '@/lib/described-pages/types'
-import { changedData, createData, fieldsOf, initialFormValues, type FormValue, type FormValues } from '@/lib/described-pages/values'
+import {
+  changedData,
+  createData,
+  fieldsOf,
+  initialFormValues,
+  isFormField,
+  type FormValue,
+  type FormValues,
+} from '@/lib/described-pages/values'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { FieldInput } from './field-input'
@@ -43,7 +53,7 @@ function FormBody({ component, type, records, record }: FormBodyProps) {
   const { moduleId, pages } = useDescribedPage()
   const router = useRouter()
   const idPrefix = useId()
-  const fields = fieldsOf(type, component.fields)
+  const fields = fieldsOf(type, component.fields).filter(isFormField)
   const [initial, setInitial] = useState<FormValues>(() => initialFormValues(fields, record))
   const [values, setValues] = useState<FormValues>(initial)
   const [saved, setSaved] = useState(false)

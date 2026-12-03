@@ -272,6 +272,13 @@ def tagged(key: str, variants: Mapping[str, Spec]) -> Spec:
     return MappingProxyType({"kind": "tagged", "key": key, "variants": MappingProxyType(dict(variants))})
 
 
+def either(*variants: Spec) -> Spec:
+    """One of ``variants``, picked by the value's JSON type: a string follows the first text or choice variant, an
+    object the first object variant (a described page's Button ``open``: a page's id, or a room or ticket target,
+    PRD-290 §5.6). A value of no variant's type has the wrong type."""
+    return MappingProxyType({"kind": "either", "variants": tuple(variants)})
+
+
 def named(key_pattern: str, values: Spec, max_entries: int) -> Spec:
     """An object used as a map: up to ``max_entries`` names matching ``key_pattern``, each value ``values``."""
     return MappingProxyType({"kind": "map", "key": re.compile(key_pattern), "values": values, "max": max_entries})
