@@ -10,6 +10,8 @@
  * provider is listed and no key is saved. "Where model calls go" follows (PRD-285 US-203).
  *
  * The Models tab passes what it read once for the page; rendered alone the card still lists the keys.
+ * A Test that passed and has something to say (Auto moved, agents that still cannot run, PRD-287 R16) shows
+ * it in a dialog (`models/agents/key-follow-up-dialog.tsx`).
  */
 import { useState } from 'react'
 import { Key, Loader2, XCircle } from 'lucide-react'
@@ -18,9 +20,11 @@ import type { ProviderGroupInfo } from '@/components/models/model-types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { canonicalProvider } from '@/lib/api/model-policy'
-import type { ApiKeyOut } from './api-keys-types'
+import type { ApiKeyOut, ApiKeyTestResult } from './api-keys-types'
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
+import { KeyFollowUpDialog } from './models/agents/key-follow-up-dialog'
+import { useKeyFollowUp } from './models/agents/use-key-follow-up'
 import { KEYS_KEPT_BY_INSTALL, PROVIDERS_DESCRIPTION, PROVIDERS_TITLE } from './models/models-copy'
 import { ProviderBlock } from './models/provider-block'
 import { ReplaceKeyDialog } from './models/replace-key-dialog'
@@ -77,6 +81,7 @@ export function ApiKeysSettingsTab(props: ApiKeysSettingsTabProps) {
   const [deleteTarget, setDeleteTarget] = useState<ApiKeyOut | null>(null)
   const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
   const { deleteKeyMutation, testKeyMutation, saveByokMutation, testingKeyId } = useApiKeysMutations()
+  const tested = useKeyFollowUp<ApiKeyTestResult>()
   const { policy } = data
   const access = { canManage, roleKnown, keysKept: data.keysKept, locked: policy.locked, isSystemAdmin }
 
@@ -114,7 +119,7 @@ export function ApiKeysSettingsTab(props: ApiKeysSettingsTabProps) {
                       // Only the switched override: the backend merges it, and under a lock a stale
                       // override still on for another provider must not get this one refused (422).
                       onToggleByok: (enabled) => saveByokMutation.mutate({ [p.value]: enabled }),
-                      onTest: (id) => testKeyMutation.mutate(id),
+                      onTest: (id) => testKeyMutation.mutate(id, { onSuccess: (result) => void tested.offer(result) }),
                       onDelete: setDeleteTarget,
                     }}
                     group={groupFor(groups, p.value)}
@@ -141,6 +146,7 @@ export function ApiKeysSettingsTab(props: ApiKeysSettingsTabProps) {
         onConfirm={(id) => deleteKeyMutation.mutate(id, { onSuccess: () => setDeleteTarget(null) })}
       />
       <ReplaceKeyDialog target={replaceTarget} onClose={() => setReplaceTarget(null)} />
+      <KeyFollowUpDialog answer={tested.shown} onClose={tested.clear} />
     </div>
   )
 }

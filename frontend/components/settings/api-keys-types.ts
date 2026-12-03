@@ -6,6 +6,7 @@
  * used to be typed `{ success, message }` while the endpoint's
  * `ApiKeyTestResult` actually returns `valid`).
  */
+import type { KeyFollowUpFields } from './models/agents/agent-move-types'
 
 /** Mirrors `ApiKeyValidation` — the live provider-test result on a key save. */
 export interface ApiKeyValidation {
@@ -14,8 +15,11 @@ export interface ApiKeyValidation {
   tested_at: string | null
 }
 
-/** Mirrors `ApiKeyOut`. `validation` is populated only on the save response. */
-export interface ApiKeyOut {
+/**
+ * Mirrors `ApiKeyOut`. `validation` is populated only on the save response; so are `auto_move` and
+ * `agents_to_move` (PRD-287 R16), and only when the key passed.
+ */
+export interface ApiKeyOut extends KeyFollowUpFields {
   id: number
   provider: string
   display_name: string | null
@@ -42,8 +46,8 @@ export interface AddKeyPayload {
   workspace_id?: string
 }
 
-/** Mirrors `ApiKeyTestResult` returned by `POST /api/keys/{id}/test`. */
-export interface ApiKeyTestResult {
+/** Mirrors `ApiKeyTestResult` returned by `POST /api/keys/{id}/test`; `auto_move` and `agents_to_move` as on the save. */
+export interface ApiKeyTestResult extends KeyFollowUpFields {
   valid: boolean
   message: string
   provider: string

@@ -9,6 +9,10 @@
  * your own model server), a workspace ID where it may name one (an organization-level Anthropic
  * key), and a display name. Saving is `useAddApiKey`: `onSaved` runs only for a key that did not
  * fail its check. Its state lives here, so a form that unmounts starts empty next time.
+ *
+ * A key that passed answers what it did (PRD-287 R16): Auto moved, or why it still needs a model, and the
+ * agents that still cannot run. When there is any of that, the form shows it (`KeyFollowUp`, with "Move them
+ * too") in its place, and `onSaved` runs on "Done"; otherwise `onSaved` runs at once, as before.
  */
 import { useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -29,6 +33,8 @@ import {
 } from '@/hooks/use-provider-registry'
 import { ApiKeyField, DisplayNameField, ProviderKeyFields, ProviderSelect } from './api-key-fields'
 import type { AddKeyPayload, ApiKeyOut, ProviderOption } from './api-keys-types'
+import { KeyFollowUp } from './models/agents/key-follow-up'
+import { useKeyFollowUp } from './models/agents/use-key-follow-up'
 import { useAddApiKey } from './use-add-api-key'
 
 export interface ApiKeyFormProps {
@@ -66,7 +72,10 @@ export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, initialEnd
   const workspaceHint = workspaceIdPlaceholder(registry, provider)
   // PRD-285: your own model server may need no key; its address field is "Address".
   const keyOptional = keyIsOptional(registry, provider)
-  const addKey = useAddApiKey(onSaved)
+  const followUp = useKeyFollowUp<ApiKeyOut>()
+  const addKey = useAddApiKey((saved) => {
+    if (!followUp.offer(saved)) onSaved(saved)
+  })
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -84,6 +93,17 @@ export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, initialEnd
     else addKey.mutate(payload)
   }
   const busy = submit ? submit.busy : addKey.isLoading
+  const shown = followUp.shown
+  if (shown) {
+    return (
+      <div>
+        {header}
+        <div className="py-4">
+          <KeyFollowUp answer={shown} onDone={() => onSaved(shown)} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <form onSubmit={handleSubmit}>

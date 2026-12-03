@@ -17,6 +17,9 @@ import { apiClient } from '@/lib/api-client'
 import { useWorkspace } from '@/components/workspace-provider'
 import { isSaaS } from '@/lib/auth-edition'
 import { keyPlaceholder, providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
+import type { KeyFollowUpFields } from '@/components/settings/models/agents/agent-move-types'
+import { KeyFollowUp } from '@/components/settings/models/agents/key-follow-up'
+import { hasFollowUp } from '@/components/settings/models/agents/key-follow-up-view'
 
 /**
  * PRD-222 US-013 (W1·S3) — the power-up card.
@@ -32,11 +35,14 @@ import { keyPlaceholder, providersForByok, useProviderRegistry } from '@/hooks/u
  * body. It is never logged and never written to any client-side store
  * (localStorage / sessionStorage / global store); it is cleared from state on a
  * successful save.
+ *
+ * PRD-287 R16: a key that passed answers what it did (Auto moved, or still needs a model; the agents that
+ * still cannot run, with "Move them too"); the card shows it under the result, as every key form does.
  */
 
 type Provider = string
 
-interface KeySaveResponse {
+interface KeySaveResponse extends KeyFollowUpFields {
   validation?: { valid: boolean; message: string } | null
 }
 
@@ -49,6 +55,7 @@ export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
   const [showOthers, setShowOthers] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [followUp, setFollowUp] = useState<KeyFollowUpFields | null>(null)
 
   // PRD-236: every BYO-key provider the registry knows, OpenRouter first
   // (static fallback = the pre-registry list when the call is unavailable).
@@ -75,6 +82,7 @@ export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
     if (!key || submitting) return
     setSubmitting(true)
     setResult(null)
+    setFollowUp(null)
     try {
       // The raw key rides in the request body only — never persisted here.
       const res = await apiClient.post<KeySaveResponse>('/api/keys', {
@@ -85,6 +93,7 @@ export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
       if (validation?.valid) {
         setApiKey('') // drop the raw key from state the moment it is accepted
         setResult({ ok: true, message: validation.message || 'Key validated.' })
+        setFollowUp(res)
         await refreshWorkspace?.() // reflect the converted trial + unlocked catalog
       } else {
         setResult({
@@ -212,6 +221,8 @@ export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
           </div>
         </div>
       )}
+
+      {result?.ok && followUp && hasFollowUp(followUp) && <KeyFollowUp answer={followUp} />}
 
       {/* Other providers, collapsed beneath the recommendation */}
       <div>
