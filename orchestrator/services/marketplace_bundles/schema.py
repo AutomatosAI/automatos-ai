@@ -199,10 +199,12 @@ MODULE_CORE_RANGE_PATTERN = r"^>=(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(
 MODULE_REFERENCE_MAX = 255
 MODULE_REFERENCE_PATTERN = r"^(?!.*//)[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$"
 MODULE_IMAGES_MAX = 20
-# A built-in screens part's pages (PRD-288 §10.4, D28): 1 to 50 (the host refuses none on that part, and any on
-# another), each an id (a letter, then up to 31 more), a path under the module's own page (empty, or up to four
-# segments), a label of up to 60 characters and whether the menu shows it. The host checks the id's and the
-# path's grammar, each once in a manifest, and that the label is not empty (services/module_host/manifest_pages.py).
+# A screens part's pages (PRD-288 §10.4, D28; §11.5, D40): up to 50 (the host refuses none on a built-in screens
+# part, and any on a part that is not a screens part), each an id (a letter, then up to 31 more), a path under the
+# module's own page (empty, or up to four segments), a label of up to 60 characters, whether the menu shows it and,
+# on a data screens part, ``document``: the path of the part's file that is the page's document, capped as a file's
+# path is. The host checks the id's and the path's grammar, each once in a manifest, that the label is not empty,
+# and which pages name a document (services/module_host/manifest_pages.py).
 MODULE_PAGES_MAX = 50
 MODULE_PAGE_ID_MAX = 32
 MODULE_PAGE_PATH_MAX = 128
@@ -439,7 +441,8 @@ MODULE_PAGE_SPEC = obj({
     "path": text(MODULE_PAGE_PATH_MAX),
     "label": text(MODULE_PAGE_LABEL_MAX),
     "menu": flag(),
-})
+    "document": text(MODULE_PATH_MAX, min_len=1),
+}, optional=("document",))
 
 MODULE_PART_SPEC = obj({
     "socket": text(MODULE_SOCKET_MAX, min_len=1),

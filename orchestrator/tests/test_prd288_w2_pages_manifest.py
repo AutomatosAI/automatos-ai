@@ -7,7 +7,9 @@ Pure checks, no database. Pinned:
 * the shape is the bundle format's (code 'shape', the format's own message): 50 pages at most, each exactly
   ``{id, path, label, menu}``, the caps, ``menu`` true or false;
 * every meaning rule refuses with its code and a sentence naming the field and the name that broke it: a built-in
-  screens part with no page, pages on any other part, the id's grammar, an id twice in the manifest, the path's
+  screens part with no page, pages on a part that is not a screens part, a page of a data screens part with no
+  document (§11.5: the rest of the described pages' rules are ``test_prd288_w3_pages_manifest.py``'s), the id's
+  grammar, an id twice in the manifest, the path's
   grammar (empty, or one to four segments of lower-case letters, digits and hyphens, no '/' at either end), a path
   twice in the manifest, a label that is empty or shows nothing (spaces, zero-width characters), a label with a
   control character; a label in another script, with a format character inside a word, is read;
@@ -75,15 +77,16 @@ PAGE = "bundle.module.parts[1].pages"
 
 # case name -> (edit, code, the field and the name the message must hold)
 MEANING_REFUSALS: Dict[str, Tuple[Callable[[Dict[str, Any]], None], str, Tuple[str, ...]]] = {
-    # a built-in screens part lists pages, and only it does
+    # a built-in screens part lists pages, and only a screens part does (a data one names each page's document)
     "a built-in screens part with no pages key": (_no_pages, "part", (PAGE, '"screens"', "lists no page")),
     "a built-in screens part with an empty list": (_pages([]), "part", (PAGE, '"screens"', "lists no page")),
     "pages on a data part": (_part_set(0, "pages", [OVERVIEW]), "part",
                              ("bundle.module.parts[0].pages", '"records"', '"data"')),
     "pages on a service part": (_append_part({**h.service_part(), "pages": [h.page("other", "other")]}), "part",
                                 ("bundle.module.parts[2].pages", '"service"', '"service"')),
-    "pages on a data screens part": (_append_part({**h.data_part("screens", h.SCREENS), "pages": [h.page("x", "x")]}),
-                                     "part", ("bundle.module.parts[2].pages", '"screens"', '"data"')),
+    "a page of a data screens part with no document": (
+        _append_part({**h.data_part("screens", h.SCREENS), "pages": [h.page("x", "x")]}), "part",
+        ("bundle.module.parts[2].pages[0].document", '"x"', "is missing")),
     # the id's grammar
     "an id upper-case": (_page_set(0, "id", "Overview"), "part", (f"{PAGE}[0].id", '"Overview"')),
     "an id starting with a digit": (_page_set(0, "id", "1st"), "part", (f"{PAGE}[0].id", '"1st"')),

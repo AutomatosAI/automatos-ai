@@ -8,8 +8,9 @@
 * ``state`` and the three states, each ``{value, reason}``, ``read_only`` and ``visible`` (for this
   caller, D16);
 * ``core_version``: the range it needs, and whether this build's version could be compared (D14);
-* ``needs``, ``parts`` (each with its ``pages``, §10.4: ``{id, path, label, menu, href}`` for each page a
-  built-in screens part lists, ``href`` from ``ids.page_href``, and an empty list on every other part; and
+* ``needs``, ``parts`` (each with its ``pages``, §10.4 and §11.5: ``{id, path, label, menu, href}`` for each page
+  a screens part lists, built-in or described alike, ``href`` from ``ids.page_href``, and an empty list on every
+  other part; and
   ``left_out_for``: the optional module it waits for, or null), ``permissions`` and ``scopes``;
 * ``key``: ``{id, prefix, scopes_match}`` while the module is on and has an active key in this
   workspace, told only to a caller who holds ``workspace:manage``; ``scopes_match`` is false once
@@ -104,8 +105,8 @@ def _parts(state: ModuleState) -> List[Dict[str, Any]]:
 
 
 def part_pages(module_id: str, part: Part) -> List[Dict[str, Any]]:
-    """A part's pages as its row shows them (§10.4): ``{id, path, label, menu, href}`` each, in the manifest's order;
-    an empty list on a part with none."""
+    """A part's pages as its row shows them (§10.4, §11.5): ``{id, path, label, menu, href}`` each, in the manifest's
+    order, whatever the part's form; an empty list on a part with none."""
     return [{"id": page.id, "path": page.path, "label": page.label, "menu": page.menu,
              "href": page_href(module_id, page.path)} for page in part.pages]
 
