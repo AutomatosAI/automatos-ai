@@ -113,8 +113,8 @@ def test_a_failed_read_serves_the_last_answer_and_waits_before_asking_again(worl
     model still runs, a model off its list is still refused, and the database is not asked on every call."""
     switch_on(world.db, world.workspace)
     refuse_outside_the_limit(_config(LLMProvider.OPENROUTER, IN), world.workspace)  # read and remembered
-    expires, answer = model_limit_call._remembered[world.workspace]
-    model_limit_call._remembered[world.workspace] = (0.0, answer)  # the answer has run out
+    expires, answer, read_at = model_limit_call._remembered[world.workspace]
+    model_limit_call._remembered[world.workspace] = (0.0, answer, read_at)  # the answer has run out
     asked = []
 
     def _broken():
@@ -127,8 +127,24 @@ def test_a_failed_read_serves_the_last_answer_and_waits_before_asking_again(worl
     assert _refused(_config(LLMProvider.OPENROUTER, OUT), world.workspace) == (
         model_limit.outside_limit_sentence(OPENROUTER, OUT))
     assert len(asked) == 1  # the second call is inside the wait
-    kept_until, kept = model_limit_call._remembered[world.workspace]
+    kept_until, kept, kept_read_at = model_limit_call._remembered[world.workspace]
     assert kept is answer and 0.0 < kept_until < expires  # kept for the short wait, not a full term
+    assert kept_read_at == read_at  # a served answer is no newer than its read
+
+
+def test_a_failed_read_never_serves_an_answer_older_than_the_bound(world, monkeypatch):
+    """An answer read too long ago is not served through a fault: the call is refused, as with no answer."""
+    refuse_outside_the_limit(_config(LLMProvider.OPENROUTER, OUT), world.workspace)  # off: read, remembered
+    _expires, answer, read_at = model_limit_call._remembered[world.workspace]
+    too_old = read_at - model_limit_call.STALE_SECONDS - 1.0
+    model_limit_call._remembered[world.workspace] = (0.0, answer, too_old)
+
+    def _broken():
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(model_limit_call, "_open_session", _broken)
+
+    assert _refused(_config(LLMProvider.OPENROUTER, OUT), world.workspace) == CHECK_FAILED.format(model=OUT)
 
 
 # ── its cache ───────────────────────────────────────────────────────────────
