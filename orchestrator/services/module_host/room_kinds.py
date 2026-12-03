@@ -62,6 +62,7 @@ _KIND_NAME = re.compile(KIND_NAME_PATTERN)
 
 ONE_FILE = ("{field} lists {count} files: a rooms part lists exactly one, its automatos-room-kinds/v1 document.")
 NOT_JSON = "The rooms file {path} is not a JSON document."
+NOT_STORED = "The rooms file {path} is not stored with the package."
 OFF_FORMAT = "The rooms file {path} is off the format automatos-room-kinds/v1: {problem}"
 NAME_TOO_LONG = ("The rooms file {path} names a kind {name}, and {full} is longer than a room's kind takes "
                  "({limit} characters): give it a shorter name.")
@@ -245,11 +246,27 @@ def stored_room_kinds(db: Session, package: ModulePackage, manifest: Manifest,
     missing = [item for item in listed if kinds_cache.get((manifest.id, item.path, item.sha256)) is None]
     texts = _texts(db, package.module_id, missing)
     try:
-        return tuple(kind for item in listed for kind in read_kinds(manifest.id, item, texts.get(item.path, "")))
+        return tuple(kind for item in listed for kind in _file_kinds(db, package.module_id, manifest.id, item, texts))
     except ManifestRefused as refused:
         logger.warning("[module-host] the room kinds of %s no longer read (%s): it offers none", package.module_id,
                        refused.message)
         return ()
+
+
+def _file_kinds(db: Session, module_id: str, manifest_id: str, listed: PartFile,
+                texts: Mapping[str, str]) -> Tuple[RoomKind, ...]:
+    """The kinds of one stored rooms file: from the cache; else from its text in ``texts``; else (it was cached when
+    ``texts`` was read, and evicted since) from its text read again. A text the package does not hold is refused,
+    never read as an empty document."""
+    cached = kinds_cache.get((manifest_id, listed.path, listed.sha256))
+    if cached is not None:
+        return cached
+    body = texts.get(listed.path)
+    if body is None:
+        body = _texts(db, module_id, [listed]).get(listed.path)
+    if body is None:
+        raise _refused(NOT_STORED, path=listed.path)
+    return read_kinds(manifest_id, listed, body)
 
 
 def _texts(db: Session, module_id: str, missing: Sequence[PartFile]) -> Dict[str, str]:

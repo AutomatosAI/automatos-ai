@@ -7,6 +7,8 @@
   room's kind takes, a label that shows nothing, a kind named twice, an agent listed twice, an agent that is not one
   of the module's own agent documents, a rooms part of two files, no kinds or more than ``KINDS_MAX``.
 * Through ``add_package``, such a package is refused whole and nothing is stored.
+* A stored package's kinds are read again from its stored text when the cache loses a file between looking for it
+  and reading it: never read from an empty text.
 """
 from __future__ import annotations
 
@@ -17,12 +19,13 @@ import pytest
 from config import config
 from core.models.module_host import ModulePackage
 from core.models.rooms import ROOM_KIND_MAX
-from services.module_host import entitlement
+from services.module_host import entitlement, room_kinds
 from services.module_host.content import check_content
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.errors import MANIFEST_REFUSAL_CODES, ManifestRefused
 from services.module_host.manifest import parse_manifest
-from services.module_host.room_kinds import KINDS_MAX, check_room_kinds, split_kind
+from services.module_host.packages import manifest_of
+from services.module_host.room_kinds import KINDS_MAX, check_room_kinds, split_kind, stored_room_kinds
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd290_w1_brings as b
 from tests import helpers_prd290_w2_rooms as r
@@ -182,3 +185,34 @@ def test_a_package_with_its_room_kinds_is_stored(db):
     package = b.add(db, ws, module)
 
     assert package.all_files_stored is True
+
+
+class _LostAfterOneLook:
+    """A kinds cache that finds each file once and has lost it on the next look: an eviction by another request
+    between ``stored_room_kinds`` looking for the file and reading it."""
+
+    def __init__(self, real) -> None:
+        self._real = real
+        self._looked: set = set()
+
+    def get(self, key):
+        if key in self._looked:
+            return None
+        self._looked.add(key)
+        return self._real.get(key)
+
+    def put(self, key, value) -> None:
+        self._real.put(key, value)
+
+
+def test_a_file_evicted_between_the_look_and_the_read_is_read_again_from_its_stored_text(db, monkeypatch):
+    ws = h.workspace(db)
+    module = r.crew_with_rooms()
+    package = b.add(db, ws, module)
+    manifest = manifest_of(package)
+    stored_room_kinds(db, package, manifest)  # the file is in the cache now
+    monkeypatch.setattr(room_kinds, "kinds_cache", _LostAfterOneLook(room_kinds.kinds_cache))
+
+    kinds = stored_room_kinds(db, package, manifest)
+
+    assert [kind.kind for kind in kinds] == [f"{module.id}/review", f"{module.id}/watch"]
