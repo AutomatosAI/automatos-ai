@@ -128,6 +128,10 @@ export const MODULE_ADDED = 'Module added.'
 // A file refused in the browser, before anything is sent.
 export const PACKAGE_UNREADABLE = 'This file could not be read. Try again.'
 export const PACKAGE_NOT_JSON = 'This file is not a module package: it is not JSON.'
+export const PACKAGE_EMPTY = 'This file is empty. Choose a module package file.'
+export const PACKAGE_TOO_BIG = 'This file is larger than a module package can be. Check it is a module package file.'
+/** A 422 from the request's own checks (a list, not the package check's sentence) that names nothing readable. */
+export const PACKAGE_REQUEST_REFUSED = 'The server could not read this package. Check the file and try again.'
 export const PACKAGE_NOT_OBJECT = 'This file is not a module package: it needs a manifest, its files and its signature.'
 export const PACKAGE_NO_MANIFEST = 'This package has no manifest.'
 export const PACKAGE_NO_MODULE_ID = 'This package’s manifest names no module id (module.id).'

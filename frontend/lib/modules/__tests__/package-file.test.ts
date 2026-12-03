@@ -8,12 +8,14 @@ import { describe, expect, it } from 'vitest'
 import {
   PACKAGE_BAD_FILES,
   PACKAGE_BAD_SIGNATURE,
+  PACKAGE_EMPTY,
   PACKAGE_NOT_JSON,
   PACKAGE_NOT_OBJECT,
   PACKAGE_NO_MANIFEST,
   PACKAGE_NO_MODULE_ID,
+  PACKAGE_TOO_BIG,
 } from '../labels'
-import { packageBody, readPackageFile, readPackageText } from '../package-file'
+import { PACKAGE_FILE_MAX_BYTES, packageBody, readPackageFile, readPackageText } from '../package-file'
 import { PACKAGE_FILES, PACKAGE_SIGNATURE, packageManifest, packageText } from './package-fixture'
 
 describe('a package file that has the shape', () => {
@@ -47,6 +49,8 @@ describe('a package file that has the shape', () => {
 
 describe('a file off the shape is refused with a sentence', () => {
   it.each([
+    ['empty', '', PACKAGE_EMPTY],
+    ['only white space', '  \n ', PACKAGE_EMPTY],
     ['not JSON', 'not json {', PACKAGE_NOT_JSON],
     ['a list', '[]', PACKAGE_NOT_OBJECT],
     ['no manifest', JSON.stringify({ files: {} }), PACKAGE_NO_MANIFEST],
@@ -64,6 +68,23 @@ describe('reading a chosen file', () => {
   it('reads its text and checks it', async () => {
     const read = await readPackageFile(new Blob([packageText()], { type: 'application/json' }))
     expect(read.ok && read.pkg.moduleId).toBe('automatos.example')
+  })
+
+  it('refuses an empty file with its own sentence', async () => {
+    await expect(readPackageFile(new Blob([]))).resolves.toEqual({ ok: false, reason: PACKAGE_EMPTY })
+  })
+
+  it('refuses a file at the size cap before reading it', async () => {
+    // Not a Blob: reading it would fail, so this answer proves nothing was read.
+    const huge = { size: PACKAGE_FILE_MAX_BYTES } as Blob
+    await expect(readPackageFile(huge)).resolves.toEqual({ ok: false, reason: PACKAGE_TOO_BIG })
+  })
+
+  it('reads a file just under the cap', async () => {
+    const text = packageText()
+    const padded = new Blob([text, ' '.repeat(PACKAGE_FILE_MAX_BYTES - text.length - 1)])
+    const read = await readPackageFile(padded)
+    expect(read.ok).toBe(true)
   })
 })
 

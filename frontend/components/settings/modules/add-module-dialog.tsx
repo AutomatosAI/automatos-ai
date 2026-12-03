@@ -10,7 +10,8 @@
  * installed" shows only for a module with a service part, unticked until the admin ticks it. The server asks
  * for a fresh sign-in, checks the package and answers; a refusal (422: what to change; 409: added by another
  * request at the same moment) is shown here in the server's words, and the dialog stays open. On success it
- * closes and the list reloads.
+ * closes and the list reloads. While a package is being sent the dialog cannot be closed (Cancel, Escape, a
+ * click outside), so the answer is always shown.
  */
 import { useId, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
@@ -41,7 +42,7 @@ import {
 } from '@/lib/modules/labels'
 import { packageBody, readPackageFile } from '@/lib/modules/package-file'
 import type { ModulePackageFile, PackageFileRead } from '@/lib/modules/package-file'
-import { themeErrorMessage } from '@/lib/theme-host/api'
+import { packageRefusalMessage } from '@/lib/modules/package-refusal'
 
 function ChosenPackage({ pkg }: { pkg: ModulePackageFile }) {
   return (
@@ -99,6 +100,12 @@ export function AddModuleDialog({ open, onClose }: AddModuleDialogProps) {
     onClose()
   }
 
+  /** Cancel, Escape or a click outside: ignored while a package is being sent, so its answer is shown. */
+  const requestClose = () => {
+    if (sending.current || add.isLoading) return
+    close()
+  }
+
   const choose = async (file: File | undefined) => {
     if (input.current) input.current.value = ''
     if (!file) return
@@ -121,7 +128,7 @@ export function AddModuleDialog({ open, onClose }: AddModuleDialogProps) {
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+    <Dialog open={open} onOpenChange={(next) => !next && requestClose()}>
       <DialogContent data-testid="add-module-dialog">
         <DialogHeader>
           <DialogTitle>{ADD_MODULE}</DialogTitle>
@@ -145,10 +152,10 @@ export function AddModuleDialog({ open, onClose }: AddModuleDialogProps) {
           {read && !read.ok && <Refusal sentence={read.reason} testId="add-module-file-refused" />}
           {pkg && <ChosenPackage pkg={pkg} />}
           {pkg?.hasServices && <ServicesInstalled checked={servicesConfirmed} onChange={setServicesConfirmed} />}
-          {add.error ? <Refusal sentence={themeErrorMessage(add.error)} testId="add-module-refusal" /> : null}
+          {add.error ? <Refusal sentence={packageRefusalMessage(add.error)} testId="add-module-refusal" /> : null}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={close}>
+          <Button variant="outline" onClick={requestClose} disabled={add.isLoading}>
             Cancel
           </Button>
           <Button onClick={() => void submit()} disabled={!pkg || add.isLoading}>

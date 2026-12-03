@@ -15,14 +15,23 @@ import { readText } from '@/lib/theme-host/looks/transfer'
 
 import {
   PACKAGE_BAD_FILES,
+  PACKAGE_EMPTY,
   PACKAGE_BAD_SIGNATURE,
   PACKAGE_NOT_JSON,
   PACKAGE_NOT_OBJECT,
   PACKAGE_NO_MANIFEST,
   PACKAGE_NO_MODULE_ID,
+  PACKAGE_TOO_BIG,
   PACKAGE_UNREADABLE,
 } from './labels'
 import type { ModulePackageBody } from './types'
+
+/**
+ * The largest file read: the install's default package limit (orchestrator/config.py `MODULE_PACKAGE_MAX_BYTES`,
+ * 2 MiB of manifest and file text) plus 1 MiB for the file's JSON around it (quotes, escapes, the signature).
+ * A larger file is refused before a byte is read; the server checks the install's own limit.
+ */
+export const PACKAGE_FILE_MAX_BYTES = 3 * 1024 * 1024
 
 /** The manifest's key for the module's own body (marketplace_bundles/schema.py `MODULE_TYPE`). */
 const MODULE_KEY = 'module'
@@ -89,6 +98,7 @@ function signatureOf(value: unknown): { readonly ok: boolean; readonly signature
 
 /** A package file's text, checked for its shape: the package, or the sentence that refuses it. */
 export function readPackageText(text: string): PackageFileRead {
+  if (text.trim() === '') return refused(PACKAGE_EMPTY)
   const parsed = parseJson(text)
   if (!parsed.ok) return refused(PACKAGE_NOT_JSON)
   const data = parsed.value
@@ -116,8 +126,9 @@ export function readPackageText(text: string): PackageFileRead {
   }
 }
 
-/** A chosen file, read and checked; a file the browser cannot read is refused with a sentence. */
+/** A chosen file, read and checked; one too large is refused unread, and a file the browser cannot read is refused with a sentence. */
 export async function readPackageFile(file: Blob): Promise<PackageFileRead> {
+  if (file.size >= PACKAGE_FILE_MAX_BYTES) return refused(PACKAGE_TOO_BIG)
   try {
     return readPackageText(await readText(file))
   } catch (error) {

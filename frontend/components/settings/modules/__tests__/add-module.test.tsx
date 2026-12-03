@@ -7,6 +7,7 @@
  *   "Services installed" shows only for a module with a service part.
  * - A 422 or a 409 shows the server's sentence as it is, and the dialog stays open; a 409 also reloads the rows.
  * - Success closes the dialog and reloads the list, so the new module's row appears.
+ * - While a package is being sent, Cancel, Escape and a click outside do not close the dialog, so its answer shows.
  * - The fresh sign-in check: `@clerk/nextjs` is switch-on.test.tsx's double of Clerk's reverification.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -52,6 +53,7 @@ import {
   ADD_MODULE_CONFIRM,
   MODULE_ADDED,
   NO_MODULES,
+  PACKAGE_EMPTY,
   PACKAGE_NOT_JSON,
   PACKAGE_NO_MODULE_ID,
   SERVICES_INSTALLED,
@@ -125,6 +127,7 @@ describe('who sees it', () => {
 
 describe('a file off the shape', () => {
   it.each([
+    ['an empty file', '', PACKAGE_EMPTY],
     ['not JSON', 'not json {', PACKAGE_NOT_JSON],
     ['a manifest with no module id', JSON.stringify({ manifest: { type: 'module', module: {} } }), PACKAGE_NO_MODULE_ID],
   ])('%s: refused with a sentence, and nothing is sent', async (_name, text, sentence) => {
@@ -187,6 +190,18 @@ describe('a refusal', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('a 422 from the request checks shows its messages, never the raw list', async () => {
+    const detail = [{ loc: ['body', 'manifest'], msg: 'Input should be a valid dictionary', type: 'dict_type' }]
+    api.putModulePackage.mockRejectedValue(Object.assign(new Error(JSON.stringify(detail)), { status: 422, body: { detail } }))
+    const dialog = await openDialog()
+    await choosePackage(dialog, packageText())
+    fireEvent.click(addButton(dialog))
+
+    const shown = await within(dialog).findByTestId('add-module-refusal')
+    expect(shown).toHaveTextContent('Input should be a valid dictionary')
+    expect(shown.textContent).not.toContain('loc')
+  })
+
   it("a 409 shows the server's sentence and reloads the rows", async () => {
     const sentence = 'automatos.example was added by another request at the same moment, so this package was not stored.'
     api.putModulePackage.mockRejectedValue(refusal(409, sentence))
@@ -196,6 +211,26 @@ describe('a refusal', () => {
 
     expect(await within(dialog).findByTestId('add-module-refusal')).toHaveTextContent(sentence)
     await waitFor(() => expect(api.getModules).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('while a package is being sent', () => {
+  it('Cancel is disabled and Escape does not close the dialog; the answer then shows', async () => {
+    const answer: { resolve: (row: typeof ADDED_ROW) => void } = { resolve: () => undefined }
+    api.putModulePackage.mockReturnValue(new Promise((resolve) => { answer.resolve = resolve }))
+    const dialog = await openDialog()
+    await choosePackage(dialog, packageText())
+    fireEvent.click(addButton(dialog))
+    await waitFor(() => expect(api.putModulePackage).toHaveBeenCalledTimes(1))
+
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByTestId('add-module-dialog')).toBeInTheDocument()
+
+    answer.resolve(ADDED_ROW)
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(MODULE_ADDED))
+    await waitFor(() => expect(screen.queryByTestId('add-module-dialog')).toBeNull())
   })
 })
 
