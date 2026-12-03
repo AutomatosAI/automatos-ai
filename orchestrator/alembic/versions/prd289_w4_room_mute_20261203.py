@@ -78,7 +78,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for statement in (
         _SET_LOCK_TIMEOUT,
-        f"DELETE FROM mobile_push_tickets WHERE push_type = '{ROOM_MENTION}';",
+        "DELETE FROM mobile_push_tickets WHERE push_type = 'room_mention';",
         f"ALTER TABLE mobile_push_tickets DROP CONSTRAINT IF EXISTS {TICKET_CHECK}, "
         f"ADD CONSTRAINT {TICKET_CHECK} "
         "CHECK (push_type IN ('needs_answer', 'review', 'auto_message', 'suggestion'));",
