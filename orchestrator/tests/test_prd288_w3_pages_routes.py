@@ -10,7 +10,10 @@ edition where page changes need no approval (local).
 * An upgrade with a changed default leaves the workspace's version shown and sets ``newer_default``; one that makes
   the version unfit shows the default with ``stale`` set and keeps the row.
 * A locked page (said explicitly, or by showing an evidence type) refuses a save and serves the default even when
-  an older workspace row exists.
+  an older workspace row exists. A version that shows an evidence type is refused (409) unless the module's
+  default says ``"locked": false``.
+* Back to the default is refused while the module is off or read-only, and allowed on a page that became locked.
+* A module whose stored page documents no longer read answers 404 with a sentence on its page routes.
 * Compare's two forms; a second workspace sees only the default; the approval routes answer 404 here; a server key
   is refused on every route, before anything else.
 
@@ -28,6 +31,7 @@ from api import module_pages as pages_api
 from config import config
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN, PAGE_WITHDRAWN
+from services.module_host.errors import ManifestRefused
 from services.described_pages import store
 from services.described_pages.catalogue import CATALOGUE_ID
 from services.described_pages.document import digest_of
@@ -294,6 +298,32 @@ def test_back_to_the_default_withdraws_the_version_and_keeps_it(db, ws, mid, cli
     assert _audit_actions(db, ws, mid) == [module_pages.PAGE_SAVED, module_pages.PAGE_TO_DEFAULT]
 
 
+def test_back_to_the_default_is_refused_while_the_module_is_off(db, ws, mid, client_for, owner):
+    client = client_for(owner[0])
+    assert client.put(p.page_url(mid, tail="/version"), json={"document": OURS}).status_code == 200
+    switching.switch_off(db, Actor(workspace_id=ws, user_id=owner[1]), package_of(db, mid))
+
+    answer = client.delete(p.page_url(mid, tail="/version"))
+
+    assert answer.status_code == 409 and states.SWITCHED_OFF in answer.json()["detail"]
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
+
+
+def test_back_to_the_default_is_refused_while_the_module_is_read_only(db, ws, mid, client_for, owner, monkeypatch):
+    client = client_for(owner[0])
+    assert client.put(p.page_url(mid, tail="/version"), json={"document": OURS}).status_code == 200
+    ended = "The contract for this module has ended."
+    registry = ProviderRegistry()
+    registry.register_provider("contract", lambda session, workspace_id, manifest: Answer(
+        allowed=True, read_only=True, reason=ended))
+    monkeypatch.setattr(entitlement, "REGISTRY", registry)
+
+    answer = client.delete(p.page_url(mid, tail="/version"))
+
+    assert answer.status_code == 409 and ended in answer.json()["detail"]
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
+
+
 def test_only_a_manager_goes_back_to_the_default(db, ws, mid, client_for, owner):
     client_for(owner[0]).put(p.page_url(mid, tail="/version"), json={"document": OURS})
 
@@ -365,6 +395,74 @@ def test_an_evidence_page_the_module_unlocks_can_be_changed(db, ws, owner, clien
 
     body = client_for(owner[0]).get(p.page_url(mid)).json()
     assert (body["locked"], body["can_change"]) == (False, True)
+
+
+def test_a_version_that_shows_an_evidence_type_is_refused_on_a_page_the_module_did_not_unlock(db, ws, owner,
+                                                                                               client_for):
+    mid = p.install_on(db, ws, owner[1], records=p.records_file(audit=True))
+    client = client_for(owner[0])
+    assert client.get(p.page_url(mid)).json()["locked"] is False
+
+    answer = client.put(p.page_url(mid, tail="/version"), json={"document": p.with_audit_list(OURS)})
+
+    assert answer.status_code == 409
+    assert '"audit"' in answer.json()["detail"] and "only on a page the module unlocked" in answer.json()["detail"]
+    assert _rows(db, ws, mid) == ()
+
+
+def test_a_version_may_show_an_evidence_type_on_a_page_the_module_unlocked(db, ws, owner, client_for):
+    mid = p.install_on(db, ws, owner[1], records=p.records_file(audit=True), listed=p.list_page(locked=False))
+    ours = p.with_audit_list(OURS)
+
+    answer = client_for(owner[0]).put(p.page_url(mid, tail="/version"), json={"document": ours})
+
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["source"], answer.json()["document"]) == ("workspace", ours)
+
+
+def test_an_upgrade_that_takes_back_the_unlock_stops_showing_a_version_with_evidence(db, ws, owner, client_for):
+    mid = p.install_on(db, ws, owner[1], records=p.records_file(audit=True), listed=p.list_page(locked=False))
+    client = client_for(owner[0])
+    ours = p.with_audit_list(OURS)
+    assert client.put(p.page_url(mid, tail="/version"), json={"document": ours}).status_code == 200
+    default_now = p.list_page()
+
+    p.store_package(db, Actor(workspace_id=ws, user_id=None), mid, version="0.2.0",
+                    records=p.records_file(audit=True), listed=default_now)
+
+    body = client.get(p.page_url(mid)).json()
+    assert (body["source"], body["document"], body["locked"]) == ("default", default_now, False)
+    assert '"audit"' in body["stale"]
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
+
+
+def test_a_page_that_became_locked_can_still_go_back_to_the_default(db, ws, owner, client_for):
+    mid = p.install_on(db, ws, owner[1], listed=p.list_page(locked=True))
+    _old_row(db, ws, mid)
+
+    back = client_for(owner[0]).delete(p.page_url(mid, tail="/version"))
+
+    assert back.status_code == 200, back.text
+    assert [row.status for row in _rows(db, ws, mid)] == [PAGE_WITHDRAWN]
+
+
+# --------------------------------------------------------------------------- a default that no longer reads
+
+
+def test_a_module_whose_pages_no_longer_read_answers_404_with_a_sentence(db, ws, mid, client_for, owner,
+                                                                          monkeypatch):
+    def refuse(package):
+        raise ManifestRefused("page", "The page document pages/incidents.json is not one this core reads.")
+
+    monkeypatch.setattr(module_pages, "default_pages_for", refuse)
+    client = client_for(owner[0])
+    sentence = module_pages.PAGES_UNREADABLE.format(module=mid)
+
+    for answer in (client.get(p.page_url(mid)),
+                   client.put(p.page_url(mid, tail="/version"), json={"document": OURS}),
+                   client.delete(p.page_url(mid, tail="/version"))):
+        assert (answer.status_code, answer.json()["detail"]) == (404, sentence)
+    assert _rows(db, ws, mid) == ()
 
 
 # --------------------------------------------------------------------------- compare

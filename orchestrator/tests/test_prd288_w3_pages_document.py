@@ -8,7 +8,8 @@ Pure checks, no database. Pinned:
   against §11.1's example types; the answer is a new plain dict and the argument is left as it was;
 * the shape (code 'shape'): each wrong key, cap and type is refused naming the component's id, at any depth, and
   nothing scripted gets through: a ``script`` key, an ``@call`` object in place of a text, ``onClick``, ``href``;
-  HTML in a text is kept as the same characters, never read;
+  HTML in a text is kept as the same characters, never read; a Button's and a tile's label show something and hold
+  no control character, as a manifest page's label does;
 * the meaning (code 'name'): every type, field, action and page named is the module's, each field of a kind its
   property takes, each where value fitting its field, and no filter, where, sort, of or timeline ``at`` on a
   sensitive field, while a sensitive field may be shown;
@@ -26,7 +27,9 @@ import pytest
 from services.described_pages.catalogue import (
     CATALOGUE, CATALOGUE_ID, COMPONENT_NAMES, PAGE_FORMAT, describe_catalogue,
 )
-from services.described_pages.document import PageRefused, checked_document, digest_of, locked_by
+from services.described_pages.document import (
+    PageRefused, checked_document, digest_of, evidence_types_named, locked_by,
+)
 from services.described_pages.errors import PAGE_REFUSAL_CODES
 from services.module_host.records.declared import Declared
 from tests import helpers_prd288_w3_pages as h
@@ -178,6 +181,21 @@ SHAPE_REFUSALS: Dict[str, Tuple[Edit, Tuple[str, ...]]] = {
     "no field on a Record": (_set("one", "fields", []), ('fields of the component "one"', "at least 1")),
     "41 fields on a RecordForm": (_set("form", "fields", ["summary"] * 41), ('fields of the component "form"', "more than 40")),
     "a button label of 61 characters": (_set("act", "label", "B" * 61), ('label of the component "act"', "longer than 60")),
+    # a label a person reads shows something and holds no control character (the manifest label's rule)
+    "a button label of spaces": (_set("act", "label", "   "),
+                                 ('the label of the component "act"', "is empty or shows nothing")),
+    "a button label of zero-width characters": (_set("act", "label", "\u200b\u200d"),
+                                                ('the label of the component "act"', "shows nothing")),
+    "a button label with a control character": (_set("act", "label", "Close\x07"),
+                                                ('the label of the component "act"', "holds a control character")),
+    "a tile label of spaces": (_set("counts", "tiles", [{"label": "Open", "type": "incident"},
+                                                        {"label": "   ", "type": "incident"}]),
+                               ('the label of tile 2 of the component "counts"', "is empty or shows nothing")),
+    "a tile label of zero-width characters": (_set("counts", "tiles", [{"label": "\u200b", "type": "incident"}]),
+                                              ('the label of tile 1 of the component "counts"', "shows nothing")),
+    "a tile label with a control character": (_set("counts", "tiles", [{"label": "Open\n", "type": "incident"}]),
+                                              ('the label of tile 1 of the component "counts"',
+                                               "holds a control character")),
     "no component": (_top("components", []), ("components needs at least 1",)),
     "41 components": (_top("components", [{"id": f"t{n}", "component": "Text", "text": "x"} for n in range(41)]),
                       ("components has more than 40",)),
@@ -371,3 +389,6 @@ def test_the_lock_rule():
     assert locked_by({**example, "locked": True}, h.DECLARED) is True
     # says false: unlocked even showing an evidence type
     assert locked_by({**example, "locked": False}, h.EVIDENCE) is False
+    # the evidence types a document shows, each once
+    assert evidence_types_named(example, h.EVIDENCE) == ("incident",)
+    assert evidence_types_named(example, h.DECLARED) == ()

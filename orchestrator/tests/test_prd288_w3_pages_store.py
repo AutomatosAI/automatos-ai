@@ -4,11 +4,12 @@ functions called directly with a ``PageCaller``, as Auto's tools call them.
 * A row is added, retired with who decided and when, and promoted; nothing is deleted, and the history keeps
   every row, oldest first.
 * Every read is filtered by the workspace: the same page of the same module in another workspace has rows of its
-  own, and a row id from one workspace is not found in another.
+  own, and the live rows of one workspace's page are never another's.
 * The page's two live rows are read together, with and without a lock.
 * At most one row is shown: a second shown row is refused by the unique index, as ``PageRaced``.
 * The functions answer and refuse with ``PageProblem`` (status and sentence), and change nothing until the caller
-  commits.
+  commits. A version that shows a record type marked evidence is refused unless the module's default page says
+  ``"locked": false``.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
@@ -21,9 +22,10 @@ import pytest
 from config import config
 from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
 from services.described_pages import store
-from services.module_host import entitlement, module_pages
+from services.module_host import entitlement, module_pages, states, switching
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.module_pages import PageCaller, PageProblem
+from services.module_host.packages import Actor, package_of
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_page_versions as p
 
@@ -96,8 +98,8 @@ def test_every_read_is_filtered_by_the_workspace(db, ws):
 
     assert store.history(db, _key(ws)) == (mine,)
     assert store.history(db, _key(other)) == (theirs,)
-    assert store.row_by_id(db, _key(ws), theirs.id) is None
-    assert store.row_by_id(db, _key(ws), mine.id) is mine
+    assert store.live_rows(db, _key(ws)) == store.LiveRows(shown=mine, waiting=None)
+    assert store.locked_live_rows(db, _key(other)) == store.LiveRows(shown=theirs, waiting=None)
     assert store.history(db, _key(ws, page_id=p.ONE_PAGE)) == ()
 
 
@@ -159,6 +161,35 @@ def test_back_to_the_default_withdraws_and_a_note_is_kept(db, ws, module):
     assert answer["source"] == "default"
     (row,) = store.history(db, _key(ws, mid))
     assert (row.status, row.note, row.decided_by) == (PAGE_WITHDRAWN, "Our own", owner_pk)
+
+
+def test_a_version_that_shows_evidence_is_saved_only_on_a_page_the_module_unlocked(db, ws):
+    owner_pk = h.member(db, ws, "owner")[1]
+    caller = PageCaller(workspace_id=ws, user_id=owner_pk, role="owner")
+    ours = p.with_audit_list(OURS)
+    kept_locked = p.install_on(db, ws, owner_pk, records=p.records_file(audit=True))
+    unlocked = p.install_on(db, ws, owner_pk, records=p.records_file(audit=True), listed=p.list_page(locked=False))
+
+    with pytest.raises(PageProblem) as refused:
+        module_pages.save_page_version(db, caller, kept_locked, p.LIST_PAGE, ours, None)
+    assert (refused.value.status, refused.value.message) == (
+        409, module_pages.EVIDENCE_IN_VERSION.format(type='"audit"', module=kept_locked))
+    assert store.history(db, _key(ws, kept_locked)) == ()
+
+    answer = module_pages.save_page_version(db, caller, unlocked, p.LIST_PAGE, ours, None)
+    assert (answer["source"], answer["document"]) == ("workspace", ours)
+
+
+def test_back_to_the_default_through_a_caller_needs_the_module_on(db, ws, module):
+    mid, owner_pk = module
+    caller = PageCaller(workspace_id=ws, user_id=owner_pk, role="owner")
+    module_pages.save_page_version(db, caller, mid, p.LIST_PAGE, OURS, None)
+    switching.switch_off(db, Actor(workspace_id=ws, user_id=owner_pk), package_of(db, mid))
+
+    with pytest.raises(PageProblem) as refused:
+        module_pages.page_back_to_default(db, caller, mid, p.LIST_PAGE)
+    assert refused.value.status == 409 and states.SWITCHED_OFF in refused.value.message
+    assert [row.status for row in store.history(db, _key(ws, mid))] == [PAGE_SHOWN]
 
 
 def test_a_decision_where_none_is_needed_is_404(db, ws, module):

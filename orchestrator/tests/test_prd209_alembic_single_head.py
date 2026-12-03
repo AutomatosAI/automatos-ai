@@ -225,7 +225,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # read without scanning the table. No column, no row.
 # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto
 # messages_chat_created_index_20261203 — module_records and page_documents (new tables) and
-# workspace_modules.records_exported_at (a new nullable column): a module's records, a workspace's page versions.
+# two new nullable columns on workspace_modules (when an export started and when it finished): a module's records, a workspace's page versions.
 EXPECTED_HEAD = "prd288_w3_records_and_pages_20261203"
 
 

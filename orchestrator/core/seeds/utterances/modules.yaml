@@ -1,0 +1,90 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: modules)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: modules                 registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS (incl. the
+#                  legacy recipe->playbook remap)
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants: ticket·task·card·item, mail·email·inbox,
+#                  close·finish·clear·kill·done)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: modules
+actions:
+  platform_read_module_page:
+  - text: show me the incidents page of the incident module
+    source: example
+  - text: what is on the dashboard page of this module?
+    source: example
+  - text: which components can a module page use?
+    source: example
+  - text: read the incidents page for me
+    source: authored
+  - text: what does the module's home page show
+    source: authored
+  - text: open the overview page of the module
+    source: authored
+  - text: which record types does this module have
+    source: authored
+  - text: what actions can a page of this module run
+    source: authored
+  - text: is the incidents page locked?
+    source: authored
+  - text: can we change the module's main page
+    source: authored
+  - text: show the document behind the incidents page
+    source: authored
+  - text: what tiles and lists are on that module page
+    source: authored
+  - text: list the fields the incident type has
+    source: authored
+  - text: what can i put on a described page
+    source: authored
+  - text: look at the module page before we change it
+    source: authored
+  platform_change_module_page:
+  - text: add a count of open incidents to the incidents page
+    source: example
+  - text: show the severity column first on the incident list
+    source: example
+  - text: put the page back the way it was by changing it to this document
+    source: example
+  - text: add a heading to the module's home page
+    source: authored
+  - text: remove the status filter from the incident list
+    source: authored
+  - text: sort the incident list by newest first
+    source: authored
+  - text: add a tile for closed incidents
+    source: authored
+  - text: put a close button on the incident page
+    source: authored
+  - text: show only critical incidents on the overview page
+    source: authored
+  - text: change the incidents page so it shows the owner column
+    source: authored
+  - text: add a short paragraph explaining the page at the top
+    source: authored
+  - text: put the counts and the list side by side
+    source: authored
+  - text: save our own version of the module page
+    source: authored
+  - text: drop the timeline from the incident page
+    source: authored
+  - text: rename the tile open to still open
+    source: authored

@@ -6,8 +6,8 @@ and the code asks the capability, never the name.
 
 * A saved version waits: everyone still sees what was shown, and only a manager is told that one waits
   (``by_you`` for its author).
-* Its author cannot approve it (403); another manager approves it and it is shown, with who decided and when;
-  refusing drops it; a second save withdraws the one that waits.
+* Its author cannot approve it (403) but may refuse it, which withdraws it; another manager approves it and it is
+  shown, with who decided and when; refusing drops it; a second save withdraws the one that waits.
 * The approver compares what is shown now with the version that waits (``against=waiting``).
 * A version id that is not the one that waits, or is no id at all, is 404.
 
@@ -123,6 +123,20 @@ def test_the_author_cannot_approve_and_another_manager_does(db, ws, mid, client_
     (row,) = _rows(db, ws, mid)
     assert (row.status, row.created_by, row.decided_by) == (PAGE_SHOWN, author[1], approver[1])
     assert row.decided_at is not None
+
+
+def test_the_author_may_refuse_their_own_waiting_version_and_it_is_dropped(db, ws, mid, client_for, author):
+    client = client_for(author[0])
+    version = _save(client, mid)["waiting"]["version"]
+
+    own = _decide(client, mid, version, "approve")
+    assert (own.status_code, own.json()["detail"]) == (403, module_pages.OWN_VERSION)
+    refused = _decide(client, mid, version, "refuse")
+
+    assert refused.status_code == 200, refused.text
+    assert (refused.json()["source"], refused.json()["waiting"]) == ("default", None)
+    (row,) = _rows(db, ws, mid)
+    assert (row.status, row.created_by, row.decided_by) == (PAGE_REFUSED, author[1], author[1])
 
 
 def test_approving_replaces_the_version_shown_before(db, ws, mid, client_for, author, approver):

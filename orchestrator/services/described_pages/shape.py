@@ -9,7 +9,9 @@
    type, cap and form at any depth, and no key a spec does not list at any depth (a tile's or a sort's). Its
    message names the place by the format's path; here the component is named by its id instead of its place;
 4. every component's id once in the document;
-5. a ``Button`` gives exactly one of ``action`` and ``open``.
+5. a ``Button`` gives exactly one of ``action`` and ``open``;
+6. a ``Button``'s label and each tile's label show something and hold no control character (``labels.py``, the rule
+   a page's label in a manifest follows).
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from services.described_pages.catalogue import (
     Component,
 )
 from services.described_pages.errors import PageRefused, component_label
+from services.described_pages.labels import HOLDS_CONTROL, label_problem
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.validate import check_value
 from services.module_host.errors import shown
@@ -32,6 +35,7 @@ BUNDLE_WORDS, PAGE_WORDS = "the bundle format", "the page format"
 _COMPONENT_PATH = re.compile(rf"{WALK_ROOT}\.{COMPONENTS_KEY}\[(\d+)\]\.?(.*)")
 BUTTON = "Button"
 BUTTON_CHOICES = ("action", "open")
+LABEL_KEY, TILES_KEY = "label", "tiles"
 
 NOT_AN_OBJECT = "{where}: a page document is a JSON object, with \"format\" and \"components\"."
 DOCUMENT_KEY = ("{where}: the document has the key {key}, which a page document does not have: it has \"format\", "
@@ -46,6 +50,11 @@ BUTTON_BOTH = ("{where}: the component {label} gives both action and open: a But
                "a page, so it gives exactly one of them.")
 BUTTON_NEITHER = ("{where}: the component {label} gives neither action nor open: a Button either runs an action or "
                   "opens a page, so it gives exactly one of them.")
+LABEL_SHOWS_NOTHING = ("{where}: {subject} is empty or shows nothing: a label is plain text with at least one letter, "
+                       "digit, punctuation mark or symbol.")
+LABEL_HOLDS_CONTROL = "{where}: {subject} holds a control character: a label is plain text a person can read."
+BUTTON_LABEL = "the label of the component {label}"
+TILE_LABEL = "the label of tile {place} of the component {label}"
 
 
 def check_shape(value: Any, where: str) -> None:
@@ -66,6 +75,7 @@ def check_shape(value: Any, where: str) -> None:
     _check_ids_once(components, where)
     for index, item in enumerate(components):
         _check_button(item, index, where)
+        _check_labels(item, index, where)
 
 
 def _check_component_keys(item: Any, index: int, where: str) -> None:
@@ -119,6 +129,24 @@ def _check_button(item: Mapping[str, Any], index: int, where: str) -> None:
         raise PageRefused(SHAPE, BUTTON_BOTH.format(where=where, label=component_label(item, index)))
     if not given:
         raise PageRefused(SHAPE, BUTTON_NEITHER.format(where=where, label=component_label(item, index)))
+
+
+def _check_labels(item: Mapping[str, Any], index: int, where: str) -> None:
+    """A Button's label and each tile's label show something and hold no control character."""
+    label = component_label(item, index)
+    if item[COMPONENT_KEY] == BUTTON:
+        _check_label(item[LABEL_KEY], BUTTON_LABEL.format(label=label), where)
+    for place, tile in enumerate(item.get(TILES_KEY) or (), start=1):
+        _check_label(tile[LABEL_KEY], TILE_LABEL.format(place=place, label=label), where)
+
+
+def _check_label(text: str, subject: str, where: str) -> None:
+    """``text`` follows the one label rule (``labels.label_problem``); ``PageRefused('shape')`` naming ``subject``."""
+    problem = label_problem(text)
+    if problem is None:
+        return
+    sentence = LABEL_HOLDS_CONTROL if problem == HOLDS_CONTROL else LABEL_SHOWS_NOTHING
+    raise PageRefused(SHAPE, sentence.format(where=where, subject=subject))
 
 
 __all__ = ["check_shape"]

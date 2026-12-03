@@ -491,7 +491,7 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
     assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
     # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto the messages
-    # chat index's revision — module_records, page_documents and workspace_modules.records_exported_at; the guard
+    # chat index's revision — module_records, page_documents and two export times on workspace_modules; the guard
     # follows it.
     records = (versions / "prd288_w3_records_and_pages_20261203.py").read_text()
     assert 'down_revision = "messages_chat_created_index_20261203"' in records

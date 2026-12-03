@@ -18,12 +18,19 @@ document) to the same transaction.
   ``checked_document`` against the installed module, and the page is not locked; otherwise the default. A row
   that no longer fits is kept, and ``stale`` says why. Only a manager is told about a version that waits.
 * **Locked** (``locked_by`` on the DEFAULT document and the module's types): no workspace version is shown or
-  saved. A workspace's document cannot say ``locked``: only the module decides.
+  saved. A workspace's document cannot say ``locked``: only the module decides. Nor may a workspace's version
+  show a record type marked ``evidence`` unless the module's default says ``"locked": false`` (409): otherwise a
+  version would put the module's evidence on a page the module did not unlock.
+* **Back to the default** needs the module on and not read-only, as a save does, but not an unlocked page: a
+  page that became locked can always go back to the module's own.
+* **A default that no longer reads** (a stored package's page document that a later core refuses) is 404 with a
+  sentence for every page of the module, and the refusal is logged.
 * **A version is a page document and nothing else**, checked as §11.4 says, so a body that tries to carry a
   record type, a permission key or an action is refused as a document with a key the format does not have.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
@@ -38,13 +45,18 @@ from modules.policy.roles import workspace_has_permission
 from services.described_pages import store
 from services.described_pages.catalogue import CATALOGUE_ID
 from services.described_pages.compare import changes_between
-from services.described_pages.document import PageRefused, checked_document, digest_of, locked_by
+from services.described_pages.document import (
+    PageRefused, checked_document, digest_of, evidence_types_named, locked_by,
+)
+from services.module_host.errors import ManifestRefused, shown as quoted
 from services.module_host.ids import is_module_id, page_href
 from services.module_host.packages import Actor, audit_row, package_of
 from services.module_host.page_defaults import DefaultPage, default_pages_for
 from services.module_host.records.declared import Declared, declared_for
 from services.module_host.states import NOT_ALLOWED, NOT_PRESENT, ON, READ_ONLY, ModuleState, state_of
 from services.module_host.visible import is_visible, shown_pages
+
+logger = logging.getLogger(__name__)
 
 NOT_FOUND, FORBIDDEN, CONFLICT, UNFIT = 404, 403, 409, 422
 MANAGE_PERMISSION = "workspace:manage"
@@ -78,6 +90,9 @@ OWN_VERSION = "You saved this version, so another workspace owner or admin must 
 NO_PERSON = "Approving a page's version needs a person who is signed in."
 UNKNOWN_AGAINST = "Compare the page against 'default' or 'waiting'."
 RACED = "Someone changed this page at the same moment. Look at the page again, then save your change again."
+EVIDENCE_IN_VERSION = ("This version shows the record type {type}, which the module {module} marks as evidence: a "
+                       "module's evidence can be shown only on a page the module unlocked.")
+PAGES_UNREADABLE = "The pages of the module {module} can't be read on this install."
 
 
 @dataclass(frozen=True)
@@ -141,6 +156,7 @@ def save_page_version(db: Session, caller: PageCaller, module_id: str, page_id: 
     page = _managed_page(db, caller, module_id, page_id)
     _check_changeable(page)
     checked = _checked_version(page, document, note)
+    _check_no_evidence(page, checked)
     waits = _needs_approval()
     status = PAGE_WAITING if waits else PAGE_SHOWN
     try:
@@ -158,8 +174,10 @@ def save_page_version(db: Session, caller: PageCaller, module_id: str, page_id: 
 
 def page_back_to_default(db: Session, caller: PageCaller, module_id: str, page_id: str) -> Dict[str, Any]:
     """Back to the module's default, in one action: the shown version and any waiting one are withdrawn, and
-    nothing is deleted. A manager only. Answers the page as ``read_page`` does."""
+    nothing is deleted. A manager only, while the module is on and not read-only (a locked page may go back).
+    Answers the page as ``read_page`` does."""
     page = _managed_page(db, caller, module_id, page_id)
+    _check_state(page)
     rows = store.locked_live_rows(db, page.key)
     withdrawn = [store.retire(db, row, PAGE_WITHDRAWN, decided_by=caller.user_id)
                  for row in (rows.shown, rows.waiting) if row is not None]
@@ -190,9 +208,9 @@ def compare_page(db: Session, caller: PageCaller, module_id: str, page_id: str, 
 
 def decide_page_version(db: Session, caller: PageCaller, module_id: str, page_id: str, version_id: Any,
                         approve: bool) -> Dict[str, Any]:
-    """Approve or refuse the version that waits, where changes need approval (404 elsewhere). Another manager
-    than the person who saved it: approved, it is shown and the one shown before is replaced; refused, it is
-    dropped. Answers the page as ``read_page`` does."""
+    """Approve or refuse the version that waits, where changes need approval (404 elsewhere). Approved, by another
+    manager than the person who saved it, it is shown and the one shown before is replaced; refused, by any
+    manager (its author withdrawing it too), it is dropped. Answers the page as ``read_page`` does."""
     if not _needs_approval():
         raise PageProblem(NOT_FOUND, NO_APPROVAL)
     page = _managed_page(db, caller, module_id, page_id)
@@ -204,7 +222,7 @@ def decide_page_version(db: Session, caller: PageCaller, module_id: str, page_id
         raise PageProblem(NOT_FOUND, NOT_THE_WAITING)
     if caller.user_id is None:
         raise PageProblem(FORBIDDEN, NO_PERSON)
-    if waiting.created_by == caller.user_id:
+    if approve and waiting.created_by == caller.user_id:
         raise PageProblem(FORBIDDEN, OWN_VERSION)
     if approve:
         _approve(db, caller, page, rows)
@@ -229,7 +247,7 @@ def _module_state(db: Session, caller: PageCaller, module_id: str) -> ModuleStat
 def _page_in(state: ModuleState, caller: PageCaller, page_id: str) -> _Page:
     """The described page ``page_id`` of the module, of a part that is not left out; 404 otherwise."""
     shown_ids = {page.id for page in shown_pages(state)}
-    default = default_pages_for(state.package).get(page_id) if page_id in shown_ids else None
+    default = _defaults_of(state).get(page_id) if page_id in shown_ids else None
     if default is None:
         raise PageProblem(NOT_FOUND, NO_PAGE.format(module=state.module_id, page=page_id))
     declared = declared_for(state.package)
@@ -237,6 +255,16 @@ def _page_in(state: ModuleState, caller: PageCaller, page_id: str) -> _Page:
     key = store.PageKey(workspace_id=caller.workspace_id, owner_id=state.module_id, page_id=page_id)
     return _Page(state=state, declared=declared, default=default, default_digest=digest_of(_plain(default.document)),
                  page_ids=page_ids, locked=locked_by(default.document, declared), key=key)
+
+
+def _defaults_of(state: ModuleState) -> Mapping[str, DefaultPage]:
+    """The module's default pages; 404 with a sentence (the refusal logged) when its stored page documents no longer
+    read on this core."""
+    try:
+        return default_pages_for(state.package)
+    except ManifestRefused as refused:
+        logger.warning("[module_pages] the pages of module %s can't be read: %s", state.module_id, refused)
+        raise PageProblem(NOT_FOUND, PAGES_UNREADABLE.format(module=state.module_id)) from None
 
 
 def _managed_page(db: Session, caller: PageCaller, module_id: str, page_id: str) -> _Page:
@@ -260,16 +288,30 @@ def _needs_approval() -> bool:
 # --------------------------------------------------------------------------- the checks of a change
 
 
-def _check_changeable(page: _Page) -> None:
-    """409 unless the module is on and not read-only here and the page is not locked."""
+def _check_state(page: _Page) -> None:
+    """409, with the state's reason, unless the module is on and not read-only here."""
     state = page.state
     if state.state != ON:
         reasons = {NOT_ALLOWED: state.allowed.reason, NOT_PRESENT: state.present.reason,
                    READ_ONLY: state.read_only_reason}
         reason = reasons.get(state.state, state.on.reason) or ""
         raise PageProblem(CONFLICT, NOT_WRITABLE.format(module=state.module_id, reason=reason).strip())
+
+
+def _check_changeable(page: _Page) -> None:
+    """409 unless the module is on and not read-only here and the page is not locked."""
+    _check_state(page)
     if page.locked:
-        raise PageProblem(CONFLICT, LOCKED.format(module=state.module_id, page=page.key.page_id))
+        raise PageProblem(CONFLICT, LOCKED.format(module=page.state.module_id, page=page.key.page_id))
+
+
+def _check_no_evidence(page: _Page, checked: Mapping[str, Any]) -> None:
+    """409 when the version (which has no ``locked`` key) shows a record type marked evidence and the module's
+    default does not say ``"locked": false``: only the module unlocks its evidence (§11.6)."""
+    if page.default.document.get(LOCKED_KEY) is False or not locked_by(checked, page.declared):
+        return
+    named = evidence_types_named(checked, page.declared)[0]
+    raise PageProblem(CONFLICT, EVIDENCE_IN_VERSION.format(type=quoted(named), module=page.state.module_id))
 
 
 def _checked_version(page: _Page, document: Any, note: Optional[str]) -> Dict[str, Any]:
@@ -287,11 +329,13 @@ def _checked_version(page: _Page, document: Any, note: Optional[str]) -> Dict[st
 
 
 def _approve(db: Session, caller: PageCaller, page: _Page, rows: store.LiveRows) -> None:
-    """Show the waiting version, still checked against the installed module (422), and replace the shown one."""
+    """Show the waiting version, still checked against the installed module (422) and its evidence rule (409),
+    and replace the shown one."""
     try:
-        checked_document(rows.waiting.document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
+        checked = checked_document(rows.waiting.document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
     except PageRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
+    _check_no_evidence(page, checked)
     try:
         if rows.shown is not None:
             store.retire(db, rows.shown, PAGE_REPLACED, decided_by=caller.user_id)
@@ -322,15 +366,19 @@ def _audit(db: Session, caller: PageCaller, page: _Page, action: str, rows: Tupl
 
 
 def _shown_of(row: Optional[PageDocument], page: _Page) -> _Shown:
-    """What the page shows: the workspace's ``row`` when there is one, it still fits the installed module and the
-    page is not locked; else the default, with ``stale`` saying why a row that no longer fits is not shown."""
+    """What the page shows: the workspace's ``row`` when there is one, it still fits the installed module (its
+    types and fields, and its evidence rule) and the page is not locked; else the default, with ``stale`` saying
+    why a row that no longer fits is not shown."""
     default = _plain(page.default.document)
     if row is None or page.locked:
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=None)
     try:
         document = checked_document(row.document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
+        _check_no_evidence(page, document)
     except PageRefused as refused:
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=refused.message)
+    except PageProblem as problem:  # it shows evidence the module no longer unlocks (after an upgrade)
+        return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=problem.message)
     return _Shown(document=_plain(document), source=SOURCE_WORKSPACE, row=row, stale=None)
 
 

@@ -92,11 +92,6 @@ def history(db: Session, key: PageKey) -> Tuple[PageDocument, ...]:
     return tuple(_rows(db, key).order_by(PageDocument.created_at, PageDocument.id).all())
 
 
-def row_by_id(db: Session, key: PageKey, row_id: Any) -> Optional[PageDocument]:
-    """The page's row with ``row_id``, in its own workspace; None for any other."""
-    return _rows(db, key).filter(PageDocument.id == row_id).first()
-
-
 def add_row(db: Session, key: PageKey, *, document: Mapping[str, Any], default_digest: str, status: str,
             note: Optional[str], created_by: Optional[int]) -> PageDocument:
     """A new row for the page, flushed. Retire the row it replaces first (``retire``). ``PageRaced`` when
@@ -136,5 +131,5 @@ def _flush(db: Session, key: PageKey) -> None:
 
 __all__ = [
     "LIVE_STATUSES", "LiveRows", "PageKey", "PageRaced", "add_row", "history", "live_rows", "locked_live_rows",
-    "promote", "retire", "row_by_id",
+    "promote", "retire",
 ]

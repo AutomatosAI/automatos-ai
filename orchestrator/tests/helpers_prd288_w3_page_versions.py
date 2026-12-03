@@ -4,7 +4,8 @@
   ``incident`` (and the action ``close``), and a ``screens`` part listing two described pages, ``incidents``
   (a list of incidents, the module's own page) and ``incident`` (one incident), each with its document.
   ``records_file``, ``list_page`` and ``one_page`` build the three files, so a test changes one of them to make
-  an upgrade, an evidence type or a locked page.
+  an upgrade, an evidence type or a locked page. ``records_file(audit=True)`` adds a second type, ``audit``,
+  marked evidence, which the default pages do not show; ``with_audit_list`` adds a list of it to a page.
 * ``store_package`` stores (or replaces) the package with every file, so it is checked and present;
   ``install_on`` stores a new module and switches it on in a workspace, as a workspace's owner does.
 * ``client_for`` is a small app with the page routes, ``ctx`` standing in for the request context.
@@ -32,9 +33,13 @@ LIST_COLUMNS = ("summary", "severity", "status")
 MODULES = "/api/modules"
 
 
-def records_file(*, evidence: bool = False, severity: bool = True) -> Dict[str, Any]:
+AUDIT_TYPE = "audit"
+
+
+def records_file(*, evidence: bool = False, severity: bool = True, audit: bool = False) -> Dict[str, Any]:
     """The module's records file: the type ``incident`` (with ``severity`` unless left out) and the action
-    ``close``. ``evidence`` marks the type as evidence, which locks a page that shows it."""
+    ``close``. ``evidence`` marks the type as evidence, which locks a page that shows it. ``audit`` adds the type
+    ``audit``, marked evidence, which no default page shows."""
     fields = [{"name": "summary", "label": "Summary", "type": "text", "required": True},
               {"name": "status", "label": "Status", "type": "choice", "choices": ["open", "closed"],
                "required": True}]
@@ -42,7 +47,11 @@ def records_file(*, evidence: bool = False, severity: bool = True) -> Dict[str, 
         fields.insert(1, {"name": "severity", "label": "Severity", "type": "choice",
                           "choices": ["low", "medium", "high"], "required": True})
     incident = {"name": "incident", "label": "Incident", "title": "summary", "evidence": evidence, "fields": fields}
-    return {"format": "automatos-records/v1", "types": [incident],
+    types = [incident]
+    if audit:
+        types.append({"name": AUDIT_TYPE, "label": "Audit entry", "title": "summary", "evidence": True,
+                      "fields": [{"name": "summary", "label": "Summary", "type": "text", "required": True}]})
+    return {"format": "automatos-records/v1", "types": types,
             "actions": [{"name": "close", "label": "Close", "type": "incident", "set": {"status": "closed"},
                          "confirm": "Close this incident?"}]}
 
@@ -59,6 +68,15 @@ def list_page(columns: Sequence[str] = LIST_COLUMNS, heading: str = "Incidents",
     if locked is not None:
         document["locked"] = locked
     return document
+
+
+def with_audit_list(document: Mapping[str, Any]) -> Dict[str, Any]:
+    """``document`` (a page whose root is a Stack) with a list of ``audit`` entries added under its root."""
+    components = [dict(item) for item in document["components"]]
+    root = next(item for item in components if item["id"] == "root")
+    root["children"] = [*root["children"], "audits"]
+    components.append({"id": "audits", "component": "RecordList", "type": AUDIT_TYPE, "columns": ["summary"]})
+    return {**document, "components": components}
 
 
 def one_page() -> Dict[str, Any]:

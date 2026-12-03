@@ -15,11 +15,12 @@ the component's id and the name that broke the rule:
 It returns a new plain dict and never changes ``value``. Text is kept as the characters it was given.
 
 ``digest_of`` is the sha256 of a document's canonical JSON (sorted keys, compact, UTF-8: the bundle format's
-``canonical.revision_of``), so key order never changes it. ``locked_by`` is §11.6's lock rule.
+``canonical.revision_of``), so key order never changes it. ``locked_by`` is §11.6's lock rule, and
+``evidence_types_named`` the evidence types a document shows.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, FrozenSet, Iterator, Mapping
+from typing import Any, Dict, FrozenSet, Iterator, Mapping, Tuple
 
 from services.described_pages.catalogue import COMPONENTS_KEY, LOCKED_KEY
 from services.described_pages.errors import PAGE_REFUSAL_CODES, PageRefused
@@ -56,7 +57,12 @@ def locked_by(document: Mapping[str, Any], declared: Declared) -> bool:
     said = document.get(LOCKED_KEY)
     if isinstance(said, bool):
         return said
-    return any(_is_evidence(declared, name) for name in _types_named(document))
+    return bool(evidence_types_named(document, declared))
+
+
+def evidence_types_named(document: Mapping[str, Any], declared: Declared) -> Tuple[str, ...]:
+    """The record types marked ``evidence`` that the document's components and tiles name, each once, in order."""
+    return tuple(dict.fromkeys(name for name in _types_named(document) if _is_evidence(declared, name)))
 
 
 def _types_named(document: Mapping[str, Any]) -> Iterator[Any]:
@@ -83,4 +89,4 @@ def _plain(value: Any) -> Any:
     return value
 
 
-__all__ = ["PAGE_REFUSAL_CODES", "PageRefused", "checked_document", "digest_of", "locked_by"]
+__all__ = ["PAGE_REFUSAL_CODES", "PageRefused", "checked_document", "digest_of", "evidence_types_named", "locked_by"]

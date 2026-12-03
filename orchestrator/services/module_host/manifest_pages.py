@@ -18,20 +18,18 @@ the field and the name that broke the rule, as ``manifest.py`` does for the rest
 * the path is the page's place under the module's own page ``/m/<namespace>/<slug>``: empty for that page itself, or
   one to four segments of lower-case letters, digits and hyphens joined by ``/``, with no leading or trailing
   ``/``; and it is once in the manifest across both kinds;
-* the label shows something: at least one letter, digit, punctuation mark or symbol (Unicode categories L, N, P
-  and S), so a label of spaces or of zero-width characters is refused; and it holds no control character
-  (category Cc). A format character (category Cf, such as a zero-width joiner) is kept: some languages need one
-  inside a word.
+* the label shows something and holds no control character: the one rule for a label a person reads
+  (``described_pages.labels.label_problem``), which a page document's tile and Button labels follow too.
 
 Pure checks: no database, nothing stored.
 """
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional, Sequence, Set, Tuple
 
+from services.described_pages.labels import HOLDS_CONTROL, SHOWS_NOTHING, label_problem
 from services.marketplace_bundles.schema import MODULE_PAGES_MAX
 from services.module_host.errors import ManifestRefused, shown
 
@@ -40,9 +38,6 @@ PAGE_SEGMENT_GRAMMAR = r"[a-z0-9-]+"
 PAGE_SEGMENTS_MAX = 4
 PAGE_PATH_SEPARATOR = "/"
 _PAGE_ID = re.compile(PAGE_ID_GRAMMAR)
-# The Unicode categories a label must show at least one character of: letters, numbers, punctuation, symbols.
-VISIBLE_CATEGORY_STARTS = ("L", "N", "P", "S")
-CONTROL_CATEGORY = "Cc"
 _PAGE_PATH = re.compile(
     rf"(?:{PAGE_SEGMENT_GRAMMAR}(?:{PAGE_PATH_SEPARATOR}{PAGE_SEGMENT_GRAMMAR}){{0,{PAGE_SEGMENTS_MAX - 1}}})?"
 )
@@ -159,9 +154,10 @@ def _checked_page(page: Mapping[str, Any], where: str) -> Page:
         raise ManifestRefused("part", NOT_A_PAGE_ID.format(field=f"{where}.id", value=shown(page_id)))
     if _PAGE_PATH.fullmatch(path) is None:
         raise ManifestRefused("path", NOT_A_PAGE_PATH.format(field=f"{where}.path", value=shown(path)))
-    if any(unicodedata.category(char) == CONTROL_CATEGORY for char in label):
+    problem = label_problem(label)
+    if problem == HOLDS_CONTROL:
         raise ManifestRefused("part", CONTROL_IN_LABEL.format(field=f"{where}.label", value=shown(page_id)))
-    if not any(unicodedata.category(char).startswith(VISIBLE_CATEGORY_STARTS) for char in label):
+    if problem == SHOWS_NOTHING:
         raise ManifestRefused("part", EMPTY_LABEL.format(field=f"{where}.label", value=shown(page_id)))
     return Page(id=page_id, path=path, label=label, menu=page["menu"], document=page.get("document"))
 
