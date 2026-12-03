@@ -195,3 +195,33 @@ def test_a_reused_copy_keeps_its_model_and_the_cascade_reports_none(world, quiet
                                                         reused))
 
     assert cascade.installed_dependencies == [] and _route(reused) == (OPENROUTER, OUT)
+
+
+def test_a_refused_key_is_never_fallen_back_from_where_the_edition_bills(world, monkeypatch):
+    from tests.helpers_prd287_w3_read import own_key
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
+    own_key(world.db, world.workspace, VENDOR, check_status="refused")
+
+    cloned, outcome = _install(world, _template(VENDOR, VENDOR_MODEL))
+
+    assert _route(cloned) == DEFAULT
+    assert (outcome.code, outcome.reason) == (aim.CODE_WORKSPACE_DEFAULT, "key_refused")
+    assert provider_label(VENDOR) in outcome.message and "refused" in outcome.message
+
+
+def test_a_refused_key_where_the_edition_does_not_bill_follows_the_fallback_rule(world, monkeypatch):
+    from services import provider_access
+    from services.model_fallback import fallback_serves
+    from tests.helpers_prd287_w3_read import own_key
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    own_key(world.db, world.workspace, VENDOR, check_status="refused")
+    access = provider_access.workspace_provider_access(world.db, world.workspace)
+    serves = fallback_serves(VENDOR, VENDOR_MODEL, access)
+
+    cloned, outcome = _install(world, _template(VENDOR, VENDOR_MODEL))
+
+    expected = (aim.CODE_TEMPLATE_MODEL_ELSEWHERE, (OPENROUTER, world.twin_id)) if serves else (
+        aim.CODE_WORKSPACE_DEFAULT, DEFAULT)
+    assert (outcome.code, _route(cloned)) == expected

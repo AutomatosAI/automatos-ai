@@ -7,8 +7,8 @@ The copy:
 1. takes the template's model when this workspace can choose it for an agent, by every rule a model save
    obeys (``services.model_choice``: the install lock, the workspace's quarantine, the owner's limit, a named
    deployment's key, and the callable rule);
-2. else, when the template's provider is closed to this workspace (no key, no credits, own key only, a
-   refused key), the same model through OpenRouter, the fallback a call takes (R6: the factory's rule,
+2. else, when the template's provider is closed to this workspace (no key, no credits, own key only; a
+   refused key too where the edition does not bill: where it bills, a refused key is not fallen back from, D26), the same model through OpenRouter, the fallback a call takes (R6: the factory's rule,
    ``providers.stays_put`` and ``providers.openrouter_model_id``), when OpenRouter serves it and that route
    can be chosen;
 3. else the workspace's default (D23, ``services.workspace_default_model``).
@@ -32,6 +32,7 @@ from core.llm.model_policy_install import current_install_policy
 from core.llm.no_key import provider_label
 from services import model_limit, provider_access
 from services.model_choice import PURPOSE_AGENT, ChoiceRules, Reason, not_choosable_reason
+from services.model_fallback import fallback_serves
 from services.workspace_default_model import workspace_default_route
 
 logger = logging.getLogger(__name__)
@@ -207,9 +208,11 @@ def choice_bar(db: Session, workspace_id: Any, row: Any) -> Optional[Reason]:
 
 def _fallback_row(db: Session, workspace_id: Any, row: Any) -> Optional[Any]:
     """The same model on OpenRouter, the route a call on ``row`` falls back to (R6), when OpenRouter serves it
-    and this workspace can choose it; else None. A provider whose keyless calls stay put has none."""
+    and this workspace can choose it; else None. Whether the fallback serves it at all is the one rule
+    ``model_fallback.fallback_serves`` (a refused key where the edition bills, a provider that stays put)."""
     provider = row.serving_provider
-    if provider == FALLBACK_PROVIDER or registry.stays_put(provider):
+    access = provider_access.workspace_provider_access(db, workspace_id)
+    if not fallback_serves(provider, row.model_id, access):
         return None
     routed = registry.openrouter_model_id(provider, row.model_id)
     if "/" not in routed:
