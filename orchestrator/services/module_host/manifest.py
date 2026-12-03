@@ -7,8 +7,10 @@ refused with a sentence that names the field and the name that broke the rule:
 
 * the module's id is ``<namespace>.<slug>`` (``ids.py``);
 * ``needs``: each id valid, none the module's own, none twice, none in both lists;
-* each part's socket and form are known, and the socket takes that form (``records``: data; ``screens``: data or
-  built-in; ``service``: service);
+* each part's socket and form are known, and the socket takes that form (``records``, ``rooms`` and ``toolset``:
+  data; ``screens``: data or built-in; ``service``: service). A ``toolset`` part's files are checked against their
+  digest like every data part's (``check_files``) and nothing in core reads them: their format is the program's that
+  serves them (PRD-290 §5.5);
 * a data part lists files; no other part does; a service part names its chart and images, and no other part does;
 * a path is relative, with no empty, ``.`` or ``..`` segment, no backslash and no control character, and appears
   once in the manifest;
@@ -47,16 +49,19 @@ from services.module_host.manifest_pages import KIND_BUILT_IN, KIND_DESCRIBED, P
 WHERE = "bundle.module"
 SOCKETS: Tuple[str, ...] = (
     "theme", "marketplace-item", "partner-pack", "signal-source", "fix-template", "adapter", "metric-source",
-    "records", "screens", "service",
+    "records", "screens", "service", "rooms", "toolset",
 )
 FORM_DATA, FORM_SERVICE, FORM_BUILT_IN = "data", "service", "built-in"
 FORMS: Tuple[str, ...] = (FORM_DATA, FORM_SERVICE, FORM_BUILT_IN)
 SCREENS_SOCKET = "screens"
+ROOMS_SOCKET, TOOLSET_SOCKET = "rooms", "toolset"
 # The sockets that take only some forms (§9.1); every other socket takes any form.
 SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "records": (FORM_DATA,),
     SCREENS_SOCKET: (FORM_DATA, FORM_BUILT_IN),
     "service": (FORM_SERVICE,),
+    ROOMS_SOCKET: (FORM_DATA,),  # PRD-290 §5.5
+    TOOLSET_SOCKET: (FORM_DATA,),
 })
 # The kind of page a screens part of each form lists (§10.4, §11.5).
 SCREENS_PAGE_KINDS: Mapping[str, str] = MappingProxyType({FORM_BUILT_IN: KIND_BUILT_IN, FORM_DATA: KIND_DESCRIBED})
@@ -387,7 +392,8 @@ def files_complete(manifest: Manifest, files: Mapping[str, str]) -> bool:
 
 
 __all__ = [
-    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "SCREENS_SOCKET",
-    "SOCKETS", "SOCKET_FORMS", "check_files", "files_complete", "is_relative_path", "manifest_digest",
+    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "ROOMS_SOCKET",
+    "SCREENS_SOCKET", "SOCKETS", "SOCKET_FORMS", "TOOLSET_SOCKET", "check_files", "files_complete",
+    "is_relative_path", "manifest_digest",
     "manifest_document", "parse_manifest",
 ]
