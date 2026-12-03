@@ -155,7 +155,7 @@ def test_the_leader_stage_seeds_the_setting(monkeypatch):
 
     monkeypatch.setattr("core.database.database.get_db_session", lambda: _Session())
     leader_stage._seed_own_server_models()
-    assert seen == [(config.OWN_MODEL_MODELS, {"default_workspace_id": config.DEFAULT_WORKSPACE_ID})]
+    assert seen == [(config.OWN_MODEL_MODELS, {})]
 
 
 # ── zero cost ──────────────────────────────────────────────────────────────
