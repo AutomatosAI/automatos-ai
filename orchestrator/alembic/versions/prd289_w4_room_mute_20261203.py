@@ -25,13 +25,13 @@ The downgrade deletes the ``room_mention`` tickets (the four-type rule would ref
 the four-type rule and drops the column, in its transaction. Its statements sit inside ``downgrade``.
 
 Revision ID: prd289_w4_room_mute_20261203
-Revises: messages_chat_created_index_20261203
+Revises: prd287_w4_key_tried_at_20261203
 Create Date: 2026-12-03
 """
 from alembic import op
 
 revision = "prd289_w4_room_mute_20261203"
-down_revision = "messages_chat_created_index_20261203"
+down_revision = "prd287_w4_key_tried_at_20261203"
 branch_labels = None
 depends_on = None
 

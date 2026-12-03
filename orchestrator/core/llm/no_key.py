@@ -44,13 +44,13 @@ def not_set_up_sentence(provider: Optional[str], model: Optional[str]) -> Option
     if spec is None or not spec.key_optional or not spec.install_endpoint_key:
         return None
     named = f" for {model}" if model else ""
-    return (f"{spec.label} is not set up{named}: add its address in Settings → Model keys, "
+    return (f"{spec.label} is not set up{named}: add its address in Settings → Models, "
             f"or set {spec.install_endpoint_key} on the API service.")
 
 
 def no_key_sentence(provider: Optional[str], model: Optional[str]) -> str:
     """``No API key for Anthropic claude-haiku-5-5: add an Anthropic or OpenRouter key in
-    Settings → Model keys, or choose a model whose provider has a key.`` OpenRouter is offered
+    Settings → Models, or choose a model whose provider has a key.`` OpenRouter is offered
     only for a model it can run that isn't on OpenRouter already. Your own model server, whose
     key is optional, gets ``not_set_up_sentence``."""
     from core.llm.providers import normalize_slug, openrouter_prefix_for
@@ -64,7 +64,7 @@ def no_key_sentence(provider: Optional[str], model: Optional[str]) -> str:
     article = _article(label)
     keys = f"{article} {label} or OpenRouter key" if via_openrouter else f"{article} {label} key"
     named = f"{label} {model}" if model else label
-    return (f"{NO_KEY_LEAD}{named}: add {keys} in Settings → Model keys, "
+    return (f"{NO_KEY_LEAD}{named}: add {keys} in Settings → Models, "
             "or choose a model whose provider has a key.")
 
 

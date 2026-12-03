@@ -20,6 +20,7 @@
 
 import { useEffect, useState } from 'react'
 import { TerminalSquare } from 'lucide-react'
+import type { ModelRoute } from '@/components/models/model-types'
 import { isLocal } from '@/lib/auth-edition'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -29,6 +30,7 @@ import type { SessionToolGapEntry, SkillToolGap } from '@/types/session-tools'
 import { useConfiguredAgentId } from './configured-agent-context'
 import { loadApiClient } from './lazy-api-client'
 import { AgentProfileFields } from './agent-profile-fields'
+import { allowListPick } from './lean-model-allow-list-model'
 import { memoryProfilePick, type MemoryProfilePick } from './memory-profile-model'
 import { isRuntimeProfile, type RuntimeProfile } from './runtime-profile-model'
 import { SessionToolsPanel } from './session-tools-panel'
@@ -62,6 +64,11 @@ export interface RuntimeFields {
    * untouched agent saves nothing and keeps what it has.
    */
   memory_profile?: MemoryProfilePick
+  /**
+   * PRD-287 US-408: a lean agent's allowed models, as the person set them. Undefined until they change
+   * the list, so an untouched agent saves nothing and keeps what it has.
+   */
+  model_allow_list?: ModelRoute[]
 }
 
 const DEFAULT_CLI_PROVIDER = 'claude'
@@ -151,8 +158,10 @@ export function normalizeRuntimeFields(source: object | null | undefined): Runti
   const groups = sessionGroupsField(src.cli_session_tool_groups)
   const profile = src.runtime_profile
   const memoryProfile = memoryProfilePick(src.memory_profile)
+  const allowList = allowListPick(src.model_allow_list)
   return {
     ...(groups ? { cli_session_tool_groups: groups } : {}),
+    ...(allowList ? { model_allow_list: allowList } : {}),
     ...(isRuntimeProfile(profile) ? { runtime_profile: profile } : {}),
     ...(memoryProfile !== undefined ? { memory_profile: memoryProfile } : {}),
     runtime: src.runtime === 'cli' ? 'cli' : 'api',
@@ -219,7 +228,8 @@ export function runtimeBadge(
  * host falls back to the CLI's default model and its default directory, and
  * `session_tool_groups` only when the owner changed the boxes (#942). Either kind
  * carries `runtime_profile` and `memory_profile` only when the person picked one
- * (PRD-274); a `memory_profile` of null is sent as null, clearing the agent's own.
+ * (PRD-274); a `memory_profile` of null is sent as null, clearing the agent's own. A lean
+ * agent's `model_allow_list` is carried only when the person changed it (PRD-287 US-408).
  * The backend merges this into the stored configuration, so a key left out keeps
  * its value.
  */
@@ -228,6 +238,7 @@ export function runtimeConfiguration(fields: RuntimeFields): Record<string, unkn
   const profile = {
     ...(fields.runtime_profile ? { runtime_profile: fields.runtime_profile } : {}),
     ...(memoryProfile !== undefined ? { memory_profile: memoryProfile } : {}),
+    ...(fields.model_allow_list ? { model_allow_list: fields.model_allow_list.map((route) => ({ ...route })) } : {}),
   }
   if (fields.runtime !== 'cli') return { runtime: 'api', ...profile }
   return {

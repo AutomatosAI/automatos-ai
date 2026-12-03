@@ -6,7 +6,6 @@ import { CredentialsTab } from './CredentialsTab'
 import SystemSettingsTab from './SystemSettingsTab'
 import SystemLLMSettingsTab from './SystemLLMSettingsTab'
 import WebhooksSettingsTab from './WebhooksSettingsTab'
-import { ApiKeysSettingsTab } from './ApiKeysSettingsTab'
 import { ChannelsSettingsTab } from './ChannelsSettingsTab'
 import { ApiKeyManager } from './ApiKeyManager'
 import { WidgetSdkTab } from './WidgetSdkTab'
@@ -21,6 +20,7 @@ import { BillingTab } from './billing/billing-tab'
 import { AutomatosCloudPanel, useHasAutomatosCloudTab } from './automatos-cloud-panel'
 import { WhatAutoDependsOn } from './what-auto-depends-on'
 import { ProactiveAutoSection } from './proactive-auto/proactive-auto-section'
+import { ModelsTab } from './models/models-tab'
 import { useSettingsTab } from './use-settings-tab'
 import { useSystemRole } from '@/contexts/role-context'
 import { isLocal } from '@/lib/auth-edition'
@@ -51,10 +51,12 @@ import { PageHeader, FilterTabs, TabsContent } from '@/components/shared'
  * Phones & devices (PRD-266 US-005c) is in both editions: the device list everywhere, pairing
  * only on a local install in paired mode.
  *
- * API keys and Model keys are two different things. API keys are the workspace's own keys for
+ * API keys and Models are two different things. API keys are the workspace's own keys for
  * the widget (public) and for a product's backend (server); they are hosted-only, like the Widget
- * SDK they used to sit under. Model keys are the person's own (BYOK) model-provider keys, in both
- * editions; the readiness fix "Add a key" links to `?tab=model-keys`.
+ * SDK they used to sit under. Models (PRD-287 §4.5, the Model keys tab before it) holds the
+ * workspace's model-provider keys, its default model and every model it can see, in both editions;
+ * the readiness fix "Add a key" links to `?tab=models`, and an old `?tab=model-keys` link lands there
+ * (./use-settings-tab.ts).
  *
  * Billing (PRD-265 US-011) is hosted-only — the local edition never meters — so it is not in
  * this list. The open tab is read from and written to `?tab=` (./use-settings-tab.ts).
@@ -70,7 +72,7 @@ export const LOCAL_EDITION_SETTINGS_TABS: ReadonlySet<string> = new Set([
   'profile',
   'system-settings',
   'orchestrator',
-  'model-keys',
+  'models',
   'credentials',
   'channels',
   'notifications',
@@ -94,7 +96,7 @@ export function SettingsPanel() {
     { value: 'orchestrator', label: 'Orchestrator', icon: Brain },
     { value: 'webhooks', label: 'Webhooks', icon: Webhook },
     { value: 'api-keys', label: 'API keys', icon: KeySquare },
-    { value: 'model-keys', label: 'Model keys', icon: KeyRound },
+    { value: 'models', label: 'Models', icon: KeyRound },
     { value: 'billing', label: 'Billing', icon: CreditCard },
     { value: 'credentials', label: 'Credentials', icon: Key },
     { value: 'channels', label: 'Channels', icon: Radio },
@@ -184,9 +186,9 @@ export function SettingsPanel() {
           <ApiKeyManager />
         </TabsContent>
 
-        {/* PRD-54: the person's own model-provider keys (BYOK) */}
-        <TabsContent value="model-keys">
-          <ApiKeysSettingsTab />
+        {/* PRD-287 §4.5: Models — the header, the default model, the providers and their keys, all models */}
+        <TabsContent value="models">
+          <ModelsTab />
         </TabsContent>
 
         {/* PRD-265 US-011: Billing — plan, credits, checkout and the ledger (hosted edition only) */}

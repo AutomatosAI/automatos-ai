@@ -223,6 +223,23 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   followUps?: TurnFollowUp[]
   /** PRD-286 W4: the apps Auto asked the person to connect, live from the same frame (saved as `connect_app@1` parts). */
   connectApps?: TurnConnectApp[]
+  /** PRD-287 D12: the providers Auto asked for a key for, live from the same frame (saved as `model_key@1` parts). */
+  modelKeys?: TurnModelKey[]
+}
+
+/**
+ * PRD-287 D12: a provider Auto asked the person to add a key for (`platform_show_key_card`), as its `model_key@1` part
+ * names it. The part never carries a key. The reply draws the shared key card, fixed to the provider.
+ */
+export interface TurnModelKey {
+  /** The provider's slug (openai, azure, own_server). */
+  provider: string
+  /** The provider's name as shown, at most 80 characters. */
+  label: string
+  /** The provider's key is saved with an address (Azure OpenAI, your own model server). */
+  needsAddress: boolean
+  /** Why Auto asks, in one line; null when the part gives none. */
+  reason: string | null
 }
 
 /**

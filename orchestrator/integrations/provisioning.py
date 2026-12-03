@@ -112,6 +112,17 @@ def get_graph_source_mapper(vertical: str, source: str) -> Optional[Callable[...
 # ---------------------------------------------------------------------------
 
 
+def _roster_copy(db: Session, workspace_id, marketplace_agent) -> Any:
+    """The configuration and model a roster copy is given: the rule every agent install follows
+    (``services.agent_install_model``, PRD-287 US-404), its outcome logged since no one is shown it."""
+    from services.agent_install_model import installed_agent
+
+    given = installed_agent(db, workspace_id, marketplace_agent, dict(marketplace_agent.configuration or {}))
+    logger.info("Roster copy %s in workspace %s: %s (%s)", marketplace_agent.slug, workspace_id,
+                given.outcome.code, given.outcome.message)
+    return given
+
+
 def _seed_roster(db: Session, workspace_id, provisioner: VerticalProvisioner) -> int:
     """Clone the provisioner's marketplace agent roster into the workspace.
 
@@ -150,14 +161,15 @@ def _seed_roster(db: Session, workspace_id, provisioner: VerticalProvisioner) ->
                 ops_manager_clone_id = existing.id
             continue
 
+        given = _roster_copy(db, workspace_id, marketplace_agent)
         cloned = Agent(
             name=marketplace_agent.name,
             slug=marketplace_agent.slug,
             description=marketplace_agent.description,
             agent_type=marketplace_agent.agent_type,
             status=marketplace_agent.status,
-            configuration=marketplace_agent.configuration,
-            model_config=marketplace_agent.model_config,
+            configuration=given.configuration,
+            model_config=given.model_config,
             tags=marketplace_agent.tags,
             marketplace_category=marketplace_agent.marketplace_category,
             marketplace_icon=marketplace_agent.marketplace_icon,

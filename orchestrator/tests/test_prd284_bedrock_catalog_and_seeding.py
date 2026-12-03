@@ -151,7 +151,7 @@ class TestBedrockCatalogMetadata:
 
 
 class TestBedrockCatalogSync:
-    def test_upserts_allowed_models_installs_workspace_and_deactivates_others(self, db_session):
+    def test_upserts_allowed_models_deactivates_others_and_gives_no_workspace_a_row(self, db_session):
         ws = Workspace(id=uuid4(), name="Default workspace", slug="default-ws")
         db_session.add(ws)
         stale_model = LLMModel(
@@ -175,12 +175,9 @@ class TestBedrockCatalogSync:
             "",
             "amazon.titan-embed-text-v2:0",
         )
-        stats = sync_locked_bedrock_catalog(db_session, policy, default_workspace_id=str(ws.id))
+        stats = sync_locked_bedrock_catalog(db_session, policy)
 
-        assert stats["upserted"] == 2
-        assert stats["deactivated_models"] == 1
-        assert stats["workspace_installed"] == 2
-        assert stats["workspace_deactivated"] == 1
+        assert stats == {"upserted": 2, "deactivated_models": 1, "workspace_deactivated": 1}
 
         active = db_session.query(LLMModel).filter(LLMModel.status == "active").all()
         assert {(m.serving_provider, m.model_id) for m in active} == {
@@ -190,10 +187,11 @@ class TestBedrockCatalogSync:
         db_session.refresh(stale_model)
         assert stale_model.status == "inactive"
 
-        ws_active = db_session.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all()
-        assert len(ws_active) == 2
+        # PRD-287 US-404 (D10): the lock adds no workspace_models row; its models are usable with none.
+        assert db_session.query(WorkspaceModel).count() == 1
+        assert db_session.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).count() == 0
 
-    def test_sync_deactivates_without_default_ws_and_seeds_all_active_workspaces(self, db_session):
+    def test_sync_deactivates_every_workspaces_disallowed_row_and_adds_none(self, db_session):
         ws1 = Workspace(id=uuid4(), name="Primary", slug="primary", is_active=True)
         ws2 = Workspace(id=uuid4(), name="Secondary", slug="secondary", is_active=True)
         db_session.add_all([ws1, ws2])
@@ -214,15 +212,10 @@ class TestBedrockCatalogSync:
         policy = policy_from_values(
             "bedrock", "amazon.nova-lite-v1:0", "amazon.nova-lite-v1:0", "", "amazon.titan-embed-text-v2:0",
         )
-        # default_workspace_id=None still deactivates stale rows AND seeds every active workspace
-        stats = sync_locked_bedrock_catalog(db_session, policy, default_workspace_id=None)
+        stats = sync_locked_bedrock_catalog(db_session, policy)
         assert stats["workspace_deactivated"] == 1
-        assert stats["workspace_installed"] == 2
-        active_ws_ids = {
-            row.workspace_id
-            for row in db_session.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all()
-        }
-        assert active_ws_ids == {ws1.id, ws2.id}
+        rows = db_session.query(WorkspaceModel).all()
+        assert [(row.workspace_id, row.is_active) for row in rows] == [(ws2.id, False)]
 
     def test_unlocked_sync_is_noop(self, db_session):
         stats = sync_locked_bedrock_catalog(db_session, None)
@@ -240,7 +233,7 @@ class TestBedrockCatalogSync:
             "eu.amazon.nova-2-lite-v1:0",
             "amazon.titan-embed-text-v2:0",
         )
-        stats = sync_locked_bedrock_catalog(db_session, policy, default_workspace_id=str(ws.id))
+        stats = sync_locked_bedrock_catalog(db_session, policy)
         assert stats["upserted"] == 2
 
         rows = {

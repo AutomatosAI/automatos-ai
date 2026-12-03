@@ -3,7 +3,7 @@
 
 import { useCallback, useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { getDefaultModelConfig } from '@/lib/llm-defaults'
+import { useWorkspaceModelConfig } from './use-workspace-model-config'
 import {
   X,
   Bot,
@@ -33,9 +33,9 @@ import { PremiumIcon } from '@/components/shared'
 
 // API hooks
 import { useCreateAgent } from '@/hooks/use-agent-api'
-import { useModels, useUpdateAgentModelConfig } from '@/hooks/use-model-api'
+import { useUpdateAgentModelConfig } from '@/hooks/use-model-api'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
-import { ModelSelector } from './model-selector'
+import { AgentModelField } from './agent-model-field'
 import { RuntimeSection, DEFAULT_RUNTIME_FIELDS, runtimeConfiguration, type RuntimeFields } from './runtime-section'
 import { AgentToolsPicker } from './tools-picker/agent-tools-picker'
 import type { IdsUpdater, ToolIdsUpdate } from './tools-picker/agent-tools-picker'
@@ -79,7 +79,7 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
   })
 
   // PRD-15: Model configuration state
-  const [modelConfig, setModelConfig] = useState(getDefaultModelConfig())
+  const [modelConfig, setModelConfig, resetModelConfig] = useWorkspaceModelConfig()
 
   // PRD-234: runtime — API model (default) or the user's own Claude Code session (local edition)
   const [runtimeFields, setRuntimeFields] = useState<RuntimeFields>(DEFAULT_RUNTIME_FIELDS)
@@ -99,7 +99,6 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
 
   // API hooks
   const createAgentMutation = useCreateAgent()
-  const { data: models = [], isLoading: modelsLoading } = useModels()
   const updateModelConfigMutation = useUpdateAgentModelConfig()
   const { data: iconMappings = {} } = useSystemIcons()
 
@@ -306,7 +305,7 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
         specializations: [],
         shareToMarketplace: false
       })
-      setModelConfig(getDefaultModelConfig())
+      resetModelConfig()
       setRuntimeFields(DEFAULT_RUNTIME_FIELDS)
       setPersonaMode('none')
       setSelectedPersonaId(null)
@@ -750,17 +749,7 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
                           onChange={(field, value) => setRuntimeFields((prev) => ({ ...prev, [field]: value }))}
                         />
 
-                        <ModelSelector
-                          value={modelConfig.model_id}
-                          provider={modelConfig.provider}
-                          onChange={(modelId, servingProvider) => {
-                            // PRD-239 S5: the pick is a route — the model AND who serves it
-                            // (never the vendor: "moonshotai" is not a route)
-                            handleModelConfigChange('model_id', modelId)
-                            handleModelConfigChange('provider', servingProvider)
-                          }}
-                          agentType={agentData.category}
-                        />
+                        <AgentModelField config={modelConfig} sessionAgent={runtimeFields.runtime === 'cli'} onFieldChange={handleModelConfigChange} />
 
                         <div className="space-y-4 pt-4 border-t">
                           <h4 className="font-medium">Model Parameters</h4>
@@ -835,29 +824,6 @@ export function CreateAgentModal({ open, onClose, onSuccess }: CreateAgentModalP
                               />
                               <p className="text-xs text-muted-foreground">
                                 Encourages new topics
-                              </p>
-                            </div>
-
-                            <div className="space-y-2">
-                              <Label>Fallback Model (Optional)</Label>
-                              <Select
-                                value={modelConfig.fallback_model_id || 'none'}
-                                onValueChange={(value) => handleModelConfigChange('fallback_model_id', value === 'none' ? null : value)}
-                              >
-                                <SelectTrigger className="bg-secondary/50">
-                                  <SelectValue placeholder="No fallback" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="none">No fallback</SelectItem>
-                                  {(models as any)?.filter((m: any) => m.model_id !== modelConfig.model_id).map((model: any) => (
-                                    <SelectItem key={model.model_id} value={model.model_id}>
-                                      {model.display_name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              <p className="text-xs text-muted-foreground">
-                                Model to use if primary fails
                               </p>
                             </div>
                           </div>

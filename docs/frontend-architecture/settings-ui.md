@@ -9,6 +9,11 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/settings/LLMModelsSettingsTab.tsx](frontend/components/settings/LLMModelsSettingsTab.tsx)
 - [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
 - [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
+- [frontend/components/settings/orchestrator-llm-section.tsx](frontend/components/settings/orchestrator-llm-section.tsx)
+- [frontend/components/settings/auto-model-field.tsx](frontend/components/settings/auto-model-field.tsx)
+- [frontend/components/settings/tier-model-field.tsx](frontend/components/settings/tier-model-field.tsx)
+- [frontend/components/settings/orchestrator-settings-config.ts](frontend/components/settings/orchestrator-settings-config.ts)
+- [frontend/components/settings/models/models-tab.tsx](frontend/components/settings/models/models-tab.tsx)
 - [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
 - [orchestrator/alembic/versions/prd136_collapse_llm_tiers.py](orchestrator/alembic/versions/prd136_collapse_llm_tiers.py)
 - [orchestrator/api/workspaces.py](orchestrator/api/workspaces.py)
@@ -51,7 +56,7 @@ graph TD
     A --> G[Orchestrator Tab]
     A --> H[Webhooks Tab]
     A --> I[API keys Tab]
-    A --> I2[Model keys Tab]
+    A --> I2[Models Tab]
     A --> J[Credentials Tab]
     A --> K[Channels Tab]
     A --> L[Notifications Tab]
@@ -62,7 +67,7 @@ graph TD
     G --> SystemLLMSettingsTab
     H --> WebhooksSettingsTab
     I --> ApiKeyManager
-    I2 --> ApiKeysSettingsTab
+    I2 --> ModelsTab
     J --> CredentialsTab
     K --> ChannelsSettingsTab
     L --> NotificationsSettingsTab
@@ -89,7 +94,7 @@ The `SystemSettingsTab` component provides an interface for managing system-wide
 *   **Loading Settings**: Fetches settings categorized by `getSettingsByCategory()` and statistics by `getSettingsStats()` [frontend/components/settings/SystemSettingsTab.tsx:56-60]().
 *   **Saving Settings**: Allows bulk updates to settings within a specific category using `bulkUpdateSettings()` [frontend/components/settings/SystemSettingsTab.tsx:73-107]().
 *   **Resetting to Defaults**: Provides an option to reset settings for a category or all settings to their default values using `resetSettingsToDefaults()` [frontend/components/settings/SystemSettingsTab.tsx:110-125]().
-*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like General, LLM Models, System Logging, API Rate Limiting, Backend API Keys, Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
+*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like General, System & Embeddings (the install's model defaults), Logging, Rate Limiting, API Keys (the install's own provider keys), Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
 
 ### Data Flow
 
@@ -119,13 +124,13 @@ Sources:
 
 ## LLM Models Settings Tab
 
-The `LLMModelsSettingsTab` focuses on configuring the LLM models used across the platform. It categorizes LLM usage into three main tiers: Auto, System, and Embeddings [frontend/components/settings/LLMModelsSettingsTab.tsx:1-8]().
+The `LLMModelsSettingsTab` (System Settings → System & Embeddings, for a system admin) holds the install's model defaults, in three tiers: the platform default for Auto, System, and Embeddings [frontend/components/settings/LLMModelsSettingsTab.tsx:1-8]().
 
 ### LLM Tiers
 
 This tab implements the PRD-136 specification, which consolidates 12 LLM configuration silos into three canonical tiers:
 
-1.  **Auto (`orchestrator_llm`)**: The "brain" for chat, user-facing reasoning, and planning. Configured in the top-level Orchestrator tab [frontend/components/settings/LLMModelsSettingsTab.tsx:40-41]().
+1.  **Auto (`orchestrator_llm`)**: The "brain" for chat, user-facing reasoning, and planning. This tab sets the install's default; a workspace that picks its own model for Auto does so in the Orchestrator tab or in Settings → Models [frontend/components/settings/LLMModelsSettingsTab.tsx:1-10]().
 2.  **System (`system_llm`)**: Used for all internal background workers, including codegraph, coordination, complexity routing, memory, document processing, RAG synthesis, NL2SQL, knowledge graph extraction, and chatbot scaffolding [frontend/components/settings/LLMModelsSettingsTab.tsx:39-40]().
 3.  **Embeddings (`embeddings`)**: Dedicated to vectorization for RAG, memory, and semantic search [frontend/components/settings/LLMModelsSettingsTab.tsx:41]().
 
@@ -133,36 +138,36 @@ Each tier shares a canonical schema for configuration parameters like `provider`
 
 ### Implementation Details
 
-The `LLMModelsSettingsTab` renders two `LLMTierCard` components, one for "System LLM" and one for "Embeddings" [frontend/components/settings/LLMModelsSettingsTab.tsx:45-65](). The "Auto" tier is configured in the `SystemLLMSettingsTab` (Orchestrator tab) [frontend/components/settings/LLMModelsSettingsTab.tsx:40-41]().
+The `LLMModelsSettingsTab` renders three `LLMTierCard` components: "Platform default for Auto", "System LLM" and "Embeddings" [frontend/components/settings/LLMModelsSettingsTab.tsx](). On the first two the model is the closed model field (`TierModelField`), which opens the model popup, so only a model the catalogue lists can be saved; a pick writes the card's `provider` and `model` rows together. The Embeddings card keeps its own controls [frontend/components/settings/tier-model-field.tsx]().
 
 The backend migration `prd136_collapse_llm_tiers.py` handles the consolidation of legacy LLM settings into these three tiers, preserving user-customized values and deleting orphaned rows [orchestrator/alembic/versions/prd136_collapse_llm_tiers.py:1-27]().
 
 Sources:
 * [frontend/components/settings/LLMModelsSettingsTab.tsx:1-8]()
-* [frontend/components/settings/LLMModelsSettingsTab.tsx:39-41]()
-* [frontend/components/settings/LLMModelsSettingsTab.tsx:45-65]()
+* [frontend/components/settings/LLMModelsSettingsTab.tsx]()
+* [frontend/components/settings/tier-model-field.tsx]()
 * [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97]()
 * [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]()
 * [orchestrator/alembic/versions/prd136_collapse_llm_tiers.py:1-27]()
 
-## System LLM (Orchestrator) Tab
+## Orchestrator Tab
 
-The `SystemLLMSettingsTab` (labeled "Orchestrator" in the UI) is a comprehensive configuration panel for the core orchestrator's behavior, expanding beyond just LLM settings to include "Soul & Personality," "Heartbeat," and "HARNESS" settings [frontend/components/settings/SystemLLMSettingsTab.tsx:1-11](). This tab configures the "Auto" agent, which is the default chat agent for each workspace and the single source of truth for the workspace's orchestrator LLM config, persona, and configuration [orchestrator/core/seeds/seed_auto_agent.py:5-8]().
+The Orchestrator tab is `SystemLLMSettingsTab.tsx`, a shell that composes four section components; the state lives in `use-orchestrator-settings.ts` [frontend/components/settings/SystemLLMSettingsTab.tsx:1-14](). The tab configures the "Auto" agent, which is the default chat agent for each workspace and the single source of truth for the workspace's orchestrator LLM config, persona, and configuration [orchestrator/core/seeds/seed_auto_agent.py:5-8]().
 
 ### Sections
 
-1.  **LLM Configuration**: Configures the LLM used by the orchestrator, including provider, model, temperature, and other parameters [frontend/components/settings/SystemLLMSettingsTab.tsx:6-7, frontend/components/settings/SystemLLMSettingsTab.tsx:46-57](). It leverages `useWorkspaceModels` to fetch available models and `useProviderRegistry` for LLM provider options [frontend/components/settings/SystemLLMSettingsTab.tsx:148-155]().
-2.  **Soul & Personality**: Defines the orchestrator's persona, including `personality_mode`, `custom_soul`, and `communication_style` [frontend/components/settings/SystemLLMSettingsTab.tsx:8-9, frontend/components/settings/SystemLLMSettingsTab.tsx:60-62]().
-    *   `PERSONALITY_PRESETS`: Predefined personality modes like "Friendly," "Professional," "Technical," and "Custom" [frontend/components/settings/SystemLLMSettingsTab.tsx:84-89]().
-    *   `COMMUNICATION_STYLES`: Options like "Concise," "Balanced," and "Detailed" [frontend/components/settings/SystemLLMSettingsTab.tsx:91-95]().
+1.  **LLM Configuration** (`orchestrator-llm-section.tsx`): Auto's model, its thinking level, sampling and the advanced performance settings. Auto's model is the closed model field (`AutoModelField`), which opens the model popup; a pick sets the pair `{ provider, model }` that the tab saves with `PUT /api/workspaces/current/orchestrator`. While Auto follows the install's default the field says so, and "Reset to this install's default" goes back to it [frontend/components/settings/orchestrator-llm-section.tsx:1-7](), [frontend/components/settings/auto-model-field.tsx:1-10]().
+2.  **Soul & Personality** (`orchestrator-soul-section.tsx`): Defines the orchestrator's persona, including `personality_mode`, `custom_soul`, and `communication_style`.
+    *   `PERSONALITY_PRESETS`: Predefined personality modes like "Friendly," "Professional," "Technical," and "Custom" [frontend/components/settings/orchestrator-settings-config.ts]().
+    *   `COMMUNICATION_STYLES`: Options like "Concise," "Balanced," and "Detailed" [frontend/components/settings/orchestrator-settings-config.ts]().
     *   The persona includes the "Manager's Doctrine," a compact set of principles for agent management, which is composed with the base personality voice [orchestrator/core/seeds/seed_auto_agent.py:63-80, orchestrator/core/seeds/seed_auto_agent.py:83-96](). This doctrine is tested to ensure it remains consistent across different parts of the codebase [orchestrator/tests/test_prd226_doctrine.py:106-125]().
-3.  **Heartbeat**: Configures the orchestrator's proactive monitoring, including `enabled` status, `interval_minutes`, `active_hours`, `timezone`, `checklist`, and `notification_channel` [frontend/components/settings/SystemLLMSettingsTab.tsx:9-10, frontend/components/settings/SystemLLMSettingsTab.tsx:67-76]().
-    *   `PROACTIVE_LEVELS`: Defines how proactive the heartbeat is, from "Silent" to "Fully Autonomous" [frontend/components/settings/SystemLLMSettingsTab.tsx:97-102]().
-4.  **HARNESS — Self-Optimizing Organization Loop**: Configures the HARNESS system, including `enabled` status, `schedule`, and `mode` [frontend/components/settings/SystemLLMSettingsTab.tsx:10-11, frontend/components/settings/SystemLLMSettingsTab.tsx:77-80]().
+3.  **Heartbeat** (`orchestrator-heartbeat-section.tsx`): Configures the orchestrator's proactive monitoring, including `enabled` status, `interval_minutes`, `active_hours`, `timezone`, `checklist`, and `notification_channel`.
+    *   `PROACTIVE_LEVELS`: Defines how proactive the heartbeat is, from "Silent" to "Fully Autonomous" [frontend/components/settings/orchestrator-settings-config.ts]().
+4.  **HARNESS — Self-Optimizing Organization Loop** (`harness-settings-section.tsx`): Configures the HARNESS system, including `enabled` status, `schedule`, and `mode`.
 
 ### Orchestrator Configuration Data Flow
 
-The orchestrator's configuration (`orchConfig`) is loaded from `workspace.settings.orchestrator` and the "Auto" agent's settings. Changes are saved back to these locations [frontend/components/settings/SystemLLMSettingsTab.tsx:131-133](). The `_PERSONALITY_BASE_VOICES` are defined in `seed_auto_agent.py` to avoid import cycles and ensure a single source of truth for personality presets [orchestrator/core/seeds/seed_auto_agent.py:117-128]().
+The orchestrator's configuration (`orchConfig`) is loaded from `workspace.settings.orchestrator` and the "Auto" agent's settings, and saved back there (`useOrchestratorConfig`, `useOrchestratorSave`) [frontend/components/settings/use-orchestrator-settings.ts](). The `_PERSONALITY_BASE_VOICES` are defined in `seed_auto_agent.py` to avoid import cycles and ensure a single source of truth for personality presets [orchestrator/core/seeds/seed_auto_agent.py:117-128]().
 
 ```mermaid
 graph TD
@@ -171,8 +176,8 @@ graph TD
     A --> D[Heartbeat]
     A --> E[HARNESS]
 
-    B --> F[useWorkspaceModels]
-    B --> G[useProviderRegistry]
+    B --> F[AutoModelField]
+    F --> G[Model popup: GET /api/marketplace/llm/catalog]
     C --> H[PERSONALITY_PRESETS]
     C --> I[COMMUNICATION_STYLES]
     C --> J[compose_persona_with_doctrine]
@@ -190,25 +195,15 @@ graph TD
 **Orchestrator Settings Data Flow**
 
 Sources:
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:1-11]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:6-7]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:8-9]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:9-10]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:10-11]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:46-57]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:60-62]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:67-76]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:77-80]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:84-89]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:91-95]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:97-102]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:131-133]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:148-155]()
+* [frontend/components/settings/SystemLLMSettingsTab.tsx:1-14]()
+* [frontend/components/settings/orchestrator-llm-section.tsx:1-7]()
+* [frontend/components/settings/auto-model-field.tsx:1-10]()
+* [frontend/components/settings/orchestrator-settings-config.ts]()
+* [frontend/components/settings/use-orchestrator-settings.ts]()
 * [orchestrator/core/seeds/seed_auto_agent.py:5-8]()
 * [orchestrator/core/seeds/seed_auto_agent.py:63-80]()
 * [orchestrator/core/seeds/seed_auto_agent.py:83-96]()
 * [orchestrator/core/seeds/seed_auto_agent.py:117-128]()
-* [orchestrator/tests/test_prd226_doctrine.py:106-125]()
 
 ## Credentials Tab
 
@@ -216,7 +211,7 @@ The `CredentialsTab` (implemented by `CredentialsTab` component) provides an int
 
 ### Implementation Details
 
-The `CredentialsTab` component is responsible for displaying, adding, editing, and deleting credentials. It interacts with backend APIs to securely store and retrieve these sensitive values. The system supports a 3-tier API key resolution mechanism: BYOK (Bring Your Own Key), credential store, and environment variables [5.6. LLM Provider Management]().
+The `CredentialsTab` component is responsible for displaying, adding, editing, and deleting credentials. It interacts with backend APIs to securely store and retrieve these sensitive values. A model call finds its key in this order: the workspace's own key from Settings → Models while that provider's "use my key" switch is on, then the install's keys (the operator workspace's key, the credential store, the environment, the pod's cloud role) [5.6. LLM Provider Management]().
 
 Sources:
 * [frontend/components/settings/SettingsPanel.tsx:49]()
@@ -286,15 +281,38 @@ Sources:
 
 The full key is shown once, when it is created, and creating one needs step-up.
 
+A server key can be given the models a request through it may ask a lean agent for (PRD-287 US-408): "Models a request may ask for" in the create form opens the several-at-once model form and sends `model_allow_list`. The keys table shows each server key's count ("None" when it names none), and an owner or admin can change the list afterwards with "Edit allowed models", which saves through `PATCH /api/api-keys/{key_id}` under the same step-up as creating a key. A lean agent's own list is on its Model tab, under the runtime profile.
+
 Sources:
 * [frontend/components/settings/ApiKeyManager.tsx]()
 * [frontend/components/settings/api-keys/]()
 
-## Model keys Tab
+## Models Tab
 
-`ApiKeysSettingsTab` holds the person's own model-provider keys (BYOK): OpenRouter, Anthropic, OpenAI and the other providers in the registry. A toggle per provider chooses which key chat and agents use. It is in both editions, at `/settings?tab=model-keys`. The platform's own provider keys are under System Settings → API Keys, for admins.
+`ModelsTab` (PRD-287 §4.5) is at `/settings?tab=models` in both editions; an old `/settings?tab=model-keys` link lands there and the address is rewritten (`MOVED_SETTINGS_TABS` in `use-settings-tab.ts`). Top to bottom:
+
+1. **Header**: how many models this workspace can use, from how many providers (the catalogue's `provider_groups`). A system admin also sees when the list was last updated and **Update list**, which refreshes each provider's list in turn (`POST /api/marketplace/llm/sync/{provider}`).
+2. **Agents that cannot run** (US-405, §4.7), drawn only when `GET /api/models/agents/cannot-run` lists at least one. Each row gives the agent's name (Auto as "Auto"), its model and provider, the server's sentence for why (no key, key refused, retired, outside the limit), and the fix: **Move to <model>** when the read offers one, which posts that one agent to `POST /api/models/agents/move` with `"to": "fix"`; otherwise the sentence's own way out. A row whose key is missing or refused links to that provider's block under Providers (`#model-provider-<provider>`). Someone who may not change agents (`agents:update`: owner, admin, editor) reads the rows with no buttons; Auto's fix is offered only to an owner or admin. A move the server refused shows its reason on the row. Below the rows, quietly, the agents running through a fallback, each with the server's sentence ("running through OpenRouter (no OpenAI key)"). A failed read is one plain line.
+3. **Default model**: the model Auto runs on, in the closed model field, with "Reset to this install's default". It reads and saves the same setting as Auto's settings (`PUT /api/workspaces/current/orchestrator`); an editor or member sees it and cannot change it.
+4. **Providers** (`ApiKeysSettingsTab`): one block per provider with how many of its models the workspace can use, who pays, the state of the workspace's own key and its saved endpoint or address (for key managers), then the key row (masked key, "use my key", Test, Delete, your own model server's Models). Bedrock's block says which region the install's Bedrock calls go to. An owner or admin gets **Add key** and **Replace**: Replace saves the new key, and deletes the old one only after the new one passes; a new key that fails is removed and the old one kept. Azure OpenAI adds "Your deployments" (on the workspace's own Azure key) and, for a system admin, "This install's deployments". Where the install keeps keys to itself, nobody is offered a key and the card says so. The platform's own provider keys stay under System Settings → API Keys, for admins.
+5. **Limit this workspace to chosen models** (US-401, D2): a switch, one sentence on what it does, and while it is on, the list (each model's name, the provider that serves it and who pays). It reads `GET /api/models/limit/models`. An owner or admin switches it and changes the list; anyone else sees whether it is on and the list, with no switch and no buttons.
+   - Switching it on asks `PUT /api/models/limit/switch` without `confirm` first, and shows the answer's preview in a dialog: the agents that would stop, by name and model, and a tick box to move them to the workspace's default (or the route's sentence when no move can be offered), then how the list starts (the models the workspace had already added). Only **Switch the limit on** sends `confirm`, with `move_agents` as ticked. Switching it off is one plain confirm.
+   - **Remove** on a model previews and confirms the same way (`POST /api/models/limit/models/remove`).
+   - **Add models** opens the several-at-once form over every model the workspace can see, leaving out those already on the list; a model outside the limit can be ticked there. It sends `POST /api/models/limit/models`.
+   - Every change reads the limit and the model catalogue again, so the popup and All models follow. A route's refusal is shown in its own sentence. The popup's footer links here (`/settings?tab=models#model-limit`).
+6. **All models**: the model popup's list and details, to read and search; `?model=<provider>:<model id>` (or a bare model id) opens that model.
+
+**After a key is saved or tested** (US-402, US-403, R16): the same result wherever a key passes: Add key and Replace here, Test (in a dialog), the key form inside the model popup, and the shared key card (onboarding, the trial-ended banner and Auto's card in chat). When the answer's `auto_move` says Auto moved, one line reads "Auto now runs on <model> (<provider>)."; when Auto still cannot run and was not moved (`no_suggested_model`, `refused`, `failed`), the answer's own reason. When `agents_to_move` lists agents, they are named with their models, with how many more when the answer counts more, and one button, **Move them too**, posts their ids with `"to": "default"` and then shows who moved and who did not, each with why. Nothing moves before the press. The form or dialog stays open on the result until **Done**; with nothing to say it closes as before. Every key save, test and move reads the catalogue, the agents that cannot run, the agents' own queries and Auto's model again.
+
+**The key card** (PRD-287 D12, US-502): one component, `components/models/key-card/key-card.tsx` (`KeyCard`), in every edition. Told a provider, it is the masked key entry for that provider with one line of context; not told one, it is the power-up (OpenRouter recommended, the other providers beneath it, Settings, "Maybe later"). It is built from the key form's fields (`api-key-fields.tsx`: a password field with autocomplete off, the address where the provider's key carries one, an Anthropic workspace) and saves through `use-add-api-key.ts`, so a passing key shows the provider's check and the follow-up above in place of the form, and a refused key keeps the form with the provider's own words. The key lives only in the form's state and the one `POST /api/keys` body: the field is cleared when the save answers, and the save is dropped from react-query's mutation cache. Three callers draw it:
+
+- **Onboarding** (`onboarding/power-up-card.tsx`, `PowerUpCard`) at the `powerup` stage, and the **trial-ended banner** (`onboarding/trial-exhausted-banner.tsx`), which embeds `PowerUpCard`. Both are hosted-only, so `PowerUpCard` keeps the `isSaaS` gate; a key that passed reads the workspace again.
+- **Auto in chat**: a reply's `model_key@1` parts (`{provider, label, needs_address, reason}`; never a key), read with the other turn parts in `lib/chat/turn-parts.ts` (`modelKeysOfMessage`: live from the `turn_parts` frame, else the saved parts; a part with no provider slug is not drawn, each provider once), go through `MessageWithReceipts` to `ThreadCards`, which draws `components/proactive/thread-model-keys.tsx` right after the connect cards: one card per provider, in order, fixed to it, with the part's reason. An owner or admin gets the form; anyone else reads "Ask an owner or admin to add a key for <label>."; where the install keeps keys to itself (D14) the card says its administrator sets the keys. A provider whose key works (the catalogue's `provider_groups`, read through the Models tab's `useModelsSummary`) reads "<label> has a key that works." with no form. None on a read-only chat. A theme's `cards.ReplyExtras` draws the same cards; no `ReplyExtraKind` names them yet.
 
 Sources:
+* [frontend/components/settings/models/models-tab.tsx]()
+* [frontend/components/settings/models/limit/]()
+* [frontend/components/settings/models/agents/]()
 * [frontend/components/settings/ApiKeysSettingsTab.tsx]()
 
 ## Session Mode Tab

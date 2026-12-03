@@ -284,8 +284,10 @@ _PLATFORM_KEYWORDS = {
     "platform_list_llms": [
         "what models", "available models", "list llms", "list models",
         "what llms", "cheapest model", "show models",
-        "openrouter models",
+        "openrouter models", "models i can use", "what would a key add",
+        "my models", "what models do i have",
     ],
+    "platform_show_key_card": ["key card", "add a key", "add my key", "add a model key"],  # PRD-287 US-501
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",
@@ -405,10 +407,6 @@ _PLATFORM_KEYWORDS = {
         "my skills", "workspace skills", "enabled skills",
         "installed skills", "what skills do i have",
     ],
-    "platform_list_workspace_models": [
-        "my models", "workspace models", "installed models",
-        "what models do i have", "enabled models",
-    ],
     "platform_install_plugin": [
         "install plugin", "enable plugin", "add plugin",
         "activate plugin",
@@ -437,10 +435,6 @@ _PLATFORM_KEYWORDS = {
     "platform_delete_workspace_skill": [
         "delete skill", "remove skill", "drop skill",
         "delete workspace skill", "remove my skill",
-    ],
-    "platform_install_model": [
-        "install model", "enable model", "add model",
-        "activate model",
     ],
     # Agent assignment (PRD-71)
     "platform_assign_tool_to_agent": [

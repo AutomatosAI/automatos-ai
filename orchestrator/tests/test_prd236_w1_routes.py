@@ -11,7 +11,7 @@ NVIDIA list is stubbed at the httpx boundary. What is pinned:
   (alias-aware), prices the route at zero, skips non-chat ids, records a job;
 - `check_model_for_agent` judges the tagged route only;
 - `UsageTracker` prices the route that served the call;
-- `installed-ids` returns per-route keys; the manifest lists the new endpoints.
+- the manifest lists the catalogue and sync endpoints (PRD-287 US-306 deleted `installed-ids`).
 """
 from __future__ import annotations
 
@@ -97,6 +97,10 @@ class _Q:
             for k, v in values.items():
                 setattr(r, k, v)
         return len(self._rows)
+
+    def with_for_update(self):
+        """PRD-287 US-406: the routes about to be retired are locked first (a no-op in memory)."""
+        return self
 
     def join(self, *_a, **_k):
         return self
@@ -490,10 +494,14 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # ix_messages_chat_created on messages (chat_id, created_at, id); the guard follows it.
     chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
     assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
-    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto the chat index revision —
+    # 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto the messages chat
+    # index — user_api_keys.check_tried_at; the guard follows it.
+    key_tried = (versions / "prd287_w4_key_tried_at_20261203.py").read_text()
+    assert 'down_revision = "messages_chat_created_index_20261203"' in key_tried
+    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto PRD-287 Wave 4's revision —
     # chat_members.muted and the push-type CHECK widened to room_mention; the guard follows it.
     room_mute = (versions / "prd289_w4_room_mute_20261203.py").read_text()
-    assert 'down_revision = "messages_chat_created_index_20261203"' in room_mute
+    assert 'down_revision = "prd287_w4_key_tried_at_20261203"' in room_mute
     assert 'EXPECTED_HEAD = "prd289_w4_room_mute_20261203"' in guard
 
 
@@ -545,42 +553,18 @@ def test_model_to_out_labels_the_route_free_and_missing_key():
 
     nv = _row(id=2, serving_provider="nvidia", sourcing="hosted_open",
               input_cost_per_1k_tokens=0, output_cost_per_1k_tokens=0)
-    out = _model_to_out(nv, installed_row_ids={2}, available_providers={"openrouter"})
+    out = _model_to_out(nv, available_providers={"openrouter"})
     assert out.serving_provider == "nvidia" and out.serving_provider_label == "NVIDIA"
     assert out.route_label == "Kimi K3 · NVIDIA"
     assert out.vendor == "moonshotai" and out.provider == "moonshotai"
     assert out.is_free and out.price_tier == "free"
-    assert out.is_installed is True
     assert out.key_available is False
+    assert not hasattr(out, "is_installed") and not hasattr(out, "install_count")  # PRD-287 §4.3
     assert "trial" in (out.terms_note or "").lower()
 
-    orr = _model_to_out(_row(), installed_row_ids=set(), available_providers={"openrouter"})
+    orr = _model_to_out(_row(), available_providers={"openrouter"})
     assert orr.route_label == "Kimi K3 · OpenRouter" and not orr.is_free
-    assert orr.price_tier == "mid" and orr.key_available is True and orr.is_installed is False
-
-
-def test_installed_ids_returns_route_keys():
-    import api.llm_marketplace as mp
-
-    class _WSQ:
-        def __init__(self, rows):
-            self.rows = rows
-        def filter(self, *a):
-            return self
-        def all(self):
-            return self.rows
-
-    class _DB:
-        def query(self, *cols):
-            # first call: WorkspaceModel.model_id ; second: (serving_provider, model_id)
-            if len(cols) == 1:
-                return _WSQ([(1,), (2,)])
-            return _WSQ([("openrouter", "moonshotai/kimi-k3"), ("nvidia", "moonshotai/kimi-k3")])
-
-    ctx = SimpleNamespace(workspace_id=uuid4())
-    payload = mp.get_installed_ids(ctx=ctx, db=_DB())
-    assert payload["model_ids"] == ["moonshotai/kimi-k3"]
-    assert payload["routes"] == ["nvidia:moonshotai/kimi-k3", "openrouter:moonshotai/kimi-k3"]
+    assert orr.price_tier == "mid" and orr.key_available is True
 
 
 # --------------------------------------------------------------------------- #

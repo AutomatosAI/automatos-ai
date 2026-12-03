@@ -39,6 +39,7 @@ import api.marketplace as marketplace_api
 import core.auth.workspace_permission as permission_mod
 import core.models  # noqa: F401  (registers every table the foreign keys name)
 import services.agent_quota as agent_quota
+import services.provider_access as provider_access
 from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -485,6 +486,9 @@ def test_an_agent_ref_resolves_only_to_an_approved_marketplace_row(db):
 def test_install_item_clones_the_cloud_row_with_its_tools_skills_model_and_plugin(db, monkeypatch):
     monkeypatch.setattr(permission_mod, "resolve_workspace_role", lambda db, ctx: "owner")
     monkeypatch.setattr(agent_quota, "require_agent_room", lambda db, workspace_id: None)
+    # The workspace can call OpenRouter, so the copy takes the template's model (PRD-287 US-404).
+    monkeypatch.setattr(provider_access, "workspace_provider_access", lambda _db, _ws: {
+        "openrouter": provider_access.ProviderAccess("openrouter", True, pays=provider_access.PAYS_INSTALL_KEY)})
     tag = uuid.uuid4().hex[:10]
     bundle = _bundle(tag)
     held = _hold_everything(db, bundle)
@@ -504,14 +508,16 @@ def test_install_item_clones_the_cloud_row_with_its_tools_skills_model_and_plugi
     assert made.owner_type == "workspace" and made.version == cloud.version == local_version("1.0.0", revision_of(bundle))
     assert made.persona_id == held["persona"] and made.custom_persona_prompt == cloud.custom_persona_prompt
     assert made.model_config["model_id"] == bundle["agent"]["model"]["modelId"]
+    [answered] = [d for d in answer.json()["installed_dependencies"] if d["type"] == "model"]
+    assert answered["code"] == "template_model" and answered["message"] in answer.json()["message"]
     assert sorted(_skill_ids(db, made.id)) == sorted(held["skills"])
     assert _apps(db, made.id) == APPS and _plugin_ids(db, made.id) == [held["plugin"]]
     runtime = db.execute(sa.text("SELECT app_name FROM agent_app_assignments WHERE agent_id = :id"), {"id": made.id})
     assert sorted(r[0] for r in runtime) == APPS
-    installed = db.execute(
-        sa.text("SELECT count(*) FROM workspace_models WHERE workspace_id = CAST(:ws AS uuid) AND model_id = :m"),
-        {"ws": str(ws), "m": held["model"]},
+    installed = db.execute(  # no installer adds a workspace_models row (PRD-287 US-404, D10)
+        sa.text("SELECT count(*) FROM workspace_models WHERE workspace_id = CAST(:ws AS uuid)"),
+        {"ws": str(ws)},
     ).scalar()
-    assert installed == 1
+    assert installed == 0
     # The install reads the Cloud row's rows and changes only its install count.
     assert _snapshot(db, row.id)[1:] == (cloud_skills, cloud_tools, cloud_plugins) and cloud.install_count == 1

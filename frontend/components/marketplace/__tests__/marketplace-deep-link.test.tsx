@@ -58,22 +58,12 @@ vi.mock('@/components/marketplace/marketplace-plugin-detail-modal', () => ({
       </div>
     ) : null,
 }))
-vi.mock('@/components/marketplace/llm-model-detail-modal', () => ({
-  LLMModelDetailModal: (props: { model: { model_id: string } | null; open: boolean; onOpenChange: (open: boolean) => void }) =>
-    props.open && props.model ? (
-      <div data-testid="llm-modal">
-        {props.model.model_id}
-        <CloseButton onClose={() => props.onOpenChange(false)} />
-      </div>
-    ) : null,
-}))
 
 import { MarketplaceDeepLink } from '../deep-link/marketplace-deep-link'
 import { COULD_NOT_OPEN } from '../deep-link/deep-link-openers'
 
 const WORKSPACE = 'ws-1'
 const PLUGIN_ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
-const FREE_ROUTE = 'meta-llama/llama-3.1-70b:free'
 
 /** The member routes the tabs call, as the server answers them; anything else is a 404. */
 function answer(path: string): unknown {
@@ -90,15 +80,6 @@ function answer(path: string): unknown {
       return { id: PLUGIN_ID, name: 'Linear' }
     case `/api/workspaces/${WORKSPACE}/plugins`:
       return { items: [] }
-    case '/api/marketplace/llm/catalog':
-      return query.get('provider') === 'openrouter'
-        ? {
-            models: [
-              { model_id: 'meta-llama/llama-3.1-70b', serving_provider: 'openrouter', provider: 'meta-llama' },
-              { model_id: FREE_ROUTE, serving_provider: 'openrouter', provider: 'meta-llama' },
-            ],
-          }
-        : { models: [] }
     default:
       return undefined
   }
@@ -127,7 +108,7 @@ async function settle() {
   }
 }
 
-const MODALS = ['item-modal', 'package-modal', 'plugin-modal', 'llm-modal']
+const MODALS = ['item-modal', 'package-modal', 'plugin-modal']
 
 function expectNoModal() {
   for (const id of MODALS) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
@@ -159,21 +140,11 @@ describe('each tab’s item opens its modal', () => {
     ['playbooks', '7', 'item-modal', 'recipe 7'],
     ['packages', 'growth-kit', 'package-modal', 'growth-kit'],
     ['plugins', PLUGIN_ID, 'plugin-modal', `${PLUGIN_ID} not enabled`],
-    ['llms', `openrouter:${FREE_ROUTE}`, 'llm-modal', FREE_ROUTE],
   ])('?tab=%s&item=%s opens %s on it', async (tab, item, modal, shown) => {
     renderLink({ tab, item, add: '1' })
 
     expect(await screen.findByTestId(modal)).toHaveTextContent(shown)
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('reads an LLM route through the LLMs tab’s catalogue read, its key split and encoded', async () => {
-    renderLink({ tab: 'llms', item: `openrouter:${FREE_ROUTE}`, add: '1' })
-    await screen.findByTestId('llm-modal')
-
-    expect(api.get.mock.calls.map(([path]) => path)).toEqual([
-      '/api/marketplace/llm/catalog?provider=openrouter&search=meta-llama%2Fllama-3.1-70b%3Afree&limit=200',
-    ])
   })
 
   it('opens on the item alone, without add=1 (a shared link)', async () => {
@@ -208,8 +179,6 @@ const UNOPENED: readonly UnopenedCase[] = [
   { name: 'a package key with a path in it', tab: 'packages', item: '../admin', asked: false },
   { name: 'a plugin key that is not a UUID', tab: 'plugins', item: '../../admin/plugins', asked: false },
   { name: 'a plugin that is not listed', tab: 'plugins', item: '11111111-2222-4333-8444-555555555555', asked: true },
-  { name: 'an LLM key that is not a route', tab: 'llms', item: 'gpt-4o', asked: false },
-  { name: 'an LLM route the catalogue does not hold', tab: 'llms', item: 'openrouter:not/here', asked: true },
 ]
 
 interface UnreadCase {
@@ -224,6 +193,8 @@ const UNREAD: readonly UnreadCase[] = [
   { name: 'an overlong item', link: { tab: 'packages', item: 'a'.repeat(257), add: '1' } },
   // PRD-286 W2 (D1): app/marketplace/page.tsx sends an old Applications link to Tools & Integrations.
   { name: 'an old Applications link', link: { tab: 'tools', item: 'github', add: '1' } },
+  // PRD-287 (D4): the page sends an old LLMs link to Settings → Models.
+  { name: 'an old LLMs link', link: { tab: 'llms', item: 'openrouter:meta-llama/llama-3.1-70b:free', add: '1' } },
 ]
 
 describe('what opens nothing', () => {
@@ -259,7 +230,6 @@ describe('closing the modal', () => {
     ['agents', '12', 'item-modal'],
     ['packages', 'growth-kit', 'package-modal'],
     ['plugins', PLUGIN_ID, 'plugin-modal'],
-    ['llms', `openrouter:${FREE_ROUTE}`, 'llm-modal'],
   ])('strips item and add from a ?tab=%s link, the tab kept', async (tab, item, modal) => {
     renderLink({ tab, item, add: '1' })
     fireEvent.click(await screen.findByRole('button', { name: 'Close' }))

@@ -258,10 +258,6 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
           <MarketplacePlaybooksTab searchQuery={searchQuery} />
         </TabsContent>
 
-        <TabsContent value="llms" className="mt-0">
-          <tabs.Llms searchQuery={searchQuery} />
-        </TabsContent>
-
         <TabsContent value="capabilities" className="mt-0">
           <CapabilitiesTab searchQuery={searchQuery} workspaceId={workspaceId} initialSubTab={opened.capability} />
         </TabsContent>

@@ -15,6 +15,9 @@ vi.mock('@/hooks/use-workspace', () => ({
   useWorkspace: () => ({ workspaceId: 'ws-test', loading: false, error: null }),
 }))
 
+// The closed model field has its own tests (components/models/__tests__).
+vi.mock('@/components/models/model-field', async () => ({ ModelField: (await import('./model-field-stub')).ModelFieldStub }))
+
 // Stub Radix Select with a plain native <select> so option lists, values,
 // disabled state, and change events are directly inspectable in jsdom.
 vi.mock('@/components/ui/select', () => ({
@@ -70,6 +73,7 @@ import {
 } from '@/lib/api/model-policy'
 import { resetModelPolicyCache } from '@/hooks/use-model-policy'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
+import { PICK_BUTTON, stubPick } from './model-field-stub'
 
 function setting(category: string, key: string, value: string, valueType = 'string'): SystemSetting {
   return {
@@ -217,12 +221,48 @@ describe('LLMTierCard — the stored embedding provider stays visible (PRD-285 D
   })
 })
 
+describe('LLMTierCard — the install defaults draw the closed field (PRD-287 US-303)', () => {
+  it.each([
+    ['orchestrator_llm', 'auto'],
+    ['system_llm', 'list'],
+  ] as const)('%s offers no provider list and no box to type a model id into', async (category, purpose) => {
+    api.get.mockRejectedValue(new Error('404'))
+    stubPick.current = { model_id: 'anthropic/claude-sonnet-5.5', provider: 'openrouter' }
+    const onSave = vi.fn()
+    render(
+      <LLMTierCard
+        category={category}
+        title="Default"
+        description="Default model"
+        icon={Bot}
+        settings={[setting(category, 'provider', 'openai'), setting(category, 'model', 'gpt-6.2-sol')]}
+        onSave={onSave}
+        onReset={vi.fn()}
+        saving={false}
+        modelPolicy={UNLOCKED_MODEL_POLICY}
+      />,
+    )
+
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-purpose', purpose)
+    await waitFor(() => expect(screen.getByTestId('model-field-value')).toHaveTextContent('gpt-6.2-sol|openai'))
+    expect(screen.queryByTestId(`select-${category}_provider`)).toBeNull()
+    expect(document.getElementById(`${category}_model`)).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByText('local')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: PICK_BUTTON }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    expect(onSave).toHaveBeenCalledWith({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' })
+  })
+})
+
 describe('LLMTierCard — locked-mode UX (US-302)', () => {
-  it('filters chat/system provider & model pickers and shows the read-only notice from /api/models/policy', async () => {
+  it('shows the read-only notice from /api/models/policy and saves a pick on the locked provider', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === MODEL_POLICY_PATH) return LOCKED_BEDROCK_POLICY
       throw new Error(`unmocked ${path}`)
     })
+    stubPick.current = { model_id: 'eu.anthropic.claude-haiku-4-5-20251001-v1:0', provider: 'bedrock' }
     const onSave = vi.fn()
     const settings = [
       setting('orchestrator_llm', 'provider', 'bedrock'),
@@ -245,17 +285,10 @@ describe('LLMTierCard — locked-mode UX (US-302)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     })
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|bedrock')
 
-    const providerSelect = screen.getByTestId('select-orchestrator_llm_provider') as HTMLSelectElement
-    expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual(['bedrock'])
-    expect(providerSelect.disabled).toBe(true)
-
-    const modelSelect = screen.getByTestId('select-orchestrator_llm_model') as HTMLSelectElement
-    expect(Array.from(modelSelect.options).map((o) => o.value)).toEqual(LOCKED_BEDROCK_POLICY.allowed_models)
-    expect(modelSelect.disabled).toBe(false)
-
-    fireEvent.change(modelSelect, { target: { value: 'eu.anthropic.claude-haiku-4-5-20251001-v1:0' } })
-    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    fireEvent.click(screen.getByRole('button', { name: PICK_BUTTON }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     expect(onSave).toHaveBeenCalledWith({
       provider: 'bedrock',
       model: 'eu.anthropic.claude-haiku-4-5-20251001-v1:0',
@@ -298,18 +331,16 @@ describe('LLMTierCard — locked-mode UX (US-302)', () => {
 })
 
 describe('OrchestratorLLMSection — locked-mode UX (US-302)', () => {
-  it('filters providers to locked provider, hides Local Model, and offers allowed models', async () => {
-    const { OrchestratorLLMSection, useOrchestratorModelOptions } = await import('../orchestrator-llm-section')
+  it('shows the notice and Auto\'s closed field, with no provider list and no Local Model', async () => {
+    const { OrchestratorLLMSection } = await import('../orchestrator-llm-section')
     const { fallbackOrchestratorConfig } = await import('../orchestrator-settings-config')
     api.get.mockImplementation(async (path: string) => {
       if (path === MODEL_POLICY_PATH) return LOCKED_BEDROCK_POLICY
-      if (path === '/api/marketplace/llm/installed') return []
       throw new Error(`unmocked ${path}`)
     })
 
-    const baseConfig = fallbackOrchestratorConfig()
     const lockedConfig = {
-      ...baseConfig,
+      ...fallbackOrchestratorConfig(),
       llm: {
         provider: 'bedrock',
         model_id: 'amazon.nova-lite-v1:0',
@@ -320,48 +351,34 @@ describe('OrchestratorLLMSection — locked-mode UX (US-302)', () => {
         presence_penalty: 0.0,
         stop: null,
         timeout: 180,
-        fallback_model_id: null,
       },
     }
-    function Harness() {
-      const modelOptions = useOrchestratorModelOptions('bedrock')
-      return (
-        <OrchestratorLLMSection
-          orchConfig={lockedConfig}
-          modelOptions={modelOptions}
-          formData={{}}
-          saving={false}
-          onLLMChange={vi.fn()}
-          onOrchChange={vi.fn()}
-          onInputChange={vi.fn()}
-          onSave={vi.fn()}
-          onReset={vi.fn()}
-        />
-      )
-    }
-
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <QueryClientProvider client={queryClient}>
-        <Harness />
-      </QueryClientProvider>,
+      <OrchestratorLLMSection
+        orchConfig={lockedConfig}
+        formData={{}}
+        saving={false}
+        onLLMChange={vi.fn()}
+        onLLMPatch={vi.fn()}
+        onOrchChange={vi.fn()}
+        onInputChange={vi.fn()}
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+      />,
     )
 
     await waitFor(() => {
       expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     })
-
-    const selects = screen.getAllByTestId('select') as HTMLSelectElement[]
-    const providerSelect = selects[0]
-    const modelSelect = selects[1]
-    expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual(['bedrock'])
-    expect(providerSelect.disabled).toBe(true)
-    expect(Array.from(modelSelect.options).map((o) => o.value)).toEqual(LOCKED_BEDROCK_POLICY.allowed_models)
+    expect(screen.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(screen.getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|bedrock')
+    expect(screen.queryByText('Local Model')).toBeNull()
+    expect(screen.queryByText('LLM Provider')).toBeNull()
   })
 })
 
 describe('ApiKeysSettingsTab — locked-mode BYOK UX (US-302)', () => {
-  it('shows locked notice, filters providers to locked provider, and disables Add API Key', async () => {
+  it('shows locked notice, filters providers to locked provider, and offers no Add key (PRD-287: one per provider)', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === MODEL_POLICY_PATH) return LOCKED_BEDROCK_POLICY
       if (path === '/api/keys') return []
@@ -381,8 +398,8 @@ describe('ApiKeysSettingsTab — locked-mode BYOK UX (US-302)', () => {
       expect(screen.getByTestId('model-policy-locked-notice')).toHaveTextContent(MODEL_POLICY_LOCKED_NOTICE)
     })
 
-    expect(screen.getByRole('button', { name: /add api key/i })).toBeDisabled()
-    expect(screen.getByText('AWS Bedrock')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('AWS Bedrock')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /add a key for/i })).toBeNull()
     expect(screen.queryByText('OpenAI')).toBeNull()
   })
 })

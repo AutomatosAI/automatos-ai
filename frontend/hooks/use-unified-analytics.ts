@@ -863,7 +863,6 @@ interface ModelComparisonItem {
   input_cost_per_1k: number | null
   output_cost_per_1k: number | null
   context_window: number | null
-  capabilities: Record<string, any>
   total_requests: number
   total_tokens: number
   total_cost: number

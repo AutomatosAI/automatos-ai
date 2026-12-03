@@ -38,7 +38,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_assign_tool_to_agent", "platform_unassign_tool_from_agent", "platform_assign_plugin_to_agent",
     "platform_assign_skill_to_agent", "platform_unassign_skill_from_agent", "platform_install_plugin",
     "platform_uninstall_plugin", "platform_install_skill", "platform_install_marketplace_agent",
-    "platform_install_package", "platform_install_model", "platform_connect_channel", "platform_revoke_api_key",
+    "platform_install_package", "platform_connect_channel", "platform_revoke_api_key",
     "platform_create_task", "platform_assign_task", "platform_create_mission", "platform_schedule_task",
     "platform_schedule_playbook", "platform_update_system_setting", "platform_update_workspace_settings",
     "platform_update_brand_kit", "platform_propose_brand_kit", "platform_save_approved_brand_kit",

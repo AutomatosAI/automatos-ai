@@ -15,18 +15,13 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/agents/agent-status-control-modal.tsx](frontend/components/agents/agent-status-control-modal.tsx)
 - [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/agents/create-skill-modal.tsx](frontend/components/agents/create-skill-modal.tsx)
-- [frontend/components/agents/model-selector.tsx](frontend/components/agents/model-selector.tsx)
 - [frontend/components/agents/skill-configuration-modal.tsx](frontend/components/agents/skill-configuration-modal.tsx)
 - [frontend/components/documents/document-management.tsx](frontend/components/documents/document-management.tsx)
-- [frontend/components/marketplace/llm-model-card.tsx](frontend/components/marketplace/llm-model-card.tsx)
-- [frontend/components/marketplace/llm-model-detail-modal.tsx](frontend/components/marketplace/llm-model-detail-modal.tsx)
-- [frontend/components/marketplace/marketplace-llms-tab.tsx](frontend/components/marketplace/marketplace-llms-tab.tsx)
 - [frontend/components/tools/tools-dashboard.tsx](frontend/components/tools/tools-dashboard.tsx)
 - [frontend/components/workflows/active-workflows-panel.tsx](frontend/components/workflows/active-workflows-panel.tsx)
 - [frontend/components/workflows/workflow-management.tsx](frontend/components/workflows/workflow-management.tsx)
 - [frontend/hooks/use-agent-api.ts](frontend/hooks/use-agent-api.ts)
 - [frontend/hooks/use-model-api.ts](frontend/hooks/use-model-api.ts)
-- [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
 - [frontend/lib/__tests__/socials-media-lane.test.ts](frontend/lib/__tests__/socials-media-lane.test.ts)
 - [frontend/lib/agent-constants.ts](frontend/lib/agent-constants.ts)
 - [orchestrator/alembic/versions/add_job_title_to_agents.py](orchestrator/alembic/versions/add_job_title_to_agents.py)
@@ -34,7 +29,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/api/agents.py](orchestrator/api/agents.py)
 - [orchestrator/api/llm_analytics.py](orchestrator/api/llm_analytics.py)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
-- [orchestrator/api/openrouter_marketplace.py](orchestrator/api/openrouter_marketplace.py)
 - [orchestrator/core/database/migrations/042_openrouter_models_cache.sql](orchestrator/core/database/migrations/042_openrouter_models_cache.sql)
 - [orchestrator/core/llm/anthropic_ids.py](orchestrator/core/llm/anthropic_ids.py)
 - [orchestrator/core/llm/openrouter_analytics.py](orchestrator/core/llm/openrouter_analytics.py)
@@ -139,29 +133,17 @@ The REST router is mounted at `/api/agents`, but the supplied backend excerpt do
 
 The frontend exposes the user-facing flow through hooks: `AgentManagement` loads agent lists, statistics, and types; `CreateAgentModal` calls `useCreateAgent`; and configuration components load agent details and update configuration. The hook implementation is not included, so exact HTTP paths, payload schemas, and cache invalidation behavior cannot be specified from the supplied content. [frontend/components/agents/agent-management.tsx:41-65](), [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration.tsx:69-82](), [frontend/components/agents/agent-configuration-modal.tsx:113-123]()
 
-### Agent Creation and Specialization
+### Agent Creation
 
-The `/api/agents/create-specialized` endpoint allows for the creation of specialized agents with LLM connections. It requires `name` and `type`, and optionally accepts `skills`, `model_config`, and `auto_verify`. The `AgentFactory` is used to create the agent, and its status is then retrieved. A background task is scheduled to update the knowledge graph upon successful agent creation. [orchestrator/api/agent_endpoints.py:42-108]()
+An agent is created through the `/api/agents` router (`useCreateAgent` in the create wizard). `POST /api/agents` and `POST /api/agents/bulk` start a new agent on the workspace's default model, the model Auto runs on in that workspace (the install's default while Auto follows it), and refuse with 422 when the owner's limit is on and that model is off its list (`services/new_agent_start.py`). `orchestrator/api/agent_endpoints.py` adds routes under the same prefix for an agent that exists: its performance, logs, capability test, skills, and model configuration (below). [orchestrator/api/agent_endpoints.py]()
 
-**Request Body for `/api/agents/create-specialized`:**
-```json
-{
-    "name": "Agent name",
-    "type": "code_architect|data_analyst|security_expert|...",
-    "skills": ["skill1", "skill2"],
-    "model": {
-        "provider": "openrouter",
-        "name": "google/gemini-2.5-flash",
-        "temperature": 0.7
-    },
-    "auto_verify": true
-}
-```
-Sources: [orchestrator/api/agents.py:20-35](), [frontend/components/agents/agent-management.tsx:41-65](), [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration.tsx:69-82](), [frontend/components/agents/agent-configuration-modal.tsx:113-123](), [orchestrator/api/agent_endpoints.py:42-108]()
+Sources: [orchestrator/api/agents.py:20-35](), [frontend/components/agents/create-agent-modal.tsx:35-42](), [orchestrator/api/agent_endpoints.py]()
 
 ### Platform-action agent listing and retrieval
 
 Separately from the REST API, `handlers_agents.py` defines `list_agents` and `get_agent` for platform-action use. Both filter records by `Agent.workspace_id`. `list_agents` supports `status_filter`, defaulting to `"all"`, orders results by agent ID, and returns a compact agent list with counts and selected metadata. [orchestrator/modules/tools/discovery/handlers_agents.py:31-79]()
+
+Auto's agent actions also say when an agent cannot run: `platform_list_agents` and `platform_get_agent` carry `model_cannot_run` (`code`, `reason`, `fix`, `key_card`) for such an agent, or `served_by` and `running_through` when OpenRouter serves its model, and `platform_create_agent` and `platform_update_agent` refuse a model the workspace cannot call, adding `key_card_provider` where a key of the workspace's own would open it. [orchestrator/modules/tools/discovery/agent_model_state.py](), [orchestrator/modules/tools/discovery/agent_model_checks.py]()
 
 `get_agent` accepts `agent_id` or `agent_name`; if neither is supplied it returns an error result. Name lookup delegates selection to `the_agent_named`. A widget turn receives only `_visitor_view` fields (`name`, truncated `description`, and `status`); other callers receive `_described`, which includes assigned tools and skills, runtime/model summary, heartbeat information, and additional agent metadata. [orchestrator/modules/tools/discovery/handlers_agents.py:20-29](), [orchestrator/modules/tools/discovery/handlers_agents.py:82-109](), [orchestrator/modules/tools/discovery/handlers_agents.py:112-148]()
 
@@ -226,9 +208,11 @@ The backend helper `_fetch_attachable_skills` queries active skills whose IDs we
 
 ### Model configuration
 
-The create and configuration interfaces use `useAgentModelConfig` and `useUpdateAgentModelConfig` from `use-model-api`. The configuration modal also loads model configuration for an agent and keeps its update mutation alongside agent configuration state. Exact model-config HTTP routes and payload fields are not shown in the supplied files. [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration.tsx:31-38](), [frontend/components/agents/agent-configuration.tsx:80-82](), [frontend/components/agents/agent-configuration-modal.tsx:55-64](), [frontend/components/agents/agent-configuration-modal.tsx:121-123]()
+The create and configuration interfaces use `useAgentModelConfig` and `useUpdateAgentModelConfig` from `use-model-api`, which read and save `GET` and `PUT /api/agents/{agent_id}/model-config` (`agent_endpoints.py`). The model is picked in the model popup and saved as the pair `{ model_id, provider }`, where `provider` is the provider that serves the call. The save refuses, with the reason, a model under the install lock, a model the workspace quarantined, a model outside the owner's limit while the limit is on, and a change to a model the workspace cannot call; a save that keeps the agent's current model is never refused for want of a key (`api/agent_model_config.py`, PRD-287 US-301). Nothing is added to the workspace: the saved pair is the agent's model.
 
-Sources: [orchestrator/api/agents.py:15-18](), [orchestrator/api/agents.py:104-123](), [orchestrator/api/agents.py:142-176](), [frontend/components/agents/agent-configuration.tsx:98-117](), [frontend/components/agents/agent-configuration.tsx:131-149](), [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration-modal.tsx:55-64](), [frontend/components/agents/agent-configuration-modal.tsx:121-123]()
+Two routes under `/api/models/agents` serve agents whose model cannot run (`api/agent_model_moves.py`): `GET /api/models/agents/cannot-run` (`agents:read`) lists each such agent with its model, the reason (`not_callable`, `key_refused`, `retired`, `outside_limit`) and a fix where a provider is callable, plus the agents running through OpenRouter; `POST /api/models/agents/move` (`agents:update`) with `{"agent_ids": [...], "to": "default" | "fix"}` moves each agent through the same checks as the model save and answers who moved and who did not, with the reason. [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration.tsx:31-38](), [frontend/components/agents/agent-configuration.tsx:80-82](), [frontend/components/agents/agent-configuration-modal.tsx:55-64](), [frontend/components/agents/agent-configuration-modal.tsx:121-123]()
+
+Sources: [orchestrator/api/agents.py:15-18](), [orchestrator/api/agents.py:104-123](), [orchestrator/api/agents.py:142-176](), [orchestrator/api/agent_endpoints.py](), [orchestrator/api/agent_model_config.py](), [frontend/components/agents/agent-configuration.tsx:98-117](), [frontend/components/agents/agent-configuration.tsx:131-149](), [frontend/components/agents/create-agent-modal.tsx:35-42](), [frontend/components/agents/agent-configuration-modal.tsx:55-64](), [frontend/components/agents/agent-configuration-modal.tsx:121-123]()
 
 ---
 
@@ -300,7 +284,7 @@ Sources: [frontend/components/agents/agent-roster.tsx:47-54](), [frontend/compon
 
 ## Implementation Notes and Evidence Boundaries
 
-The shown backend source establishes the router prefix, important request helpers, and supporting models, but not the complete route inventory. In particular, exact CRUD methods, status-control routes, performance routes, execution routes, plugin write operations, model-config routes, and assembled-context routes cannot be verified from the supplied excerpt. [orchestrator/api/agents.py:33-35]()
+The shown backend source establishes the router prefix, important request helpers, and supporting models, but not the complete route inventory. In particular, exact CRUD methods, status-control routes, performance routes, execution routes, plugin write operations, and assembled-context routes cannot be verified from the supplied excerpt. [orchestrator/api/agents.py:33-35]()
 
 The supplied frontend files establish which hooks and direct `apiClient.request` calls are consumed by the agent management screens. They do not include the hook implementations or backend route definitions needed to document request schemas, response contracts, or error handling end to end. [frontend/components/agents/agent-management.tsx:41-65](), [frontend/components/agents/agent-configuration.tsx:98-149](), [frontend/components/agents/agent-configuration-modal.tsx:55-64]()
 

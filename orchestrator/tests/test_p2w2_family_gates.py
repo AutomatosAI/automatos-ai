@@ -130,11 +130,10 @@ def test_representative_route_wiring_and_semantics(story, module, path_re, perm,
 
 def test_read_shaped_posts_stay_viewer_reachable():
     """Deliberate exceptions, documented: a handful of POST routes are pure
-    queries/telemetry (search, retrieval, cost estimation) — they carry
+    queries/telemetry (search, retrieval) — they carry
     ``<resource>:read`` so a viewer's read-only surface keeps working. The
     sweep still requires the marker; this pins the deliberate strings."""
     for module, path_re, perm in [
-        ("api/models_endpoints.py", r'"/estimate-cost"', "agents:read"),
         ("api/query.py", r'"/platform-help"', "agents:read"),
         # Per-user notification state stays reachable for every member,
         # including viewers (members:read = "is a member of this workspace").

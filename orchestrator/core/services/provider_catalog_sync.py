@@ -39,7 +39,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 from sqlalchemy import case
@@ -47,6 +47,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.llm import providers as registry
+from core.llm.model_notice import tell_models_retired
 from core.llm.suggested_models import suggest_after_refresh
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
@@ -81,20 +82,26 @@ class ProviderCatalogSync:
 
     def __init__(self, db: Session):
         self.db = db
+        # The routes this sync retired, as (serving provider, model id): what ``_deprecate_unlisted`` changed.
+        self._retired: Tuple[Tuple[str, str], ...] = ()
 
     # ------------------------------------------------------------------ #
     # Dispatch
     # ------------------------------------------------------------------ #
 
     def sync(self, provider: str, api_key: Optional[str] = None, workspace_id: Any = None) -> Dict[str, Any]:
-        """Refresh ``provider``'s list, then apply this release's suggested model for it (PRD-287 R12).
+        """Refresh ``provider``'s list, then apply this release's suggested model for it (PRD-287 R12), then tell
+        each workspace with an agent on a model the refresh retired (PRD-287 US-406).
 
         Every refresh (the sync route, a key's Save and the daily job) comes through here, so the release's
-        name lands when its row first arrives. Only a refresh that brought models applies it; a failure while
-        applying it is logged and the refresh's answer is returned as it was."""
+        name lands when its row first arrives, and the owners are told of a retirement once the refresh has
+        committed it. Only a refresh that brought models applies the name; a failure while applying it, or while
+        telling the owners, is logged and the refresh's answer is returned as it was."""
         slug = registry.normalize_slug(provider)
+        self._retired = ()
         result = self._refresh(slug, provider, api_key=api_key, workspace_id=workspace_id)
         suggest_after_refresh(self.db, slug, result)
+        tell_models_retired(self.db, self._retired)
         return result
 
     def _refresh(self, slug: str, provider: str, api_key: Optional[str] = None,
@@ -278,12 +285,23 @@ class ProviderCatalogSync:
             logger.error("[CatalogSync] NVIDIA sync failed: %s", exc)
             raise
 
-    def _deprecate_unlisted(self, serving_provider: str, kept: List[str]) -> int:
+    def _deprecate_unlisted(self, serving_provider: str, kept: List[str],
+                            spare: Optional[Callable[[str, List[str]], bool]] = None) -> int:
         """Active routes of the install (no workspace) served by ``serving_provider`` and missing from
-        ``kept`` are marked deprecated. A route that belongs to a workspace is never touched: a list says
-        nothing about what a workspace named for itself. An empty ``kept`` (an empty answer, or one with no
-        chat model) deprecates nothing (PRD-287 R9)."""
+        ``kept`` are marked deprecated, except those ``spare`` keeps (Anthropic: an alias of a listed id).
+        A route that belongs to a workspace is never touched: a list says nothing about what a workspace
+        named for itself. An empty ``kept`` (an empty answer, or one with no chat model) deprecates nothing
+        (PRD-287 R9).
+
+        The routes are locked before they are retired (``_unlisted``), and only those are retired, so the
+        routes noted for the owners' notice (``sync``) are exactly the ones this refresh changed: a refresh
+        running at the same moment waits for the lock, then finds them retired and retires, and tells,
+        nothing (PRD-287 US-406)."""
         if not kept:
+            return 0
+        retiring = [model_id for model_id in self._unlisted(serving_provider, kept)
+                    if spare is None or not spare(model_id, kept)]
+        if not retiring:
             return 0
         deprecated = (
             self.db.query(LLMModel)
@@ -292,10 +310,29 @@ class ProviderCatalogSync:
                 LLMModel.workspace_id.is_(None),
                 LLMModel.status == "active",
                 ~LLMModel.model_id.in_(kept),
+                LLMModel.model_id.in_(retiring),
             )
             .update({"status": "deprecated"}, synchronize_session=False)
         )
+        self._retired = (*self._retired, *((serving_provider, model_id) for model_id in retiring))
         return int(deprecated or 0)
+
+    def _unlisted(self, serving_provider: str, kept: List[str]) -> List[str]:
+        """The install's active routes of ``serving_provider`` missing from ``kept``, locked until the refresh
+        commits (``FOR UPDATE``). A route another refresh retires meanwhile is read once that one commits, and
+        is then no longer active, so it is not returned."""
+        rows = (
+            self.db.query(LLMModel.model_id)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active",
+                ~LLMModel.model_id.in_(kept),
+            )
+            .with_for_update()
+            .all()
+        )
+        return [row.model_id for row in rows]
 
     @staticmethod
     def _fetch_nvidia_ids(api_key: Optional[str]) -> List[str]:

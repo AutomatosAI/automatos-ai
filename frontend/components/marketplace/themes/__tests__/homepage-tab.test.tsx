@@ -54,7 +54,6 @@ vi.mock('@/components/marketplace/marketplace-packages-tab', () => ({
 }))
 vi.mock('@/components/marketplace/marketplace-agents-tab', () => ({ MarketplaceAgentsTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-playbooks-tab', () => ({ MarketplacePlaybooksTab: () => null }))
-vi.mock('@/components/marketplace/marketplace-llms-tab', () => ({ MarketplaceLlmsTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-plugins-tab', () => ({ MarketplacePluginsTab: () => null }))
 vi.mock('@/components/marketplace/marketplace-skills-tab', () => ({ MarketplaceSkillsTab: () => null }))
 // The tab's real name and value (listing-format.ts, a module of constants); its content is a double.
@@ -72,8 +71,9 @@ vi.mock('@/components/marketplace/themes/tab', async () => {
 import { MarketplaceHomepage } from '../../marketplace-homepage'
 import { MEMBER_LEDE } from '../../public/copy'
 
-// PRD-286 W2: Applications left the Marketplace for Tools & Integrations.
-const TABS_AFTER_THEMES = ['Packages', 'Agents', 'Playbooks', 'LLMs', 'Capabilities']
+// PRD-286 W2: Applications left the Marketplace for Tools & Integrations; PRD-287 D4: LLMs left it
+// for Settings → Models.
+const TABS_AFTER_THEMES = ['Packages', 'Agents', 'Playbooks', 'Capabilities']
 
 function chooseTab(name: string) {
   const tab = screen.getByRole('tab', { name })

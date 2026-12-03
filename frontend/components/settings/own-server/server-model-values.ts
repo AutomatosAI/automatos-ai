@@ -6,7 +6,7 @@
  * model too small to work is refused with 422 and the reason); this only stops a form
  * that is empty or not a number.
  */
-import type { ModelInfo } from '@/hooks/use-model-api'
+import type { CatalogModel } from '@/components/models/model-types'
 import type { OwnServerModelChanges, OwnServerModelCreate, ServerModelFormValues } from './own-server-types'
 
 export const NAME_REQUIRED = "Enter the model's name, as your server calls it."
@@ -30,7 +30,7 @@ export function newModelValues(modelId = '', contextWindow: number | null = null
 }
 
 /** An added model's values, to change them. */
-export function addedModelValues(model: ModelInfo): ServerModelFormValues {
+export function addedModelValues(model: CatalogModel): ServerModelFormValues {
   return {
     model_id: model.model_id,
     context_window: model.context_window > 0 ? String(model.context_window) : '',

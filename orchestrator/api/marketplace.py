@@ -622,7 +622,7 @@ async def install_item(
 
         # Clone agent to workspace using shared helper
         from modules.tools.discovery.cascade_installer import (
-            clone_agent_to_workspace, cascade_agent_dependencies,
+            clone_agent_to_workspace, cascade_agent_dependencies, install_message,
         )
 
         cloned_agent, agent_name = clone_agent_to_workspace(
@@ -635,7 +635,7 @@ async def install_item(
             "id": cloned_agent.id
         })
 
-        # Cascade dependencies: model, skills, tools, OAuth warnings
+        # Cascade dependencies: the model it was given, skills, tools, OAuth warnings
         cascade_result = await cascade_agent_dependencies(
             db, ctx.workspace_id, marketplace_agent, cloned_agent,
         )
@@ -653,7 +653,7 @@ async def install_item(
 
         return InstallResponse(
             success=True,
-            message=f"{marketplace_agent.name} installed successfully",
+            message=install_message(marketplace_agent.name, cascade_result),
             cloned_items=cloned_items,
             installed_dependencies=installed_dependencies,
             warnings=warnings

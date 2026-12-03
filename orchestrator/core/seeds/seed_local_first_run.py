@@ -96,8 +96,10 @@ LOCAL_OPERATOR_PLACEHOLDER_NAME = "Local Operator"  # PRD-233 S6 makes it editab
 # ``current_fingerprints()`` before editing) so untouched rows keep refreshing.
 # Rows hashing to none of current ∪ prior are user edits and are never touched.
 PRIOR_SEED_FINGERPRINTS: frozenset[str] = frozenset({
-    # The welcome post before the BYOK tab was renamed Model keys (17 Nov 2026): "Settings → API Keys".
+    # The welcome post when the BYOK tab was named API Keys: "Settings → API Keys".
     "967f89d65fec16bd21e1c06136aa107b23011841db78001933ac7c93685b5691",
+    # The welcome post when the BYOK tab was named Model keys: "Settings → Model keys".
+    "a01a468ffab8c7417df649c9c4631baf3a78e1d2197ba3816ac0eb39981142ed",
 })
 
 # ── Roster ───────────────────────────────────────────────────────────────────
@@ -303,7 +305,7 @@ This workspace runs entirely on your machine — the API, Postgres, Redis and ob
 
 ## The one thing to do first
 
-Agents need a language model. Add an API key under **Settings → Model keys** (OpenRouter, OpenAI, Anthropic, Google and others are supported). Nothing answers until a key is present; everything listed above works with only that key.
+Agents need a language model. Add an API key under **Settings → Models** (OpenRouter, OpenAI, Anthropic, Google and others are supported). Nothing answers until a key is present; everything listed above works with only that key.
 
 ## Try it
 

@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -21,7 +21,12 @@ from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
-from core.services.api_key_service import ApiKeyService, ModuleKeyRevokeRefused
+from core.services.api_key_service import (
+    ApiKeyService,
+    KeyTakesNoModelList,
+    ModuleKeyListRefused,
+    ModuleKeyRevokeRefused,
+)
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -47,6 +52,20 @@ IP_ALLOWLIST_REFUSAL = (
 )
 
 
+ModelAllowList = Optional[List[Dict[str, str]]]
+
+
+def checked_model_allow_list(v: ModelAllowList) -> ModelAllowList:
+    """A key's ``model_allow_list`` takes the shape an agent's ``configuration.model_allow_list`` takes: a list of
+    ``{"provider": ..., "model_id": ...}``. The one check for the create body and the update body."""
+    from consumers.chatbot.lean_request import MODEL_ALLOW_LIST_KEY, allow_list_errors
+
+    errors = allow_list_errors({MODEL_ALLOW_LIST_KEY: v}) if v is not None else []
+    if errors:
+        raise ValueError("; ".join(errors))
+    return v
+
+
 class ApiKeyCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255, description="Human-readable key name")
     key_type: str = Field("server", description="'public' or 'server'")
@@ -66,14 +85,9 @@ class ApiKeyCreateRequest(BaseModel):
 
     @field_validator("model_allow_list")
     @classmethod
-    def validate_model_allow_list(cls, v: Optional[List[Dict[str, str]]]) -> Optional[List[Dict[str, str]]]:
+    def validate_model_allow_list(cls, v: ModelAllowList) -> ModelAllowList:
         """The same shape an agent's ``configuration.model_allow_list`` takes."""
-        from consumers.chatbot.lean_request import MODEL_ALLOW_LIST_KEY, allow_list_errors
-
-        errors = allow_list_errors({MODEL_ALLOW_LIST_KEY: v}) if v is not None else []
-        if errors:
-            raise ValueError("; ".join(errors))
-        return v
+        return checked_model_allow_list(v)
 
     @field_validator("key_type")
     @classmethod
@@ -98,6 +112,23 @@ class ApiKeyCreateRequest(BaseModel):
         if invalid:
             raise ValueError(f"Invalid permissions: {invalid}. Valid: {VALID_PERMISSIONS}")
         return v
+
+
+class ApiKeyModelListUpdate(BaseModel):
+    """PRD-287 US-408: a server key's model allow-list, and nothing else. A list replaces it; null (or an empty
+    list) clears it. Any other field is refused, so this body can never change a key's scopes, name, type or
+    expiry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_allow_list: ModelAllowList = Field(..., description=(
+        "Models a request through this key may ask a lean agent for, as [{provider, model_id}]; null clears it"))
+
+    @field_validator("model_allow_list")
+    @classmethod
+    def validate_model_allow_list(cls, v: ModelAllowList) -> ModelAllowList:
+        """The create body's check (``checked_model_allow_list``)."""
+        return checked_model_allow_list(v)
 
 
 class ApiKeyCreateResponse(BaseModel):
@@ -136,6 +167,8 @@ class ApiKeyListItem(BaseModel):
     last_used_at: Optional[datetime] = None
     is_active: Optional[bool] = None
     module_id: Optional[str] = Field(None, description="The module this key belongs to (PRD-288), or null")
+    model_allow_list: Optional[List[Dict[str, str]]] = Field(None, description=(
+        "PRD-287 US-408: the models a request through this key may name, as [{provider, model_id}]; null: none"))
 
 
 class RevokeResponse(BaseModel):
@@ -231,3 +264,41 @@ def revoke_api_key(
 
     logger.info("SDK API key revoked key_id=%s workspace=%s", key_id, ctx.workspace_id)
     return RevokeResponse(detail="API key revoked")
+
+
+@router.patch(
+    "/{key_id}",
+    response_model=ApiKeyListItem,
+    dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)],
+)
+def update_api_key_model_list(
+    key_id: UUID,
+    body: ApiKeyModelListUpdate,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> ApiKeyListItem:
+    """PRD-287 US-408: replace a server key's model allow-list (null clears it). Gated as creating a key is: the
+    list widens what a standing credential may ask for. Another workspace's key, a revoked key and an unknown id
+    are the same 404; a key that is not a server key is 422; a module's key is 409. Nothing else on the key changes."""
+    if not ctx.workspace_id:
+        raise HTTPException(400, "Workspace context required")
+
+    try:
+        updated = ApiKeyService.set_model_allow_list(
+            db=db, key_id=key_id, workspace_id=ctx.workspace_id, model_allow_list=body.model_allow_list,
+        )
+    except KeyTakesNoModelList as refused:
+        raise HTTPException(422, refused.message) from None
+    except ModuleKeyListRefused as refused:  # PRD-288 D17: the module sets its key's list, as it revokes it
+        raise HTTPException(409, refused.message) from None
+    if updated is None:
+        raise HTTPException(404, "API key not found")
+
+    logger.info(
+        "SDK API key model allow-list set key_id=%s workspace=%s by=%s models=%d",
+        key_id,
+        ctx.workspace_id,
+        getattr(getattr(ctx, "user", None), "id", None),
+        len(updated["model_allow_list"] or []),
+    )
+    return ApiKeyListItem(**updated)

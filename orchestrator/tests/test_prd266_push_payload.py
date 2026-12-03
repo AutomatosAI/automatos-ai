@@ -58,6 +58,7 @@ from services.push.sender import PRIORITY_DEFAULT, PRIORITY_HIGH, PushMessage
 VECTORS = Path(__file__).resolve().parent / "fixtures" / "prd266_push_signature_vectors.json"
 FIVE = {"question_pending", "approval_pending", "mission_plan_ready", "review_pending", "auto_message",
         "suggestion_ready", "app_sign_in_expired",  # PRD-286 W5: an app's sign-in expired
+        "model_stopped_working",  # PRD-287 W4: a key in use was refused, or a model in use retired
         "room_mention"}  # PRD-289 W4: a person mentioned in a room
 PUSH_KEY = "pk-test1"  # under 10 characters: gitleaks' generic-api-key never matches it
 TOKEN = "ExpoTok1"
@@ -108,7 +109,7 @@ def test_push_event_types_are_exactly_the_five():
 @pytest.mark.parametrize("event_type, push_type", [
     ("question_pending", "needs_answer"), ("approval_pending", "needs_answer"),
     ("mission_plan_ready", "needs_answer"), ("review_pending", "review"), ("auto_message", "auto_message"),
-    ("app_sign_in_expired", "needs_answer"),
+    ("app_sign_in_expired", "needs_answer"), ("model_stopped_working", "needs_answer"),
 ])
 def test_each_push_event_has_its_push_type(event_type, push_type):
     assert push_type_for(event_type) == push_type
@@ -130,6 +131,7 @@ def test_any_other_event_never_pushes(event_type):
     ("review_pending", "task", REVIEW_LINE, "review", PRIORITY_DEFAULT),
     ("auto_message", "chat", AUTO_MESSAGE_LINE, "auto", PRIORITY_DEFAULT),
     ("app_sign_in_expired", "app_connection", SIGN_IN_EXPIRED_LINE, "questions", PRIORITY_HIGH),
+    ("model_stopped_working", "model_key", push_payload.MODEL_STOPPED_LINE, "questions", PRIORITY_HIGH),
 ])
 def test_every_other_push_carries_its_generic_line(event_type, link_type, line, channel, priority):
     built = build_payload(PUSH_KEY, event_type=event_type, workspace_id=WS, notification_id=7,

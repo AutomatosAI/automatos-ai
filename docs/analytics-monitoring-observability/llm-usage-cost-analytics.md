@@ -5,17 +5,12 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/agents/model-selector.tsx](frontend/components/agents/model-selector.tsx)
-- [frontend/components/marketplace/llm-model-card.tsx](frontend/components/marketplace/llm-model-card.tsx)
-- [frontend/components/marketplace/llm-model-detail-modal.tsx](frontend/components/marketplace/llm-model-detail-modal.tsx)
-- [frontend/components/marketplace/marketplace-llms-tab.tsx](frontend/components/marketplace/marketplace-llms-tab.tsx)
-- [frontend/hooks/use-model-api.ts](frontend/hooks/use-model-api.ts)
-- [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
+- [frontend/components/analytics/model-comparison-picker.tsx](frontend/components/analytics/model-comparison-picker.tsx)
+- [frontend/components/models/model-details.tsx](frontend/components/models/model-details.tsx)
 - [frontend/lib/__tests__/socials-media-lane.test.ts](frontend/lib/__tests__/socials-media-lane.test.ts)
 - [orchestrator/api/agent_endpoints.py](orchestrator/api/agent_endpoints.py)
 - [orchestrator/api/llm_analytics.py](orchestrator/api/llm_analytics.py)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
-- [orchestrator/api/openrouter_marketplace.py](orchestrator/api/openrouter_marketplace.py)
 - [orchestrator/core/database/migrations/042_openrouter_models_cache.sql](orchestrator/core/database/migrations/042_openrouter_models_cache.sql)
 - [orchestrator/core/llm/anthropic_ids.py](orchestrator/core/llm/anthropic_ids.py)
 - [orchestrator/core/llm/openrouter_analytics.py](orchestrator/core/llm/openrouter_analytics.py)
@@ -35,9 +30,9 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-Section 16.2 describes how Automatos AI records LLM-related usage, resolves prices, and exposes workspace-scoped analytics and OpenRouter reconciliation. It covers the `LLMUsage` records queried by the analytics API, attribution by route and agent, the OpenRouter activity and credits service, authorization boundaries, and the frontend model cost-estimation surfaces visible in the provided files. [orchestrator/core/llm/usage_tracker.py:1-21](), [orchestrator/api/llm_analytics.py:1-7](), [orchestrator/core/llm/openrouter_analytics.py:1-10](), [frontend/hooks/use-model-api.ts:65-79]()
+Section 16.2 describes how Automatos AI records LLM-related usage, resolves prices, and exposes workspace-scoped analytics and OpenRouter reconciliation. It covers the `LLMUsage` records queried by the analytics API, attribution by route and agent, the OpenRouter activity and credits service, authorization boundaries, and where the frontend shows a model's prices and compares models' costs. [orchestrator/core/llm/usage_tracker.py:1-21](), [orchestrator/api/llm_analytics.py:1-7](), [orchestrator/core/llm/openrouter_analytics.py:1-10](), [frontend/components/analytics/model-comparison-picker.tsx]()
 
-Sources: [orchestrator/core/llm/usage_tracker.py:1-21](), [orchestrator/api/llm_analytics.py:1-7](), [orchestrator/core/llm/openrouter_analytics.py:1-10](), [frontend/hooks/use-model-api.ts:65-79]()
+Sources: [orchestrator/core/llm/usage_tracker.py:1-21](), [orchestrator/api/llm_analytics.py:1-7](), [orchestrator/core/llm/openrouter_analytics.py:1-10](), [frontend/components/analytics/model-comparison-picker.tsx]()
 
 ---
 
@@ -105,7 +100,7 @@ Sources: [orchestrator/api/llm_analytics.py:120-144]()
 
 Analytics distinguishes a route by both model ID and serving provider. `route_key(model_id, provider)` joins the values with `@`, so the same vendor model served by different providers remains distinct. `route_facts()` adds provider label and billing facts from `describe_usage_provider()`. [orchestrator/api/llm_analytics.py:40-55]()
 
-The marketplace uses a separate route key convention: `route_key(serving_provider, model_id)` joins those values with `:`. The marketplace API describes a route as a row keyed by `(serving_provider, model_id)`, with pricing and installation associated with that route. [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:137-139]()
+The model catalogue uses a separate route key convention: `route_key(serving_provider, model_id)` joins those values with `:`. The catalogue describes a route as a row keyed by `(serving_provider, model_id)`, with its own pricing. [orchestrator/api/llm_marketplace.py]()
 
 Sources: [orchestrator/api/llm_analytics.py:40-55](), [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:137-139]()
 
@@ -177,12 +172,12 @@ Sources: [orchestrator/core/llm/openrouter_analytics.py:24-38](), [orchestrator/
 
 ## Frontend Cost Estimation
 
-The provided frontend model API hook defines a `CostEstimate` response containing model ID, input/output token counts, input/output costs, total cost, currency, and model pricing details. `useEstimateCost()` posts the requested model and token counts to `/api/models/estimate-cost`. [frontend/hooks/use-model-api.ts:65-79](), [frontend/hooks/use-model-api.ts:180-193]()
+There is no cost-estimate route. Each catalogue row carries the route's own prices per 1,000 tokens (`input_cost_per_1k`, `output_cost_per_1k`, with `price_known`), and the model popup's details show them for the route chosen. [orchestrator/api/llm_marketplace.py](), [frontend/components/models/model-details.tsx]()
 
-The marketplace detail modal also has a local monthly cost calculator: it multiplies entered input and output token quantities, expressed in thousands, by the model’s corresponding per-1,000-token prices and adds the results. This is a frontend estimate based on the selected model’s displayed rates. [frontend/components/marketplace/llm-model-detail-modal.tsx:103-112]()
+Analytics compares the cost of up to four models, chosen with the several-at-once model picker; each goes to `GET /api/analytics/llm/comparison` as `model@provider`, so a model is compared on the provider that serves it. [frontend/components/analytics/model-comparison-picker.tsx](), [orchestrator/api/llm_analytics.py]()
 
-The provided files establish these estimation surfaces, but do not show the implementation of analytics projection endpoints or a forecasting algorithm. No projection formula or projection response schema is documented here. [frontend/hooks/use-model-api.ts:180-193](), [frontend/components/marketplace/llm-model-detail-modal.tsx:103-112]()
+No projection formula or projection response schema is documented here.
 
-Sources: [frontend/hooks/use-model-api.ts:65-79](), [frontend/hooks/use-model-api.ts:180-193](), [frontend/components/marketplace/llm-model-detail-modal.tsx:103-112]()
+Sources: [orchestrator/api/llm_marketplace.py](), [frontend/components/models/model-details.tsx](), [frontend/components/analytics/model-comparison-picker.tsx](), [orchestrator/api/llm_analytics.py]()
 
 ---

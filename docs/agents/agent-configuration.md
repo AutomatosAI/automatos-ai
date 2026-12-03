@@ -52,7 +52,7 @@ Title: "Agent Configuration Data Flow"
 graph TD
     subgraph "Frontend_Components"
         AgentConfigurationModal["AgentConfigurationModal"]
-        ModelSelector["ModelSelector"]
+        AgentModelField["AgentModelField (closed model field)"]
         useUpdateAgentConfig["useUpdateAgentConfig"]
     end
 
@@ -68,7 +68,7 @@ graph TD
     AgentsRouter --> RejectRuntime
     RejectRuntime -->|"Valid Config"| AgentModel
     AgentConfigurationModal -->|"Skill Assignment"| AgentSkills
-    ModelSelector -->|"Update model_config"| AgentsRouter
+    AgentModelField -->|"PUT /api/agents/{id}/model-config"| AgentsRouter
 ```
 Sources: `[frontend/components/agents/agent-configuration-modal.tsx:111-120]`, `[frontend/hooks/use-agent-api.ts:42-43]`, `[orchestrator/alembic/versions/add_job_title_to_agents.py:20-21]`, `[orchestrator/api/agents.py:38-55]`
 
@@ -84,11 +84,14 @@ This tab handles basic identity and lifecycle metadata:
 - **Agent Type/Category**: Mapped via `CATEGORY_TO_DB_MAP` to internal types like `code_architect` or `data_analyst` `[frontend/lib/agent-constants.ts:48-65]`.
 - **Status**: Controls whether the agent is `active`, `idle`, or `maintenance` `[frontend/components/agents/agent-roster.tsx:164-168]`.
 
-### 2. Model Configuration (PRD-15)
-Managed via the `ModelSelector` component, this section defines the LLM model profile:
-- **Provider**: Selection of LLM service (`openai`, `anthropic`, `openrouter`, etc.) `[frontend/components/agents/agent-roster.tsx:156-157]`.
-- **Model ID**: Specific model version identifier `[frontend/components/agents/agent-roster.tsx:174-188]`.
-- **Hyperparameters**: Temperature, context window limits, and max output tokens `[frontend/components/agents/create-agent-modal.tsx:82-83]`.
+### 2. Model Configuration (PRD-15, PRD-287)
+This section defines the agent's model profile:
+- **AI Model**: the closed model field (`AgentModelField`, `[frontend/components/agents/agent-model-field.tsx]`), the same on the create wizard, this popup and the configuration page. It shows the model's name, the provider that serves it when that is not its maker, and who pays; pressing it opens the model popup (`frontend/components/models/`), where models are searched and grouped by provider and a provider with no working key says what a key would add. A pick stores the pair `{ model_id, provider }`, where `provider` is the provider that serves the call (`openrouter`, `nvidia`, `openai`, …), saved with `PUT /api/agents/{id}/model-config`. The save refuses a change to a model the workspace cannot call, or one outside the owner's limit while the limit is on, with the reason (PRD-287 US-301, US-401). A save that keeps the agent's current model is never refused for want of a key.
+- **When the agent cannot run**: the field shows the server's reason (no key, no credits, a quarantine…), and names three states before it: "Key refused.", "Retired." and "Outside the limit." When OpenRouter serves the model because its own provider has no key, the field says so ("Running through OpenRouter (no OpenAI key)."). Settings → Models lists every agent that cannot run, with a one-press fix where a provider is callable (`GET /api/models/agents/cannot-run`, `POST /api/models/agents/move`).
+- **Allowed models (lean agent)**: while the runtime profile is Lean, the Model tab shows the list of models a turn may answer on (`configuration.model_allow_list`), chosen with the several-at-once form and saved with the agent (`PUT /api/agents/{agent_id}`). A system agent has none.
+- **Session agents**: an agent whose runtime is a CLI session (local edition) has no model field. One line stands in its place: "This agent runs as a session on your machine. Its model is set there." Its model is the session's own, set in the Runtime section.
+- **Hyperparameters**: Temperature, max output tokens, and the advanced sampling settings `[frontend/components/agents/create-agent-modal.tsx:82-83]`.
+- There is no fallback model control (PRD-287 D17), and nothing reads a `fallback_model_id` stored in an agent's model configuration.
 
 ### 3. Resources & Priority
 Defines execution constraints within the orchestrator:
