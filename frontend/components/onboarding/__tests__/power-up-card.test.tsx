@@ -10,7 +10,8 @@
  * Pure/mocked — apiClient, the workspace provider, and next/link are stubbed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // Obviously-fake key (gitleaks-safe) — never a real credential format.
 const FAKE_KEY = 'sk-or-FAKEKEY-not-a-real-key-000000'
@@ -33,7 +34,19 @@ vi.mock('next/link', () => ({
   ),
 }))
 
+import { CANNOT_RUN_KEY } from '@/components/settings/models/agents/agent-move-types'
 import { PowerUpCard } from '../power-up-card'
+
+function renderCard(props: { embedded?: boolean } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  render(
+    <QueryClientProvider client={client}>
+      <PowerUpCard {...props} />
+    </QueryClientProvider>,
+  )
+  return { invalidate }
+}
 
 function mockWorkspace(stage: string) {
   useWorkspaceMock.mockReturnValue({
@@ -60,7 +73,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('renders at the powerup stage with the continuation framing', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderCard()
 
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
     expect(
@@ -81,19 +94,19 @@ describe('PowerUpCard (US-013)', () => {
 
   it('does not render outside the powerup stage', () => {
     mockWorkspace('questions')
-    render(<PowerUpCard />)
+    renderCard()
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
 
   it('renders embedded regardless of stage (US-014 reuse)', () => {
     mockWorkspace('exhausted' as string)
-    render(<PowerUpCard embedded />)
+    renderCard({ embedded: true })
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
   })
 
   it('masks the key input', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderCard()
     expect(screen.getByTestId('power-up-key-input')).toHaveAttribute(
       'type',
       'password',
@@ -105,7 +118,7 @@ describe('PowerUpCard (US-013)', () => {
     postMock.mockResolvedValueOnce({
       validation: { valid: true, message: 'API key is valid' },
     })
-    render(<PowerUpCard />)
+    renderCard()
 
     await connectWith(FAKE_KEY)
 
@@ -125,12 +138,29 @@ describe('PowerUpCard (US-013)', () => {
     expect(refreshMock).toHaveBeenCalled()
   })
 
+  it('a key that passed reads again what shows an agent\u2019s model, a failed one does not', async () => {
+    mockWorkspace('powerup')
+    postMock.mockResolvedValueOnce({ validation: { valid: false, message: 'Invalid key' } })
+    const failed = renderCard()
+    await connectWith(FAKE_KEY)
+    await waitFor(() => expect(screen.getByTestId('power-up-result')).toHaveTextContent('Invalid key'))
+    expect(failed.invalidate).not.toHaveBeenCalled()
+    cleanup()
+
+    postMock.mockResolvedValueOnce({ validation: { valid: true, message: 'API key is valid' } })
+    const passed = renderCard()
+    await connectWith(FAKE_KEY)
+    await waitFor(() =>
+      expect(passed.invalidate).toHaveBeenCalledWith({ queryKey: [...CANNOT_RUN_KEY] }),
+    )
+  })
+
   it('failure path renders the provider error text in the card', async () => {
     mockWorkspace('powerup')
     postMock.mockResolvedValueOnce({
       validation: { valid: false, message: 'Invalid key: 401 Unauthorized' },
     })
-    render(<PowerUpCard />)
+    renderCard()
 
     await connectWith(FAKE_KEY)
 
@@ -146,7 +176,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('dismiss keeps chat usable (card unmounts)', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderCard()
     fireEvent.click(screen.getByTestId('power-up-dismiss'))
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
@@ -159,7 +189,7 @@ describe('PowerUpCard (US-013)', () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
       vi.spyOn(console, m).mockImplementation(() => {}),
     )
-    render(<PowerUpCard />)
+    renderCard()
 
     await connectWith(FAKE_KEY)
     await waitFor(() => expect(screen.getByTestId('power-up-result')).toBeInTheDocument())

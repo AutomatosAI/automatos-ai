@@ -13,13 +13,12 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { apiClient } from '@/lib/api-client'
 import { useWorkspace } from '@/components/workspace-provider'
 import { isSaaS } from '@/lib/auth-edition'
 import { keyPlaceholder, providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
-import type { KeyFollowUpFields } from '@/components/settings/models/agents/agent-move-types'
 import { KeyFollowUp } from '@/components/settings/models/agents/key-follow-up'
 import { hasFollowUp } from '@/components/settings/models/agents/key-follow-up-view'
+import { usePowerUpConnect } from './use-power-up-connect'
 
 /**
  * PRD-222 US-013 (W1·S3) — the power-up card.
@@ -42,20 +41,14 @@ import { hasFollowUp } from '@/components/settings/models/agents/key-follow-up-v
 
 type Provider = string
 
-interface KeySaveResponse extends KeyFollowUpFields {
-  validation?: { valid: boolean; message: string } | null
-}
-
 export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
-  const { workspace, refreshWorkspace } = useWorkspace()
+  const { workspace } = useWorkspace()
 
   const [dismissed, setDismissed] = useState(false)
   const [provider, setProvider] = useState<Provider>('openrouter')
   const [apiKey, setApiKey] = useState('')
   const [showOthers, setShowOthers] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
-  const [followUp, setFollowUp] = useState<KeyFollowUpFields | null>(null)
+  const { submitting, result, followUp, connect } = usePowerUpConnect()
 
   // PRD-236: every BYO-key provider the registry knows, OpenRouter first
   // (static fallback = the pre-registry list when the call is unavailable).
@@ -77,39 +70,11 @@ export function PowerUpCard({ embedded = false }: { embedded?: boolean }) {
   if (!embedded && workspace?.onboarding?.stage !== 'powerup') return null
   if (dismissed) return null
 
-  async function handleConnect() {
+  function handleConnect() {
     const key = apiKey.trim()
     if (!key || submitting) return
-    setSubmitting(true)
-    setResult(null)
-    setFollowUp(null)
-    try {
-      // The raw key rides in the request body only — never persisted here.
-      const res = await apiClient.post<KeySaveResponse>('/api/keys', {
-        provider,
-        api_key: key,
-      })
-      const validation = res?.validation
-      if (validation?.valid) {
-        setApiKey('') // drop the raw key from state the moment it is accepted
-        setResult({ ok: true, message: validation.message || 'Key validated.' })
-        setFollowUp(res)
-        await refreshWorkspace?.() // reflect the converted trial + unlocked catalog
-      } else {
-        setResult({
-          ok: false,
-          message: validation?.message || 'That key did not validate. Check it and try again.',
-        })
-      }
-    } catch (err) {
-      // Surface the failure without ever echoing the key.
-      setResult({
-        ok: false,
-        message: err instanceof Error ? err.message : 'Could not reach the server. Try again.',
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    // The raw key rides in the request body only: dropped from state the moment it is accepted.
+    void connect(provider, key, () => setApiKey(''))
   }
 
   return (
