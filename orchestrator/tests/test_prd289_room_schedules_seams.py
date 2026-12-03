@@ -49,7 +49,8 @@ def _passed_on(action, params, mark=None):
 # ── the class ─────────────────────────────────────────────────────────────────
 
 def test_setting_and_cancelling_a_schedule_or_a_watch_are_their_own_class():
-    assert STARTED_FROM_A_LIVE_TURN == {SCHEDULE, CANCEL, "platform_create_watch", "platform_cancel_watch"}
+    assert STARTED_FROM_A_LIVE_TURN == {SCHEDULE, CANCEL, "platform_create_watch", "platform_cancel_watch",
+                                        "platform_ask_agent", "platform_reply_to_ask"}
     assert ROOM_CLASSES["allowed in the live turn, refused in a later run"] == STARTED_FROM_A_LIVE_TURN
 
 

@@ -28,7 +28,8 @@ and the platform executor reads the mark, never a parameter the model can write:
   later run, no call is handed one.
 * **Work set from the room's live turn** (``STARTED_FROM_A_LIVE_TURN``): a scheduled task, or a report-only Watch
   on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
-  ``room_watches``), and is refused in a later run, which starts no more work.
+  ``room_watches``), and is refused in a later run, which starts no more work. So is an agent's ask of another
+  agent of the room, and its answer (PRD-289 Wave 2, ``handlers_room_asks``).
 * **A memory search** sees no private memory and no stored chat transcript (``seen_in_a_room``): a room turn has
   no viewer, so a private row is visible to no one in it, and another conversation's record is not read in
   front of the room (``modules.memory.injection_filter.filter_injectable_memories``, as the prompt's recall).
@@ -68,6 +69,8 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_template_schema", "platform_get_brand_kit", "platform_get_social_post",
     "platform_list_social_posts", "platform_get_social_plan", "platform_get_social_plan_slots",
     "platform_get_social_history",
+    # the agents of this room another agent may ask (PRD-289 Wave 2: the room's roster only)
+    "platform_find_agent",
     # usage, cost, analytics and the floor: workspace aggregates
     "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_get_workspace_info",
     "platform_workspace_stats", "platform_fleet_status", "platform_get_success_rate", "platform_get_completion_time",
@@ -133,7 +136,10 @@ KEPT_OUT_OF_A_ROOM = frozenset({
 # sets and cancels none: no chains.
 STARTED_FROM_A_LIVE_TURN = frozenset({"platform_schedule_task", "platform_cancel_scheduled_task",
                                       # a report-only Watch on a board ticket (``room_watches``)
-                                      "platform_create_watch", "platform_cancel_watch"})
+                                      "platform_create_watch", "platform_cancel_watch",
+                                      # an agent asking another agent of the room, and answering it (PRD-289
+                                      # Wave 2, ``handlers_room_asks``): from the live turn only, never a later run
+                                      "platform_ask_agent", "platform_reply_to_ask"})
 # Refused: the graph's communities (their titles and summaries describe documents a room may not read).
 NOT_READ_IN_A_ROOM = frozenset({"platform_graph_communities"})
 # Refused: reads whose answer can cross the room's rule: the workspace's chats (the activity feed; a Mission's

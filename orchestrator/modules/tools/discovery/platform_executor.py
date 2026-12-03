@@ -213,6 +213,7 @@ from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
     cancel_watch,
 )
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
+from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
 from modules.tools.discovery.mission_person import person_for_mission as _person_for_mission  # F166, moved (K3)
 from modules.tools.discovery.ask_orchestrator_binding import (  # P229-RVW-2, moved (K3)
@@ -1588,6 +1589,10 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_codegraph_index": codegraph_index,
     "platform_codegraph_reindex": codegraph_reindex,
     "platform_codegraph_set_auto_reindex": codegraph_set_auto_reindex,
+    # PRD-289 Wave 2: agents ask agents, in a room's live turn only
+    "platform_find_agent": find_agent,
+    "platform_ask_agent": ask_agent,
+    "platform_reply_to_ask": reply_to_ask,
 }
 
 
