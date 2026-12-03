@@ -3,7 +3,7 @@
  * pure rules behind them (§4.5, §9.3). Every sentence a person reads is here, once.
  */
 import type {
-  ModuleAllowedBasis, ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag,
+  ModuleAllowedBasis, ModuleBrought, ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag,
 } from './types'
 
 /** Settings › Modules, as the address names it (`/settings?tab=modules`). */
@@ -72,6 +72,31 @@ export const BROUGHT_KIND_LABELS: Readonly<Record<ModuleBroughtKind, string>> = 
   agent: 'Agent',
   playbook: 'Playbook',
   skill: 'Skill',
+}
+export const BROUGHT_OWN_PROMPT = 'Has its own prompt'
+export const BROUGHT_GIVES_TO_AUTO = 'Gives this skill to Auto'
+
+/**
+ * What one brought item carries, as plain lines under its name (PRD-290 §5.2): an agent's apps, plugins, persona
+ * and its own prompt; a skill's agents and whether it is given to Auto. A Playbook, and a row from an older
+ * server, carry none.
+ */
+export function broughtDetails(item: ModuleBrought): string[] {
+  if (item.kind === 'agent') {
+    return [
+      ...((item.apps ?? []).length ? [`Apps: ${(item.apps ?? []).join(', ')}`] : []),
+      ...((item.plugins ?? []).length ? [`Plugins: ${(item.plugins ?? []).join(', ')}`] : []),
+      ...(item.persona ? [`Persona: ${item.persona}`] : []),
+      ...(item.own_prompt ? [BROUGHT_OWN_PROMPT] : []),
+    ]
+  }
+  if (item.kind === 'skill') {
+    return [
+      ...((item.given_to ?? []).length ? [`Given to: ${(item.given_to ?? []).join(', ')}`] : []),
+      ...(item.gives_to_auto ? [BROUGHT_GIVES_TO_AUTO] : []),
+    ]
+  }
+  return []
 }
 
 // ===== Switch off =====

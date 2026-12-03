@@ -107,9 +107,33 @@ class Brought:
     version: Optional[str] = None
     skill: Optional[ModuleSkill] = None
 
-    def preview(self) -> Dict[str, str]:
-        """What the Modules screen shows before switching on: its kind, name and key."""
-        return {"kind": self.kind, "name": self.name, "key": self.key}
+    def preview(self, agent_names: Mapping[str, str] = MappingProxyType({})) -> Dict[str, Any]:
+        """What the Modules screen shows before switching on: its kind, name and key; for an agent, what it carries
+        (``agent_carries``); for a skill, who it is given to (``skill_given``), its agents named by ``agent_names``
+        (the module's agent documents' names by externalId)."""
+        shown: Dict[str, Any] = {"kind": self.kind, "name": self.name, "key": self.key}
+        if self.kind == KIND_AGENT and self.document is not None:
+            return {**shown, **agent_carries(self.document)}
+        if self.kind == KIND_SKILL and self.skill is not None:
+            return {**shown, **skill_given(self.skill, agent_names)}
+        return shown
+
+
+def agent_carries(document: Mapping[str, Any]) -> Dict[str, Any]:
+    """What an agent document brings with it, as a person sees it before switching on: the apps and plugins it
+    names, the shared persona it names (its slug, or None), and whether it carries a prompt of its own."""
+    body = document.get(KIND_AGENT) or {}
+    prompt = body.get("prompt") or {}
+    return {"apps": [str(app) for app in body.get("apps") or []],
+            "plugins": [str(plugin) for plugin in body.get("plugins") or []],
+            "persona": body.get("persona") or None,
+            "own_prompt": bool(prompt.get("custom") and str(prompt.get("text") or "").strip())}
+
+
+def skill_given(skill: "ModuleSkill", agent_names: Mapping[str, str]) -> Dict[str, Any]:
+    """Who a module's skill is given to: the module's agents by name, and whether it is given to Auto."""
+    return {"given_to": [agent_names.get(agent, agent) for agent in skill.agents if agent != AUTO],
+            "gives_to_auto": AUTO in skill.agents}
 
 
 class _BroughtCache:
@@ -287,12 +311,13 @@ def _check_skill_agents(item: Brought, agent_ids: frozenset) -> None:
             raise _refused(UNKNOWN_SKILL_AGENT, path=item.path, value=agent)
 
 
-def previews(brought: Tuple[Brought, ...]) -> List[Dict[str, str]]:
-    """What switching on adds, as the Modules screen shows it: each file's kind, name and key, in the manifest's order."""
-    return [item.preview() for item in brought]
+def previews(brought: Tuple[Brought, ...]) -> List[Dict[str, Any]]:
+    """What switching on adds, as the Modules screen shows it (``Brought.preview``), in the manifest's order."""
+    names = {item.key: item.name for item in brought if item.kind == KIND_AGENT}
+    return [item.preview(names) for item in brought]
 
 
 __all__ = [
-    "AUTO", "Brought", "ITEM_SOCKET", "KIND_AGENT", "KIND_PLAYBOOK", "KIND_SKILL", "ModuleSkill", "brought_cache",
+    "AUTO", "Brought", "ITEM_SOCKET", "agent_carries", "skill_given", "KIND_AGENT", "KIND_PLAYBOOK", "KIND_SKILL", "ModuleSkill", "brought_cache",
     "check_brought", "is_skill_file", "item_files", "previews", "read_item",
 ]

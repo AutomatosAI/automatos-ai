@@ -28,6 +28,9 @@ from services.module_host.manifest import parse_manifest
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd290_w1_brings as b
 
+# What each of the crew's agent documents carries, as the Modules screen shows it before switching on (F6).
+CARRIES = {"apps": [], "plugins": [], "persona": None, "own_prompt": True}
+
 
 def _checked(files):
     manifest = parse_manifest(b.item_manifest(h.module_id(), files))
@@ -57,10 +60,11 @@ def test_ent015_shapes_are_read_with_their_kinds_names_and_keys_in_order():
     read = _checked(crew.files)
 
     assert previews(read) == [
-        {"kind": "agent", "name": "Watchkeeper", "key": crew.ids.watch},
-        {"kind": "agent", "name": "Mate", "key": crew.ids.mate},
+        {"kind": "agent", "name": "Watchkeeper", "key": crew.ids.watch, **CARRIES},
+        {"kind": "agent", "name": "Mate", "key": crew.ids.mate, **CARRIES},
         {"kind": "playbook", "name": "Morning watch", "key": crew.ids.playbook},
-        {"kind": "skill", "name": "watch-handover", "key": "watch-handover"},
+        {"kind": "skill", "name": "watch-handover", "key": "watch-handover", "given_to": ["Watchkeeper"],
+         "gives_to_auto": True},
     ]
     skill = read[3].skill
     assert skill.agents == (crew.ids.watch, "auto")
@@ -167,3 +171,28 @@ def test_the_ent015_package_is_stored(db):
     crew = b.crew()
     package = b.add(db, ws, crew)
     assert package.module_id == crew.id and package.all_files_stored
+
+
+# --------------------------------------------------------------------------- what the screen discloses (F6)
+
+
+def test_an_agent_shows_its_apps_plugins_persona_and_whether_it_has_its_own_prompt():
+    from services.module_host.brings import agent_carries
+
+    document = {"agent": {"apps": ["GITHUB", "SLACK"], "plugins": ["research-kit"], "persona": "analyst",
+                          "prompt": {"custom": False, "text": ""}}}
+    assert agent_carries(document) == {"apps": ["GITHUB", "SLACK"], "plugins": ["research-kit"],
+                                       "persona": "analyst", "own_prompt": False}
+
+
+def test_a_skill_names_the_agents_it_is_given_to_and_says_when_it_is_given_to_auto():
+    from services.module_host.brings import skill_given
+
+    crew = b.crew()
+    skill = _checked(crew.files)[3].skill
+    names = {crew.ids.watch: "Watchkeeper", crew.ids.mate: "Mate"}
+    assert skill_given(skill, names) == {"given_to": ["Watchkeeper"], "gives_to_auto": True}
+    only_mate = b.crew_files(crew.ids.watch, crew.ids.mate, crew.ids.playbook)
+    only_mate["parts/crew/watchkeeper/SKILL.md"] = b.skill_md("watch-handover", [crew.ids.mate])
+    read = previews(_checked(only_mate))
+    assert read[3]["given_to"] == ["Mate"] and read[3]["gives_to_auto"] is False

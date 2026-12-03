@@ -43,6 +43,9 @@ from services.module_host.packages import Actor, manifest_of
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd290_w1_brings as b
 
+# What each of the crew's agent documents carries, as the Modules screen shows it before switching on (F6).
+CARRIES = {"apps": [], "plugins": [], "persona": None, "own_prompt": True}
+
 SINGLE_PROVIDER = {"provider": "nvidia", "model_id": "moonshotai/kimi-k3"}
 
 
@@ -175,10 +178,11 @@ def test_the_module_row_lists_what_switching_on_adds_before_it_is_on(db, ws, cre
 
     assert row["on"]["value"] is False
     assert row["brings"] == [
-        {"kind": "agent", "name": "Watchkeeper", "key": crew.ids.watch},
-        {"kind": "agent", "name": "Mate", "key": crew.ids.mate},
+        {"kind": "agent", "name": "Watchkeeper", "key": crew.ids.watch, **CARRIES},
+        {"kind": "agent", "name": "Mate", "key": crew.ids.mate, **CARRIES},
         {"kind": "playbook", "name": "Morning watch", "key": crew.ids.playbook},
-        {"kind": "skill", "name": "watch-handover", "key": "watch-handover"},
+        {"kind": "skill", "name": "watch-handover", "key": "watch-handover", "given_to": ["Watchkeeper"],
+         "gives_to_auto": True},
     ]
     assert row["newer_defaults"] == []
     assert b.copies(db, ws, crew.id) == {}

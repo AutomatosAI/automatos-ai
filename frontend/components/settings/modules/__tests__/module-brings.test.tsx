@@ -1,7 +1,8 @@
 /**
  * PRD-290 Wave 1 (US-102, US-103) — what a module brings, in Settings › Modules.
  *
- * - "Switch on" shows first what switching on adds: each agent, Playbook and skill, by kind and name.
+ * - "Switch on" shows first what switching on adds: each agent, Playbook and skill, by kind and name, with what an
+ *   agent carries (apps, plugins, persona, its own prompt) and a skill's agents, and whether it is given to Auto.
  * - "Switch off" says the module's agents and Playbooks are paused, when it brings any.
  * - A copy with a newer default: the row says so, with the two versions and each field that differs (the
  *   copy's value beside the default's); "Replace with the default" calls the server once and reloads the
@@ -35,6 +36,8 @@ vi.mock('@clerk/nextjs', () => ({
 import { ModulesTab } from '../modules-tab'
 import { shownValue } from '../newer-defaults'
 import {
+  BROUGHT_GIVES_TO_AUTO,
+  BROUGHT_OWN_PROMPT,
   COMPARE_CURRENT,
   COMPARE_DEFAULT,
   DEFAULT_REPLACED,
@@ -94,6 +97,26 @@ describe('what switching on adds, shown first', () => {
       ['skill', 'Skill watch-handover'],
     ])
     expect(api.switchModuleOn).not.toHaveBeenCalled()
+  })
+
+  it('shows what each agent and skill carries: apps, plugins, persona, its own prompt, its agents and Auto', async () => {
+    const carrying: readonly ModuleBrought[] = [
+      { ...BRINGS[0], apps: ['github'], plugins: ['tide-tables'], persona: 'harbour-master', own_prompt: true },
+      BRINGS[1],
+      { ...BRINGS[2], given_to: ['Watchkeeper'], gives_to_auto: true },
+    ]
+    const listed = await rowOnScreen(moduleRow({ brings: carrying }))
+    fireEvent.click(within(listed).getByRole('button', { name: SWITCH_ON }))
+    const dialog = await screen.findByTestId('module-switch-on-dialog')
+
+    const items = within(dialog).getByTestId('module-brings').querySelectorAll('li')
+    const details = Array.from(items).map((item) =>
+      Array.from(item.querySelectorAll('[data-testid="module-brought-detail"]')).map((line) => line.textContent))
+    expect(details).toEqual([
+      ['Apps: github', 'Plugins: tide-tables', 'Persona: harbour-master', BROUGHT_OWN_PROMPT],
+      [],
+      ['Given to: Watchkeeper', BROUGHT_GIVES_TO_AUTO],
+    ])
   })
 
   it('a module that brings nothing shows no list', async () => {

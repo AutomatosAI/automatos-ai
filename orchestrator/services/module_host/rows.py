@@ -19,9 +19,11 @@
 * ``install_request``: ``{task_id, number}`` while the workspace's request ticket is open;
 * ``contact``: the install's ``MODULES_CONTACT``, or null;
 * ``brings`` (PRD-290 §5.2, US-102): what switching on adds, ``{kind, name, key}`` each (agent, playbook, skill),
-  in the package's order, shown before switching on;
+  in the package's order, shown before switching on; an agent also with what it carries (``apps``, ``plugins``,
+  ``persona``, ``own_prompt``), a skill with who it is given to (``given_to``, ``gives_to_auto``);
 * ``newer_defaults`` (PRD-290 US-103): each copy in this workspace whose module document is newer, with the
-  fields that differ (``module_defaults.NewerDefault.as_dict``).
+  fields that differ (``module_defaults.NewerDefault.as_dict``). Told only to a caller who holds
+  ``workspace:manage``, as the key is: the values are the workspace's agents' prompts and steps.
 
 Every read is scoped to the state's workspace.
 """
@@ -69,8 +71,12 @@ def module_row(db: Session, ctx: Any, state: ModuleState, *, viewer: Optional[Vi
         "install_request": install_request(db, state),
         "contact": config.MODULES_CONTACT or None,
         "brings": previews(brought),
-        "newer_defaults": [newer.as_dict() for newer in newer_defaults(db, state.workspace_id, state.module_id, brought)],
+        "newer_defaults": _newer_defaults(db, state, brought) if seen_by.manages else [],
     }
+
+
+def _newer_defaults(db: Session, state: ModuleState, brought: Any) -> List[Dict[str, Any]]:
+    return [newer.as_dict() for newer in newer_defaults(db, state.workspace_id, state.module_id, brought)]
 
 
 def module_key(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:

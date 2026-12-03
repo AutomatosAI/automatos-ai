@@ -21,11 +21,12 @@ for a module the workspace may use and the install does not have (``services/mod
 install_request.py``), and answers ``{task_id, number, already_filed}``; asking again while it is open
 answers the same ticket. Any other module is a 409 with the reason.
 
-``POST /api/modules/{module_id}/defaults/{kind}/{key}/replace`` (``workspace:manage``, as switching) replaces the
-workspace's copy of the module's agent or Playbook (``kind``: ``agent`` or ``playbook``; ``key``: its document's
-externalId) with its newer default, writing an audit row (PRD-290 US-103, ``services/module_host/replacing.py``),
-and answers ``{"module": row, "replaced": {kind, key, copy_id, from_version, to_version, fields}}``. A copy with no
-newer default is a 409 with the reason.
+``POST /api/modules/{module_id}/defaults/{kind}/{key}/replace`` (``workspace:manage`` and a fresh sign-in, as
+switching on: the newer document's cascade adds apps, plugins and skills) replaces the workspace's copy of the
+module's agent or Playbook (``kind``: ``agent`` or ``playbook``; ``key``: its document's externalId) with its newer
+default, writing an audit row (PRD-290 US-103, ``services/module_host/replacing.py``), and answers
+``{"module": row, "replaced": {kind, key, copy_id, from_version, to_version, fields, added}}``. A copy with no newer
+default, or a module not allowed or not on in the workspace, is a 409 with the reason.
 Every read is scoped to the caller's workspace. Plain ``def`` routes: FastAPI runs them in its
 threadpool, off the event loop.
 """
@@ -151,7 +152,8 @@ def request_module_install(module_id: str, ctx: RequestContext = Depends(get_req
     return filed.as_answer()
 
 
-@router.post("/{module_id}/defaults/{kind}/{key}/replace", dependencies=[Depends(require_workspace_permission(MANAGE))])
+@router.post("/{module_id}/defaults/{kind}/{key}/replace",
+             dependencies=[Depends(require_workspace_permission(MANAGE)), Depends(STEP_UP)])
 def replace_module_default(module_id: str, key: str, kind: str = Path(..., pattern=REPLACEABLE_KINDS),
                            ctx: RequestContext = Depends(get_request_context_hybrid),
                            db: Session = Depends(get_db)) -> Dict[str, Any]:
@@ -166,4 +168,5 @@ def replace_module_default(module_id: str, key: str, kind: str = Path(..., patte
     return {"module": module_row(db, ctx, module_state_or_404(db, ctx, module_id)),
             "replaced": {"kind": kind, "key": key, "copy_id": details["copy_id"],
                          "from_version": details["copy_version"], "to_version": details["new_version"],
-                         "fields": [change["field"] for change in details["fields"]]}}
+                         "fields": [change["field"] for change in details["fields"]],
+                         "added": [dict(item) for item in replaced.added]}}

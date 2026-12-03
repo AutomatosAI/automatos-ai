@@ -43,7 +43,9 @@ PACKAGE_PATH = "/api/modules/{module_id}/package"
 # The routes that carry the fresh sign-in check; test_prd261_c1_wire.py pins the app-wide set.
 PACKAGE_STEP_UP_ROUTES = {("PUT", PACKAGE_PATH), ("DELETE", PACKAGE_PATH)}
 # Switching a module on mints its key (test_prd288_w1_switching.py), so it carries the check too.
-MODULE_STEP_UP_ROUTES = PACKAGE_STEP_UP_ROUTES | {("POST", "/api/modules/{module_id}/on")}
+# PRD-290 US-103: replacing a copy with its newer default adds what the newer document links, as switching on does.
+MODULE_STEP_UP_ROUTES = PACKAGE_STEP_UP_ROUTES | {("POST", "/api/modules/{module_id}/on"),
+                                                  ("POST", "/api/modules/{module_id}/defaults/{kind}/{key}/replace")}
 FOUR_ROUTES = {("GET", MODULES), ("GET", "/api/modules/{module_id}"), *PACKAGE_STEP_UP_ROUTES}
 ROW_KEYS = ["id", "name", "description", "icon", "version", "publisher", "reviewed", "href", "state", "present",
             "allowed", "on", "read_only", "visible", "core_version", "needs", "parts", "permissions", "scopes",

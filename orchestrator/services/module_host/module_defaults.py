@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, Brought
 AGENT_FIELDS = ("description", "agent_type", "tags", "custom_persona_prompt", "use_custom_persona")
 PLAYBOOK_FIELDS = ("description", "steps", "inputs", "outputs", "execution_config", "required_tools", "tags")
 STEP_AGENT_KEYS = ("agent_id",)
+UNCHANGED_STATUSES = frozenset({"already_installed", "already_assigned", "skipped"})
 WORKSPACE_OWNER = "workspace"
 
 NOTHING_NEWER = "There is no newer default of that {kind} for this workspace's copy."
@@ -66,6 +67,9 @@ class NewerDefault:
     copy_version: Optional[str]
     new_version: Optional[str]
     fields: Tuple[FieldChange, ...]
+    # What a replacement's cascade added to the workspace (its apps, plugins and skills), each ``{type, name,
+    # status}``; empty on a row's listing.
+    added: Tuple[Dict[str, str], ...] = ()
 
     def as_dict(self) -> Dict[str, Any]:
         """What the module's row shows for it."""
@@ -90,11 +94,11 @@ def replace_default(db: Session, workspace_id: Any, user_id: Optional[int], modu
     if newer is None:
         raise DefaultRefused(NOTHING_NEWER.format(kind=kind))
     if kind == KIND_AGENT:
-        _replace_agent(db, workspace_id, user_id, module_id, item, newer.copy)
+        added = _replace_agent(db, workspace_id, user_id, module_id, item, newer.copy)
     else:
-        _replace_playbook(db, workspace_id, user_id, module_id, item, newer.copy)
+        added = _replace_playbook(db, workspace_id, user_id, module_id, item, newer.copy)
     db.flush()
-    return newer
+    return replace(newer, added=added)
 
 
 def _newer(db: Session, workspace_id: Any, module_id: str, item: Brought) -> Optional[NewerDefault]:
@@ -163,18 +167,23 @@ def _without_agent(step: Any) -> Any:
 
 
 def _replace_agent(db: Session, workspace_id: Any, user_id: Optional[int], module_id: str, item: Brought,
-                   copy: Agent) -> None:
+                   copy: Agent) -> Tuple[Dict[str, str], ...]:
+    """The copy takes the default's fields; what the installer's cascade added for it (its apps, plugins, skills)."""
     from services.package_installer import install_agent_from
 
     source = module_items.upsert_module_agent(db, module_id, item.document, item.revision)
     for field in AGENT_FIELDS:
         setattr(copy, field, deepcopy(getattr(source, field)))
     copy.version = source.version
-    asyncio.run(install_agent_from(db, workspace_id, source, user_id))  # the copy is reused; its links back-filled
+    manifest = asyncio.run(install_agent_from(db, workspace_id, source, user_id))  # the copy is reused
+    return tuple({"type": reg.type, "name": reg.name, "status": reg.status} for reg in manifest.registrations
+                 if reg.type != KIND_AGENT and reg.status not in UNCHANGED_STATUSES)
 
 
 def _replace_playbook(db: Session, workspace_id: Any, user_id: Optional[int], module_id: str, item: Brought,
-                      copy: WorkflowTemplate) -> None:
+                      copy: WorkflowTemplate) -> Tuple[Dict[str, str], ...]:
+    """The copy takes the default's fields and steps; what the cascade added for it (its helpers' apps, plugins,
+    skills, and any agent it cloned)."""
     from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
 
     source = module_items.upsert_module_playbook(db, module_id, item.document, item.revision)
@@ -182,9 +191,21 @@ def _replace_playbook(db: Session, workspace_id: Any, user_id: Optional[int], mo
         setattr(copy, field, deepcopy(getattr(source, field)))  # new objects: each column is written
     copy.version = source.version
     db.flush()
-    asyncio.run(cascade_recipe_dependencies(
+    cascade = asyncio.run(cascade_recipe_dependencies(
         db=db, workspace_id=workspace_id, marketplace_recipe=source, cloned_recipe=copy, user_id_int=user_id,
         remap_steps=True, helper_named=module_items.module_agent_named(module_id)))
+    return _cascade_added(cascade)
+
+
+def _cascade_added(cascade: Any) -> Tuple[Dict[str, str], ...]:
+    """A cascade's additions, ``{type, name, status}`` each: the agents it cloned and the dependencies it installed."""
+    cloned = [{"type": str(item.get("type")), "name": str(item.get("name") or item.get("id")), "status": "cloned"}
+              for item in getattr(cascade, "cloned_items", None) or []]
+    installed = [{"type": str(dep.get("type")), "name": str(dep.get("name") or ""),
+                  "status": str(dep.get("status") or "installed")}
+                 for dep in getattr(cascade, "installed_dependencies", None) or []
+                 if dep.get("status") not in UNCHANGED_STATUSES]
+    return tuple(cloned + installed)
 
 
 __all__ = ["AGENT_FIELDS", "PLAYBOOK_FIELDS", "DefaultRefused", "FieldChange", "NewerDefault", "newer_defaults",

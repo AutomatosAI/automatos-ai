@@ -6,7 +6,8 @@
  * know), its permission keys and its parts. With no scopes it says no key is made.
  *
  * PRD-290 §5.2 (US-102) — first, what switching on adds to the workspace: each agent, Playbook and skill the
- * module brings, by kind and name (`row.brings`).
+ * module brings, by kind and name (`row.brings`), with what each carries (`broughtDetails`): an agent's apps,
+ * plugins, persona and its own prompt; a skill's agents, and plainly when it is given to Auto.
  */
 import { Button } from '@/components/ui/button'
 import {
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/dialog'
 import {
   BROUGHT_KIND_LABELS,
+  broughtDetails,
   SWITCH_ON_BRINGS_LEAD,
   SWITCH_ON_CONFIRM,
   SWITCH_ON_NO_SCOPES,
@@ -64,6 +66,11 @@ function BroughtList({ brings }: { brings: readonly ModuleBrought[] }) {
           <li key={`${item.kind}:${item.key}`} data-kind={item.kind} className="text-sm">
             <span className="text-xs text-muted-foreground">{BROUGHT_KIND_LABELS[item.kind]}</span>{' '}
             <span className="font-medium text-foreground">{item.name}</span>
+            {broughtDetails(item).map((line) => (
+              <span key={line} className="block text-xs text-muted-foreground" data-testid="module-brought-detail">
+                {line}
+              </span>
+            ))}
           </li>
         ))}
       </ul>

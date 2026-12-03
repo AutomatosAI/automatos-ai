@@ -92,6 +92,17 @@ export interface ModuleBrought {
   readonly name: string
   /** An agent's or a Playbook's externalId; a skill's name. */
   readonly key: string
+  /** An agent: the apps and plugins its document names (a server older than the review fix sends none). */
+  readonly apps?: readonly string[]
+  readonly plugins?: readonly string[]
+  /** An agent: the shared persona it names, by slug; null when none. */
+  readonly persona?: string | null
+  /** An agent: whether it carries a prompt of its own. */
+  readonly own_prompt?: boolean
+  /** A skill: the module's agents it is given to, by name. */
+  readonly given_to?: readonly string[]
+  /** A skill: whether it is given to Auto. */
+  readonly gives_to_auto?: boolean
 }
 
 /** One compared field of a copy with a newer default: the copy's value and the default's. */
@@ -184,5 +195,7 @@ export interface ModuleReplaceDefaultResult {
     readonly from_version: string | null
     readonly to_version: string | null
     readonly fields: readonly string[]
+    /** What the replacement's cascade added: apps, plugins, skills. */
+    readonly added?: readonly { readonly type: string; readonly name: string; readonly status: string }[]
   }
 }

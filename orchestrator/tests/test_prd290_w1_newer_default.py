@@ -20,12 +20,13 @@ from fastapi.testclient import TestClient
 
 from api import modules as modules_api
 from config import config
+from core.auth import step_up
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.models.core import Agent, WorkflowTemplate
 from core.workspaces.audit import AuditLog
-from services.module_host import entitlement, module_defaults, switching
+from services.module_host import entitlement, module_defaults, replacing, switching
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.packages import Actor
 from services.module_host.replacing import DEFAULT_REPLACED
@@ -93,8 +94,9 @@ def _row(db, world):
 def test_the_replace_route_is_plain_def_for_a_manager():
     assert not inspect.iscoroutinefunction(modules_api.replace_module_default)
     route = next(r for r in modules_api.router.routes if r.path == "/api/modules/{module_id}/defaults/{kind}/{key}/replace")
-    gates = [getattr(d.dependency, PERMISSION_MARKER_ATTR, None) for d in route.dependencies]
-    assert gates == ["workspace:manage"]
+    gates = [d.dependency for d in route.dependencies]
+    assert getattr(gates[0], PERMISSION_MARKER_ATTR) == "workspace:manage"
+    assert getattr(gates[1], step_up.STEP_UP_MARKER_ATTR) == config.STEP_UP_MAX_AGE_MINUTES  # as switching on
 
 
 def test_a_newer_package_leaves_the_copy_and_lists_its_newer_default(db, world):
@@ -115,7 +117,8 @@ def test_a_newer_package_leaves_the_copy_and_lists_its_newer_default(db, world):
 
 def test_replacing_takes_the_default_keeps_the_status_and_writes_an_audit_row(db, world):
     _add_newer(db, world)
-    switching.switch_off(db, world.actor, world.package)
+    db.get(Agent, world.watch).status = "inactive"  # a person stopped the copy; replacing keeps that
+    db.commit()
     answer = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="agent", key=world.ids.watch))
 
     assert answer.status_code == 200
@@ -123,12 +126,12 @@ def test_replacing_takes_the_default_keeps_the_status_and_writes_an_audit_row(db
     assert replaced["fields"] == ["description"] and replaced["to_version"].startswith("1.1.0+")
     db.expire_all()
     copy = db.get(Agent, world.watch)
-    assert (copy.description, copy.version, copy.status) == (NEWER_DESCRIPTION, replaced["to_version"], "paused")
+    assert (copy.description, copy.version, copy.status) == (NEWER_DESCRIPTION, replaced["to_version"], "inactive")
     (audit,) = db.query(AuditLog).filter(AuditLog.resource_id == world.id, AuditLog.action == DEFAULT_REPLACED).all()
     assert audit.workspace_id == world.ws
     assert audit.details == {"kind": "agent", "key": world.ids.watch, "copy_id": world.watch,
                              "from_version": replaced["from_version"], "to_version": replaced["to_version"],
-                             "fields": ["description"]}
+                             "fields": ["description"], "added": replaced["added"]}
     assert answer.json()["module"]["newer_defaults"] == []
 
     again = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="agent", key=world.ids.watch))
@@ -161,3 +164,61 @@ def test_an_editor_cannot_replace_and_nothing_changes(db, world):
 def test_an_unknown_kind_is_refused_by_the_route(db, world):
     answer = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="skill", key="watch-handover"))
     assert answer.status_code == 422
+
+
+# --------------------------------------------------------------------------- review fixes (F7, F10)
+
+
+def test_a_module_switched_off_replaces_none_of_its_copies(db, world):
+    _add_newer(db, world)
+    switching.switch_off(db, world.actor, world.package)
+    answer = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="agent", key=world.ids.watch))
+    assert (answer.status_code, answer.json()["detail"]) == (409, replacing.NOT_ON.format(module=world.id))
+    db.expire_all()
+    assert db.get(Agent, world.watch).description == "Keeps the watch."
+    assert not db.query(AuditLog).filter(AuditLog.resource_id == world.id, AuditLog.action == DEFAULT_REPLACED).all()
+
+
+def test_a_module_no_longer_allowed_replaces_none_of_its_copies(db, world, monkeypatch):
+    _add_newer(db, world)
+    refused = entitlement.Answer(allowed=False, reason=entitlement.NOT_ALLOWED)
+    registry = ProviderRegistry()
+    registry.register_provider("test", lambda *_args: refused)
+    monkeypatch.setattr(entitlement, "REGISTRY", registry)
+    answer = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="agent", key=world.ids.watch))
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == replacing.NOT_ALLOWED.format(module=world.id, reason=entitlement.NOT_ALLOWED)
+
+
+def test_a_replaced_agent_audits_what_its_cascade_added(db, world, monkeypatch):
+    from services import package_installer
+    from services.package_installer import InstallManifest, Registration
+
+    async def installed(_db, _ws, _source, _user):
+        manifest = InstallManifest()
+        for reg in (Registration("agent", str(world.watch), "Watchkeeper", "already_installed"),
+                    Registration("skill", "s-1", "watch-handover", "already_installed"),
+                    Registration("skill", "s-2", "log-reading", "installed"),
+                    Registration("plugin", "p-1", "research-kit", "installed"),
+                    Registration("tool", "GITHUB", "GITHUB", "installed")):
+            manifest.add(reg)
+        return manifest
+
+    monkeypatch.setattr(package_installer, "install_agent_from", installed)
+    _add_newer(db, world)
+    answer = _client(db, world.ws).post(REPLACE.format(mid=world.id, kind="agent", key=world.ids.watch))
+    assert answer.status_code == 200, answer.text
+    added = [{"type": "skill", "name": "log-reading", "status": "installed"},
+             {"type": "plugin", "name": "research-kit", "status": "installed"},
+             {"type": "tool", "name": "GITHUB", "status": "installed"}]
+    assert answer.json()["replaced"]["added"] == added
+    (audit,) = db.query(AuditLog).filter(AuditLog.resource_id == world.id, AuditLog.action == DEFAULT_REPLACED).all()
+    assert audit.details["added"] == added
+
+
+def test_newer_defaults_are_told_only_to_a_manager(db, world):
+    _add_newer(db, world)
+    assert len(_row(db, world)["newer_defaults"]) == 1
+    for role in ("editor", "viewer"):
+        row = _client(db, world.ws, role=role).get(f"/api/modules/{world.id}").json()
+        assert row["newer_defaults"] == [], role
