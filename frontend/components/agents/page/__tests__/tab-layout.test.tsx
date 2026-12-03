@@ -7,7 +7,8 @@
  */
 import { readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
-import { cleanup, render, screen } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { READABLE_CLASS, TAB_BODY_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
@@ -17,8 +18,22 @@ const PAGE_DIR = path.resolve(__dirname, '..')
 const VIEWPORT_BREAKPOINT = /^(?:sm|md|lg|xl|2xl):/
 const CSS_ORDER = /(?:^|:)order-/
 const OLD_CAP = 'max-w-[720px]'
+/** The main column's width when it has no side. */
+const MAIN_ALONE_CAP = 'max-w-[48rem]'
 
 afterEach(cleanup)
+
+/** A main that holds state of its own: typed text and a count. A remount would lose both. */
+function Counter() {
+  const [count, setCount] = useState(0)
+  return (
+    <>
+      <label htmlFor="typed">Typed</label>
+      <input id="typed" />
+      <button type="button" aria-label="count" onClick={() => setCount((n) => n + 1)}>{count}</button>
+    </>
+  )
+}
 
 function classesOf(element: HTMLElement): readonly string[] {
   return element.className.split(/\s+/).filter(Boolean)
@@ -64,6 +79,44 @@ describe('TabColumns', () => {
     expect(side).toHaveClass('basis-[28rem]')
     expect(side).not.toHaveClass('basis-[22rem]')
   })
+
+  it('with a side, the main carries no alone cap', () => {
+    renderColumns()
+    expect(screen.getByTestId('tab-main')).not.toHaveClass(MAIN_ALONE_CAP)
+  })
+
+  it.each([null, undefined])('with side=%s: the same container, a main held to a card width, and no side area', (side) => {
+    renderColumns({ side, testId: 'columns-alone' })
+    const container = screen.getByTestId('columns-alone')
+    const main = screen.getByTestId('tab-main')
+    expect(container).toHaveClass('flex', 'flex-wrap', 'items-start')
+    expect(container).toContainElement(main)
+    expect(main).toHaveTextContent('Fields')
+    expect(main).toHaveClass(MAIN_ALONE_CAP)
+    expect(main).not.toHaveClass('min-w-[55%]')
+    expect(screen.queryByTestId('tab-side')).toBeNull()
+    expect(classesOf(main).filter((c) => VIEWPORT_BREAKPOINT.test(c) || CSS_ORDER.test(c))).toEqual([])
+  })
+
+  it.each(['end', 'start'] as const)(
+    'keeps the main mounted (its state) when the side comes and goes, sideAt=%s',
+    (sideAt) => {
+      const columns = (side: ReactNode | null) => <TabColumns main={<Counter />} side={side} sideAt={sideAt} />
+      const { rerender } = render(columns(null))
+      const input = screen.getByLabelText('Typed') as HTMLInputElement
+      fireEvent.change(input, { target: { value: 'kept' } })
+      fireEvent.click(screen.getByRole('button', { name: 'count' }))
+      rerender(columns(<p>Facts</p>))
+      expect(screen.getByTestId('tab-side')).toHaveTextContent('Facts')
+      expect(screen.getByLabelText('Typed')).toBe(input)
+      expect(input.value).toBe('kept')
+      expect(screen.getByRole('button', { name: 'count' })).toHaveTextContent('1')
+      rerender(columns(null))
+      expect(screen.queryByTestId('tab-side')).toBeNull()
+      expect(screen.getByLabelText('Typed')).toBe(input)
+      expect(screen.getByRole('button', { name: 'count' })).toHaveTextContent('1')
+    },
+  )
 
   it('uses no viewport breakpoint class and no CSS order, on either side', () => {
     for (const sideAt of ['end', 'start'] as const) {

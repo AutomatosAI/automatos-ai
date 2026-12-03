@@ -3,7 +3,10 @@
  * whether the server says session mode is on (D19). No edition is named here: the edition reaches the tab
  * only through the server's answer. Pure.
  */
-import type { RuntimeFields, RuntimeKind } from '@/components/agents/runtime-section'
+import { sessionGapLines, type RuntimeFields, type RuntimeKind } from '@/components/agents/runtime-section'
+import { workspaceGaps } from '@/components/agents/session-tool-groups-model'
+import type { SessionToolGapEntry } from '@/types/session-tools'
+import type { SessionToolReads } from './use-session-reads'
 
 /** The page's `setRuntimeField`. */
 export type SetRuntimeField = <K extends keyof RuntimeFields>(key: K, value: RuntimeFields[K]) => void
@@ -33,11 +36,32 @@ export function showsRuntimeChoice(sessionModeOn: boolean | null): boolean {
  * the model and the profile; the side holds what is set once:
  * - `sliders`: an API agent's five settings (Temperature, Max output tokens, the three Advanced values).
  * - `session-tools`: a session agent's tools, a list ticked once with the lines to read beside it.
- * - null: the two notices (`session-off`, `session-unknown`) have nothing for a side, and none is drawn.
+ * - null: the two notices (`session-off`, `session-unknown`) have nothing for a side, nor a session agent
+ *   whose session tool reads answered with nothing to draw; no side is drawn (`TabColumns`' `side={null}`).
  */
 export type ModelTabSide = 'sliders' | 'session-tools'
 
-export function modelTabSide(shape: ModelTabShape): ModelTabSide | null {
+export function modelTabSide(shape: ModelTabShape, sessionSide: SessionSide = 'tools'): ModelTabSide | null {
   if (shape === 'api') return 'sliders'
-  return shape === 'session' ? 'session-tools' : null
+  if (shape !== 'session') return null
+  return sessionSide === 'nothing' ? null : 'session-tools'
+}
+
+/**
+ * What a session agent's side shows, so it is never an empty box: `loading` while either read is out (a
+ * loading line), `failed` when the saved agent's read failed (a failed line), `tools` when there is something
+ * to draw, `nothing` when both answered and there is nothing (then no side). "Something" is exactly what the
+ * section draws: the workspace gaps, the groups, the flat tool line, or a skill's gap line.
+ */
+export type SessionSide = 'loading' | 'failed' | 'tools' | 'nothing'
+
+export function sessionSideOf(reads: SessionToolReads, savedGaps: readonly SessionToolGapEntry[] | null): SessionSide {
+  const { preview, sessionTools } = reads
+  if (preview.status === 'loading' || !sessionTools.loaded) return 'loading'
+  if (preview.status === 'failed') return 'failed'
+  const draws = preview.groups !== null
+    || sessionTools.tools.length > 0
+    || workspaceGaps(preview.gaps ?? savedGaps).length > 0
+    || sessionGapLines(savedGaps).length > 0
+  return draws ? 'tools' : 'nothing'
 }

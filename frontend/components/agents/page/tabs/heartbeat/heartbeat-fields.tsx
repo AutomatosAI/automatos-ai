@@ -12,7 +12,6 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { READABLE_CLASS } from '../../tab-layout'
 import * as copy from './heartbeat-copy'
-import { ENABLE_SWITCH_ID } from './heartbeat-layout'
 import {
   REPORT_TO_AUTO, REPORT_TO_WEBHOOK, REPORT_TO_WORKSPACE, intervalOptionsFor, reportChoiceOf,
 } from './heartbeat-model'
@@ -35,7 +34,7 @@ export function EnableField({ draft, onChange }: FieldsProps) {
         <Label className="flex items-center gap-1">{copy.ENABLE_LABEL} <InlineHelp id="agents.config.heartbeat.enable" size="sm" /></Label>
         <p className={HINT_CLASS}>{copy.ENABLE_HINT}</p>
       </div>
-      <Switch id={ENABLE_SWITCH_ID} checked={draft.enabled} onCheckedChange={(v) => onChange('enabled', v)} aria-label={copy.ENABLE_LABEL} />
+      <Switch checked={draft.enabled} onCheckedChange={(v) => onChange('enabled', v)} aria-label={copy.ENABLE_LABEL} />
     </div>
   )
 }

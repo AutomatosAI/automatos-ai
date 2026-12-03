@@ -64,10 +64,10 @@ async function renderInstall(edition: Edition, health: Record<string, unknown>, 
 }
 
 const runtimeChoice = () => screen.queryByRole('radiogroup', { name: 'Runtime' })
-/** §4.9a: a session agent where session mode is off is the card alone, with no side column. */
+/** §4.9a: a session agent where session mode is off is the columns with the card alone: a main, no side. */
 const expectNoSide = () => {
   expect(screen.queryByTestId('tab-side')).not.toBeInTheDocument()
-  expect(screen.getByTestId('model-main-only')).toBeInTheDocument()
+  expect(screen.getByTestId('tab-columns')).toContainElement(screen.getByTestId('tab-main'))
 }
 
 afterEach(() => {
@@ -84,7 +84,8 @@ describe('local (self-hosted, no accounts)', () => {
     expect(await screen.findByTestId('model-shape-session')).toBeInTheDocument()
     expect(runtimeChoice()).toBeInTheDocument()
     expect(within(screen.getByTestId('tab-main')).getByTestId('runtime-section')).toBeInTheDocument()
-    expect(within(screen.getByTestId('tab-side')).getByTestId('session-tools-section')).toBeInTheDocument()
+    expect(within(screen.getByTestId('tab-main')).getByTestId('model-shape-session')).toBeInTheDocument()
+    expect(screen.queryAllByRole('slider')).toHaveLength(0)
   })
 
   it('with session mode on: an API agent is offered the choice too', async () => {

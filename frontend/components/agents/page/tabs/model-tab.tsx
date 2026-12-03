@@ -16,7 +16,10 @@
  * §4.9a, laid out from the tab's own width: the main column (a card with the tab's title) holds where it
  * runs, the model and the profile; the side column (a card that begins with its first field) holds what is
  * set once: an API agent's five settings, or a session agent's tools (`modelTabSide`). The two notices have
- * nothing for a side, so none is drawn and the main card keeps to a readable width.
+ * nothing for a side, nor has a session agent whose tool reads answered with nothing: then `side={null}`.
+ * `TabColumns` is always drawn in the same place, so the main card stays mounted (its fields and the profile
+ * rows' read) when the side comes or goes. The side is never an empty box: while the session tool reads are
+ * out it says so, and says so when the saved agent's read failed (`sessionSideOf`).
  *
  * Every field writes to the page's settings form (`setRuntimeField`, `setModelConfig`) and the page's
  * Save sends it: this tab saves nothing itself, and both columns write the one form. A viewer reads every
@@ -35,12 +38,13 @@ import { ApiModelShape } from './model/api-model-shape'
 import { MODEL_TAB_HINT, MODEL_TAB_TITLE } from './model/model-copy'
 import { ModelSettings } from './model/model-settings'
 import {
-  modelTabShape, modelTabSide, showsRuntimeChoice, type ModelTabShape, type ModelTabSide,
+  modelTabShape, modelTabSide, sessionSideOf, showsRuntimeChoice, type ModelTabShape, type ModelTabSide, type SessionSide,
 } from './model/model-tab-model'
 import { RuntimeChoice } from './model/runtime-choice'
 import { SessionLine, SessionShape } from './model/session-shape'
 import { SessionOffNotice } from './model/session-off-notice'
 import { SessionToolsSection } from './model/session-tools-section'
+import { useSessionToolReads, type SessionToolReads } from './model/use-session-reads'
 
 /** Both columns are cards, as the tab's one card was. */
 const CARD_CLASS = 'bg-secondary/30 border-border/30'
@@ -102,8 +106,15 @@ function MainCard({ shape, sessionMode }: ShapeProps) {
 }
 
 /** The side column: a card with no title of its own, beginning with its first field. */
-function SideCard({ side }: { side: ModelTabSide }) {
-  const { agentId, agent, canEdit } = useAgentPage()
+interface SideCardProps {
+  readonly side: ModelTabSide
+  /** The session tool reads and where they stand; used for `session-tools`. */
+  readonly reads: SessionToolReads
+  readonly sessionSide: SessionSide
+}
+
+function SideCard({ side, reads, sessionSide }: SideCardProps) {
+  const { agent, canEdit } = useAgentPage()
   const { form, setRuntimeField, setModelConfig } = useSettingsDraft()
   return (
     <Card className={CARD_CLASS} data-testid="model-side-card">
@@ -112,7 +123,8 @@ function SideCard({ side }: { side: ModelTabSide }) {
           <ModelSettings config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />
         ) : (
           <SessionToolsSection
-            agentId={agentId} value={form.runtime_fields} onChange={setRuntimeField} canEdit={canEdit} savedGaps={agent.session_tool_gaps}
+            value={form.runtime_fields} onChange={setRuntimeField} canEdit={canEdit} savedGaps={agent.session_tool_gaps}
+            reads={reads} state={sessionSide}
           />
         )}
       </CardContent>
@@ -122,17 +134,20 @@ function SideCard({ side }: { side: ModelTabSide }) {
 
 export default function ModelTab() {
   const sessionMode = useSessionMode()
+  const { agentId, agent } = useAgentPage()
   const { form } = useSettingsDraft()
   const shape = modelTabShape(form.runtime_fields.runtime, sessionMode.on)
-  const side = modelTabSide(shape)
-  const main = <MainCard shape={shape} sessionMode={sessionMode} />
+  // Session reads, made only for a session agent while session mode is on (they answer 404 otherwise).
+  const reads = useSessionToolReads(agentId, form.runtime_fields.cli_session_tool_groups, shape === 'session')
+  const sessionSide = sessionSideOf(reads, agent.session_tool_gaps)
+  const side = modelTabSide(shape, sessionSide)
   return (
     <div data-testid="agent-tab-model">
-      {side ? (
-        <TabColumns main={main} side={<SideCard side={side} />} sideWidth={SIDE_WIDTH[side]} />
-      ) : (
-        <div className={READABLE_CLASS} data-testid="model-main-only">{main}</div>
-      )}
+      <TabColumns
+        main={<MainCard shape={shape} sessionMode={sessionMode} />}
+        side={side ? <SideCard side={side} reads={reads} sessionSide={sessionSide} /> : null}
+        sideWidth={side ? SIDE_WIDTH[side] : undefined}
+      />
     </div>
   )
 }

@@ -73,7 +73,7 @@ import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
 | Export | What it is |
 |---|---|
 | `TAB_BODY_CLASS` | The box every tab is drawn in. The shell's (open agent, New agent form, loading); a tab never uses it. |
-| `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side`. |
+| `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. `side={null}` when the tab has nothing for the side: the main alone, up to 48rem, with no side area, and the main stays mounted. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side` (absent with `side={null}`). |
 | `TabPair({ children, of?, testId? })` | Two or more equal areas side by side, stacked otherwise. `of="section"` (default): each at least 26rem. `of="field"`: two fields of one form, each at least 15rem. Test id `tab-pair`. |
 | `TileGrid({ children, tile?, as?, className?, testId? })` | Tiles that fill the width: as many equal columns as fit at the tile's minimum. Test id `tile-grid`. |
 | `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph, a hint or a long text field. |
@@ -92,6 +92,16 @@ actions) or `'wide'` (28rem, for rows with a description and a switch).
   main={<AboutFields canEdit={canEdit} />}
   side={<><FactsSection agent={agent} />{canEdit && <DeleteSection />}</>}
 />
+```
+
+**Nothing for the side.** Pass `side={null}` when a tab has nothing for the side at the moment (the Model tab's
+notices; a heartbeat that is off and has never run). The same container is drawn with only the main area, held
+to a card's width (`max-w-[48rem]`), and no `tab-side` element. Do not branch between `TabColumns` and another
+wrapper, or the main remounts: its typed text, its focus and its reads are lost each time the side comes or
+goes. Always render `TabColumns` in the same place and change only `side`.
+
+```tsx
+<TabColumns main={<MainCard />} side={hasSide ? <SideCard /> : null} />
 ```
 
 How it decides, for reading the result in a browser: the main never takes less than 55% of the tab, so the

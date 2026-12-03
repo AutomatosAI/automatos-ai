@@ -47,8 +47,10 @@ vi.mock('../../../agent-page-context', () => ({
 }))
 
 import { DraftProvider, useDraft } from '../../../draft/draft-registry'
-import { READABLE_CLASS } from '../../../tab-layout'
 import HeartbeatTab from '../../heartbeat-tab'
+
+/** The main column's cap when it has no side (`tab-layout.tsx`). */
+const MAIN_ALONE_CAP = 'max-w-[48rem]'
 
 const STORED = {
   enabled: true, interval_minutes: 60, inherit_active_hours: true, active_hours_start: '08:00',
@@ -259,37 +261,48 @@ describe('main and side', () => {
     expect(screen.queryByText('Run Now')).toBeNull()
   })
 
-  it('a viewer of a heartbeat that never ran: the card alone at a readable width, no side', async () => {
+  it('a viewer of a heartbeat that never ran: the columns with the card alone, held to a card width, no side', async () => {
     world.canEdit = false
     world.last = null
     renderTab()
     const readView = await screen.findByTestId('heartbeat-read-view')
     await waitFor(() => expect(world.api.get).toHaveBeenCalledWith('/api/heartbeat/agents/12/last'))
-    const alone = screen.getByTestId('heartbeat-main-only')
-    expect(alone).toContainElement(readView)
-    expect(alone.className).toContain(READABLE_CLASS)
+    expect(screen.getByTestId('tab-columns')).toContainElement(main())
+    expect(main()).toContainElement(readView)
+    expect(main()).toHaveClass(MAIN_ALONE_CAP)
     expect(screen.queryByTestId('tab-side')).toBeNull()
   })
 
-  it('off and never run: no side; turning it on puts Run now in the side and keeps focus on the switch', async () => {
+  it('off and never run: no side; turning it on puts Run now in the side, beside the same card, keeping focus', async () => {
     world.config = { ...STORED, enabled: false }
     world.last = null
     renderTab()
     const editor = await screen.findByTestId('heartbeat-editor')
-    expect(screen.getByTestId('heartbeat-main-only')).toContainElement(editor)
+    expect(main()).toContainElement(editor)
+    expect(main()).toHaveClass(MAIN_ALONE_CAP)
     expect(screen.queryByTestId('tab-side')).toBeNull()
     expect(screen.queryByText('Run Now')).toBeNull()
-    fireEvent.click(enableSwitch())
+    const toggle = enableSwitch()
+    toggle.focus()
+    fireEvent.click(toggle)
     expect(within(await screen.findByTestId('tab-side')).getByText('Run Now')).toBeInTheDocument()
     expect(within(main()).getByLabelText('Heartbeat Prompt')).toBeInTheDocument()
-    await waitFor(() => expect(enableSwitch()).toHaveFocus())
+    expect(screen.getByTestId('heartbeat-editor')).toBe(editor)
+    expect(enableSwitch()).toBe(toggle)
+    expect(toggle).toHaveFocus()
+    expect(main()).not.toHaveClass(MAIN_ALONE_CAP)
     expect(dirty()).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(screen.queryByTestId('tab-side')).toBeNull())
+    expect(enableSwitch()).toBe(toggle)
+    expect(toggle).toHaveFocus()
   })
 
   it('loading and a failed read are drawn once, in the card, with no side', async () => {
     world.configFails = true
     renderTab()
     expect(screen.getAllByText('Loading heartbeat settings')).toHaveLength(1)
+    expect(screen.getByTestId('tab-main')).toHaveClass(MAIN_ALONE_CAP)
     expect(screen.queryByTestId('tab-side')).toBeNull()
     expect(await screen.findAllByTestId('heartbeat-load-failed')).toHaveLength(1)
     expect(screen.getByText('Agent Heartbeat')).toBeInTheDocument()

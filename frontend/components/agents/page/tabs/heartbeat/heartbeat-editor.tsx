@@ -7,17 +7,20 @@
  *
  * §4.9a: the fields are the main column, in the tab's card; Run now (while the heartbeat is on) and the last
  * result are the side column. The draft, the part and the runner live here, above both columns, so Run now
- * still knows when there are unsaved changes.
+ * still knows when there are unsaved changes. With neither Run now (off) nor a last result the side is
+ * `null`; `TabColumns` keeps the card mounted either way, so turning the heartbeat on or off keeps the
+ * switch, and the person's focus on it.
  */
 import { useCallback, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
 import { useDraftPart } from '../../draft/draft-registry'
+import { TabColumns } from '../../tab-layout'
 import {
   ActiveHoursField, AutoActField, EnableField, IntervalField, PromptField, ReportToField, WebhookField,
 } from './heartbeat-fields'
 import type { HeartbeatChange } from './heartbeat-fields'
-import { HeartbeatCard, HeartbeatColumns, useKeepEnableFocus } from './heartbeat-layout'
+import { HeartbeatCard } from './heartbeat-layout'
 import { sameHeartbeat, withHeartbeatField } from './heartbeat-model'
 import type { HeartbeatConfig, HeartbeatResult } from './heartbeat-model'
 import { LastResult } from './last-result'
@@ -48,13 +51,9 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
     },
     discard: () => setDraft(saved),
   })
-  const markEnableChange = useKeepEnableFocus(draft.enabled)
   const change: HeartbeatChange = useCallback(
-    (key, value) => {
-      if (key === 'enabled') markEnableChange()
-      setDraft((prev) => withHeartbeatField(prev, key, value))
-    },
-    [markEnableChange],
+    (key, value) => setDraft((prev) => withHeartbeatField(prev, key, value)),
+    [],
   )
   const runner = useRunHeartbeat(agentId, onResult)
   const fields = (
@@ -80,5 +79,5 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
       <LastResult result={last} />
     </>
   ) : null
-  return <HeartbeatColumns main={fields} side={side} />
+  return <TabColumns main={fields} side={side} />
 }

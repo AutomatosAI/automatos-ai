@@ -39,6 +39,13 @@ const TILE_GAP_CLASS = 'gap-3'
  * of its own. The percentage minimum replaces flex's content-sized minimum, so long content cannot widen it.
  */
 const MAIN_AREA_CLASS = 'min-w-[55%] grow-[9999] basis-0'
+/** The widest the main column grows when it has no side: a card on its own, not a card across the whole tab. */
+const MAIN_ALONE_MAX_CLASS = 'max-w-[48rem]'
+/**
+ * The main column with no side: it fills the tab up to that cap. No percentage minimum here, since a minimum
+ * wider than the cap would win over it.
+ */
+const MAIN_ALONE_CLASS = `min-w-0 grow basis-0 ${MAIN_ALONE_MAX_CLASS}`
 /** The side column: a fixed basis; it grows only to fill a row of its own once wrapped. */
 const SIDE_AREA_CLASS = 'min-w-0 grow'
 /** The side column's basis: `narrow` for facts and actions, `wide` for rows with a description and a switch. */
@@ -61,8 +68,11 @@ export type TabPairOf = keyof typeof PAIR_MIN_WIDTH
 export interface TabColumnsProps {
   /** What the person edits. */
   readonly main: ReactNode
-  /** What they read or do once: facts, the last result, Share, Delete. */
-  readonly side: ReactNode
+  /**
+   * What they read or do once: facts, the last result, Share, Delete. `null` (or `undefined`) when the tab has
+   * nothing for the side at the moment: no side area is drawn, and the main keeps its place and its state.
+   */
+  readonly side: ReactNode | null
   /** `'end'` (default): main first and on the left. `'start'`: side first and on the left, and on top stacked. */
   readonly sideAt?: 'end' | 'start'
   /** `'narrow'` (default, 22rem) for facts and actions; `'wide'` (28rem) for rows with a description and a switch. */
@@ -76,17 +86,30 @@ export interface TabColumnsProps {
  * column stacks the sections given to it with the tab's section gap: pass sections, not a wrapper of them.
  * Document order is reading order (no CSS `order`): with `sideAt='end'` the main comes first, with `'start'`
  * the side does, so keyboard and screen-reader order follow what is seen.
+ *
+ * Pass `side={null}` when the tab has nothing for the side: the same container is drawn with only the main
+ * area, held to a card's width (`MAIN_ALONE_MAX_CLASS`), and no side area. The container and the keyed main
+ * area keep their place, so React keeps the main mounted (its fields, focus and reads) when a side appears or
+ * goes. Do not branch between TabColumns and another wrapper for that case, or the main remounts.
  */
 export function TabColumns({ main, side, sideAt = 'end', sideWidth = 'narrow', testId = 'tab-columns' }: TabColumnsProps) {
-  const mainArea = <div key="main" className={`${AREA_STACK_CLASS} ${MAIN_AREA_CLASS}`} data-testid="tab-main">{main}</div>
-  const sideArea = (
-    <div key="side" className={`${AREA_STACK_CLASS} ${SIDE_AREA_CLASS} ${SIDE_BASIS_CLASS[sideWidth]}`} data-testid="tab-side">
-      {side}
+  const hasSide = side !== null && side !== undefined
+  const mainArea = (
+    <div key="main" className={`${AREA_STACK_CLASS} ${hasSide ? MAIN_AREA_CLASS : MAIN_ALONE_CLASS}`} data-testid="tab-main">
+      {main}
     </div>
   )
+  // Always an array of keyed areas, with or without the side, so the main area is the same child either way.
+  const areas = hasSide
+    ? [mainArea, (
+      <div key="side" className={`${AREA_STACK_CLASS} ${SIDE_AREA_CLASS} ${SIDE_BASIS_CLASS[sideWidth]}`} data-testid="tab-side">
+        {side}
+      </div>
+    )]
+    : [mainArea]
   return (
     <div className={`flex w-full flex-wrap items-start ${COLUMNS_GAP_CLASS}`} data-testid={testId}>
-      {sideAt === 'start' ? [sideArea, mainArea] : [mainArea, sideArea]}
+      {sideAt === 'start' ? [...areas].reverse() : areas}
     </div>
   )
 }

@@ -21,6 +21,17 @@ export interface SessionToolPreview {
   gaps: SessionToolGapEntry[] | null
 }
 
+/**
+ * Where the read of the saved agent stands: `loading` until it answers (and while not asked: the hook is not
+ * enabled), `ready` once it answered (an older backend answers with no groups), `failed` when the call failed.
+ * PRD-291 §4.9a: the Model tab reads it so its side column is never an empty box.
+ */
+export type SessionToolPreviewStatus = 'loading' | 'ready' | 'failed'
+
+export interface SessionToolPreviewRead extends SessionToolPreview {
+  readonly status: SessionToolPreviewStatus
+}
+
 const UNKNOWN: SessionToolPreview = { groups: null, gaps: null }
 
 export const PREVIEW_DEBOUNCE_MS = 400
@@ -46,17 +57,23 @@ export function useSessionToolPreview(
   agentId: number | null,
   draft: string[] | undefined,
   enabled: boolean,
-): SessionToolPreview {
+): SessionToolPreviewRead {
   const [saved, setSaved] = useState<SessionToolPreview>(UNKNOWN)
+  const [status, setStatus] = useState<SessionToolPreviewStatus>('loading')
   const [previewGaps, setPreviewGaps] = useState<SessionToolGapEntry[] | null>(null)
   const active = enabled && agentId !== null
 
   useEffect(() => {
     if (!active || agentId === null) return
     let cancelled = false
+    const settle = (view: SessionToolPreview, next: SessionToolPreviewStatus) => {
+      setSaved(view)
+      setStatus(next)
+    }
+    setStatus('loading')
     readAgentTools(agentDetailPath(agentId, null)).then(
-      (view) => !cancelled && setSaved(view),
-      () => !cancelled && setSaved(UNKNOWN),
+      (view) => !cancelled && settle(view, 'ready'),
+      () => !cancelled && settle(UNKNOWN, 'failed'),
     )
     return () => {
       cancelled = true
@@ -82,5 +99,5 @@ export function useSessionToolPreview(
     }
   }, [key, agentId])
 
-  return active ? { groups: saved.groups, gaps: previewGaps ?? saved.gaps } : UNKNOWN
+  return active ? { groups: saved.groups, gaps: previewGaps ?? saved.gaps, status } : { ...UNKNOWN, status: 'loading' }
 }
