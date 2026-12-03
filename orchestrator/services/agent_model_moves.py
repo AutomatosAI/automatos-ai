@@ -8,8 +8,10 @@
   (``services.agent_model_fix``), never taken from the request.
 
 Each agent is moved through the ordinary checked save, one by one (``model_limit_changes.move_agent``, the
-same mover the owner's limit uses), so every rule a save obeys holds. An agent the save refuses is left as it
-was and named with the save's reason; the others are moved and committed together. Auto is moved only by
+same mover the owner's limit uses), so every rule a save obeys holds. Each move is committed as it succeeds; an
+agent the save refuses is left as it was, named with the save's reason, and the session is rolled back at
+once, so nothing a refused lookup began (a catalogue row for its target) is kept: ``moved`` is exactly what
+was committed. Auto is moved only by
 ``fix``, through Auto's own save's check (``auto_model_move.checked_auto_move``), and only for someone who may
 change Auto's model (``workspace:manage``). Only the caller's workspace's agents: an id from anywhere else is
 answered "not found" and nothing changes for it. A session agent is never moved.
@@ -121,9 +123,9 @@ def _unique(agent_ids: Sequence[int]) -> List[int]:
 
 def move_agents(db: Session, workspace_id: Any, agent_ids: Sequence[int], to: str, *,
                 can_manage: bool) -> MoveOutcome:
-    """Move each named agent of ``workspace_id`` (``to``: ``default`` or ``fix``) through the checked save;
-    commit the moves once. A refused agent is left and named. Any other failure rolls every move back and is
-    raised, logged."""
+    """Move each named agent of ``workspace_id`` (``to``: ``default`` or ``fix``) through the checked save,
+    committing each move as it succeeds. A refused agent is left and named, and the session is rolled back
+    after it. Any other failure rolls back what is uncommitted and is raised, logged."""
     workspace = as_uuid(workspace_id)
     ids = _unique(agent_ids)
     agents = _agents(db, workspace, ids)
@@ -138,13 +140,16 @@ def move_agents(db: Session, workspace_id: Any, agent_ids: Sequence[int], to: st
             if agent is None:
                 not_moved.append(NotMoved(agent_id=agent_id, name=None, reason=NOT_FOUND))
                 continue
+            name = agent.name
             try:
-                moved.append(_move_one(db, request, agent))
+                one = _move_one(db, request, agent)
+                db.commit()
+                moved.append(one)
             except MoveRefused as refused:
-                not_moved.append(NotMoved(agent_id=agent.id, name=agent.name, reason=refused.reason))
-        db.commit()
+                db.rollback()  # a catalogue row a lookup made for the refused target is not kept
+                not_moved.append(NotMoved(agent_id=agent_id, name=name, reason=refused.reason))
     except Exception:
-        logger.exception("Moving agents of workspace %s failed; nothing was moved", workspace)
+        logger.exception("Moving agents of workspace %s failed; the move in hand was not kept", workspace)
         db.rollback()
         raise
     logger.info("Workspace %s moved %d agent(s) to %s; %d not moved", workspace, len(moved), to, len(not_moved))

@@ -161,3 +161,36 @@ def test_a_viewer_cannot_move_agents(world, monkeypatch):
 
     assert answer.status_code == 403
     assert route_of(world.db, writer.id) == (OPENAI, GPT)
+
+
+def test_a_refused_agent_keeps_nothing_its_lookup_began_and_a_moved_one_is_saved(world, monkeypatch):
+    from core.models.core import LLMModel
+    from services import model_limit_changes
+
+    add_auto(world.db, world.workspace, ANTHROPIC, SUGGESTED)
+    own_key(world.db, world.workspace, ANTHROPIC)
+    refused = add_agent(world.db, world.workspace, "Refused", OPENAI, GPT)
+    moved = add_agent(world.db, world.workspace, "Moved", OPENAI, GPT)
+    real = model_limit_changes.move_agent
+
+    def lookup_then_refuse(db, workspace_id, agent, provider, model_id):
+        if agent.id != refused.id:
+            return real(db, workspace_id, agent, provider, model_id)
+        db.add(LLMModel(provider=provider, serving_provider=provider, model_id="made-on-the-way",
+                        display_name="made-on-the-way", context_window=8_192, max_output_tokens=1_024,
+                        input_cost_per_1k_tokens=0.001, output_cost_per_1k_tokens=0.002, status="active"))
+        db.flush()  # a row a refused lookup made
+        raise model_limit_changes.MoveRefused("no", reason="no")
+
+    monkeypatch.setattr(agent_model_moves, "move_agent", lookup_then_refuse)
+    rows = world.db.query(LLMModel).count()
+
+    answer = _move(world, [refused.id, moved.id])
+
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert [item["agent_id"] for item in body["moved"]] == [moved.id]
+    assert body["not_moved"] == [{"agent_id": refused.id, "name": "Refused", "reason": "no"}]
+    assert route_of(world.db, moved.id) == (ANTHROPIC, SUGGESTED)
+    assert route_of(world.db, refused.id) == (OPENAI, GPT)
+    assert world.db.query(LLMModel).count() == rows
