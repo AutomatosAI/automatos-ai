@@ -1,5 +1,5 @@
 {
-  "route_count": 1103,
+  "route_count": 1104,
   "routes": [
     {
       "method": "GET",
@@ -2148,6 +2148,10 @@
     {
       "method": "GET",
       "path": "/api/modules/{module_id}/pages/{page_id}/compare"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}/opens"
     },
     {
       "method": "DELETE",

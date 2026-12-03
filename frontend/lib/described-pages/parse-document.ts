@@ -23,7 +23,16 @@ import {
   parseAll,
   parseNames,
 } from './guards'
-import { PAGE_FORMAT, type ComponentName, type PageComponent, type PageDocument, type SortBy, type TileSpec, type Where } from './types'
+import {
+  PAGE_FORMAT,
+  type ButtonTarget,
+  type ComponentName,
+  type PageComponent,
+  type PageDocument,
+  type SortBy,
+  type TileSpec,
+  type Where,
+} from './types'
 
 /** A component's id, and a page's id (`open`, `create`, `then`): the grammar the server holds them to. */
 export const COMPONENT_ID_GRAMMAR = /^[a-z][a-z0-9-]{0,31}$/
@@ -156,12 +165,24 @@ const readTimeline: Reader = (fields, id) => {
   return { id, component: 'Timeline', type, at, title, ...present(fields, ['body', 'of']) } as PageComponent
 }
 
-/** A button runs an action or opens a page: exactly one of the two. */
+const TARGET_KINDS: ReadonlySet<string> = new Set(['room', 'ticket'])
+const TARGET_KEYS: ReadonlySet<string> = new Set(['field'])
+
+/** PRD-290 §5.6 — `{room: {field}}` or `{ticket: {field}}`: exactly one target, naming a field. */
+export function isButtonTarget(value: unknown): value is ButtonTarget {
+  if (!isRecord(value)) return false
+  const entries = Object.entries(value)
+  if (entries.length !== 1) return false
+  const [kind, target] = entries[0]
+  return TARGET_KINDS.has(kind) && isRecord(target) && hasOnlyKeys(target, TARGET_KEYS) && isName(target.field)
+}
+
+/** A button runs an action or opens something (a page, or a room or ticket by a field): exactly one of the two. */
 const readButton: Reader = (fields, id) => {
   const hasAction = fields.action !== undefined
   const hasOpen = fields.open !== undefined
   if (!isNonEmptyString(fields.label) || hasAction === hasOpen) return null
-  if (!optionalName(fields.action) || !optionalPage(fields.open)) return null
+  if (!optionalName(fields.action) || !(optionalPage(fields.open) || isButtonTarget(fields.open))) return null
   return { id, component: 'Button', label: fields.label, ...present(fields, ['action', 'open']) } as PageComponent
 }
 

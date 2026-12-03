@@ -134,7 +134,21 @@ export type PageComponent =
       readonly body?: string
       readonly of?: string
     }
-  | { readonly id: string; readonly component: 'Button'; readonly label: string; readonly action?: string; readonly open?: string }
+  | {
+      readonly id: string
+      readonly component: 'Button'
+      readonly label: string
+      readonly action?: string
+      /** A page's id, or (PRD-290 §5.6) the room or ticket a field of the record the page shows holds. */
+      readonly open?: string | ButtonTarget
+    }
+
+/** PRD-290 §5.6 — a Button's room or ticket: the field of the record the page shows that holds its id. */
+export type ButtonTarget = { readonly room: { readonly field: string } } | { readonly ticket: { readonly field: string } }
+
+/** What the server says a page's room and ticket buttons open for one record and one viewer, by button id. */
+export type PageOpen = { readonly room: string } | { readonly ticket: number }
+export type PageOpens = Readonly<Record<string, PageOpen>>
 
 export type ComponentName = PageComponent['component']
 

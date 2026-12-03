@@ -18,7 +18,10 @@ Run on a document whose shape and tree passed. ``check_meaning`` refuses the fir
   sensitive field (a column, a field of a Record or a RecordForm, a timeline's title or body): the server leaves
   its value out for whoever may not see it;
 * ``open``, ``create`` and ``then`` are ids of the module's pages; a Button's ``action`` is an action the module
-  declares.
+  declares;
+* a Button's ``open`` that is a target (PRD-290 §5.6), ``{"room": {"field": f}}`` or ``{"ticket": {"field": f}}``,
+  names a field of the record the page shows: the page has a Record or a RecordForm, and ``f`` is a field of each
+  type they show, a text field for a room (a room's id) and a text or number field for a ticket (a ticket's id).
 """
 from __future__ import annotations
 
@@ -27,7 +30,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, FrozenSet, Mapping, Optional, Sequence, Tuple
 
-from services.described_pages.catalogue import COMPONENT_KEY, ID_KEY
+from services.described_pages.catalogue import (
+    COMPONENT_KEY, FIELD_KEY, ID_KEY, OPEN_KEY, OPEN_ROOM, OPEN_TICKET, RECORD_VIEWS,
+)
 from services.described_pages.errors import PageRefused
 from services.module_host.errors import shown
 from services.module_host.records.declared import Declared, Field, RecordType
@@ -43,6 +48,8 @@ TITLE_KINDS = ("text",)
 BODY_KINDS = ("text", "long_text")
 OF_KINDS = ("record",)
 WHERE_KINDS = ("choice", "boolean", "record", "text")
+# The kinds of field a Button's target may name: a room's id is a UUID, held as text; a ticket's an integer.
+TARGET_KINDS: Mapping[str, Tuple[str, ...]] = MappingProxyType({OPEN_ROOM: ("text",), OPEN_TICKET: ("text", "number")})
 # A text field's longest value (§11.1).
 TEXT_FIELD_MAX = 500
 
@@ -60,6 +67,8 @@ SENSITIVE = ("{where}: {prop} of the component {label} names the field {value}, 
              "use the page.")
 NO_PAGE = "{where}: {prop} of the component {label} names the page {value}, which the module does not have."
 NO_ACTION = "{where}: action of the component {label} names the action {value}, which the module does not declare."
+NO_RECORD_SHOWN = ("{where}: {prop} of the component {label} names a field of the record the page shows, and the page "
+                   "shows none: add a Record or a RecordForm of the type that holds the field.")
 
 FITS: Mapping[str, str] = MappingProxyType({
     "choice": "one of the field's choices",
@@ -76,6 +85,7 @@ class _Scope:
     declared: Declared
     page_ids: FrozenSet[str]
     where: str
+    record_types: Tuple[str, ...] = ()  # the types the page's Record and RecordForm show, in order
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,8 @@ class _At:
 def check_meaning(components: Sequence[Mapping[str, Any]], declared: Declared, page_ids: FrozenSet[str],
                   where: str) -> None:
     """Every name ``components`` use is the module's (module docstring); ``PageRefused('name')`` otherwise."""
-    scope = _Scope(declared=declared, page_ids=page_ids, where=where)
+    shown = tuple(dict.fromkeys(item[TYPE_KEY] for item in components if item[COMPONENT_KEY] in RECORD_VIEWS))
+    scope = _Scope(declared=declared, page_ids=page_ids, where=where, record_types=shown)
     for item in components:
         check = _CHECKS.get(item[COMPONENT_KEY])
         if check is not None:
@@ -226,7 +237,23 @@ def _timeline(item: Mapping[str, Any], at: _At) -> None:
 def _button(item: Mapping[str, Any], at: _At) -> None:
     if "action" in item and at.scope.declared.action(item["action"]) is None:
         raise _refuse(at, NO_ACTION, value=shown(item["action"]))
-    _page(item, at, "open")
+    if isinstance(item.get(OPEN_KEY), Mapping):
+        _target(item[OPEN_KEY], at)
+        return
+    _page(item, at, OPEN_KEY)
+
+
+def _target(target: Mapping[str, Any], at: _At) -> None:
+    """The one target names a field, of the kind it takes, of every type the page's Record and RecordForm show."""
+    kind, named = next(iter(target.items()))
+    prop = f"{OPEN_KEY}.{kind}.{FIELD_KEY}"
+    if not at.scope.record_types:
+        raise _refuse(at, NO_RECORD_SHOWN, prop=prop)
+    for type_name in at.scope.record_types:
+        record_type = at.scope.declared.type(type_name)
+        if record_type is not None:  # an undeclared type is refused by its own component's check
+            _field(_At(scope=at.scope, label=at.label, record_type=record_type), prop, named[FIELD_KEY],
+                   TARGET_KINDS[kind])
 
 
 # The components that name something of the module; Stack, Columns, Heading and Text name nothing.
