@@ -18,3 +18,9 @@ export function settingsModelPath(model: string): string {
   const query = new URLSearchParams({ [SETTINGS_TAB_PARAM]: MODELS_TAB_VALUE, [MODELS_MODEL_PARAM]: model })
   return `${SETTINGS_PATH}?${query}`
 }
+
+/** PRD-287 §4.5 item 5: the limit's section on the Models tab, an anchor on the page. */
+export const MODELS_LIMIT_ANCHOR = 'model-limit'
+
+/** `/settings?tab=models#model-limit`: where the popup's footer sends an owner or admin. */
+export const SETTINGS_MODELS_LIMIT_PATH = `${SETTINGS_MODELS_PATH}#${MODELS_LIMIT_ANCHOR}`

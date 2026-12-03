@@ -47,6 +47,15 @@ import { ModelMultiPicker } from '@/components/models/model-multi-picker'
 />
 ```
 
+Adding to a list (Settings → Models, the owner's limit), `hide` leaves out the routes already on it,
+and `tickableReason` names a reason code that does not bar ticking here (`outside_limit`: adding a
+model to the list is how a model outside the limit comes in):
+
+```tsx
+<ModelMultiPicker label="Models to add to the list" purpose="list" value={routes} onChange={setRoutes}
+  hide={listed} tickableReason="outside_limit" />
+```
+
 Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the workspace's role).
 
 ## Files
@@ -74,6 +83,7 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-details.tsx` | A model's details, facts only. |
 | `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |
 | `model-multi-picker.tsx` | The several-at-once form. |
+| `pick-scope.ts` | What the several-at-once form offers when adding to a list: `hide` and `tickableReason`. |
 | `pick-mode.ts` | One, many, or `READ_ONLY` (the list read in a page: Settings → Models' All models); what is picked; the arrow-key walk. |
 
 The key form is `components/settings/api-key-form.tsx` (with `api-key-fields.tsx` and

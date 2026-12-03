@@ -8,9 +8,10 @@
  * 3. the default model: the model Auto runs on (D23), the same setting as Auto's settings (`default-model-card.tsx`);
  * 4. the providers, one block each, with keys, who pays, Replace, Azure's deployments and your own model
  *    server's models (`../ApiKeysSettingsTab.tsx`);
+ * 5. the limit: "Limit this workspace to chosen models" and its list (Wave 4, US-401; `limit/limit-section.tsx`);
  * 6. all models: the popup's list to read and search; `?model=` opens one (`all-models-section.tsx`).
  *
- * Sections 2 (agents that cannot run) and 5 (the limit) are Wave 4's.
+ * Section 2 (agents that cannot run) is Wave 4's.
  */
 import { useSearchParams } from 'next/navigation'
 
@@ -21,6 +22,7 @@ import { MODELS_MODEL_PARAM } from '@/lib/settings/models-links'
 import { ApiKeysSettingsTab } from '../ApiKeysSettingsTab'
 import { AllModelsSection } from './all-models-section'
 import { DefaultModelCard } from './default-model-card'
+import { LimitSection } from './limit/limit-section'
 import { ModelsHeader, providerLabels } from './models-header'
 import { isSyncing, useCatalogSync } from './use-catalog-sync'
 import { useModelsSummary } from './use-models-summary'
@@ -49,6 +51,7 @@ export function ModelsTab() {
         roleKnown={!isLoading}
         isSystemAdmin={isSystemAdmin}
       />
+      <LimitSection canManage={canManage} />
       <AllModelsSection linkedModel={linkedModel} />
     </div>
   )

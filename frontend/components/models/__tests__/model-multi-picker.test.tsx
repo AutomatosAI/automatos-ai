@@ -19,7 +19,9 @@ vi.mock('@/components/workspace-provider', () => ({
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import { ModelMultiPicker, toggledRoutes } from '../model-multi-picker'
 import type { ModelRoute } from '../model-types'
+import { scopedGroups } from '../pick-scope'
 import { HAIKU, QUARANTINED, SONNET, routeAnswer, setWorld } from './catalog-world'
+import { ANTHROPIC, answer, model } from './model-fixtures'
 
 const WAIT = { timeout: 3000 }
 
@@ -86,5 +88,50 @@ describe('ModelMultiPicker', () => {
     expect(toggledRoutes(chosen, HAIKU, 1)).toEqual(chosen)
     expect(toggledRoutes([], QUARANTINED, null)).toEqual([])
     expect(toggledRoutes(chosen, HAIKU, 4)).toEqual([...chosen, { model_id: HAIKU.model_id, provider: 'anthropic' }])
+  })
+})
+
+describe('adding to a list: the owner limit (US-401)', () => {
+  const OUTSIDE = model({
+    model_id: 'claude-out', display_name: 'Claude Out', choosable: false,
+    not_choosable_reason: { code: 'outside_limit', message: 'This workspace is limited to chosen models, and claude-out on Anthropic is not on its list.' },
+  })
+
+  function renderAdding(tickableReason: string | null) {
+    api.get.mockImplementation((path: string) => (path.startsWith('/api/marketplace/llm/catalog')
+      ? Promise.resolve(answer([SONNET, OUTSIDE, QUARANTINED], [ANTHROPIC]))
+      : routeAnswer(path)))
+    const onChange = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    render(
+      <ModelMultiPicker purpose="list" label="Models to add" value={[]} onChange={onChange}
+        hide={[{ model_id: SONNET.model_id, provider: 'anthropic' }]} tickableReason={tickableReason} />,
+      { wrapper },
+    )
+    return onChange
+  }
+
+  it('leaves out the models already on the list, and ticks one outside the limit', async () => {
+    const onChange = renderAdding('outside_limit')
+    const outside = await tick('Claude Out')
+    expect(screen.queryByRole('checkbox', { name: 'Claude Sonnet' })).toBeNull()
+    expect(outside).not.toBeDisabled()
+    expect(await tick('Claude Old')).toBeDisabled()
+    fireEvent.click(outside)
+    expect(onChange).toHaveBeenLastCalledWith([{ model_id: 'claude-out', provider: 'anthropic' }])
+  })
+
+  it('without the tickable reason, a model outside the limit stays barred', async () => {
+    renderAdding(null)
+    expect(await tick('Claude Out')).toBeDisabled()
+  })
+
+  it('scopedGroups counts the hidden models out of their group', () => {
+    const groups = [{ provider: 'anthropic', label: 'Anthropic', callable: true, info: ANTHROPIC, models: [SONNET, HAIKU], count: 5, unloaded: 3 }]
+    const [scoped] = scopedGroups(groups, { hide: [{ model_id: SONNET.model_id, provider: 'anthropic' }], tickableReason: null })
+    expect(scoped.models.map((row) => row.model_id)).toEqual([HAIKU.model_id])
+    expect(scoped.count).toBe(4)
+    expect(scoped.unloaded).toBe(3)
   })
 })

@@ -1,7 +1,8 @@
 /**
  * PRD-287 US-304 — a small install for the Models tab's tests, answered in the wire shapes of the routes
  * the tab reads: the catalogue (`CatalogOut`), the provider registry, the workspace's keys, the "use my
- * key" switches, the model lock, Auto's model and the install's default, and the Azure deployments.
+ * key" switches, the model lock, Auto's model and the install's default, the owner's limit (off), and the
+ * Azure deployments.
  *
  * Anthropic has a working key (list refreshable by a system admin); Azure OpenAI a working key with its
  * endpoint, on the workspace's own key; OpenAI none. Each test sets what it needs with `setModelsWorld`.
@@ -84,6 +85,9 @@ const READS: Readonly<Record<string, () => unknown>> = {
   }),
   '/api/workspaces/current/orchestrator': () => ({ llm: { ...state.autoModel, follows_install_default: state.follows } }),
   '/api/models/platform-default': () => INSTALL_DEFAULT,
+  '/api/models/limit/models': () => ({
+    limited: false, can_change: true, models: [], default: { provider: 'anthropic', model_id: 'claude-sonnet', inside: false },
+  }),
   '/api/marketplace/llm/azure/deployments': () => [DEPLOYMENT],
   '/api/models/azure/deployments': () => [INSTALL_DEPLOYMENT],
 }

@@ -292,10 +292,16 @@ Sources:
 1. **Header**: how many models this workspace can use, from how many providers (the catalogue's `provider_groups`). A system admin also sees when the list was last updated and **Update list**, which refreshes each provider's list in turn (`POST /api/marketplace/llm/sync/{provider}`).
 2. **Default model**: the model Auto runs on, in the closed model field, with "Reset to this install's default". It reads and saves the same setting as Auto's settings (`PUT /api/workspaces/current/orchestrator`); an editor or member sees it and cannot change it.
 3. **Providers** (`ApiKeysSettingsTab`): one block per provider with how many of its models the workspace can use, who pays, the state of the workspace's own key and its saved endpoint or address (for key managers), then the key row it always had (masked key, "use my key", Test, Delete, your own model server's Models). An owner or admin gets **Add key** and **Replace**: Replace saves the new key, and deletes the old one only after the new one passes; a new key that fails is removed and the old one kept. Azure OpenAI adds "Your deployments" (on the workspace's own Azure key) and, for a system admin, "This install's deployments". Where the install keeps keys to itself, nobody is offered a key and the card says so. The platform's own provider keys stay under System Settings → API Keys, for admins.
-4. **All models**: the model popup's list and details, to read and search; `?model=<provider>:<model id>` (or a bare model id) opens that model.
+4. **Limit this workspace to chosen models** (US-401, D2): a switch, one sentence on what it does, and while it is on, the list (each model's name, the provider that serves it and who pays). It reads `GET /api/models/limit/models`. An owner or admin switches it and changes the list; anyone else sees whether it is on and the list, with no switch and no buttons.
+   - Switching it on asks `PUT /api/models/limit/switch` without `confirm` first, and shows the answer's preview in a dialog: the agents that would stop, by name and model, and a tick box to move them to the workspace's default (or the route's sentence when no move can be offered), then how the list starts (the models the workspace had already added). Only **Switch the limit on** sends `confirm`, with `move_agents` as ticked. Switching it off is one plain confirm.
+   - **Remove** on a model previews and confirms the same way (`POST /api/models/limit/models/remove`).
+   - **Add models** opens the several-at-once form over every model the workspace can see, leaving out those already on the list; a model outside the limit can be ticked there. It sends `POST /api/models/limit/models`.
+   - Every change reads the limit and the model catalogue again, so the popup and All models follow. A route's refusal is shown in its own sentence. The popup's footer links here (`/settings?tab=models#model-limit`).
+5. **All models**: the model popup's list and details, to read and search; `?model=<provider>:<model id>` (or a bare model id) opens that model.
 
 Sources:
 * [frontend/components/settings/models/models-tab.tsx]()
+* [frontend/components/settings/models/limit/]()
 * [frontend/components/settings/ApiKeysSettingsTab.tsx]()
 
 ## Session Mode Tab

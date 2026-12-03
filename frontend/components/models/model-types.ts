@@ -115,6 +115,9 @@ export const NO_FILTERS: CatalogFilters = { accepts: null, can: null, whoPays: n
 /** The key state the server sends for a key the provider refused. */
 export const KEY_REFUSED = 'refused'
 
+/** The reason the catalogue gives a model off the owner's list while the workspace is limited (US-401). */
+export const REASON_OUTSIDE_LIMIT = 'outside_limit'
+
 /** True when nothing bars choosing the model for the purpose asked (a note never does). */
 export function isChoosable(model: CatalogModel): boolean {
   return !model.not_choosable_reason && model.choosable !== false
