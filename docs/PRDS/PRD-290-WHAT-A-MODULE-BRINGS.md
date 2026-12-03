@@ -120,6 +120,7 @@ Four tools, offered to an agent while the module is on in its workspace:
 | `platform_change_module_record` | Changes fields, or runs a declared action |
 
 - **As the person who asked.** Each tool applies the access the routes apply **[T]**, with that person's permission keys. An agent gains nothing its asker lacks.
+- **Who writes.** Any agent lists and reads. Only the module's own agents and Auto create and change (D6, §11).
 - **The same record.** A write through a tool writes the audit row a route's write does **[T]**, naming the agent.
 - **Data, never instruction.** A record's values reach the model marked as data from a record, as text from outside is marked.
 - **Sensitive fields** are withheld by the rule the routes hold **[T]**.
@@ -269,7 +270,7 @@ Each recommendation stands unless the owner changes it.
 | D3 | Do a module's agents count against a plan's quota? | Yes. Switching on is refused past it |
 | D4 | What switching off does to them | Pauses them. Nothing is deleted |
 | D5 | What an upgrade does to a workspace's copy | Nothing. A newer default is offered, as for pages |
-| D6 | Whose access an agent has on records | The asker's. No access of the agent's own |
+| D6 | Whose access an agent has on records, and which agents write them | The asker's. No access of the agent's own. Any agent reads a module's records; only the module's own agents and Auto create and change them |
 | D7 | Who makes a room of a module's kind | A person. Core fills it with the kind's agents |
 | D8 | A module key that notifies, writes its own audit events, or asks for an approval | Built with the first module's second slice, not here |
 | D9 | A module's partner packs | Not here. Built when a module needs one |
@@ -307,4 +308,7 @@ Where the build differs from §5 and §8, this section holds. The owner may chan
 - **Shown first** lists, per agent, the apps and plugins it carries and whether it brings its own prompt; per skill, the agents it is given to, saying so when it is Auto.
 - **A newer default** is replaced through `POST /api/modules/{module_id}/defaults/{kind}/{key}/replace`, for a workspace manager with step-up, only while the module is on.
 - **The record tools** act only for a person: a run with no person (board dispatch, a Mission, a heartbeat) is refused, and a room's later run refuses all four, reads included. An agent answering another agent's ask in a room acts as the person whose message started the chain. Writes are counted per agent turn; a run with no turn is counted per person over ten minutes.
+- **Who writes a module's records** (D6). Any agent lists and reads them. Only the module's own agents (the agents it brought into this workspace when it was switched on) and Auto create and change them, still with the role of the person who asked and within the turn's limit. Any other agent's write, or a write that names no agent, is refused before anything is read or counted, with the sentence "Only {module}'s own agents and Auto can change its records. Ask one of them, or change it on the module's page." The tools stay listed for every agent while a module is on, since the listing is decided per workspace; the refusal is where an agent learns it cannot write.
 - **The operator's list** reaches the module list as a reason: `provider`, `plan`, `operator` or `data_only`.
+- **The bytes a module's signature signs live in a standalone file**, `orchestrator/services/module_host/signed_bytes.py`: `SIGNATURE_FORM`, `signed_payload(manifest)` (`{form, id, version, digest}`) and `signed_bytes(manifest)` (that payload's canonical text, as ASCII). It imports only the standard library, `module_host/manifest.py` (and what that imports) and `themes/digest.py`, which now holds the one canonical-text rule (`canonical_text`: JSON, sorted keys, no spaces, ASCII only) that theme and module signatures share. So a tool that runs the manifest check on its own can make the exact bytes a signer signs. `module_host/signature.py` and `themes/signing.py` re-export these names.
+- **A signing key says what it signs.** An entry of the keys file (`orchestrator/services/themes/data/signing-keys.json`) may carry `signs`: a non-empty list of `themes` and `modules`, each once. An entry without it signs themes only, so the shipped theme key signs themes only. A malformed `signs` makes the file refuse to load, like any other bad entry. Every signature check names its kind (`signature_verify.verify(..., kind=...)`): a theme's signature is checked only against keys that sign themes, a module's only against keys that sign modules, and a module's stored signer counts only while its key still signs modules. A key that verifies a module's signature but does not sign modules counts as no key: the module is refused, and in the `automatos` namespace it is not taken.

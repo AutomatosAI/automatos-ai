@@ -4,39 +4,44 @@ The signature travels beside the manifest, never inside it::
 
     {"form": "automatos-module-signature/v1", "algorithm": "ed25519", "keyId": "ed25519:...", "signature": "..."}
 
-It is an Ed25519 signature over the canonical text (``signing.canonical_text``) of ``{form, id, version, digest}``
-(``signed_payload``): the digest is the sha256 of the manifest's canonical bytes (``manifest.manifest_digest``),
-so it covers every file the manifest lists. The payload names its own form, so a theme's signature, over
-``{id, version, digest, files}``, never verifies as a module's.
+It is an Ed25519 signature over ``signed_bytes.signed_bytes(manifest)``: the canonical text of
+``{form, id, version, digest}`` (``signed_payload``), as ASCII. ``signed_bytes.py`` is the one definition of those
+bytes and needs only the standard library; ``SIGNATURE_FORM`` and ``signed_payload`` are re-exported here. The digest
+is the sha256 of the manifest's canonical bytes (``manifest.manifest_digest``), so it covers every file the manifest
+lists. The payload names its own form, so a theme's signature, over ``{id, version, digest, files}``, never verifies
+as a module's.
 
-``check_signature`` checks it against the install's trusted signing keys, the list themes use
-(``themes.signature_verify``), and applies the revocation feed as themes do (``signature_state.feed_checked``):
+``check_signature`` checks it against the install's trusted signing keys, the keys file themes use
+(``themes.signature_verify``), and only against the keys that sign modules: an entry's ``signs`` lists
+``modules`` (an entry without ``signs`` signs themes only). It applies the revocation feed as themes do
+(``signature_state.feed_checked``):
 
 * **No signature**: refused in a reserved namespace (``ids.RESERVED_NAMESPACES``, ``automatos``); in any other
   namespace the module is taken, not reviewed (``SignatureVerdict(False, None)``).
 * **A signature**: its shape is exactly the four keys above, with this form and this algorithm. It is taken only
-  when an active key verifies it, the feed has not revoked that key, and that key is the one ``keyId`` names; then
-  the module is reviewed, by that key. Anything else is refused, in every namespace.
+  when an active key that signs modules verifies it, the feed has not revoked that key, and that key is the one
+  ``keyId`` names; then the module is reviewed, by that key. Anything else is refused, in every namespace: a key
+  that verifies the signature but does not sign modules counts as no key at all.
 
 No role changes any of this: the check takes no caller.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import RESERVED_NAMESPACES
-from services.module_host.manifest import Manifest, manifest_digest
+from services.module_host.manifest import Manifest
+from services.module_host.signed_bytes import SIGNATURE_FORM, signed_payload
 from services.themes.signature_state import feed_checked
-from services.themes.signature_verify import SigningKey, SigningKeysError, verify
+from services.themes.signature_verify import SIGNS_MODULES, SigningKey, SigningKeysError, verify
 from services.themes.signing import SIGNATURE_ALGORITHM, SIGNATURE_TEXT_MAX
 
 logger = logging.getLogger(__name__)
 
-SIGNATURE_FORM = "automatos-module-signature/v1"
 ENVELOPE_KEYS = frozenset({"form", "algorithm", "keyId", "signature"})
 KEY_ID_MAX = 64
 
@@ -63,11 +68,6 @@ class SignatureVerdict(NamedTuple):
 
 
 NOT_REVIEWED = SignatureVerdict(reviewed=False, key_id=None)
-
-
-def signed_payload(manifest: Manifest) -> Dict[str, Any]:
-    """``{form, id, version, digest}``: what a module's signature covers."""
-    return {"form": SIGNATURE_FORM, "id": manifest.id, "version": manifest.version, "digest": manifest_digest(manifest)}
 
 
 def _text(envelope: Mapping[str, Any], field: str, max_chars: int) -> str:
@@ -103,14 +103,14 @@ def check_signature(
 ) -> SignatureVerdict:
     """The verdict on ``manifest``'s signature (module docstring); ``ManifestRefused`` ('signature') otherwise.
 
-    ``keys`` defaults to the install's keys file (``signature_verify.KEYS_PATH``); ``db`` gives the keys the
-    revocation feed revoked.
+    ``keys`` defaults to the install's keys file (``signature_verify.KEYS_PATH``); only those that sign modules
+    count. ``db`` gives the keys the revocation feed revoked.
     """
     if envelope is None:
         return _unsigned(manifest)
     key_id, signature = _envelope_parts(envelope)
     try:
-        verdict = verify(signed_payload(manifest), signature, keys)
+        verdict = verify(signed_payload(manifest), signature, keys, kind=SIGNS_MODULES)
     except SigningKeysError as unreadable:
         logger.error("Module %s: the signing keys file doesn't load (%s); its signature is refused",
                      manifest.id, unreadable)

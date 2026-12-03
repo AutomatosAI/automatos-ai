@@ -37,6 +37,8 @@ import type {
 } from './socials-results-types'
 import type {
   ModuleInstallRequestResult,
+  ModulePackageBody,
+  ModulePackageResult,
   ModuleReplaceDefaultResult,
   ModuleRow,
   ModuleSwitchOffResult,
@@ -4116,6 +4118,17 @@ class ApiClient {
       `/api/modules/${encodeURIComponent(moduleId)}/defaults/${encodeURIComponent(kind)}/${encodeURIComponent(key)}/replace`,
       { method: 'POST' },
     )
+  }
+
+  /**
+   * PUT /api/modules/{id}/package: add the module's package to the install, or replace the one there (a system
+   * admin + step-up, PRD-288 D24). 422 says what to change; 409 when another request added it at the same moment.
+   */
+  async putModulePackage(moduleId: string, body: ModulePackageBody): Promise<ModulePackageResult> {
+    return this.request<ModulePackageResult>(`/api/modules/${encodeURIComponent(moduleId)}/package`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
   }
 
   // ===== PRD-288 Wave 3: a module's records (§11.3) and its described pages (§11.6) =====

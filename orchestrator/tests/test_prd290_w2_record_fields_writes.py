@@ -53,8 +53,9 @@ def mod(db, ws):
 
 
 @pytest.fixture
-def owner(db, ws):
-    return m.person_in(db, ws, "owner", name=m.PERSON_NAME)
+def owner(db, ws, mod):
+    """The workspace's owner, whose agent is one of the module's own (the agents that write its records)."""
+    return m.person_in(db, ws, "owner", name=m.PERSON_NAME, module_id=mod.id)
 
 
 def _asks(mid, tail=""):

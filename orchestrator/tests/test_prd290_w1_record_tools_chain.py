@@ -31,6 +31,7 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.workspaces.audit import AuditLog
 from modules.tools.discovery import handlers_module_record_wait as waits
 from modules.tools.discovery import handlers_module_records as tools
+from modules.tools.discovery import module_record_writers as writers
 from modules.tools.discovery import record_tool_agent
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from modules.tools.discovery.question_turns import REFUSED_ON_A_QUESTION
@@ -42,6 +43,7 @@ from services.rooms import ask_jobs
 from services.rooms.turn_input import ASKED
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_records_http as r
+from tests import helpers_prd290_w1_brings as b
 
 LIST, GET = "platform_list_module_records", "platform_get_module_record"
 CREATE, CHANGE = "platform_create_module_record", "platform_change_module_record"
@@ -73,7 +75,7 @@ def room(db, monkeypatch):
     ws = h.workspace(db)
     mod = r.module_on(db, ws)
     _ctx, root = h.member(db, ws, "owner")
-    auto, watch = _agent(db, ws, "Auto"), _agent(db, ws, "Watchkeeper")
+    auto, watch = b.auto(db, ws).id, b.module_agent(db, ws, mod.id, "Watchkeeper").id
     db.commit()
     monkeypatch.setattr(ask_jobs, "SessionLocal", MagicMock)  # plan_for reads only the asked agent's name
     monkeypatch.setattr(ask_jobs, "names_of", lambda _db, _users, agents: ({}, {watch: "Watchkeeper"}))
@@ -219,10 +221,10 @@ def test_the_writer_reads_the_agents_name_in_this_workspace_only(db):
     ws, elsewhere = h.workspace(db), h.workspace(db)
     _ctx, pk = h.member(db, ws, "owner")
     own, foreign = _agent(db, ws, "Scout"), _agent(db, elsewhere, "Intruder")
-    writer = tools._writer(db, ws, {"_driving_user_id": pk, "_agent_id": own, "_agent_name": "Forged"})
-    assert (writer.agent_id, writer.agent_name) == (own, "Scout")
-    writer = tools._writer(db, ws, {"_driving_user_id": pk, "_agent_id": foreign})
-    assert (writer.agent_id, writer.agent_name) == (None, None)
+    for agent_id, named in ((own, (own, "Scout")), (foreign, (None, None))):
+        params = {"_driving_user_id": pk, "_agent_id": agent_id, "_agent_name": "Forged"}
+        writer = tools._writer(ws, params, writers.calling_agent(db, ws, params))
+        assert (writer.agent_id, writer.agent_name) == named
 
 
 # --------------------------------------------------------------------------- F15: a how-to question

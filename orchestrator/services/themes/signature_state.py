@@ -41,8 +41,9 @@ signature without the on-load cache applies it: the upload check and the install
 
 ``key_still_trusted`` asks the same of a key id alone, for a module's package (PRD-288), which stores
 only the id of the key that verified its signature when it was added: is that key still ``active`` in
-the keys file, and not revoked by the feed? Cached per (key id, key-set fingerprint), like the answers
-below; a keys file that can't be read trusts no key (fail closed, as ``signature_vouches``).
+the keys file, does it still sign that kind (its ``signs``, ``signature_verify``), and has the feed not
+revoked it? Cached per (key id, kind, key-set fingerprint), like the answers below; a keys file that
+can't be read trusts no key (fail closed, as ``signature_vouches``).
 
 Each answer is cached per (package id, digest, signature, payload fingerprint, key-set
 fingerprint). The payload fingerprint is the sha256 of the rest of what the signed payload is
@@ -249,20 +250,28 @@ def signature_vouches(db: Any, package: ThemePackage) -> bool:
     return vouched
 
 
-def key_still_trusted(key_set: KeySet, key_id: str) -> bool:
-    """True when ``key_id`` is an ``active`` key of the key set's keys file that the feed has not revoked.
+def _active_for(keys: Sequence[signature_verify.SigningKey], key_id: str, kind: str) -> bool:
+    """True when ``key_id`` names an ``active`` key of ``keys`` that signs ``kind``."""
+    return any(key.key_id == key_id and key.status == signature_verify.STATUS_ACTIVE and key.signs_kind(kind)
+               for key in keys)
+
+
+def key_still_trusted(key_set: KeySet, key_id: str, *, kind: str) -> bool:
+    """True when ``key_id`` is an ``active`` key of the key set's keys file that signs ``kind``
+    (``signature_verify.SIGNS_MODULES`` for a module) and that the feed has not revoked.
 
     For a stored module package, which keeps only the id of the key that verified it. A retired or
-    revoked key, an unknown id and a keys file that can't be read or parsed trust nothing (fail closed).
+    revoked key, a key that does not sign ``kind``, an unknown id and a keys file that can't be read
+    or parsed trust nothing (fail closed).
     """
     if key_id in key_set.revoked:
         return False
-    cache_key = (key_id, key_set.fingerprint)
+    cache_key = (key_id, kind, key_set.fingerprint)
     cached = _trusted.get(cache_key)
     if cached is not None:
         return cached
     keys = _parsed_keys(f"the package signed by {key_id}", key_set)
-    trusted = keys is not None and _status_of(keys, key_id) == signature_verify.STATUS_ACTIVE
+    trusted = keys is not None and _active_for(keys, key_id, kind)
     _trusted.put(cache_key, trusted)
     return trusted
 

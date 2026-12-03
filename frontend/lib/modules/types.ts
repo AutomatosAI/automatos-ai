@@ -199,3 +199,17 @@ export interface ModuleReplaceDefaultResult {
     readonly added?: readonly { readonly type: string; readonly name: string; readonly status: string }[]
   }
 }
+
+/**
+ * `PUT /api/modules/{id}/package` (a system admin, PRD-288 D24): the module's manifest, the text of the files it
+ * lists (path to text), its signature envelope (null when unsigned) and whether its services run on this install.
+ */
+export interface ModulePackageBody {
+  readonly manifest: Readonly<Record<string, unknown>>
+  readonly files: Readonly<Record<string, string>>
+  readonly signature: Readonly<Record<string, unknown>> | null
+  readonly services_confirmed: boolean
+}
+
+/** `PUT /api/modules/{id}/package`: the module's row for this workspace, or only its id when it has no row here. */
+export type ModulePackageResult = Pick<ModuleRow, 'id'> & Partial<Omit<ModuleRow, 'id'>>
