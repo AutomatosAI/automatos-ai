@@ -23,6 +23,7 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.admin_refusals import admin_refusal
 from modules.tools.execution.key_card import (
@@ -116,14 +117,14 @@ async def show_key_card(db: Session, workspace_id: UUID, params: Dict[str, Any])
         logger.warning("[key-card] refused a call with a key-shaped parameter in workspace %s; nothing of it is "
                        "kept", workspace_id)
         return _refused(CODE_KEY_IN_CHAT, KEY_IN_A_PARAMETER)
-    if _for_a_person_who_may_not(db, workspace_id, params):
+    if await run_in_threadpool(_for_a_person_who_may_not, db, workspace_id, params):
         return _refused(CODE_NOT_ALLOWED, MAY_NOT_ADD)
     typed = params.get("provider")
     slug = registry.normalize_slug(typed) if isinstance(typed, str) else None
     refused = _provider_refusal(slug)
     if refused is not None:
         return refused
-    card = _card(slug, _reason_for(db, workspace_id, params.get("agent_id")))
+    card = _card(slug, await run_in_threadpool(_reason_for, db, workspace_id, params.get("agent_id")))
     return {"success": True, "name": KEY_CARD_NAME, "key_card": card, "message": SHOWN.format(label=card["label"])}
 
 

@@ -20,6 +20,8 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 
+from starlette.concurrency import run_in_threadpool
+
 from services.agent_availability import MODEL_CANNOT_RUN
 
 logger = logging.getLogger(__name__)
@@ -85,10 +87,10 @@ def read_model_states(db: Any, workspace_id: Any) -> Dict[int, Dict[str, Any]]:
     return {agent_id: told for agent_id, told in fields.items() if told}
 
 
-def _states(db: Any, workspace_id: Any) -> Dict[int, Dict[str, Any]]:
-    """``read_model_states``, or nothing when it can't be read: the answer stands either way."""
+async def _states(db: Any, workspace_id: Any) -> Dict[int, Dict[str, Any]]:
+    """``read_model_states`` (off the event loop), or nothing when it can't be read: the answer stands either way."""
     try:
-        return read_model_states(db, workspace_id)
+        return await run_in_threadpool(read_model_states, db, workspace_id)
     except Exception:  # noqa: BLE001 — the model's state never fails the listing
         logger.exception("[agents] could not judge which agents' models run in workspace %s", workspace_id)
         return {}
@@ -112,10 +114,10 @@ def says_if_its_model_runs(handler: Handler) -> Handler:
             return result
         agents, agent = result.get("agents"), result.get("agent")
         if isinstance(agents, list) and agents:
-            states = _states(db, workspace_id)
+            states = await _states(db, workspace_id)
             return {**result, "agents": [_told(one, states) for one in agents]}
         if isinstance(agent, dict) and "id" in agent:
-            return {**result, "agent": _told(agent, _states(db, workspace_id))}
+            return {**result, "agent": _told(agent, await _states(db, workspace_id))}
         return result
     return wrapped
 

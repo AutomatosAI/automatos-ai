@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,7 @@ async def list_llms(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     """The models this workspace can use, from the model popup's read (PRD-287 US-501, ``llm_listing``)."""
     from modules.tools.discovery.llm_listing import list_llms as listed
 
-    return listed(db, workspace_id, params)
+    return await run_in_threadpool(listed, db, workspace_id, params)   # database reads: off the event loop
 
 
 async def list_datasources(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
