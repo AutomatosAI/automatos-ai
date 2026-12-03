@@ -36,6 +36,7 @@ from core.llm.model_policy import orchestrator_list_refusal, orchestrator_lists,
 from core.llm.model_policy_install import InstallModelPolicy, check_install_chat_model
 from core.llm.no_key import no_key_sentence, provider_label
 from services import model_limit, provider_access
+from services.model_fallback import FALLBACK_PROVIDER, fallback_serves
 from services.provider_access import (
     LANE_OWN_KEY,
     REASON_LOCKED,
@@ -112,6 +113,7 @@ class ModelChoice:
     who_pays: Optional[str] = None
     not_choosable_reason: Optional[Reason] = None
     note: Optional[Reason] = None
+    served_by: Optional[str] = None  # its own provider cannot be called, and this fallback serves it (R6)
 
     @property
     def choosable(self) -> bool:
@@ -244,7 +246,17 @@ def judge(model: Any, rules: ChoiceRules) -> ModelChoice:
         who_pays=access.pays if is_callable else None,
         not_choosable_reason=not_choosable_reason(model, rules),
         note=tool_calling_note(model, rules.purpose),
+        served_by=served_by(model, access, rules.access),
     )
+
+
+def served_by(model: Any, access: Optional[ProviderAccess], every: Mapping[str, ProviderAccess]) -> Optional[str]:
+    """The provider that would serve an agent already on ``model`` while its own provider cannot be called
+    (R6: OpenRouter, ``model_fallback.fallback_serves``), or None. A new choice never relies on it: the
+    model stays not callable and not choosable."""
+    if access is not None and access.is_callable:
+        return None
+    return FALLBACK_PROVIDER if fallback_serves(model.serving_provider, model.model_id, every) else None
 
 
 # ---------------------------------------------------------------------------
@@ -316,5 +328,5 @@ __all__ = [
     "TOOL_PURPOSES", "ChoiceRules", "ModelChoice", "Reason", "auto_lists_for", "change_refusal", "current_route",
     "deployment_lane_reason", "judge", "keeps_current", "lane_bound", "limit_change_refusal", "not_choosable_reason",
     "on_own_key",
-    "refusal_sentence", "tool_calling_note",
+    "refusal_sentence", "served_by", "tool_calling_note",
 ]

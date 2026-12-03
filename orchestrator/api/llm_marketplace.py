@@ -100,6 +100,7 @@ class LLMModelOut(BaseModel):
     choosable: Optional[bool] = None
     not_choosable_reason: Optional[ReasonOut] = None
     note: Optional[ReasonOut] = None
+    served_by: Optional[str] = None    # R6: its provider cannot be called, and this fallback serves an agent on it
 
     class Config:
         from_attributes = True
@@ -189,7 +190,7 @@ def _access_out(serving_provider: str, available_providers: Optional[set],
         "key_available": callable_now,
         "callable": choice.is_callable, "who_pays": choice.who_pays, "choosable": choice.choosable,
         "not_choosable_reason": asdict(choice.not_choosable_reason) if choice.not_choosable_reason else None,
-        "note": asdict(choice.note) if choice.note else None,
+        "note": asdict(choice.note) if choice.note else None, "served_by": choice.served_by,
     }
 
 
