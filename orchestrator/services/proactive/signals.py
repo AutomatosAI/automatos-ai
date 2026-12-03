@@ -36,6 +36,9 @@ cost (US-C03d). Each kind has its own reader, one query, scoped to the workspace
   own, so a low balance that keeps being spent says it in each window; its subject is
   always ``credits:low``, for the runner to recognise.
 
+A room's scheduled task and a room's Watch are its members' alone (PRD-289 §5.11,
+``services.rooms.later_work``): neither reaches the owner's check-in.
+
 Each reader lists at most ``ROWS_PER_KIND`` rows, newest first. There is one signal per
 subject: a ticket both stuck and blocked is one signal, the first of failed, stuck and
 blocked, and an agent's latest errored heartbeat stands for its others. Signals come back
@@ -289,7 +292,7 @@ _HEARTBEATS = text("""
   ORDER BY hr.created_at DESC LIMIT :limit
 """)
 _WATCH_EVENTS = text("""
-    SELECT e.event_type, e.summary, e.created_at AS at, w.id AS watch_id, w.title
+    SELECT e.event_type, e.summary, e.created_at AS at, w.id AS watch_id, w.title, w.origin_chat_id, w.lineage
       FROM watch_events e JOIN watches w ON w.id = e.watch_id
      WHERE w.workspace_id = CAST(:ws AS uuid) AND e.event_type = ANY(:events)
        AND e.created_at >= :since AND e.created_at < :until
@@ -319,8 +322,19 @@ def _watch(row: Any) -> Signal:
 
 
 def _watch_events(db: Session, window: _Window) -> List[Signal]:
-    rows = db.execute(_WATCH_EVENTS, window.params(events=list(WATCH_EVENTS))).all()
+    from services.rooms.watches import marked_as_the_rooms
+
+    rows = _no_rooms(db, window, db.execute(_WATCH_EVENTS, window.params(events=list(WATCH_EVENTS))).all(),
+                     marked_as_the_rooms)
     return [_watch(row) for row in rows]
+
+
+def _no_rooms(db: Session, window: _Window, rows: List[Any], marked: Callable[[Any], bool]) -> List[Any]:
+    """``rows`` but a room's (PRD-289 §5.11, ``services.rooms.later_work``): a room's scheduled task and Watch
+    are its members' alone, so never the owner's check-in."""
+    from services.rooms.later_work import kept_rows
+
+    return kept_rows(db, window.workspace_id, rows, reader_id=None, marked_of=marked)
 
 
 # --- Reports, approvals, schedules and credits ---------------------------------------
@@ -349,7 +363,7 @@ _GRANTS = text("""
 # PRD-268 K8: a follow-up's reason is its person's own, so a skipped follow-up never reaches
 # the owner's check-in.
 _SKIPPED_RUNS = text("""
-    SELECT t.id, t.description, t.next_run_at AS at, a.name AS agent_name
+    SELECT t.id, t.description, t.next_run_at AS at, a.name AS agent_name, t.origin_chat_id, t.payload
       FROM agent_scheduled_tasks t
       LEFT JOIN agents a ON a.id = t.target_agent_id AND a.workspace_id = t.workspace_id
      WHERE t.workspace_id = CAST(:ws AS uuid) AND t.task_type = 'one_shot' AND t.status = 'active'
@@ -379,9 +393,11 @@ def _expiring_grants(db: Session, window: _Window) -> List[Signal]:
 
 
 def _skipped_runs(db: Session, window: _Window) -> List[Signal]:
-    rows = db.execute(_SKIPPED_RUNS, window.params(since_due=window.since - SKIP_GRACE,
-                                                   until_due=window.until - SKIP_GRACE,
-                                                   follow_up=DELIVER_FOLLOW_UP)).all()
+    from services.rooms.schedules import records_a_room
+
+    rows = _no_rooms(db, window, db.execute(_SKIPPED_RUNS, window.params(
+        since_due=window.since - SKIP_GRACE, until_due=window.until - SKIP_GRACE, follow_up=DELIVER_FOLLOW_UP)).all(),
+        records_a_room)
     return [_signal(SCHEDULED_RUN_SKIPPED, SCHEDULED_TASK_REF, row.id, row.at, who=row.agent_name or AN_AGENT,
                     when=_when(row.at), what=row.description) for row in rows]
 

@@ -17,7 +17,8 @@ never from a model parameter, what such a call may set:
   (``room:watch_cancelled``).
 
 When an audit row cannot be written, the change is rolled back and the call says it was not saved. Outside a
-room's live turn every call runs exactly as before.
+room's live turn every call runs as before, except that a room's Watch is never shown or cancelled there
+(PRD-289 §5.11: ``services.rooms.later_work``).
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 CANCEL_WATCH = "platform_cancel_watch"
 WATCH_NOT_FOUND = "Watch {watch_id} not found"
+NOT_IN_THE_WORKSPACE = "Watch {watch_id} not found in workspace {workspace_id}"  # WatchService.cancel_watch's
 NO_ASKER_HERE = "No one in this room asked for that, so no Watch was set."
 ONLY_A_TICKET = ("In a room a Watch follows a board ticket of this workspace. A Mission or a Playbook is not "
                  "watched from a room. Nothing was set.")
@@ -149,6 +151,18 @@ def _set_and_audited(db: Any, workspace_id: Any, turn: RoomTurn, result: Any) ->
     return {"success": False, "error": NOT_SAVED}
 
 
+async def _set_elsewhere(create: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Outside a room's live turn a Watch is set as before, except that a room's Watch already on the target is
+    not shown (PRD-289 §5.11): the answer says it is watched, as when that Watch cannot be read."""
+    from services.rooms.later_work_changes import a_rooms_watch_id
+
+    result = await create(db, workspace_id, params)
+    shown = result.get("watch") if isinstance(result, dict) and result.get("existing") else None
+    if isinstance(shown, dict) and await run_in_threadpool(a_rooms_watch_id, db, workspace_id, shown.get("id")):
+        return {**result, "watch": None}
+    return result
+
+
 def watched_from_its_room(create: Handler) -> Handler:
     """Wrap ``handlers_watches.create_watch``: in a room's live turn the Watch is set only as the room allows
     (``why_not_watched``), for the mark's asker, and audited; elsewhere it runs as before."""
@@ -156,7 +170,7 @@ def watched_from_its_room(create: Handler) -> Handler:
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         turn = live_room()
         if turn is None:
-            return await create(db, workspace_id, params)
+            return await _set_elsewhere(create, db, workspace_id, params)
         from services.rooms.watches import recorded_person
 
         refusal = await run_in_threadpool(why_not_watched, db, workspace_id, turn, params)
@@ -179,6 +193,21 @@ def _cancel_audited(db: Any, workspace_id: Any, turn: RoomTurn, result: Any) -> 
     return {"success": False, "error": NOT_SAVED}
 
 
+def not_found_elsewhere(workspace_id: Any, watch_id: Any) -> Dict[str, Any]:
+    """Outside a room's turn, a room's Watch answered as one that does not exist, in the service's own words."""
+    return {"success": False, "error": NOT_IN_THE_WORKSPACE.format(watch_id=watch_id, workspace_id=workspace_id)}
+
+
+async def _cancelled_elsewhere(cancel: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Outside a room's live turn a Watch is cancelled as before, except that a room's is not found."""
+    from services.rooms.later_work_changes import a_rooms_watch_id
+
+    watch_id = params.get("watch_id")
+    if watch_id and await run_in_threadpool(a_rooms_watch_id, db, workspace_id, watch_id):
+        return not_found_elsewhere(workspace_id, watch_id)
+    return await cancel(db, workspace_id, params)
+
+
 def cancelled_from_its_room(cancel: Handler) -> Handler:
     """Wrap ``handlers_watches.cancel_watch``: in a room's live turn only a Watch set in this room is cancelled
     (any other is not found), and the cancel is audited; elsewhere it runs as before."""
@@ -186,7 +215,7 @@ def cancelled_from_its_room(cancel: Handler) -> Handler:
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         turn = live_room()
         if turn is None:
-            return await cancel(db, workspace_id, params)
+            return await _cancelled_elsewhere(cancel, db, workspace_id, params)
         from services.rooms.watches import this_rooms_watch
 
         watch_id = params.get("watch_id")
@@ -200,6 +229,7 @@ __all__ = [
     "AGENT_NOT_HERE",
     "ALREADY_WATCHED",
     "CANCEL_WATCH",
+    "NOT_IN_THE_WORKSPACE",
     "NOT_THIS_ROOM",
     "NO_ASKER_HERE",
     "NO_TICKET",
@@ -208,6 +238,7 @@ __all__ = [
     "ROOM_FULL",
     "WATCH_NOT_FOUND",
     "cancelled_from_its_room",
+    "not_found_elsewhere",
     "the_rooms_params",
     "watch_not_found",
     "watched_from_its_room",

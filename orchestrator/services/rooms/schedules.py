@@ -79,7 +79,9 @@ def recorded_asker(task: Any) -> Optional[int]:
     return asker if isinstance(asker, int) and not isinstance(asker, bool) and asker > 0 else None
 
 
-def _records_a_room(task: Any) -> bool:
+def records_a_room(task: Any) -> bool:
+    """Whether the row carries the server's room key (``ROOM_KEY``): set in a room, whether or not the room is
+    still there."""
     payload = getattr(task, "payload", None)
     return isinstance(payload, Mapping) and ROOM_KEY in payload
 
@@ -89,7 +91,7 @@ def is_a_rooms_task(db: Any, task: Any) -> bool:
     of its workspace. A row with no origin chat and no key is no room's, and nothing more is read for it."""
     if (getattr(task, "deliver_as", None) or CHAT) != CHAT:
         return False
-    if _records_a_room(task):
+    if records_a_room(task):
         return True
     origin = getattr(task, "origin_chat_id", None)
     return bool(origin) and is_a_room(db, task.workspace_id, origin)
@@ -189,6 +191,7 @@ __all__ = [
     "cancel_the_rooms_tasks",
     "is_a_rooms_task",
     "recorded_asker",
+    "records_a_room",
     "room_is_full",
     "room_payload",
     "room_prompt",

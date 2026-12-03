@@ -340,14 +340,21 @@ class ScheduledTaskService:
         status: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
+        reader_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """List scheduled tasks for the workspace. A person's follow-ups (DELIVER_FOLLOW_UP)
-        are theirs alone: neither ``tasks`` nor ``total`` carries one (PRD-268 K8)."""
+        are theirs alone: neither ``tasks`` nor ``total`` carries one (PRD-268 K8). A room's
+        task is listed only to a member of its room, ``reader_id`` (PRD-289 §5.11:
+        ``services.rooms.later_work``); ``total`` still counts it."""
+        from services.rooms.later_work import kept_rows
+        from services.rooms.schedules import records_a_room
+
         params: Dict[str, Any] = {
             "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP,
             "agent_id": agent_id or None, "status": status or None, "limit": limit, "offset": offset,
         }
-        rows = self.db.execute(_LIST_SQL, params).fetchall()
+        rows = kept_rows(self.db, self.workspace_id, self.db.execute(_LIST_SQL, params).fetchall(),
+                         reader_id=reader_id, marked_of=records_a_room)
         total = self.db.execute(_COUNT_SQL, params).scalar() or 0
         return {"success": True, "tasks": [_task_dict(r) for r in rows], "total": total}
 

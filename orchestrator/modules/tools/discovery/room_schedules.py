@@ -16,7 +16,8 @@ mark and never from a model parameter, what such a call may set:
   ``room_watches``), so no card names another chat's task. One audit row (``room:schedule_cancelled``).
 
 When an audit row cannot be written, the change is undone and the call says it was not saved. Outside a room's
-live turn every call runs exactly as before.
+live turn every call runs exactly as before, except that a cancel of a room's task or Watch answers as one
+that does not exist (PRD-289 §5.11: ``services.rooms.later_work``).
 """
 from __future__ import annotations
 
@@ -87,7 +88,8 @@ def _this_rooms(action_name: str) -> Optional[Tuple[Callable[..., Any], str, Cal
 
 async def kept_to_this_rooms_work(executor: Any, action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     """In a room's live turn, a cancel of a scheduled task or a Watch not set in this room is answered as not
-    found, before any gate or card; None for every other call, and outside a room's live turn."""
+    found, before any gate or card; None for every other call, and outside a room's live turn (where a room's
+    task is no card's subject: ``subject_targets``)."""
     turn, reads = live_room(), _this_rooms(action_name)
     if reads is None or turn is None or not isinstance(params, dict):
         return None
@@ -182,6 +184,16 @@ async def _cancel_audited(db: Any, workspace_id: Any, turn: RoomTurn, task_id: A
     return {"success": False, "error": NOT_SAVED}
 
 
+async def _cancelled_elsewhere(cancel: Handler, db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Outside a room's live turn a cancel runs as before, except that a room's task is not found."""
+    from services.rooms.later_work_changes import a_rooms_task
+
+    task_id = params.get("task_id")
+    if await run_in_threadpool(a_rooms_task, db, workspace_id, task_id):
+        return not_found(task_id)
+    return await cancel(db, workspace_id, params)
+
+
 def cancelled_in_its_room(cancel: Handler) -> Handler:
     """Wrap ``handlers_scheduling.cancel_scheduled_task``: in a room's live turn only a task set in this room is
     cancelled (any other is not found), and the cancel is audited; elsewhere it runs as before."""
@@ -189,7 +201,7 @@ def cancelled_in_its_room(cancel: Handler) -> Handler:
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         turn = live_room()
         if turn is None:
-            return await cancel(db, workspace_id, params)
+            return await _cancelled_elsewhere(cancel, db, workspace_id, params)
         from services.rooms.schedules import this_rooms_task
 
         task_id = params.get("task_id")

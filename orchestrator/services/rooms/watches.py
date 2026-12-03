@@ -72,7 +72,9 @@ def the_ticket(db: Any, workspace_id: Any, target_id: Any) -> Any:
     return db.query(BoardTask.id).filter(BoardTask.id == int(number), BoardTask.workspace_id == workspace).first()
 
 
-def _marked_as_the_rooms(watch: Any) -> bool:
+def marked_as_the_rooms(watch: Any) -> bool:
+    """Whether the Watch carries the server's room mark (``kept_as_the_rooms``), whether or not its room is
+    still there."""
     lineage = getattr(watch, "lineage", None)
     first = lineage[0] if isinstance(lineage, list) and lineage else None
     return isinstance(first, dict) and first.get(ROOM_KEY) is True
@@ -84,7 +86,7 @@ def is_a_rooms_watch(db: Any, watch: Any) -> bool:
     origin = getattr(watch, "origin_chat_id", None)
     if not origin:
         return False
-    return _marked_as_the_rooms(watch) or is_a_room(db, getattr(watch, "workspace_id", None), origin)
+    return marked_as_the_rooms(watch) or is_a_room(db, getattr(watch, "workspace_id", None), origin)
 
 
 def kept_as_the_rooms(db: Any, watch_id: Any) -> None:
@@ -164,6 +166,7 @@ __all__ = [
     "is_a_rooms_watch",
     "kept_as_the_rooms",
     "live_in_the_room",
+    "marked_as_the_rooms",
     "recorded_person",
     "room_is_watched_full",
     "the_ticket",

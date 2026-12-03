@@ -24,6 +24,8 @@ ROOM_DELETED = "room:deleted"
 # Work set from a room that runs later (services.rooms.schedules): never its prompt's text.
 ROOM_SCHEDULE_SET = "room:schedule_set"
 ROOM_SCHEDULE_CANCELLED = "room:schedule_cancelled"
+ROOM_SCHEDULE_PAUSED = "room:schedule_paused"
+ROOM_SCHEDULE_RESUMED = "room:schedule_resumed"
 ROOM_WATCH_SET = "room:watch_set"
 ROOM_WATCH_CANCELLED = "room:watch_cancelled"
 ROOM_RESOURCE = "room"
@@ -62,6 +64,8 @@ __all__ = [
     "ROOM_RENAMED",
     "ROOM_RESOURCE",
     "ROOM_SCHEDULE_CANCELLED",
+    "ROOM_SCHEDULE_PAUSED",
+    "ROOM_SCHEDULE_RESUMED",
     "ROOM_SCHEDULE_SET",
     "ROOM_WATCH_CANCELLED",
     "ROOM_WATCH_SET",

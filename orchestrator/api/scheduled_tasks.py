@@ -10,12 +10,16 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.board_sla import PRIORITY_SLA_HOURS
+from services.rooms.access import caller_person_id
+from services.rooms.audit import NOT_SAVED
+from services.rooms.later_work_changes import task_status_set
 from services.scheduled_task_service import DELIVER_BOARD_TASK, ScheduledTaskService
 
 logger = logging.getLogger(__name__)
@@ -54,13 +58,14 @@ async def list_scheduled_tasks(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List all scheduled tasks for the workspace."""
+    """List all scheduled tasks for the workspace (a room's only for a member of its room, PRD-289 §5.11)."""
     svc = ScheduledTaskService(db, ctx.workspace_id)
     return await svc.list_tasks(
         agent_id=agent_id,
         status=status,
         limit=limit,
         offset=offset,
+        reader_id=await run_in_threadpool(caller_person_id, db, ctx),
     )
 
 
@@ -117,13 +122,7 @@ async def update_task_status(
     db: Session = Depends(get_db),
 ):
     """Cancel, pause, or resume a scheduled task."""
-    svc = ScheduledTaskService(db, ctx.workspace_id)
-    result = await svc.update_task_status(task_id, body.status)
-    if not result.get("success"):
-        error_msg = result.get("error", "")
-        status_code = 400 if "must be one of" in error_msg else 404
-        raise HTTPException(status_code=status_code, detail=error_msg)
-    return result
+    return await _set_status(task_id, body.status, ctx, db)
 
 
 # The obvious routes. Night 1 (2026-09-18): a scheduled task could only be
@@ -132,10 +131,12 @@ async def update_task_status(
 # there is still one implementation of "stop a schedule".
 
 async def _set_status(task_id: int, status: str, ctx: RequestContext, db: Session) -> dict:
-    svc = ScheduledTaskService(db, ctx.workspace_id)
-    result = await svc.update_task_status(task_id, status)
+    """PRD-289 §5.11: a room's task is changed only by a member of its room (``task_status_set``)."""
+    result = await task_status_set(db, ctx, task_id, status)
     if not result.get("success"):
         error_msg = result.get("error", "")
+        if error_msg == NOT_SAVED:
+            raise HTTPException(status_code=503, detail=error_msg)
         raise HTTPException(status_code=400 if "must be one of" in error_msg else 404, detail=error_msg)
     return result
 
