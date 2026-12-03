@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), delete: vi.fn(),
   getToolCategories: vi.fn(), getToolsStats: vi.fn(), syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
-  getSystemConfigKey: vi.fn(), // the Classic StatsBar's icon mappings
 }))
 const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
 const sys = vi.hoisted(() => ({ isAdmin: false }))
@@ -140,7 +139,6 @@ beforeEach(() => {
   api.getToolsStats.mockResolvedValue({ total_tools: 900, last_synced: '2026-12-01T08:00:00+00:00' })
   api.getIntegrationsStatus.mockResolvedValue({ available: true, reason: null, key_configured: true, apps_cached: 900, last_sync: null, sync_status: null, sync_error: null })
   api.syncToolsCache.mockResolvedValue({ job_id: 1, status: 'completed' })
-  api.getSystemConfigKey.mockResolvedValue({ config_value: {} })
   popup = { closed: false, close: () => { popup.closed = true }, location: { href: 'about:blank' } }
   vi.spyOn(window, 'open').mockImplementation(() => popup as unknown as Window)
   vi.stubGlobal('IntersectionObserver', class {
@@ -166,16 +164,16 @@ afterEach(() => {
 })
 
 describe('the page, top to bottom', () => {
-  it('says the catalogue’s size, and the stats are Connected apps, Needs connecting, Tools available, Triggers', async () => {
-    renderPage()
+  it.each(['studio', 'classic'] as const)('%s: says the catalogue’s size and draws no number cards', async (variant) => {
+    renderPage(variant)
 
-    expect(await screen.findByText(/900 apps/)).toBeInTheDocument()
-    const stats = screen.getByLabelText('Integration statistics')
-    await waitFor(() => expect(within(stats).getByText('CONNECTED APPS').parentElement).toHaveTextContent('1'))
-    expect(within(stats).getByText('NEEDS CONNECTING').parentElement).toHaveTextContent('1')
-    expect(within(stats).getByText('TOOLS AVAILABLE').parentElement).toHaveTextContent('12')
-    expect(within(stats).getByText('TRIGGERS').parentElement).toHaveTextContent('2')
-    expect(within(stats).queryByText(/IN WORKSPACE/)).not.toBeInTheDocument()
+    expect(await screen.findAllByText(/900 apps/)).not.toHaveLength(0)
+    await screen.findByTestId('needs-connecting')
+    expect(screen.queryByLabelText('Integration statistics')).not.toBeInTheDocument()
+    const cardLabels = ['CONNECTED APPS', 'NEEDS CONNECTING', 'TOOLS AVAILABLE', 'TRIGGERS', 'Connected Apps', 'Needs Connecting', 'Tools Available', 'Triggers']
+    for (const label of cardLabels) {
+      expect(screen.queryByText(label), label).not.toBeInTheDocument()
+    }
   })
 
   it('shows Last synced and Sync to system admins only', async () => {

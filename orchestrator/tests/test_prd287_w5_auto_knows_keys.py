@@ -69,7 +69,7 @@ def test_the_doctrine_checks_still_hold_and_the_version_moved():
     text = _skill()
     assert not [anchor for anchor in DOCTRINE_ANCHORS if anchor not in text]
     assert CONTRACT_OPENER in text
-    assert 'version: "2.3.10"' in text and "(v2.3.10)" in text
+    assert 'version: "2.3.11"' in text and "(v2.3.11)" in text
 
 
 def test_the_persona_default_no_longer_installs_models():

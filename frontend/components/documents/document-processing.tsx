@@ -35,6 +35,7 @@ import { useProcessingQueueWebSocket } from '@/hooks/use-processing-queue-websoc
 import { LiveIndicator } from './processing/live-indicator'
 import { ProcessingSteps } from './processing/processing-steps'
 import { LiveProgressBar } from './processing/live-progress-bar'
+import { partitionDocuments } from './sections/document-status'
 
 interface DocumentProcessingProps {
   documents: any[]
@@ -65,10 +66,13 @@ export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProc
   const livePendingDocuments = queueStatus?.pending || []
   const liveFailedDocuments = queueStatus?.failed || []
 
-  const processingDocuments = documents.filter(doc => doc.status === 'processing')
-  const completedDocuments = documents.filter(doc => doc.status === 'completed')
-  const failedDocuments = documents.filter(doc => doc.status === 'failed')
-  const pendingDocuments = documents.filter(doc => doc.status === 'pending')
+  // The same rule as the tab label's count (sections/document-status.ts), so the two cannot disagree
+  const {
+    waiting: pendingDocuments,
+    processing: processingDocuments,
+    finished: completedDocuments,
+    failed: failedDocuments,
+  } = partitionDocuments(documents)
 
   const handleStartProcessing = async (documentId: string) => {
     try {

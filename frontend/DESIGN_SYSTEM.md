@@ -234,8 +234,8 @@ Buttons use the `Button` component from `components/ui/button.tsx` with CVA vari
 
 | Variant | Appearance | When to Use |
 |---------|-----------|-------------|
-| `default` (Primary) | Solid orange bg, white text | **ONE main CTA per view.** "Create Agent", "Enable", "Submit" |
-| `outline` (Secondary) | Orange border, glass bg, foreground text | Secondary actions. "Details", "Save Changes", "Refresh", "Export" |
+| `default` (Primary) | Solid orange bg, white text | **ONE main CTA per view.** "New agent", "Enable", "Submit" |
+| `outline` (Secondary) | Orange border, glass bg, foreground text | Secondary actions. "Save Changes", "Refresh", "Export", "Discard" |
 | `ghost` (Tertiary) | No border, hover highlight | Toolbar actions, less important. "Cancel", icon buttons |
 | `destructive` | Solid red bg, white text | Dangerous actions only. "Delete", "Remove" |
 | `link` | Underlined text | Inline navigation links |
@@ -253,7 +253,7 @@ Buttons use the `Button` component from `components/ui/button.tsx` with CVA vari
 ### Rules
 - **Maximum ONE solid orange (primary) button per view/section**
 - "Save Changes" in modal headers = `outline` variant
-- "Details" on cards = `outline` variant
+- Secondary actions on cards = `outline` variant
 - "Enable" / "Create" = `default` (primary) variant
 - Always include `transition-colors` (built into the base class)
 - Disabled state reduces opacity to 50%
@@ -383,8 +383,7 @@ Modals are the **highest-elevation** element. They MUST have the strongest glass
 ### Header Pattern
 ```
 ┌─── orange accent line ──────────────────────────────┐
-│  🔧 Agent Configuration                  [Save] [X] │
-│     Communication                                    │
+│  + Create New Skill                              [X] │
 ├──────────────────────────────────────────────────────┤
 │                                                      │
 │  Modal content here...                               │
@@ -392,8 +391,9 @@ Modals are the **highest-elevation** element. They MUST have the strongest glass
 └──────────────────────────────────────────────────────┘
 ```
 
-- Left: icon + title (two-color: white + orange) + subtitle
-- Right: action button(s) (`outline` variant) + close button (`ghost`, circular)
+- Left: icon + title (two-color: white + orange), with an optional subtitle under it
+- Right: any header action button(s) (`outline` variant) + close button (`ghost`, circular)
+- The example is the Create New Skill dialog (Agent Management → Skills). An agent's own settings are not a modal: they are the agent's page, `/agents/<id>`, with one Save in the page head.
 
 ### Rules
 - **NEVER use the stock shadcn dialog styling** — always apply glass + glow
@@ -428,7 +428,7 @@ Subtitle description text in muted foreground
 - **Agent** <span style="color:orange">**Management**</span>
 - **Community** <span style="color:orange">**Marketplace**</span>
 - **Workflow** <span style="color:orange">**Builder**</span>
-- **Agent** <span style="color:orange">**Configuration**</span>
+- **Knowledge** <span style="color:orange">**Bases**</span>
 
 ---
 
@@ -764,6 +764,8 @@ Page-level header with the two-color title pattern (white + orange gradient on t
 
 A responsive grid of stat cards (1-4 columns) with icon box, value, label, and optional change indicator.
 
+It belongs on pages whose job is the numbers, such as Analytics. The Agents, Tools & Integrations and Knowledge Base pages have no number cards: a count that matters sits on the filter or tab it belongs to (the Roster's status pills, the Knowledge Base's Processing tab).
+
 **Props**
 
 | Prop | Type | Default | Description |
@@ -795,10 +797,10 @@ A responsive grid of stat cards (1-4 columns) with icon box, value, label, and o
 ```tsx
 <StatsBar
   stats={[
-    { label: 'Total Agents', value: 24, icon: Bot, iconColor: 'text-primary' },
-    { label: 'Active', value: 18, change: '+3 this week', icon: Activity, iconColor: 'text-[hsl(var(--success))]' },
-    { label: 'Errors', value: 2, icon: AlertCircle, iconColor: 'text-destructive' },
-    { label: 'Uptime', value: '99.7%', icon: Clock, iconColor: 'text-[hsl(var(--info))]' },
+    { label: 'Total Agents', value: 24, change: '18 active', icon: Bot, iconColor: 'text-primary' },
+    { label: 'Avg Success Rate', value: '92%', change: 'Across all agents', icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]' },
+    { label: 'Total Tokens', value: '1.2M', change: 'Last 30 days', icon: Zap, iconColor: 'text-[hsl(var(--info))]' },
+    { label: 'Total Cost', value: '$41.80', change: 'Last 30 days', icon: DollarSign, iconColor: 'text-[hsl(var(--agent))]' },
   ]}
 />
 ```
@@ -889,21 +891,23 @@ Slot-based card for grid/list items. Enforces consistent card structure across a
 
 ```tsx
 <ItemCard
-  icon={<Bot className="h-5 w-5 text-primary" />}
+  icon={<RefreshCw className="h-5 w-5 text-[hsl(var(--agent))]" />}
   title="Research Agent"
-  titleBadges={<StatusBadge status="active" size="sm">Active</StatusBadge>}
-  subtitle="GPT-4 Turbo"
-  description="Performs deep research across multiple sources and synthesizes findings."
-  meta={<span className="text-xs text-muted-foreground">Updated 2h ago</span>}
+  titleBadges={<StatusBadge status="success" dot size="sm">Active</StatusBadge>}
+  subtitle="Agent routine"
+  description="Check the overnight sources and post anything new."
+  meta={<span className="text-xs text-muted-foreground">Every 1h · Last ran 12m ago</span>}
   actions={
     <>
-      <Button variant="outline" size="sm">Details</Button>
-      <Button size="sm">Configure</Button>
+      <Button variant="ghost" size="sm">History</Button>
+      <Button variant="ghost" size="sm">Pause</Button>
     </>
   }
   animationDelay={0.1}
 />
 ```
+
+The example follows the routine card (`components/activity/routine-card.tsx`). An agent itself is not edited from a card: its card opens the agent's page, `/agents/<id>`.
 
 **Rule:** Use for all grid/list item cards to enforce consistent card structure. Do not hand-build card layouts with raw `Card` + `CardHeader` + `CardContent` when this component fits.
 

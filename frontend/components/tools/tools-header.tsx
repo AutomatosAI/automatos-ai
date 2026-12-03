@@ -1,23 +1,20 @@
 'use client'
 
 /**
- * PRD-286 Wave 2 — the head of Tools & Integrations and its stats row, in both styles.
+ * PRD-286 Wave 2 — the head of Tools & Integrations, in both styles.
  *
  * The line above the title gives the catalogue's size ("N apps"). System admins also see when the
  * catalogue last synced and the Sync button (`POST /api/tools/sync`, useSyncToolsCache), which moved
- * here from the Marketplace's Applications tab. The stats are Connected apps, Needs connecting,
- * Tools available and Triggers.
+ * here from the Marketplace's Applications tab. PRD-291: the head draws no number cards.
  */
-import { AlertCircle, CheckCircle, RefreshCw, Wrench, Zap } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared/page-header'
-import { StatsBar, type StatItem } from '@/components/shared/stats-bar'
 import { useSystemRoleOptional } from '@/contexts/role-context'
 import { useSyncToolsCache, useToolsStats } from '@/hooks/use-tools-api'
 import { formatRelative } from '@/lib/format-relative'
-import type { ToolsStatsValues } from './app-view'
 import { LAST_SYNCED, SYNC, SYNCING, appCount } from './copy'
 
 export const TOOLS_TITLE = 'Tools &'
@@ -92,39 +89,4 @@ export function ClassicToolsHead() {
       }
     />
   )
-}
-
-interface ToolsStatsProps {
-  readonly stats: ToolsStatsValues
-  readonly loading: boolean
-}
-
-export function StudioToolsStats({ stats, loading }: ToolsStatsProps) {
-  const cells = [
-    { label: 'CONNECTED APPS', value: stats.connectedApps, tone: stats.connectedApps > 0 ? 'ok' : '', delta: 'active' },
-    { label: 'NEEDS CONNECTING', value: stats.needsConnecting, tone: stats.needsConnecting > 0 ? 'warn' : '', delta: 'apps' },
-    { label: 'TOOLS AVAILABLE', value: stats.toolsAvailable, tone: '', delta: 'actions' },
-    { label: 'TRIGGERS', value: stats.triggers, tone: '', delta: 'available' },
-  ]
-  return (
-    <div className="cc-stats" aria-label="Integration statistics">
-      {cells.map((c) => (
-        <div key={c.label} className="cell">
-          <div className="l">{c.label}</div>
-          <div className={`v ${c.tone}`}>{loading ? '—' : String(c.value)}</div>
-          <span className="delta">{c.delta}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-export function ClassicToolsStats({ stats, loading }: ToolsStatsProps) {
-  const items: StatItem[] = [
-    { label: 'Connected Apps', value: String(stats.connectedApps), change: 'Active', icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_channel' },
-    { label: 'Needs Connecting', value: String(stats.needsConnecting), change: 'Apps', icon: AlertCircle, iconColor: 'text-[hsl(var(--warning))]' },
-    { label: 'Tools Available', value: String(stats.toolsAvailable), change: 'Actions', icon: Wrench, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_tool' },
-    { label: 'Triggers', value: String(stats.triggers), change: 'Available', icon: Zap, iconColor: 'text-primary', globalIconKey: 'global_trigger' },
-  ]
-  return <StatsBar stats={items} loading={loading} />
 }

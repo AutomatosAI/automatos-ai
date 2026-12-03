@@ -20,9 +20,8 @@ import {
   needsConnectingView,
   sameApp,
   sortApps,
-  toolsStats,
 } from './app-view'
-import type { AppView, SortKey, ToolsStatsValues } from './app-view'
+import type { AppView, SortKey } from './app-view'
 
 const SEARCH_DEBOUNCE_MS = 400
 
@@ -63,7 +62,6 @@ export interface AppLists {
   readonly catalogue: readonly AppView[]
   readonly catalogueTotal: number | undefined
   readonly categories: readonly CategoryOption[]
-  readonly stats: ToolsStatsValues
   readonly workspaceLoading: boolean
   readonly catalogueLoading: boolean
   readonly catalogueFetching: boolean
@@ -89,8 +87,7 @@ function useWorkspaceLists(search: string, sortBy: SortKey) {
     [allConnected, search, sortBy],
   )
   const needed = useMemo(() => allNeeded.filter((app) => matchesSearch(app, search)), [allNeeded, search])
-  const stats = useMemo(() => toolsStats(allConnected, allNeeded), [allConnected, allNeeded])
-  return { allConnected, allNeeded, connected, needed, stats, isLoading }
+  return { allConnected, allNeeded, connected, needed, isLoading }
 }
 
 function useCatalogueList(serverSearch: string, category: string | null) {
@@ -133,7 +130,6 @@ export function useAppLists(controls: ToolsControls): AppLists {
   return {
     connected: workspace.connected,
     needed: workspace.needed,
-    stats: workspace.stats,
     workspaceLoading: workspace.isLoading,
     categories,
     find,

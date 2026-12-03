@@ -24,7 +24,7 @@ export interface PageAgent {
   readonly description: string
   readonly job_title: string
   readonly agent_type: string
-  /** As stored: 'active', 'inactive', 'paused', … (D9: anything but active reads as Paused). */
+  /** As stored: 'active', 'inactive', 'training' or 'paused' (D9: anything but active reads as Paused). */
   readonly status: string
   readonly marketplace_category: string | null
   readonly tags: readonly string[]

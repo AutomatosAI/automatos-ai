@@ -58,15 +58,11 @@
     },
     "roster": {
       "search": {
-        "text": "Filter agents by name, type, or capabilities. Results update in real-time as you type.",
-        "docLink": "/agents/roster"
-      },
-      "status_filter": {
-        "text": "Toggle between Active (online, processing) and Idle (configured but not running) agents.",
+        "text": "Filter agents by name, job title, category, or capabilities. Results update in real-time as you type.",
         "docLink": "/agents/roster"
       },
       "create_button": {
-        "text": "Create a new agent. Start from a persona preset or from scratch.",
+        "text": "Open the New agent form: category, name, description and tags. The agent starts on the workspace's default model; everything else is set on the agent's own page.",
         "docLink": "/agents/creating"
       }
     },
@@ -101,29 +97,29 @@
       "heartbeat": {
         "enable": {
           "text": "Heartbeats let your agent wake up on a schedule and autonomously check its environment — monitor inboxes, review dashboards, scan for changes. Think of it as a cron job for your AI agent.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "interval": {
           "text": "How often the agent wakes up and runs its heartbeat task. Shorter intervals catch issues faster but use more tokens. Start with hourly and adjust based on need.",
-          "docLink": "/agents/heartbeat",
+          "docLink": "/agents/configuration",
           "example": "Monitoring bot → 15 min | Daily digest → 1440 min (daily)"
         },
         "active_hours": {
           "text": "Restrict heartbeats to specific hours. Useful to avoid unnecessary runs overnight. 'Inherit from orchestrator' uses your workspace's global active hours setting.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "prompt": {
           "text": "Instructions the agent follows during each heartbeat. Be specific about what to check, what actions to take, and what to report back. This is the agent's autonomous task definition.",
-          "docLink": "/agents/heartbeat",
+          "docLink": "/agents/configuration",
           "example": "Check the GitHub repo for new PRs, summarise changes, and flag any security concerns."
         },
         "auto_act": {
           "text": "When enabled, the agent can take action based on what it finds (e.g., send a Slack message, create an issue). When disabled, it only observes and reports — safer for new setups.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "report_to": {
-          "text": "Where heartbeat results are delivered. 'Orchestrator' stores in the database (visible in Activity → Reports). 'Direct' shows in chat. Channel options send to your connected integrations.",
-          "docLink": "/agents/heartbeat"
+          "text": "Where heartbeat results are delivered. 'Workspace notifications' sends them to the workspace's notification channels (set in Notification preferences). 'Auto' creates a board task assigned to Auto. 'Webhook URL' POSTs the results as JSON to your URL.",
+          "docLink": "/agents/configuration"
         }
       }
     },
@@ -140,16 +136,6 @@
       "reasoning": {
         "text": "How the group reaches a final answer when multiple agents contribute. Majority Vote = most common answer wins. Weighted Consensus = agents with higher success rates have more influence. Expert Selection = picks the best single response.",
         "docLink": "/agents/coordination"
-      }
-    },
-    "recipes": {
-      "create": {
-        "text": "Create a multi-step workflow that chains multiple agents together. Define steps, inputs, and schedule.",
-        "docLink": "/agents/recipes"
-      },
-      "schedule": {
-        "text": "Set a cron schedule to run this recipe automatically. E.g., daily at 23:00 for nightly reviews.",
-        "docLink": "/agents/recipes"
       }
     }
   },
@@ -194,16 +180,6 @@
       "title": "Tools & Integrations",
       "description": "Connect external apps and assign them to agents."
     },
-    "stats": {
-      "connected": {
-        "text": "Apps currently authenticated and available for agent use.",
-        "docLink": "/tools"
-      },
-      "available": {
-        "text": "Total integrations available through Composio. 1,500+ tools across all categories.",
-        "docLink": "/tools"
-      }
-    },
     "categories": {
       "developer": {
         "text": "GitHub, GitLab, Bitbucket, Linear — code repos, issues, PRs, and project management.",
@@ -241,24 +217,6 @@
       "description": "Documents, databases, and code repositories your agents can search."
     },
     "library": {
-      "stats": {
-        "total_documents": {
-          "text": "Total files uploaded and processed in your knowledge base.",
-          "docLink": "/knowledge/documents"
-        },
-        "processed": {
-          "text": "Files fully chunked, embedded, and searchable. Processing includes text extraction, semantic chunking, and vector embedding.",
-          "docLink": "/knowledge/documents"
-        },
-        "storage_used": {
-          "text": "Total storage consumed in S3 for your workspace's documents.",
-          "docLink": "/knowledge/documents"
-        },
-        "vector_chunks": {
-          "text": "Number of searchable embedding chunks. Each document is split into multiple chunks for precise retrieval.",
-          "docLink": "/knowledge/documents"
-        }
-      },
       "search": {
         "text": "Search documents by filename, content, or tags. Filters the library in real-time.",
         "docLink": "/knowledge/documents"

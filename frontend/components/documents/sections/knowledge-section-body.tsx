@@ -15,9 +15,9 @@ import type { DocumentUpload } from './use-document-upload'
 interface KnowledgeSectionBodyProps {
   /** The section the address names. */
   readonly section: KbSection
-  /** What the Documents section needs from the page: its documents, Studio's overview and the page's upload. */
+  /** What the Documents section needs from the page: its documents, Studio's team filter and the page's upload. */
   readonly documents: BackendDocument[]
-  readonly overview: ReactNode
+  readonly teamFilterBar: ReactNode
   readonly upload: DocumentUpload
   readonly onOpenUpload: () => void
   readonly canEdit: boolean
@@ -25,7 +25,7 @@ interface KnowledgeSectionBodyProps {
 
 /** PRD-291 §4.10 — the one section on screen; the others are not mounted. */
 export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
-  const { section, documents, overview, upload, onOpenUpload, canEdit } = props
+  const { section, documents, teamFilterBar, upload, onOpenUpload, canEdit } = props
   switch (section) {
     case 'database':
       return <DatabaseSection />
@@ -37,7 +37,13 @@ export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
       return <MemorySection />
     case 'documents':
       return (
-        <DocumentsSection documents={documents} overview={overview} upload={upload} onOpenUpload={onOpenUpload} canEdit={canEdit} />
+        <DocumentsSection
+          documents={documents}
+          teamFilterBar={teamFilterBar}
+          upload={upload}
+          onOpenUpload={onOpenUpload}
+          canEdit={canEdit}
+        />
       )
   }
 }

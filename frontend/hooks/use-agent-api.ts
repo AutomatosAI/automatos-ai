@@ -49,7 +49,6 @@ const agentApiClient = {
 
   // Performance endpoints
   getAgentPerformance: (agentId: string) => apiClient.getAgentPerformance(agentId),
-  getAgentLogs: (agentId: string) => apiClient.getAgentLogs(agentId),
   getAgentMetrics: (agentId: string) => apiClient.getAgentStats(agentId),
 
   // Execution endpoints
@@ -65,7 +64,6 @@ export const agentQueryKeys = {
   agent: (id: string) => ['agents', id] as const,
   agentStats: ['agents', 'stats'] as const,
   agentTypes: ['agents', 'types'] as const,
-  agentLogs: (id: string) => ['agents', id, 'logs'] as const,
   agentMetrics: (id: string) => ['agents', id, 'metrics'] as const,
   agentPerformance: (id: string) => ['agents', id, 'performance'] as const,
 
@@ -233,16 +231,6 @@ export function useAgentPerformance(agentId: string | null) {
     queryFn: () => agentApiClient.getAgentPerformance(agentId!),
     enabled: !!agentId,
     refetchInterval: 10000,
-  })
-}
-
-// Get agent logs
-export function useAgentLogs(agentId: string | null) {
-  return useQuery({
-    queryKey: agentQueryKeys.agentLogs(agentId!),
-    queryFn: () => agentApiClient.getAgentLogs(agentId!),
-    enabled: !!agentId,
-    refetchInterval: 5000, // More frequent for logs
   })
 }
 

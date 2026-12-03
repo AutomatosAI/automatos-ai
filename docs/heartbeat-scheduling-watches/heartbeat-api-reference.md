@@ -120,7 +120,7 @@ Sources: [orchestrator/api/heartbeat.py:19-25](), [orchestrator/api/heartbeat.py
 | `active_hours_end` | `str` | `"20:00"` |
 | `prompt` | `str` | `""` |
 | `auto_act` | `bool` | `False` |
-| `report_to` | `str` | `"orchestrator"`; comment documents `orchestrator`, `direct`, `channel:<id>`, and `webhook` |
+| `report_to` | `str` | `"orchestrator"`. Only `auto` (a board task for Auto) and `webhook` (with `webhook_url`) pick a route; any other value goes to the workspace's own notification channels. The agent page's Heartbeat tab offers those three: the workspace's notifications (`orchestrator`), Auto and a webhook. The field's code comment also names `direct` and `channel:<id>`, which no code routes on. |
 | `webhook_url` | `Optional[str]` | `None` |
 | `channel_id` | `Optional[str]` | `None` |
 | `mode` | `Optional[str]` | `None`, or a value in `HEARTBEAT_MODES` |

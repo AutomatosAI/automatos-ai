@@ -986,9 +986,10 @@ def _renamed_to_taken_name(db: Session, workspace_id, agent: Agent, new_name: st
     """True only when ``new_name`` is a real rename AND another agent in the workspace holds it.
 
     An unchanged name is never re-validated. Legacy data can hold two agents
-    with one name (two "Bob"s, 2026-08-29); the frontend sends the name on
-    every save, so re-checking it made every Configure -> Save of either agent
-    400 "already exists" for the name it had all along (2026-09-03).
+    with one name (two "Bob"s, 2026-08-29); the old Configure popup sent the
+    name on every save, so re-checking it made every save of either agent 400
+    "already exists" for the name it had all along (2026-09-03). The agent page
+    sends only what changed, but any client may still send the unchanged name.
     """
     if new_name == agent.name:
         return False

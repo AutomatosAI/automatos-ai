@@ -1,6 +1,6 @@
 # PRD-291: The agent page — one page for an agent, sub-menus in the sidebar, plain heads
 
-**Status:** In build, Wave 1, from 3 Dec 2026, when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
+**Status:** In build. Waves 1 and 2 merged on 3 Dec 2026; Wave 3 is in two pull requests (§4.14). The build started when the owner said `PRD-287` was finished (D16). Decisions D1 to D8, D16 and D17 are the owner's. D9 to D15 and D18 to D20 are the author's and stand unless the owner changes them. O1 to O4 are built on their recommendations (§7) until the owner says otherwise. O5 is open and nothing is built for it.
 **Owner:** Gerard
 **Grounded on:** `automatos-ai` `main @ cd79dc915`, read on 2 Dec 2026, after `PRD-288` Wave 1 (the served menu) merged. Read again at `main @ 3fd579905` on 3 Dec 2026, after `PRD-287` Waves 3 to 5, `PRD-288` Wave 3 and `PRD-289` Wave 2 merged.
 **Labels:** **[T]** read in code; **[I]** intended, to be confirmed during build.
@@ -225,7 +225,7 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 ### 4.11 Plain heads and clean-up (Wave 3)
 
 - **Tools & Integrations:** the number cards are removed in both styles. "Last synced" and **Sync** stay in the head. "Needs connecting" is already its own section.
-- **Knowledge Base:** the number cards are removed. Documents still being processed, and documents that failed, show as counts on the Processing tab.
+- **Knowledge Base:** the number cards are removed. The Documents section's Processing tab, which exists today, carries one count on its label: the documents that are not finished, that is still being processed or failed. The tab's own page already lists the two apart. A tab label holds one number **[T]** (`components/shared/filter-tabs.tsx`), so the two are not shown as two numbers on the label. One rule says which statuses count, and it includes `uploaded`, which the cards' rule missed although the backend writes it **[T]**.
 - **Recent activity.** Wave 1 gives the run feed its `agent_id` filter and the Activity tab reads it, so the new tab does not open on a list that is always empty. Wave 3 deletes the old logs route and its client call.
 - **Deleted with their code:** the resource limits and logging level; Priority Level and Auto Start, in the API's answers, the list filter and the seeds; the fixed uptime, memory and CPU values; the heartbeat's Slack channel id; the two statuses nothing sets apart from Paused, in the screens.
 - **Auto's ops skill, the API description and the docs** are brought in line with the new places.
@@ -305,6 +305,20 @@ Where the build differs from §4.10, or settles something it left open. The menu
 - SDK 1.8.0 adds two things. `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`, no `match`), and `navigation` gains `resolveActiveNavChildId(pathname)`. The roster agent's optional `priority_level` leaves the SDK's types in the same version.
 - The SDK's CDN workflow (`.github/workflows/theme-sdk-cdn.yml`) publishes the package for 1.8.0 when this change reaches `main`. It does so only if its five deploy secrets are set; without them it prints a notice and ends.
 
+### 4.14 As built in Wave 3
+
+Wave 3 is two pull requests. The first holds what needs no further decision. The second holds the three changes of §6 that wait for the owner's yes: deleting the old logs route, removing fields from the agents API's answers, and dropping two columns.
+
+**The first pull request**
+- Tools & Integrations has no number cards, in either style. Nothing else read the numbers that fed them. "Last synced", Sync, the no-key card and the "Needs connecting" section are as they were.
+- The Knowledge Base has no number cards, in either style. The team filter stays where it was.
+- The Processing tab's label carries one count: the documents that are not finished. One rule decides it (`components/documents/sections/document-status.ts`): `processed` and `completed` are finished; everything else counts, including a status the rule does not know, so a status added later cannot drop out of the count unseen.
+- The Processing tab's own page sorts documents by the same rule. Before, it looked for statuses the backend never writes, so a document waiting to be processed appeared in none of its lists and a `processed` one was missing from Completed. While its live queue has entries the page shows the live queue's count for "processing", so for that time the label and the page can differ.
+- The web app's own code for the old logs call is deleted: the hook, the client method, and a performance component that nothing mounted. The route itself is in the second pull request.
+- Words: the four agent docs are rewritten around the agent page; ten other docs, the design-system examples and the tooltips are corrected; Auto's platform skill names the new pages and addresses. The skill is written in the skills repository and seeded from a copy in core, so the same three lines change in both, with their versions.
+
+**Not in this PRD's repositories:** the public docs site is its own repository and still describes the old screens.
+
 ---
 
 ## 5. User stories and waves
@@ -348,7 +362,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | Story | Done when |
 |---|---|
 | US-301 Tools & Integrations | No number cards, in both styles. |
-| US-302 Knowledge Base | No number cards. The Processing tab carries the two counts. |
+| US-302 Knowledge Base | No number cards. The Processing tab's label carries one count, the documents that are not finished, and the tab's own page lists them by the same rule (§4.11). |
 | US-303 The old logs route | `GET /api/agents/{id}/logs` and its client call are deleted. Nothing reads them after Wave 1. |
 | US-304 Dead fields | §4.11's list is gone from the screens, the API, the schemas and the seeds. |
 | US-305 Words | Auto's ops skill, the API description and the docs name the new places. |
@@ -388,7 +402,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 | # | Decision | Reason |
 |---|---|---|
-| D9 | The status control offers Active and Paused. A stored status that is neither reads as Paused. No data is changed. Paused is stored as `inactive`, as today's Pause stores it: the update route accepts `active`, `inactive` and `training` only (`orchestrator/core/models/core.py`, `AgentStatus`) **[T]**. | The backend tests only for active (§2). |
+| D9 | The status control offers Active and Paused. A stored status that is neither reads as Paused. No data is changed. Paused is stored as `inactive`, as today's Pause stores it (`orchestrator/core/models/core.py`, `AgentStatus`) **[T]**. Since `PRD-290` the backend also stores `paused`: a module sets it on its agents while it is off, and the update route refuses it from a person on any other agent, so the control never writes it. An agent stored `paused` reads as Paused like any other status that is not active. | The backend tests only for active (§2). |
 | D10 | The address carries the agent's number. | Names change and repeat. |
 | D11 | Knowledge Base stays under `/documents`. | No address in use changes. |
 | D12 | One agent page for both styles and all widths. | It is new, and built on tokens. |

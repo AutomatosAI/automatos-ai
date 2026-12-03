@@ -3,8 +3,11 @@
  * app/documents/page.tsx) and `/documents/<section>` (app/documents/[...section]/page.tsx). The section on screen
  * comes from the address; an unknown one ends on Documents. The in-page row of the sections is drawn only when the
  * chrome on screen does not draw the menu's sub-entries, and then as five links with the current one marked. The
- * Documents and Database sections keep their own six tabs, and the number cards stay where they were (§4.11 removes
- * them in a later wave).
+ * Documents and Database sections keep their own six tabs.
+ *
+ * PRD-291 §4.11 (US-302, D1) — the page draws no number cards, in either style, on any section. The Documents
+ * section's Processing tab carries one count on its label: the documents that are not finished (being processed or
+ * failed, by the one rule in components/documents/sections/document-status.ts), drawn as the tab strip draws a count.
  */
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,8 +15,13 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 
 const nav = vi.hoisted(() => ({ pathname: '/documents' as string | null, router: { replace: vi.fn(), push: vi.fn() } }))
 const view = vi.hoisted(() => ({ studio: true, subEntriesDrawn: true }))
-/** The workspace the page is in, and the team the page last asked useDocuments for (undefined: all teams). */
-const docs = vi.hoisted(() => ({ workspaceId: 'ws-1', lastTeam: undefined as string | undefined }))
+/** A document as useDocuments answers it, as far as these cases need one. */
+type ListedDocument = { id: number; filename: string; status: string; file_size: number }
+/**
+ * The workspace the page is in, the team the page last asked useDocuments for (undefined: all teams), and the
+ * documents useDocuments answers with (each case starts with one finished document).
+ */
+const docs = vi.hoisted(() => ({ workspaceId: 'ws-1', lastTeam: undefined as string | undefined, list: [] as ListedDocument[] }))
 /** The workspace's connected database sources, as useDatabaseKnowledge answers them. */
 const db = vi.hoisted(() => ({ sources: [] as Array<{ id: number; name: string }> }))
 /** A workspace of each case's own: the page keeps its tabs and source per workspace for as long as the app is open. */
@@ -50,6 +58,7 @@ vi.mock('@/components/shared/page-header', () => ({
     </header>
   ),
 }))
+// A marker for any number cards: the page must draw none (PRD-291 §4.11), so this never appears.
 vi.mock('@/components/shared/stats-bar', () => ({
   StatsBar: ({ stats }: { stats: ReadonlyArray<{ label: string }> }) => (
     <div data-testid="number-cards">{stats.map((stat) => <span key={stat.label}>{stat.label}</span>)}</div>
@@ -58,7 +67,7 @@ vi.mock('@/components/shared/stats-bar', () => ({
 vi.mock('@/hooks/use-document-api', () => ({
   useDocuments: (team?: string) => {
     docs.lastTeam = team
-    return { data: [{ id: 1, filename: 'terms.pdf', status: 'completed', file_size: 2048 }] }
+    return { data: docs.list }
   },
   useUploadDocument: () => ({ mutateAsync: vi.fn(), isLoading: false }),
   useDeleteDocument: () => ({ mutateAsync: vi.fn() }),
@@ -117,8 +126,17 @@ const SECTIONS = [
 ] as const
 const MARKERS = SECTIONS.map(([, , marker]) => marker)
 const ROW = { name: 'Knowledge Base sections' }
-const NUMBER_CARDS = ['Documents', 'Processing Status', 'Storage Used', 'Last Sync']
+/** The removed cards' own labels ("Documents", the fourth, is also a section's name, so it is not looked for). */
+const OLD_CARD_LABELS = ['Processing Status', 'Storage Used', 'Last Sync']
 const STYLES = [['Studio', true], ['Classic', false]] as const
+
+/** A listed document with the given status. */
+const listed = (id: number, status: string): ListedDocument => ({ id, filename: `file-${id}.pdf`, status, file_size: 2048 })
+const ONE_FINISHED = [{ id: 1, filename: 'terms.pdf', status: 'completed', file_size: 2048 }]
+/** Two being processed, one failed, and two finished: three are not finished. */
+const THREE_UNFINISHED = [
+  listed(1, 'processing'), listed(2, 'processing'), listed(3, 'failed'), listed(4, 'completed'), listed(5, 'processed'),
+]
 
 /** The page at `address`, as Next routes it: /documents to page.tsx, anything under it to the catch-all. */
 function openAt(address: string) {
@@ -126,16 +144,17 @@ function openAt(address: string) {
   return render(address === '/documents' ? <DocumentsPage /> : <DocumentsSectionPage />)
 }
 
-const numberCards = () => Array.from(screen.getByTestId('number-cards').children, (card) => card.textContent)
 const drawnMarkers = () => MARKERS.filter((marker) => screen.queryByTestId(marker) !== null)
 const ownTabs = (container: HTMLElement) =>
   Array.from(container.querySelectorAll('nav.cc-tabs button.cc-tab'), (tab) => tab.textContent)
+/** Classic's tab strip: Radix tabs, each label with its count after it. */
+const classicTabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
 beforeEach(() => {
   nav.router.replace.mockClear()
   Object.assign(view, { studio: true, subEntriesDrawn: true })
   workspaces.next += 1
-  Object.assign(docs, { workspaceId: `ws-case-${workspaces.next}`, lastTeam: undefined })
+  Object.assign(docs, { workspaceId: `ws-case-${workspaces.next}`, lastTeam: undefined, list: ONE_FINISHED })
   db.sources = []
 })
 afterEach(cleanup)
@@ -192,9 +211,10 @@ describe('the in-page row of the five sections (O2, US-206)', () => {
 })
 
 describe('Documents and Database keep their own six tabs', () => {
-  it('Documents: Library to Upload, held in the section (Studio)', () => {
+  it('Documents: Library to Upload, the Processing tab with its count, held in the section (Studio)', () => {
+    docs.list = [...ONE_FINISHED, listed(2, 'uploaded')]
     const { container } = openAt('/documents')
-    expect(ownTabs(container)).toEqual(['Library', 'Processing', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
+    expect(ownTabs(container)).toEqual(['Library', 'Processing1', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     expect(screen.getByTestId('tab-search')).toBeInTheDocument()
     expect(screen.queryByTestId('tab-library')).toBeNull()
@@ -223,22 +243,63 @@ describe('Documents and Database keep their own six tabs', () => {
   })
 })
 
-describe('the number cards stay where they were (PRD-291 §4.11 removes them later)', () => {
-  it('Studio draws them inside the Documents section only', () => {
-    openAt('/documents')
-    expect(numberCards()).toEqual(NUMBER_CARDS)
-    cleanup()
-    openAt('/documents/database')
-    expect(screen.queryByTestId('number-cards')).toBeNull()
-  })
-
-  it('Classic draws them above the sections, on every section as before', () => {
-    view.studio = false
+describe('the page draws no number cards (PRD-291 §4.11, D1)', () => {
+  it.each(STYLES)('%s draws none, on any section, whatever the documents', (_style, studio) => {
+    view.studio = studio
+    docs.list = THREE_UNFINISHED
     for (const [, address] of SECTIONS) {
       openAt(address)
-      expect(numberCards()).toEqual(NUMBER_CARDS)
+      expect(screen.queryByTestId('number-cards'), address).toBeNull()
+      for (const label of OLD_CARD_LABELS) expect(screen.queryByText(label), `${address}: ${label}`).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe("the Processing tab's label carries the count of unfinished documents (PRD-291 §4.11)", () => {
+  const processingLabel = (container: HTMLElement) => ownTabs(container)[1]
+
+  it('Studio: two processing and one failed give 3; the finished ones are not counted', () => {
+    docs.list = THREE_UNFINISHED
+    const { container } = openAt('/documents')
+    expect(processingLabel(container)).toBe('Processing3')
+    const tab = screen.getByRole('button', { name: /^Processing/ })
+    expect(within(tab).getByText('3')).toHaveClass('cc-tab-ct')
+  })
+
+  it('Classic: the same count, as its tab strip draws one', () => {
+    view.studio = false
+    docs.list = THREE_UNFINISHED
+    openAt('/documents')
+    expect(classicTabs()).toEqual(['Library', 'Processing(3)', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
+  })
+
+  it('counts an upload the backend has only stored (uploaded), which the old cards missed', () => {
+    docs.list = [listed(1, 'uploaded'), listed(2, 'completed')]
+    const { container } = openAt('/documents')
+    expect(processingLabel(container)).toBe('Processing1')
+  })
+
+  it.each([
+    ['Studio', true, 'Processing'],
+    ['Classic', false, 'Processing(0)'],
+  ] as const)('with none unfinished, %s draws what its tab strip draws for zero', (_style, studio, label) => {
+    view.studio = studio
+    docs.list = [listed(1, 'completed'), listed(2, 'processed')]
+    const { container } = openAt('/documents')
+    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe(label)
+  })
+
+  it('follows the documents as they change', () => {
+    docs.list = [listed(1, 'processing'), listed(2, 'failed')]
+    const { container, rerender } = openAt('/documents')
+    expect(processingLabel(container)).toBe('Processing2')
+    docs.list = [listed(1, 'completed'), listed(2, 'failed')]
+    rerender(<DocumentsPage />)
+    expect(processingLabel(container)).toBe('Processing1')
+    docs.list = [listed(1, 'completed'), listed(2, 'completed')]
+    rerender(<DocumentsPage />)
+    expect(processingLabel(container)).toBe('Processing')
   })
 })
 

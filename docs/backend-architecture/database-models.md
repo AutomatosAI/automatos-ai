@@ -5,11 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/agents/agent-configuration-modal.tsx](frontend/components/agents/agent-configuration-modal.tsx)
-- [frontend/components/agents/agent-configuration.tsx](frontend/components/agents/agent-configuration.tsx)
-- [frontend/components/agents/agent-details-modal.tsx](frontend/components/agents/agent-details-modal.tsx)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
-- [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/documents/analytics-tab.tsx](frontend/components/documents/analytics-tab.tsx)
 - [frontend/components/documents/processing-tab.tsx](frontend/components/documents/processing-tab.tsx)
 - [frontend/lib/agent-constants.ts](frontend/lib/agent-constants.ts)

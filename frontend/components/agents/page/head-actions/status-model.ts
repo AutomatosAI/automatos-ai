@@ -1,13 +1,14 @@
 /**
  * PRD-291 §4.2, D9 — the status control's two choices and what each writes, as pure functions.
  *
- * The control offers Active and Paused. A stored status that is neither ('inactive', 'maintenance', …) reads
- * as Paused. Paused writes `inactive`, what today's Pause action ends on (`apiClient.stopAgent`): `paused` is the
- * status a module sets on its agents while it is off (PRD-290 D4), which the update route keeps only while that
- * module is off and refuses on any other agent, so this control never writes it. An agent stored `paused` reads
- * as the Paused choice, so choosing Paused again sends nothing; choosing Active is the route's 409 while its
- * module is off, shown as the failure. Every run path tests `status == 'active'` alone, so any other stored value
- * behaves the same.
+ * The control offers Active and Paused. The backend stores `active`, `inactive`, `training` and `paused` for an
+ * agent; any stored value but `active` reads as Paused. ("Error" on the screens is worked out from why an agent
+ * cannot run; nothing stores it.) Paused writes `inactive`, what today's Pause action ends on
+ * (`apiClient.stopAgent`): `paused` is the status a module sets on its agents while it is off (PRD-290 D4), which
+ * the update route keeps only while that module is off and refuses on any other agent, so this control never
+ * writes it. An agent stored `paused` reads as the Paused choice, so choosing Paused again sends nothing; choosing
+ * Active is the route's 409 while its module is off, shown as the failure. Every run path tests
+ * `status == 'active'` alone, so any other stored value behaves the same.
  *
  * "Tasks in progress" is read from the board: the agent's tickets whose status is `in_progress`
  * (`GET /api/v1/tasks?agent_id=<id>&status=in_progress`, whose `total` counts them all).

@@ -23,7 +23,6 @@ const world = vi.hoisted(() => ({
   get: vi.fn(),
   request: vi.fn(),
   useAgentPerformance: vi.fn(),
-  useAgentLogs: vi.fn(),
   useActivityFeed: vi.fn(),
   useAgentReports: vi.fn(),
 }))
@@ -40,7 +39,6 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgentPerformance: world.useAgentPerformance,
-  useAgentLogs: world.useAgentLogs,
 }))
 vi.mock('@/hooks/use-activity-api', () => ({ useActivityFeed: world.useActivityFeed }))
 vi.mock('@/hooks/use-reports-api', () => ({ useAgentReports: world.useAgentReports }))
@@ -269,7 +267,6 @@ describe('the tab as a whole', () => {
     world.rooms = true
     renderTab()
     await waitFor(() => expect(world.get).toHaveBeenCalled())
-    expect(world.useAgentLogs).not.toHaveBeenCalled()
     expect(calledPaths().some((path) => path.includes('/logs'))).toBe(false)
   })
 })

@@ -31,7 +31,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Migration & Integration](context-service/migration-integration.md)
 - [Agents](agents/_index.md)
   - [Creating Agents](agents/creating-agents.md)
-  - [Agent Configuration](agents/agent-configuration.md)
+  - [The Agent Page](agents/agent-configuration.md)
   - [Agent Personas](agents/agent-personas.md)
   - [Agent Plugins & Skills](agents/agent-plugins-skills.md)
   - [Agent Factory & Runtime](agents/agent-factory-runtime.md)
