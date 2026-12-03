@@ -6,8 +6,9 @@ has nobody's admin authority:
 * every admin, owner and super-admin judgement answers no under a later mark, before any fallback: with the
   workspace's ``agents_inherit_admin`` policy on and with the full-autonomy dial on, and for an asker who is the
   workspace's owner;
-* a platform action runs only when its registry marks it a read, by its name, and it is not a fetch of an address
-  or a wait; every other is refused with one sentence, and no app action runs at all;
+* a platform action runs only when it is on the later run's list of reads (``READ_IN_A_LATER_RUN``), by its name:
+  each member a read by its registry and callable in a room. A registry read not on it (a fetch, a web search, a
+  wait, a package search) or added later is refused with one sentence, every write too, and no app action runs;
 * a Watch's escalation raises no card and changes nothing;
 * the room's re-check is read again just before the run's post: when it fails, nothing is posted and the task is
   paused with the reason.
@@ -26,7 +27,9 @@ import pytest
 from sqlalchemy import text
 
 from core.security.room_turn import RoomTurn, current_room_turn, room_turn
-from modules.tools.discovery.room_reads import LATER_READS_ONLY, kept_to_the_room, read_by_its_registry, room_refusal
+from modules.tools.discovery.room_reads import (ALLOWED_IN_A_ROOM, LATER_READS_ONLY, NARROWED_IN_A_ROOM,
+                                                READ_IN_A_LATER_RUN, kept_to_the_room, read_by_its_registry,
+                                                room_refusal)
 from tests.helpers_prd289_rooms import db_session, rooms_on, settle, world  # noqa: F401
 from tests.helpers_prd289_schedules import a_row, quiet, tasks, the_row  # noqa: F401
 
@@ -35,6 +38,7 @@ ROOM_ID = "5d1c2f9e-0000-4000-8000-000000000290"
 LIVE = RoomTurn(room_id=ROOM_ID, workspace_id="ws-1", asker_id=9, agent_id=42)
 LATER = RoomTurn(room_id=ROOM_ID, workspace_id="ws-1", asker_id=9, agent_id=42, later=True)
 ADMIN_PROBE = "platform_prd289_later_admin_probe"
+ADDED_LATER = "platform_prd289_later_added_read"
 WRITE = "platform_send_notification"
 SAID = "Checklist: 3 of 5 done."
 
@@ -165,7 +169,8 @@ def test_the_gates_super_admin_judgement_is_no_in_a_later_run(open_gate):
 
 @pytest.fixture
 def admin_probe(monkeypatch):
-    """An admin-only read allowed in a room, with a recorded handler."""
+    """An admin-only read allowed in a room and listed for a later run, with a recorded handler: the admin gate,
+    not the list, is what answers it there."""
     from modules.tools.discovery import room_reads
     from modules.tools.discovery.action_registry import ActionDefinition
 
@@ -174,6 +179,7 @@ def admin_probe(monkeypatch):
         name=ADMIN_PROBE, description="PRD-289 probe", category="t", permission_level="read",
         parameters={"type": "object", "properties": {}, "required": []}, admin_only=True))
     monkeypatch.setattr(room_reads, "ALLOWED_IN_A_ROOM", room_reads.ALLOWED_IN_A_ROOM | {ADMIN_PROBE})
+    monkeypatch.setattr(room_reads, "READ_IN_A_LATER_RUN", room_reads.READ_IN_A_LATER_RUN | {ADMIN_PROBE})
     return AsyncMock(return_value={"success": True})
 
 
@@ -232,24 +238,68 @@ def test_a_write_allowed_in_the_live_turn_is_refused_in_a_later_run_by_its_name(
     assert live is None
 
 
-@pytest.mark.parametrize("name", ["platform_web_fetch", "platform_wait_for_task"])
-def test_a_fetch_and_a_wait_are_refused_in_a_later_run_and_called_in_the_live_turn(name):
-    """A fetch of an address the model chose can carry the room's words out; a later run waits for no one. Both are
-    allowed in the room's live turn and refused, before anything runs, in a later run."""
+def _through_the_room(name, mark):
+    """``name`` called through the room's wrapper under ``mark``: its answer, and the actions that reached the
+    executor."""
     reached = []
 
     async def execute(self, action, given, caller_context=None):
         reached.append(action)
         return {"success": True}
 
-    assert read_by_its_registry(name), "a read by its registry: refused by name, not as a write"
-    with room_turn(LATER):
-        later = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
-    with room_turn(LIVE):
-        live = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
+    with room_turn(mark):
+        answer = asyncio.run(kept_to_the_room(execute)(None, name, {}, None))
+    return answer, reached
 
-    assert (later["success"], later["error"]) == (False, LATER_READS_ONLY)
-    assert live == {"success": True} and reached == [name]
+
+def test_every_read_a_later_run_makes_is_a_registry_read_a_room_may_call():
+    _registry()
+    listed = sorted(READ_IN_A_LATER_RUN)
+
+    assert listed, "a later run may still read"
+    assert [name for name in listed if not read_by_its_registry(name)] == []
+    assert [name for name in listed if name not in ALLOWED_IN_A_ROOM | NARROWED_IN_A_ROOM] == []
+
+
+@pytest.mark.parametrize("name", ["platform_web_fetch", "platform_web_search", "platform_wait_for_task",
+                                  "platform_search_packages"])
+def test_a_registry_read_not_listed_is_refused_in_a_later_run_and_called_in_the_live_turn(name):
+    """A fetch or a search sends words the model chose to an outside service, with nobody watching; a later run
+    waits for no one. Each is a read by its registry, allowed in the room's live turn, and refused, before anything
+    runs, in a later run, because it is not on the list."""
+    _registry()
+    assert read_by_its_registry(name) and name in ALLOWED_IN_A_ROOM
+    assert name not in READ_IN_A_LATER_RUN
+
+    later, reached_later = _through_the_room(name, LATER)
+    live, reached_live = _through_the_room(name, LIVE)
+
+    assert (later["success"], later["error"], reached_later) == (False, LATER_READS_ONLY, [])
+    assert live == {"success": True} and reached_live == [name]
+
+
+def test_a_listed_read_runs_in_a_later_run():
+    assert "platform_list_agents" in READ_IN_A_LATER_RUN
+
+    assert _through_the_room("platform_list_agents", LATER) == ({"success": True}, ["platform_list_agents"])
+
+
+def test_a_read_added_later_is_refused_in_a_later_run_until_it_is_listed(monkeypatch):
+    """A new action its registry marks a read and a room may call is still refused in a later run: the list names
+    what a later run reads, and nothing else is read there."""
+    from modules.tools.discovery import room_reads
+    from modules.tools.discovery.action_registry import ActionDefinition
+
+    monkeypatch.setitem(_registry()._actions, ADDED_LATER, ActionDefinition(
+        name=ADDED_LATER, description="PRD-289 probe", category="t", permission_level="read",
+        parameters={"type": "object", "properties": {}, "required": []}))
+    monkeypatch.setattr(room_reads, "ALLOWED_IN_A_ROOM", room_reads.ALLOWED_IN_A_ROOM | {ADDED_LATER})
+    assert read_by_its_registry(ADDED_LATER)
+
+    later, reached = _through_the_room(ADDED_LATER, LATER)
+
+    assert (later["success"], later["error"], reached) == (False, LATER_READS_ONLY, [])
+    assert _through_the_room(ADDED_LATER, LIVE) == ({"success": True}, [ADDED_LATER])
 
 
 def test_an_action_the_registry_cannot_name_is_not_a_read(monkeypatch):

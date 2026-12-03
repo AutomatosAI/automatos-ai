@@ -149,11 +149,12 @@ def _messages(world, chat_id) -> int:
 
 
 def test_a_later_post_into_a_room_deleted_since_lands_nowhere(world, heard):
-    room_id = world.room.id
+    room_id, mark = world.room.id, _mark(world)  # plain values: the room's row is deleted next
+    world.db.expunge(world.room)
     world.db.query(Chat).filter(Chat.id == room_id).delete(synchronize_session=False)
     settle(world.db)
 
-    assert _deliver(world, room_id, _mark(world)) is None
+    assert _deliver(world, room_id, mark) is None
     assert _auto_threads(world) == 0 and heard.posts == []
 
 

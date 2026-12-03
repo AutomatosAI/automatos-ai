@@ -56,7 +56,7 @@ MIGRATION_ONLY = {
             target_agent_id INTEGER NOT NULL, task_type VARCHAR(20) NOT NULL DEFAULT 'one_shot',
             description TEXT NOT NULL, schedule VARCHAR(100) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'active',
             last_run_at TIMESTAMPTZ, next_run_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            deliver_as VARCHAR(20) NOT NULL DEFAULT 'chat')
+            deliver_as VARCHAR(20) NOT NULL DEFAULT 'chat', payload JSONB, origin_chat_id UUID)
     """,
     "heartbeat_results": """
         CREATE TEMP TABLE heartbeat_results (

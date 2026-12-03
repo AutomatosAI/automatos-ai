@@ -1,7 +1,7 @@
 """PRD-289 §5.11: in a room's later run every tool is refused unless it is known to only read.
 
 A room's later run reads and reports, and does nothing else (``core.security.room_turn``). The platform executor
-holds a platform action to that (``room_reads.writes_in_a_later_run``: only what its registry marks a read), but
+holds a platform action to that (``room_reads.writes_in_a_later_run``: only what ``READ_IN_A_LATER_RUN`` lists), but
 many tools never reach it: app actions, partner-pack tools, the document makers, the database and file tools, the
 shell, HTTP and SSH tools. Every one of them passes ``UnifiedToolExecutor.execute_tool``, so in a later run that
 one seam (``reads_only_in_a_later_run``) refuses a tool by its name, before anything routes it, unless it is:

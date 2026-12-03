@@ -5,7 +5,9 @@ Each seam below changes nothing for a Watch that is no room's (``services.rooms.
 * **The check** (``checked_in_its_room``, on ``WatchTicker._check_watch``): the room's re-check first
   (``watches.why_the_watch_does_not_run``). When it fails, the Watch is closed on the cancel path with the reason,
   the decision step does not run, and the agent says so in the room while it is still a member there. When it
-  passes, the whole check runs under the room's mark, ``later`` set.
+  passes, the whole check runs under the room's mark, ``later`` set, and ``core.read_only_call.reading_only()``,
+  as a check-in's calls do: what it reads keeps no side record of its own (a search's log row, a document's
+  ``last_accessed``); its verdict, events and post are no such record and are written as before.
 * **The cancelled report** (``said_in_its_room``, on ``watch_service._say_cancelled_in_chat``): the same re-check,
   and the report is said under the room's mark. A producer may call it from inside another room's turn: the
   room's mark is set for the report alone, and the outer mark is back afterwards (``room_turn`` resets it).
@@ -22,6 +24,7 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable, Optional
 
+from core.read_only_call import reading_only
 from core.security.room_turn import in_a_later_room_run, room_turn
 
 logger = logging.getLogger(__name__)
@@ -71,7 +74,7 @@ def _closed(db: Any, watch: Any, run: Any, reason: str) -> None:
 
 def checked_in_its_room(check: Check) -> Check:
     """Wrap ``WatchTicker._check_watch(self, db, watch, now)``: a room's Watch is re-checked, then checked under
-    the room's later mark, or closed with its reason; any other Watch is checked as before."""
+    the room's later mark and ``reading_only()``, or closed with its reason; any other Watch is checked as before."""
     @functools.wraps(check)
     async def wrapped(self: Any, db: Any, watch: Any, now: Any) -> None:
         if not _is_a_rooms_watch(db, watch):
@@ -80,7 +83,7 @@ def checked_in_its_room(check: Check) -> Check:
         if reason is not None:
             _closed(db, watch, run, reason)
             return None
-        with room_turn(run.mark()):
+        with room_turn(run.mark()), reading_only():
             return await check(self, db, watch, now)
     return wrapped
 

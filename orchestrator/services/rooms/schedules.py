@@ -18,8 +18,11 @@ scheduler stops firing it) with the reason in ``last_error``, and the agent says
 member; a one-shot resumed after its time passed is due now and runs once, through the re-check
 (``due_now_if_missed``). When it passes, the agent's run and
 its post both run under the room's mark, ``later`` set: the room's rules hold for the run, and the room's door
-accepts the post. The agent is told, beside the task's own words, that its reply is read by the whole room. The
-re-check is read again at the door just before the post (``later_runs.checked_before_its_post``): when it fails
+accepts the post. The run is ``core.read_only_call.reading_only()`` too, as a check-in's calls are: what the
+agent reads keeps no side record of its own (a search's log row, a document's ``last_accessed``); the post, the
+count, the pause and the audit rows are no such record and are written as before. The agent is told, beside the
+task's own words, that its reply is read by the whole room. The re-check is read again at the door just before the
+post (``later_runs.checked_before_its_post``): when it fails
 there, nothing is posted and the task is paused with the reason.
 
 **A room deleted** (``cancel_the_rooms_tasks``): its live tasks are cancelled in the deleting transaction.
@@ -33,6 +36,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from sqlalchemy import text
 
 from config import config
+from core.read_only_call import reading_only
 from core.security.room_turn import room_turn
 from services.rooms.audit import RoomNotSaved, commit_audited
 from services.rooms.ids import task_number
@@ -217,7 +221,8 @@ async def _paused(db: Any, task: Any, task_id: int, run: LaterRun, reason: str, 
 
 async def runs_in_its_room(db: Any, task: Any, task_id: int, trigger: Trigger) -> None:
     """Run a room's task (``trigger``: ``ScheduledTaskService._trigger_agent_chat``) under the room's mark,
-    ``later`` set, around both the agent's run and its post, the run counted once the re-check passes; or, when
+    ``later`` set, and ``reading_only()``, around both the agent's run and its post, the run counted once the
+    re-check passes; or, when
     the re-check fails, pause it and run and count nothing. When the re-check fails again just before the post,
     nothing is posted and the task is paused."""
     from services.scheduled_task_steps import count_the_run
@@ -230,7 +235,7 @@ async def runs_in_its_room(db: Any, task: Any, task_id: int, trigger: Trigger) -
     count_the_run(db, task, task_id)
     db.commit()
     room = the_room(db, run.workspace_id, run.room_id)
-    with room_turn(run.mark()), checked_before_its_post(run) as check:
+    with room_turn(run.mark()), reading_only(), checked_before_its_post(run) as check:
         await trigger(workspace_id=str(task.workspace_id), agent_id=task.target_agent_id,
                       message=room_prompt(task, task_id, room), db=db,
                       origin_chat_id=getattr(task, "origin_chat_id", None), task_id=task_id)
