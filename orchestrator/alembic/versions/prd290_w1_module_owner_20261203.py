@@ -20,9 +20,11 @@ is not there, or is validated already, is left as it is.
 
 No row is written by the upgrade.
 
-The downgrade deletes the module's source rows (the narrower rule would refuse them; a workspace's copy of one
-keeps its row, its link to the source set to nothing) and puts each rule that is there back to the two
-owners, in its transaction. Its statements sit inside ``downgrade``.
+The downgrade deletes no row. It puts each rule that is there back to the two owners ``NOT VALID``, in its
+transaction, between the same bounded wait and its reset: a ``NOT VALID`` rule reads no row, so the module's source
+rows (and every workspace's copy of one, linked to them) stay as they are, and only a new or changed row must be a
+workspace's or the Marketplace's. Taking those rows away is an operator's decision, not a schema step's. Its
+statements sit inside ``downgrade``.
 
 Revision ID: prd290_w1_module_owner_20261203
 Revises: prd289_w2_agent_asks_20261203
@@ -88,12 +90,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     for statement in (
         _SET_LOCK_TIMEOUT,
-        "DELETE FROM workflow_recipes WHERE owner_type = 'module';",
-        "DELETE FROM agents WHERE owner_type = 'module';",
         *(
             "DO $$ BEGIN "
             f"IF EXISTS ({_the_rule(table, name)}) THEN "
-            f"ALTER TABLE {table} DROP CONSTRAINT {name}, ADD CONSTRAINT {name} {NARROWER}; "
+            f"ALTER TABLE {table} DROP CONSTRAINT {name}, ADD CONSTRAINT {name} {NARROWER} NOT VALID; "
             "END IF; END $$;"
             for table, name in RULES
         ),

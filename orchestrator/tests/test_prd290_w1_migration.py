@@ -5,10 +5,12 @@
   its reset, the two swaps (``ck_agents_owner_type``, ``ck_recipes_owner_type``), each run only while the rule is
   there and does not allow ``module``, adding the wider rule ``NOT VALID``; then, in an ``autocommit_block``,
   each rule validated only while it is there and not validated. No row is written.
-* The downgrade's statements sit inside ``downgrade``; the file names no table created or dropped.
+* The downgrade's statements sit inside ``downgrade``; it deletes no row and puts each rule back narrower
+  ``NOT VALID``, between the bounded wait and its reset; the file names no table created or dropped.
 * On Postgres, in a transaction rolled back at the end: over the schema ``create_all`` built (no rule), the
   upgrade twice adds nothing and a module row is written; with the rules the 2026-01-31 and 2026-02-01
-  revisions added, a module row is refused before and written after, and a second run changes nothing.
+  revisions added, a module row is refused before and written after, and a second run changes nothing; the
+  downgrade then keeps the module rows and refuses a new one.
 """
 from __future__ import annotations
 
@@ -128,12 +130,18 @@ def test_the_upgrade_bounds_its_wait_swaps_each_rule_only_when_narrower_then_val
         assert not re.search(r"\b(UPDATE \w+ SET|DELETE FROM|INSERT INTO|DROP COLUMN)\b", statement), statement
 
 
-def test_the_downgrade_stays_in_its_transaction_and_its_statements_sit_inside_it():
+def test_the_downgrade_stays_in_its_transaction_deletes_no_row_and_puts_each_rule_back_not_valid():
     statements = _statements("downgrade")
     assert BEGIN_AUTOCOMMIT not in statements
-    source = MIGRATION.read_text(encoding="utf-8")
-    above = source.split("def downgrade")[0]
-    assert "DELETE FROM" not in above and "DELETE FROM agents WHERE owner_type = 'module';" in statements
+    first, *swaps, last = statements
+    assert (first, last) == (SET_LOCK_TIMEOUT, DEFAULT_LOCK_TIMEOUT)
+    assert len(swaps) == len(RULES)
+    for swap, (table, name) in zip(swaps, RULES):
+        assert f"conrelid = to_regclass('{table}') AND conname = '{name}'" in swap
+        assert f"ADD CONSTRAINT {name} {NARROW} NOT VALID" in swap
+    for statement in statements:
+        assert not re.search(r"\b(UPDATE \w+ SET|DELETE FROM|INSERT INTO|DROP COLUMN)\b", statement), statement
+    assert "DELETE FROM" not in MIGRATION.read_text(encoding="utf-8")
 
 
 def test_the_file_names_no_table_created_or_dropped_and_no_bind_parameter():
@@ -215,3 +223,24 @@ def test_with_the_old_rules_a_module_row_is_refused_before_and_written_after(con
 
     _run(conn, "upgrade")
     assert _rules(conn) == widened  # the same rules, by oid: the swap did not run again
+
+
+def test_the_downgrade_keeps_the_module_rows_and_refuses_a_new_one(conn):
+    _as_create_all_built(conn)
+    for table, name in RULES:
+        conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} {NARROW}"))
+    _run(conn, "upgrade")
+    _write_module_rows(conn)
+    counted = text("SELECT (SELECT count(*) FROM agents WHERE owner_type = 'module'), "
+                   "(SELECT count(*) FROM workflow_recipes WHERE owner_type = 'module')")
+    before = tuple(conn.execute(counted).one())
+
+    _run(conn, "downgrade")
+    assert tuple(conn.execute(counted).one()) == before and before >= (1, 1)
+    narrowed = _rules(conn)
+    assert set(narrowed) == {name for _table, name in RULES}
+    assert all(not validated and "'module'" not in definition for _oid, validated, definition in narrowed.values())
+    savepoint = conn.begin_nested()
+    with pytest.raises(IntegrityError):
+        _write_module_rows(conn)
+    savepoint.rollback()
