@@ -175,6 +175,8 @@ A server key reaches none of them.
 
 Core serves one menu at `GET /api/menu`: its own entries, then a section for each module the caller may see. Studio's sidebar, the classic rail, the classic phone menu and every theme (through `useCoreNav()`) draw it. See [Navigation & Layout](../frontend-architecture/navigation-layout.md).
 
+Two of core's entries, Agent Management and Knowledge Base, carry sub-entries in an optional `children` field (PRD-291 §4.10). A module's entries carry none: the manifest has no field for them, and a module already has one entry for each page in its menu.
+
 The discovery document at `/.well-known/automatos.json` lists the capabilities `menu` and `modules`. It never says which modules an install has.
 
 ## Built-in code

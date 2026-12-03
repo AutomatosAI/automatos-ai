@@ -2,9 +2,10 @@
  * PRD-288 §9.4 — the menu core serves, as test data: core's whole menu (Studio's eleven entries
  * in three groups, Docs and Settings at the foot) as an admin on the hosted edition sees it, one
  * module's section, and helpers that cut or extend it the way core does for a member, the local
- * edition or a plan. Every menu test draws from here.
+ * edition or a plan. Every menu test draws from here. Agent Management and Knowledge Base carry
+ * their sub-entries (PRD-291 §4.10), as core serves them.
  */
-import type { MenuDocument, MenuEntry, MenuSection } from '../types'
+import type { MenuChild, MenuDocument, MenuEntry, MenuSection } from '../types'
 
 interface EntrySpec {
   readonly id: string
@@ -16,11 +17,32 @@ interface EntrySpec {
   readonly icon_key: string | null
   readonly match: readonly string[]
   readonly external?: boolean
+  readonly children?: readonly MenuChild[]
 }
 
 function entry(spec: EntrySpec): MenuEntry {
   return { ...spec, external: spec.external ?? false }
 }
+
+function child(id: string, label: string, href: string): MenuChild {
+  return { id, label, href, match: [href] }
+}
+
+/** PRD-291 §4.10 — Agent Management's sub-entries, as core serves them. */
+export const AGENTS_CHILDREN: readonly MenuChild[] = [
+  child('agents/roster', 'Roster', '/agents'),
+  child('agents/org-chart', 'Org Chart', '/agents/org-chart'),
+  child('agents/skills', 'Skills', '/agents/skills'),
+]
+
+/** PRD-291 §4.10 — Knowledge Base's sub-entries, as core serves them. */
+export const KB_CHILDREN: readonly MenuChild[] = [
+  child('kb/documents', 'Documents', '/documents'),
+  child('kb/database', 'Database', '/documents/database'),
+  child('kb/codegraph', 'CodeGraph', '/documents/codegraph'),
+  child('kb/knowledge-graph', 'Knowledge Graph', '/documents/knowledge-graph'),
+  child('kb/memory', 'Memory', '/documents/memory'),
+]
 
 export const OPERATIONS: MenuSection = {
   id: 'operations',
@@ -39,9 +61,9 @@ export const WORKFORCE: MenuSection = {
   label: 'WORKFORCE',
   module: null,
   entries: [
-    entry({ id: 'agents', label: 'Agent Management', short_label: 'Agents', description: 'Manage AI agents and skills', href: '/agents', icon: 'bot', icon_key: 'nav_agents', match: ['/agents'] }),
+    entry({ id: 'agents', label: 'Agent Management', short_label: 'Agents', description: 'Manage AI agents and skills', href: '/agents', icon: 'bot', icon_key: 'nav_agents', match: ['/agents'], children: AGENTS_CHILDREN }),
     entry({ id: 'tools', label: 'Tools & Integrations', short_label: 'Tools', description: 'Development and utility tools', href: '/tools', icon: 'plug-zap', icon_key: 'nav_tools', match: ['/tools'] }),
-    entry({ id: 'kb', label: 'Knowledge Base', short_label: 'Knowledge', description: 'Documents, databases & code', href: '/documents', icon: 'library', icon_key: 'nav_knowledge', match: ['/documents'] }),
+    entry({ id: 'kb', label: 'Knowledge Base', short_label: 'Knowledge', description: 'Documents, databases & code', href: '/documents', icon: 'library', icon_key: 'nav_knowledge', match: ['/documents'], children: KB_CHILDREN }),
     entry({ id: 'market', label: 'Marketplace', short_label: 'Marketplace', description: 'Discover agents, playbooks', href: '/marketplace', icon: 'store', icon_key: 'nav_marketplace', match: ['/marketplace'] }),
   ],
 }

@@ -204,7 +204,9 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 
 ### 4.10 Sub-entries in the menu (Wave 2)
 
-`automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. A reader that does not know the field ignores it.
+`automatos-menu/v1` gains one optional field on an entry: `children`, a list of sub-entries, each with `id`, `label`, `href` and `match`. One level only. An entry without sub-entries carries no `children` key, so every entry served today is unchanged. A reader that does not know the field ignores it: the web app's own parser builds each entry from the fields it names (`frontend/lib/menu/parse.ts`) **[T]**, so it has to be taught the field.
+
+**Which sub-entry is active.** The one whose `match` is the longest prefix of the address. So `/agents/org-chart` marks Org Chart, and `/agents`, `/agents/new` and an agent's page (`/agents/<id>`) mark Roster. The parent is marked as holding the active page, not as the active page itself.
 
 | Entry | Sub-entries |
 |---|---|
@@ -213,11 +215,11 @@ The wizard's Model step offered the Runtime choice **[T]** (`create-agent-modal.
 | Knowledge Base | Documents `/documents`, Database `/documents/database`, CodeGraph `/documents/codegraph`, Knowledge Graph `/documents/knowledge-graph`, Memory `/documents/memory` |
 
 - **Studio's sidebar:** an entry with sub-entries shows a chevron. Pressing its name opens it and goes to its first sub-entry; the chevron only opens or closes. It opens by itself on one of its pages. The active sub-entry gets the fill; the parent gets none.
-- **The 56 rail:** such an icon carries a small corner mark. Pressing it, or Enter, or the right arrow, opens a small menu of its sub-entries beside the rail. Esc closes it and returns focus.
+- **The rail** (60 wide as built, `globals.css`; the canvas says 56): such an icon carries a small corner mark. Pressing it, or Enter, or the right arrow, opens a small menu of its sub-entries beside the rail. Esc closes it and returns focus.
 - **The classic rail and the phone menu** draw the same list, indented.
 - **Org Chart, Skills and the Knowledge Base sections become addresses.** `?tab=` on `/agents` redirects. Documents and Database keep their own tab rows inside the page.
-- **The theme SDK:** `CoreNavItem` gains `children`, and the SDK's version rises. A theme's frame that draws them needs nothing else.
-- **A theme that does not draw them yet** (O2): the core page keeps its tab row while such a theme is installed, so no page becomes unreachable.
+- **The theme SDK:** `CoreNavItem` gains `children` (each with `id`, `label`, `href`), and the SDK also says which sub-entry is active. The SDK's version rises from 1.7.0 to 1.8.0. A theme that asks for an earlier range still loads.
+- **A theme that does not draw them yet** (O2): the core page keeps its tab row while such a theme's frame is drawn, so no page becomes unreachable. The host cannot see what a frame draws **[T]** (no manifest field says), so the rule is by the SDK range the theme asks for: a theme whose range starts at 1.8.0 or later is taken to draw sub-entries, and the SDK's docs say a frame built for 1.8.0 must. Under any other theme's frame the tab row stays. Where the core's own chrome is drawn (no theme, or a theme below its minimum width), the sub-entries are drawn and the tab row is not.
 - **The kit's four themes** draw sub-entries in a kit change that follows the core merge.
 
 ### 4.11 Plain heads and clean-up (Wave 3)
@@ -305,7 +307,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 | US-204 Addresses | Org Chart, Skills and the five Knowledge Base sections have addresses. `?tab=` redirects. The in-page tab rows are removed where the sidebar draws sub-entries. |
 | US-205 The SDK | `useCoreNav()` carries `children`; the SDK's version rises by a minor step, so a theme that asks for the current range still loads; its types and docs say so. The roster agent's optional `priority_level` leaves the SDK's types in the same step, so the SDK changes once for this PRD. |
 | US-206 Themes that do not draw them | With such a theme installed, the page's tab row is shown (O2). |
-| US-207 Modules | A module's manifest may declare sub-entries for its entry (O1). |
+| US-207 Modules | Not built; with the owner (O1). A module already has its own section in the menu with one entry for each of its pages **[T]** (`orchestrator/services/core_menu/document.py`), which is what the canvas draws. Sub-entries under one module entry would add a field to the `automatos-module/v1` manifest, which is strict and signed: an install on an earlier core would refuse a manifest that carries it. |
 | US-208 The kit | Play, HUD, Arcade and Candy draw sub-entries. A kit change, after the core merge and after any kit release already waiting, since both raise the same theme versions. |
 
 ### Wave 3 — Plain heads and clean-up
@@ -368,7 +370,7 @@ Each wave is one pull request, with its tests. Every wave leaves `main` working 
 
 | # | Question | Recommendation |
 |---|---|---|
-| O1 | May a module's entry have sub-entries too? | Yes, in Wave 2, so the contract changes once. |
+| O1 | May a module's entry have sub-entries too? | No, changed on 3 Dec after reading the code. A module already gets its own section with an entry per page. Sub-entries would change the signed module manifest format, which installs on an earlier core would refuse. Nothing is built for it. |
 | O2 | What does an installed theme show until its frame draws sub-entries? | The page keeps its tab row while such a theme is installed. |
 | O3 | Are the two unused columns dropped from the database? | Yes, in Wave 3's migration. |
 | O4 | Does the New agent form carry the Runtime choice where session mode is on? | Yes: one choice, drawn only there. A session agent saved with no other session field runs on the CLI's default model and the host's default folder, so the form needs nothing more. |

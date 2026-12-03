@@ -4,6 +4,25 @@ What each version of the SDK's types added. A `1.x` only adds: a theme built aga
 a newer host. The host refuses a theme whose `engines.sdk` its version does not meet, so a theme that uses a name
 below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
 
+## 1.8.0
+
+Sub-entries in the menu (PRD-291). One name and one type are added, one optional field is dropped, and the host
+contract stays 1.1.0.
+
+- **navigation:** `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`): the item's
+  sub-entries, in order. Agent Management carries Roster, Org Chart and Skills; Knowledge Base carries Documents,
+  Database, CodeGraph, Knowledge Graph and Memory. An item with none carries no `children`.
+- **navigation:** `resolveActiveNavChildId(pathname)`: the id of the active sub-entry within the item
+  `resolveActiveNavId` names (the one whose address is the longest match), or null. A sub-entry carries no `match`:
+  ask this.
+- **The rule for a frame.** A frame built for 1.8.0 or later draws each item's `children` under it and marks the one
+  `resolveActiveNavChildId` names; the item is marked as holding the active page, not as the page. The host cannot
+  see what a frame draws, so it goes by `engines.sdk`: under a theme whose range starts at 1.8.0 or later, Agent
+  Management and Knowledge Base leave out their own tab row and rely on the frame; under a theme that asks for less
+  they keep it. A theme that asks for `^1.7.0` (or `^1.5.0`, `^1.6.0`) loads unchanged and keeps the tab rows.
+- **pages/agents:** `RosterAgent` loses its optional `priority_level`: the field is leaving the API, and a theme
+  read it only where it was set. `useAgentStats` stays, for a theme's own page; the core page draws no counts.
+
 ## 1.7.0
 
 Conversations of several people and agents (PRD-289, rooms). Three types are added, and every new field is optional;

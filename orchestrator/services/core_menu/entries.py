@@ -17,6 +17,12 @@ foot. Each entry adds what the other two lists the browser held needed:
 Who may see an entry is said by ``needs`` (``NEED_*``) and ``plan_key`` (the exposure ``nav`` key a
 plan may hide it by); ``services/core_menu/gates.py`` decides.
 
+PRD-291 Wave 2 (US-201, §4.10): an entry may carry sub-entries (``children``), one level only, each
+with ``id`` (``<entry id>/<slug>``), ``label``, ``href`` and ``match`` read by the same rule as an
+entry's. Agent Management and Knowledge Base carry them; ``as_dict`` adds the ``children`` key only
+to an entry that has some, so every other entry is served as it was. A sub-entry has no gate of its
+own: it is served with its entry.
+
 PRD-289 Wave 1 (US-108) adds Rooms directly after Chat, served only while the install has rooms
 switched on (``NEED_ROOMS``: ``config.ROOMS_ENABLED``), in every edition. Its label is ``ROOMS_LABEL``:
 the product name is still open (PRD-289 D13), so renaming it in the menu is that one line.
@@ -44,6 +50,32 @@ PLAN_KEY_ANALYTICS = "analytics"
 
 NO_NEEDS: FrozenSet[str] = frozenset()
 
+# A sub-entry's id is ``<entry id>/<slug>`` (PRD-291 §4.10).
+SUB_ENTRY_SEPARATOR = "/"
+AGENTS_ID = "agents"
+AGENTS_HREF = "/agents"
+KB_ID = "kb"
+KB_HREF = "/documents"
+
+
+@dataclass(frozen=True)
+class MenuChild:
+    """One sub-entry of an entry (PRD-291 §4.10): served with its entry, never gated on its own."""
+
+    id: str
+    label: str
+    href: str
+    match: Tuple[str, ...]
+
+    def as_dict(self) -> Dict[str, Any]:
+        """The sub-entry as the menu document carries it."""
+        return {"id": self.id, "label": self.label, "href": self.href, "match": list(self.match)}
+
+
+def sub_entry(parent_id: str, slug: str, label: str, href: str) -> MenuChild:
+    """A sub-entry of ``parent_id`` with the id ``<parent id>/<slug>``, active on its own address."""
+    return MenuChild(f"{parent_id}{SUB_ENTRY_SEPARATOR}{slug}", label, href, (href,))
+
 
 @dataclass(frozen=True)
 class MenuEntry:
@@ -60,10 +92,14 @@ class MenuEntry:
     external: bool = False
     needs: FrozenSet[str] = NO_NEEDS
     plan_key: Optional[str] = None
+    children: Tuple[MenuChild, ...] = ()
 
     def as_dict(self) -> Dict[str, Any]:
-        """The entry as the menu document carries it: §9.4's fields only, never its gates."""
-        return {
+        """The entry as the menu document carries it: §9.4's fields only, never its gates.
+
+        ``children`` is added only when the entry has sub-entries (PRD-291 §4.10).
+        """
+        served: Dict[str, Any] = {
             "id": self.id,
             "label": self.label,
             "short_label": self.short_label,
@@ -74,6 +110,9 @@ class MenuEntry:
             "external": self.external,
             "match": list(self.match),
         }
+        if not self.children:
+            return served
+        return {**served, "children": [child.as_dict() for child in self.children]}
 
 
 @dataclass(frozen=True)
@@ -98,13 +137,27 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "package", "nav_workspace", ("/deliverables",)),
 ))
 
+AGENTS_CHILDREN: Tuple[MenuChild, ...] = (
+    sub_entry(AGENTS_ID, "roster", "Roster", AGENTS_HREF),
+    sub_entry(AGENTS_ID, "org-chart", "Org Chart", f"{AGENTS_HREF}/org-chart"),
+    sub_entry(AGENTS_ID, "skills", "Skills", f"{AGENTS_HREF}/skills"),
+)
+
+KB_CHILDREN: Tuple[MenuChild, ...] = (
+    sub_entry(KB_ID, "documents", "Documents", KB_HREF),
+    sub_entry(KB_ID, "database", "Database", f"{KB_HREF}/database"),
+    sub_entry(KB_ID, "codegraph", "CodeGraph", f"{KB_HREF}/codegraph"),
+    sub_entry(KB_ID, "knowledge-graph", "Knowledge Graph", f"{KB_HREF}/knowledge-graph"),
+    sub_entry(KB_ID, "memory", "Memory", f"{KB_HREF}/memory"),
+)
+
 WORKFORCE = MenuSection("workforce", "WORKFORCE", (
-    MenuEntry("agents", "Agent Management", "Agents", "Manage AI agents and skills", "/agents",
-              "bot", "nav_agents", ("/agents",)),
+    MenuEntry(AGENTS_ID, "Agent Management", "Agents", "Manage AI agents and skills", AGENTS_HREF,
+              "bot", "nav_agents", (AGENTS_HREF,), children=AGENTS_CHILDREN),
     MenuEntry("tools", "Tools & Integrations", "Tools", "Development and utility tools", "/tools",
               "plug-zap", "nav_tools", ("/tools",)),
-    MenuEntry("kb", "Knowledge Base", "Knowledge", "Documents, databases & code", "/documents",
-              "library", "nav_knowledge", ("/documents",)),
+    MenuEntry(KB_ID, "Knowledge Base", "Knowledge", "Documents, databases & code", KB_HREF,
+              "library", "nav_knowledge", (KB_HREF,), children=KB_CHILDREN),
     MenuEntry("market", "Marketplace", "Marketplace", "Discover agents, playbooks", "/marketplace",
               "store", "nav_marketplace", ("/marketplace",)),
 ))

@@ -19,7 +19,6 @@ export interface RosterAgent {
   /** 'active', 'inactive', 'error', … as the backend reports it. */
   readonly status: string
   readonly tags?: readonly string[]
-  readonly priority_level?: string
   readonly is_system_agent?: boolean
   readonly slug?: string | null
   readonly marketplace_category?: string | null
@@ -36,7 +35,7 @@ export interface RosterAgent {
   readonly updated_at: string
 }
 
-/** The workspace's agent counts, as the stats strip reads them. */
+/** The workspace's agent counts, as the backend counts them. */
 export interface AgentStatistics {
   readonly total_agents: number
   readonly active_agents: number
@@ -68,5 +67,8 @@ export interface AgentStatisticsQuery {
 /** The workspace's agents, as the core roster lists them (the workspace's hidden system agents left out). */
 export declare function useAgents(): RosterAgentsQuery
 
-/** The workspace's agent counts (total, active, inactive, by type), refreshed every 30 s as the core page's are. */
+/**
+ * The workspace's agent counts (total, active, inactive, by type), refreshed every 30 s by the host's hook. The core
+ * page draws no counts; a theme's own page may.
+ */
 export declare function useAgentStats(): AgentStatisticsQuery

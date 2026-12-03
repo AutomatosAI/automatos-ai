@@ -55,6 +55,15 @@ def _entry(id_: str, label: str, short: str, desc: Optional[str], href: str, ico
             "icon": icon, "icon_key": icon_key, "external": external, "match": match}
 
 
+def _with_children(entry: Dict[str, object], *children: Dict[str, object]) -> Dict[str, object]:
+    """PRD-291 §4.10: an entry with sub-entries carries ``children`` after its other fields."""
+    return {**entry, "children": list(children)}
+
+
+def _child(id_: str, label: str, href: str) -> Dict[str, object]:
+    return {"id": id_, "label": label, "href": href, "match": [href]}
+
+
 EVERYTHING = {
     "schema": "automatos-menu/v1",
     "sections": [
@@ -69,12 +78,24 @@ EVERYTHING = {
                    "package", "nav_workspace", ["/deliverables"]),
         ]},
         {"id": "workforce", "label": "WORKFORCE", "module": None, "entries": [
-            _entry("agents", "Agent Management", "Agents", "Manage AI agents and skills", "/agents",
-                   "bot", "nav_agents", ["/agents"]),
+            _with_children(
+                _entry("agents", "Agent Management", "Agents", "Manage AI agents and skills", "/agents",
+                       "bot", "nav_agents", ["/agents"]),
+                _child("agents/roster", "Roster", "/agents"),
+                _child("agents/org-chart", "Org Chart", "/agents/org-chart"),
+                _child("agents/skills", "Skills", "/agents/skills"),
+            ),
             _entry("tools", "Tools & Integrations", "Tools", "Development and utility tools", "/tools",
                    "plug-zap", "nav_tools", ["/tools"]),
-            _entry("kb", "Knowledge Base", "Knowledge", "Documents, databases & code", "/documents",
-                   "library", "nav_knowledge", ["/documents"]),
+            _with_children(
+                _entry("kb", "Knowledge Base", "Knowledge", "Documents, databases & code", "/documents",
+                       "library", "nav_knowledge", ["/documents"]),
+                _child("kb/documents", "Documents", "/documents"),
+                _child("kb/database", "Database", "/documents/database"),
+                _child("kb/codegraph", "CodeGraph", "/documents/codegraph"),
+                _child("kb/knowledge-graph", "Knowledge Graph", "/documents/knowledge-graph"),
+                _child("kb/memory", "Memory", "/documents/memory"),
+            ),
             _entry("market", "Marketplace", "Marketplace", "Discover agents, playbooks", "/marketplace",
                    "store", "nav_marketplace", ["/marketplace"]),
         ]},

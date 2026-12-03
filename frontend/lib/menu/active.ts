@@ -7,6 +7,10 @@
  * boundary (`/team` covers `/team/x`, never `/teams`). A prefix that itself ends in `/` matches by
  * plain prefix (`/missions/` covers `/missions/7`, not `/missions`). When several entries match,
  * the longest prefix wins; the footer's entries (Settings) count too.
+ *
+ * PRD-291 §4.10: within the active entry, the sub-entry is found by the same rule over its
+ * sub-entries' prefixes (`resolveActiveChildId`, `activeMenuIds`). The entry is drawn as holding
+ * the active page; the sub-entry is the active page.
  */
 import type { MenuDocument, MenuEntry } from './types'
 
@@ -18,7 +22,13 @@ function matchLength(pathname: string, prefix: string): number {
   return pathname === prefix || pathname.startsWith(`${prefix}/`) ? prefix.length : NO_MATCH
 }
 
-function bestMatch(entry: MenuEntry, pathname: string): number {
+/** Anything matched by served prefixes: an entry or a sub-entry. */
+interface Matched {
+  readonly id: string
+  readonly match: readonly string[]
+}
+
+function bestMatch(entry: Matched, pathname: string): number {
   return entry.match.reduce((best, prefix) => Math.max(best, matchLength(pathname, prefix)), NO_MATCH)
 }
 
@@ -37,4 +47,43 @@ export function resolveActiveEntryId(menu: MenuDocument, pathname: string): stri
     { id: null, length: NO_MATCH },
   )
   return winner.id
+}
+
+/** The sub-entry of `children` whose prefix is the longest match for `pathname`, by the entries' rule, or null. */
+function longestMatchId(children: readonly Matched[], pathname: string): string | null {
+  const winner = children.reduce<{ readonly id: string | null; readonly length: number }>(
+    (best, child) => {
+      const length = bestMatch(child, pathname)
+      return length > best.length ? { id: child.id, length } : best
+    },
+    { id: null, length: NO_MATCH },
+  )
+  return winner.id
+}
+
+function entryById(menu: MenuDocument, id: string): MenuEntry | undefined {
+  return menuEntries(menu).find((entry) => entry.id === id)
+}
+
+/**
+ * PRD-291 §4.10 — the id of the sub-entry `pathname` belongs to, within the active entry: the one
+ * whose `match` is the longest prefix of the path. Null when the active entry has no sub-entries,
+ * or none of them matches. `/agents`, `/agents/new` and `/agents/12` give `agents/roster`.
+ */
+export function resolveActiveChildId(menu: MenuDocument, pathname: string): string | null {
+  return activeMenuIds(menu, pathname).childId
+}
+
+/** The active entry and, within it, the active sub-entry, for a sidebar to mark both at once. */
+export interface ActiveMenuIds {
+  readonly entryId: string | null
+  readonly childId: string | null
+}
+
+/** Both ids for `pathname`: the entry holding the page and the sub-entry that is the page. */
+export function activeMenuIds(menu: MenuDocument, pathname: string): ActiveMenuIds {
+  const entryId = resolveActiveEntryId(menu, pathname)
+  const children = entryId === null ? undefined : entryById(menu, entryId)?.children
+  const childId = children === undefined ? null : longestMatchId(children, pathname)
+  return { entryId, childId }
 }
