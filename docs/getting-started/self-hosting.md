@@ -436,8 +436,8 @@ one, but chat, agents and embeddings have no model to call until you set one of
 or `DEEPSEEK_API_KEY` in `.env` — or add a key later in the UI under
 **Settings → Models**, which lists every provider in the registry (OpenAI,
 Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure OpenAI, AWS Bedrock,
-Grok / xAI, Cohere, HuggingFace), validates a key live on save, and stores it
-encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+Grok / xAI, Cohere, HuggingFace, your own model server), validates a key live on
+save, and stores it encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
 are not a Bedrock chat key by default, because the default compose file sets them
 to the file store's user: an install that runs Bedrock chat on environment
 credentials sets `BEDROCK_USES_ENVIRONMENT_CREDENTIALS=true` in `envs/api.local`
@@ -447,7 +447,17 @@ field opens (grouped by provider, the providers with a working key first): the
 same model served by NVIDIA and by OpenRouter is two rows with two prices, and
 the model you choose is bound to its route — the runtime never reroutes a free
 route to a paid one. A key that works brings in its provider's models.
-NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
+One rule decides what can be chosen: a model can be chosen when its provider can
+be called by this workspace, on a key saved under Settings → Models or on the
+install's own key (one in `.env`, or under Settings → System Settings); nothing
+is added to the workspace first. Each model says who pays: *Your key* for a key
+saved under Settings → Models, *Install's key* for the install's, *Free* for
+NVIDIA and *Your server* for your own model server; the local edition bills
+nothing. When the first key saved there works and Auto cannot run
+on its model, Auto moves to that provider's suggested model and the save says so.
+Settings → Models lists any agent that cannot run, with the reason and, where
+another provider can be called, a one-press move to that provider's suggested
+model. NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
 under NVIDIA's own trial terms and a rate limit of about 40 requests a minute;
 the key is your agreement with NVIDIA, and Automatos only routes to it
 (details in [QUICKSTART.md](../../QUICKSTART.md)). While no key is stored the chat page shows a banner,
@@ -1385,6 +1395,7 @@ There is **one codebase**. The edition is a runtime flag:
 | Configuration | `docker-compose.yml` + `envs/*.defaults` + `.env` | Railway sets each service's environment itself and **never reads** the compose file or `envs/*` — local defaults cost the hosted edition nothing | — |
 | Storage / RAG | MinIO + pgvector | AWS S3 + S3 Vectors | — |
 | Tools | native tools; Composio with your own key | native tools; Composio with the platform key | — |
+| Model calls | on a key saved in Settings → Models or the install's own keys; nothing is billed | on the workspace's own key, never charged, or on Automatos's keys, paid with credits. A refused key of the workspace's own stops that provider's calls, and a model with no known price is not run on Automatos's keys | — |
 
 The same CI gates both: every change is compose-only, fresh-clone-only, or
 guarded by `AUTH_EDITION`, and the fresh-clone smoke lane boots this exact
