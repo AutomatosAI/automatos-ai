@@ -8,6 +8,7 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }))
@@ -86,6 +87,7 @@ beforeEach(() => {
   resetProviderRegistryCache()
   resetModelPolicyCache()
   Object.values(api).forEach((fn) => fn.mockReset())
+  vi.mocked(toast.success).mockClear()
   api.get.mockImplementation(modelsRouteAnswer)
   api.delete.mockResolvedValue({})
 })
@@ -172,5 +174,20 @@ describe('Replace and Test show the same result', () => {
     const dialog = await screen.findByTestId('key-follow-up-dialog', {}, WAIT)
     expect(api.post).toHaveBeenCalledWith('/api/keys/1/test')
     expect(within(dialog).getByTestId('auto-move-line')).toHaveTextContent(autoNowRunsOn('claude-s', 'Anthropic'))
+    expect(toast.success).not.toHaveBeenCalled() // the dialog says the result; the toast does not say it again
+  })
+
+  it('a Test that passed with nothing to show says so once, in a toast, and opens no dialog', async () => {
+    api.post.mockResolvedValue({ valid: true, message: 'API key is valid', provider: 'anthropic', auto_move: null, agents_to_move: NONE_STOPPED })
+    render(<ApiKeysSettingsTab />, { wrapper })
+    const anthropic = await waitFor(() => {
+      const found = screen.queryAllByTestId('provider-block').find((element) => element.getAttribute('data-provider') === 'anthropic')
+      if (!found) throw new Error('no block for anthropic')
+      return found
+    }, WAIT)
+    fireEvent.click(within(anthropic).getByTitle('Test key'))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Key is valid'), WAIT)
+    expect(screen.queryByTestId('key-follow-up-dialog')).toBeNull()
   })
 })

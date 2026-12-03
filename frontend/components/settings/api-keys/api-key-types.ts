@@ -65,8 +65,8 @@ export interface CreateKeyPayload {
   expires_at?: string | null;
   /**
    * PRD-274, PRD-287 US-408: the models a request through a server key may ask a lean agent for, as
-   * `{ provider, model_id }`; each must be on the agent's own list too. Set only when the key is made:
-   * no route reads or changes it afterwards.
+   * `{ provider, model_id }`; each must be on the agent's own list too. Sent when the key is made;
+   * `GET /api/api-keys` reads it back and `PATCH /api/api-keys/{id}` replaces it afterwards (null clears it).
    */
   model_allow_list?: ModelRoute[];
 }

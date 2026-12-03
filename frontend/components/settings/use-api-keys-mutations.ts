@@ -12,6 +12,7 @@ import { toast } from 'sonner'
 import { MODEL_CATALOG_KEY } from '@/components/models/catalog-query'
 import { apiClient } from '@/lib/api-client'
 import type { ApiKeyTestResult } from './api-keys-types'
+import { hasFollowUp } from './models/agents/key-follow-up-view'
 import { refreshAgentReads } from './models/agents/use-move-agents'
 import { WHERE_CALLS_GO_KEY } from './use-where-calls-go'
 
@@ -41,7 +42,8 @@ export function useApiKeysMutations() {
       queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
       refreshAgentReads(queryClient)  // PRD-287 R16: a passing Test may have moved Auto
       if (result.valid) {
-        toast.success('Key is valid')
+        // A passing Test with something to show opens the follow-up dialog, which says the result itself.
+        if (!hasFollowUp(result)) toast.success('Key is valid')
       } else {
         toast.error(result.message || 'Key test failed')
       }
