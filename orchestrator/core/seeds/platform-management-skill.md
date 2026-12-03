@@ -706,14 +706,14 @@ The marketplace exists to save time — browse, find something close, install it
 **When a user installs an agent template or playbook from the marketplace, all dependencies are auto-installed.** This is the "I like this car, it comes with wheels" model.
 
 **Installing a marketplace agent automatically:**
-- Gives the cloned agent the template's model; whether it can run depends on a key for that model's provider, and `platform_get_agent` says (§2d)
+- Gives the cloned agent the template's model when this workspace can call it (on the model's own provider, or through OpenRouter when only that serves it); otherwise the workspace's default model. The install's answer says which, and `platform_get_agent` says whether the agent can run (§2d). A template that runs as a session agent, installed where session mode is off, becomes an ordinary agent on the workspace's default, and the answer says so
 - Enables the agent's skills for the workspace
 - Assigns all declared tools (Composio apps) to the cloned agent
 - Warns about every assigned app that signs in with OAuth (Gmail, Slack, etc.), whether or not the workspace has already connected it
 
 **Installing a marketplace playbook automatically:**
 - Clones all recommended agents from the marketplace
-- Cascades each agent's dependencies (skills, tools) and gives each its template's model
+- Cascades each agent's dependencies (skills, tools) and gives each its template's model where the workspace can call it, else the workspace's default
 - Remaps playbook steps to point to the newly cloned agents
 - Warns about the OAuth apps its tools need, the same way
 
