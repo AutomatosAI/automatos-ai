@@ -27,6 +27,7 @@ import ast
 import importlib.util
 import re
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,7 +64,9 @@ def _statements(step: str, path: Path = MIGRATION) -> list[str]:
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     statements: list[str] = []
-    migration.op = SimpleNamespace(execute=statements.append)
+    # PRD-289 W4's revision validates its CHECK in an autocommit block: here, in the caller's transaction.
+    migration.op = SimpleNamespace(execute=statements.append,
+                                   get_context=lambda: SimpleNamespace(autocommit_block=nullcontext))
     getattr(migration, step)()
     return statements
 
@@ -109,8 +112,10 @@ def test_the_models_check_is_built_from_push_types_and_equals_the_revisions():
     assert mobile_push.PUSH_TYPES[:len(PUSH_TYPES)] == PUSH_TYPES  # PRD-289 W4 appended room_mention
     assert _model_check() == mobile_push.PUSH_TYPE_CHECK
     upgrade, _ = _statements("upgrade")
-    (later,) = [statement for statement in _statements("upgrade", LATER_CHECK_MIGRATION) if TICKET_CHECK in statement]
-    assert _check_in(later) == _model_check()
+    (later,) = [statement for statement in _statements("upgrade", LATER_CHECK_MIGRATION)
+                if f"ADD CONSTRAINT {TICKET_CHECK}" in statement]
+    (widened,) = re.findall(rf"ADD CONSTRAINT {TICKET_CHECK} CHECK \((.*)\) NOT VALID;", later)
+    assert widened == _model_check()
     assert tuple(re.findall(r"'([a-z_]+)'", _check_in(upgrade))) == PUSH_TYPES
 
 

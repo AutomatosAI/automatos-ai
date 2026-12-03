@@ -22,6 +22,7 @@ import ast
 import importlib.util
 import re
 import uuid
+from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -75,7 +76,9 @@ def _statements(step: str, path: Path = MIGRATION) -> list[str]:
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     statements: list[str] = []
-    migration.op = SimpleNamespace(execute=statements.append)
+    # PRD-289 W4's revision validates its CHECK in an autocommit block: here, in the caller's transaction.
+    migration.op = SimpleNamespace(execute=statements.append,
+                                   get_context=lambda: SimpleNamespace(autocommit_block=nullcontext))
     getattr(migration, step)()
     return statements
 
@@ -137,7 +140,7 @@ def test_the_push_type_check_is_built_from_push_types_and_matches_the_revision()
     assert tuple(re.findall(r"'([a-z_]+)'", checks[TICKET_CHECK])) == PUSH_TYPES
     (created,) = [line for line in _ddl_lines("mobile_push_tickets") if line.startswith(f"CONSTRAINT {TICKET_CHECK} ")]
     assert tuple(re.findall(r"'([a-z_]+)'", created)) == PUSH_TYPES[:3]  # prd266_w2_push's three
-    newest = f"ADD CONSTRAINT {TICKET_CHECK} CHECK ({checks[TICKET_CHECK]});"
+    newest = f"ADD CONSTRAINT {TICKET_CHECK} CHECK ({checks[TICKET_CHECK]}) NOT VALID;"
     assert any(newest in statement for statement in _statements("upgrade", CHECK_MIGRATION))
     assert not [c for c in _digest_table().constraints if isinstance(c, CheckConstraint)]
 

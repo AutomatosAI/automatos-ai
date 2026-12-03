@@ -3,9 +3,12 @@
 * The revision chains onto ``messages_chat_created_index_20261203`` and sits under the one head: it is
   the head, or an ancestor of it (another revision may chain onto it later; then only the head pins
   move). Both head pins name it.
-* The upgrade bounds its wait for a lock (``SET LOCAL lock_timeout``, set back to the default as its last
-  statement), adds ``muted BOOLEAN NOT NULL DEFAULT false`` ``IF NOT EXISTS``, and widens
-  ``ck_mobile_push_tickets_push_type`` to ``room_mention`` in one statement. It writes no row.
+* The upgrade has two parts, as ``prd289_w1_rooms_20261202``'s. In the transaction, between a bounded wait
+  for a lock (``SET LOCAL lock_timeout``) and its reset, only steps that read no table: ``muted BOOLEAN NOT
+  NULL DEFAULT false`` ``IF NOT EXISTS``, and ``ck_mobile_push_tickets_push_type`` swapped for the wider
+  rule ``NOT VALID`` in one statement, run only while the database's rule does not allow ``room_mention``
+  (``pg_get_constraintdef``). Then, in an ``autocommit_block``, the rule validated in its own statement.
+  It writes no row. The downgrade stays in its transaction.
 * The downgrade's statements sit inside ``downgrade``: it deletes the ``room_mention`` tickets, puts back
   the four-type CHECK and drops the column.
 * The file names no table to create or drop, anywhere, prose included: ``scripts/generate_schema_baseline.py``
@@ -13,11 +16,13 @@
   it drops.
 * The models declare the same: ``ChatMember.muted`` (BOOLEAN, NOT NULL, default false) and the CHECK
   ``core.models.mobile_push.PUSH_TYPE_CHECK`` builds.
-* On Postgres, inside a transaction rolled back at the end: over the schema ``create_all`` built (a
-  database built that way and stamped), the upgrade twice changes nothing; from the schema at the
-  previous head (the downgrade), the upgrade adds the column with every existing membership unmuted and
-  widens the CHECK, and a second run changes nothing; the downgrade drops the ``room_mention`` tickets
-  and keeps the others.
+* On Postgres, inside a transaction rolled back at the end (so the ``autocommit_block`` is the test's
+  transaction): over the schema ``create_all`` built (a database built that way and stamped), where the
+  rule already allows ``room_mention``, the upgrade twice changes nothing and the swap never runs (the
+  same validated rule, by its oid); from the schema at the previous head (the downgrade), the
+  transaction's part adds the column with every existing membership unmuted and the wider rule not yet
+  validated, the validate step validates it over the existing tickets, and a second run changes
+  nothing; the downgrade drops the ``room_mention`` tickets and keeps the others.
 """
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ import ast
 import importlib.util
 import re
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,6 +53,11 @@ DEFAULT_LOCK_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
 ADD_MUTED = "ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT false;"
 DROP_MUTED = "ALTER TABLE chat_members DROP COLUMN IF EXISTS muted;"
 DELETE_ROOM_TICKETS = "DELETE FROM mobile_push_tickets WHERE push_type = 'room_mention';"
+VALIDATE = f"ALTER TABLE mobile_push_tickets VALIDATE CONSTRAINT {TICKET_CHECK};"
+SWAP = (f"ALTER TABLE mobile_push_tickets DROP CONSTRAINT IF EXISTS {TICKET_CHECK}, "
+        f"ADD CONSTRAINT {TICKET_CHECK} CHECK (")
+ALLOWS_ROOM_MENTION = "strpos(pg_get_constraintdef(oid), '''room_mention''') > 0"
+BEGIN_AUTOCOMMIT, END_AUTOCOMMIT = "<autocommit begins>", "<autocommit ends>"
 # scripts/generate_schema_baseline.py's two patterns (``_created_by``, ``_final_state_dropped``).
 BASELINE_CREATES = re.compile(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?[\"']?([A-Za-z_]\w*)", re.I)
 BASELINE_DROPS = re.compile(
@@ -64,14 +75,40 @@ def _assigned() -> dict:
     return found
 
 
-def _statements(step: str) -> list:
+def _module():
     spec = importlib.util.spec_from_file_location(f"{MIGRATION.stem}_{uuid.uuid4().hex[:8]}", MIGRATION)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def _statements(step: str) -> list:
+    """What ``step`` sends, with markers around its ``autocommit_block``."""
+    module = _module()
     statements: list = []
-    module.op = SimpleNamespace(execute=statements.append)
+
+    @contextmanager
+    def _autocommit():
+        statements.append(BEGIN_AUTOCOMMIT)
+        yield
+        statements.append(END_AUTOCOMMIT)
+
+    module.op = SimpleNamespace(execute=statements.append,
+                                get_context=lambda: SimpleNamespace(autocommit_block=_autocommit))
     getattr(module, step)()
     return statements
+
+
+def _sql(statements: list) -> list:
+    return [s for s in statements if s not in (BEGIN_AUTOCOMMIT, END_AUTOCOMMIT)]
+
+
+def _in_transaction(statements: list) -> list:
+    return statements[:statements.index(BEGIN_AUTOCOMMIT)]
+
+
+def _in_autocommit(statements: list) -> list:
+    return statements[statements.index(BEGIN_AUTOCOMMIT) + 1:statements.index(END_AUTOCOMMIT)]
 
 
 def _parents(down) -> list:
@@ -102,7 +139,8 @@ def _ancestors(revisions: dict, revision: str) -> set:
 
 
 def _check_in(statement: str) -> str:
-    (found,) = re.findall(rf"ADD CONSTRAINT {TICKET_CHECK} CHECK \((.*)\);$", statement)
+    """The rule the statement adds: the downgrade's validated, the upgrade's ``NOT VALID`` in its block."""
+    (found,) = re.findall(rf"ADD CONSTRAINT {TICKET_CHECK} CHECK \((.*?)\)(?: NOT VALID)?;", statement)
     return found
 
 
@@ -124,14 +162,32 @@ def test_the_revision_chains_onto_the_chat_index_and_sits_under_the_one_head():
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
 
 
-def test_the_upgrade_bounds_its_wait_adds_the_column_and_widens_the_check():
-    first, add_muted, widen, last = _statements("upgrade")
+def test_the_upgrade_bounds_its_wait_adds_the_column_and_widens_the_check_only_when_narrower():
+    statements = _statements("upgrade")
+    first, add_muted, widen, last = _in_transaction(statements)
 
     assert (first, add_muted, last) == (SET_LOCK_TIMEOUT, ADD_MUTED, DEFAULT_LOCK_TIMEOUT)
-    assert widen.startswith(f"ALTER TABLE mobile_push_tickets DROP CONSTRAINT IF EXISTS {TICKET_CHECK}, ")
+    assert widen.startswith("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint ")
+    assert "conrelid = to_regclass('mobile_push_tickets')" in widen and f"conname = '{TICKET_CHECK}'" in widen
+    assert ALLOWS_ROOM_MENTION in widen
+    assert SWAP in widen and widen.endswith(") NOT VALID; END IF; END $$;")
     assert tuple(re.findall(r"'([a-z_]+)'", _check_in(widen))) == FIVE_TYPES
-    for statement in _statements("upgrade"):
+    assert statements[-1] == END_AUTOCOMMIT
+    for statement in _sql(statements):
         assert not re.search(r"\b(UPDATE \w+ SET|DELETE FROM|INSERT INTO|DROP COLUMN)\b", statement), statement
+
+
+def test_the_transaction_reads_no_ticket_and_the_validate_runs_outside_it():
+    """Validating the rule reads every ticket: never while the transaction holds ACCESS EXCLUSIVE on them."""
+    statements = _statements("upgrade")
+
+    assert not [s for s in _in_transaction(statements) if "VALIDATE CONSTRAINT" in s]
+    assert _in_autocommit(statements) == [VALIDATE]
+    assert _module().LOCK_TIMEOUT == "10s"
+
+
+def test_the_downgrade_stays_in_its_transaction():
+    assert BEGIN_AUTOCOMMIT not in _statements("downgrade")
 
 
 def test_the_downgrade_deletes_room_mention_tickets_restores_four_types_and_drops_the_column():
@@ -159,7 +215,7 @@ def test_every_downgrade_statement_sits_inside_downgrade():
 
 def test_no_statement_has_a_bind_parameter_or_a_percent_sign():
     """``op.execute`` reads a string as ``text()``: ``:word`` would be a parameter."""
-    for statement in _statements("upgrade") + _statements("downgrade"):
+    for statement in _sql(_statements("upgrade")) + _statements("downgrade"):
         assert not re.search(r"(?<![:\w]):\w", statement) and "%" not in statement
 
 
@@ -169,7 +225,7 @@ def test_the_models_declare_what_the_upgrade_adds():
     assert column.default.arg is False
     members = str(CreateTable(ChatMember.__table__).compile(dialect=postgresql.dialect()))
     assert "muted BOOLEAN DEFAULT false NOT NULL" in members
-    _first, _add, widen, _last = _statements("upgrade")
+    _first, _add, widen, _last = _in_transaction(_statements("upgrade"))
     assert mobile_push.PUSH_TYPES == FIVE_TYPES
     assert _check_in(widen) == mobile_push.PUSH_TYPE_CHECK
 
@@ -177,9 +233,21 @@ def test_the_models_declare_what_the_upgrade_adds():
 # --------------------------------------------------------------------------- Postgres (CI)
 
 
-def _run(db, step: str) -> None:
-    for statement in _statements(step):
+def _run(db, step: str, *, validate: bool = True) -> None:
+    """``step`` on the test's transaction: its ``autocommit_block`` stays inside it. ``validate`` False
+    stops the upgrade where its transaction would commit, before the validate step."""
+    statements = _statements(step)
+    if not validate:
+        statements = _in_transaction(statements)
+    for statement in _sql(statements):
         db.execute(text(statement))
+
+
+def _rule(db) -> tuple:
+    """The rule's oid (a new one when it is added again) and whether it is validated."""
+    return tuple(db.execute(text(
+        "SELECT oid, convalidated FROM pg_constraint WHERE conrelid = to_regclass('mobile_push_tickets') "
+        "AND conname = :n"), {"n": TICKET_CHECK}).one())
 
 
 def _muted_column(db):
@@ -230,14 +298,16 @@ def _memberships_muted(db, room) -> list:
 def test_over_create_all_the_column_and_check_are_there_and_the_upgrade_twice_changes_nothing(
         db_session, seed_workspace):
     seeded = _seed(db_session, seed_workspace())
-    before = _state(db_session)
+    before, rule = _state(db_session), _rule(db_session)
     assert before[0] == ("boolean", "NO", "false")
     assert all(f"'{push_type}'" in before[1] for push_type in FIVE_TYPES)
+    assert rule[1] is True
 
     _run(db_session, "upgrade")
     _run(db_session, "upgrade")
 
     assert _state(db_session) == before
+    assert _rule(db_session) == rule  # the swap never ran: the same validated rule
     assert _memberships_muted(db_session, seeded.room) == [False]
     setting, default = db_session.execute(text(
         "SELECT setting, reset_val FROM pg_settings WHERE name = 'lock_timeout'")).one()
@@ -252,12 +322,19 @@ def test_from_the_previous_head_the_upgrade_adds_the_column_unmuted_and_a_second
     _run(db_session, "downgrade")  # the schema at messages_chat_created_index_20261203
     column, check = _state(db_session)
     assert column is None and "'room_mention'" not in check and "'suggestion'" in check
+    narrow = _rule(db_session)
 
-    _run(db_session, "upgrade")
-    assert _state(db_session) == built
+    _run(db_session, "upgrade", validate=False)  # the transaction's part: swapped, not yet validated
+    swapped = _rule(db_session)
+    assert swapped[0] != narrow[0] and swapped[1] is False
+    assert "'room_mention'" in _ticket_check(db_session)
     assert _memberships_muted(db_session, seeded.room) == [False]
-    _run(db_session, "upgrade")
+
+    _run(db_session, "upgrade")  # the whole upgrade: the swap is skipped, the validate step validates
+    assert _rule(db_session) == (swapped[0], True)
     assert _state(db_session) == built
+    _run(db_session, "upgrade")
+    assert _state(db_session) == built and _rule(db_session) == (swapped[0], True)
 
 
 def test_the_downgrade_drops_room_mention_tickets_and_keeps_the_others(db_session, seed_workspace):
