@@ -41,13 +41,6 @@ export interface AppView {
 
 export type SortKey = 'name' | 'updated'
 
-export interface ToolsStatsValues {
-  readonly connectedApps: number
-  readonly needsConnecting: number
-  readonly toolsAvailable: number
-  readonly triggers: number
-}
-
 function countOf(value: number | null | undefined): number {
   return typeof value === 'number' && value > 0 ? value : 0
 }
@@ -141,16 +134,6 @@ export function sortApps(apps: readonly AppView[], sortBy: SortKey): AppView[] {
   const byName = (a: AppView, b: AppView) => a.displayName.localeCompare(b.displayName)
   const byUpdated = (a: AppView, b: AppView) => connectedTime(b) - connectedTime(a)
   return [...apps].sort(sortBy === 'updated' ? byUpdated : byName)
-}
-
-/** The stats row: what is connected, what agents still need, and what the connected apps give them. */
-export function toolsStats(connected: readonly AppView[], needed: readonly AppView[]): ToolsStatsValues {
-  return {
-    connectedApps: connected.length,
-    needsConnecting: needed.length,
-    toolsAvailable: connected.reduce((sum, app) => sum + app.actionCount, 0),
-    triggers: connected.reduce((sum, app) => sum + app.triggerCount, 0),
-  }
 }
 
 /** "OAuth2", "API Key" … as the catalogue's cards have always written a sign-in method. */

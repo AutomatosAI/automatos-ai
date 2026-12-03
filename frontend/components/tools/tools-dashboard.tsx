@@ -6,11 +6,11 @@
  *
  * PRD-286 Wave 2: the one place apps are found, connected and disconnected (the catalogue left
  * the Marketplace). Top to bottom, in both styles: the head (with Sync for system admins), the
- * no-key card, the stats, one search box, Needs connecting (only when something is), Your apps,
+ * no-key card, one search box, Needs connecting (only when something is), Your apps,
  * and All apps. Clicking an app opens its details popup; `/tools?app=<slug>` opens it too.
  *
- * PRD-244 W5c (two styles): Classic draws PageHeader / StatsBar; Studio draws the editorial head,
- * cc-stats and the cc-toolbar. State, sections and popups are shared. Each section is its own file
+ * PRD-244 W5c (two styles): Classic draws PageHeader; Studio draws the editorial head
+ * and the cc-toolbar. State, sections and popups are shared. Each section is its own file
  * in this folder; this file only puts the page together.
  */
 import { Suspense, useCallback } from 'react'
@@ -30,7 +30,7 @@ import { LinkedAppOpener } from './linked-app-opener'
 import { ToolDetailsModal } from './tool-details-modal'
 import { SortControl } from './sort-control'
 import type { ToolsVariant } from './sort-control'
-import { ClassicToolsHead, ClassicToolsStats, StudioToolsHead, StudioToolsStats } from './tools-header'
+import { ClassicToolsHead, StudioToolsHead } from './tools-header'
 import { useAppDialogs, useAppLists, useToolsControls } from './use-tools-page'
 import type { AppDialogs, AppLists, ToolsControls } from './use-tools-page'
 import { useCanConnectApps, useToolsConnect } from './use-tools-connect'
@@ -136,7 +136,6 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
         <StudioToolsHead />
         {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
         <IntegrationsDisabledCard status={integrationsStatus} />
-        <StudioToolsStats stats={lists.stats} loading={lists.workspaceLoading} />
         <div className="cc-toolbar">
           <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
           <div className="cc-seg" role="group" aria-label="View">
@@ -159,7 +158,6 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
       <ClassicToolsHead />
       {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
       <IntegrationsDisabledCard status={integrationsStatus} />
-      <ClassicToolsStats stats={lists.stats} loading={lists.workspaceLoading} />
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.2 }} className="space-y-6">
         <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />
         {body}
