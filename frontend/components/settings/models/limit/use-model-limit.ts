@@ -3,17 +3,18 @@
 /**
  * PRD-287 §4.5 item 5 — the owner's limit: its read, and the writes as plain requests.
  *
- * Every confirmed change refreshes the limit's read and every catalogue read (MODEL_CATALOG_KEY), so
- * the popup, the closed fields and "All models" follow the list at once. A preview changes nothing on
- * the server, so it refreshes nothing.
+ * Every confirmed change refreshes the limit's read and every read that depends on it
+ * (`refreshAgentReads`: the catalogue, the agents that cannot run, the agents' own queries and Auto's
+ * model), so the popup, the closed fields, "All models" and the cannot-run rows follow the list at once.
+ * A preview changes nothing on the server, so it refreshes nothing.
  */
 import { useCallback } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { MODEL_CATALOG_KEY } from '@/components/models/catalog-query'
 import type { ModelRoute } from '@/components/models/model-types'
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
+import { refreshAgentReads } from '../agents/use-move-agents'
 import { LIMIT_PATH, LIMIT_REMOVE_PATH, LIMIT_SWITCH_PATH, MODEL_LIMIT_KEY } from './limit-types'
 import type { LimitChange, LimitRead } from './limit-types'
 
@@ -47,7 +48,7 @@ export interface ModelLimit {
   loading: boolean
   failed: boolean
   retry: () => void
-  /** After a change: read the limit and the catalogue again. */
+  /** After a change: read the limit, and what depends on it, again. */
   refresh: () => void
 }
 
@@ -62,7 +63,7 @@ export function useModelLimit(): ModelLimit {
   })
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: [...MODEL_LIMIT_KEY] })
-    void queryClient.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })
+    refreshAgentReads(queryClient)
   }, [queryClient])
   return {
     read: query.data ?? null,

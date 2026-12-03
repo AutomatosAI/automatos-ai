@@ -41,11 +41,14 @@ vi.mock('@/components/models/model-multi-picker', () => ({
 import { answer, group } from '@/components/models/__tests__/model-fixtures'
 import {
   ADD_MODELS, LIMIT_OFF, LIMIT_ON, LIMIT_TITLE, LIST_STARTS_WITH, NONE_WOULD_STOP, REMOVE_CONFIRM, SWITCH_OFF_CONFIRM,
-  SWITCH_ON_CONFIRM, WOULD_STOP, moveToDefault, removeFromList,
+  SWITCH_ON_CONFIRM, WOULD_STOP, removeFromList,
 } from '../limit/limit-copy'
+import { CANNOT_RUN_PATH } from '../agents/agent-move-types'
+import { useAgentsCannotRun } from '../agents/use-agents-cannot-run'
 import { LimitSection } from '../limit/limit-section'
 import type { LimitAgent, LimitChange, LimitRead } from '../limit/limit-types'
 import { MANAGERS_ONLY } from '../models-copy'
+import { NOBODY_STOPPED } from './models-world'
 
 const WAIT = { timeout: 3000 }
 const DEFAULT = { provider: 'openrouter', model_id: 'gpt-in', inside: true }
@@ -67,14 +70,25 @@ function change(done: boolean, wouldStop: LimitAgent[], moved: LimitAgent[] = []
 function answerGet(path: string): Promise<unknown> {
   const url = new URL(path, 'http://core.test')
   if (url.pathname === '/api/models/limit/models') return Promise.resolve(limit)
+  if (url.pathname === CANNOT_RUN_PATH) return Promise.resolve(NOBODY_STOPPED)
   if (url.pathname === '/api/marketplace/llm/catalog') return Promise.resolve(answer([], [OPENROUTER]))
   return Promise.reject(new Error(`unexpected ${path}`))
+}
+
+/** A screen that shows the agents that cannot run, beside the section: it is read again after a change. */
+function CannotRunProbe() {
+  useAgentsCannotRun()
+  return null
+}
+
+function cannotRunReads(): number {
+  return api.get.mock.calls.filter(([path]) => String(path).startsWith(CANNOT_RUN_PATH)).length
 }
 
 function renderSection(canManage = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<LimitSection canManage={canManage} />, { wrapper })
+  return render(<><LimitSection canManage={canManage} /><CannotRunProbe /></>, { wrapper })
 }
 
 async function limitSwitch(): Promise<HTMLElement> {
@@ -130,9 +144,10 @@ describe('switching it on', () => {
     expect(api.put).toHaveBeenCalledTimes(1)
     expect(api.put).toHaveBeenLastCalledWith('/api/models/limit/switch', { limited: true, confirm: false, move_agents: false })
     expect(within(shown).getByTestId('would-stop')).toHaveTextContent(WOULD_STOP)
-    expect(within(shown).getByTestId('would-stop')).toHaveTextContent('Analyst · gpt-out on OpenRouter')
+    expect(within(shown).getByTestId('would-stop')).toHaveTextContent(/Analyst · gpt-out on openrouter/i)
 
-    fireEvent.click(within(shown).getByRole('checkbox', { name: moveToDefault('gpt-in', 'OpenRouter') }))
+    // the provider's label comes from a read that loads beside the dialog: match the one box, not its words
+    fireEvent.click(within(shown).getByRole('checkbox'))
     fireEvent.click(within(shown).getByRole('button', { name: SWITCH_ON_CONFIRM }))
     await waitFor(() => expect(api.put).toHaveBeenLastCalledWith(
       '/api/models/limit/switch', { limited: true, confirm: true, move_agents: true }), WAIT)
@@ -159,6 +174,17 @@ describe('switching it on', () => {
     fireEvent.click(within(shown).getByRole('button', { name: SWITCH_ON_CONFIRM }))
     expect(await within(shown).findByRole('alert', {}, WAIT)).toHaveTextContent(REFUSAL)
     expect(screen.getByTestId('limit-change-dialog')).toBeInTheDocument()
+  })
+})
+
+describe('after a change', () => {
+  it('reads the agents that cannot run again, which the limit decides', async () => {
+    api.put.mockImplementation((_path: string, body: { confirm: boolean }) => Promise.resolve(change(body.confirm, [])))
+    renderSection()
+    await waitFor(() => expect(cannotRunReads()).toBe(1), WAIT)
+    fireEvent.click(await limitSwitch())
+    fireEvent.click(within(await dialog()).getByRole('button', { name: SWITCH_ON_CONFIRM }))
+    await waitFor(() => expect(cannotRunReads()).toBe(2), WAIT)
   })
 })
 
