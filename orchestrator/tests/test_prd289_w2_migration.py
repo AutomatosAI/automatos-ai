@@ -4,7 +4,9 @@
   head, or an ancestor of it (another revision may chain onto it later; then only this file's ``PARENT`` and
   the head pins move). Both head pins name it in their history.
 * Its upgrade makes ``agent_asks`` ``IF NOT EXISTS`` (``created_at`` by ``clock_timestamp()``, the state kept
-  to four values) and its five indexes ``IF NOT EXISTS``; it writes no row. Its downgrade removes the table.
+  to four values) and its seven indexes ``IF NOT EXISTS`` (the two SET NULL foreign keys, the reply and the
+  person, each have one); it writes no row. It waits for a lock at most ``LOCK_TIMEOUT``: its first statement
+  sets it for its transaction, its last sets it back. Its downgrade removes the table.
 * ``scripts/generate_schema_baseline.py`` reads each migration FILE as text: the words that make a table
   appear once, in the statement that makes ``agent_asks``, and nothing above ``def downgrade`` removes one.
 * The model declares what the upgrade adds, so a database ``create_all`` built is already there.
@@ -40,6 +42,8 @@ INDEXES = {
     "ix_agent_asks_to_agent": "ON agent_asks (to_agent_id, created_at, id)",
     "ix_agent_asks_from_agent": "ON agent_asks (from_agent_id, created_at, id)",
     "ix_agent_asks_root": "ON agent_asks (root_message_id)",
+    "ix_agent_asks_reply": "ON agent_asks (reply_message_id)",
+    "ix_agent_asks_root_user": "ON agent_asks (root_user_id)",
 }
 UNIQUE = {"uq_agent_asks_message": "ON agent_asks (message_id)"}
 STATE_RULE = "CHECK (state IN ('waiting', 'answered', 'refused', 'timed_out'))"
@@ -147,6 +151,22 @@ def test_the_upgrade_makes_the_table_and_its_indexes_only_when_missing_and_write
     for name, definition in UNIQUE.items():
         assert f"CREATE UNIQUE INDEX IF NOT EXISTS {name} {definition};" in statements
     assert not [s for s in statements if ROW_WRITES.search(s)]
+
+
+def test_the_upgrade_waits_for_a_lock_a_bounded_time_and_sets_it_back():
+    statements = _statements("upgrade")
+
+    assert statements[0] == f"SET LOCAL lock_timeout = '{_module().LOCK_TIMEOUT}';"
+    assert statements[-1] == "SET LOCAL lock_timeout TO DEFAULT;"
+    assert sum("lock_timeout" in s for s in statements) == 2
+
+
+def test_each_set_null_foreign_key_has_its_index():
+    statements = _statements("upgrade")
+
+    for column in ("reply_message_id", "root_user_id"):
+        assert [s for s in statements if s.startswith("CREATE INDEX IF NOT EXISTS")
+                and s.endswith(f"ON agent_asks ({column});")], column
 
 
 def test_the_downgrade_removes_the_table():

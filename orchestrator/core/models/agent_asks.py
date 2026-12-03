@@ -51,6 +51,8 @@ ROOM_ASKS_INDEX = "ix_agent_asks_room"
 RECEIVED_INDEX = "ix_agent_asks_to_agent"
 SENT_INDEX = "ix_agent_asks_from_agent"
 CHAIN_INDEX = "ix_agent_asks_root"
+REPLY_INDEX = "ix_agent_asks_reply"
+PERSON_INDEX = "ix_agent_asks_root_user"
 MESSAGE_INDEX = "uq_agent_asks_message"
 
 
@@ -83,6 +85,8 @@ class AgentAsk(Base):
         Index(RECEIVED_INDEX, "to_agent_id", "created_at", "id"),  # an agent's received asks
         Index(SENT_INDEX, "from_agent_id", "created_at", "id"),  # an agent's sent asks
         Index(CHAIN_INDEX, "root_message_id"),  # the asks under one person's message
+        Index(REPLY_INDEX, "reply_message_id"),  # the ask a reply answers (a message deleted sets it NULL)
+        Index(PERSON_INDEX, "root_user_id"),  # one person's asks (a person deleted sets it NULL)
         Index(MESSAGE_INDEX, "message_id", unique=True),  # the ask of a message
         {"extend_existing": True},
     )
@@ -100,6 +104,7 @@ __all__ = [
     "AgentAsk",
     "CHAIN_INDEX",
     "MESSAGE_INDEX",
+    "PERSON_INDEX",
     "REASON_AGENT_UNAVAILABLE",
     "REASON_CHAIN_LIMIT",
     "REASON_COULD_NOT_ANSWER",
@@ -108,6 +113,7 @@ __all__ = [
     "REASON_NO_REPLY",
     "REASON_PERSON_LEFT",
     "RECEIVED_INDEX",
+    "REPLY_INDEX",
     "ROOM_ASKS_INDEX",
     "SENT_INDEX",
 ]

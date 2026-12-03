@@ -11,14 +11,19 @@ or timed out, and when it was delivered, answered and followed up (``created_at`
 takes its asks with it; a reply deleted leaves its ask without one; a person erased leaves the ask
 without its person (SET NULL), and an ask with no person is never delivered.
 
-Five indexes: a room's asks in time order; an agent's received asks and its sent asks, each in time
-order; the asks under one person's message (the chain limit counts them); and the ask of a message
-(unique: a message is at most one ask).
+Seven indexes: a room's asks in time order; an agent's received asks and its sent asks, each in time
+order; the asks under one person's message (the chain limit counts them); the ask a reply answers and
+the asks of one person (each is a SET NULL foreign key: a message or a person deleted finds its asks by
+index, never by reading the whole table); and the ask of a message (unique: a message is at most one ask).
 
 ``core/models/agent_asks.py`` declares the same names. Create_all-first safe: the table and each index
 are made only when missing (``IF NOT EXISTS``), so a database ``create_all`` built and stamped, or a
 second run, changes nothing. No row is written or changed. The table is new and empty, so its indexes
-are built in the upgrade's transaction: nothing else reads or writes it yet.
+are built in the upgrade's transaction: nothing else reads or writes it yet. Its foreign keys lock the
+tables they name against writes until that transaction commits, so the upgrade first sets ``lock_timeout``
+(``LOCK_TIMEOUT``, for its transaction only) and sets it back to the default as its last statement, as
+``prd289_w1_rooms_20261202`` does: a start-up that cannot take a lock in time fails, changing nothing, and
+the deploy's retry runs it again.
 
 (No statement is quoted in this text on purpose: ``scripts/generate_schema_baseline.py`` reads this whole
 file for the tables a revision makes, and everything above the downgrade's definition as the upgrade, so
@@ -37,6 +42,11 @@ revision = "prd289_w2_agent_asks_20261203"
 down_revision = "messages_chat_created_index_20261203"
 branch_labels = None
 depends_on = None
+
+LOCK_TIMEOUT = "10s"
+
+_SET_LOCK_TIMEOUT = f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}';"
+_DEFAULT_LOCK_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
 
 _AGENT_ASKS = (
     "CREATE TABLE IF NOT EXISTS agent_asks ("
@@ -66,15 +76,19 @@ INDEXES = (
     ("ix_agent_asks_to_agent", "ON agent_asks (to_agent_id, created_at, id)"),
     ("ix_agent_asks_from_agent", "ON agent_asks (from_agent_id, created_at, id)"),
     ("ix_agent_asks_root", "ON agent_asks (root_message_id)"),
+    ("ix_agent_asks_reply", "ON agent_asks (reply_message_id)"),
+    ("ix_agent_asks_root_user", "ON agent_asks (root_user_id)"),
 )
 UNIQUE_INDEXES = (("uq_agent_asks_message", "ON agent_asks (message_id)"),)
 
 _UPGRADE = (
+    _SET_LOCK_TIMEOUT,
     _AGENT_ASKS,
     # a table an earlier build of this made keeps the same default
     "ALTER TABLE agent_asks ALTER COLUMN created_at SET DEFAULT clock_timestamp();",
     *(f"CREATE INDEX IF NOT EXISTS {name} {definition};" for name, definition in INDEXES),
     *(f"CREATE UNIQUE INDEX IF NOT EXISTS {name} {definition};" for name, definition in UNIQUE_INDEXES),
+    _DEFAULT_LOCK_TIMEOUT,
 )
 
 
