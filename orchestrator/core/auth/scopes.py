@@ -48,6 +48,11 @@ AGENTS_CHAT = "agents:chat"
 # A server key reports an agent's reply (POST /api/v1/reports) in a chat its own service user holds,
 # for the end user it names (services/content_reports/reporter.py). It reaches no other chat.
 REPORTS_WRITE = "reports:write"
+# PRD-288 Wave 3 (D44): a module's own key reads (records:read) and writes (records:write) its own
+# module's records in its own workspace (api/module_records.py). Any other server key holding them is
+# refused there: the scopes reach nothing but the records of the module the key was minted for.
+RECORDS_READ = "records:read"
+RECORDS_WRITE = "records:write"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -74,4 +79,6 @@ VALID_PERMISSIONS: List[str] = [
     MEMORY_WRITE,
     AGENTS_CHAT,  # PRD-274 W1: a server key chats with a lean agent (api/chat_server_key.py)
     REPORTS_WRITE,  # a server key reports a reply in its own chats (api/content_reports.py)
+    RECORDS_READ,  # PRD-288 W3 (D44): a module's key reads and writes its own module's records
+    RECORDS_WRITE,
 ]
