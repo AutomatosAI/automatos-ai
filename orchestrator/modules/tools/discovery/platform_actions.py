@@ -134,6 +134,13 @@ def _register_field_actions(registry: ActionRegistry) -> None:
     register_room_field_actions(registry)
 
 
+def _register_module_actions(registry: ActionRegistry) -> None:
+    """A module's tools: read a page and save a workspace's version (PRD-288 D43); list, read (and wait for), make
+    and change its records as the person who asked (PRD-290 US-104)."""
+    register_module_page_actions(registry)
+    register_module_record_actions(registry)
+
+
 def register_all_actions(registry: ActionRegistry) -> None:
     """Register all platform actions with the registry."""
     register_agents_actions(registry)
@@ -173,8 +180,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_api_keys_actions(registry)  # PRD-143 S11: SDK API-key administration surface
     register_power_actions(registry)  # PRD-142 Wave 4 (W4-S5): power-mode tool
     register_autonomy_actions(registry)
-    register_module_page_actions(registry)  # PRD-288 Wave 3 (D43): read a module's page, save a workspace's version
-    register_module_record_actions(registry)  # PRD-290 US-104: list, read (and wait), make, change records
+    _register_module_actions(registry)  # PRD-288 W3 pages (D43), PRD-290 US-104 records
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)
