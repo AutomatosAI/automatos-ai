@@ -18,15 +18,19 @@
  *   out of date (404 gone; 409, which is every refusal of switching, among them the scopes shown no
  *   longer being the manifest's) also reloads the rows, so the next try starts from what the server
  *   holds. A 422 is only a malformed body: its text is not a sentence and nothing is reloaded.
+ * - Adding a module's package (a system admin, PRD-288 D24) goes through `useStepUp` too. Its refusal is
+ *   shown in the dialog, not as a toast: there a 422 is the package check's sentence, what to change.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
-import { DEFAULT_REPLACED, SWITCHED_OFF } from '@/lib/modules/labels'
+import { DEFAULT_REPLACED, MODULE_ADDED, SWITCHED_OFF } from '@/lib/modules/labels'
 import type {
   ModuleInstallRequestResult,
+  ModulePackageBody,
+  ModulePackageResult,
   ModuleReplaceDefaultResult,
   ModuleRow,
   ModuleSwitchOffResult,
@@ -169,4 +173,30 @@ export function useReplaceModuleDefault() {
     ({ moduleId, kind, key }) => replace(moduleId, kind, key),
     DEFAULT_REPLACED,
   )
+}
+
+export interface AddModulePackage {
+  /** The manifest's own id (`module.id`): the server refuses a package sent to another module's path. */
+  readonly moduleId: string
+  readonly body: ModulePackageBody
+}
+
+/**
+ * Add a module's package to the install, or replace the one there (a system admin + a fresh sign-in check).
+ * On success the list reloads, so the module's row appears. A refusal is the caller's to show (the server's
+ * sentence); a 409, another request adding the same module at the same moment, also reloads the rows.
+ */
+export function useAddModulePackage() {
+  const put = useStepUp(apiClient.putModulePackage.bind(apiClient))
+  const refresh = useRefreshModules()
+  return useMutation<ModulePackageResult, unknown, AddModulePackage>({
+    mutationFn: ({ moduleId, body }) => put(moduleId, body),
+    onSuccess: async () => {
+      toast.success(MODULE_ADDED)
+      await refresh()
+    },
+    onError: async (error) => {
+      if (isStaleModuleRefusal(error)) await refresh()
+    },
+  })
 }

@@ -7,6 +7,10 @@
  * Owners and admins (`workspace:manage`, the rule Settings › Appearance uses) get the actions; every
  * other member sees the list and one line saying who can change it. The role decides which controls
  * show; the server enforces every rule (and the fresh sign-in check) itself.
+ *
+ * PRD-288 D24 — a system admin also gets "Add a module" above the list: a package reaches the whole install, not
+ * one workspace. The install role comes from Settings (`useSystemRole().isAdmin`, the flag that shows System
+ * Settings), so this tab reads no role of its own.
  */
 import { Package } from 'lucide-react'
 
@@ -14,9 +18,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useWorkspace } from '@/components/workspace-provider'
 
 import { canManageThemes } from '../themes/theme-labels'
+import { AddModule } from './add-module'
 import { ModulesList } from './modules-list'
 
-export function ModulesTab() {
+interface ModulesTabProps {
+  /** The caller is a system admin (`admin` or `super_admin`): only they add a module's package. */
+  readonly isSystemAdmin?: boolean
+}
+
+export function ModulesTab({ isSystemAdmin = false }: ModulesTabProps) {
   const { workspace } = useWorkspace()
   const canManage = canManageThemes(workspace?.role)
 
@@ -32,7 +42,8 @@ export function ModulesTab() {
           owner or admin switches them on for this workspace.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {isSystemAdmin && <AddModule />}
         <ModulesList canManage={canManage} />
       </CardContent>
     </Card>
