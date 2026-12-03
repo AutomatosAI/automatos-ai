@@ -6,6 +6,7 @@
  * are an open set: the server may add one (the limit, Azure deployments), so nothing here
  * switches on a closed list of them; a screen shows the server's own sentence.
  */
+import { canonicalProvider } from '@/lib/api/model-policy'
 
 /** What the model is chosen for: Auto's seat, an agent, or a list to read. */
 export type ModelPurpose = 'auto' | 'agent' | 'list'
@@ -119,10 +120,10 @@ export function isChoosable(model: CatalogModel): boolean {
   return !model.not_choosable_reason && model.choosable !== false
 }
 
-/** True when the page's route names this catalogue row. */
+/** True when the page's route names this catalogue row; providers are compared by their canonical names. */
 export function isSameRoute(route: ModelValue | null | undefined, model: CatalogModel): boolean {
   if (!route?.model_id || route.model_id !== model.model_id) return false
-  return !route.provider || route.provider === model.serving_provider
+  return !route.provider || canonicalProvider(route.provider) === canonicalProvider(model.serving_provider)
 }
 
 /** The route a pick stores. */
