@@ -10,6 +10,7 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``GET /api/rooms?agent_id=&limit=`` | ``rooms:read`` | the caller's rooms, most recent activity first; with ``agent_id``, those that agent is an active member of (PRD-291) |
 | ``GET /api/rooms/search?q=&days=`` | ``rooms:read`` | messages over the caller's rooms only, of the last ``days`` |
 | ``GET /api/rooms/asks?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's asks, from the caller's rooms only (PRD-289 W2) |
+| ``GET /api/rooms/replies?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's replies, from the caller's rooms only (PRD-291 US-307) |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role, whether they muted it |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
 | ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``); mentioned people are pushed |
@@ -19,7 +20,7 @@ Every route: 404 while ``ROOMS_ENABLED`` is off; authenticated by the shared hyb
 the caller's workspace; refused to a server key and a widget key (403 by the gate or ``the_person``, 404
 by ``room_for_member``). A room the caller may not open is 404 "Room not found", never 403.
 
-``/search`` and ``/asks`` are declared before ``/{room_id}``: routes match in declaration order, so below it
+``/search``, ``/asks`` and ``/replies`` are declared before ``/{room_id}``: routes match in declaration order, so below it
 ``/api/rooms/search`` would resolve as ``room_id="search"`` (the ``api/chat.py`` PRD-220 lesson).
 """
 from __future__ import annotations
@@ -46,6 +47,7 @@ from services.rooms.eligibility import JoinRefused
 from services.rooms.members import MemberRefused
 from services.rooms.mentions import MentionRefused, room_mentions
 from services.rooms.messages import RoomMessageRefused, save_room_message
+from services.rooms.reply_views import ReplyCursorRefused, agent_replies_page
 
 router = APIRouter(prefix="/api/rooms", tags=["Rooms"], dependencies=[Depends(rooms_enabled)])
 
@@ -60,6 +62,8 @@ MESSAGES_PAGE_DEFAULT = 50
 MESSAGES_PAGE_MAX = 100
 ASKS_PAGE_DEFAULT = 50
 ASKS_PAGE_MAX = 100
+REPLIES_PAGE_DEFAULT = 50
+REPLIES_PAGE_MAX = 100
 NO_WORDS = "Search for at least one word."
 # A room's viewers read; its owners and members post (PRD-289 §5.2).
 POSTING_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})
@@ -129,6 +133,23 @@ def get_agent_asks(
     try:
         return agent_asks_page(db, ctx.workspace_id, the_person(db, ctx), agent_id, limit=limit, before=before)
     except AskCursorRefused as refused:
+        raise refusal(refused) from None
+
+
+@router.get("/replies")
+def get_agent_replies(
+    agent_id: int = Query(..., gt=0, le=ID_MAX),
+    before: Optional[str] = Query(None),
+    limit: int = Query(REPLIES_PAGE_DEFAULT, ge=1, le=REPLIES_PAGE_MAX),
+    ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """One agent's replies, newest first, from the rooms of this workspace the caller is an active member of,
+    whatever their role; ``before`` (a message id) pages further back. Each with a short excerpt of its text
+    (``services.rooms.reply_views``)."""
+    try:
+        return agent_replies_page(db, ctx.workspace_id, the_person(db, ctx), agent_id, limit=limit, before=before)
+    except ReplyCursorRefused as refused:
         raise refusal(refused) from None
 
 

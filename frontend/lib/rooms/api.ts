@@ -106,6 +106,39 @@ export function listAgentAsks(agentId: number, before: string | null = null): Pr
   return apiClient.get<AgentAsksPage>(`${AGENT_ASKS_PATH}?${query}`)
 }
 
+export const AGENT_REPLIES_PATH = `${ROOMS_PATH}/replies`
+
+/** One of an agent's replies in a room, as `GET /api/rooms/replies?agent_id=` lists it (PRD-291 US-307). */
+export interface AgentReply {
+  readonly id: string
+  readonly room: { readonly id: string; readonly title: string }
+  readonly createdAt: string | null
+  /** The start of the reply's text, as the room previews it. */
+  readonly excerpt: string
+}
+
+/** One page of an agent's replies; `nextBefore` pages further back while `hasMore`. */
+export interface AgentRepliesPage {
+  readonly replies: readonly AgentReply[]
+  readonly hasMore: boolean
+  readonly nextBefore: string | null
+}
+
+/**
+ * PRD-291 US-307 (PRD-289 D15) — one agent's replies, newest first, from the rooms the person is a member of only; with
+ * `before`, the page older than that cursor (`nextBefore`). For the agent page. A body without `replies` is an empty
+ * last page.
+ */
+export async function listAgentReplies(agentId: number, before: string | null = null): Promise<AgentRepliesPage> {
+  const query = `agent_id=${encodeURIComponent(String(agentId))}${before ? `&before=${encodeURIComponent(before)}` : ''}`
+  const answer = await apiClient.get<Partial<AgentRepliesPage> | undefined>(`${AGENT_REPLIES_PATH}?${query}`)
+  return {
+    replies: answer?.replies ?? [],
+    hasMore: answer?.hasMore === true,
+    nextBefore: answer?.nextBefore ?? null,
+  }
+}
+
 /** Stop the replies to one saved message of the person's own (the turns lane's route; the answer is chat's cancel's). */
 export function cancelRoomTurn(roomId: string, messageId: string): Promise<{ cancelled: boolean }> {
   return apiClient.post<{ cancelled: boolean }>(`${roomPath(roomId)}/cancel`, { messageId })
