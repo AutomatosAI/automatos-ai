@@ -52,9 +52,10 @@ import { MODULE_ID, ROWS_BY_STATE, moduleRow } from '@/lib/modules/__tests__/mod
 import { renderWithQuery } from './modules-fixtures'
 
 const WATCHKEEPER = '0123456789abcdef0123456789abcdef'
+const MORNING_WATCH = 'fedcba9876543210fedcba9876543210'
 const BRINGS: readonly ModuleBrought[] = [
   { kind: 'agent', name: 'Watchkeeper', key: WATCHKEEPER },
-  { kind: 'playbook', name: 'Morning watch', key: 'fedcba9876543210fedcba9876543210' },
+  { kind: 'playbook', name: 'Morning watch', key: MORNING_WATCH },
   { kind: 'skill', name: 'watch-handover', key: 'watch-handover' },
 ]
 const NEWER: ModuleNewerDefault = {
