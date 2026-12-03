@@ -24,8 +24,11 @@ from services.themes.contract import echo
 # 'core-version' the module needs a newer core than this install runs
 # 'signature'    the signature is missing where it is required, malformed, or not verified
 # 'size'         a package larger than this install takes (``MODULE_PACKAGE_MAX_BYTES``)
+# 'records'      a records file breaks the format automatos-records/v1 or its rules (PRD-288 §11.1)
+# 'page'         a described page's document breaks the format automatos-page/v1 or its rules (PRD-288 §11.4)
 MANIFEST_REFUSAL_CODES = (
     "shape", "id", "needs", "part", "path", "permission", "scope", "files", "core-version", "signature", "size",
+    "records", "page",
 )
 
 

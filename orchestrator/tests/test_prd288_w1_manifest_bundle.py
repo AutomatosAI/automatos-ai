@@ -74,7 +74,9 @@ def test_the_bundle_registry_takes_the_module_type_on_the_unchanged_envelope():
     assert set(body) == {"schema", "id", "needs", "parts", "permissions", "scopes"}
     part = body["parts"]["items"]
     assert set(part["fields"]) == {"socket", "form", "files", "chart", "images", "needs", "pages"}  # pages: §10.4
-    assert set(part["fields"]["pages"]["items"]["fields"]) == {"id", "path", "label", "menu"}
+    page = part["fields"]["pages"]["items"]
+    assert set(page["fields"]) == {"id", "path", "label", "menu", "document"}  # document: §11.5
+    assert page["required"] == {"id", "path", "label", "menu"}  # a built-in page names no document
     assert part["required"] == {"socket", "form"}
 
 

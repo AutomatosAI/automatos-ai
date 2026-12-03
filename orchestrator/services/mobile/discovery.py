@@ -129,6 +129,9 @@ def first_clause_enabled() -> bool:
 # the caller may see. modules: the modules this install knows, with their states for the caller's
 # workspace (US-101). Both are listed in every edition; which modules an install has is told only
 # to a signed-in member, through those routes, never here (D22).
+# module_records: a module's records, read and written by the caller's keys (PRD-288 §11.3).
+# module_pages: a module's described page, its document as this caller sees it (§11.6, §11.8).
+# Both are listed in every edition, as menu and modules are.
 # rooms: team chat with people and agents (PRD-289 Wave 4, US-401): the person's rooms, a room with its
 # members, its messages, posting, the members, leaving and muting (CAPABILITY_ROUTE_SETS["rooms"]). Listed
 # only while ROOMS_ENABLED is on. The app registers the room_mention push category only when this is listed.
@@ -140,6 +143,8 @@ CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "digest_now": ("POST", "/api/v1/mobile/digest/now"),
     "menu": ("GET", "/api/menu"),
     "mobile_theme": ("GET", "/api/themes/mobile/{install_id}"),
+    "module_pages": ("GET", "/api/modules/{module_id}/pages/{page_id}"),
+    "module_records": ("GET", "/api/modules/{module_id}/records"),
     "modules": ("GET", "/api/modules"),
     "push": ("POST", "/api/v1/mobile/devices"),
     "readiness": ("GET", "/api/readiness"),

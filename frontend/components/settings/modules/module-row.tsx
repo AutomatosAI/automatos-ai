@@ -21,6 +21,7 @@ import {
 import type { ModuleRow } from '@/lib/modules/types'
 
 import { ModuleAction } from './module-action'
+import { ModuleData, keepsRecords } from './module-data'
 
 function RowBadges({ row }: { row: ModuleRow }) {
   return (
@@ -79,6 +80,7 @@ export function ModuleRowItem({ row, canManage, onKeyMinted }: ModuleRowItemProp
         </div>
         {canManage && <ModuleAction row={row} onKeyMinted={onKeyMinted} />}
       </div>
+      {canManage && keepsRecords(row) && <ModuleData row={row} />}
     </li>
   )
 }

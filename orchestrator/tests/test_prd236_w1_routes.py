@@ -498,10 +498,15 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # index — user_api_keys.check_tried_at; the guard follows it.
     key_tried = (versions / "prd287_w4_key_tried_at_20261203.py").read_text()
     assert 'down_revision = "messages_chat_created_index_20261203"' in key_tried
-    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto PRD-287 Wave 4's revision —
+    # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto PRD-287
+    # Wave 4's revision — module_records, page_documents and two export times on workspace_modules; the guard
+    # follows it.
+    records = (versions / "prd288_w3_records_and_pages_20261203.py").read_text()
+    assert 'down_revision = "prd287_w4_key_tried_at_20261203"' in records
+    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto PRD-288 Wave 3's revision —
     # chat_members.muted and the push-type CHECK widened to room_mention; the guard follows it.
     room_mute = (versions / "prd289_w4_room_mute_20261203.py").read_text()
-    assert 'down_revision = "prd287_w4_key_tried_at_20261203"' in room_mute
+    assert 'down_revision = "prd288_w3_records_and_pages_20261203"' in room_mute
     # 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto the room mute revision —
     # the agent_asks table; the guard follows it.
     agent_asks = (versions / "prd289_w2_agent_asks_20261203.py").read_text()

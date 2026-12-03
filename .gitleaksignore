@@ -76,3 +76,7 @@ e529b36f576f03225b9a3bb7b4d45cc47033d04b:orchestrator/tests/test_prd251w2_media_
 # Renamed in the next commit; the original line lives only in this blob. Flagged by the
 # #1740 history scan.
 f0e627958753d06cd1836d93d8deebe5b087539e:orchestrator/tests/test_prd289_w4_rooms_capability.py:generic-api-key:30
+# 2026-12-03, PRD-288 Wave 3: a test file's docstring named a sibling test file straight after the words
+# "own key" and a colon, which generic-api-key reads as a key and its value. It was a file name. The sentence
+# was reworded in a later commit of the same pull request; the first wording lives only in this commit.
+fd24cdf0e35909735c7279fe7f5b287949edbfb3:orchestrator/tests/test_prd288_w3_records_routes.py:generic-api-key:18

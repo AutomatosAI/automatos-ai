@@ -2601,6 +2601,12 @@ class Config:
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))
+    # Module records (PRD-288 Wave 3, §11.2): the most one record's data may hold, in bytes, as JSON
+    # (services/module_host/records/rules.py). 64 KiB by default.
+    MODULE_RECORD_MAX_BYTES: int = int(os.getenv("MODULE_RECORD_MAX_BYTES", str(64 * 1024)))
+    # How often the job that removes records older than their type's remove_after_days runs, in seconds
+    # (D37, services/module_host/records/retention.py). Daily by default.
+    MODULE_RECORD_RETENTION_INTERVAL_SECONDS: int = int(os.getenv("MODULE_RECORD_RETENTION_INTERVAL_SECONDS", "86400"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()

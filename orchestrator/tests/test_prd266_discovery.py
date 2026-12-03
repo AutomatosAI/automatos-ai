@@ -79,6 +79,8 @@ KNOWN_CAPABILITIES = {"push", "spoken_mode", "voice_live", "mobile_theme", "repo
                       "turn_timing", "spoken_unit_ends", "tts_first_clause",
                       # PRD-288 D22: this install serves a menu and modules.
                       "menu", "modules",
+                      # PRD-288 §11.8: a module's records and its described pages.
+                      "module_records", "module_pages",
                       # PRD-289 W4 US-401: rooms, while ROOMS_ENABLED is on.
                       "rooms"}
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE", "DSN")
@@ -465,6 +467,17 @@ def test_mobile_theme_is_listed_on_the_mobile_theme_route(client, saas, monkeypa
 
     assert "mobile_theme" in _document(client)["capabilities"]
     assert discovery.CAPABILITY_ROUTES["mobile_theme"] == ("GET", "/api/themes/mobile/{install_id}")
+
+
+@pytest.mark.parametrize("edition", ["saas", "local", "enterprise"])
+def test_module_records_and_pages_are_listed_in_every_edition(monkeypatch, edition):
+    """PRD-288 §11.8: a phone learns that this install serves a module's records and its described pages, in
+    every edition, as it learns of the menu and the modules."""
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+
+    assert {"menu", "modules", "module_records", "module_pages"} <= set(discovery.offered_capabilities())
+    assert discovery.CAPABILITY_ROUTES["module_records"] == ("GET", "/api/modules/{module_id}/records")
+    assert discovery.CAPABILITY_ROUTES["module_pages"] == ("GET", "/api/modules/{module_id}/pages/{page_id}")
 
 
 @pytest.mark.parametrize("edition", ["saas", "local"])

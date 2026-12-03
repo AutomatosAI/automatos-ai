@@ -1,0 +1,197 @@
+/**
+ * PRD-288 §11.3, §11.4 and §11.6 — a module's records and its described pages, as the browser reads them.
+ *
+ * The names are the server's own (snake_case), so nothing is renamed between the wire and the screen.
+ * Every answer is checked where it enters the browser (./parse.ts); a page document that is not one this
+ * catalogue can draw is refused whole.
+ */
+
+export const PAGE_FORMAT = 'automatos-page/v1'
+export const CATALOGUE_ID = 'automatos-catalogue/v1'
+
+export type FieldType = 'text' | 'long_text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'record'
+export type FieldValue = string | number | boolean | null
+
+/** One field of a record type (§11.1). */
+export interface RecordField {
+  readonly name: string
+  readonly label: string
+  readonly type: FieldType
+  readonly required: boolean
+  readonly sensitive: boolean
+  readonly choices: readonly string[]
+  /** The record type a `record` field points at; null on every other field. */
+  readonly of: string | null
+}
+
+/** A record type as `GET /records` serves it to this caller (§11.3). */
+export interface RecordTypeView {
+  readonly name: string
+  readonly label: string
+  /** The `text` field a list and a link show for one record. */
+  readonly title: string
+  readonly evidence: boolean
+  readonly fields: readonly RecordField[]
+  readonly can_read: boolean
+  readonly can_change: boolean
+  /** Null for a type the caller may not read. */
+  readonly count: number | null
+}
+
+/** A declared action as `GET /records` serves it to this caller (§11.3, D38). */
+export interface RecordActionView {
+  readonly name: string
+  readonly label: string
+  /** The record type it acts on. */
+  readonly type: string
+  readonly confirm: string | null
+  readonly can_run: boolean
+}
+
+/** `GET /api/modules/{id}/records`. */
+export interface RecordsAnswer {
+  readonly module: string
+  readonly types: readonly RecordTypeView[]
+  readonly actions: readonly RecordActionView[]
+  /** False, with the `reason`, while nothing may be written. */
+  readonly writable: boolean
+  readonly reason: string | null
+  readonly exported_at: string | null
+}
+
+/** One record as §11.3 serves it; `withheld` names the sensitive fields left out for this caller. */
+export interface ModuleRecord {
+  readonly id: string
+  readonly type: string
+  readonly data: Readonly<Record<string, FieldValue>>
+  readonly withheld: readonly string[]
+  readonly created_at: string
+  readonly updated_at: string
+}
+
+/** A page of records. */
+export interface RecordsPage {
+  readonly records: readonly ModuleRecord[]
+  readonly next_cursor: string | null
+}
+
+/** A field of the type to the value it must equal. */
+export type Where = Readonly<Record<string, string | number | boolean>>
+
+export interface SortBy {
+  readonly by: string
+  readonly order: 'asc' | 'desc'
+}
+
+/** What `GET /records/{type}` takes on its query string. */
+export interface RecordsQuery {
+  readonly limit?: number
+  readonly cursor?: string | null
+  readonly sort?: string
+  readonly order?: 'asc' | 'desc'
+  readonly where?: Where
+}
+
+export interface TileSpec {
+  readonly label: string
+  readonly type: string
+  readonly where?: Where
+}
+
+/** One component of a page document: a name from core's catalogue and that entry's properties (§11.4). */
+export type PageComponent =
+  | { readonly id: string; readonly component: 'Stack'; readonly children: readonly string[] }
+  | { readonly id: string; readonly component: 'Columns'; readonly children: readonly string[] }
+  | { readonly id: string; readonly component: 'Heading'; readonly text: string }
+  | { readonly id: string; readonly component: 'Text'; readonly text: string }
+  | { readonly id: string; readonly component: 'Tiles'; readonly tiles: readonly TileSpec[] }
+  | {
+      readonly id: string
+      readonly component: 'RecordList'
+      readonly type: string
+      readonly columns: readonly string[]
+      readonly filters?: readonly string[]
+      readonly where?: Where
+      readonly of?: string
+      readonly sort?: SortBy
+      readonly open?: string
+      readonly create?: string
+    }
+  | { readonly id: string; readonly component: 'Record'; readonly type: string; readonly fields: readonly string[] }
+  | {
+      readonly id: string
+      readonly component: 'RecordForm'
+      readonly type: string
+      readonly fields: readonly string[]
+      readonly then?: string
+    }
+  | {
+      readonly id: string
+      readonly component: 'Timeline'
+      readonly type: string
+      readonly at: string
+      readonly title: string
+      readonly body?: string
+      readonly of?: string
+    }
+  | { readonly id: string; readonly component: 'Button'; readonly label: string; readonly action?: string; readonly open?: string }
+
+export type ComponentName = PageComponent['component']
+
+/** The one member of PageComponent a catalogue name draws. */
+export type ComponentOf<N extends ComponentName> = Extract<PageComponent, { readonly component: N }>
+
+/** One described page (§11.4). */
+export interface PageDocument {
+  readonly format: typeof PAGE_FORMAT
+  readonly locked?: boolean
+  readonly components: readonly PageComponent[]
+}
+
+/** A saved version that waits for another manager's approval (§11.6, D42). */
+export interface WaitingVersion {
+  readonly version: string
+  readonly by_you: boolean
+  readonly created_at: string
+  readonly note: string | null
+}
+
+/** `GET /api/modules/{id}/pages/{page_id}` (§11.6). */
+export interface ModulePageAnswer {
+  readonly module: string
+  readonly page: { readonly id: string; readonly path: string; readonly label: string; readonly href: string }
+  readonly document: PageDocument
+  readonly source: 'default' | 'workspace'
+  readonly locked: boolean
+  readonly can_change: boolean
+  readonly needs_approval: boolean
+  readonly default_digest: string
+  readonly newer_default: boolean
+  readonly stale: string | null
+  readonly waiting: WaitingVersion | null
+  readonly catalogue: string
+}
+
+/** One component's difference between two documents. */
+export interface PageChange {
+  readonly component: string
+  readonly change: 'added' | 'removed' | 'changed'
+  readonly props: readonly string[]
+}
+
+/** `GET …/compare?against=default|waiting`. */
+export interface PageComparison {
+  readonly left: { readonly name: string; readonly document: PageDocument }
+  readonly right: { readonly name: string; readonly document: PageDocument }
+  readonly changes: readonly PageChange[]
+}
+
+/** `POST /api/modules/{id}/records-export` (body `{cursor}`): at most 500 records at a time. */
+export interface RecordsExportPage {
+  readonly module: string
+  readonly version: string
+  readonly exported_at: string
+  readonly types: readonly unknown[]
+  readonly records: Readonly<Record<string, readonly ModuleRecord[]>>
+  readonly next_cursor: string | null
+}

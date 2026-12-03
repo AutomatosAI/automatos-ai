@@ -132,6 +132,7 @@ from .oidc_pending_sign_ins import OidcPendingSignIn  # noqa: F401  # PRD-277 W4
 from .rooms import ChatMember  # noqa: F401  # PRD-289 W1: a room's members, people and agents
 from .agent_asks import AgentAsk  # noqa: F401  # PRD-289 W2: an agent's ask of another, in a room
 from .module_host import ModulePackage, WorkspaceModule  # noqa: F401  # PRD-288 W1: modules the install knows, per workspace
+from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3: module records, page versions
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)
 try:

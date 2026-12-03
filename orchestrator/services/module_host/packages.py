@@ -10,7 +10,8 @@ this order, and stores nothing until every check has passed:
 4. the hard needs (``check_hard_needs``): every module it needs is one the install already knows,
    and the refusal names both modules;
 5. the files given (``check_files``). None given is allowed: the module is then known and not
-   present, so a workspace can ask for it;
+   present, so a workspace can ask for it. When every listed file is given, their content too
+   (``content.check_content``, PRD-288 §11.5): each records file and each described page's document;
 6. the size: the manifest and the files together fit ``config.MODULE_PACKAGE_MAX_BYTES``;
 7. the signature (``check_signature``): the ``automatos`` namespace needs one an active key
    verifies; any other may be unsigned, and a signature that does not verify is refused.
@@ -50,6 +51,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.module_host import ModulePackage, WorkspaceModule
 from core.workspaces.audit import AuditLog
+from services.module_host.content import check_content
 from services.module_host.core_version import check_core_version
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, check_files, files_complete, parse_manifest
@@ -144,6 +146,8 @@ def add_package(db: Session, request: PackageRequest, actor: Actor) -> ModulePac
     files = dict(request.files)
     if files:
         check_files(manifest, files)
+        if files_complete(manifest, files):
+            check_content(manifest, files)
     _fits_size(request.manifest, files)
     # Only an absent signature is unsigned: an empty object is a signature off its shape, refused.
     verdict = check_signature(db, manifest, None if request.signature is None else dict(request.signature))

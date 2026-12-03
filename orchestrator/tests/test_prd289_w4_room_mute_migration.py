@@ -1,6 +1,6 @@
 """prd289_w4_room_mute_20261203: ``chat_members.muted`` and the fifth push type (PRD-289 Wave 4, US-402).
 
-* The revision chains onto ``prd287_w4_key_tried_at_20261203`` (PRD-287 Wave 4's) and sits under the one head: it is
+* The revision chains onto ``prd288_w3_records_and_pages_20261203`` (PRD-288 Wave 3's) and sits under the one head: it is
   the head, or an ancestor of it (another revision may chain onto it later; then only the head pins
   move). Both head pins name it.
 * The upgrade has two parts, as ``prd289_w1_rooms_20261202``'s. In the transaction, between a bounded wait
@@ -44,7 +44,7 @@ from core.models.rooms import ChatMember
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd289_w4_room_mute_20261203", "prd287_w4_key_tried_at_20261203"
+REVISION, PARENT = "prd289_w4_room_mute_20261203", "prd288_w3_records_and_pages_20261203"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TICKET_CHECK = "ck_mobile_push_tickets_push_type"
 FIVE_TYPES = ("needs_answer", "review", "auto_message", "suggestion", "room_mention")
@@ -319,7 +319,7 @@ def test_from_the_previous_head_the_upgrade_adds_the_column_unmuted_and_a_second
     seeded = _seed(db_session, seed_workspace())
     built = _state(db_session)
 
-    _run(db_session, "downgrade")  # the schema at prd287_w4_key_tried_at_20261203
+    _run(db_session, "downgrade")  # the schema at prd288_w3_records_and_pages_20261203
     column, check = _state(db_session)
     assert column is None and "'room_mention'" not in check and "'suggestion'" in check
     narrow = _rule(db_session)

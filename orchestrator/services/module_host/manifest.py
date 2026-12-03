@@ -13,8 +13,10 @@ refused with a sentence that names the field and the name that broke the rule:
 * a path is relative, with no empty, ``.`` or ``..`` segment, no backslash and no control character, and appears
   once in the manifest;
 * a part's ``needs`` are ids from ``needs.optional``;
-* a built-in ``screens`` part lists 1 to 50 ``pages`` and no other part lists any; each page's id and path are on
-  their grammar and once in the manifest, and its label is not empty (``manifest_pages.py``, §10.4);
+* only a ``screens`` part lists ``pages``: a built-in one lists 1 to 50, none naming a document (§10.4); a data one
+  lists described pages, each naming its ``document``, one of that part's files, each file the document of exactly
+  one page (§11.5, D40); each page's id and path are on their grammar and once in the manifest across both kinds,
+  and its label is not empty (``manifest_pages.py``);
 * every permission key is ``<id>:<name>`` and appears once; every scope is one core can give a server key
   (``core.auth.scopes.VALID_PERMISSIONS``, D15) and appears once.
 
@@ -40,7 +42,7 @@ from services.marketplace_bundles.schema import MODULE_TYPE, is_plain_text
 from services.marketplace_bundles.validate import validate_bundle
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import KEY_SEPARATOR, parse_module_id, permission_key_name
-from services.module_host.manifest_pages import Page, check_pages_once, checked_pages
+from services.module_host.manifest_pages import KIND_BUILT_IN, KIND_DESCRIBED, Page, check_pages_once, checked_pages
 
 WHERE = "bundle.module"
 SOCKETS: Tuple[str, ...] = (
@@ -56,6 +58,8 @@ SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     SCREENS_SOCKET: (FORM_DATA, FORM_BUILT_IN),
     "service": (FORM_SERVICE,),
 })
+# The kind of page a screens part of each form lists (§10.4, §11.5).
+SCREENS_PAGE_KINDS: Mapping[str, str] = MappingProxyType({FORM_BUILT_IN: KIND_BUILT_IN, FORM_DATA: KIND_DESCRIBED})
 SERVICE_KEYS: Tuple[str, ...] = ("chart", "images")
 PATH_SEPARATOR = "/"
 BAD_SEGMENTS = frozenset({"", ".", ".."})
@@ -101,7 +105,8 @@ class PartFile:
 @dataclass(frozen=True)
 class Part:
     """One part of a module: the socket it fills, its form, its files (data), its chart and images (service), the
-    optional modules it waits for, and its pages (a built-in screens part's; empty on every other part)."""
+    optional modules it waits for, and its pages (a screens part's, built-in or described; empty on every other
+    part)."""
 
     socket: str
     form: str
@@ -145,7 +150,7 @@ class Manifest:
 
     @property
     def pages(self) -> Tuple[Page, ...]:
-        """Every page of every part, in the manifest's order (§10.4)."""
+        """Every page of every part, built-in and described, in the manifest's order (§10.4, §11.5)."""
         return tuple(page for part in self.parts for page in part.pages)
 
 
@@ -255,8 +260,8 @@ def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]
             field=f"{where}.form", value=shown(form), socket=shown(socket), allowed=" or ".join(allowed)))
     files = _checked_files(part, socket, form, where)
     _check_service_keys(part, socket, form, where)
-    pages = checked_pages(part.get("pages") or (), where, socket=socket, form=form,
-                          takes_pages=socket == SCREENS_SOCKET and form == FORM_BUILT_IN)
+    pages = checked_pages(part.get("pages") or (), where, socket=socket, form=form, kind=_page_kind(socket, form),
+                          files=tuple(item.path for item in files))
     needs = tuple(part.get("needs", ()))
     for index, need in enumerate(needs):
         if need not in optional:
@@ -264,6 +269,13 @@ def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]
     images = tuple(part.get("images", ()))
     return Part(socket=socket, form=form, files=files, chart=part.get("chart"), images=images, needs=needs,
                 pages=pages)
+
+
+def _page_kind(socket: str, form: str) -> Optional[str]:
+    """The kind of page a part lists: built-in on a built-in screens part, described on a data one, else None."""
+    if socket != SCREENS_SOCKET:
+        return None
+    return SCREENS_PAGE_KINDS.get(form)
 
 
 def _known(value: str, allowed: Tuple[str, ...], field: str, message: str) -> str:
