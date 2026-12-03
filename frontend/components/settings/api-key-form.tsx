@@ -36,6 +36,8 @@ export interface ApiKeyFormProps {
   providers?: ProviderOption[]
   /** The provider the key is for, chosen for the person (the model popup's closed group). */
   fixedProvider?: string
+  /** The endpoint or address the field starts with (Replace's old key's own), which the person may change. */
+  initialEndpoint?: string
   /** Drawn at the top of the form (the dialog's title). */
   header?: ReactNode
   /** A key was saved and did not fail its check. */
@@ -51,13 +53,13 @@ export interface ApiKeyFormProps {
 const NO_PROVIDERS: ProviderOption[] = []
 const ADD_KEY_LABEL = 'Add Key'
 
-export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, header, onSaved, onCancel, submit }: ApiKeyFormProps) {
+export function ApiKeyForm({ providers = NO_PROVIDERS, fixedProvider, initialEndpoint = '', header, onSaved, onCancel, submit }: ApiKeyFormProps) {
   const ids = useId()
   const registry = useProviderRegistry()
   const [chosenProvider, setProvider] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [endpoint, setEndpoint] = useState('')
+  const [endpoint, setEndpoint] = useState(initialEndpoint)
   const [workspaceId, setWorkspaceId] = useState('')
   const provider = fixedProvider ?? chosenProvider
   const endpointHint = endpointPlaceholder(registry, provider)

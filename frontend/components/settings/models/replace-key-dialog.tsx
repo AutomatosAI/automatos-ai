@@ -45,6 +45,7 @@ export function ReplaceKeyDialog({ target, onClose }: ReplaceKeyDialogProps) {
         {target && (
           <ApiKeyForm
             fixedProvider={target.provider.value}
+            initialEndpoint={target.keys[0]?.base_url ?? undefined}
             header={
               <DialogHeader>
                 <DialogTitle>{replaceKeyFor(target.provider.label)}</DialogTitle>
