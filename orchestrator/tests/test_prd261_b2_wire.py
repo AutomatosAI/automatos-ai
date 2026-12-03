@@ -75,6 +75,8 @@ ACCOUNT_STEP_UP_ROUTES = {
     ROLE_CHANGE,
     ("POST", "/api/workspaces/{workspace_id}/team/invite"),
     ("POST", "/api/api-keys"),
+    # PRD-287 US-408: changing a server key's model allow-list widens what the key may ask for, as creating it does.
+    ("PATCH", "/api/api-keys/{key_id}"),
     ("GET", "/api/v1/callbacks/signing-secret"),
     ("POST", "/api/v1/callbacks/signing-secret/rotate"),
 }

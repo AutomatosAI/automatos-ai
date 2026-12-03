@@ -23,13 +23,13 @@ each column is added only when it is missing, so running it twice changes nothin
 changes no existing value. The downgrade removes both columns and both tables.
 
 Revision ID: prd288_w3_records_and_pages_20261203
-Revises: messages_chat_created_index_20261203
+Revises: prd287_w4_key_tried_at_20261203
 Create Date: 2026-12-03
 """
 from alembic import op
 
 revision = "prd288_w3_records_and_pages_20261203"
-down_revision = "messages_chat_created_index_20261203"
+down_revision = "prd287_w4_key_tried_at_20261203"
 branch_labels = None
 depends_on = None
 

@@ -1,6 +1,6 @@
 """PRD-288 Wave 3 (§11.2, §11.6): prd288_w3_records_and_pages_20261203, the wave's one migration.
 
-* The revision chains onto ``messages_chat_created_index_20261203`` and sits under the one head: it is the head,
+* The revision chains onto ``prd287_w4_key_tried_at_20261203`` and sits under the one head: it is the head,
   or an ancestor of it (a revision chained on later moves only the head pins). Both head pins name it.
 * Its upgrade makes ``module_records`` and ``page_documents``, their indexes, and adds
   ``workspace_modules.records_exported_at`` and ``records_export_started_at``, each only when missing, writing
@@ -31,7 +31,7 @@ from core.models.module_host import ModuleRecord, PageDocument, WorkspaceModule
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd288_w3_records_and_pages_20261203", "messages_chat_created_index_20261203"
+REVISION, PARENT = "prd288_w3_records_and_pages_20261203", "prd287_w4_key_tried_at_20261203"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_records", "page_documents")
 INDEXES = ("ix_module_records_workspace_module_type_created", "ix_page_documents_owner_page_created",
@@ -97,7 +97,7 @@ def _ancestors(revisions: dict, start: str) -> set:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_the_messages_chat_index_and_sits_under_the_one_head():
+def test_the_revision_chains_onto_prd287_w4_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]

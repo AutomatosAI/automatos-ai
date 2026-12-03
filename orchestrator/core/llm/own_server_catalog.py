@@ -9,9 +9,8 @@ and a list differ:
   workspace has added to its own server gets the install's row beside it (§5.12): the two describe
   two servers, and each call uses the row for the server that receives it;
 - a row the setting no longer names is set inactive, never deleted;
-- each seeded row is installed for every active workspace (and the configured default workspace),
-  reusing Bedrock's ``_active_workspace_ids``; an install a workspace removed is not put back,
-  where Bedrock's lock re-activates installs and removes every other.
+- no workspace is given a ``workspace_models`` row of a seeded model: it is usable where the
+  workspace can call the install's server, with no row (PRD-287 US-404, D10).
 
 A malformed setting, or an entry that fails the size check (``own_server_models.size_refusal``), is
 logged with the reason and skipped: it never stops start-up. Under a lock on the install's own model
@@ -29,7 +28,7 @@ from core.llm import own_server_models as own
 logger = logging.getLogger(__name__)
 
 MAX_MODEL_ID_LENGTH = 255
-_ZERO_COUNTS = {"upserted": 0, "deactivated_models": 0, "workspace_installed": 0, "skipped": 0}
+_ZERO_COUNTS = {"upserted": 0, "deactivated_models": 0, "skipped": 0}
 
 
 def _parsed(raw: Optional[str]) -> Optional[List[Any]]:
@@ -123,24 +122,6 @@ def _deactivate_unnamed(db: Any, named_ids: set) -> int:
     return count
 
 
-def _install_for_workspaces(db: Any, rows: List[Any], default_workspace_id: Optional[str]) -> int:
-    """Install each row for every active workspace that has never had it, so the pickers list it. With
-    no rows, nothing is asked of the database: most installs name no models of their own."""
-    if not rows:
-        return 0
-    from core.llm.bedrock_catalog import _active_workspace_ids
-    from core.models.core import WorkspaceModel
-
-    installed = 0
-    for workspace_id in _active_workspace_ids(db, default_workspace_id):
-        held = {r[0] for r in db.query(WorkspaceModel.model_id).filter(WorkspaceModel.workspace_id == workspace_id).all()}
-        for row in rows:
-            if row.id not in held:
-                db.add(WorkspaceModel(workspace_id=workspace_id, model_id=row.id, is_active=True, source="admin"))
-                installed += 1
-    return installed
-
-
 def named_entries(raw: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
     """Each model the setting names, with why its entry is refused (None: the seed accepts it), judged as
     the seed judges it (``_entry_fields``: the name, the size rule, the two abilities). A name given twice
@@ -165,7 +146,7 @@ def named_entries(raw: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
     return named
 
 
-def sync_own_server_catalog(db: Any, raw: Optional[str], *, default_workspace_id: Optional[str] = None) -> Dict[str, int]:
+def sync_own_server_catalog(db: Any, raw: Optional[str]) -> Dict[str, int]:
     """Seed the install's own model server's models from ``raw`` (the ``OWN_MODEL_MODELS`` setting).
 
     Rows carry no workspace and zero prices. A malformed setting changes nothing. Commits.
@@ -175,12 +156,10 @@ def sync_own_server_catalog(db: Any, raw: Optional[str], *, default_workspace_id
         return dict(_ZERO_COUNTS)
     rows = _seeded_rows(db, entries)
     deactivated = _deactivate_unnamed(db, {row.id for row in rows})
-    installed = _install_for_workspaces(db, rows, default_workspace_id)
     db.commit()
-    counts = {"upserted": len(rows), "deactivated_models": deactivated, "workspace_installed": installed,
-              "skipped": len(entries) - len(rows)}
+    counts = {"upserted": len(rows), "deactivated_models": deactivated, "skipped": len(entries) - len(rows)}
     logger.info("Own model server catalog seeded: %(upserted)d upserted, %(deactivated_models)d set inactive, "
-                "%(workspace_installed)d workspace installs, %(skipped)d skipped", counts)
+                "%(skipped)d skipped", counts)
     return counts
 
 

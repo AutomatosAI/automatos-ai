@@ -70,7 +70,7 @@ services, or anything you run yourself.
    open http://localhost:3000
    ```
 
-LLM keys are added in the app (Settings → Model keys) and stored encrypted in the
+LLM keys are added in the app (Settings → Models) and stored encrypted in the
 database.
 
 ## Install a released version

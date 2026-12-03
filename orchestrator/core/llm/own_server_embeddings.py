@@ -2,7 +2,7 @@
 
 The embedding provider ``own_server`` is served by the OpenAI embeddings client at an address the
 install names. Everything is an install setting, read from ``config``; a workspace's saved address and
-key (Settings → Model keys) are never read for embeddings, and neither is the credential store.
+key (Settings → Models) are never read for embeddings, and neither is the credential store.
 
 - **The address** is ``OWN_MODEL_EMBEDDING_BASE_URL``, else the chat address ``OWN_MODEL_BASE_URL``.
   With neither, nothing is built (:data:`NO_ADDRESS`): the SDK's own default address is never used.

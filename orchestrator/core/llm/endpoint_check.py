@@ -21,7 +21,7 @@ CANNOT_CONNECT_SENTENCE = "Could not connect to the model server at {host}."
 # where the edition guards a workspace's endpoint: not https, private, denied, or not found in DNS.
 ADDRESS_REFUSED_SENTENCE = (
     "This install did not call the model server at {host}: it calls only public https:// addresses it can "
-    "look up. Change the address in Settings → Model keys."
+    "look up. Change the address in Settings → Models."
 )
 
 

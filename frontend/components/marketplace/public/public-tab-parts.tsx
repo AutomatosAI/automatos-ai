@@ -2,7 +2,7 @@
 
 /**
  * One Marketplace page for everyone (PRD-270 §5.7) — the pieces the signed-out visitor's
- * LLMs, Plugins and Skills tabs share: their read of the tab's public items, its
+ * Plugins and Skills tabs share: their read of the tab's public items, its
  * loading and refusal lines, and the member tabs' filter pills, drawn as the member tabs draw them.
  */
 import { useQuery } from '@tanstack/react-query'

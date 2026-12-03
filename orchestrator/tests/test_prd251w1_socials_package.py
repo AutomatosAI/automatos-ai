@@ -356,12 +356,7 @@ def _marketplace_agent(**overrides):
     return SimpleNamespace(**values)
 
 
-def test_a_clone_keeps_the_marketplace_agents_persona():
-    persona_id = uuid.uuid4()
-    cloned, _name = ci.clone_agent_to_workspace(MagicMock(), uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
-    assert cloned.custom_persona_prompt == AGENTS[DIRECTOR]["custom_persona_prompt"]
-    assert cloned.use_custom_persona is True and cloned.persona_id == persona_id
-    assert cloned.owner_type == "workspace" and cloned.cloned_from_id == 11
+# The clone keeps the marketplace agent's persona: test_prd251w1_rvw1_persona_tenancy.
 
 
 def test_the_remap_never_gives_a_fixed_step_an_agent_and_never_changes_the_marketplace_steps():

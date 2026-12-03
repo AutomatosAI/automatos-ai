@@ -10,12 +10,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
 const workspace = vi.hoisted(() => ({ current: { workspaceId: 'ws-a', loading: false, error: null } }))
-const installed = vi.hoisted(() => ({ current: { data: [] as unknown[], isLoading: false } }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => workspace.current }))
-vi.mock('@/hooks/use-model-api', () => ({ useWorkspaceModels: () => installed.current }))
 
 import { useApiKeysMutations } from '../use-api-keys-mutations'
 import { useOwnServerModelMutations } from '../own-server/use-own-server-models'

@@ -7,7 +7,8 @@
   ``prd285_w4_models_per_workspace_20261202`` onto that, PRD-287 Wave 1's
   ``prd287_w1_key_state_and_facts_20261202`` onto that, PRD-288 Wave 1's ``prd288_w1_module_host_20261202``
   onto that, PRD-287 Wave 2's ``prd287_w2_suggested_model_20261202`` onto that, and PRD-289 Wave 1's
-  ``prd289_w1_rooms_20261202`` onto that, and ``messages_chat_created_index_20261203`` onto that is the head.
+  ``prd289_w1_rooms_20261202`` onto that, and ``messages_chat_created_index_20261203`` onto that, and ``prd287_w4_key_tried_at_20261203`` onto that,
+  and ``prd288_w3_records_and_pages_20261203`` onto that is the head.
 * Its upgrade creates ``oidc_pending_sign_ins``, its unique state-hash index, its expiry index and
   its per-address index, each only when missing, writing no row and touching no other table; its downgrade drops exactly
   the table.
@@ -54,7 +55,7 @@ PART_2 = "prd277_w4b_step_up_20261120"
 PART_2_COLUMNS = ("step_up_session_id",)
 # Wave 6 part 2 (US-603) adds four more: what a phone's start asked for.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 PHONE_COLUMNS = ("phone_app_link", "phone_code_challenge", "phone_install_id", "phone_platform")
 TABLE = "oidc_pending_sign_ins"
 COLUMNS = ("id", "state_hash", "nonce_hash", "binding_hash", "client_hash", "code_verifier", "return_to", "created_at",

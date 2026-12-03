@@ -8,8 +8,9 @@
 
 export const VISITOR_EYEBROW = 'Automatos AI · Marketplace'
 /** What the Marketplace lists, as the share card (lib/marketplace/share-card.ts) names it. Apps are not
- * here: they live on Tools & Integrations (PRD-286). */
-export const MARKETPLACE_HOLDS = 'Themes, agents, Playbooks, packages, plugins, skills and LLMs'
+ * here: they live on Tools & Integrations (PRD-286). Nor are models: they live on Settings → Models
+ * (PRD-287). */
+export const MARKETPLACE_HOLDS = 'Themes, agents, Playbooks, packages, plugins and skills'
 export const VISITOR_LEDE =
   `${MARKETPLACE_HOLDS} for Automatos. Browse all of it here. To add any of it to a workspace, sign in. Hosted beta opens November 2026 · Join the waitlist.`
 /** Signed in, the header line under "Community Marketplace". */
@@ -24,7 +25,6 @@ export const NO_ITEM_MATCHES = 'Nothing here matches your search.'
 
 export const REQUIRED_APPS = 'Needs these apps connected'
 export const IN_THIS_PACKAGE = 'In this package'
-export const CAPABILITIES = 'Capabilities'
 export const TAGS = 'Tags'
 
 export function byPublisher(name: string): string {

@@ -17,8 +17,15 @@ export interface LLMConfig {
   presence_penalty: number
   stop: string[] | null
   timeout: number | null
-  fallback_model_id: string | null
+  /** Read only: Auto's row follows the install's default model (PRD-287 US-303). A save ignores it. */
+  follows_install_default?: boolean
 }
+
+/** A value an edit writes into the LLM block. */
+export type LLMValue = string | number | boolean | string[] | null
+
+/** Several LLM block keys at once (a model pick writes the pair together). */
+export type LLMPatch = (patch: Record<string, LLMValue>) => void
 
 export interface HeartbeatConfig {
   enabled: boolean
@@ -116,7 +123,7 @@ export function harnessModeOption(mode?: string) {
 /** The LLM block an edit starts from when the config has none yet. */
 export const EMPTY_LLM_CONFIG: LLMConfig = {
   provider: '', model_id: '', temperature: 0.7, max_tokens: 4000, top_p: 1.0, frequency_penalty: 0.0,
-  presence_penalty: 0.0, stop: null, timeout: null, fallback_model_id: null,
+  presence_penalty: 0.0, stop: null, timeout: null,
 }
 
 /** The config the tab shows when the orchestrator endpoint cannot be read. */

@@ -6,7 +6,7 @@
  *
  * A tab's read keeps each item twice: its display fields, mapped and checked by `publicItem`
  * (../public-items.ts), and the raw answer, for the type's own plain facts a card shows (a
- * plugin's version, an LLM route's context window). An item with no key or name is dropped, a
+ * plugin's version, a skill's version). An item with no key or name is dropped, a
  * repeated key is kept once, and at most MAX_PUBLIC_PAGES pages are read.
  */
 import { apiClient } from '@/lib/api-client'

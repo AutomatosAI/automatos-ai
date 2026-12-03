@@ -394,5 +394,5 @@ def test_an_organisations_tabs_are_the_hosted_ones_less_billing_and_the_widget_s
     tabs = facts_module.organisation_settings_tabs()
 
     assert "Billing" not in tabs and "Widget SDK" not in tabs and "Profile" not in tabs
-    assert {"Webhooks", "API keys", "Model keys"} <= set(tabs)
+    assert {"Webhooks", "API keys", "Models"} <= set(tabs)
     assert [tab for tab in facts_module.hosted_settings_tabs() if tab not in {"Billing", "Widget SDK"}] == list(tabs)

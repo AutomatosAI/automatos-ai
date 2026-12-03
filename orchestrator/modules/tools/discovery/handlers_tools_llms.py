@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -77,65 +78,10 @@ async def list_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
 
 
 async def list_llms(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List available LLM models from OpenRouter cache."""
-    from core.models.openrouter_cache import OpenRouterModelCache
+    """The models this workspace can use, from the model popup's read (PRD-287 US-501, ``llm_listing``)."""
+    from modules.tools.discovery.llm_listing import list_llms as listed
 
-    query = db.query(OpenRouterModelCache).filter(
-        OpenRouterModelCache.status == "active"
-    )
-
-    capability = params.get("capability")
-    if capability == "tools":
-        query = query.filter(OpenRouterModelCache.supports_tools == True)
-    elif capability == "vision":
-        query = query.filter(OpenRouterModelCache.supports_vision == True)
-    elif capability == "reasoning":
-        query = query.filter(OpenRouterModelCache.supports_reasoning == True)
-    elif capability == "json_mode":
-        query = query.filter(OpenRouterModelCache.supports_json_mode == True)
-
-    tier = params.get("tier")
-    if tier:
-        query = query.filter(OpenRouterModelCache.tier == tier)
-
-    sort_by = params.get("sort_by", "cost")
-    if sort_by == "cost":
-        query = query.order_by(OpenRouterModelCache.prompt_cost.asc())
-    elif sort_by == "context_length":
-        query = query.order_by(OpenRouterModelCache.context_length.desc())
-    else:
-        query = query.order_by(OpenRouterModelCache.display_name.asc())
-
-    limit = min(params.get("limit", 20), 50)
-    models = query.limit(limit).all()
-
-    total_active = (
-        db.query(func.count(OpenRouterModelCache.id))
-        .filter(OpenRouterModelCache.status == "active")
-        .scalar()
-    ) or 0
-
-    return {
-        "success": True,
-        "models": [
-            {
-                "model_id": m.model_id,
-                "display_name": m.display_name,
-                "provider": m.provider,
-                "prompt_cost_per_1k": m.prompt_cost,
-                "completion_cost_per_1k": m.completion_cost,
-                "context_length": m.context_length,
-                "supports_tools": m.supports_tools,
-                "supports_vision": m.supports_vision,
-                "supports_reasoning": m.supports_reasoning,
-                "tier": m.tier,
-                "category": m.category,
-            }
-            for m in models
-        ],
-        "count": len(models),
-        "total_available": total_active,
-    }
+    return await run_in_threadpool(listed, db, workspace_id, params)   # database reads: off the event loop
 
 
 async def list_datasources(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:

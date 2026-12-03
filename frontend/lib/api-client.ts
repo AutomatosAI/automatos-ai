@@ -2748,10 +2748,6 @@ class ApiClient {
     }>('/api/tools/integrations/status')
   }
 
-  async syncOpenRouterCache() {
-    return this.request('/api/openrouter/sync', { method: 'POST' })
-  }
-
   // ===== LEGACY METHODS (for backward compatibility) =====
   // These methods now properly throw errors so mock fallback system handles them
   async getSystemActivities(limit = 10) {

@@ -38,6 +38,7 @@ from modules.tools.execution import exec_workspace
 from modules.tools.execution.telemetry import fire_telemetry, fire_tool_gap
 from modules.tools.execution.params_text import decodes_nested_params, params_refusal_text
 from modules.tools.execution.direct_contract import missing_on_a_direct_call  # PRD-256 US-006
+from modules.tools.execution.refusal_masking import is_callers, masked, masked_name  # PRD-287 US-502
 from modules.tools.execution.refused_calls import says_why_it_refused  # P256-FIX-N17-10 (F449)
 from modules.tools.discovery.owner_only import asks_before_a_send  # PRD-256 US-004
 from modules.tools.discovery.check_in_lane import platform_actions_only_in_a_check_in  # PRD-268 US-C02b
@@ -187,8 +188,7 @@ def undeclared_params(action_def: Any, params: Dict[str, Any]) -> List[str]:
     The keys it takes are the schema's, the undeclared ones its handler reads
     (``accepts``), and any known other name of a declared one (``_PARAM_ALIASES``,
     which ``_fill_required_from_aliases`` and ``map_optional_aliases`` fill from).
-    Server keys (a leading ``_``) and empty values are not counted, since
-    dropping them loses nothing.
+    Server keys (``is_callers``) and empty values are not counted: dropping them loses nothing.
     """
     if not isinstance(params, dict):
         return []
@@ -197,7 +197,7 @@ def undeclared_params(action_def: Any, params: Dict[str, Any]) -> List[str]:
     for name in schema.get("properties") or {}:
         taken.update(_PARAM_ALIASES.get(name, ()))
     return [key for key, value in params.items()
-            if key not in taken and not str(key).startswith("_") and value not in (None, "", [], {})]
+            if key not in taken and is_callers(key, value) and value not in (None, "", [], {})]
 
 
 def _where_it_goes(
@@ -238,17 +238,17 @@ def unknown_params_error(action_name: str, action_def: Any, unknown: List[str], 
     props = schema.get("properties") or {}
     required = set(schema.get("required") or [])
     misplaced = getattr(action_def, "misplaced", None) or {}
-    lines = [f"'{action_name}' does not take {unknown}, so nothing was done. Fix the call and send it again:"]
+    lines = [f"'{action_name}' does not take {[masked_name(key) for key in unknown]}, so nothing was done. Fix the call and send it again:"]
     kept = {k: v for k, v in sent.items() if k not in unknown}
     fixed = kept
     for key in unknown:
-        where, moved = _where_it_goes(key, sent[key], props, misplaced)
-        lines.append(f"  {key}: {where}")
+        where, moved = _where_it_goes(masked_name(key), masked(sent[key]), props, misplaced)
+        lines.append(f"  {masked_name(key)}: {where}")
         fixed = {**fixed, **(moved or {})}
     if via == VIA_DISPATCHER:
-        example = json.dumps({"action": action_name, "params": fixed}, default=str, ensure_ascii=False)
+        example = json.dumps({"action": action_name, "params": masked(fixed)}, default=str, ensure_ascii=False)
     else:
-        example = f"{action_name}({json.dumps(fixed, default=str, ensure_ascii=False)})"
+        example = f"{action_name}({json.dumps(masked(fixed), default=str, ensure_ascii=False)})"
     if fixed != kept and len(example) <= EXAMPLE_CALL_CHARS:
         lines.append(f"Call it like this: {example}")
     takes = ", ".join(f"{name} ({(props[name] or {}).get('type', 'any')}{', required' if name in required else ''})"
@@ -291,7 +291,7 @@ def undeclared_params_refusal(action_name: str, action_def: Any, params: Dict[st
         return params_refusal_text(action_name, params)
     unknown = undeclared_params(action_def, params)
     for key in unknown:
-        logger.info(f"[F182] {via} refused param '{key}' for {action_name} (trace {trace})")
+        logger.info(f"[F182] {via} refused param '{masked_name(key)}' for {action_name} (trace {trace})")
     said = [missing_on_a_direct_call(action_name, action_def, params) if via == VIA_DIRECT_CALL else None,
             unknown_params_error(action_name, action_def, unknown, params, via) if unknown else None]
     return "\n".join(line for line in said if line) or None

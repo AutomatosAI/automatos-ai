@@ -22,17 +22,19 @@ from core.auth.workspace_permission import require_workspace_permission, workspa
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import UserApiKey
-from core.models.model_catalog_columns import KEY_NOT_CHECKED
+from core.models.model_catalog_columns import KEY_NOT_CHECKED, KEY_REFUSED
 from core.credentials.encryption import get_encryption_service
 from core.llm import providers as provider_registry
 from core.llm.byok_endpoint import EndpointRefused, clean_endpoint, endpoint_required
-from core.llm import install_credentials, key_state
+from core.llm import install_credentials, key_state, model_notice
 from core.services import catalog_refresh
 from core.llm.key_check import ApiKeyValidation, validate_provider_key
 from core.llm.model_policy_install import byok_override_refusal, check_install_provider, current_install_policy
 from core.llm.own_server_lock import WORKSPACE_KEY_REFUSED as OWN_SERVER_KEY_UNDER_LOCK
 from core.llm.own_server_limits import checks_for
 from api.workspace_keys_gate import refuse_when_keys_kept_to_install
+from api.model_moves_out import AgentsToMoveOut, AutoMoveOut, follow_up_fields
+from services.key_follow_up import after_a_passing_key
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint,
 )
@@ -109,6 +111,13 @@ class ApiKeyOut(BaseModel):
     check_status: str = KEY_NOT_CHECKED
     checked_at: Optional[datetime] = None
     check_message: Optional[str] = None
+    # PRD-287 §4.5: the endpoint or address saved with the key (Azure, your own model server), for the
+    # people who manage keys only; None for everyone else and for a provider that takes none.
+    base_url: Optional[str] = None
+    # PRD-287 R16: only on a Save or a Test that passed (services.key_follow_up): what the key did to Auto
+    # (US-402), and the agents whose model still cannot be called, for "Move them too" (US-403).
+    auto_move: Optional[AutoMoveOut] = None
+    agents_to_move: Optional[AgentsToMoveOut] = None
 
     class Config:
         from_attributes = True
@@ -118,6 +127,8 @@ class ApiKeyTestResult(BaseModel):
     valid: bool
     message: str
     provider: str
+    auto_move: Optional[AutoMoveOut] = None          # PRD-287 R16, as on the Save's answer
+    agents_to_move: Optional[AgentsToMoveOut] = None
 
 
 class PlatformKeyCreate(BaseModel):
@@ -156,6 +167,7 @@ def _row_to_out(
         usage_count=row.usage_count or 0,
         created_at=row.created_at,
         validation=validation,
+        base_url=getattr(row, "base_url", None) if with_words else None,
         **key_state.state_out(row, with_words=with_words),
     )
 
@@ -204,13 +216,30 @@ def _enable_proven_key(db: Session, workspace_id: Any, provider: str) -> None:
 
 
 def _workspace_key_provider(body: ApiKeyCreate) -> str:
+    """The lower-cased provider a workspace saves its own key for (``_key_provider``)."""
+    return _key_provider(body.provider)
+
+
+def _key_provider(typed: str) -> str:
     """The lower-cased provider a workspace saves its own key for: 400 when unsupported, 422 when
     an install lock refuses it (PRD-284, PRD-285 §5.9), before its endpoint is looked at."""
-    provider = body.provider.lower()
+    provider = typed.lower()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(400, f"Unsupported provider. Supported: {SUPPORTED_PROVIDERS}")
     _enforce_install_provider(provider)
     return provider
+
+
+def key_save_refusal(provider: str) -> Optional[str]:
+    """Why ``POST /api/keys`` would refuse a key for ``provider`` before reading one, or None: the install
+    keeps keys to itself (D14), the provider takes no saved key, or an install lock refuses it. The route's
+    own checks, in its order, so Auto's key card (PRD-287 US-501) is offered only where the save would run."""
+    try:
+        refuse_when_keys_kept_to_install()
+        _key_provider(provider)
+    except HTTPException as refused:
+        return str(refused.detail)
+    return None
 
 
 # PRD-285 §5.3: with neither, the row would send the no-key placeholder to the install's server in
@@ -321,15 +350,29 @@ def _record_test(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, work
     """Test's writes after its check (PRD-287 R4). A key that passes is marked active. Only a key that was
     NOT active switches "use my key" on, as a passing Save does, and only where switching it on is allowed
     (``byok_override_refusal``); a key that was already active keeps the switch as the person set it.
-    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop."""
+    Committed unless the check could not tell whether the key is at fault. A plain ``def``: run off the loop.
+
+    A refusal of a key that worked is claimed first (``model_notice.claim_refusal``, PRD-287 US-406): when
+    this Test made that change, the owners and admins are told once the state is committed."""
     if result.valid:
         key.row.last_used_at = result.tested_at or datetime.utcnow()
         key.row.is_active = True
         if not key.was_active:
             _switch_on_unless_refused(db, workspace_id, key.provider)
+    changed = _claim_a_refusal(db, key, result, workspace_id)
     if key_state.record_test(key.row, result, key.raw_key):  # False only when the key may not be at fault
         db.commit()
         clear_cache()
+        if changed:
+            model_notice.tell_key_refused(db, key.row.id, workspace_id)
+
+
+def _claim_a_refusal(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, workspace_id: Any) -> bool:
+    """True when Test refuses the key and its row held ``works`` until this statement wrote the refusal."""
+    if key_state.state_after_a_persons_check(result) != KEY_REFUSED:
+        return False
+    values = key_state.state_values(KEY_REFUSED, result, key.raw_key)
+    return model_notice.claim_refusal(db, {**values, "id": key.row.id, "workspace_id": workspace_id})
 
 
 def _switch_on_unless_refused(db: Session, workspace_id: Any, provider: str) -> None:
@@ -392,7 +435,17 @@ async def add_api_key(
     else:
         logger.info("API key saved for provider=%s workspace=%s (failed validation, BYOK NOT enabled)",
                     slug, ctx.workspace_id)
-    return _row_to_out(row, encryption, validation=validation)
+    out = _row_to_out(row, encryption, validation=validation)
+    return await _with_follow_up(out, validation.valid, db, ctx.workspace_id, provider)
+
+
+async def _with_follow_up(answer: Any, passed: bool, db: Session, workspace_id: Any, provider: str) -> Any:
+    """A key's answer with what a passing key does next (PRD-287 R13 to R16, ``services.key_follow_up``),
+    run off the event loop after the key is committed; unchanged when it did not pass."""
+    if not passed:
+        return answer
+    follow_up = await asyncio.to_thread(after_a_passing_key, db, workspace_id, provider)
+    return answer.model_copy(update=follow_up_fields(follow_up))
 
 
 @router.get("", response_model=List[ApiKeyOut])
@@ -455,7 +508,8 @@ async def test_api_key(
             key.provider, key.raw_key, key.base_url, workspace_id=key.provider_workspace_id,
         )
     await asyncio.to_thread(_record_test, db, key, result, ctx.workspace_id)
-    return ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
+    answer = ApiKeyTestResult(valid=result.valid, message=result.message, provider=key.provider)
+    return await _with_follow_up(answer, result.valid, db, ctx.workspace_id, key.provider)
 
 
 @router.get("/platform-status")

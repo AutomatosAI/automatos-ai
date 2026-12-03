@@ -452,6 +452,13 @@ def never_rerouted(provider: Optional[str]) -> bool:
     return bool(spec and spec.no_fallback)
 
 
+def stays_put(provider: Optional[str]) -> bool:
+    """Is a keyless call for ``provider`` never moved to OpenRouter (the fallback, PRD-287 R6): one the
+    install's cloud role signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?
+    The agent factory's fallback asks it, and so does the model an installed agent takes (US-404)."""
+    return runs_on_workload_identity(provider) or never_rerouted(provider)
+
+
 def install_endpoint(provider: Optional[str]) -> Optional[str]:
     """The install's own endpoint for a provider whose key carries one (``install_endpoint_key``), or None."""
     spec = get_spec(provider)

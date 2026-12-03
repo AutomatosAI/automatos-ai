@@ -74,11 +74,10 @@ Validates the platform returns 400/404/422 instead of 500 on bad input.
 | `test_routing_errors.py` | 4 | Nonexistent rule, empty body, invalid agent |
 | `test_persona_errors.py` | 5 | Nonexistent CRUD, missing name |
 | `test_key_errors.py` | 5 | Empty body, invalid provider, nonexistent |
-| `test_model_errors.py` | 4 | Empty recommend, fake model, negative tokens |
 | `test_workspace_errors.py` | 5 | Empty exec, invalid workspace, missing path |
 | `test_analytics_errors.py` | 4 | Invalid period, bad dates, negative limits |
 
-**Total: 71 tests | ~2 min | Schedule: every deploy**
+**Total: 67 tests | ~2 min | Schedule: every deploy**
 
 ---
 
@@ -99,13 +98,12 @@ Tests full create → read → update → delete cycles per domain.
 | `test_chat.py` | 8 | Chat stream → followup → history → title update → delete |
 | `test_tools.py` | 7 | Marketplace, stats, connected, search, refresh |
 | `test_skills.py` | 5 | List, sources, agent skills, recommend, search |
-| `test_models.py` | 5 | List, providers, recommend, cost estimate |
 | `test_workspaces.py` | 5 | Current, integrations, exec, files |
 | `test_webhooks.py` | 4 | Verify, send, settings, update |
 | `test_permissions.py` | 8 | Permission matrix, assignments, assign/revoke, audit |
 | `test_missions.py` | 11 | Mission list, detail, checkpoints, cost, events, cancel |
 
-**Total: 110 tests | ~5 min | Schedule: nightly**
+**Total: 105 tests | ~5 min | Schedule: nightly**
 
 ---
 
@@ -146,14 +144,14 @@ Each file simulates a complete user persona workflow across multiple domains.
 
 | File | Tests | What it checks |
 |------|-------|----------------|
-| `test_performance_baselines.py` | 15 | Response time thresholds across 3 tiers |
+| `test_performance_baselines.py` | 14 | Response time thresholds across 3 tiers |
 
 **SLO Tiers:**
-- **FAST (< 500ms):** health, agent list, workspace current, models, keys
+- **FAST (< 500ms):** health, agent list, workspace current, the model catalogue, keys
 - **MEDIUM (< 2s):** chat history, memory stats, analytics, documents, marketplace, missions, heartbeat, recipes
-- **SLOW (< 10s):** orchestrator run, model recommend
+- **SLOW (< 10s):** orchestrator run
 
-**Total: 15 tests | ~2 min | Schedule: nightly + after infra changes**
+**Total: 14 tests | ~2 min | Schedule: nightly + after infra changes**
 
 ---
 

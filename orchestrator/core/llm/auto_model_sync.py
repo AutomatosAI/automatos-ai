@@ -125,7 +125,14 @@ def workspace_saved_model_config(stored: Mapping[str, Any], update: Mapping[str,
     unchanged = route == _route_of(stored) and is_inheriting(stored)
     if route == tuple(platform_route) or unchanged:
         return inheriting_model_config(saved)
-    kept = {key: value for key, value in saved.items() if key != STAMPED_ROUTE_KEY}
+    return workspace_choice_model_config(saved, {})
+
+
+def workspace_choice_model_config(stored: Mapping[str, Any], update: Mapping[str, Any]) -> Dict[str, Any]:
+    """A NEW dict: ``stored`` with ``update`` over it, marked as the workspace's own choice
+    (``WORKSPACE_CHOICE_SOURCE``), whatever pair it holds, so no restamp moves it. A first key that moves
+    Auto marks the row so (PRD-287 R13), even onto the platform default's own pair."""
+    kept = {key: value for key, value in {**stored, **update}.items() if key != STAMPED_ROUTE_KEY}
     return {**kept, SOURCE_KEY: WORKSPACE_CHOICE_SOURCE}
 
 
@@ -260,5 +267,6 @@ __all__ = [
     "AutoRestampError", "KNOWN_SEED_ROUTES", "ORCHESTRATOR_ROUTE_KEYS", "PLATFORM_DEFAULT_SOURCE",
     "RESTAMP_FAILED", "RESTAMP_UNDONE", "RestampPlan", "WORKSPACE_CHOICE_SOURCE", "auto_agent_rows",
     "changes_platform_default", "inheriting_model_config", "is_inheriting", "plan_restamp",
-    "restamp_after_settings_change", "restamp_inheriting_auto_agents", "workspace_saved_model_config",
+    "restamp_after_settings_change", "restamp_inheriting_auto_agents", "workspace_choice_model_config",
+    "workspace_saved_model_config",
 ]

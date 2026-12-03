@@ -43,6 +43,8 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'chat', // PRD-266 US-012b: services/notification_events/auto_message.py (Auto messaged you)
   'suggestion', // PRD-268 US-C08a: services/proactive/delivery.py (suggestion_ready)
   'app_connection', // PRD-286 US-505: core/composio/expiry_notice.py (a sign-in expired; link_id = the app, lower case)
+  'model_key', // PRD-287 US-406: core/llm/model_notice.py (a key in use stopped working; link_id = the provider)
+  'model', // PRD-287 US-406: core/llm/model_notice.py (a model agents are on was retired; link_id = the provider)
 ] as const
 
 function row(link_type: string | null, link_id: string | null = null): NotificationRow {
@@ -96,6 +98,12 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
     expect(linkFor(row('app_connection', 'gmail'))).toBe('/tools?app=gmail')
     expect(linkFor(row('app_connection', 'GOOGLE_DRIVE'))).toBe('/tools?app=google_drive')
     expect(linkFor(row('app_connection'))).toBe('/tools')
+  })
+
+  it('PRD-287 US-406: a key that stopped working or a retired model opens Settings → Models', () => {
+    expect(linkFor(row('model_key', 'openai'))).toBe('/settings?tab=models')
+    expect(linkFor(row('model', 'anthropic'))).toBe('/settings?tab=models')
+    expect(linkFor(row('model_key'))).toBe('/settings?tab=models')
   })
 
   it('routes question → the Questions tab (PRD-225)', () => {

@@ -24,7 +24,7 @@ import { ITEM_PARAM, MARKETPLACE_PATH, TAB_PARAM } from '@/lib/marketplace/retur
 
 export const MARKETPLACE_TITLE = 'Automatos Marketplace'
 export const MARKETPLACE_DESCRIPTION =
-  'Themes, agents, Playbooks, packages, plugins, skills and LLMs for Automatos. Browse them, then add any of them to your workspace.'
+  'Themes, agents, Playbooks, packages, plugins and skills for Automatos. Browse them, then add any of them to your workspace.'
 export const SITE_NAME = 'Automatos'
 /** The logo every other card uses, on the page's own origin (the sign-in page's logo, providers.tsx). */
 export const LOGO_PATH = '/brand/automatos-mark-hi.png'

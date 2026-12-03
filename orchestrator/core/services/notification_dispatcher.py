@@ -129,6 +129,10 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # PRD-286 Wave 5 (US-505, D5): an app's sign-in ended at the provider; one per expiry, linked to
         # the app (link_type app_connection), a push type (needs_answer) (core/composio/expiry_notice.py).
         "app_sign_in_expired",
+        # PRD-287 Wave 4 (US-406, D11): a key in use went from works to refused, or a model agents are on was
+        # retired; one per change, to the workspace's owners and admins, linked to Settings -> Models (link_type
+        # model_key or model), a push type (needs_answer) (core/llm/model_notice.py).
+        "model_stopped_working",
         "agent_error",
     }
 )

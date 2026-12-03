@@ -1,7 +1,7 @@
 """messages_chat_created_index_20261203: a chat's messages, read by ``ix_messages_chat_created``.
 
-* The revision chains onto ``prd289_w1_rooms_20261202`` and sits under the one head: it is the head,
-  or an ancestor of it (another revision may chain onto it later; then only the head pins move). Both
+* The revision chains onto ``prd289_w1_rooms_20261202`` and sits under the one head: ``prd287_w4_key_tried_at_20261203`` (``CHILD``)
+  chains onto it, so it is an ancestor of the head (a revision chained on later moves only the head pins). Both
   head pins name it in their history.
 * Its upgrade runs nothing in the transaction: in an ``autocommit_block``, under a session-level
   advisory lock on one fixed key (two runners never check and build at once), it builds
@@ -45,7 +45,7 @@ from core.models.core import Message
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "messages_chat_created_index_20261203", "prd289_w1_rooms_20261202"
-CHILD = "prd288_w3_records_and_pages_20261203"  # PRD-288 Wave 3's revision, on this one
+CHILD = "prd287_w4_key_tried_at_20261203"  # PRD-287 Wave 4's key-check column, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 INDEX = "ix_messages_chat_created"
 COLUMNS = ("chat_id", "created_at", "id")
@@ -150,7 +150,7 @@ def test_the_revision_chains_onto_prd289_w1_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    # prd288_w3_records_and_pages_20261203 chained onto this revision (tests/test_prd288_w3_migration.py pins it).
+    # PRD-287 Wave 4 chained its revision onto this one (tests/test_prd287_w4_key_tried_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1

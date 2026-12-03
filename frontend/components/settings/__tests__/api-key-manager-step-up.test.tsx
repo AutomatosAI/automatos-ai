@@ -28,6 +28,8 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
 vi.mock('@clerk/nextjs', () => ({ useReverification: clerk.useReverification }))
 vi.mock('sonner', () => ({ toast }))
+// The manager reads the workspace role for "Edit allowed models" (PRD-287 US-408, its own test); no provider here.
+vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
 
 type WrapperProps = { children?: React.ReactNode }
 vi.mock('@/components/ui/select', () => ({

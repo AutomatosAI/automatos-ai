@@ -316,7 +316,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         if not api_key:
             logger.warning(
-                "%s API key not configured. Set %s or add a key in Settings → Model keys.",
+                "%s API key not configured. Set %s or add a key in Settings → Models.",
                 self.spec.label, self.spec.env_key or "the provider key",
             )
             self.client = None
@@ -324,7 +324,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if self.spec.endpoint_placeholder and not base_url:
             # PRD-285: a provider that lives at the customer's address has no default of its own;
             # the SDK's would send the call out of the network. No client: _require_client says why.
-            logger.warning("%s has no address. Add one in Settings → Model keys or set %s.",
+            logger.warning("%s has no address. Add one in Settings → Models or set %s.",
                            self.spec.label, self.spec.base_url_key or "its address")
             self.client = None
             return

@@ -28,7 +28,7 @@ Related:
 
 | Plan | Price | Monthly credits | AI on Automatos's keys | Notes |
 |---|---|---|---|---|
-| **Own keys** | $9/month | none | No, only while trial credits last | The same service as Pro (seats, agents, render minutes). The AI runs on the customer's own Anthropic, OpenAI or OpenRouter keys. |
+| **Own keys** | $9/month | none | No, only while trial credits last | The same service as Pro (seats, agents, render minutes). The AI runs on the customer's own keys, saved in Settings → Models (Anthropic, OpenAI, OpenRouter or any other provider listed there). |
 | **Pro** | $29/month | 2,000 | Yes | |
 | **Business** | $99/month | 8,000 | Yes | **By invite:** a platform admin offers it to one workspace. 25 seats, unlimited agents. |
 | **Enterprise** | Custom | n/a | Yes, on an allowance | "Coming soon". Not sold through Stripe, and its calls are recorded but never blocked. |
@@ -45,9 +45,11 @@ Related:
   - A spoken answer costs what the same typed answer would.
   - An **Auto Live** call is charged what Retell charges us for it, × the markup, when the call ends: roughly 11–19 credits a minute at Retell's list prices.
   - Auto Live is on every plan. A workspace with no credits left can't start a call.
-- These cost nothing: calls on the customer's own keys, free models (NVIDIA), Claude Code / CLI subscription sessions, the local edition, our own server voice reading Auto's replies aloud, and the listening (the browser or phone does it).
+- These cost nothing: calls on the customer's own keys, free models (NVIDIA), the customer's own model server, Claude Code / CLI subscription sessions, the local edition, our own server voice reading Auto's replies aloud, and the listening (the browser or phone does it).
 - **Our own workspaces never pay.** A workspace whose owner's email is in `BILLING_FREE_OWNER_EMAILS` runs on an allowance on any plan, like Enterprise: its calls are recorded, but never charged or paused.
 - Background platform work (routing, memory, retrieval, checks) is **absorbed**. We record it as overhead for margin review, but never charge the customer for it.
+- **A model with no known price is not run on credits.** Where a call on Automatos's keys would be metered at nothing, because no source gives the model a price, it is refused before it is made, with a message that says so and offers the way out: a key of the customer's own for that provider (PRD-287 D28). OpenRouter, which reports each call's cost, and providers that charge nothing are never refused for this.
+- **A refused own key never moves to credits.** When a provider refuses the customer's own key and "use my key" is on for it, the workspace's calls to that provider stop, with a message that names the key and says to replace it or switch "use my key" off to run on credits (PRD-287 D26).
 
 **Where credits sit:** three buckets, spent in this order.
 1. **Trial:** 500 credits, once per person, granted with their first workspace. Trial credits pay for AI on any plan, including Own keys. Scheduled background work never spends them.
@@ -65,7 +67,7 @@ Related:
 1. **Signs up.** The first workspace gets the 500-credit trial and the Own keys plan.
 2. **Uses Auto and agents.** Each AI call is charged within about a minute (the meter runs every 60 s). The header shows the balance. The Billing tab's ledger shows each charge, plus 30 days of usage by model.
 3. **Trial runs out.**
-   - On Own keys: they add their own AI key in Settings, and everything keeps working at no charge.
+   - On Own keys: they add their own AI key in Settings → Models, and everything keeps working at no charge.
    - Or they buy a plan.
 4. **Buys Pro** (from 9 Nov):
    1. Settings → Billing → Pro → the card form opens in the page.

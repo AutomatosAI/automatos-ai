@@ -223,8 +223,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-03: messages_chat_created_index_20261203 chains onto prd289_w1_rooms_20261202 —
 # ix_messages_chat_created on messages (chat_id, created_at, id), built CONCURRENTLY: a chat's messages
 # read without scanning the table. No column, no row.
+# 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto
+# messages_chat_created_index_20261203 — user_api_keys.check_tried_at (nullable): when the daily
+# key check last tried a key. No row is written.
 # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto
-# messages_chat_created_index_20261203 — module_records and page_documents (new tables) and
+# prd287_w4_key_tried_at_20261203 — module_records and page_documents (new tables) and
 # two new nullable columns on workspace_modules (when an export started and when it finished): a module's records, a workspace's page versions.
 EXPECTED_HEAD = "prd288_w3_records_and_pages_20261203"
 

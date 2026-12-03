@@ -14,7 +14,11 @@ parts are built once the tool loop has ended:
   ``platform_assign_tool_to_agent`` assigned while the workspace had not connected it (an app the
   catalogue holds, under the catalogue's name, so both calls name it alike), once per
   app. Never a sign-in link: the web chat's connect card starts its own sign-in, as the Connect
-  button does. An app already connected, or a refused call, gets none.
+  button does. An app already connected, or a refused call, gets none;
+* ``{type: 'model_key@1', provider, label, needs_address, reason}``: one for each provider a
+  ``platform_show_key_card`` of the turn succeeded for (PRD-287 US-502), once per provider, after the
+  connect cards. Never a key, nor any of a key: the card saves through ``POST /api/keys``, the Settings
+  form's own route, and the part is checked again where it is built (``key_card.key_card_part``).
 
 They are message parts, never ``Message.source``, which is NULL for every in-turn message (K12).
 The receipts decorators carry them (``consumers/chatbot/receipts.py``):
@@ -44,6 +48,7 @@ from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 from modules.tools.execution.call_effects import (  # stdlib only: the seam stays light
     APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
 )
+from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part
 from modules.tools.execution.params_text import json_container
 from modules.tools.execution.reply_chips_turn import (
     OFFER_REPLIES, REPLY_CHIPS, action_answer, brief_in, called_action,
@@ -64,9 +69,9 @@ CANCEL_FOLLOW_UP = "platform_cancel_follow_up"
 # LLMResponse.streamed: the response's text went out live, so the turn sends no tail.
 STREAMED = "streamed"
 
-__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "FOLLOW_UP_PART", "LIVE_KEY", "REPLY_CHIPS_PART",
+__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "FOLLOW_UP_PART", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
            "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part",
-           "follow_up_part", "is_its_round", "offers_replies", "turn_parts", "turn_parts_frames"]
+           "follow_up_part", "is_its_round", "model_key_part", "offers_replies", "turn_parts", "turn_parts_frames"]
 
 
 def chips_part(final: Any, outcomes: Sequence[Any]) -> Optional[Part]:
@@ -164,6 +169,28 @@ def _connect_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     return tuple(next(part for part in cards if part["app_name"] == app) for app in apps)
 
 
+def model_key_part(action: Any, result: Any) -> Optional[Part]:
+    """The ``model_key@1`` part of one call the tracker recorded: a ``platform_show_key_card`` that
+    succeeded, from the card its answer carries, checked again (``key_card_part``). None for any other
+    call, a refused one, and an answer whose card is not one."""
+    if str(action).strip() != SHOW_KEY_CARD:
+        return None
+    answer = action_answer(result)
+    if answer is None:
+        return None
+    part = key_card_part(answer.get("key_card"))
+    if part is None:
+        logger.warning("[turn-parts] a key card's answer holds no card: the reply is saved without it")
+    return part
+
+
+def _key_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """One ``model_key@1`` part per provider the turn showed the key card for, in the order first asked."""
+    cards = [part for part in (model_key_part(action, result) for action, _params, result in outcomes) if part]
+    providers = dict.fromkeys(part["provider"] for part in cards)
+    return tuple(next(part for part in cards if part["provider"] == slug) for slug in providers)
+
+
 def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
     """The follow-ups a ``platform_cancel_follow_up`` of the turn cancelled (its answer's ids)."""
     answers = [action_answer(result) for action, _params, result in outcomes if str(action).strip() == CANCEL_FOLLOW_UP]
@@ -174,7 +201,8 @@ def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
 def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     """The parts the turn's saved reply carries after its text: its reply chips, then one for each
     follow-up it scheduled and did not cancel, once each, in order, then one connect card for each app
-    it asked a sign-in for (PRD-286 Wave 4), once each. ``final`` is the loop's answer
+    it asked a sign-in for (PRD-286 Wave 4), once each, then one key card for each provider it showed one
+    for (PRD-287 US-502), once each. ``final`` is the loop's answer
     and ``tracker`` its ToolExecutionTracker (None when no loop ran). A turn with neither gets
     ``()``, so its parts are exactly as before."""
     outcomes = list(getattr(tracker, "outcomes", None) or ())
@@ -182,7 +210,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     lines = [part for part in (follow_up_part(action, result) for action, _params, result in outcomes)
              if part and part["follow_up_id"] not in gone]
     follow_ups = {part["follow_up_id"]: part for part in lines}  # once each, in the order first scheduled
-    return (*((chips,) if chips else ()), *follow_ups.values(), *_connect_cards(outcomes))
+    return (*((chips,) if chips else ()), *follow_ups.values(), *_connect_cards(outcomes), *_key_cards(outcomes))
 
 
 def turn_parts_frames(handler: Any, parts: Sequence[Part]) -> Tuple[str, ...]:

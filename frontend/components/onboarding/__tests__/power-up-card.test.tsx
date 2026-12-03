@@ -7,10 +7,16 @@
  * provider's own error. Dismiss leaves chat usable. The raw key is masked, never
  * logged, and never written to a client-side store.
  *
+ * PRD-287 D12: the power-up is the shared key card (components/models/key-card), which saves through the shared
+ * key save (`useAddApiKey`, a react-query mutation), so each render has a QueryClient. Every assertion is the
+ * card's from before.
+ *
  * Pure/mocked — apiClient, the workspace provider, and next/link are stubbed.
  */
+import type { ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // Obviously-fake key (gitleaks-safe) — never a real credential format.
 const FAKE_KEY = 'sk-or-FAKEKEY-not-a-real-key-000000'
@@ -22,6 +28,7 @@ const { postMock, refreshMock, useWorkspaceMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: { post: postMock } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => useWorkspaceMock(),
 }))
@@ -34,6 +41,11 @@ vi.mock('next/link', () => ({
 }))
 
 import { PowerUpCard } from '../power-up-card'
+
+function renderWithClient(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+}
 
 function mockWorkspace(stage: string) {
   useWorkspaceMock.mockReturnValue({
@@ -60,7 +72,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('renders at the powerup stage with the continuation framing', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
 
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
     expect(
@@ -81,19 +93,19 @@ describe('PowerUpCard (US-013)', () => {
 
   it('does not render outside the powerup stage', () => {
     mockWorkspace('questions')
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
 
   it('renders embedded regardless of stage (US-014 reuse)', () => {
     mockWorkspace('exhausted' as string)
-    render(<PowerUpCard embedded />)
+    renderWithClient(<PowerUpCard embedded />)
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
   })
 
   it('masks the key input', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
     expect(screen.getByTestId('power-up-key-input')).toHaveAttribute(
       'type',
       'password',
@@ -105,7 +117,7 @@ describe('PowerUpCard (US-013)', () => {
     postMock.mockResolvedValueOnce({
       validation: { valid: true, message: 'API key is valid' },
     })
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
 
@@ -130,7 +142,7 @@ describe('PowerUpCard (US-013)', () => {
     postMock.mockResolvedValueOnce({
       validation: { valid: false, message: 'Invalid key: 401 Unauthorized' },
     })
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
 
@@ -146,7 +158,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('dismiss keeps chat usable (card unmounts)', () => {
     mockWorkspace('powerup')
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
     fireEvent.click(screen.getByTestId('power-up-dismiss'))
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
@@ -159,7 +171,7 @@ describe('PowerUpCard (US-013)', () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
       vi.spyOn(console, m).mockImplementation(() => {}),
     )
-    render(<PowerUpCard />)
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
     await waitFor(() => expect(screen.getByTestId('power-up-result')).toBeInTheDocument())

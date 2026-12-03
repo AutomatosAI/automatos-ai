@@ -4,7 +4,7 @@ Automatos can send an agent's model calls to a model server you run, such as vLL
 
 **Which editions take it**
 
-| Edition | In Settings → Model keys | In settings on the API service |
+| Edition | In Settings → Models | In settings on the API service |
 |---|---|---|
 | `local` | Yes. Any address, `http` or `https`. | Yes. |
 | `enterprise` (self-hosted) | Yes, a public `https` address only. No, when the install is locked to one provider. | Yes. Any address. |
@@ -12,11 +12,11 @@ Automatos can send an agent's model calls to a model server you run, such as vLL
 
 Chat runs on your server as below. Embeddings can run on your server too, set for the whole install: see [Embeddings on your own server](#embeddings-on-your-own-server).
 
-## Add the server in Settings → Model keys
+## Add the server in Settings → Models
 
 This works on every edition. On the `enterprise` and hosted editions the address must be public: see [On a shared install](#on-a-shared-install) below.
 
-1. Open Settings → Model keys and choose Add API Key.
+1. Open Settings → Models and choose Add API Key.
 2. Choose the provider "Your own model server".
 3. In **Address**, type the address where your server answers the OpenAI protocol.
 4. In **API Key (optional)**, type the key. Leave it empty if your server needs none.
@@ -126,7 +126,7 @@ Each model in the list is made available to every active workspace.
 
 Automatos does not add models by itself. You choose which models to use, and you say how big each one is.
 
-Find the row of "Your own model server" in Settings → Model keys and choose **Models**. The "Models on your server" window shows:
+Find the row of "Your own model server" in Settings → Models and choose **Models**. The "Models on your server" window shows:
 
 - **On your server**: the models the server lists, each marked as added or with **Add**. If the server reports the size a model reads, Automatos fills it in. vLLM reports it. If the server does not report it, the list says "Size not reported" and you type it.
 - **Add a model by name**: for a model the server does not list.
@@ -148,7 +148,7 @@ Rules:
 - A workspace can add a name once. Another workspace can use the same name for a model on its own server, and so can the install's list (`OWN_MODEL_MODELS`): each has its own entry with its own sizes.
 - A model that was switched off for the workspace, as a lock on the install does, can be added again under the same name once the workspace's server is in use again. It takes the sizes you give then.
 - A call uses the entry for the server that receives it. A workspace that saved its own server uses only the models it added there, never the install's entry of the same name.
-- The **Models** window works on a server whose address you saved in Settings. When the address comes only from `OWN_MODEL_BASE_URL`, the window says "Add your model server in Settings → Model keys first." Use `OWN_MODEL_MODELS` for those models.
+- The **Models** window works on a server whose address you saved in Settings. When the address comes only from `OWN_MODEL_BASE_URL`, the window says "Add your model server in Settings → Models first." Use `OWN_MODEL_MODELS` for those models.
 - A call for a model that was not added is refused before it is sent.
 
 ## How to find a model's size
@@ -242,16 +242,16 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | The model server at {host} did not answer in time. | The request timed out, or a gateway in front of the server did. | The server's load. The model is loaded. A first call to a large model can be slow. |
 | The model server at {host} refused the tools in this request. Turn on tool calling there, or turn off "Can use tools" for {model}. | The server does not accept tool definitions. | See [Tool calling](#tool-calling). |
 | The model server at {host} says this request is larger than {model} reads. Its size here is 32,767 tokens: check the server's. | The request is more than the server's real context size. The last sentence shows the size Automatos holds, when it can read it. | The size you entered against the size the server runs with. Lower the size in Automatos, or raise it on the server. |
-| The model server at {host} answered "not found" for this address. Check the address in Settings → Model keys, including /v1 where the server needs it. | A 404 that names no model: nothing answers at this path. For the install's own server, the last sentence reads "Check OWN_MODEL_BASE_URL on the API service, including /v1 where the server needs it." | The address, mostly `/v1`. |
+| The model server at {host} answered "not found" for this address. Check the address in Settings → Models, including /v1 where the server needs it. | A 404 that names no model: nothing answers at this path. For the install's own server, the last sentence reads "Check OWN_MODEL_BASE_URL on the API service, including /v1 where the server needs it." | The address, mostly `/v1`. |
 | The model server at {host} closed the connection before the reply was finished. | The connection was lost while the answer was streaming. | The server's log. Memory or restarts on the server. |
 | This reply was written without its tools: their definitions take N tokens, and {model} reads M, too few for them and this conversation. | The tools did not fit beside the conversation, so the reply was written without them. It may be wrong where it needed a tool. | Start a new chat, give the agent fewer tools, or use a model that reads more. |
 | This run was stopped before it started: its tools take N tokens, and {model} reads M, too few for them and the task. A run without its tools would only look finished. Give the agent a model that reads more. | An agent run could not be given its tools, so it was not started. | A model that reads more, or fewer tools for the agent. |
 | {model} reads M tokens, and this request needs N with room for its answer, so it was not sent. Shorten the request or use a model that reads more. | The request does not fit even without tools. Nothing was sent to the server. | Shorten the request, or use a model that reads more. |
-| Your own model server is not set up for {model}: add its address in Settings → Model keys, or set OWN_MODEL_BASE_URL on the API service. | The agent uses your server, but there is no address. | Add the server, or set `OWN_MODEL_BASE_URL`. |
-| The model {model} has not been added to your own model server. Add it in Settings → Model keys → Models. | The model has no entry for your server. | Add it in the **Models** window. |
+| Your own model server is not set up for {model}: add its address in Settings → Models, or set OWN_MODEL_BASE_URL on the API service. | The agent uses your server, but there is no address. | Add the server, or set `OWN_MODEL_BASE_URL`. |
+| The model {model} has not been added to your own model server. Add it in Settings → Models → Your own model server → Models. | The model has no entry for your server. | Add it in the **Models** window. |
 | The model {model} is not in this install's list of models on its own server (OWN_MODEL_MODELS). | The install's server has no such model in the list. | Add it to `OWN_MODEL_MODELS` and restart the API. |
-| Add your model server in Settings → Model keys first. | The workspace has no saved address. | Save the server first. |
-| Your model server's key could not be read. Save it again in Settings → Model keys. | The stored key could not be decrypted. | Save the key again. |
+| Add your model server in Settings → Models first. | The workspace has no saved address. | Save the server first. |
+| Your model server's key could not be read. Save it again in Settings → Models. | The stored key could not be decrypted. | Save the key again. |
 | {model} is used by {agents}. Give that agent another model first. | You tried to remove a model an agent uses. | Change the agent's model. |
 | {model} is already added. | This workspace already has a model of that name. | Use the model that is already there, or change its sizes. |
 | A model's name can't be changed. Remove it and add it again under the new name. | You tried to rename a model. | Remove it and add it again. |
@@ -264,7 +264,7 @@ If a server refuses the tools, Automatos does not retry without them. It shows t
 | A model's name can't contain control characters such as line breaks or tabs. | The name has a line break or a tab in it. | Type the name again. |
 | The address must start with https://. | On the `enterprise` and hosted editions an address saved in Settings must be `https`. | Use the server's `https` address. For a server inside your network on `enterprise`, use `OWN_MODEL_BASE_URL` on the API service. |
 | The address can't be used: this install calls only a public https:// address it can look up. | On the `enterprise` and hosted editions the name could not be looked up, or it points somewhere the API may not call, such as inside a private network. The API's log holds the reason. | Use a public address. For a server inside your network on `enterprise`, use `OWN_MODEL_BASE_URL` on the API service. |
-| This install did not call the model server at {host}: it calls only public https:// addresses it can look up. Change the address in Settings → Model keys. | On the `enterprise` and hosted editions a call, a **Test** or the **Models** window was stopped before connecting: the saved address is not `https`, its name could not be looked up, or it now points somewhere the API may not call. | The address in Settings, and where its name points. |
+| This install did not call the model server at {host}: it calls only public https:// addresses it can look up. Change the address in Settings → Models. | On the `enterprise` and hosted editions a call, a **Test** or the **Models** window was stopped before connecting: the saved address is not `https`, its name could not be looked up, or it now points somewhere the API may not call. | The address in Settings, and where its name points. |
 | Enter the address for this key, e.g. https://models.example.com/v1 | You saved with no address on the `enterprise` or hosted edition. | Type the server's address. |
 | The answer from the model server at {host} took longer than this install allows. | On the `enterprise` and hosted editions, one call to a workspace's server ran past `OWN_MODEL_WORKSPACE_CALL_MAX_SECONDS`. | The server's speed and load. A smaller "Most it may write" for the model. The operator can raise the limit. |
 | The answer from the model server at {host} was larger than this install allows. | The answer passed `OWN_MODEL_WORKSPACE_CALL_MAX_BYTES`, or it arrived compressed and was not read. | A proxy in front of the server that compresses answers. The operator can raise the limit. |
@@ -277,7 +277,7 @@ Automatos recognises the server's wording for "tools refused", "request too larg
 
 ## Embeddings on your own server
 
-Automatos embeds text (document chunks, memories, search queries) to store and find it by meaning. It can do that on your own server, when the server answers the OpenAI embeddings protocol. This is set for the whole install, on the API service. An address that a workspace saved in Settings → Model keys is never used for embeddings.
+Automatos embeds text (document chunks, memories, search queries) to store and find it by meaning. It can do that on your own server, when the server answers the OpenAI embeddings protocol. This is set for the whole install, on the API service. An address that a workspace saved in Settings → Models is never used for embeddings.
 
 | Setting | What it holds |
 |---|---|
@@ -384,7 +384,7 @@ An agent's own model runs on your server. A call meant for your server is never 
 
 These other parts of the platform choose their provider on their own, and adding a model server does not move them. Each one is shown with what it uses by default and what controls it. Each can be set to your own server, except the two that say otherwise.
 
-Settings → Model keys shows the same list for your install, with the provider each part uses now: the card "Where model calls go" at the bottom of that tab. It shows the install's own settings, so on the `local` edition everyone sees it, and on other editions only a system admin does.
+Settings → Models shows the same list for your install, with the provider each part uses now: the card "Where model calls go", below the providers. It shows the install's own settings, so on the `local` edition everyone sees it, and on other editions only a system admin does.
 
 | Part | What it uses today | What controls it |
 |---|---|---|
