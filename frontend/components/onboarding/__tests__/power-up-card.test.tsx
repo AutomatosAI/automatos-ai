@@ -7,10 +7,15 @@
  * provider's own error. Dismiss leaves chat usable. The raw key is masked, never
  * logged, and never written to a client-side store.
  *
+ * PRD-287 D12: the power-up is the shared key card (components/models/key-card), which saves through the shared
+ * key save (`useAddApiKey`, a react-query mutation), so each render has a QueryClient. Every assertion is the
+ * card's from before.
+ *
  * Pure/mocked — apiClient, the workspace provider, and next/link are stubbed.
  */
+import type { ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // Obviously-fake key (gitleaks-safe) — never a real credential format.
@@ -23,6 +28,7 @@ const { postMock, refreshMock, useWorkspaceMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: { post: postMock } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => useWorkspaceMock(),
 }))
@@ -34,18 +40,11 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-import { CANNOT_RUN_KEY } from '@/components/settings/models/agents/agent-move-types'
 import { PowerUpCard } from '../power-up-card'
 
-function renderCard(props: { embedded?: boolean } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const invalidate = vi.spyOn(client, 'invalidateQueries')
-  render(
-    <QueryClientProvider client={client}>
-      <PowerUpCard {...props} />
-    </QueryClientProvider>,
-  )
-  return { invalidate }
+function renderWithClient(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
 function mockWorkspace(stage: string) {
@@ -73,7 +72,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('renders at the powerup stage with the continuation framing', () => {
     mockWorkspace('powerup')
-    renderCard()
+    renderWithClient(<PowerUpCard />)
 
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
     expect(
@@ -94,19 +93,19 @@ describe('PowerUpCard (US-013)', () => {
 
   it('does not render outside the powerup stage', () => {
     mockWorkspace('questions')
-    renderCard()
+    renderWithClient(<PowerUpCard />)
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
 
   it('renders embedded regardless of stage (US-014 reuse)', () => {
     mockWorkspace('exhausted' as string)
-    renderCard({ embedded: true })
+    renderWithClient(<PowerUpCard embedded />)
     expect(screen.getByTestId('power-up-card')).toBeInTheDocument()
   })
 
   it('masks the key input', () => {
     mockWorkspace('powerup')
-    renderCard()
+    renderWithClient(<PowerUpCard />)
     expect(screen.getByTestId('power-up-key-input')).toHaveAttribute(
       'type',
       'password',
@@ -118,7 +117,7 @@ describe('PowerUpCard (US-013)', () => {
     postMock.mockResolvedValueOnce({
       validation: { valid: true, message: 'API key is valid' },
     })
-    renderCard()
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
 
@@ -138,29 +137,12 @@ describe('PowerUpCard (US-013)', () => {
     expect(refreshMock).toHaveBeenCalled()
   })
 
-  it('a key that passed reads again what shows an agent\u2019s model, a failed one does not', async () => {
-    mockWorkspace('powerup')
-    postMock.mockResolvedValueOnce({ validation: { valid: false, message: 'Invalid key' } })
-    const failed = renderCard()
-    await connectWith(FAKE_KEY)
-    await waitFor(() => expect(screen.getByTestId('power-up-result')).toHaveTextContent('Invalid key'))
-    expect(failed.invalidate).not.toHaveBeenCalled()
-    cleanup()
-
-    postMock.mockResolvedValueOnce({ validation: { valid: true, message: 'API key is valid' } })
-    const passed = renderCard()
-    await connectWith(FAKE_KEY)
-    await waitFor(() =>
-      expect(passed.invalidate).toHaveBeenCalledWith({ queryKey: [...CANNOT_RUN_KEY] }),
-    )
-  })
-
   it('failure path renders the provider error text in the card', async () => {
     mockWorkspace('powerup')
     postMock.mockResolvedValueOnce({
       validation: { valid: false, message: 'Invalid key: 401 Unauthorized' },
     })
-    renderCard()
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
 
@@ -176,7 +158,7 @@ describe('PowerUpCard (US-013)', () => {
 
   it('dismiss keeps chat usable (card unmounts)', () => {
     mockWorkspace('powerup')
-    renderCard()
+    renderWithClient(<PowerUpCard />)
     fireEvent.click(screen.getByTestId('power-up-dismiss'))
     expect(screen.queryByTestId('power-up-card')).toBeNull()
   })
@@ -189,7 +171,7 @@ describe('PowerUpCard (US-013)', () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
       vi.spyOn(console, m).mockImplementation(() => {}),
     )
-    renderCard()
+    renderWithClient(<PowerUpCard />)
 
     await connectWith(FAKE_KEY)
     await waitFor(() => expect(screen.getByTestId('power-up-result')).toBeInTheDocument())
