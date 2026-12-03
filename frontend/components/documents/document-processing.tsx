@@ -3,6 +3,8 @@
 
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
+import { toast } from 'sonner'
+import { logger } from '@/lib/logger'
 import { 
   Zap, 
   FileText, 
@@ -40,9 +42,12 @@ import { partitionDocuments } from './sections/document-status'
 interface DocumentProcessingProps {
   documents: any[]
   onDocumentSelect: (documentId: string) => void
+  /** Reads the page's documents again: the one read the Knowledge Base page makes (useDocuments' refetch). */
+  onRefreshDocuments?: () => Promise<unknown>
 }
 
-export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProcessingProps) {
+export function DocumentProcessing({ documents, onDocumentSelect, onRefreshDocuments }: DocumentProcessingProps) {
+  const [refreshing, setRefreshing] = useState(false)
   // Use WebSocket hook for live updates
   const { 
     queueStatus, 
@@ -74,14 +79,30 @@ export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProc
     failed: failedDocuments,
   } = partitionDocuments(documents)
 
+  // Reads the documents again; a failed read is logged and the person told, never thrown past the handler.
+  const refreshDocuments = async () => {
+    setRefreshing(true)
+    try {
+      await onRefreshDocuments?.()
+    } catch (error) {
+      logger.error('Failed to refresh documents', error)
+      toast.error('Could not refresh the documents')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
   const handleStartProcessing = async (documentId: string) => {
     try {
       await startProcessingMutation.mutateAsync(documentId)
-      await refetch()
-    } catch (error) {
-      // Error handled by hook
+    } catch {
+      // useStartProcessing has logged the error and shown the person its message
+      return
     }
+    await refreshDocuments()
   }
+
+  const actionRunning = refreshing || startProcessingMutation.isLoading
 
   if (isLoading) {
     return (
@@ -197,9 +218,9 @@ export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProc
         <TabsContent value="queue" className="space-y-4">
           <div className="flex justify-between items-center">
             <h3 className="text-lg font-semibold">Processing Queue ({pendingDocuments.length})</h3>
-            <Button onClick={() => refetch()} size="sm" variant="outline">
-              <RefreshCw className="w-4 h-4 mr-2" />
-              Refresh
+            <Button onClick={() => void refreshDocuments()} disabled={actionRunning} size="sm" variant="outline">
+              <RefreshCw className={`w-4 h-4 mr-2${refreshing ? ' animate-spin' : ''}`} />
+              {refreshing ? 'Refreshing…' : 'Refresh'}
             </Button>
           </div>
 
@@ -221,7 +242,7 @@ export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProc
                     <Button 
                       size="sm" 
                       onClick={() => handleStartProcessing(doc.id)}
-                      disabled={startProcessingMutation.isLoading}
+                      disabled={actionRunning}
                     >
                       <Play className="w-4 h-4 mr-1" />
                       Start
@@ -398,6 +419,7 @@ export function DocumentProcessing({ documents, onDocumentSelect }: DocumentProc
                         size="sm" 
                         variant="outline"
                         onClick={() => handleStartProcessing(doc.id)}
+                        disabled={actionRunning}
                       >
                         <RefreshCw className="w-4 h-4 mr-1" />
                         Retry

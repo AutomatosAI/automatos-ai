@@ -13,7 +13,7 @@ import {
   ActiveHoursField, AutoActField, EnableField, IntervalField, PromptField, ReportToField, WebhookField,
 } from './heartbeat-fields'
 import type { HeartbeatChange } from './heartbeat-fields'
-import { heartbeatPayload, sameHeartbeat, withHeartbeatField } from './heartbeat-model'
+import { sameHeartbeat, withHeartbeatField } from './heartbeat-model'
 import type { HeartbeatConfig, HeartbeatResult } from './heartbeat-model'
 import { LastResult } from './last-result'
 import { RunNow } from './run-now'
@@ -38,8 +38,7 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
     label: 'Heartbeat',
     dirty,
     save: async () => {
-      const body = heartbeatPayload(draft, saved)
-      await apiClient.put(`/api/heartbeat/agents/${agentId}/config`, body)
+      await apiClient.put(`/api/heartbeat/agents/${agentId}/config`, draft)
       setSaved(draft)
     },
     discard: () => setDraft(saved),

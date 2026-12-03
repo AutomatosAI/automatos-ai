@@ -31,7 +31,7 @@ from core.llm.providers import (
     model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
 )
-from core.models import Agent, Base, PriorityLevel, Skill
+from core.models import Agent
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
 from modules.agents.factory.answer_check import said_plainly  # F297
@@ -180,16 +180,6 @@ class AgentMetadata:
                 max_tokens=self.max_tokens or DEFAULT_MAX_OUTPUT_TOKENS,
             )
         return ModelConfiguration.get_default()
-
-    def get_llm_config(self) -> Dict[str, Any]:
-        mc = self.get_model_config()
-        return {
-            "provider": mc.provider,
-            "model": mc.model_id,
-            "temperature": mc.temperature,
-            "max_tokens": mc.max_tokens,
-            "context_window": self.context_window or 8192,
-        }
 
 
 @dataclass
@@ -637,115 +627,9 @@ class AgentFactory:
         (``providers.stays_put``), which an installed agent's model also asks (PRD-287 US-404)."""
         return stays_put(provider)
 
-    async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
-        """Verify LLM connection with minimal test."""
-        try:
-            start_time = time.time()
-            messages = [{"role": "user", "content": "Respond with 'OK' to confirm connection."}]
-            response = await llm_manager.generate_response(messages)
-            response_time = time.time() - start_time
-            if response and response.content:
-                return {
-                    "success": True,
-                    "response_time": response_time,
-                    "tokens_used": response.usage.get("total_tokens", 0) if response.usage else 0,
-                }
-            return {"success": False, "error": "No response from LLM"}
-        except Exception as e:
-            return {"success": False, "error": str(e)}
-
     # ==================================================================
     # Agent Lifecycle
     # ==================================================================
-
-    async def create_agent(
-        self,
-        metadata: Union[AgentMetadata, Dict[str, Any]],
-        auto_verify: bool = True,
-    ) -> AgentRuntime:
-        """Create an agent from user-defined metadata."""
-        start_time = time.time()
-
-        if isinstance(metadata, dict):
-            model_config = None
-            if "model_config" in metadata:
-                model_config = ModelConfiguration.from_dict(metadata["model_config"])
-            metadata = AgentMetadata(
-                name=metadata.get("name", "Unnamed Agent"),
-                agent_type=metadata.get("type", "generic"),
-                description=metadata.get("description"),
-                skills=metadata.get("skills", []),
-                model_config=model_config,
-                preferred_model=metadata.get("preferred_model"),
-                temperature=metadata.get("temperature"),
-                max_tokens=metadata.get("max_tokens"),
-                context_window=metadata.get("context_window"),
-                custom_metadata=metadata.get("metadata", {}),
-            )
-
-        model_config = metadata.get_model_config()
-
-        db_agent = Agent(
-            name=metadata.name,
-            description=metadata.description or f"User-defined {metadata.agent_type} agent",
-            agent_type=metadata.agent_type,
-            status=AgentLifecycle.INITIALIZING.value,
-            configuration={
-                "skills": metadata.skills,
-                "llm_config": metadata.get_llm_config(),
-                "custom_metadata": metadata.custom_metadata,
-            },
-            model_config=model_config.to_dict(),
-            priority_level=PriorityLevel.MEDIUM.value,
-            max_concurrent_tasks=5,
-            auto_start=False,
-            created_by="agent_factory",
-        )
-
-        self.db_session.add(db_agent)
-        self.db_session.commit()
-
-        try:
-            llm_manager, resolved = await self._create_llm_manager(
-                model_config, db_agent.name, workspace_id=db_agent.workspace_id, agent_id=db_agent.id,
-            )
-
-            if auto_verify:
-                verification_result = await self._verify_llm_connection(llm_manager)
-                if not verification_result["success"]:
-                    self.db_session.delete(db_agent)
-                    self.db_session.commit()
-                    raise Exception(f"LLM verification failed: {verification_result['error']}")
-
-            agent_tools = await self._load_agent_tools(db_agent.id)
-
-            agent_runtime = AgentRuntime(
-                agent_id=db_agent.id,
-                metadata=metadata,
-                llm_manager=llm_manager,
-                lifecycle_state=AgentLifecycle.ACTIVE,
-                created_at=datetime.now(),
-                tools=agent_tools,
-                is_byok=resolved.is_byok,
-                resolved_provider=resolved.provider,
-                workspace_id=db_agent.workspace_id,
-            )
-
-            db_agent.status = AgentLifecycle.ACTIVE.value
-            self.db_session.commit()
-            self.active_agents[db_agent.id] = agent_runtime
-
-            self.logger.info(
-                f"Agent '{metadata.name}' (type: {metadata.agent_type}) created in {time.time() - start_time:.2f}s"
-            )
-            return agent_runtime
-
-        except Exception as e:
-            self.logger.error(f"Failed to create agent: {e}")
-            if db_agent.id:
-                self.db_session.delete(db_agent)
-                self.db_session.commit()
-            raise
 
     async def activate_agent(
         self,

@@ -1,8 +1,8 @@
 /**
  * PRD-291 US-103, US-105, US-108 — the Heartbeat tab over the page's real draft registry and a double of
- * apiClient: the part is dirty only after a change, Save sends the config with the untouched channel_id and
- * no field for it, a failed load registers nothing and Retry reads again, Run now succeeds or says it failed,
- * and a viewer reads text and changes nothing.
+ * apiClient: the part is dirty only after a change, Save sends the drawn fields and no channel_id (D22: the
+ * API no longer carries it), a failed load registers nothing and Retry reads again, Run now succeeds or says
+ * it failed, and a viewer reads text and changes nothing.
  */
 import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -51,7 +51,7 @@ import HeartbeatTab from '../../heartbeat-tab'
 const STORED = {
   enabled: true, interval_minutes: 60, inherit_active_hours: true, active_hours_start: '08:00',
   active_hours_end: '20:00', prompt: 'check mail', auto_act: false, report_to: 'orchestrator',
-  webhook_url: '', channel_id: 'C01ABC',
+  webhook_url: '',
 }
 
 function Readout() {
@@ -119,7 +119,8 @@ describe('the settings part', () => {
     expect(dirty()).toBe('false')
   })
 
-  it('saves through the config PUT with channel_id untouched, then is clean', async () => {
+  it('saves the drawn fields through the config PUT, sends no channel_id even when a read carries one, then is clean', async () => {
+    world.config = { ...STORED, channel_id: 'C01ABC' }
     renderTab()
     await waitFor(() => expect(prompt().value).toBe('check mail'))
     fireEvent.change(prompt(), { target: { value: 'check tasks' } })

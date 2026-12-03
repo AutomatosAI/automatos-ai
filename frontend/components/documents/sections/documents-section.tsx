@@ -22,6 +22,8 @@ interface DocumentsSectionProps {
   readonly onOpenUpload: () => void
   /** False for a viewer (workspace-provider's read-only flag). */
   readonly canEdit: boolean
+  /** Reads the documents again (the page's one read), for the Processing tab. */
+  readonly onRefreshDocuments?: () => Promise<unknown>
 }
 
 /**
@@ -30,7 +32,7 @@ interface DocumentsSectionProps {
  * it was while the page stayed mounted; a kept tab that is not one of the six opens Library. The provider opened and
  * the search result picked live here, so they hold while the person stays in the section and reset on a move.
  */
-export function DocumentsSection({ documents, teamFilterBar, upload, onOpenUpload, canEdit }: DocumentsSectionProps) {
+export function DocumentsSection({ documents, teamFilterBar, upload, onOpenUpload, canEdit, onRefreshDocuments }: DocumentsSectionProps) {
   const [keptTab, setTab] = useKeptChoice('documents-tab', useWorkspace().workspace?.id)
   const tab = keptOneOf(keptTab, DOCUMENT_TAB_IDS, DEFAULT_DOCUMENT_TAB)
   const [provider, setProvider] = useState<OpenedProvider | null>(null)
@@ -63,6 +65,7 @@ export function DocumentsSection({ documents, teamFilterBar, upload, onOpenUploa
           onDropFiles={(files) => void upload.uploadFiles(files)}
           onOpenUpload={onOpenUpload}
           canEdit={canEdit}
+          onRefreshDocuments={onRefreshDocuments}
         />
       )}
       <DocumentDialogs documents={documents} actions={actions} />

@@ -24,8 +24,9 @@ export const PERFORMANCE_FAILED = "This agent's numbers did not load."
 export const NO_VALUE = '—'
 
 // Recent activity (the run feed)
-export const RECENT_CAPTION = 'Routines, Playbook runs and tasks from the last 30 days.'
-export const RECENT_EMPTY = 'No routines, Playbook runs or tasks in the last 30 days.'
+// US-306 (D24): chats this agent answered in come back too; a chat from before that record is not listed.
+export const RECENT_CAPTION = 'Chats it answered, routines, Playbook runs and tasks from the last 30 days.'
+export const RECENT_EMPTY = 'No chats, routines, Playbook runs or tasks in the last 30 days.'
 export const RECENT_FAILED = 'Recent activity did not load.'
 export const FEED_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   routine: 'Routine',

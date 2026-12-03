@@ -18,6 +18,7 @@ import asyncio
 import json
 import threading
 from types import SimpleNamespace as NS
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import api.widgets.chat as chat_mod
@@ -65,6 +66,18 @@ class _TurnSession:
         self._events.add("turn session closed")
 
 
+def _sessions(events):
+    """``SessionLocal``: the first session is the turn's own; a later one is the record that the agent
+    answered (PRD-291 US-310, handed over after the last frame), not the turn's, so it adds no event."""
+    made = []
+
+    def make():
+        made.append(MagicMock() if made else _TurnSession(events))
+        return made[-1]
+
+    return make
+
+
 def _patch_the_turn(monkeypatch, events):
     class _Chats:
         def __init__(self, db):
@@ -93,7 +106,7 @@ def _patch_the_turn(monkeypatch, events):
 
     monkeypatch.setattr(chatbot, "ChatService", _Chats)
     monkeypatch.setattr(chatbot, "StreamingChatService", _Streams)
-    monkeypatch.setattr(chat_mod, "SessionLocal", lambda: _TurnSession(events))
+    monkeypatch.setattr(chat_mod, "SessionLocal", _sessions(events))
     monkeypatch.setattr(chat_mod, "_get_widget_user_id", _user)
     monkeypatch.setattr(chat_mod, "_resolve_workspace_vertical", lambda db, workspace_id: "generic")
     monkeypatch.setattr(chat_mod, "_effective_agent_id", lambda *args: 7)

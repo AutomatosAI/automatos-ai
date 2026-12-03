@@ -65,9 +65,11 @@ class HeartbeatConfigPayload(BaseModel):
     active_hours_end: str = "20:00"
     prompt: str = ""
     auto_act: bool = False
-    report_to: str = "orchestrator"  # orchestrator | direct | channel:<id> | webhook
+    # The tick's report: "auto" files a board task for the workspace's Auto, "webhook" posts to
+    # webhook_url, and any other value goes to the workspace's own notification channels
+    # (services/heartbeat_service.py, _dispatch_heartbeat_notification).
+    report_to: str = "orchestrator"
     webhook_url: Optional[str] = None
-    channel_id: Optional[str] = None
     # PRD-268 K10: check_in | act. Unset: act when auto_act is set, else check_in.
     mode: Optional[str] = None
 
@@ -132,7 +134,6 @@ def get_agent_heartbeat_config(
         "auto_act": hb.get("auto_act", False),
         "report_to": hb.get("report_to", "orchestrator"),
         "webhook_url": hb.get("webhook_url"),
-        "channel_id": hb.get("channel_id"),
         "mode": heartbeat_mode(hb),  # PRD-268 K10: the stated mode, else its effective default
     }
 

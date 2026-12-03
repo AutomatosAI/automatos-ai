@@ -56,6 +56,7 @@ interface DocumentTabsProps {
   readonly onDropFiles: (files: FileList) => void
   readonly onOpenUpload: () => void
   readonly canEdit: boolean
+  readonly onRefreshDocuments?: () => Promise<unknown>
 }
 
 /** Library, Processing (with its count), Multimodal, Search, RAG Test and Upload, held in the section's state as before. */
@@ -71,6 +72,7 @@ export function DocumentTabs(props: DocumentTabsProps) {
       <TabsContent value="processing" className="space-y-6">
         <DocumentProcessing
           documents={documents}
+          onRefreshDocuments={props.onRefreshDocuments}
           onDocumentSelect={(docId) => {
             const doc = documents.find((d) => d.id === parseInt(docId))
             if (doc) actions.showDetails(doc.id)

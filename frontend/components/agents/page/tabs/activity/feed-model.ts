@@ -2,6 +2,7 @@
  * PRD-291 §4.3 (US-104, D13) — Recent activity's rows, from the run feed filtered by agent
  * (`GET /api/activity/feed?agent_id=`). Each row opens its item through the same link builder as the
  * Command Center's feed (`feedItemHref`) and names a ticket by its number and its board status, as it does.
+ * A chat row (US-306) reads "Chat", shows the chat's title and opens the chat (`chatHref`, `/chat?chatId=`).
  */
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 import { boardStatusWord } from '@/components/activity/board-status-word'
@@ -30,7 +31,7 @@ const STATUS_DOTS: Readonly<Record<string, string>> = Object.freeze({
   cancelled: QUIET_DOT,
 })
 
-/** "Routine", "Playbook" (never "recipe"), "Task"; an unknown type shows as it came. */
+/** "Chat", "Routine", "Playbook" (never "recipe"), "Task"; an unknown type shows as it came. */
 export function feedTypeLabel(type: string): string {
   return FEED_TYPE_LABELS[type] ?? type
 }

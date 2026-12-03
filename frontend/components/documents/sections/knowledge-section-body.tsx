@@ -21,11 +21,13 @@ interface KnowledgeSectionBodyProps {
   readonly upload: DocumentUpload
   readonly onOpenUpload: () => void
   readonly canEdit: boolean
+  /** Reads the documents again (the page's one read); the Processing tab's buttons call it. */
+  readonly onRefreshDocuments?: () => Promise<unknown>
 }
 
 /** PRD-291 §4.10 — the one section on screen; the others are not mounted. */
 export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
-  const { section, documents, teamFilterBar, upload, onOpenUpload, canEdit } = props
+  const { section, documents, teamFilterBar, upload, onOpenUpload, canEdit, onRefreshDocuments } = props
   switch (section) {
     case 'database':
       return <DatabaseSection />
@@ -43,6 +45,7 @@ export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
           upload={upload}
           onOpenUpload={onOpenUpload}
           canEdit={canEdit}
+          onRefreshDocuments={onRefreshDocuments}
         />
       )
   }

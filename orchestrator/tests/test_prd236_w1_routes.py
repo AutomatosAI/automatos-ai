@@ -515,7 +515,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # the owner_type rules widened to a module's own rows; the guard follows it.
     module_owner = (versions / "prd290_w1_module_owner_20261203.py").read_text()
     assert 'down_revision = "prd289_w2_agent_asks_20261203"' in module_owner
-    assert 'EXPECTED_HEAD = "prd290_w1_module_owner_20261203"' in guard
+    # 2026-12-03 (PRD-291 Wave 3, US-304): prd291_w3_agents_unmapped_columns_20261203 chains onto PRD-290 Wave 1's
+    # revision — the three agents columns no model maps, dropped IF EXISTS; the guard follows it.
+    agent_columns = (versions / "prd291_w3_agents_unmapped_columns_20261203.py").read_text()
+    assert 'down_revision = "prd290_w1_module_owner_20261203"' in agent_columns
+    assert 'EXPECTED_HEAD = "prd291_w3_agents_unmapped_columns_20261203"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

@@ -29,13 +29,6 @@ from core.models.user_identities import UserSystemRoleColumns
 from core.models.rooms import RoomChatColumns, RoomMessageColumns, room_chat_table_args, room_message_table_args
 from core.models.model_catalog_columns import LLMModelFactsColumns, LLMModelSuggestedColumns, UserApiKeyCheckColumns, one_suggested_per_provider
 
-# Define PriorityLevel locally to avoid circular imports
-class PriorityLevel(str, Enum):
-    CRITICAL = "critical"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
-
 # Association tables for many-to-many relationships
 # PRD-191 S1/S4: one link per (agent, skill) — enforced, not implied — and a
 # real per-attachment priority (the uncapped-primary slot is a decision, F054).
@@ -822,9 +815,6 @@ class AgentResponse(BaseModel):
     configuration: Optional[Dict[str, Any]]
     performance_metrics: Optional[Dict[str, Any]] = None
     tags: List[str] = []
-    priority_level: str
-    max_concurrent_tasks: int
-    auto_start: bool
     created_at: datetime
     updated_at: datetime
     created_by: Optional[str] = None
@@ -1068,8 +1058,6 @@ class AgentTemplate(BaseModel):
     agent_type: AgentType
     default_skills: List[str]
     default_configuration: Dict[str, Any]
-    priority_level: PriorityLevel
-    max_concurrent_tasks: int
 
 # New models for advanced memory and tool systems
 

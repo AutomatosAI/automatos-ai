@@ -2,9 +2,9 @@
 
 /**
  * PRD-291 §4.3 (US-104, D13) — Recent activity: the agent's routines, Playbook runs and tasks, from the run feed
- * filtered by agent (`useActivityFeed({ agentId })`, which sends `agent_id`). Chats never come back for an agent
- * (nothing records which agent a chat ran, O5). Each "Show more" adds one page, read by offset; the page count is
- * the tab's, so it survives a move to another tab.
+ * filtered by agent (`useActivityFeed({ agentId })`, which sends `agent_id`), and (US-306, D24) the chats it
+ * answered in, which a chat records from Wave 3 on (a chat from before that is not listed; rooms never are).
+ * Each "Show more" adds one page, read by offset; the page count is the tab's, so it survives a move to another tab.
  */
 import Link from 'next/link'
 

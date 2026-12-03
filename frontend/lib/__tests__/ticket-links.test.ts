@@ -51,6 +51,12 @@ describe('feedItemHref', () => {
 
   it('opens a mission at its page and a chat at its thread', () => {
     expect(feedItemHref({ ...feedItem, type: 'mission', source_id: 'm-1' } as any)).toBe(missionHref('m-1'))
-    expect(feedItemHref({ ...feedItem, type: 'chat', source_id: 'c 1' } as any)).toBe('/chat?chatId=c%201')
+    expect(feedItemHref({ ...feedItem, type: 'chat', source_id: 'c 1', source_url: '/chat/c 1' } as any)).toBe(
+      '/chat?chatId=c%201',
+    )
+  })
+
+  it("opens nothing for a chat the feed gave no link (a visitor conversation of someone else's)", () => {
+    expect(feedItemHref({ ...feedItem, type: 'chat', source_id: 'c-2', source_url: null } as any)).toBeNull()
   })
 })

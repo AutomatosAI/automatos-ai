@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** All four waves are built, switched off by default (`ROOMS_ENABLED`). Wave 1 is merged. §11 says what Wave 1 built and where it differs from §5; §12 what was built since for work set from a room that runs later; §13, §14 and §15 what Waves 3, 4 and 2 built. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
+**Status:** All four waves are built, switched off by default (`ROOMS_ENABLED`). Wave 1 is merged. §11 says what Wave 1 built and where it differs from §5; §12 what was built since for work set from a room that runs later; §13, §14 and §15 what Waves 3, 4 and 2 built. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 to D15 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -120,6 +120,7 @@ Rooms get their own route family, `/api/rooms` (D2). `/api/chat` does not change
 | `POST`, `DELETE /api/rooms/{id}/members` | The room's owner, or `rooms:manage` | Add or remove a person or an agent |
 | `POST /api/rooms/{id}/leave` | A member | Leave |
 | `GET /api/rooms/asks?agent_id=` **[I]** (Wave 2) | `rooms:read` | One agent's asks, received and sent, from the rooms the caller is a member of (§5.5) |
+| `GET /api/rooms/replies?agent_id=` (`PRD-291`) | `rooms:read` | One agent's replies, from the rooms the caller is a member of (§5.5) |
 | `PATCH`, `DELETE /api/rooms/{id}` | The room's owner, or `rooms:manage` | Rename, or delete |
 
 - **One function decides access to a chat.** For a personal chat it keeps today's rule and today's answers. For a room it asks whether the caller is a member. Each route calls it; no route compares `user_id` itself.
@@ -175,6 +176,7 @@ Rules, each enforced when the ask is delivered:
 - **Audited.** Every ask and reply writes an audit row.
 - **Seen in the room** (D14). Every ask and every reply shows in its room as one line: who asked whom, and whether it is waiting, answered, refused or timed out. The line opens to the text. An ask made with the tool is as visible as a mention, including one whose reply the asker waits for inside its own turn.
 - **Seen for one agent** (D14). One read lists an agent's asks, received and sent, across rooms: the other agent, the room, the time and the state. It answers only from rooms the caller is a member of, whatever the caller's role, so it is never a way to read a room the caller cannot open. The agent page shows it on its Activity tab (`PRD-291`, in draft).
+- **Seen for one agent: replies** (D15). One read lists the messages an agent wrote in rooms, newest first: the room, the time and a short excerpt of the text. An ask's own message, a note for a turn that failed or was stopped, and a turn that gave no answer are not replies. It answers only from rooms the caller is a member of, whatever the caller's role, as the asks read does. The excerpt is the room's own preview of a message the caller can already read in the room. The agent page shows it on its Activity tab (`PRD-291`).
 
 Waiting is built on the queue, so two agents that wait on each other both time out and neither hangs **[E]**.
 
@@ -333,6 +335,7 @@ AGENTS.md asks for a maintainer's yes before these:
 - **Permissions and tenancy.** Who may open a chat moves into one function. Three permissions are added. Room events are filtered by membership.
 - **New tables and columns.** `chat_members`, the agents' inbox, and three columns on `messages`.
 - **A new route family,** `/api/rooms`. One of its reads, an agent's asks, answers across rooms and is limited by the caller's membership of each.
+- **A second read across rooms,** an agent's replies (D15), limited the same way: by the caller's membership of each room.
 - **A new kind of job** that starts an agent.
 - **Erasure.** What erasing a person does to their messages in a room.
 
@@ -358,6 +361,7 @@ Each recommendation stands unless the owner changes it.
 | D12 | Push | Only when a person is mentioned, and a room can be muted |
 | D13 | The name | **Rooms (the owner, 3 Dec 2026)** |
 | D14 | Whether asks between agents are seen | **Yes (the owner, 3 Dec 2026).** Each ask and reply shows as a line in its room, and one read lists an agent's asks for the agent page. A reader sees only the rooms they are a member of |
+| D15 | Whether an agent's replies in rooms are seen for one agent | **Yes (the owner, 3 Dec 2026, for `PRD-291`'s agent page).** One read lists an agent's replies across rooms, each with a short excerpt. A reader sees only the rooms they are a member of, as for asks (D14) |
 
 ---
 
@@ -367,6 +371,7 @@ Each recommendation stands unless the owner changes it.
 - **No loop.** No chain of asks passes its limits, in CI or in the audit log of a real workspace.
 - **Nothing private crosses a room.** The tests of US-106 hold, and stay in the suite.
 - **Asks are seen.** Every ask in the audit log of a real workspace has its line in a room.
+- **Replies are seen, by members only.** In CI, the read of an agent's replies gives nothing from a room the caller is not in, for a workspace owner and an admin too.
 - **Personal chat is untouched.** The phone and every bundled theme work against a build with rooms switched on, with no change to either.
 - **A room is used for work.** At least one workspace holds a room where two people and an agent each posted in the same week.
 

@@ -1,7 +1,7 @@
 """Activity feed handler for PlatformActionExecutor."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -9,8 +9,19 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 
+def _reader(params: Dict[str, Any]) -> Optional[int]:
+    """The person the call is made for: ``_driving_user_id``, which the platform executor injects (and strips
+    from what the model wrote) for this action; None for a call made for no one."""
+    reader = params.get("_driving_user_id")
+    return reader if isinstance(reader, int) and not isinstance(reader, bool) else None
+
+
 async def get_activity_feed(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Unified activity feed -- chats, recipe runs, routines."""
+    """Unified activity feed -- chats, recipe runs, routines.
+
+    Its chats are the asker's own and the workspace's visitor conversations; a call made for no one gets
+    the visitor conversations alone (``services.activity_chat_reader``).
+    """
     from services.activity_service import ActivityService
 
     period = params.get("period", "7d")
@@ -19,7 +30,7 @@ async def get_activity_feed(db: Session, workspace_id: UUID, params: Dict[str, A
     limit = min(params.get("limit", 20), 50)
 
     service = ActivityService(db, workspace_id)
-    feed = service.get_feed(types=types, period=period, limit=limit)
+    feed = service.get_feed(types=types, period=period, limit=limit, reader_id=_reader(params))
 
     return {
         "success": True,

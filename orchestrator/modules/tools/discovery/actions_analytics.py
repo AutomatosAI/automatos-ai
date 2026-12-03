@@ -100,7 +100,8 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
         name="platform_get_activity_feed",
         description=(
             "Get a unified activity feed — recent chats, recipe runs, and routines. "
-            "Shows what's been happening in the workspace. Use when the user asks "
+            "Shows what's been happening in the workspace; its chats are the user's own "
+            "and the workspace's visitor conversations. Use when the user asks "
             "about recent activity, what's been running, or wants an activity log."
         ),
         category="analytics",

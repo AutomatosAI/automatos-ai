@@ -357,9 +357,6 @@ def mock_agent():
     agent.agent_type = "code_architect"
     agent.status = "active"
     agent.configuration = {}
-    agent.priority_level = "medium"
-    agent.max_concurrent_tasks = 5
-    agent.auto_start = False
     agent.tags = ["test"]
     agent.created_at = datetime(2025, 1, 1)
     agent.updated_at = datetime(2025, 1, 2)

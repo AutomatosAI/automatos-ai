@@ -3,13 +3,15 @@
  * cursor of an older page when one is given; the answer is handed back as it came.
  * PRD-291 (§4.3) — the rooms one agent is a member of are read at `GET /api/rooms?agent_id=`; the body's `rooms`, or
  * an empty list when it has none.
+ * PRD-291 US-307 — one agent's replies are read at `GET /api/rooms/replies?agent_id=`, with the cursor of an older page
+ * when one is given; a body without `replies` is an empty last page.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: { get } }))
 
-import { AGENT_ASKS_PATH, listAgentAsks, listAgentRooms } from '../api'
+import { AGENT_ASKS_PATH, AGENT_REPLIES_PATH, listAgentAsks, listAgentReplies, listAgentRooms, type AgentRepliesPage } from '../api'
 import type { AgentAsksPage, RoomSummary } from '../types'
 
 const PAGE: AgentAsksPage = {
@@ -40,6 +42,34 @@ describe('listAgentAsks', () => {
     get.mockResolvedValue({ asks: [], hasMore: false, nextBefore: null })
     await listAgentAsks(7, 'a 1/2')
     expect(get).toHaveBeenCalledWith('/api/rooms/asks?agent_id=7&before=a%201%2F2')
+  })
+})
+
+const REPLIES: AgentRepliesPage = {
+  replies: [{ id: 'm1', room: { id: 'r1', title: 'Launch' }, createdAt: '2026-12-03T10:00:00+00:00', excerpt: 'Ten euros.' }],
+  hasMore: true,
+  nextBefore: 'm1',
+}
+
+describe('listAgentReplies', () => {
+  it("asks for one agent's replies and hands the page back", async () => {
+    get.mockResolvedValue(REPLIES)
+    await expect(listAgentReplies(7)).resolves.toEqual(REPLIES)
+    expect(AGENT_REPLIES_PATH).toBe('/api/rooms/replies')
+    expect(get).toHaveBeenCalledWith('/api/rooms/replies?agent_id=7')
+  })
+
+  it('pages back from a cursor', async () => {
+    get.mockResolvedValue({ replies: [], hasMore: false, nextBefore: null })
+    await listAgentReplies(7, 'm 1/2')
+    expect(get).toHaveBeenCalledWith('/api/rooms/replies?agent_id=7&before=m%201%2F2')
+  })
+
+  it('reads a body without replies as an empty last page', async () => {
+    get.mockResolvedValue({})
+    await expect(listAgentReplies(7)).resolves.toEqual({ replies: [], hasMore: false, nextBefore: null })
+    get.mockResolvedValue(undefined)
+    await expect(listAgentReplies(7)).resolves.toEqual({ replies: [], hasMore: false, nextBefore: null })
   })
 })
 

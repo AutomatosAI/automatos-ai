@@ -511,9 +511,6 @@ def get_agent_status(
             "name": agent.name,
             "status": agent.status,
             "agent_type": agent.agent_type,
-            "priority_level": getattr(agent, 'priority_level', 'medium'),
-            "max_concurrent_tasks": getattr(agent, 'max_concurrent_tasks', 5),
-            "auto_start": getattr(agent, 'auto_start', False),
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
             "configuration": agent.configuration or {}

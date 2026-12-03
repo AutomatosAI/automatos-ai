@@ -422,6 +422,8 @@ def test_the_agent_stream_reports_where_it_landed_and_how_it_went(monkeypatch):
     monkeypatch.setattr(chat_api, "get_default_agent_id", lambda db, w: 1)
     monkeypatch.setattr(be, "notify_chat_event", lambda db, **k: None)
     monkeypatch.setattr(vr, "get_db_session", fake_session)
+    # The turn's record that the agent answered (PRD-291 US-310) runs on a session of its own: no database.
+    monkeypatch.setattr(vr, "SessionLocal", MagicMock)
 
     req = RetellLLMRequest(
         response_id=4, user_text="board?", interaction_type="response_required",

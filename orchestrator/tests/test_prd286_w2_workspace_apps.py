@@ -320,7 +320,7 @@ def test_the_agent_list_reads_the_connected_apps_once_not_once_per_agent(w2, new
                         built.append((agent.id, connected)) or SimpleNamespace(id=agent.id))
 
     api.list_agents.__wrapped__(  # the list itself, without its availability wrapper
-        skip=0, limit=100, status=None, agent_type=None, priority_level=None, search=None,
+        skip=0, limit=100, status=None, agent_type=None, search=None,
         include_workspace_system=False, ctx=SimpleNamespace(workspace_id=w2.workspaces[0], user=None),
         db=new_session())
 

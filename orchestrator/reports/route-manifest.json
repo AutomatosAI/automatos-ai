@@ -1,5 +1,5 @@
 {
-  "route_count": 1104,
+  "route_count": 1101,
   "routes": [
     {
       "method": "GET",
@@ -324,10 +324,6 @@
     {
       "method": "POST",
       "path": "/api/agents/{agent_id}/execute"
-    },
-    {
-      "method": "GET",
-      "path": "/api/agents/{agent_id}/logs"
     },
     {
       "method": "GET",
@@ -2467,6 +2463,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/rooms/replies"
+    },
+    {
+      "method": "GET",
       "path": "/api/rooms/search"
     },
     {
@@ -4091,19 +4091,7 @@
     },
     {
       "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream/aisdk"
-    },
-    {
-      "method": "GET",
       "path": "/api/workflows/stats/dashboard"
-    },
-    {
-      "method": "POST",
-      "path": "/api/workflows/stream"
     },
     {
       "method": "GET",

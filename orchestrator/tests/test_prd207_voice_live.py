@@ -732,6 +732,8 @@ def test_voice_turn_has_the_full_brain(monkeypatch):
         yield MagicMock()
 
     monkeypatch.setattr(vr, "get_db_session", fake_session)
+    # The turn's record that the agent answered (PRD-291 US-310) runs on a session of its own: no database.
+    monkeypatch.setattr(vr, "SessionLocal", MagicMock)
 
     from modules.voice.providers.retell import RetellLLMRequest
 

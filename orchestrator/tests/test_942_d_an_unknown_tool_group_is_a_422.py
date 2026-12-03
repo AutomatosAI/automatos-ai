@@ -82,8 +82,7 @@ def test_the_preview_parameter_reads_absent_empty_and_a_list():
 def _base(agent):
     now = datetime.now(timezone.utc)
     return AgentResponse(id=agent.id, name=agent.name, description=None, agent_type="custom", status="active",
-                         configuration=agent.configuration, priority_level="medium", max_concurrent_tasks=5,
-                         auto_start=False, created_at=now, updated_at=now)
+                         configuration=agent.configuration, created_at=now, updated_at=now)
 
 
 def test_the_agent_detail_carries_the_groups_payload(monkeypatch):
