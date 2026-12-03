@@ -88,6 +88,10 @@ NOT_THE_WAITING = "That version of the page is not the one that waits for approv
 NO_APPROVAL = "Page changes do not need approval on this install."
 OWN_VERSION = "You saved this version, so another workspace owner or admin must approve or refuse it."
 NO_PERSON = "Approving a page's version needs a person who is signed in."
+NO_PERSON_CHANGES = ("Page changes need approval on this install, so a page is changed by a person who is "
+                     "signed in.")
+NO_KNOWN_AUTHOR = ("Nobody is recorded as the person who saved this version, so it can't be approved. Refuse it, "
+                   "then save the change again.")
 UNKNOWN_AGAINST = "Compare the page against 'default' or 'waiting'."
 RACED = "Someone changed this page at the same moment. Look at the page again, then save your change again."
 EVIDENCE_IN_VERSION = ("This version shows the record type {type}, which the module {module} marks as evidence: a "
@@ -152,8 +156,10 @@ def read_page(db: Session, caller: PageCaller, module_id: str, page_id: str) -> 
 def save_page_version(db: Session, caller: PageCaller, module_id: str, page_id: str, document: Any,
                       note: Optional[str]) -> Dict[str, Any]:
     """Save the workspace's own version of the page: shown at once, or waiting where changes need approval
-    (an older waiting version is withdrawn). Answers the page as ``read_page`` does."""
+    (an older waiting version is withdrawn; there the save needs a person, its author). Answers the page as
+    ``read_page`` does."""
     page = _managed_page(db, caller, module_id, page_id)
+    _check_author_known(caller)
     _check_changeable(page)
     checked = _checked_version(page, document, note)
     _check_no_evidence(page, checked)
@@ -174,9 +180,10 @@ def save_page_version(db: Session, caller: PageCaller, module_id: str, page_id: 
 
 def page_back_to_default(db: Session, caller: PageCaller, module_id: str, page_id: str) -> Dict[str, Any]:
     """Back to the module's default, in one action: the shown version and any waiting one are withdrawn, and
-    nothing is deleted. A manager only, while the module is on and not read-only (a locked page may go back).
-    Answers the page as ``read_page`` does."""
+    nothing is deleted. A manager only (a person, where changes need approval), while the module is on and not
+    read-only (a locked page may go back). Answers the page as ``read_page`` does."""
     page = _managed_page(db, caller, module_id, page_id)
+    _check_author_known(caller)
     _check_state(page)
     rows = store.locked_live_rows(db, page.key)
     withdrawn = [store.retire(db, row, PAGE_WITHDRAWN, decided_by=caller.user_id)
@@ -210,7 +217,9 @@ def decide_page_version(db: Session, caller: PageCaller, module_id: str, page_id
                         approve: bool) -> Dict[str, Any]:
     """Approve or refuse the version that waits, where changes need approval (404 elsewhere). Approved, by another
     manager than the person who saved it, it is shown and the one shown before is replaced; refused, by any
-    manager (its author withdrawing it too), it is dropped. Answers the page as ``read_page`` does."""
+    manager (its author withdrawing it too), it is dropped. A version with no recorded author is refused or
+    saved again, never approved: nobody can be shown to be another person than its author. Answers the page
+    as ``read_page`` does."""
     if not _needs_approval():
         raise PageProblem(NOT_FOUND, NO_APPROVAL)
     page = _managed_page(db, caller, module_id, page_id)
@@ -222,6 +231,8 @@ def decide_page_version(db: Session, caller: PageCaller, module_id: str, page_id
         raise PageProblem(NOT_FOUND, NOT_THE_WAITING)
     if caller.user_id is None:
         raise PageProblem(FORBIDDEN, NO_PERSON)
+    if approve and waiting.created_by is None:
+        raise PageProblem(CONFLICT, NO_KNOWN_AUTHOR)
     if approve and waiting.created_by == caller.user_id:
         raise PageProblem(FORBIDDEN, OWN_VERSION)
     if approve:
@@ -278,6 +289,14 @@ def _managed_page(db: Session, caller: PageCaller, module_id: str, page_id: str)
 def _manages(caller: PageCaller) -> bool:
     """Whether the caller is a workspace manager (owner or admin: ``workspace:manage``)."""
     return workspace_has_permission(caller.role, MANAGE_PERMISSION)
+
+
+def _check_author_known(caller: PageCaller) -> None:
+    """Where page changes need approval, 403 for a caller with no person: the approval rule (another manager
+    than the author) can be judged only when the version's author is a known person. Elsewhere a change with
+    no person is kept as before, with no author (the local edition's operator may have no ``users`` row)."""
+    if _needs_approval() and caller.user_id is None:
+        raise PageProblem(FORBIDDEN, NO_PERSON_CHANGES)
 
 
 def _needs_approval() -> bool:
