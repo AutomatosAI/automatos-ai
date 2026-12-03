@@ -121,6 +121,14 @@ def test_with_nothing_callable_it_names_what_a_key_would_open(monkeypatch):
     assert [group["provider"] for group in answer["providers_a_key_would_open"]] == [ANTHROPIC]
 
 
+def test_a_search_that_matches_nothing_does_not_list_providers_a_key_would_open(world):
+    for narrowed in ({"search": "no-such-model"}, {"provider": "no-such-provider"}, {"capability": "reasoning"}):
+        answer = list_llms(world.db, world.workspace, narrowed)
+        assert answer["total"] == 0 and "providers_a_key_would_open" not in answer, narrowed
+    asked = list_llms(world.db, world.workspace, {"search": "no-such-model", "what_a_key_would_add": True})
+    assert [group["provider"] for group in asked["providers_a_key_would_open"]] == [ANTHROPIC]
+
+
 def test_under_the_owners_limit_it_lists_the_workspaces_list_only(monkeypatch):
     world = limit_world(monkeypatch)
     assert {m["model_id"] for m in list_llms(world.db, world.workspace, {})["models"]} == {IN, OUT}

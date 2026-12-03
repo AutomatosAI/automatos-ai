@@ -159,6 +159,12 @@ def _answer(read: Any, lines: List[Dict[str, Any]], total: int, limit: int) -> D
     }
 
 
+def _narrowed(filters: Dict[str, Any]) -> bool:
+    """Whether the caller narrowed the listing (a capability, tier, payer, provider or search): an empty
+    answer to that is about the narrowing, and says nothing of what a key would open."""
+    return any(filters[name] for name in ("can", "tier", "who_pays", "provider", "search"))
+
+
 def list_llms(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The answer ``platform_list_llms`` gives: callable models, bounded and filtered, from the popup's read."""
     from api.llm_marketplace import _model_to_out
@@ -177,7 +183,7 @@ def list_llms(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[st
     choices, installed = catalog_read.judged(db, workspace_id, read, models)
     lines = [model_line(_model_to_out(m, installed, read.callable_slugs, choices[m.id])) for m in models]
     answer = _answer(read, lines, total, limit)
-    if params.get("what_a_key_would_add") or total == 0:
+    if params.get("what_a_key_would_add") or (total == 0 and not _narrowed(filters)):
         closed = closed_providers(db, workspace_id, read)
         if closed is not None:
             answer["providers_a_key_would_open"] = closed
