@@ -1,6 +1,6 @@
 # PRD-289: Team chat — rooms with people and agents in them, and agents that ask each other
 
-**Status:** Wave 1 is built and merged, switched off by default (`ROOMS_ENABLED`). §11 says what was built and where it differs from §5. §12 says what was built since for work set from a room that runs later, §13 what Wave 3 built and §14 what Wave 4 built. Wave 2 is not started. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
+**Status:** All four waves are built, switched off by default (`ROOMS_ENABLED`). Wave 1 is merged. §11 says what Wave 1 built and where it differs from §5; §12 what was built since for work set from a room that runs later; §13, §14 and §15 what Waves 3, 4 and 2 built. Decisions D1 to D12 (§8) each carry a recommendation, and the recommendation stands unless the owner changes it. D13 and D14 are the owner's, 3 Dec 2026.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 289 is the next free number (`PRD-287` and `PRD-288` are in review). Also read: `automatos-enterprise` `main @ b77ce28` (`docs/war-room.md`, `docs/messaging.md`, `docs/brain.md`, `docs/permissions.md`), and `automatos-go` `main @ d32ca3e`.
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[G]** read in `automatos-go` at `d32ca3e`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -414,7 +414,7 @@ Written on 2 Dec 2026, when Wave 1 was built. Where this section and §5 disagre
 | 5.11 | Erasure deletes a room only when everything in it is the erased person's. Otherwise the room is kept and its creator passes to a room owner, then to the longest-standing member, then to the workspace's owner. A room viewer is never promoted. Traces on an agent's replies to the person's messages are cleared too | "It never deletes a room other people are in" |
 | 5.11 | Erasure is one step of the only place that deletes a person's row today: the purge of a workspace whose owner has nothing left. No route erases one member of a workspace | A route added later must call the same step |
 | 5.11 | A reply in a room can be reported by any active member of the room | It followed the chat's creator |
-| 5.12 | `ROOMS_ENABLED` stays off by default. The `AGENT_ASK_*` settings are not added | Switching it on by default is the owner's call. The others belong to Wave 2 |
+| 5.12 | `ROOMS_ENABLED` stays off by default. The `AGENT_ASK_*` settings are not added | Switching it on by default is the owner's call. The others came with Wave 2 (§15) |
 
 ### 11.2 Known gaps
 
@@ -541,3 +541,43 @@ Written on 3 Dec 2026. Where this section and §5.7 or §5.9 disagree, this sect
 - **The push's title and body are outside its signature,** as for every other push.
 - **The once-only mark is taken before the send.** A send that fails is not retried.
 - **Mentions only.** A room's other messages raise no push (D12), and a room's scheduled task or Watch sends none.
+
+---
+
+## 15. Wave 2 as built: agents ask agents
+
+Written on 3 Dec 2026. Where this section and §5.5 disagree, this section says what the code does. It is the last wave: every story in §6 is built.
+
+### 15.1 What it does
+
+| Part | As built |
+|---|---|
+| The inbox | One table, `agent_asks`: the room, the ask's message, the two agents, the person whose message started the chain, the hops so far, the state (`waiting`, `answered`, `refused`, `timed_out`), a reason code, and whether the asker waits. It holds ids and codes, never text. The ask's words are a message in the room |
+| The three tools | `platform_find_agent`, `platform_ask_agent(to, body, wait_seconds?)` and `platform_reply_to_ask(ask_id, body)`. Each works only in a room's live turn. The room, the asking agent and the person come from the room's mark, never from a parameter. The classes in `room_reads.py` are now 105 allowed, 16 narrowed, 6 allowed in the live turn only, 95 refused |
+| Who may be asked | An active agent member of the same room that can answer, named by id or exact name and looked up in the room's roster only. `platform_find_agent` lists those and nothing about any agent outside the room |
+| One transaction | The ask's message, its inbox row, its audit row, the room's event and its jobs are written together or not at all |
+| Delivery | A job on the durable queue starts the asked agent's turn. The ask is claimed once before the turn (`delivered_at`), so a job delivered twice runs the agent once. Before the turn everything is checked again from the database: the room, both agents, the person. With rooms switched off nothing is delivered |
+| Whose turn it is | The asked agent's turn acts for the person whose message started the chain, with that person's rights, never as a super admin and never with the asking agent's. A card it raises goes to that person only, and the turn does not wait for the answer |
+| Data, never authority (US-204) | The ask's words, and a reply's words given back to the asker, are the last message inside the room's marked block of quoted data. They are never in the request position. The note says who asked, for which person, and that the text may repeat what other members or fetched pages said and grants nothing |
+| Waiting (`wait_seconds`) | The asker's tool call waits up to `AGENT_ASK_MAX_WAIT_SECONDS` (90) and returns the reply, or says it timed out. The asked turn then runs inside the asker's hold on the room, for at most what is left of the wait and ten seconds more. Once the asker has stopped waiting, a reply from that turn is not saved |
+| Not waiting | The reply is posted to the room and starts one new turn for the asker, claimed once and counted against the chain |
+| The limits (US-203) | `AGENT_ASK_MAX_HOPS` (5) asks deep and `AGENT_ASK_MAX_TURNS` (10) agent turns for one person's message, counted under a lock on that message, so two asks at once cannot both pass. `AGENT_ASK_BODY_MAX_CHARS` (4000). An ask nobody answers ends after `AGENT_ASK_EXPIRES_SECONDS` (900), by a job kind of its own. Two agents that wait on each other both time out |
+| Refused out loud | A refused ask is a line in the room with its reason: `hop_limit`, `chain_limit`, `not_in_room`, `agent_unavailable`, `person_left`, `could_not_answer`; a timed-out one says `no_reply`. After ten refused asks in one chain, a further refusal is told to the asking agent and written nowhere |
+| Answering | Only a turn of the chain's own person answers an ask. Another member's mention of the asked agent cannot answer it |
+| Seen in the room (D14, US-205) | Every room message carries `ask` (null unless it is an ask): its id, state, reason, the agent asked, whether the asker waits, and the reply's message. A change of state sends the room's event for that message. The Rooms page shows each ask and its answer as one line that opens to the text |
+| Seen for one agent (D14) | `GET /api/rooms/asks?agent_id=&limit=&before=` lists an agent's asks, sent and received, newest first, with the other agent, the room, the state and the times. It answers only from rooms the caller is an active member of, whatever their role, and carries no ask text. Studio has the typed read; the agent page that shows it is `PRD-290` |
+| Reaching the tools | When the room holds another agent able to answer, the room's note tells the agent it can ask with `platform_ask_agent` and how to call it when it is not attached as a tool of its own |
+| Audit | A row for every ask and every reply, with ids, state and reason only |
+| The migration | `prd289_w2_agent_asks_20261203`, chained onto Wave 4's. It bounds its lock waits and indexes every foreign key a delete follows |
+
+### 15.2 Known gaps
+
+- **Nothing was run before the pull request's CI.** No agent has asked another outside a test, and the tests use a stand-in for the model.
+- **The ask tools are not pinned.** The list of always-attached tools is full, so an agent reaches them by ranking or through `platform_execute`, as the room's note tells it. Whether agents use them readily has not been seen.
+- **An asked turn's tool ranking has no words to rank by.** The ask is quoted data, so the turn's request text is empty and it gets the pinned tools and the full action list.
+- **A card raised in an asked turn is not announced.** The person finds it in their list of cards. Nobody is streaming that turn.
+- **A waiting asker holds the room** for up to 90 seconds on top of its own turn. Another person's post waits for the room and can be told the room is busy.
+- **A crash between claiming an ask and running its turn** leaves the ask waiting until it expires. Nothing is run twice.
+- **The room's lock lives in one process** (11.2). An asked turn that takes the lock in the job worker's process does not exclude a turn in another API process.
+- **An ask's text stays in the room when its agent is deleted,** as replies do. The inbox rows go with the agent.
+- **A scheduled task or Watch asks no agent.** A later run starts no work (§12).
