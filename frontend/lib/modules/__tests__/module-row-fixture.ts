@@ -30,6 +30,8 @@ export function moduleRow(overrides: Partial<ModuleRow> = {}): ModuleRow {
     key: null,
     install_request: null,
     contact: null,
+    brings: [],
+    newer_defaults: [],
     ...overrides,
   }
 }

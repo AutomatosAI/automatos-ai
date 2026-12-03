@@ -72,6 +72,35 @@ export interface ModuleNeeds {
   readonly optional: readonly string[]
 }
 
+/** PRD-290 §5.2 — one thing switching the module on adds to the workspace. */
+export type ModuleBroughtKind = 'agent' | 'playbook' | 'skill'
+
+export interface ModuleBrought {
+  readonly kind: ModuleBroughtKind
+  readonly name: string
+  /** An agent's or a Playbook's externalId; a skill's name. */
+  readonly key: string
+}
+
+/** One compared field of a copy with a newer default: the copy's value and the default's. */
+export interface ModuleDefaultField {
+  readonly field: string
+  readonly current: unknown
+  readonly default: unknown
+}
+
+/** PRD-290 US-103 — this workspace's copy of a module's agent or Playbook, whose module document is newer. */
+export interface ModuleNewerDefault {
+  readonly kind: 'agent' | 'playbook'
+  readonly key: string
+  readonly name: string
+  readonly copy_id: number
+  readonly copy_name: string
+  readonly copy_version: string | null
+  readonly new_version: string | null
+  readonly fields: readonly ModuleDefaultField[]
+}
+
 /** A module's row (§9.3). */
 export interface ModuleRow {
   /** `<namespace>.<slug>` */
@@ -102,6 +131,10 @@ export interface ModuleRow {
   readonly install_request: ModuleInstallRequest | null
   /** The install's `MODULES_CONTACT` setting, shown under "Ask for it"; null when unset. */
   readonly contact: string | null
+  /** What switching on adds (agents, Playbooks, skills), shown before switching on (PRD-290 §5.2). */
+  readonly brings: readonly ModuleBrought[]
+  /** This workspace's copies whose module document is newer; never overwritten until replaced (US-103). */
+  readonly newer_defaults: readonly ModuleNewerDefault[]
 }
 
 /** The new key's secret, answered once by `POST /api/modules/{id}/on`. */
@@ -127,4 +160,17 @@ export interface ModuleInstallRequestResult {
   readonly task_id: number
   readonly number: string | null
   readonly already_filed: boolean
+}
+
+/** `POST /api/modules/{id}/defaults/{kind}/{key}/replace`: the row after, and what was replaced. */
+export interface ModuleReplaceDefaultResult {
+  readonly module: ModuleRow
+  readonly replaced: {
+    readonly kind: 'agent' | 'playbook'
+    readonly key: string
+    readonly copy_id: number
+    readonly from_version: string | null
+    readonly to_version: string | null
+    readonly fields: readonly string[]
+  }
 }

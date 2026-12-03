@@ -2,7 +2,7 @@
  * PRD-288 Wave 1 — the words the Modules screen and a module's plain page show, and the small
  * pure rules behind them (§4.5, §9.3). Every sentence a person reads is here, once.
  */
-import type { ModuleRow, ModuleState, ModuleStateFlag } from './types'
+import type { ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag } from './types'
 
 /** Settings › Modules, as the address names it (`/settings?tab=modules`). */
 export const MODULES_SETTINGS_HREF = '/settings?tab=modules'
@@ -56,11 +56,26 @@ export const SWITCH_ON_PARTS = 'Parts'
 export const KEY_CREATED_TITLE = 'Module key created'
 export const KEY_CREATED_NOTE = 'This key is for the module’s own service. It will not be shown again.'
 export const SWITCHED_ON = 'Module switched on.'
+// PRD-290 §5.2 — what switching on adds, shown first.
+export const SWITCH_ON_BRINGS_LEAD = 'Switching it on adds to this workspace:'
+export const BROUGHT_KIND_LABELS: Readonly<Record<ModuleBroughtKind, string>> = {
+  agent: 'Agent',
+  playbook: 'Playbook',
+  skill: 'Skill',
+}
 
 // ===== Switch off =====
 export const SWITCH_OFF_CONFIRM = 'Switch off'
 export const SWITCH_OFF_NOTHING_DELETED = 'Nothing is deleted. Switching it on again makes a new key.'
 export const SWITCHED_OFF = 'Module switched off.'
+export const SWITCH_OFF_PAUSES = 'Its agents and Playbooks in this workspace are paused until it is switched on again.'
+
+// ===== A newer default (PRD-290 US-103) =====
+export const REPLACE_DEFAULT = 'Replace with the default'
+export const DEFAULT_REPLACED = 'Replaced with the newer default.'
+export const COMPARE_CURRENT = 'Your copy'
+export const COMPARE_DEFAULT = 'Newer default'
+export const ONLY_VERSION_DIFFERS = 'Only its version differs.'
 
 // ===== The plain page =====
 export const UNKNOWN_MODULE = 'This module is not on this install'
@@ -125,4 +140,19 @@ export function scopesChanged(row: Pick<ModuleRow, 'key'>): boolean {
 /** `<namespace>.<slug>`, the id the routes take, from the page's address. */
 export function moduleIdOf(namespace: string, slug: string): string {
   return `${namespace}.${slug}`
+}
+
+/** The sentence over a copy with a newer default: which copy, the two versions, and that it is kept. */
+export function newerDefaultSentence(
+  newer: Pick<ModuleNewerDefault, 'kind' | 'copy_name' | 'copy_version' | 'new_version'>,
+): string {
+  const kind = BROUGHT_KIND_LABELS[newer.kind]
+  const from = newer.copy_version ?? 'unknown'
+  const to = newer.new_version ?? 'unknown'
+  return `${kind} “${newer.copy_name}” has a newer default in this module (${from} → ${to}). Your copy is kept until you replace it.`
+}
+
+/** True when switching the module on adds agents or Playbooks, which switching it off pauses. */
+export function pausesWhenOff(row: Pick<ModuleRow, 'brings'>): boolean {
+  return (row.brings ?? []).some((item) => item.kind === 'agent' || item.kind === 'playbook')
 }

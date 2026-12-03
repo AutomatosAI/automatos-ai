@@ -3,7 +3,8 @@
 /**
  * PRD-288 Wave 1 (US-106) — one module: its name, version, publisher and description, a badge for its
  * state, "Not reviewed" for a package no signing key verified, the reason of each state that is false,
- * and the one action its state offers (§4.5), for a workspace manager only. The classes are the
+ * and the one action its state offers (§4.5), for a workspace manager only; for them also each copy of the
+ * module's agents and Playbooks with a newer default (PRD-290 US-103, `NewerDefaults`). The classes are the
  * installed themes row's (themes/installed-row.tsx).
  */
 import { Badge } from '@/components/ui/badge'
@@ -22,6 +23,7 @@ import type { ModuleRow } from '@/lib/modules/types'
 
 import { ModuleAction } from './module-action'
 import { ModuleData, keepsRecords } from './module-data'
+import { NewerDefaults } from './newer-defaults'
 
 function RowBadges({ row }: { row: ModuleRow }) {
   return (
@@ -81,6 +83,7 @@ export function ModuleRowItem({ row, canManage, onKeyMinted }: ModuleRowItemProp
         {canManage && <ModuleAction row={row} onKeyMinted={onKeyMinted} />}
       </div>
       {canManage && keepsRecords(row) && <ModuleData row={row} />}
+      {canManage && <NewerDefaults row={row} />}
     </li>
   )
 }
