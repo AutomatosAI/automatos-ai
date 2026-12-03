@@ -5,13 +5,13 @@
  *
  * 1. the header: how many models from how many providers; for a system admin, when the list was last
  *    updated and **Update list** (`models-header.tsx`);
+ * 2. the agents that cannot run, drawn only when there are any: each one's reason and its fix, and the agents
+ *    running through a fallback (Wave 4, US-405; `agents/cannot-run-section.tsx`);
  * 3. the default model: the model Auto runs on (D23), the same setting as Auto's settings (`default-model-card.tsx`);
  * 4. the providers, one block each, with keys, who pays, Replace, Azure's deployments and your own model
  *    server's models (`../ApiKeysSettingsTab.tsx`);
  * 5. the limit: "Limit this workspace to chosen models" and its list (Wave 4, US-401; `limit/limit-section.tsx`);
  * 6. all models: the popup's list to read and search; `?model=` opens one (`all-models-section.tsx`).
- *
- * Section 2 (agents that cannot run) is Wave 4's.
  */
 import { useSearchParams } from 'next/navigation'
 
@@ -20,6 +20,8 @@ import { useWorkspace } from '@/components/workspace-provider'
 import { useSystemRoleOptional } from '@/contexts/role-context'
 import { MODELS_MODEL_PARAM } from '@/lib/settings/models-links'
 import { ApiKeysSettingsTab } from '../ApiKeysSettingsTab'
+import { canChangeAgents } from './agents/agent-permission'
+import { CannotRunSection } from './agents/cannot-run-section'
 import { AllModelsSection } from './all-models-section'
 import { DefaultModelCard } from './default-model-card'
 import { LimitSection } from './limit/limit-section'
@@ -41,6 +43,7 @@ export function ModelsTab() {
   return (
     <div className="space-y-6" data-testid="models-tab">
       <ModelsHeader summary={summary} isSystemAdmin={isSystemAdmin} sync={sync} />
+      <CannotRunSection canMove={canChangeAgents(workspace?.role)} canManage={canManage} />
       <DefaultModelCard canChange={canManage} />
       <ApiKeysSettingsTab
         groups={summary.answer?.provider_groups ?? null}

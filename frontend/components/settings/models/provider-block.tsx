@@ -14,6 +14,8 @@ import { Loader2, RefreshCw } from 'lucide-react'
 import { groupModelCount, whoPaysLabel } from '@/components/models/model-copy'
 import type { ProviderGroupInfo } from '@/components/models/model-types'
 import { Button } from '@/components/ui/button'
+import { canonicalProvider } from '@/lib/api/model-policy'
+import { providerBlockAnchor } from '@/lib/settings/models-links'
 import { AddApiKeyDialog } from '../AddApiKeyDialog'
 import { ApiKeyProviderRow } from '../ApiKeyProviderRow'
 import type { ApiKeyProviderRowProps } from '../ApiKeyProviderRow'
@@ -85,7 +87,8 @@ export function ProviderBlock(props: ProviderBlockProps) {
   const mayReplace = access.canManage && !access.keysKept && !access.locked
   const address = row.keys[0]?.base_url ?? null
   return (
-    <div className="space-y-2 rounded-2xl border border-border/30 bg-secondary/10 p-2" data-testid="provider-block" data-provider={row.provider.value}>
+    <div id={providerBlockAnchor(canonicalProvider(row.provider.value))} className="space-y-2 rounded-2xl border border-border/30 bg-secondary/10 p-2"
+      data-testid="provider-block" data-provider={row.provider.value}>
       <ApiKeyProviderRow {...row} canManage={access.canManage} onReplace={mayReplace ? onReplace : undefined} />
       <BlockFacts group={group} />
       {address && <p className="px-1 text-xs text-muted-foreground" data-testid="key-address">{keyAddress(addressLabel, address)}</p>}

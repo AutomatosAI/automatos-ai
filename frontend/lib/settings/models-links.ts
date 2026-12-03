@@ -24,3 +24,11 @@ export const MODELS_LIMIT_ANCHOR = 'model-limit'
 
 /** `/settings?tab=models#model-limit`: where the popup's footer sends an owner or admin. */
 export const SETTINGS_MODELS_LIMIT_PATH = `${SETTINGS_MODELS_PATH}#${MODELS_LIMIT_ANCHOR}`
+
+/**
+ * PRD-287 §4.7: a provider's block on the Models tab (section 4), an anchor on the page, so a row of "Agents
+ * that cannot run" whose key is missing or refused links to the block where the key is added or replaced.
+ */
+export function providerBlockAnchor(provider: string): string {
+  return `model-provider-${provider}`
+}

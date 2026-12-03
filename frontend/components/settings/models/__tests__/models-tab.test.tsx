@@ -54,7 +54,7 @@ import { resetModelPolicyCache } from '@/hooks/use-model-policy'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import { ModelsTab } from '../models-tab'
 import { ASK_FOR_A_KEY, KEYS_KEPT_BY_INSTALL, RESET_TO_INSTALL, UPDATE_LIST, usableSummary } from '../models-copy'
-import { INSTALL_DEFAULT, modelsRouteAnswer, setModelsWorld } from './models-world'
+import { INSTALL_DEFAULT, NOBODY_STOPPED, modelsRouteAnswer, setModelsWorld } from './models-world'
 
 const WAIT = { timeout: 3000 }
 
@@ -245,5 +245,31 @@ describe('All models', () => {
 
     await waitFor(() => expect(screen.getByTestId('linked-model-missing')).toBeInTheDocument(), WAIT)
     expect(screen.queryByTestId('model-details')).toBeNull()
+  })
+})
+
+describe('Agents that cannot run (section 2)', () => {
+  const STOPPED = {
+    agent_id: 7, name: 'Writer', provider: 'openai', provider_label: 'OpenAI', model_id: 'gpt-x', is_auto: false,
+    reason: { code: 'not_callable', message: 'No API key for OpenAI gpt-x.' }, fix: null,
+  }
+
+  it('is not drawn when no agent is stopped', async () => {
+    renderTab()
+    await settled()
+    expect(screen.queryByTestId('cannot-run')).toBeNull()
+    expect(screen.queryByTestId('cannot-run-failed')).toBeNull()
+  })
+
+  it('sits between the header and the default model, and its link reaches the provider’s block', async () => {
+    setModelsWorld({ cannotRun: { ...NOBODY_STOPPED, agents: [STOPPED], total: 1 } })
+    renderTab()
+    await settled()
+    const section = await screen.findByTestId('cannot-run', {}, WAIT)
+    const order = [screen.getByTestId('models-usable'), section, screen.getByTestId('default-model')]
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const href = within(section).getByTestId('cannot-run-provider-link').getAttribute('href') ?? ''
+    expect((await block('openai')).id).toBe(href.slice(1))
   })
 })
