@@ -10,6 +10,9 @@ still-waiting ask).
 * ``follow_up_claimed`` (the asker's turn a late reply starts): under the lock on the person's message, then the
   ask's: past the chain limit (``chain_limit``) or failing the re-check, the ask's line gets the reason and no
   turn runs; otherwise ``followed_up_at`` is set and committed, so the follow-up runs once and is counted.
+
+Each locks the room's row (KEY SHARE) before any message or ask row it locks, the order a room's delete takes them
+in (``ask_checks.lock_the_room_row``).
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from sqlalchemy import text
 from core.database.database import SessionLocal
 from core.models.agent_asks import ASK_ANSWERED, ASK_REFUSED, REASON_CHAIN_LIMIT, REASON_NOT_IN_ROOM
 from services.board_events import notify_room_event
-from services.rooms.ask_checks import chain_is_full, lock_the_chain, refusal_now
+from services.rooms.ask_checks import chain_is_full, lock_the_chain, lock_the_room_row, refusal_now
 from services.rooms.ask_states import changed, end_ask, locked_ask
 from services.rooms.audit import ACTOR_SYSTEM, ROOM_ASK_REFUSED
 from services.rooms.later_runs import the_room
@@ -52,7 +55,7 @@ def _note(db: Any, room: Any, seen: Any) -> None:
 
 
 def _checked(db: Any, seen: Any) -> bool:
-    room = the_room(db, seen.workspace_id, seen.room_id)
+    room = the_room(db, seen.workspace_id, seen.room_id) if lock_the_room_row(db, seen.room_id) else None
     reason = REASON_NOT_IN_ROOM if room is None else refusal_now(
         db, room, root_user_id=seen.root_user_id, answering_agent_id=seen.to_agent_id,
         other_agent_id=seen.from_agent_id)
@@ -92,7 +95,7 @@ def _follow_up_refusal(db: Any, seen: Any) -> Optional[str]:
 
 
 def _claim_follow_up(db: Any, seen: Any) -> bool:
-    if not lock_the_chain(db, seen.room_id, seen.root_message_id):
+    if not lock_the_room_row(db, seen.room_id) or not lock_the_chain(db, seen.room_id, seen.root_message_id):
         return False
     ask = locked_ask(db, seen.id)
     if ask is None or ask.state != ASK_ANSWERED or ask.waits or ask.followed_up_at is not None:

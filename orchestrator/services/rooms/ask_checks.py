@@ -14,6 +14,12 @@ answer is one of the reason codes of ``core.models.agent_asks`` (the room shows 
 
 A turn is caused by every ask that was not refused before its turn could run (an ask refused after its turn was
 claimed counts: it may have run), and by every late reply that woke its asker (``followed_up_at``).
+
+**One lock order.** Deleting a room (``services.rooms.manage.delete_room``) locks its ``chats`` row, then cascades
+to its messages and asks. Every write of an ask that locks a message or an ask's row first takes a KEY SHARE lock
+on the room's ``chats`` row (``lock_the_room_row``), so it and a room's delete take their locks in one order, the
+room's first, and never wait on each other in a circle. KEY SHARE holds up only a delete (or a key change) of the
+room: messages saved and the room's ``updated_at`` written go on.
 """
 from __future__ import annotations
 
@@ -36,6 +42,8 @@ _TURNS_CAUSED = text(
 # The person's message row, locked against a second ask of the same chain until this transaction ends. NO KEY
 # UPDATE: a reply that names the message (its foreign key's KEY SHARE) is never held up by it.
 _LOCK_THE_CHAIN = text("SELECT id FROM messages WHERE id = :root AND chat_id = :room FOR NO KEY UPDATE")
+# The room's row, against its delete, until this transaction ends (taken before any message or ask row is locked).
+_LOCK_THE_ROOM_ROW = text("SELECT id FROM chats WHERE id = CAST(:room AS uuid) FOR KEY SHARE")
 
 
 def refusal_now(db: Any, room: Any, *, root_user_id: Optional[int], answering_agent_id: int,
@@ -53,6 +61,12 @@ def refusal_now(db: Any, room: Any, *, root_user_id: Optional[int], answering_ag
     except JoinRefused:
         return REASON_AGENT_UNAVAILABLE
     return None
+
+
+def lock_the_room_row(db: Any, room_id: Any) -> bool:
+    """A KEY SHARE lock on the room's ``chats`` row until the caller's transaction ends, taken before any message or
+    ask row is locked (see the module docstring); False when the room is gone."""
+    return db.execute(_LOCK_THE_ROOM_ROW, {"room": str(room_id)}).first() is not None
 
 
 def lock_the_chain(db: Any, room_id: Any, root_message_id: Any) -> bool:
@@ -80,4 +94,4 @@ def past_the_limits(db: Any, root_message_id: Any, hops: int) -> Optional[str]:
     return None
 
 
-__all__ = ["chain_is_full", "lock_the_chain", "past_the_limits", "refusal_now", "turns_caused"]
+__all__ = ["chain_is_full", "lock_the_chain", "lock_the_room_row", "past_the_limits", "refusal_now", "turns_caused"]

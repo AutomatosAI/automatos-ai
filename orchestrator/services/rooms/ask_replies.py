@@ -7,7 +7,8 @@ can see), not yet answered (``waiting`` or ``timed_out``), and the turn must not
 turn's reply is the answer). An ask of another person's chain is answered as an ask that does not exist. In one
 transaction: the reply message (the caller's, answering the ask's message), the room's event for it, and the ask
 answered (``ask_states.mark_answered``: its audit row, the room's event for the ask's message and, when its asker
-does not wait, the asker's follow-up turn queued).
+does not wait, the asker's follow-up turn queued). The room's row is locked (KEY SHARE) before the ask's row, the
+order a room's delete takes them in (``ask_checks.lock_the_room_row``).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from typing import Any
 
 from core.models.core import Message
 from services.board_events import notify_room_event
+from services.rooms.ask_checks import lock_the_room_row
 from services.rooms.ask_states import ANSWERABLE, locked_ask, mark_answered
 from services.rooms.ask_store import AskNotMade
 from services.rooms.messages import save_room_message
@@ -40,7 +42,7 @@ def answer_ask(db: Any, room: Any, mark: Any, ask_id: Any, body: str) -> Message
     reply. ``AskNotMade`` (nothing saved) for an ask that is not the caller's in this room and this person's chain,
     the turn's own, or already settled; ``RoomNotSaved`` when its audit row could not be written (nothing saved
     either)."""
-    ask = locked_ask(db, ask_id)
+    ask = locked_ask(db, ask_id) if lock_the_room_row(db, room.id) else None
     if (ask is None or str(ask.chat_id) != str(room.id) or int(ask.to_agent_id) != int(mark.agent_id)
             or not _same_person(ask, mark)):
         raise _refused(db, NO_SUCH_ASK)

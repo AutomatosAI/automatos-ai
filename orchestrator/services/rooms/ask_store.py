@@ -6,8 +6,9 @@ asking agent and the person the chain acts for come from the turn's mark, never 
 * **The chain** (``chain_of``): the message the turn answers (the mark's ``message_id``) is the person's message
   (a mention: depth 0, the chain's root), an ask's message (an asked turn: that ask's hops and root), or an
   ask's reply (a turn the late reply started: that ask's hops and root). The mark's person must be the chain's.
-* **The checks** (``services.rooms.ask_checks``), under the lock on the person's message: who may ask whom,
-  the hop limit, the chain limit.
+* **The checks** (``services.rooms.ask_checks``), under the lock on the person's message (taken after the KEY
+  SHARE lock on the room's row, ``lock_the_room_row``: the order a room's delete takes them in): who may ask
+  whom, the hop limit, the chain limit.
 * **One transaction**: the ask's message (the asking agent's, answering the message its turn answers, one
   text part, ``source`` ``{"origin": "agent_ask", "ask_id", "to_agent_id"}``), the inbox row (``waiting``, or
   ``refused`` with its reason: a refused ask is still a line in the room, "refused out loud"), its audit row
@@ -27,7 +28,7 @@ from sqlalchemy import or_
 from core.models.agent_asks import ASK_REFUSED, ASK_WAITING, AgentAsk
 from core.models.core import Message
 from services.board_events import notify_room_event
-from services.rooms.ask_checks import lock_the_chain, past_the_limits, refusal_now
+from services.rooms.ask_checks import lock_the_chain, lock_the_room_row, past_the_limits, refusal_now
 from services.rooms.audit import ACTOR_AGENT, ROOM_AGENT_ASKED, ROOM_ASK_REFUSED, audited_unsaved
 from services.rooms.messages import save_room_message
 from services.rooms.one_transaction import HeldOpen
@@ -120,7 +121,8 @@ def record_ask(db: Any, room: Any, mark: Any, *, to_agent_id: int, body: str, wa
     module docstring); the saved row. ``AskNotMade`` when nothing was saved; ``RoomNotSaved`` when its audit row
     could not be written (nothing saved either)."""
     chain = chain_of(db, mark)
-    if chain is None or not lock_the_chain(db, room.id, chain.root_message_id):
+    if chain is None or not lock_the_room_row(db, room.id) or not lock_the_chain(db, room.id, chain.root_message_id):
+        db.rollback()  # lets the room's row go
         raise AskNotMade(NO_CHAIN)
     reason = _reason(db, room, chain, int(mark.agent_id), int(to_agent_id))
     ask_id = uuid.uuid4()
