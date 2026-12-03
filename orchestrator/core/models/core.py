@@ -1320,7 +1320,7 @@ class Message(RoomMessageColumns, Base):  # PRD-289 W1: a room message's author,
     
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'), *room_message_table_args(),
-        {'extend_existing': True}
+        Index('ix_messages_chat_created', 'chat_id', 'created_at', 'id'), {'extend_existing': True}  # a chat's messages
     )
 
 
