@@ -13,13 +13,17 @@ session:
   (``services.rooms.roster.active_people``, the rule the room's member list uses); and outside the
   workspace's quiet hours, which hold every other push too (``core.services.notification_dispatcher``).
   The body is "<author> mentioned you in <room>"; the title is the rooms label, or the agent's name
-  (shown with the AI badge) when an agent wrote. Names and the title are one bounded line each, with no
-  control characters. Never the message's text.
+  (shown with the AI badge) when an agent wrote. A person is named by their display name only
+  (``users.name``), never their username, which can be an email address: with none, ``UNNAMED_PERSON``.
+  When the workspace sends its pushes generic (``redact_questions_enabled``, the switch a question's push
+  honours), the body is the generic line (``ROOM_MENTION_LINE``) under the rooms label: no author and no
+  room title. Names and the title are one bounded line each, with no control characters. Never the
+  message's text.
 * ``claim``: the once-only mark, one Redis ``SET NX EX`` per message and person, held as long as a
   push's signature stays fresh (``CLAIM_TTL_SECONDS``). The fan-out takes it after the phones are
   resolved and before the send, so a second delivery of the same mention (a retry, a second worker)
-  finds it taken and sends nothing. Without Redis nothing is sent: a missed push still leaves the
-  mention in the room, a doubled one cannot be taken back.
+  finds it taken and sends nothing. Without Redis nothing is sent (a warning is logged): a mention push
+  needs Redis. A missed push still leaves the mention in the room, a doubled one cannot be taken back.
 
 Reads only, on the caller's session; logs ids only.
 """
@@ -30,11 +34,19 @@ import uuid
 from typing import Any, Optional, Tuple
 
 from config import config
-from core.models.core import Chat, Message
+from core.models.core import Chat, Message, User
 from core.models.rooms import CHAT_KIND_ROOM, MENTION_USER
 from core.services.auto_reporting import is_quiet_hours, load_auto_reporting_settings
 from services.core_menu.entries import ROOMS_LABEL
-from services.push.payload import ELLIPSIS, PUSH_SIG_MAX_AGE_SECONDS, ROOM_MENTION, RoomLines, push_type_for
+from services.push.payload import (
+    ELLIPSIS,
+    PUSH_SIG_MAX_AGE_SECONDS,
+    ROOM_MENTION,
+    ROOM_MENTION_LINE,
+    RoomLines,
+    push_type_for,
+    redact_questions_enabled,
+)
 from services.rooms.members import person_membership
 from services.rooms.roster import UNNAMED_AGENT, UNNAMED_PERSON, active_people, names_of
 
@@ -128,20 +140,36 @@ def _quiet(db: Any, workspace_id: Any) -> bool:
     return bool(settings.get("enabled")) and is_quiet_hours(settings)
 
 
+def _display_name(db: Any, user_id: int) -> Optional[str]:
+    """The person's display name (``users.name``) alone: never the username, which can be an email address
+    (``names_of`` falls back to it for the room's own screens)."""
+    return db.query(User.name).filter(User.id == user_id).scalar()
+
+
 def _author(db: Any, row: Any) -> Optional[Tuple[str, bool]]:
     """The message's author's name, and whether an agent wrote it; None for a message with no author."""
     user_id, agent_id = row.author_user_id, row.author_agent_id
-    user_names, agent_names = names_of(db, [user_id] if user_id is not None else [],
-                                       [agent_id] if agent_id is not None else [])
     if user_id is not None:
-        return one_line(user_names.get(user_id), AUTHOR_NAME_MAX_CHARS) or UNNAMED_PERSON, False
+        return one_line(_display_name(db, user_id), AUTHOR_NAME_MAX_CHARS) or UNNAMED_PERSON, False
     if agent_id is not None:
+        agent_names = names_of(db, [], [agent_id])[1]
         return one_line(agent_names.get(agent_id), AUTHOR_NAME_MAX_CHARS) or UNNAMED_AGENT, True
     return None
 
 
-def mention_lines(db: Any, event: Any) -> Optional[RoomLines]:
-    """What a room mention's push shows, read now; None when it may not go (see the module's rules)."""
+def _lines(author: Tuple[str, bool], room_title: Any, redact: bool) -> RoomLines:
+    """The push's lines: the author and the room, or, when the workspace sends its pushes generic, the
+    generic line under the rooms label, naming neither."""
+    if redact:
+        return RoomLines(title=ROOMS_LABEL, body=ROOM_MENTION_LINE)
+    name, ai = author
+    body = MENTIONED_FORMAT.format(author=name, room=one_line(room_title, ROOM_TITLE_MAX_CHARS) or UNTITLED_ROOM)
+    return RoomLines(title=name if ai else ROOMS_LABEL, body=body, ai=ai)
+
+
+def mention_lines(db: Any, event: Any, workspace_settings: Any) -> Optional[RoomLines]:
+    """What a room mention's push shows, read now; None when it may not go (see the module's rules).
+    ``workspace_settings`` is the workspace's ``settings``, read by the fan-out for every push."""
     if not rooms_on() or push_type_for(event.event_type) != ROOM_MENTION or event.user_id is None:
         return None
     found = _mention(db, event)
@@ -153,9 +181,7 @@ def mention_lines(db: Any, event: Any) -> Optional[RoomLines]:
     author = _author(db, row)
     if author is None:
         return None
-    name, ai = author
-    body = MENTIONED_FORMAT.format(author=name, room=one_line(room.title, ROOM_TITLE_MAX_CHARS) or UNTITLED_ROOM)
-    return RoomLines(title=name if ai else ROOMS_LABEL, body=body, ai=ai)
+    return _lines(author, room.title, redact_questions_enabled(workspace_settings))
 
 
 def _platform_redis() -> Optional[Any]:

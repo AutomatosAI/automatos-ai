@@ -31,8 +31,9 @@ those write.
    redaction from ``workspace.settings``, and a suggestion's title only when the workspace
    shows titles (PRD-268 K9; the person's own open suggestion in this workspace). A daily
    brief's event carries its posted message's id, which rides in the data unsigned (PRD-268
-   US-G03). A room mention's lines ("<author> mentioned you in <room>", never the message's
-   text) are read here, and its once-only mark (``room_rules.claim``) is taken before the send.
+   US-G03). A room mention's lines ("<author> mentioned you in <room>", or the generic line
+   when the workspace redacts; never the message's text) are read here, and its once-only mark
+   (``room_rules.claim``) is taken before the send.
    The reads then end, so no transaction or connection is held while Expo answers.
 4. The sender (``ExpoPushSender`` unless one is given): every accepted ticket is kept in
    ``mobile_push_tickets`` for the receipts job; a DeviceNotRegistered ticket turns that
@@ -314,7 +315,7 @@ def _context(db: Session, event: PushEvent) -> _Context:
         ticket_number=_ticket_number(db, event),
         redact=redact_questions_enabled(settings),
         suggestion_title=_suggestion_title(db, event, settings),
-        room_lines=mention_lines(db, event),
+        room_lines=mention_lines(db, event, settings),
     )
 
 

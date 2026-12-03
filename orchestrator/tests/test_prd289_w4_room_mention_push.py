@@ -15,7 +15,12 @@ event handed over is then delivered on the test's own session.
   quiet hours, rooms switched off.
 * Once: a person mentioned twice gets one push; two phones get one each; a second delivery of the same
   mention (a retry) sends nothing more; without Redis nothing is sent.
-* No bell row: a mention writes no ``notifications`` row.
+* No bell row: a mention writes no ``notifications`` row, and the notification dispatcher refuses a
+  ``room_mention`` raised through it (no bell row, no channel), while the announcer's path still pushes.
+* What the lock screen shows: under the workspace's redaction switch (``push.redact_questions``) the
+  generic line under the rooms label, naming neither the author nor the room, for a person's or an
+  agent's mention; a person with no display name is ``UNNAMED_PERSON``, never their username (which can
+  be an email address), while the room's own name lookup (``names_of``) still answers the username.
 * The post: ``POST /api/rooms/{room_id}/messages`` hands one event per mentioned person to the push
   threads after the commit (an agent mentioned too is no push); a sender that fails, or a hand-off that
   raises, never fails the post; while rooms are off every room route is 404, so nothing is posted or
@@ -26,26 +31,33 @@ CI's test database has no ``notifications`` or ``notification_preferences`` (no 
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import text
 
 from config import config
 from core.models.mobile_devices import MobileDevice
+from core.models.rooms import MEMBER_ROLE_MEMBER
+from core.services import notification_dispatcher
+from core.services.notification_dispatcher import NotificationDispatcher
 from services.notification_events import room_mention
 from services.push import fanout, room_rules
 from services.push.fanout import PushEvent
+from services.push.payload import ROOM_MENTION_LINE, with_redact_questions
 from services.push.sender import TICKET_OK, PushTicket
 from services.rooms import members
 from services.rooms.messages import save_room_message
+from services.rooms.roster import UNNAMED_PERSON, names_of
 from tests.helpers_prd289_rooms import (  # noqa: F401 - fixtures used by name
-    as_, count, db_session, rooms_on, settle, world,
+    as_, count, db_session, person, rooms_on, settle, world,
 )
 
 FIXTURES = (db_session, rooms_on, world)
@@ -386,6 +398,84 @@ def test_a_mention_writes_no_bell_row(world, rig):
 
     assert len(rig.sender.sent) == 1
     assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e", e=ROOM_MENTION) == 0
+
+
+def test_the_dispatcher_refuses_a_mention_and_the_announcers_path_still_pushes(world, rig, monkeypatch):
+    token = _phone(world, "vic")
+    handed, sent = MagicMock(return_value=True), AsyncMock(return_value=True)
+    monkeypatch.setattr(fanout, "hand_over", handed)
+    monkeypatch.setattr(notification_dispatcher, "send_workspace_notification", sent)
+
+    result = asyncio.run(NotificationDispatcher(world.db, world.home).dispatch(
+        event_type=ROOM_MENTION, title="Ed mentioned you in Launch", message=SECRET, link_type="room",
+        link_id=str(world.room.id), user_id=world.vic.pk, severity="urgent"))
+
+    assert result == {"dispatched_to": []}
+    handed.assert_not_called()
+    sent.assert_not_awaited()
+    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e", e=ROOM_MENTION) == 0
+    assert rig.sender.sent == []
+
+    _mention_and_push(world, rig, "vic")
+
+    assert _to(rig) == [token]
+    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e", e=ROOM_MENTION) == 0
+
+
+# --------------------------------------------------------------------------- what the lock screen shows
+
+
+def _redact(world) -> None:
+    world.db.execute(text("UPDATE workspaces SET settings = CAST(:s AS jsonb) WHERE id = CAST(:w AS uuid)"),
+                     {"s": json.dumps(with_redact_questions({}, True)), "w": str(world.home)})
+    settle(world.db)
+
+
+def _shown(message) -> str:
+    return f"{message.title} {message.body}"
+
+
+def test_under_redaction_a_persons_mention_shows_the_generic_line_without_author_or_room(world, rig):
+    _phone(world, "vic")
+    _redact(world)
+
+    _mention_and_push(world, rig, "vic")
+
+    (message,) = rig.sender.sent
+    assert (message.title, message.body) == ("Rooms", ROOM_MENTION_LINE)
+    assert "Ed" not in _shown(message).split() and "Launch" not in _shown(message)
+
+
+def test_under_redaction_an_agents_mention_names_neither_the_agent_nor_the_room(world, rig):
+    _phone(world, "vic")
+    _redact(world)
+    saved = save_room_message(world.db, world.room, [{"type": "text", "text": SECRET}],
+                              author_agent_id=world.scout, mentions=[_user(world, "vic")])
+    settle(world.db)
+
+    room_mention.announce(workspace_id=world.home, room_id=world.room.id, message_id=saved.id,
+                          author_user_id=None, mentions=saved.mentions)
+    _deliver_handed(world, rig)
+
+    (message,) = rig.sender.sent
+    assert (message.title, message.body) == ("Rooms", ROOM_MENTION_LINE)
+    assert "Scout" not in _shown(message) and "Launch" not in _shown(message)
+
+
+def test_an_author_with_no_display_name_is_unnamed_never_their_username(world, rig):
+    _phone(world, "vic")
+    unnamed = person(world.db, world.home, "editor")
+    world.db.execute(text("UPDATE users SET username = email WHERE id = :u"), {"u": unnamed.pk})
+    members.add_member(world.db, world.room, user_id=unnamed.pk, role=MEMBER_ROLE_MEMBER, added_by_user_id=world.ed.pk)
+    world.unnamed = unnamed
+    settle(world.db)
+
+    _mention_and_push(world, rig, "vic", author="unnamed")
+
+    (message,) = rig.sender.sent
+    assert message.body == f"{UNNAMED_PERSON} mentioned you in Launch"
+    assert unnamed.email not in _shown(message) and "@" not in _shown(message)
+    assert names_of(world.db, [unnamed.pk], [])[0] == {unnamed.pk: unnamed.email}  # the room's own screens
 
 
 # --------------------------------------------------------------------------- the post
