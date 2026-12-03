@@ -45,7 +45,7 @@ from consumers.chatbot.model_history import is_failed_turn_note
 from core.models.core import Message
 from core.models.rooms import MENTION_AGENT
 from services.page_context import PAGE_CONTEXT_PART
-from services.rooms.field import field_on
+from services.rooms.field import store_configured
 from services.rooms.roster import UNNAMED_AGENT, UNNAMED_PERSON, Roster, names_of
 from services.rooms.views import parts_text
 
@@ -233,7 +233,7 @@ def request(roster: Roster, asked: Asked, asker_name: str, mark: str, with_field
     words), then the asker's words. ``with_field``: the room's field holds entries (``FIELD_NOTE``)."""
     field = FIELD_NOTE.format(count=window_size(True)) if with_field else ""
     note = ROOM_NOTE.format(mark=mark, asker=quoted(asker_name, NAME_LIMIT, UNNAMED_PERSON),
-                            asker_role=_asker_role(roster, asked.asker_id), summary=SUMMARY_NOTE if field_on() else "",
+                            asker_role=_asker_role(roster, asked.asker_id), summary=SUMMARY_NOTE if store_configured() else "",
                             field=field)
     return {"role": USER, "parts": [{"type": "text", "text": note, PAGE_CONTEXT_PART: True},
                                     {"type": "text", "text": said(asked.message)}]}

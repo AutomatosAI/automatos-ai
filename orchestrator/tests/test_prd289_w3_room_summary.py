@@ -186,10 +186,11 @@ def test_a_summary_counts_against_the_turns_writes(store, monkeypatch):
 
 # ── the room's note ───────────────────────────────────────────────────────────
 
-def _note(monkeypatch: Any, url: str) -> str:
+def _note(monkeypatch: Any, url: str, backend: str = "vector_field") -> str:
     from services.rooms.turn_input import Asked, request
 
     monkeypatch.setattr(config, "QDRANT_URL", url, raising=False)
+    monkeypatch.setattr(config, "SHARED_CONTEXT_BACKEND", backend, raising=False)
     asked = Asked(message=NS(parts=[{"type": "text", "text": "summarise the room"}], source=None), asker_id=5)
     return request(NS(people=[]), asked, "Ed", "m4rk")["parts"][0]["text"]
 
@@ -204,3 +205,9 @@ def test_the_note_tells_the_agent_to_keep_a_summary_it_is_asked_for(monkeypatch)
 
 def test_without_fields_the_note_says_nothing_of_a_summary(monkeypatch):
     assert ACTION not in _note(monkeypatch, "")
+
+
+def test_the_note_says_nothing_of_a_summary_when_the_action_is_not_offered(monkeypatch):
+    """The note and the action agree: with the field's backend not the vector one the action is not offered
+    (``offered_in_a_room``), so the note must not name it."""
+    assert ACTION not in _note(monkeypatch, QDRANT, backend="redis")
