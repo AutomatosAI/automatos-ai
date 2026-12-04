@@ -23,19 +23,36 @@ import { useActivityFeed, type ActivityFeedItem } from '@/hooks/use-activity-api
 import { feedItemHref } from '@/lib/ticket-links'
 import { boardStatusWord } from '@/components/activity/board-status-word'
 import { numberedTitle } from '@/components/activity/board/ticket-kind'
+import { FEED_STATUS_LABELS, FEED_TYPE_LABELS } from '@/components/agents/page/tabs/activity/activity-copy'
 import { toneFor, initialFor } from './agent-tones'
+import { useAddressStatus } from './use-address-status'
 import { formatDistanceToNowStrict } from 'date-fns'
 
 type Density = 'cards' | 'table'
 
+// PRD-292 §4.7: the feed's `task` rows are board tickets (services/activity_service.py), so the pill says Tasks.
 const TYPE_FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'routine', label: 'Routines' },
-  { key: 'task', label: 'Tool calls' },
+  { key: 'task', label: 'Tasks' },
   { key: 'mission', label: 'Missions' },
   { key: 'chat', label: 'Chats' },
   { key: 'recipe', label: 'Playbooks' },
 ]
+
+/** The one status this stream's filter offers (the Errors pill): `?status=failed` starts it on (PRD-292 §4.8). */
+const FAILED = 'failed'
+const OFFERED_STATUSES: readonly string[] = [FAILED]
+
+/** A row's kind in words: Playbook, Routine, Chat, Mission, Task (PRD-292 §4.7). */
+function typeWord(type: string): string {
+  return FEED_TYPE_LABELS[type] ?? type
+}
+
+/** A row's stage: a ticket's in the board's words (PRD-252 R5), else the feed's status in words. */
+function stageWord(item: ActivityFeedItem): string {
+  return boardStatusWord(item) ?? FEED_STATUS_LABELS[item.status] ?? item.status
+}
 
 function statusKind(s: ActivityFeedItem['status']):
   | 'ok'
@@ -119,11 +136,12 @@ export function ActivityTab({ period = '1d' }: { period?: string } = {}) {
   const [preferred, setPreferred] = useState<Density>('cards')
   const density: Density = isPhone ? 'cards' : preferred
   const [typeFilter, setTypeFilter] = useState<string>('all')
-  const [errorsOnly, setErrorsOnly] = useState(false)
+  const addressStatus = useAddressStatus(OFFERED_STATUSES)
+  const [errorsOnly, setErrorsOnly] = useState(addressStatus === FAILED)
 
   const filters = {
     ...(typeFilter !== 'all' ? { types: [typeFilter] } : {}),
-    ...(errorsOnly ? { status: 'failed' } : {}),
+    ...(errorsOnly ? { status: FAILED } : {}),
     period,
     limit: 100,
   }
@@ -135,7 +153,7 @@ export function ActivityTab({ period = '1d' }: { period?: string } = {}) {
   const { data: allData } = useActivityFeed({ period, limit: 100 }) // backend caps limit at 100
   const counts = useMemo(() => {
     const all = allData?.items ?? items
-    const errs = all.filter((i) => i.status === 'failed').length
+    const errs = all.filter((i) => i.status === FAILED).length
     const byType = TYPE_FILTERS.reduce<Record<string, number>>((acc, f) => {
       acc[f.key] = f.key === 'all' ? all.length : all.filter((i) => i.type === f.key).length
       return acc
@@ -202,7 +220,7 @@ export function ActivityTab({ period = '1d' }: { period?: string } = {}) {
         <div className="cc-panel-head">
           <span className="t">Live stream</span>
           <span className="meta">
-            · {totalShown} shown of {data?.total ?? totalShown} · tick 60s
+            · {totalShown} shown of {data?.total ?? totalShown} · updates every minute
           </span>
           <span
             style={{
@@ -288,7 +306,7 @@ function CardsView({
               <span>{agName}</span>
             </div>
             <span className="ts">
-              {fmtClock(it.started_at)} · {it.type}
+              {fmtClock(it.started_at)} · {typeWord(it.type)}
               {boardStatusWord(it) && ` · ${boardStatusWord(it)}`}
             </span>
             <span className="dur">{fmtDuration(it.duration_seconds)}</span>
@@ -353,7 +371,7 @@ function ActivityTableRow({ item: it, onRowClick }: { item: ActivityFeedItem; on
         className="mono"
         style={{ color: 'hsl(var(--foreground) / 0.7)' }}
       >
-        {it.type}
+        {typeWord(it.type)}
       </td>
       <td>
         <div className="nm">{numberedTitle(it.number, it.name)}</div>
@@ -386,9 +404,9 @@ function ActivityTableRow({ item: it, onRowClick }: { item: ActivityFeedItem; on
         <span className="ag">{agName}</span>
       </td>
       <td>
-        {/* PRD-252 R5: a ticket's stage in the board's words */}
+        {/* PRD-252 R5: a ticket's stage in the board's words; PRD-292 §4.7: never the tone's code (OK, ERR) */}
         <span className={`cc-status-pill ${kind}`}>
-          ● {(boardStatusWord(it) ?? kind).toUpperCase()}
+          ● {stageWord(it).toUpperCase()}
         </span>
       </td>
       <td className="mono" style={{ textAlign: 'right' }}>

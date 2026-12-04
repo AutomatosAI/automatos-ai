@@ -86,7 +86,8 @@ describe('QuestionsTab — PRD-225', () => {
     expect(screen.getByText('ask')).toBeInTheDocument()
     // Asker badge + subject link.
     expect(screen.getByText('Agent #3')).toBeInTheDocument()
-    const link = screen.getAllByRole('link', { name: /board_task:42/ })[0]
+    // PRD-292 §4.7: a ticket the list sends no title for is "Ticket 42", never "board_task:42".
+    const link = screen.getAllByRole('link', { name: 'Ticket 42' })[0]
     // PRD-252 R1: the subject link opens that ticket, at this question.
     expect(link).toHaveAttribute('href', '/command-center/board?task_id=42&question=1')
     // Order preserved (newest-first is the backend's job; the tab keeps order).

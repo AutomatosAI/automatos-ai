@@ -12,6 +12,7 @@ import { PullRequestChip } from './ticket-pull-request'
 import { stageReason } from './ticket-stage'
 import { runsInSession, ticketKind } from './ticket-kind'
 import { RowStatusLabel } from '@/components/proactive/row-status'
+import { NO_RETRY, useCanAct } from '@/components/command-center/use-can-act'
 
 interface BoardCardProps {
   task: BoardTask
@@ -56,11 +57,14 @@ function SlaIndicator({ deadline }: { deadline: string }) {
   return null
 }
 
+/** PRD-292 §4.10 (D11): a workspace viewer's card does not drag (the drag library's `isDragDisabled`) and offers no delete. */
 export function BoardCard({ task, index, onOpen, onDelete }: BoardCardProps) {
+  const canAct = useCanAct()
   return (
-    <Draggable draggableId={task.id} index={index}>
+    <Draggable draggableId={task.id} index={index} isDragDisabled={!canAct}>
       {(provided, snapshot) => (
-        <BoardCardFace task={task} provided={provided} isDragging={snapshot.isDragging} onOpen={onOpen} onDelete={onDelete} />
+        <BoardCardFace task={task} provided={provided} isDragging={snapshot.isDragging} onOpen={onOpen}
+          onDelete={canAct ? onDelete : undefined} canAct={canAct} />
       )}
     </Draggable>
   )
@@ -69,10 +73,12 @@ export function BoardCard({ task, index, onOpen, onDelete }: BoardCardProps) {
 interface BoardCardFaceProps extends Omit<BoardCardProps, 'index'> {
   provided: DraggableProvided
   isDragging: boolean
+  /** False for a workspace viewer: no grab cursor, no Try again. */
+  canAct: boolean
 }
 
 /** The card itself; its Draggable hands it the drag props. */
-function BoardCardFace({ task, provided, isDragging, onOpen, onDelete }: BoardCardFaceProps) {
+function BoardCardFace({ task, provided, isDragging, onOpen, onDelete, canAct }: BoardCardFaceProps) {
   const priorityConf = PRIORITY_CONFIG[task.priority]
   const isFailed = task.error_message != null && task.status === 'done'
   const isBlocked = task.status === 'blocked'
@@ -84,7 +90,8 @@ function BoardCardFace({ task, provided, isDragging, onOpen, onDelete }: BoardCa
       {...provided.draggableProps}
       {...provided.dragHandleProps}
       className={cn(
-        'group glass-card card-glow rounded-lg p-3 mb-2 cursor-grab active:cursor-grabbing transition-shadow',
+        'group glass-card card-glow rounded-lg p-3 mb-2 transition-shadow',
+        canAct ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
         'border-l-2',
         isDragging && 'shadow-lg shadow-primary/10 ring-1 ring-primary/20',
         isBlocked && 'border-l-destructive bg-destructive/5',
@@ -142,7 +149,7 @@ function BoardCardFace({ task, provided, isDragging, onOpen, onDelete }: BoardCa
       )}
 
       {task.tags.length > 0 && <CardTags tags={task.tags} />}
-      <CardFooter task={task} />
+      <CardFooter task={task} canAct={canAct} />
     </div>
   )
 }
@@ -218,12 +225,13 @@ function CardTags({ tags }: { tags: string[] }) {
  * Footer: (PRD-268 US-W04) where the ticket stands, what happens next and Try again, then the agent, SLA and how
  * long ago it started (or finished).
  */
-function CardFooter({ task }: { task: BoardTask }) {
+function CardFooter({ task, canAct }: { task: BoardTask; canAct: boolean }) {
   const since = task.started_at || task.completed_at
   const timeAgo = since ? formatDistanceToNow(new Date(since), { addSuffix: false }) : null
+  const target = canAct ? { ticketId: task.id, missionId: task.mission_id } : NO_RETRY
   return (
     <>
-      <RowStatusLabel row={task} target={{ ticketId: task.id, missionId: task.mission_id }} title={task.name} className="mb-1" />
+      <RowStatusLabel row={task} target={target} title={task.name} className="mb-1" />
       <div className="flex items-center justify-between mt-1">
         <div className="flex items-center gap-1.5 min-w-0">
           {task.assignee ? (

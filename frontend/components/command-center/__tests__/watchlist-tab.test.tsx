@@ -87,10 +87,11 @@ describe('WatchlistTab -- PRD-204 S11', () => {
     setWatches([watch()])
     render(<WatchlistTab />)
     expect(screen.getByText('Watch: Draft the Q4 memo')).toBeInTheDocument()
-    expect(screen.getByText('mission')).toBeInTheDocument()
+    // PRD-292 §4.7: the type and the missing score in words, not `mission` and "unscored".
+    expect(screen.getByText('Mission')).toBeInTheDocument()
     expect(screen.getByText('watching')).toBeInTheDocument()
     expect(screen.getByText(/minutes ago/)).toBeInTheDocument()
-    expect(screen.getByText('unscored')).toBeInTheDocument()
+    expect(screen.getByText('Not scored')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeInTheDocument()
   })
 

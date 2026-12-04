@@ -35,6 +35,7 @@ import { ExecutionDetail } from './execution-detail'
 import { feedItemHref } from '@/lib/ticket-links'
 import { boardStatusWord } from './board-status-word'
 import { numberedTitle } from './board/ticket-kind'
+import { useAddressStatus } from '@/components/command-center/use-address-status'
 import { cn } from '@/lib/utils'
 
 /** Row types that open inline (ExecutionDetail) instead of navigating away. */
@@ -93,18 +94,27 @@ function getStatusBg(status: string) {
   }
 }
 
+/** PRD-292 §4.7: a status in the filter's own words (Done, Needs Attention, Working…), never "cooked" or "burnt". */
+function statusWord(status: string): string {
+  return STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? status
+}
+
 function getStatusBadge(status: string) {
+  const label = statusWord(status)
   switch (status) {
     case 'completed':
-      return { label: 'cooked', className: 'bg-success/20 text-success border-success/30' }
+      return { label, className: 'bg-success/20 text-success border-success/30' }
     case 'failed':
-      return { label: 'burnt', className: 'bg-destructive/20 text-destructive border-destructive/30' }
+      return { label, className: 'bg-destructive/20 text-destructive border-destructive/30' }
     case 'running':
-      return { label: 'cooking', className: 'bg-info/20 text-info border-info/30' }
+      return { label, className: 'bg-info/20 text-info border-info/30' }
     default:
-      return { label: status, className: 'bg-secondary/50 text-muted-foreground border-border/30' }
+      return { label, className: 'bg-secondary/50 text-muted-foreground border-border/30' }
   }
 }
+
+/** Every status the filter offers: `?status=` starts the stream on one of them (PRD-292 §4.8). */
+const OFFERED_STATUSES: readonly string[] = STATUS_OPTIONS.map((opt) => opt.value)
 
 function formatTimestamp(dateStr: string | null) {
   if (!dateStr) return ''
@@ -130,7 +140,8 @@ interface ActivityFeedProps {
 export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
   const router = useRouter()
   const [activeTypes, setActiveTypes] = useState<string[]>([])
-  const [statusFilter, setStatusFilter] = useState('all')
+  const addressStatus = useAddressStatus(OFFERED_STATUSES)
+  const [statusFilter, setStatusFilter] = useState(addressStatus ?? 'all')
   const [page, setPage] = useState(0)
   const [selectedItem, setSelectedItem] = useState<ActivityFeedItem | null>(null)
 
@@ -329,7 +340,7 @@ function FeedEmpty() {
       <Activity className="w-12 h-12 mx-auto mb-3 opacity-30" />
       <p className="font-medium">No activity yet</p>
       <p className="text-sm mt-1 max-w-sm mx-auto">
-        Create a routine or run a playbook to see your workforce in action
+        Create a routine or run a Playbook to see your workforce in action
       </p>
     </div>
   )

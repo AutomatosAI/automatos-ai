@@ -48,9 +48,22 @@ const CARD_COUNTS = [
   { field: 'expired', label: 'Expired', tone: 'text-warning' },
 ] as const
 
-/** A status as words: "scheduled_not_run_yet" → "scheduled not run yet". */
+// PRD-292 §4.7: the weekly check's status as a person reads it; any other status reads without underscores.
+const STATUS_WORDS: Record<string, string> = {
+  completed: 'Checked',
+  running: 'Checking',
+  failed: 'Failed',
+  disabled: 'Off',
+  dormant_insufficient_agents: 'Waiting for more agents',
+  scheduled_not_run_yet: 'Not run yet',
+}
+
+/** What the badge says when the weekly check's own figures could not be read. */
+const PARTLY_UNAVAILABLE = 'Partly unavailable'
+
+/** A status as words: "scheduled_not_run_yet" → "Not run yet". */
 function statusWords(status?: string | null): string {
-  return status ? status.replace(/_/g, ' ') : ABSENT
+  return status ? STATUS_WORDS[status] ?? status.replace(/_/g, ' ') : ABSENT
 }
 
 /** Whether the backend named this section as one it could not read. */
@@ -87,7 +100,7 @@ function Divider() {
 function CardCounts({ data }: { data: SelfLearningHealthData }) {
   return (
     <div className="space-y-1">
-      <p className="text-[10px] text-muted-foreground">Approvals cards</p>
+      <p className="text-[10px] text-muted-foreground">Suggested changes</p>
       <div className="flex items-center gap-3">
         {CARD_COUNTS.map(({ field, label, tone }, index) => (
           <Fragment key={field}>
@@ -106,28 +119,28 @@ function SelfLearningFigures({ data }: { data: SelfLearningHealthData }) {
 
   return (
     <>
-      {/* KPI stats: coverage, the WATCH and REGRESSION counts, this workspace's 7-day tool calls */}
+      {/* KPI stats (PRD-292 §4.7, in words): coverage, the WATCH and REGRESSION counts, this workspace's 7-day tool calls */}
       <div className="flex items-center gap-3">
-        <Kpi value={percent(data.coverage)} label="Coverage" />
+        <Kpi value={percent(data.coverage)} label="Agents checked" />
         <Divider />
-        <Kpi value={figure(data.watch)} label="Watch" tone="text-warning" />
+        <Kpi value={figure(data.watch)} label="Worth a look" tone="text-warning" />
         <Divider />
-        <Kpi value={figure(data.regression)} label="Regression" tone="text-destructive" />
+        <Kpi value={figure(data.regression)} label="Getting worse" tone="text-destructive" />
         <Divider />
-        <Kpi value={figure(data.signals_7d)} label="Signals (7 days)" />
+        <Kpi value={figure(data.signals_7d)} label="Tool calls (7 days)" />
       </div>
 
       <CardCounts data={data} />
 
-      {/* Detail lines: the HARNESS run and mode, and what Signals counts */}
+      {/* Detail lines: the weekly check's runs and mode, and what the tool calls count */}
       <div className="space-y-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-2">
           <Sparkles className="w-3 h-3 shrink-0" />
           {harnessDown ? (
-            <span className="text-warning">HARNESS section unavailable</span>
+            <span className="text-warning">The weekly check could not be read</span>
           ) : (
             <>
-              <span>{`Iteration ${figure(data.iteration_count)}`}</span>
+              <span>{`Checks run: ${figure(data.iteration_count)}`}</span>
               <span>{`· Mode ${mode}`}</span>
             </>
           )}
@@ -138,7 +151,7 @@ function SelfLearningFigures({ data }: { data: SelfLearningHealthData }) {
         </div>
         <div className="flex items-center gap-2">
           <Zap className="w-3 h-3 shrink-0" />
-          <span>Signals: this workspace&apos;s tool calls in the last 7 days</span>
+          <span>Tool calls: this workspace&apos;s, over the last 7 days</span>
         </div>
       </div>
     </>
@@ -175,7 +188,7 @@ export function SelfLearningHealthWidget({ className }: SelfLearningHealthWidget
               harnessDown ? 'bg-warning/15 text-warning' : cn('bg-secondary/60', statusTone(status)),
             )}
           >
-            {harnessDown ? 'degraded' : statusWords(status)}
+            {harnessDown ? PARTLY_UNAVAILABLE : statusWords(status)}
           </span>
         )}
       </div>

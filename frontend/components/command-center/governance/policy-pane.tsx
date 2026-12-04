@@ -37,7 +37,12 @@ const RISK_CLASSES = [
   { key: 'destructive', label: 'Destructive' },
 ]
 
-const WINDOWS = ['day', 'month', 'all']
+// PRD-292 §4.7: the budget's window in words; the value sent stays the API's.
+const WINDOWS = [
+  { value: 'day', label: 'Per day' },
+  { value: 'month', label: 'Per month' },
+  { value: 'all', label: 'All time' },
+]
 
 type OverrideValue = '' | 'auto' | 'ask'
 
@@ -142,7 +147,7 @@ export function PolicyPane() {
           <span>
             Agents inherit admin from the workspace owner
             <span className="block text-xs text-muted-foreground">
-              F014 — off by default; when off, admin-only actions require the caller’s own admin role.
+              Off by default. When off, an agent takes an admin-only action only when the person it works for is an admin.
             </span>
           </span>
         </label>
@@ -224,8 +229,8 @@ function BudgetSection() {
             className="rounded border border-border bg-background px-2 py-1"
           >
             {WINDOWS.map((w) => (
-              <option key={w} value={w}>
-                {w}
+              <option key={w.value} value={w.value}>
+                {w.label}
               </option>
             ))}
           </select>

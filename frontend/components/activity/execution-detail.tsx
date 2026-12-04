@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
 import { useExecutePlaybook } from '@/hooks/use-playbook-api'
+import { useCanAct } from '@/components/command-center/use-can-act'
 import type { ActivityFeedItem, ActivityStepProgress } from '@/hooks/use-activity-api'
 
 // ─── Type Config ─────────────────────────────────────────
@@ -297,6 +298,8 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
   const logEntries = generateLogEntries(item)
 
   const executeRecipe = useExecutePlaybook()
+  // PRD-292 §4.10: a viewer reads the run; Re-run and Edit are not drawn.
+  const canAct = useCanAct()
 
   const handleBack = () => {
     if (onClose) {
@@ -483,7 +486,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
 
         {/* Actions */}
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center sm:justify-end gap-2 pt-2 border-t border-border/30">
-          {item.type === 'recipe' && item.source_id && (
+          {canAct && item.type === 'recipe' && item.source_id && (
             <Button
               variant="outline"
               size="sm"
@@ -499,7 +502,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
               Re-run
             </Button>
           )}
-          {(item.type === 'recipe' || item.type === 'routine') && (
+          {canAct && (item.type === 'recipe' || item.type === 'routine') && (
             <Button
               variant="outline"
               size="sm"
