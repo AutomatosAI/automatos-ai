@@ -44,17 +44,26 @@ const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as co
 const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = {
   orchestrator_llm: {
     basic: [...LLM_BASIC],
-    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty', 'timeout_seconds', 'max_retries'],
+    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty'],
   },
   system_llm: {
     basic: [...LLM_BASIC],
-    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty', 'timeout_seconds', 'max_retries'],
+    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty'],
   },
   embeddings: {
     basic: [...EMBEDDINGS_BASIC],
-    order: ['provider', 'model', 'dimensions', 'chunk_size', 'chunk_overlap', 'max_seq_length', 'vector_store_type', 'cache_dir', 'rerank_enabled', 'rerank_model'],
+    order: ['provider', 'model', 'dimensions', 'chunk_size', 'cache_dir', 'rerank_enabled', 'rerank_model'],
   },
 }
+
+// Rows nothing reads: the card never draws them, whatever the server still returns.
+const UNDRAWN_KEYS: ReadonlySet<string> = new Set([
+  'timeout_seconds',
+  'max_retries',
+  'chunk_overlap',
+  'max_seq_length',
+  'vector_store_type',
+])
 
 // PRD-284 US-302: embeddings include Bedrock and S3 Vectors for enterprise.
 // PRD-285: the embeddings provider's options are the ones the backend hands out
@@ -72,8 +81,6 @@ export const EMBEDDING_PROVIDER_OPTIONS = [
   'huggingface_api',
   'disabled',
 ]
-
-export const VECTOR_STORE_OPTIONS = ['pgvector', 's3vectors', 'faiss', 'chroma', 'pinecone', 'weaviate']
 
 interface LLMTierCardProps {
   category: 'orchestrator_llm' | 'system_llm' | 'embeddings'
@@ -205,20 +212,6 @@ function renderField(
     )
   }
 
-  if (setting.key === 'vector_store_type') {
-    return (
-      <SelectField
-        key={id}
-        id={id}
-        labelEl={labelEl}
-        value={value}
-        placeholder="Select vector store"
-        options={VECTOR_STORE_OPTIONS}
-        onChange={onChange}
-      />
-    )
-  }
-
   if (setting.key === 'model') {
     const lockedModels = lockedEmbeddingModel(policy)
     if (lockedModels) {
@@ -324,6 +317,7 @@ export default function LLMTierCard({
       if (!knownKeys.has(s.key)) ordered.push(s)
     })
     ordered.forEach((s) => {
+      if (UNDRAWN_KEYS.has(s.key)) return
       if (modelPurpose && TIER_MODEL_KEYS.has(s.key)) return
       if (config.basic.includes(s.key)) basic.push(s)
       else advanced.push(s)

@@ -8,24 +8,19 @@
 
 import React, { useState, useEffect } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Loader2, Settings, Save, RotateCcw, AlertCircle, Shield, FileText, Palette, BrainCircuit, Mic, Megaphone, ShieldBan } from 'lucide-react'
+import { Loader2, Settings, AlertCircle, Shield, FileText, Palette, BrainCircuit, Mic, Megaphone, ShieldBan } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
   getSettingsByCategory,
-  getSettingsStats,
   bulkUpdateSettings,
   resetSettingsToDefaults,
-  SystemSettingsByCategory,
-  SystemSettingsStats
+  SystemSettingsByCategory
 } from '@/lib/api/system-settings'
 
 // Import individual tab components
-import GeneralSettingsTab from './GeneralSettingsTab'
 import LLMModelsSettingsTab from './LLMModelsSettingsTab'
 import SystemLoggingSettingsTab from './SystemLoggingSettingsTab'
 import APIRateLimitingSettingsTab from './APIRateLimitingSettingsTab'
@@ -43,11 +38,10 @@ interface SystemSettingsTabProps {
 
 export default function SystemSettingsTab({ className }: SystemSettingsTabProps) {
   const [settingsByCategory, setSettingsByCategory] = useState<SystemSettingsByCategory[]>([])
-  const [stats, setStats] = useState<SystemSettingsStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState('general')
+  const [activeTab, setActiveTab] = useState('llm_models')
 
   // Load settings data
   const loadSettings = async () => {
@@ -55,13 +49,9 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
       setLoading(true)
       setError(null)
       
-      const [settingsData, statsData] = await Promise.all([
-        getSettingsByCategory(),
-        getSettingsStats()
-      ])
-      
+      const settingsData = await getSettingsByCategory()
+
       setSettingsByCategory(settingsData)
-      setStats(statsData)
     } catch (err) {
       console.error('Failed to load system settings:', err)
       setError(err instanceof Error ? err.message : 'Failed to load settings')
@@ -109,12 +99,12 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
   }
 
   // Reset settings to defaults
-  const resetToDefaults = async (category?: string) => {
+  const resetToDefaults = async (category: string) => {
     try {
       setSaving(true)
-      
+
       await resetSettingsToDefaults(category)
-      toast.success(category ? `Reset ${category} settings to defaults` : 'Reset all settings to defaults')
+      toast.success(`Reset ${category} settings to defaults`)
       
       // Reload settings
       await loadSettings()
@@ -171,28 +161,11 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
               Manage system-wide configuration settings. These replace environment variables.
             </p>
           </div>
-          
-          {stats && (
-            <div className="flex gap-2">
-              <Badge variant="outline">
-                {stats.total_settings} Settings
-              </Badge>
-              <Badge variant="outline">
-                {stats.categories.general || 0} Categories
-              </Badge>
-              {stats.sensitive_settings > 0 && (
-                <Badge variant="destructive">
-                  {stats.sensitive_settings} Sensitive
-                </Badge>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="w-full justify-start gap-1">
-          <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="llm_models">
             <BrainCircuit className="w-3.5 h-3.5 mr-1 shrink-0" />
             System &amp; Embeddings
@@ -253,15 +226,6 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
           />
         </TabsContent>
 
-        <TabsContent value="general">
-          <GeneralSettingsTab
-            settings={settingsByCategory.find(cat => cat.category === 'general')?.settings || []}
-            onSave={(updates) => saveCategorySettings('general', updates)}
-            saving={saving}
-            onReset={() => resetToDefaults('general')}
-          />
-        </TabsContent>
-
         <TabsContent value="llm_models">
           <LLMModelsSettingsTab
             systemSettings={settingsByCategory.find(cat => cat.category === 'system_llm')?.settings || []}
@@ -293,12 +257,7 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
         </TabsContent>
 
         <TabsContent value="backend_api_keys">
-          <BackendAPIKeysSettingsTab
-            settings={settingsByCategory.find(cat => cat.category === 'backend_api_keys')?.settings || []}
-            onSave={(updates) => saveCategorySettings('backend_api_keys', updates)}
-            saving={saving}
-            onReset={() => resetToDefaults('backend_api_keys')}
-          />
+          <BackendAPIKeysSettingsTab />
         </TabsContent>
 
         <TabsContent value="audit_logs">
@@ -314,33 +273,6 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
         </TabsContent>
 
       </Tabs>
-
-      {/* Global Actions */}
-      <Card className="mt-6">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <RotateCcw className="h-5 w-5" />
-            Global Actions
-          </CardTitle>
-          <CardDescription>
-            Reset all settings to their default values
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button 
-            variant="outline" 
-            onClick={() => resetToDefaults()}
-            disabled={saving}
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin mr-2" />
-            ) : (
-              <RotateCcw className="h-4 w-4 mr-2" />
-            )}
-            Reset All Settings to Defaults
-          </Button>
-        </CardContent>
-      </Card>
     </div>
   )
 }
