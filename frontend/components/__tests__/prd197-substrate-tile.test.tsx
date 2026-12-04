@@ -61,7 +61,9 @@ describe('PRD-197 S4 — RETRIEVAL substrate tile', () => {
     const { getByText } = await renderStrip()
     expect(getByText('RETRIEVAL')).toBeTruthy()
     expect(getByText('3/3')).toBeTruthy()
-    expect(getByText('all seams green · 24h')).toBeTruthy()
+    // PRD-292 §4.9: the card says its window (24h) after its line, as every card with a window of its own does.
+    const line = getByText('all seams green')
+    expect(line.textContent).toBe('all seams green · 24h')
   })
 
   it('renders degraded: the degraded seam is named', async () => {

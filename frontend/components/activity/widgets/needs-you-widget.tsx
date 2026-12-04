@@ -35,8 +35,10 @@ import { cn } from '@/lib/utils'
 import { QUESTIONS_HREF, missionHref, ticketHref } from '@/lib/ticket-links'
 import { numberedTitle } from '@/components/activity/board/ticket-kind'
 import { RowStatusLabel } from '@/components/proactive/row-status'
+import { NO_RETRY, useCanAct } from '@/components/command-center/use-can-act'
 import type { RetryTarget } from '@/components/proactive/use-row-retry'
 import type { RowStatus } from '@/lib/proactive/types'
+import { NotLoadedDash } from './widget-read-state'
 
 export function formatAge(iso: string | null | undefined): string {
   if (!iso) return ''
@@ -182,6 +184,8 @@ const linkClass = 'text-[10px] text-muted-foreground underline-offset-2 hover:te
 
 /** A row opens the thing itself; its status, next step and Try again sit under it, outside the link. */
 function NeedsYouRow({ row, icon: Icon }: { row: ShownRow; icon: LucideIcon }) {
+  // PRD-292 §4.10: a viewer sees where the row stands, never Try again.
+  const target = useCanAct() ? row.target : NO_RETRY
   return (
     <div className={rowClass}>
       <Link href={row.href as any} className="block">
@@ -191,7 +195,7 @@ function NeedsYouRow({ row, icon: Icon }: { row: ShownRow; icon: LucideIcon }) {
         </div>
         {row.meta && <div className="pl-5 text-[10px] text-muted-foreground">{row.meta}</div>}
       </Link>
-      <RowStatusLabel row={row.status} target={row.target} title={row.title} className="mt-1 pl-5" />
+      <RowStatusLabel row={row.status} target={target} title={row.title} className="mt-1 pl-5" />
     </div>
   )
 }
@@ -240,19 +244,31 @@ interface NeedsYouWidgetProps {
   className?: string
 }
 
+/** The header's icon tone: muted when the list failed (PRD-292 US-205), never the healthy green. */
+function headerTone(failed: boolean, total: number): string {
+  if (failed) return 'text-muted-foreground'
+  return total > 0 ? 'text-warning' : 'text-success'
+}
+
 export function NeedsYouWidget({ className }: NeedsYouWidgetProps) {
   const query = useNeedsYou()
   const total = query.data?.total ?? 0
+  // F207: the body says the list could not be loaded on any error; the header agrees with it.
+  const failed = query.isError === true
 
   return (
     <div className={cn('h-full flex flex-col', className)}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
         <div className="flex items-center gap-2">
-          <AlertTriangle className={cn('w-4 h-4', total > 0 ? 'text-warning' : 'text-success')} />
+          <AlertTriangle className={cn('w-4 h-4', headerTone(failed, total))} />
           <h3 className="text-sm font-semibold">Needs you</h3>
         </div>
-        {total > 0 && (
-          <span className="text-xs bg-warning/15 text-warning px-1.5 py-0.5 rounded-full font-medium">{total} waiting</span>
+        {failed ? (
+          <NotLoadedDash />
+        ) : (
+          total > 0 && (
+            <span className="text-xs bg-warning/15 text-warning px-1.5 py-0.5 rounded-full font-medium">{total} waiting</span>
+          )
         )}
       </div>
 

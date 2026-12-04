@@ -36,6 +36,11 @@ vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { g
 vi.mock('@/hooks/use-heartbeats-api', () => ({ useHeartbeats: () => ({ data: { heartbeats: [] } }) }))
 vi.mock('@/hooks/use-unified-analytics', () => ({ useCostAnalyticsUnified: () => ({ data: undefined }) }))
 vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's period, Refresh and read-only line (prd292-shell-head.test.tsx). The number strips stay
+// real (numbers-fold.tsx draws StatsStrip), so ATTENTION is read where the page draws it.
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 vi.mock('../calendar-tab', () => ({ CalendarTab: () => <div>calendar</div> }))

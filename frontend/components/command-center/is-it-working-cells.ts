@@ -1,0 +1,258 @@
+/**
+ * PRD-142 Wave 0 onwards — the cards of the "is it working?" strip (`is-it-working-strip.tsx`), built from its reads.
+ * Honest zero and pending states: a card shows "—" rather than fabricate a signal (PRD-185 S12 ACTIVATION, SLOs and
+ * DELIVERABLES; PRD-189 S2 COMMERCE; PRD-196 S3 POLICY PLANE; PRD-197 S4 RETRIEVAL).
+ *
+ * PRD-292:
+ * - §4.7: a read that failed (these reads are for workspace admins; anyone else is refused) is a muted dash, never a
+ *   0 and never a healthy colour. POLICY PLANE already said "admin only" for a refused read and still does.
+ * - §4.8: MISSIONS opens Assignments' Missions, ERRORS opens Activity's failed items, DELIVERABLES opens Deliverables,
+ *   POLICY PLANE opens Governance. The others have no page of their own and are not links.
+ * - §4.9: ERRORS and WIDGET are counts over a window and follow the page's period. SLOs and RETRIEVAL are health checks
+ *   over a fixed day ("24h"). ACTIVATION and MISSIONS are totals since the start ("all time"). DELIVERABLES,
+ *   PRIMITIVES, COMMERCE and POLICY PLANE are states read now ("now").
+ */
+import type {
+  CommerceIntegrityMetric,
+  DeliverableFreshnessMetric,
+  ErrorsBySubsystemMetric,
+  GovernanceStatus,
+  MissionSuccessRateMetric,
+  PrimitiveHealthMetric,
+  SlosMetric,
+  SubstrateHealthMetric,
+  WidgetEngagementMetric,
+  WorkspaceActivationMetric,
+} from '@/lib/api-client'
+import { NUMBER_CARD_HREFS, errorsHref } from '@/lib/command-center/number-links'
+import type { CommandCenterPeriod } from '@/lib/command-center/period'
+
+import { ALL_TIME, DASH, FOLLOWS_PERIOD, LAST_DAY, NOW, unlessFailed, type CardRead, type NumberCell } from './number-card'
+import type { SparklineTone } from './sparkline'
+
+export interface HealthReads {
+  readonly activation: CardRead<WorkspaceActivationMetric>
+  readonly mission: CardRead<MissionSuccessRateMetric>
+  readonly errors: CardRead<ErrorsBySubsystemMetric>
+  readonly widget: CardRead<WidgetEngagementMetric>
+  readonly slos: CardRead<SlosMetric>
+  readonly fresh: CardRead<DeliverableFreshnessMetric>
+  readonly commerce: CardRead<CommerceIntegrityMetric>
+  readonly primitives: CardRead<PrimitiveHealthMetric>
+  readonly substrate: CardRead<SubstrateHealthMetric>
+  readonly governance: CardRead<GovernanceStatus>
+}
+
+type Status = 'green' | 'degraded' | 'down' | 'unknown'
+const HOUR_SECONDS = 3600
+const HOURS_SHOWN_AS_HOURS = 48
+const HOURS_PER_DAY = 24
+
+/** Counts by status, for the primitives and the retrieval seams. */
+function statusCounts(items: ReadonlyArray<{ status: Status }>) {
+  const count = (status: Status) => items.filter((item) => item.status === status).length
+  return {
+    total: items.length,
+    known: items.length - count('unknown'),
+    green: count('green'),
+    degraded: count('degraded'),
+    down: count('down'),
+  }
+}
+
+function rollupTone(counts: ReturnType<typeof statusCounts>): SparklineTone {
+  if (counts.down > 0) return 'err'
+  if (counts.degraded > 0) return 'warn'
+  return counts.known > 0 ? 'ok' : 'muted'
+}
+
+/** "N unmeasured" when some are not measured yet. */
+function unmeasured(counts: ReturnType<typeof statusCounts>): string | null {
+  return counts.known < counts.total ? `${counts.total - counts.known} unmeasured` : null
+}
+
+function joined(parts: ReadonlyArray<string | null>): string {
+  return parts.filter(Boolean).join(' · ')
+}
+
+function activationCell(read: HealthReads['activation']): NumberCell {
+  const data = read.data
+  return unlessFailed(read, {
+    label: 'ACTIVATION',
+    value: data && data.completed_missions > 0 ? String(data.completed_missions) : DASH,
+    tone: data?.activated ? 'ok' : 'muted',
+    delta: data?.activated ? 'reached first value' : 'awaiting first value',
+    window: ALL_TIME,
+  })
+}
+
+function missionsCell(read: HealthReads['mission']): NumberCell {
+  const total = read.data?.total_executions ?? 0
+  const pct = total > 0 ? Math.round(read.data?.value ?? 0) : 0
+  return unlessFailed(read, {
+    label: 'MISSIONS',
+    value: total > 0 ? `${pct}%` : DASH,
+    tone: total > 0 ? 'ok' : 'muted',
+    delta: total > 0 ? `${read.data?.successful_executions ?? 0}/${total} ok` : 'no missions yet',
+    window: ALL_TIME,
+    href: NUMBER_CARD_HREFS.missions,
+  })
+}
+
+function errorsCell(read: HealthReads['errors'], period: CommandCenterPeriod): NumberCell {
+  const total = read.data?.total ?? 0
+  const worst = [...(read.data?.by_subsystem ?? [])].sort((a, b) => b.count - a.count)[0]
+  return unlessFailed(read, {
+    label: 'ERRORS',
+    value: String(total),
+    tone: total > 0 ? 'err' : 'ok',
+    delta: total > 0 && worst ? `${worst.subsystem} (${worst.count})` : 'none',
+    window: FOLLOWS_PERIOD,
+    href: errorsHref(period),
+  })
+}
+
+function sloDelta(slos: SlosMetric['slos'], measured: number): string {
+  const breached = slos.find((s) => s.meets_target === false)
+  if (measured === 0) return 'awaiting data'
+  return breached ? `${breached.sli.replace(/_/g, ' ')} off target` : 'all met'
+}
+
+function slosCell(read: HealthReads['slos']): NumberCell {
+  const slos = read.data?.slos ?? []
+  const measured = slos.filter((s) => s.meets_target !== null).length
+  const breached = slos.some((s) => s.meets_target === false)
+  const quiet: SparklineTone = measured > 0 ? 'ok' : 'muted'
+  return unlessFailed(read, {
+    label: 'SLOs',
+    value: measured > 0 ? `${slos.filter((s) => s.meets_target === true).length}/${slos.length}` : DASH,
+    tone: breached ? 'err' : quiet,
+    delta: sloDelta(slos, measured),
+    window: LAST_DAY,
+  })
+}
+
+/** How long ago the last Deliverable was produced: "<1h", "5h", "3d", or a dash when never. */
+function freshnessLabel(hours: number | null): string {
+  if (hours == null) return DASH
+  if (hours < 1) return '<1h'
+  return hours < HOURS_SHOWN_AS_HOURS ? `${hours}h` : `${Math.floor(hours / HOURS_PER_DAY)}d`
+}
+
+function deliverablesCell(read: HealthReads['fresh']): NumberCell {
+  const total = read.data?.total ?? 0
+  const age = read.data?.age_seconds ?? null
+  const hours = age != null ? Math.floor(age / HOUR_SECONDS) : null
+  const stale = hours != null && hours >= HOURS_SHOWN_AS_HOURS
+  const produced: SparklineTone = stale ? 'warn' : 'ok'
+  return unlessFailed(read, {
+    label: 'DELIVERABLES',
+    value: total > 0 ? freshnessLabel(hours) : DASH,
+    tone: total === 0 ? 'muted' : produced,
+    delta: total > 0 ? `${total} total · last output` : 'none produced yet',
+    window: NOW,
+    href: NUMBER_CARD_HREFS.deliverables,
+  })
+}
+
+function commerceDelta(data: CommerceIntegrityMetric): string {
+  if (data.ok === false) {
+    return `cross-sell: ${data.present_fbt_edges} live · last computed ${data.reported_fbt_edges}`
+  }
+  return data.reported_fbt_edges != null
+    ? `cross-sell: ${data.present_fbt_edges} pairs live · in sync`
+    : 'no orders sync yet'
+}
+
+/** COMMERCE exists only for a workspace with a commerce sync history; any other keeps the strip without it. */
+function commerceCell(read: HealthReads['commerce']): NumberCell | null {
+  const data = read.data
+  if (!data?.synced) return null
+  const live: SparklineTone = (data.present_fbt_edges ?? 0) > 0 ? 'ok' : 'muted'
+  return {
+    label: 'COMMERCE',
+    value: data.present_fbt_edges != null ? String(data.present_fbt_edges) : DASH,
+    tone: data.ok === false ? 'err' : live,
+    delta: commerceDelta(data),
+    window: NOW,
+  }
+}
+
+function widgetCell(read: HealthReads['widget']): NumberCell {
+  const sessions = read.data?.sessions ?? 0
+  const events = read.data?.by_event_type?.reduce((sum, ev) => sum + ev.count, 0) ?? 0
+  return unlessFailed(read, {
+    label: 'WIDGET',
+    value: String(sessions),
+    tone: sessions > 0 ? 'info' : 'muted',
+    delta: sessions > 0 ? `${events} events` : DASH,
+    window: FOLLOWS_PERIOD,
+  })
+}
+
+function primitivesCell(read: HealthReads['primitives']): NumberCell {
+  const counts = statusCounts(read.data?.primitives ?? [])
+  const worst = counts.down > 0 ? `${counts.down} down` : counts.degraded > 0 ? `${counts.degraded} degraded` : 'all green'
+  return unlessFailed(read, {
+    label: 'PRIMITIVES',
+    value: counts.known > 0 ? `${counts.green}/${counts.total}` : DASH,
+    tone: rollupTone(counts),
+    delta: counts.known === 0 ? 'awaiting checks' : joined([worst, unmeasured(counts)]),
+    window: NOW,
+  })
+}
+
+function retrievalHeadline(seams: SubstrateHealthMetric['seams'], counts: ReturnType<typeof statusCounts>): string {
+  const down = seams.find((s) => s.status === 'down')
+  if (down) return `${down.seam} down`
+  const degraded = seams.find((s) => s.status === 'degraded')
+  if (degraded) return `${degraded.seam} degraded`
+  return counts.known === counts.total ? 'all seams green' : `${counts.green} green`
+}
+
+/** RETRIEVAL: per-seam substrate health (documents / memory / field); no searches is "awaiting searches", never green. */
+function retrievalCell(read: HealthReads['substrate']): NumberCell {
+  const seams = read.data?.seams ?? []
+  const counts = statusCounts(seams)
+  return unlessFailed(read, {
+    label: 'RETRIEVAL',
+    value: counts.known > 0 ? `${counts.green}/${counts.total}` : DASH,
+    tone: rollupTone(counts),
+    delta: counts.known === 0 ? 'awaiting searches' : joined([retrievalHeadline(seams, counts), unmeasured(counts)]),
+    window: LAST_DAY,
+  })
+}
+
+/**
+ * POLICY PLANE: is governance enforcing? OFF is shown loudly (the plane ships off) so an operator is never falsely
+ * reassured. No answer (not a workspace admin, or loading) is a muted dash.
+ */
+function policyPlaneCell(read: HealthReads['governance']): NumberCell {
+  const enforcing = read.data?.policy_plane?.enforcing ?? null
+  const state: SparklineTone = enforcing ? 'ok' : 'warn'
+  return {
+    label: 'POLICY PLANE',
+    value: enforcing == null ? DASH : enforcing ? 'ON' : 'OFF',
+    tone: enforcing == null ? 'muted' : state,
+    delta: enforcing == null ? 'admin only' : enforcing ? 'enforcing' : 'not enforcing yet',
+    window: NOW,
+    href: NUMBER_CARD_HREFS.policyPlane,
+  }
+}
+
+/** The strip's cards, in order; COMMERCE only where the workspace has synced commerce. */
+export function healthCells(reads: HealthReads, period: CommandCenterPeriod): NumberCell[] {
+  const commerce = commerceCell(reads.commerce)
+  return [
+    activationCell(reads.activation),
+    missionsCell(reads.mission),
+    errorsCell(reads.errors, period),
+    slosCell(reads.slos),
+    deliverablesCell(reads.fresh),
+    ...(commerce ? [commerce] : []),
+    widgetCell(reads.widget),
+    primitivesCell(reads.primitives),
+    retrievalCell(reads.substrate),
+    policyPlaneCell(reads.governance),
+  ]
+}

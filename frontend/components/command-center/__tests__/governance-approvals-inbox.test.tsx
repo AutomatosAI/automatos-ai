@@ -261,6 +261,7 @@ describe('ApprovalsInbox — a refused click says why (P256-FIX-N17-3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to grant grant 2607'))
+    // PRD-292 §4.7: the card's own line names what it would have allowed, never the grant's row number.
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not allow: Gmail send'))
   })
 })

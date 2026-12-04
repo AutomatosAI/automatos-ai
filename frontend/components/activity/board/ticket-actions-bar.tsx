@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { discussHref } from '@/lib/discussion'
 import { missionHref } from '@/lib/ticket-links'
 import type { BoardTask } from '@/types/board'
+import { useCanAct } from '@/components/command-center/use-can-act'
 import { CardKnowledgeButton, offersKnowledge } from './card-knowledge-button'
 import { canAssign, canCancel, isMissionTicket, whoStopped } from './ticket-actions'
 import { useAgentChoices, useTicketActions } from './ticket-actions-menu'
@@ -21,6 +22,7 @@ import { useAgentChoices, useTicketActions } from './ticket-actions-menu'
 export function TicketActionsBar({ task }: { task: BoardTask }) {
   const agents = useAgentChoices()
   const actions = useTicketActions(task)
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer gets Discuss and the links, not Assign or Cancel
   if (isMissionTicket(task)) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="ticket-actions">
@@ -37,7 +39,7 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
   }
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="ticket-actions">
-      {canAssign(task) && (
+      {canAct && canAssign(task) && (
         <select
           aria-label="Assign to an agent"
           className="h-8 rounded-md border border-border bg-background px-2 text-xs"
@@ -54,7 +56,7 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
           ))}
         </select>
       )}
-      {canCancel(task) && (
+      {canAct && canCancel(task) && (
         <Button size="sm" variant="outline" className="h-8 text-xs" disabled={actions.busy} onClick={actions.cancelIt}>
           <XCircle className="w-3.5 h-3.5 mr-1.5" /> Cancel ticket
         </Button>

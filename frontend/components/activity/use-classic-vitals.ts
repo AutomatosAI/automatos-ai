@@ -64,6 +64,16 @@ function widgetItem(widget: Widget): StatItem {
   }
 }
 
+/** The card as a failed read shows it (PRD-292 §4.7): a muted dash, never a 0 or a healthy colour. */
+export function failedVital(item: StatItem): StatItem {
+  return { ...item, value: '—', change: 'Not available', iconColor: 'text-muted-foreground' }
+}
+
+/** `item`, or its failed form when its read failed with nothing to show. */
+function unlessFailed(read: { isError: boolean; data?: unknown }, item: StatItem): StatItem {
+  return read.isError && read.data === undefined ? failedVital(item) : item
+}
+
 const PRIMITIVES_ITEM: StatItem = {
   label: 'Per-primitive health',
   value: '—',
@@ -76,12 +86,18 @@ const PRIMITIVES_ITEM: StatItem = {
  * PRD-142 Wave 0 (US-007) — "Is it working?" workspace vitals over the real measurement endpoints (ws_router,
  * matching is-it-working-strip.tsx), the Classic Command Center's second row of number cards. Per-primitive health
  * (US-006) has no honest data source yet and renders as an explicit placeholder. Moved out of activity-page.tsx
- * unchanged (PRD-292), so the page stays within the component size limit.
+ * (PRD-292), so the page stays within the component size limit; a failed read shows a muted dash (§4.7).
  */
 export function useClassicVitals(): StatItem[] {
-  const { data: activation } = useWorkspaceActivation()
-  const { data: mission } = useMissionSuccessRate()
-  const { data: errors } = useErrorsBySubsystem('24h')
-  const { data: widget } = useWidgetEngagement('7d')
-  return [activationItem(activation), missionItem(mission), errorsItem(errors), widgetItem(widget), PRIMITIVES_ITEM]
+  const activation = useWorkspaceActivation()
+  const mission = useMissionSuccessRate()
+  const errors = useErrorsBySubsystem('24h')
+  const widget = useWidgetEngagement('7d')
+  return [
+    unlessFailed(activation, activationItem(activation.data)),
+    unlessFailed(mission, missionItem(mission.data)),
+    unlessFailed(errors, errorsItem(errors.data)),
+    unlessFailed(widget, widgetItem(widget.data)),
+    PRIMITIVES_ITEM,
+  ]
 }

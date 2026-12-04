@@ -34,6 +34,11 @@ vi.mock('@/hooks/use-activity-api', () => ({ useActivityStats: () => ({ data: un
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 4 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 2 } }) }))
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [{ id: 1 }] } }) }))
+// The open questions are counted for a role that answers them (use-section-counts.ts).
+vi.mock('@/components/workspace-provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/workspace-provider')>()),
+  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: 'admin' }, isLoading: false, canEdit: true }),
+}))
 vi.mock('@/components/proactive/command-center-read', () => ({ CommandCenterRead: () => <div data-testid="body-summary" /> }))
 vi.mock('../activity-feed', () => ({ ActivityFeed: () => <div data-testid="body-activity" /> }))
 vi.mock('@/components/command-center/calendar-tab', () => ({ CalendarTab: () => <div data-testid="body-calendar" /> }))
@@ -42,6 +47,14 @@ vi.mock('@/components/command-center/questions-tab', () => ({ QuestionsTab: () =
 vi.mock('@/components/command-center/governance-tab', () => ({
   GovernanceTab: ({ variant }: { variant?: string }) => <div data-testid="body-governance">{variant}</div>,
 }))
+// PRD-292 Wave 2: the head's period, Refresh and read-only line (prd292-classic-head.test.tsx covers them).
+vi.mock('@/components/command-center/use-command-center-period', () => ({
+  useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }),
+}))
+vi.mock('@/components/command-center/use-page-refresh', () => ({
+  usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }),
+}))
+vi.mock('@/components/command-center/viewer-notice', () => ({ ViewerNotice: () => null }))
 
 import { ActivityPage } from '../activity-page'
 

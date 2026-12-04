@@ -26,9 +26,12 @@ import { Button } from '@/components/ui/button'
 import { questionMarkdownComponents } from '@/components/chatbot/markdown-components'
 import { useAnswerQuestion, useDenyApproval } from '@/hooks/use-approval-grants'
 import type { ApprovalGrant } from '@/lib/api-client'
-import { agentLabel, ticketLabel } from '@/lib/grant-owner'
+import { agentLabel } from '@/lib/grant-owner'
 import { questionTicketId, ticketHref } from '@/lib/ticket-links'
 import { CardActions, CARD_ACTION_BUTTON, CARD_ACTION_ICON } from './card-actions'
+import { boardStatusWord } from '@/components/activity/board-status-word'
+import { grantSubject } from './governance/grant-words'
+import { useCanAct } from './use-can-act'
 
 const DISMISS_HINT = 'Answer "use your judgment" to unblock instead.'
 
@@ -43,25 +46,22 @@ function askerLabel(q: ApprovalGrant): string {
   return agentLabel(q.owner, q.asked_by_agent_id)
 }
 
-function subjectLabel(q: ApprovalGrant): string {
-  // F091-E1: the ticket by number and title, not "board_task:612"
-  return ticketLabel(q.owner) ?? `${q.subject_type}:${q.subject_id}`
-}
-
 /** Who asked, and the subject it blocks; inside that ticket, only who asked. */
 function QuestionHeader({ q, inTicket }: { q: ApprovalGrant; inTicket: boolean }) {
   const href = subjectHref(q)
+  // F091-E1, PRD-292 §4.7: the ticket by number and title; never "board_task:612", even with no title
+  const subject = inTicket ? null : grantSubject(q)
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
       <Bot className="h-3.5 w-3.5 shrink-0" />
       <span className="font-medium text-foreground">{askerLabel(q)}</span>
-      {!inTicket && <span aria-hidden>·</span>}
-      {!inTicket && href && (
+      {subject && <span aria-hidden>·</span>}
+      {subject && href && (
         <Link href={href as any} className="truncate underline-offset-2 hover:underline">
-          {subjectLabel(q)}
+          {subject}
         </Link>
       )}
-      {!inTicket && !href && <span className="truncate">{subjectLabel(q)}</span>}
+      {subject && !href && <span className="truncate">{subject}</span>}
     </div>
   )
 }
@@ -81,7 +81,7 @@ function BlockedCascade({ cascade }: { cascade: ApprovalGrant['cascade'] }) {
           <li key={t.id} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <CornerDownRight className="h-3 w-3 shrink-0" />
             <span className="truncate">{t.title}</span>
-            <span className="shrink-0 opacity-70">· {t.status}</span>
+            <span className="shrink-0 opacity-70">· {boardStatusWord({ board_status: t.status }) ?? t.status.replace(/_/g, ' ')}</span>
           </li>
         ))}
       </ul>
@@ -96,6 +96,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
   const [text, setText] = useState('')
   const [showFreeText, setShowFreeText] = useState(!Array.isArray(q.options) || q.options.length === 0)
   const [resolved, setResolved] = useState<null | 'answered' | 'dismissed'>(null)
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the question; the answer box and buttons are not drawn
   const busy = answerMut.isLoading || dismissMut.isLoading
 
   const submit = async (payload: { answer_text?: string; option?: string }) => {
@@ -146,7 +147,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
         >
           Dismissed — the subject stays blocked and the asker may re-ask. {DISMISS_HINT}
         </p>
-      ) : (
+      ) : canAct && (
         <div className="flex flex-col gap-2">
           {/* When the ask carries options — an allow/deny hold — the chips ARE
               the answer, so they are the primary control. Night 1: the biggest

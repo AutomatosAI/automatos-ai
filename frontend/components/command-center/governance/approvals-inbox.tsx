@@ -32,7 +32,9 @@ import {
   useUpdateMissionPlan,
 } from '@/hooks/use-missions-api'
 import type { ApprovalGrant } from '@/lib/api-client'
-import { ownerLine } from '@/lib/grant-owner'
+import { ownerLine, ticketLabel } from '@/lib/grant-owner'
+import { useCanAct } from '../use-can-act'
+import { decisionFailedLine, decisionLine, grantAction, grantSubject } from './grant-words'
 import { grantsLoadErrorLine } from '@/lib/grant-refusal'
 import { executedOutcomeLine, executedResultOf, refusedClickLine } from '@/lib/grant-outcome'
 import type { MissionResponse } from '@/types/missions'
@@ -62,39 +64,46 @@ function statusTone(status: string): string {
   }
 }
 
-/** One grant with its decision buttons; a ticket shows its own (PRD-252 R1, ticket-approvals.tsx). */
+/**
+ * One grant with its decision buttons; a ticket shows its own (PRD-252 R1, ticket-approvals.tsx). PRD-292 §4.7: it
+ * names what it allows and its ticket by number and title, never `subject_type:id`; §4.10: a viewer reads it, and
+ * Grant, Deny and Revoke are not drawn.
+ */
 export function GrantCard({ grant }: { grant: ApprovalGrant }) {
   const grantMut = useGrantApproval()
   const denyMut = useDenyApproval()
   const revokeMut = useRevokeApproval()
+  const canAct = useCanAct()
   const busy = grantMut.isLoading || denyMut.isLoading || revokeMut.isLoading
 
   const act = async (
     mut: { mutateAsync: (id: number) => Promise<unknown> },
-    verb: string,
+    decision: 'granted' | 'denied' | 'revoked',
   ) => {
     try {
       const res = await mut.mutateAsync(grant.id)
       // P256-FIX-N17-2 (F444): a yes whose call failed says so, never "granted".
       const executed = mut === grantMut ? executedResultOf(res) : undefined
       if (executed?.success === false) toast.error(executedOutcomeLine(executed))
-      else toast.success(`Grant ${grant.id} ${verb}`)
+      else toast.success(decisionLine(grant, decision))
     } catch (err) {
       // P256-FIX-N17-3 (F439): an expired or replaced card says so, in the server's words.
-      toast.error(refusedClickLine(err, `Failed to ${verb.replace(/ed$/, '')} grant ${grant.id}`))
+      toast.error(refusedClickLine(err, decisionFailedLine(grant, decision)))
     }
   }
 
   const oversight = grant.oversight
   const cost = grant.estimated_cost_usd
+  // The owner line names the ticket when the server sent it; the subject names one it did not.
+  const subject = ticketLabel(grant.owner) ? null : grantSubject(grant)
 
   return (
     <div className="flex flex-col gap-2 rounded border border-border bg-background/50 p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium truncate">
-            {grant.tool_name || grant.subject_type}
-            <span className="text-xs text-muted-foreground"> · {grant.subject_type}:{grant.subject_id}</span>
+            {grantAction(grant)}
+            {subject && <span className="text-xs text-muted-foreground"> · {subject}</span>}
           </p>
           {ownerLine(grant.owner) && (
             <p className="text-xs text-muted-foreground mt-0.5 truncate">{ownerLine(grant.owner)}</p>
@@ -123,7 +132,7 @@ export function GrantCard({ grant }: { grant: ApprovalGrant }) {
         <p className="text-xs whitespace-pre-line break-words">{grant.question_md}</p>
       ) : grant.reason && <p className="text-xs text-muted-foreground">{grant.reason}</p>}
 
-      {grant.status === PENDING && (
+      {canAct && grant.status === PENDING && (
         <CardActions>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(denyMut, 'denied')} className={CARD_ACTION_BUTTON}>
             <X className={CARD_ACTION_ICON} /> Deny
@@ -133,7 +142,7 @@ export function GrantCard({ grant }: { grant: ApprovalGrant }) {
           </Button>
         </CardActions>
       )}
-      {grant.status === 'granted' && (
+      {canAct && grant.status === 'granted' && (
         <CardActions>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(revokeMut, 'revoked')} className={CARD_ACTION_BUTTON}>
             <Ban className={CARD_ACTION_ICON} /> Revoke
@@ -179,6 +188,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
   const approve = useApproveMission()
   const reject = useRejectMission()
   const updatePlan = useUpdateMissionPlan()
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the plan; Approve, Edit and Reject are not drawn
   const [editing, setEditing] = useState(false)
   const busy = approve.isLoading || reject.isLoading || updatePlan.isLoading
 
@@ -225,7 +235,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         <div className="min-w-0">
           <p className="text-sm font-medium truncate">
             {mission.goal || 'Mission'}
-            <span className="text-xs text-muted-foreground"> · mission</span>
+            <span className="text-xs text-muted-foreground"> · Mission</span>
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
             Requested {whenLabel(mission.created_at)}
@@ -267,7 +277,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         </ol>
       )}
 
-      <CardActions>
+      {canAct && <CardActions>
         <Button size="sm" variant="outline" disabled={busy} onClick={handleReject} className={CARD_ACTION_BUTTON}>
           <X className={CARD_ACTION_ICON} /> Reject
         </Button>
@@ -277,7 +287,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         <Button size="sm" disabled={busy} onClick={handleApprove} className={CARD_ACTION_BUTTON}>
           <Check className={CARD_ACTION_ICON} /> Approve
         </Button>
-      </CardActions>
+      </CardActions>}
     </div>
   )
 }

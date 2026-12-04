@@ -22,7 +22,8 @@ describe('Classic Command Centre sections', () => {
     expect(page).not.toContain('FilterTabs')
     expect(page).not.toContain("useState('summary')")
     expect(row).toContain('COMMAND_CENTER_SECTIONS.map(')
-    expect(row).toContain('href={sectionHref(section)}')
+    // PRD-292 §4.9 (D8): each section's link keeps the period on screen.
+    expect(row).toContain('href={sectionHrefKeepingPeriod(section, period)}')
   })
 
   it('draws a body for each of the seven sections, Activity in place of Feed and History', () => {

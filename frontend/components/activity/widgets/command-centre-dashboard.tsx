@@ -42,19 +42,34 @@ interface WidgetDef {
   icon: ReactNode
   defaultVisible: boolean
   size: WidgetSize
+  /** The widget's minimum height; every widget shares WIDGET_MAX_HEIGHT. */
   height: string
 }
 
+/**
+ * PRD-292 §4.6 (US-202, D6): one maximum height for every Summary widget. A widget with more than fits scrolls inside
+ * its own body, under a header that stays put, so a long list (Needs you) never pushes the widgets under it out of
+ * sight. A widget shorter than this is as tall as its content (never less than its minimum).
+ */
+export const WIDGET_MAX_HEIGHT = 'max-h-[480px]'
+/**
+ * The card is a column whose one child, the widget, starts at its content's height, may shrink to the card
+ * (`min-h-0`) and grows to its minimum (`grow`); the widget's own body (`flex-1 overflow-y-auto`) is what scrolls.
+ * The drag handle and the width buttons are absolutely placed, so they are not laid out in the column.
+ */
+const WIDGET_FRAME = 'flex flex-col [&>*]:min-h-0 [&>*]:grow'
+
 const WIDGET_REGISTRY: WidgetDef[] = [
-  // PRD-244 review batch 2 (Gerard, 2026-09-17): six widgets by default, each
-  // the one place for its family; the rest opt-in under Customize.
+  // PRD-244 review batch 2 (Gerard, 2026-09-17): each widget the one place for its family; the rest opt-in under
+  // Customize. PRD-292 D10: Summary opens with Needs you, Activity, Schedule and Agent Reports; Board at a glance
+  // and Cost Tracker are behind Customize. A layout a person saved keeps what it shows (it stores `hidden`).
   { id: 'needs-you',         label: 'Needs you',          icon: <AlertTriangle className="w-3.5 h-3.5" />, defaultVisible: true,  size: 'half',  height: 'min-h-[320px]' },
   { id: 'activity',          label: 'Activity',           icon: <Activity className="w-3.5 h-3.5" />,      defaultVisible: true,  size: 'half',  height: 'min-h-[320px]' },
-  { id: 'board-glance',      label: 'Board at a glance',  icon: <PieChartIcon className="w-3.5 h-3.5" />,  defaultVisible: true,  size: 'full',  height: 'min-h-[320px]' },
+  { id: 'board-glance',      label: 'Board at a glance',  icon: <PieChartIcon className="w-3.5 h-3.5" />,  defaultVisible: false, size: 'full',  height: 'min-h-[320px]' },
   { id: 'schedule',          label: 'Schedule',           icon: <Calendar className="w-3.5 h-3.5" />,      defaultVisible: true,  size: 'half',  height: 'min-h-[320px]' },
   { id: 'agent-reports',     label: 'Agent Reports',      icon: <FileText className="w-3.5 h-3.5" />,      defaultVisible: true,  size: 'half',  height: 'min-h-[320px]' },
   // Cost over time benefits from chart width — full row.
-  { id: 'cost-tracker',      label: 'Cost Tracker',       icon: <DollarSign className="w-3.5 h-3.5" />,    defaultVisible: true,  size: 'full',  height: 'min-h-[320px]' },
+  { id: 'cost-tracker',      label: 'Cost Tracker',       icon: <DollarSign className="w-3.5 h-3.5" />,    defaultVisible: false, size: 'full',  height: 'min-h-[320px]' },
   // Opt-in: these live on Analytics / Agents / Assignments in full.
   { id: 'agent-performance', label: 'Agent Performance',  icon: <TrendingUp className="w-3.5 h-3.5" />,    defaultVisible: false, size: 'half',  height: 'min-h-[320px]' },
   { id: 'playbook-metrics',  label: 'Playbook Metrics',   icon: <BookOpen className="w-3.5 h-3.5" />,      defaultVisible: false, size: 'half',  height: 'min-h-[280px]' },
@@ -73,6 +88,9 @@ const KPI_WIDGET_IDS = new Set(['cost-tracker', 'agent-performance', 'playbook-m
 // v5 (PRD-244 review batch 2): the widget set changed — eight widgets became
 // three and six are visible by default — so saved v4 layouts are not read;
 // every browser starts from the new defaults once and customises from there.
+// PRD-292 D10 changed only the defaults, so the key stays: a saved layout stores
+// what it hides and keeps showing what it showed; a browser with none gets the
+// new default.
 const STORAGE_KEY = 'automatos:command-centre-v5'
 
 interface DashboardState {
@@ -105,21 +123,23 @@ interface WidgetBodyProps {
   widgetId: string
   period: string
   kpiEnabled: boolean
-  onViewAllActivity?: () => void
-  onViewCalendar?: () => void
 }
 
-/** One widget by its registry id. Needs you has no period (F246). */
-function WidgetBody({ widgetId, period, kpiEnabled, onViewAllActivity, onViewCalendar }: WidgetBodyProps) {
+/**
+ * One widget by its registry id. Needs you has no period (F246). PRD-292 §4.7 (US-204): each widget links to the
+ * section it names itself, from the section addresses (Activity → Activity, Board at a glance → Board, Schedule →
+ * Calendar), so the grid passes no handlers and no widget can be wired to the wrong one.
+ */
+function WidgetBody({ widgetId, period, kpiEnabled }: WidgetBodyProps) {
   switch (widgetId) {
     case 'needs-you':
       return <NeedsYouWidget />
     case 'activity':
-      return <ActivityWidget period={period} onViewAll={onViewAllActivity} />
+      return <ActivityWidget period={period} />
     case 'board-glance':
-      return <BoardGlanceWidget period={period} onViewAll={onViewAllActivity} />
+      return <BoardGlanceWidget period={period} />
     case 'schedule':
-      return <ScheduleWidget onViewAll={onViewCalendar} />
+      return <ScheduleWidget />
     case 'agent-reports':
       return <AgentReportsWidget />
     case 'cost-tracker':
@@ -255,8 +275,6 @@ function WidgetFrameControls({ size, onSize }: { size: WidgetSize; onSize: (size
 
 interface CommandCentreDashboardProps {
   period: string
-  onViewAllActivity?: () => void
-  onViewCalendar?: () => void
 }
 
 function useCanViewWorkspaceKpi(): boolean {
@@ -285,7 +303,7 @@ function mergeSavedDashboardState(saved: DashboardState): {
   return { order, hidden, sizes }
 }
 
-export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalendar }: CommandCentreDashboardProps) {
+export function CommandCentreDashboard({ period }: CommandCentreDashboardProps) {
   const canViewKpi = useCanViewWorkspaceKpi()
 
   const [widgetOrder, setWidgetOrder] = useState<string[]>(DEFAULT_ORDER)
@@ -428,22 +446,19 @@ export function CommandCentreDashboard({ period, onViewAllActivity, onViewCalend
               onDragStart={() => handleDragStart(widgetId)}
               onDragOver={(e) => handleDragOver(e, widgetId)}
               onDragEnd={handleDragEnd}
+              data-widget={widgetId}
               className={cn(
                 'glass-card overflow-hidden rounded-xl border col-span-1 relative',
+                WIDGET_FRAME,
                 SIZE_TO_SPAN[size],
                 def.height,
+                WIDGET_MAX_HEIGHT,
                 isCustomizing && 'ring-1 ring-dashed ring-primary/30',
                 isCustomizing && draggedWidget === widgetId && 'opacity-50',
               )}
             >
               {isCustomizing && <WidgetFrameControls size={size} onSize={(opt) => setWidgetSize(widgetId, opt)} />}
-              <WidgetBody
-                widgetId={widgetId}
-                period={period}
-                kpiEnabled={canViewKpi}
-                onViewAllActivity={onViewAllActivity}
-                onViewCalendar={onViewCalendar}
-              />
+              <WidgetBody widgetId={widgetId} period={period} kpiEnabled={canViewKpi} />
             </div>
           )
         })}

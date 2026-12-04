@@ -15,10 +15,8 @@
  */
 
 import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
 // PRD-268 US-W01a: Auto's Read (components/activity/autos-read), then the Suggested list.
 import { CommandCenterRead as AutosRead } from '@/components/proactive/command-center-read'
-import { commandCenterHref, type CommandCenterSection } from '@/lib/command-center/sections'
 
 const CommandCentreDashboard = dynamic(
   () =>
@@ -40,22 +38,15 @@ function SummarySkeleton() {
   )
 }
 
+/**
+ * PRD-292 §4.7 (US-204): each widget's "View all" is a link to the section it names, built from the section
+ * addresses (Activity → Activity, Board at a glance → Board, Schedule → Calendar), so Summary passes no handlers.
+ */
 export function SummaryTab({ period = '1d' }: { period?: string } = {}) {
-  const router = useRouter()
-
-  // PRD-292 §4.1: a widget's "View all" opens a section at its own address.
-  const goTab = (section: CommandCenterSection) => {
-    router.push(commandCenterHref(section), { scroll: false })
-  }
-
   return (
     <div className="space-y-4">
       <AutosRead period={period} />
-      <CommandCentreDashboard
-        period={period}
-        onViewAllActivity={() => goTab('activity')}
-        onViewCalendar={() => goTab('calendar')}
-      />
+      <CommandCentreDashboard period={period} />
     </div>
   )
 }

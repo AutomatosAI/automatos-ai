@@ -82,7 +82,8 @@ describe('GrantCard — what the click ran', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Grant 2827 granted'))
+    // PRD-292 §4.7: what was allowed, never the grant's row number.
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Allowed: Update task status'))
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -92,7 +93,7 @@ describe('GrantCard — what the click ran', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Revoke/ }))
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Grant 2827 revoked'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('No longer allowed: Update task status'))
     expect(toast.error).not.toHaveBeenCalled()
   })
 })

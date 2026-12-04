@@ -10,7 +10,11 @@ import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
 const feed = vi.hoisted(() => ({ items: [] as ActivityFeedItem[] }))
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push, replace: vi.fn() }) }))
+// PRD-292 §4.8: the stream reads `?status=` from the address.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityFeed: () => ({ data: { items: feed.items, total: feed.items.length }, isLoading: false, isFetching: false }),
 }))
