@@ -1,6 +1,6 @@
 # PRD-293: Settings — one list of sections, each with its own address, the same page for every role, and only settings that do something
 
-**Status:** Written 4 Dec 2026. Not built. D1 to D7 in §7 are the owner's, given on 4 Dec 2026. O1, O2, O4, O9, O10, O12 and O16 are open and go to the owner as multiple-choice questions. D8 to D22 are the author's and stand unless the owner changes them.
+**Status:** Written 4 Dec 2026; decisions completed 5 Dec 2026. Wave 1 is being built. D1 to D7 and D24 to D30 in §7 are the owner's, given on 4 and 5 Dec 2026 as answers to multiple-choice questions. D8 to D23 are the author's and stand unless the owner changes them. Nothing is open.
 
 **Follows:** `PRD-291` (the agent page) and `PRD-292` (Command Center). It reuses what they built: the main and side columns (`components/agents/page/tab-layout.tsx` `TabColumns`), the Save bar and the leave question (`components/agents/page/draft/save-bar.tsx`, `leave-guard.tsx`), the read-only line (`components/command-center/viewer-notice.tsx`, words `READ_ONLY` in `components/agents/page/agent-page-copy.ts`), the catch-all route and old-address redirects (`lib/command-center/sections.ts`). And their rule: **nothing that works is lost, and what nothing reads is removed together with its code, seeds, routes and columns.**
 
@@ -41,7 +41,7 @@ The served menu's footer entry `settings` carries `needs=frozenset({NEED_SYSTEM_
 - **120 seeded keys** **[T]**: 112 from `orchestrator/core/seeds/seed_system_settings.py` (89 literal entries, 5 `credential_name_*`, and 9 keys for each of the two model tiers from `core/seeds/llm_tier_settings.py`), and 8 from migrations (`prd207_voice_live.py` 4, `prd251_socials.py` and `prd251_wave1.py` 4).
 - A new row is written with `value = target_default` (`seed_system_settings.py:946-947`) **[T]**. **A seeded row therefore looks set though nobody set it.** Later boots rewrite `default_value` and `description`, never `value`.
 - The inventory's sort, by reader: 59 read at runtime; 4 read by nothing because the environment decides (`general.environment`, `general.log_level`, `system_logging.log_level`, `system_logging.log_format`; `config.py:1135-1136` read `LOG_FORMAT` and `LOG_LEVEL` from the environment) **[T]**; 47 on a screen and read by nothing; 10 on no screen and read by nothing. Of the 59 live keys, 39 have no screen (by this PRD's count; the inventory said about 38).
-- A search for each dead key's name outside tests, migrations and the seed finds no reader **[T]**: the five `deploy_*` keys, `next_public_api_url`, `nextauth_secret`, `nextauth_url`; ten `system_logging` keys; ten of the eleven `api_rate_limiting` keys (`window_seconds` matches only other code's local names); the eleven `backend_api_keys` fields other than `cohere_api_key`; `embeddings.max_seq_length`, `vector_store_type`; `llm_cost_audit.enabled`, `log_every_call`. `coordinator.task_max_tool_iterations` is read only by `config.COORDINATOR_TASK_MAX_TOOL_ITERATIONS` (`config.py:624-626`), which nothing calls **[T]**.
+- A search for each dead key's name outside tests, migrations and the seed finds no reader **[T]**: the five `deploy_*` keys, `next_public_api_url`, `nextauth_secret`, `nextauth_url`; ten `system_logging` keys; the eleven `api_rate_limiting` keys (`window_seconds` matches only other code's local names; the two per-minute keys are kept and wired in US-202); the eleven `backend_api_keys` fields other than `cohere_api_key`; `embeddings.chunk_overlap`; `embeddings.max_seq_length`, `vector_store_type`; `llm_cost_audit.enabled`, `log_every_call`. `coordinator.task_max_tool_iterations` is read only by `config.COORDINATOR_TASK_MAX_TOOL_ITERATIONS` (`config.py:624-626`), which nothing calls **[T]**.
 - **General, Logging and Rate Limiting change nothing.** Logging is set at import from the environment (`main.py:192-193` `setup_logging`) **[T]**. The global limiter's number is fixed at import (`main.py:952-955` `default_limits=[f"{APP_RATE_LIMIT_PER_MINUTE}/minute"]`) and its middleware is added only when the policy plane is on (`main.py:950, 966-967`; `AUTOMATOS_POLICY_PLANE`, default `off`, `config.py:1267`) **[T]**. Only 2 of the 11 rate-limit keys map to a real limit (the per-minute number); the server-key ceiling is `SERVER_KEY_REQUESTS_PER_MINUTE` (`config.py:881`, read per request in `services/key_limits.py:71`) **[T]**.
 - Saving a System Settings sub-tab sends **every row of its category** from the snapshot loaded when the tab opened (`SystemSettingsTab.tsx:73-107`, `setting.value || setting.default_value`) **[T]**.
 - **"Reset All Settings to Defaults"** (`SystemSettingsTab.tsx:318-343`) is one click with no confirm **[T]**. It calls `POST /api/system-settings/reset-to-defaults` (`orchestrator/api/system_settings.py:397-424`), which writes `value = default_value` for every row with a default (an empty default included) and restamps Auto agents on the platform default; it records only a log line with a count (:421) **[T]**. Each sub-tab's Reset does the same for its category, also with no confirm **[T]**. It is a system admin's control.
@@ -82,7 +82,7 @@ A secret is handled differently from screen to screen: Voice and System Settings
 ### 2.8 Dead code
 
 - Frontend `lib/api/system-settings.ts`: `listSettingCategories`, `getSystemSetting`, `updateSystemSetting`, `createSystemSetting`, `deleteSystemSetting`, `updateCategorySettings` have no caller **[T]**.
-- Backend routes with no caller in the web app: `GET /api/system-settings/categories`, `GET`, `PUT`, `DELETE /api/system-settings/{id}`, `POST /api/system-settings/` (`api/system_settings.py:131, 203, 220, 254, 293`) **[T]**. Automatos Go's copy of the route manifest lists them; no Go code calls them (Go main `fa78b3e`) **[T]**.
+- Backend routes with no caller in the web app: `GET /api/system-settings/categories`, `GET`, `PUT`, `DELETE /api/system-settings/{id}`, `POST /api/system-settings/` (`api/system_settings.py:131, 203, 220, 254, 293`) **[T]**. Two of them have a caller outside it: an operator doc (`docs/proactive-auto/engineering/operations.md`) creates the `proactive.mode` row with `POST /` and changes it with `PUT /{id}`, because no seed creates that row **[T]**. `GET /api/system-settings/stats` fed only the head badges. Automatos Go's copy of the route manifest lists them; no Go code calls them (Go main `fa78b3e`) **[T]**.
 - `SettingCategory` members `PERFORMANCE`, `SECURITY`, `BACKUPS`, `MONITORING` (`core/models/system_settings.py`) have no seed and no reader.
 
 ### 2.9 Links into Settings
@@ -148,7 +148,7 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 | Platform | Cloud sync | `/settings/cloud-sync` | operator | `useHostedService('cloudSync')` and the Sync on | (whole section) |
 | Platform | About | `/settings/about` | operator | all | (whole section) |
 
-- A person with no manager role sees the You group only; a hosted manager sees You, Workspace, Connections and Developer; the operator of an install sees every group (D1). Whether editors and viewers also see Workspace and Connections read-only is O12.
+- An editor or a viewer sees the You group, and Workspace and Connections read-only, without Credentials and Billing (D29); a hosted manager sees You, Workspace, Connections and Developer; the operator of an install sees every group (D1). In the table, "manager" on a Workspace or Connections section other than Credentials and Billing means: managers change it, editors and viewers read it.
 - `/settings` opens the first section the person has. A section the person lacks, or an unknown one, is replaced with `/settings`, never the 404.
 - An operator on the hosted edition is Automatos staff, so a hosted workspace's owner sees no Platform group and no install card.
 
@@ -206,7 +206,7 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 ### 4.5 One anatomy (Waves 3 and 4; drawn by the design round, D3)
 
 - **The shell:** the section list beside the open section; a search box at the top of the list (§4.8). At 1024 px the list folds into a switcher; at 390 px the list comes first and a section has a back arrow.
-- **A section:** a head (name, one line, at most one action), a main column and a side column on wide screens (`TabColumns`, moved from the agent page to a shared place), cards of rows.
+- **A section:** a head (name, one line, at most one action), a main column and a side column on wide screens (`TabColumns`, moved from the agent page to a shared place), cards of rows. Settings few people change sit in an "Advanced" card, folded shut until opened (D30).
 - **One Save bar for the whole section,** with the leave question (`SaveBar`, `LeaveGuard`, moved the same way). A switch that turns a thing on or off saves at once. **A Save sends only the rows that changed**, never the whole category.
 - **Loading and failed to load.** A section that failed to load says so, offers Retry and draws no Save: a failed load must never be saved over real settings (§2.5). A failed list never looks empty.
 - **Read-only.** The line "You have read-only access." (`READ_ONLY`) and, on each locked control, who can change it. One helper replaces `canManageProactive`, `canManageVoiceLive` and `canManageThemes`; the line reuses `ViewerNotice`'s look with the Settings rule (manager, operator, or the device's own person), not Command Center's `canEdit` rule.
@@ -218,7 +218,8 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 - **"Set here" needs a definition,** because a seeded row carries its default as its value (§2.3). The mechanism: two nullable columns on `system_settings`, `set_at` (timestamp) and `set_by` (the person), written by every save from a screen and by Auto's settings tool, cleared by Reset. Seeds never write them. A row is "Set here" when `set_at` is not null.
 - **Alembic:** one revision adds both columns `IF NOT EXISTS`, and back-fills `set_at = updated_at` only where `value` differs from `default_value`. Safe on a `create_all` database.
 - One resolver, `setting_value(category, key, env_value, default)`, reads through an in-process cache of about 30 seconds (the pattern of `core/llm/install_credentials.py`), so a save applies everywhere within the cache time and without a restart. A cache failure falls back to the environment, never fails closed.
-- Today's environment-versus-row order differs by setting (§2.3, §2.4); O1 decides the one order.
+- Today's environment-versus-row order differs by setting (§2.3, §2.4); D24 is the one order.
+- **The install's lock (D24).** One environment setting (named at build, listed in `reports/config-surface.json`) makes every row the environment sets read-only on the screen: "Set by the environment. Locked for this install." The server refuses a write to a locked row, so the lock holds for Auto's settings tool too.
 
 ### 4.7 One rule for a secret (Wave 1 on the server, Wave 4 on the screen)
 
@@ -255,7 +256,8 @@ A person sees a section only if it is theirs (§4.1). Inside it, a control the s
 | Auto: retry attempts, concurrent requests, cache TTL, stop sequences, request timeout, their `formData` state and the system-settings read | `orchestrator-llm-section.tsx`, `use-orchestrator-settings.ts`, `orchestrator-settings-config.ts` | 1 |
 | Unused file | `CredentialTypesTab.tsx` | 1 |
 | Six frontend functions and two types | `lib/api/system-settings.ts` | 1 |
-| Five backend routes (maintainer's yes, §6) | `api/system_settings.py:131, 203, 220, 254, 293` | 1 |
+| Backend routes: `GET /categories`, `GET /{id}`, `DELETE /{id}` and `GET /stats` (maintainer's yes, §6) | `api/system_settings.py` | 1 |
+| Backend routes `POST /` and `PUT /{id}`, once `proactive.mode` is seeded and has its row (US-413) | `api/system_settings.py` | 4 |
 | The duplicate Notifications page | `app/settings/notifications/page.tsx` | 1 |
 | Seven driverless channel cards and the second list (D15) | `ChannelsSettingsTab.tsx:27-139`, `api/channels.py:57, 163` | 1 |
 | Credential audit sub-tab, its route if nothing else reads it (D17) | `CredentialAuditTab.tsx`, `api/credentials.py:771` | 1 |
@@ -268,19 +270,19 @@ A person sees a section only if it is theirs (§4.1). Inside it, a control the s
 |---|---|---|---|
 | Save after a failed load | defaults saved over real settings (§2.5) | failed state, Retry, no Save | 1 |
 | Heartbeat | applies at restart | applies within about a minute (D13); the tick reads the saved config | 1 |
-| Run now and history | super admin only; history never shown | gate and shape (O10) | 1 |
+| Run now and history | super admin only; history never shown | gate and shape (D28) | 1 |
 | Reset | one click, no record | "Reset this section": a confirm that lists every row that changes, a box to tick, an `AuditService` record per row | 1 |
 | Secrets | handled differently per screen | §4.7 | 1 |
-| Daily spend limit | named "alert", no screen | named "Daily spend limit", shown on Limits with today's use (O9); `daily_budget_alert_usd` retired by a migration that copies its value to `spend_ceiling_usd` | 1 |
+| Daily spend limit | a $20 stop on every install, named "alert", no screen | no stop by default (D27). "Daily spend limit" is a row on Limits, Off until an operator sets it, with today's spend beside it. `daily_budget_alert_usd` is retired by a migration: a value that differs from the seeded 20.00 is copied to `spend_ceiling_usd` (somebody chose it); the seeded value is not | 1 |
 | Reranking | screen writes `embeddings`, reader reads `rag` | one place (D14); the key in the install key store | 1 |
 | Channels | 11 cards, 5 work | drawn from `GET /api/channels/platforms` (D15) | 1 |
 | Notifications | 9 events; silent loss when no channel | D16 | 1 |
 | Audit | route answers 500 | one audit place (D17) | 1 |
 | Buttons the server refuses | live for every role | read-only (§4.10) on today's tabs | 1 |
 | Auto's product facts and readiness | name tabs that do not exist | true lists, then the new addresses (Wave 3) | 1 |
-| Limits | change nothing | real limits, applied without a restart (O2) | 2 |
+| Limits | change nothing | real limits, applied without a restart (D25) | 2 |
 | Logging | changes nothing | level applies within about a minute (D12) | 2 |
-| Thinking level | read by nothing | a real reasoning-effort dial (D5, O4) | 2 |
+| Thinking level | read by nothing | a real reasoning-effort dial (D5, D26) | 2 |
 | Hosted profile | three dead buttons | the account panel (D7) | 4 |
 | Webhooks | no way to replace the key | "Replace address" with a confirm: the old address stops working. An address that has been shared can be replaced | 4 |
 
@@ -292,7 +294,7 @@ A person sees a section only if it is theirs (§4.1). Inside it, a control the s
 | Reranking key | `core/llm/rerank_manager.py:58-63` | Models, install card |
 | Edition and version | `app/settings/profile/install-version.tsx` | About |
 | A channel's default agent and trigger mode | `api/channels.py` `PUT /{id}`, returned and never shown | Channels, the channel's form |
-| The other live keys with no screen (39 in all, §2.3) | the register | O16 |
+| The other live keys with no screen (39 in all, §2.3) | the register | Each in its section's folded "Advanced" card (D30) |
 
 **The owner's call:** the open questions of §7.
 
@@ -306,31 +308,33 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 
 | Story | Done when |
 |---|---|
-| US-101 Dead rows (A) | The 56 rows of §4.11 are gone from the seed and from the database; the enum members and the config property are deleted. A test holds the seed to the register's draft list. |
+| US-101 Dead rows (A) | 50 of the 56 rows of §4.11 are gone from the seed and from the database (the six Top P and penalty rows go with US-117); the config property is deleted. A test holds each touched category to its kept keys. |
 | US-102 Dead screens | The General sub-tab, the dead fields, the head badges and "Reset All" are gone; System Settings opens on its first remaining sub-tab. |
-| US-103 Dead code | The six frontend functions and the five backend routes are gone; `route-manifest.json` regenerated. |
+| US-103 Dead code | The unused frontend functions and the four backend routes with no caller are gone; `route-manifest.json` regenerated. `POST /` and `PUT /{id}` stay until US-413. |
 | US-104 Auto's dead fields | §4.11's Auto row is gone; a non-admin opening the tab gets no error. `CredentialTypesTab.tsx` deleted. |
 | US-105 Failed loads | Auto, System Settings, Credentials, Channels and Session mode show a failed state with Retry; no Save is drawn after a failed load. Tests per tab. |
 | US-106 Heartbeat | `reconcile_orchestrator_heartbeats` runs in `run_reconcile_once`; a change, a switch-off included, applies on the leader within one tick; the tick reads the saved config. |
-| US-107 Run now and history | The gate is O10's answer; history returns `{results, total}`; the tab shows the last result. The pinned test changes with O10. |
+| US-107 Run now and history | Both for managers, Run now limited to 20 a minute (D28); history returns `{results, total}`; the tab shows the last result. The pinned gate test moves to the new rule. |
 | US-108 Reset with a record | Each sub-tab's Reset asks, lists the rows it changes, needs the tick, writes one audit record per row, and never clears a secret. |
 | US-109 One rule for a secret (A) | `set_at` and `set_by` exist (§4.6); the system-settings routes return `is_set` and never a sensitive value; Voice saves empty as keep and has Replace and Remove. |
-| US-110 Daily spend limit (A) | `spend_ceiling_usd` is seeded and carries the legacy row's value; the legacy row and the guard's fallback to it are gone; the row shows on today's Rate Limiting sub-tab with today's use and what happens when it is reached. |
+| US-110 Daily spend limit (A) | The guard reads `spend_ceiling_usd` and the environment only; the legacy row and the fallback to it are gone; a legacy value other than the seeded 20.00 is carried over; no install is stopped by a limit nobody set. The row shows on today's Rate Limiting sub-tab: Off or its value, today's spend, and what a limit does when reached (Auto starts no new work on its own until the next spend day; running work and people's own questions are not stopped). The alerts are unchanged. |
 | US-111 Reranking (A) | One place for the switch (D14); the reranking key is read from the install key store, moved there from `backend_api_keys.cohere_api_key`, and re-read after a save. |
 | US-112 Channels | The tab draws from `GET /api/channels/platforms`; `_REQUIRED_CONFIG` and `_SUPPORTED_PLATFORMS` give way to the drivers; a stored row for a removed platform still lists. |
 | US-113 Notifications | One address; the events and the bell fallback of D16; a destination with no connected channel is shown as not delivering. Pause suggestions moves here. |
 | US-114 One audit place | D17; Settings' audit link opens Command Center → Governance. |
 | US-115 Read-only on today's tabs | Auto, Credentials, Channels, API keys, Widget SDK, Session mode and Automatos Cloud draw no control the server refuses for the person's role; one helper replaces the three owner-and-admin copies. |
 | US-116 True words | `product_facts.py` lists the tabs each edition shows (the test that holds it to the page is updated); the stale prose names of §2.9 are fixed. |
+| US-117 Top P and the penalties (A) | D18: the fields leave Auto's screen and the two tier cards; their six seeded rows go; nothing saves them. |
 
 ### Wave 2 — The dials made real
 
 | Story | Done when |
 |---|---|
-| US-201 Value source | The resolver of §4.6, its cache and Reset; the register marks each setting's environment twin. |
-| US-202 Limits (A) | O2's limits read the resolver per request, without a restart; the two per-minute keys are renamed to what they limit; Limits rows show their source. A floor stops a value that locks everyone out. |
+| US-201 Value source | The resolver of §4.6, its cache and Reset; the register marks each setting's environment twin; the install's lock makes an environment-set row read-only on the screen and refused on the server (D24). |
+| US-202 Limits (A) | The three limits of D25 read the resolver per request, without a restart; the requests-a-minute limit applies once set on the screen or while the policy plane is on, and not otherwise; the two per-minute keys are renamed to what they limit; Limits rows show their source. A floor stops a value that locks everyone out. |
 | US-203 Logging | `apply_log_level` sets every handler; each process applies a saved level within about a minute; the format shown as set by the environment (D12). |
-| US-204 Thinking, the request | `LLMConfig.reasoning_effort`, set from Auto's saved level; one function maps it per provider for O4's providers; a model not marked `supports_reasoning` gets nothing; a 400 naming the parameter retries once without it. |
+| US-204 Thinking, the request | `LLMConfig.reasoning_effort`, set from Auto's saved level; one function maps it per provider for OpenRouter, OpenAI and the install's own model server; a model not marked `supports_reasoning` gets nothing; a 400 naming the parameter retries once without it. |
+| US-206 Thinking on Anthropic direct and Bedrock | The same level on both routes (D26): the request carries the provider's thinking setting, and the thinking blocks of an answer are replayed on each tool round as the provider requires; a test runs a two-round tool turn with thinking on. |
 | US-205 Thinking, the screen (A: the seeded default becomes Off, D23) | The dial shows Off, Low, Medium, High; locked with "This model does not support it." when the model has none. |
 
 ### Wave 3 — The shell (from the design handoff)
@@ -361,6 +365,7 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | US-410 Limits, Logging, Blocked actions, Icons | Limits with the spend bar. |
 | US-411 Prompts, Session mode, Cloud sync, About | Prompts moves today's screen in; PRD-294 owns its inside. |
 | US-412 The old shell deleted | `SettingsPanel.tsx`, `SystemSettingsTab.tsx`, the tab model and every unused tab file are gone. |
+| US-413 Advanced cards (A) | Each of the 39 live keys has a row in its section's folded "Advanced" card, with its source and Reset (D30); `proactive.mode` is seeded, so it has a row; `POST /api/system-settings/` and `PUT /api/system-settings/{id}` and the operator doc's steps that used them go. Search finds each row. |
 
 ### Kit step — after Wave 3 merges (`automatos-design-kit`)
 - **KIT-01** The harness's menu entry for Settings drops `requiredRole: 'admin'` and takes core's description; the three `/settings?tab=integrations` fixtures use a real address. No theme release is needed: no theme registers a Settings page (§2.10).
@@ -372,10 +377,10 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | Change | AGENTS.md rule |
 |---|---|
 | Deleting 56 seeded rows (US-101) and retiring `daily_budget_alert_usd` into `spend_ceiling_usd` (US-110), `cohere_api_key` into the install key store (US-111) | A migration that alters or drops existing data |
-| Deleting five system-settings routes (US-103) and the credential audit route (US-114) | Removal of a public API route |
-| Settings in the menu for every member; sections by role; Run now and history for managers (O10); Prompts, Icons and Limits writes for the operator only | Permissions |
+| Deleting four system-settings routes (US-103), two more once nothing needs them (US-413), and the credential audit route (US-114) | Removal of a public API route |
+| Settings in the menu for every member; sections by role; Run now and history for managers (D28); Prompts, Icons and Limits writes for the operator only | Permissions |
 | Removing seven channel platforms from the screen (D15); their stored rows are kept, not deleted | Removal of user data (none is removed) |
-| Thinking level (O4), the reranking default (D14), limits set from a screen (O2), the spend limit's default (O9), Run now for managers (O10) | Anything that spends money |
+| Thinking level (D26), the reranking default (D14), limits set from a screen (D25), no daily spend stop by default (D27), Run now for managers (D28) | Anything that spends money |
 | Replacing the webhook key (US-409) | Authentication |
 | Clerk's account panel uses the installed `@clerk/nextjs`; no new dependency | — |
 | The Composio deny list moves to Blocked actions unchanged | No change to the guardrail |
@@ -396,17 +401,18 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | D6 | Editing a system prompt, with versions and roll back, stays. The third-party scoring is removed. That, and testing a prompt before it goes live, is PRD-294; this PRD gives Prompts its place. |
 | D7 | The hosted Profile shows the sign-in provider's account panel in the page (`<UserProfile routing="hash">`, `@clerk/nextjs` ^6.37.3) in place of the dead buttons; Delete account is removed until it can really erase the person's data. |
 
-**Open** (recommendation first):
+**The owner's, 5 Dec 2026:**
 
-| # | Question | Recommended | Alternatives |
-|---|---|---|---|
-| O1 | Environment against screen | The screen wins once a value is set there; the row says "Set here"; Reset returns to the environment's value or the default. | The environment wins and the row is read-only. |
-| O2 | When the requests-a-minute limit applies | Limits owns three rows: requests a minute (`APP_RATE_LIMIT_PER_MINUTE`), requests a minute for one server key (`SERVER_KEY_REQUESTS_PER_MINUTE`) and the daily spend limit; the other nine rate keys are removed; a change applies without a restart. The requests-a-minute limit applies on an install once a value is set on the screen, or while the policy plane is on, as today. An install with the plane off and nothing set keeps no limit, so nothing changes anywhere on the day this merges. | It applies on every install at its default from the day it merges (the middleware always registered). Or: the row is shown as "Not active: the policy plane is off" and the screen cannot switch it on. |
-| O4 | What the thinking level covers at first | Auto's dial, on OpenRouter, OpenAI and the install's own model server. On any other route the dial is locked with "Not supported on this provider yet." The default is Off on every install (D23). | The same, plus Anthropic direct and Bedrock from the start (their thinking blocks must be replayed on each tool round: more work in the tool loop). Or: all providers, and each agent gets its own dial on the agent page as well. |
-| O9 | Daily spend limit default | Keep today's $20 a day for each workspace, now named, shown and editable. No install's behaviour changes. | Ship with no limit until the operator sets one: the stop every install has today goes away on upgrade. |
-| O10 | Run now and heartbeat history | Both for managers (`workspace:manage`), Run now limited to 20 a minute (`admin_action`); the answer's shape fixed. | History for every member, Run now for managers. Or: stay super admin only, and the controls are hidden from everyone else. |
-| O12 | What editors and viewers see | The You group, and Workspace and Connections read-only, except Credentials and Billing, which stay with managers, as the Developer group does. They keep sight of what they can read today (Auto's settings, "What Auto depends on", the connected channels). | The You group only: the shortest list, and they lose sight of those. |
-| O16 | The 39 live settings with no screen | Each gets a row in its section, in an "Advanced" card that is folded shut until opened; search finds them. Every setting that changes behaviour can then be changed in one place. | Rows only for the turn cost ceiling (`model_policy.turn_cost_ceiling_usd`) on Limits; the rest are listed in the register and changed through Auto's settings tool. Or: all 39 as ordinary rows. |
+| # | Decision |
+|---|---|
+| D24 | **Environment against screen.** A value set on the screen wins; the row says "Set here"; Reset returns to the environment's value or the default. An install can lock this: with the lock on, a row the environment sets is read-only on the screen. For businesses that deploy their configuration from code. |
+| D25 | **Limits.** Limits owns three rows: requests a minute (`APP_RATE_LIMIT_PER_MINUTE`), requests a minute for one server key (`SERVER_KEY_REQUESTS_PER_MINUTE`) and the daily spend limit. The requests-a-minute limit applies on an install once a value is set on the screen, or while the policy plane is on, as today. An install with the plane off and nothing set keeps no limit: nothing changes anywhere on the day this merges. A change applies without a restart. |
+| D26 | **Thinking level.** Auto's dial, on every provider from the start: OpenRouter, OpenAI, the install's own model server, Anthropic direct and Bedrock (whose thinking blocks are replayed on each tool round). Off by default (D23). An agent's own dial is not part of this. |
+| D27 | **No daily spend stop by default.** People are responsible for their own spend, and the product already tells them: the credits alerts on the hosted edition, the AI credit notice on an install, the Mission budget alert. $20 is minutes of work for a business. The seeded $20 stops acting as a ceiling; an operator who wants a daily limit sets one on Limits; a limit somebody chose before is kept. |
+| D28 | **Run now and heartbeat history** are for workspace owners and admins (`workspace:manage`); Run now is limited to 20 a minute (`admin_action`). |
+| D29 | **Editors and viewers** see the You group, and Workspace and Connections read-only, except Credentials and Billing, which stay with managers, as the Developer group does. They keep sight of what they can read today. |
+| D30 | **The 39 live settings with no screen** each get a row in their section, in an "Advanced" card that is folded shut until opened; search finds them. |
+
 
 **The author's, standing unless the owner changes them:**
 
@@ -450,7 +456,7 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 - Whether the reranking and per-key rate limit change spend on a real install.
 - What each channel driver does when the workspace's webhook key changes (D22).
 - Where Socials' `series_approval` and `media_monthly_cap_usd` are edited.
-- Whether slowapi 0.1.10 accepts a callable limit (O2).
+- Whether slowapi 0.1.10 accepts a callable limit (D25).
 - What the dispatcher does for an event with no preference row (D16); whether billing events honour preferences.
 - Each of the 59 live keys' readers one by one: the totals in §2.3 are the inventory's; the dead keys were re-read.
 - The enterprise edition's Settings in a browser; the page in a browser at all.
