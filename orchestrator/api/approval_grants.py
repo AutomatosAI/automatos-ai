@@ -5,10 +5,12 @@ tasks, playbook runs, and (future) scheduled/webhook agents. A pending grant
 holds its subject blocked; granting it here authorises the subject and re-queues
 a blocked board task; revoking a live grant retracts the authorisation.
 
-PRD-266 D16 (Gerard, 20 Oct, #1253) reverses PRD-196 S2's admin-only posture here:
-list, grant, deny and answer take ``require_workspace_answerer`` (an owner, admin or
-editor answers; a viewer is refused), and revoke keeps ``require_workspace_admin``
-(PRD-185 S12): only an owner or admin retracts an authorisation once given.
+PRD-266 D16 (Gerard, 20 Oct, #1253) reverses PRD-196 S2's admin-only posture: an owner, admin or
+editor decides an approval; revoke keeps ``require_workspace_admin`` (PRD-185 S12). PRD-292 (owner's
+decision, 4 Dec 2026): questions are read by every workspace role and answered by members too;
+approvals unchanged. The list (``require_workspace_question_reader``) serves ``kind=question`` to any
+role and every other list, no kind included, to the approvals rule only; grant, deny (a question's
+dismiss) and answer (``require_grant_answerer``) pick the rule by the grant's own kind.
 
 Every state change is audited (governance action) via the S1 nullable-user audit
 path — the actor here is the human approver.
@@ -27,14 +29,10 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer
+from core.auth.workspace_admin import (require_grant_answerer, require_workspace_admin, require_workspace_answerer,
+                                       require_workspace_question_reader)
 from core.database.database import get_db
-from core.models.approval_grants import (
-    ApprovalGrant,
-    GrantStatus,
-    KIND_QUESTION,
-    SUBJECT_BOARD_TASK,
-)
+from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus
 from api.approval_grant_lapses import the_card_can_run
 from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
@@ -114,15 +112,15 @@ def _audit(db: Session, ctx: RequestContext, action: str, grant: ApprovalGrant) 
 def list_grants(
     status: Optional[str] = None,
     kind: Optional[str] = None,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_workspace_question_reader),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """List this workspace's approval grants, newest first.
 
-    Filter by ``status`` and/or ``kind`` — the Questions tab reuses THIS route
-    with ``kind=question`` (PRD-225: no separate list endpoint). Question rows
-    are enriched with their blocked cascade.
-    """
+    Filter by ``status`` and/or ``kind``: the Questions tab reuses THIS route with ``kind=question`` (PRD-225), its rows
+    enriched with their blocked cascade. PRD-292: any role reads ``kind=question`` (``services.question_reads``)."""
+    if kind != KIND_QUESTION:  # every other list holds approvals: 403 ANSWERER_ONLY but for those who decide them
+        require_workspace_answerer(ctx=ctx, db=db)
     q = db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ctx.workspace_id)
     if status:
         q = q.filter(ApprovalGrant.status == status)
@@ -131,9 +129,11 @@ def list_grants(
     rows: List[ApprovalGrant] = q.order_by(ApprovalGrant.requested_at.desc()).limit(200).all()
     # F091-E1: every card says whose job it is — the agent and the ticket.
     from services.grant_owners import grant_owners
+    from services.question_reads import as_a_question_reader_sees_them
 
     owners = grant_owners(db, ctx.workspace_id, rows)
-    return {"grants": as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])}  # PRD-289
+    shown = as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])  # PRD-289
+    return {"grants": as_a_question_reader_sees_them(db, ctx, shown)}  # PRD-292
 
 
 # F091-A2 (night 3): the two kinds keep their own verbs (PRD-225), but a refusal
@@ -177,7 +177,7 @@ def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGran
 @remembers_the_decision(APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
 async def grant_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Approve a pending grant (a human says yes) and re-queue any blocked subject."""
@@ -286,7 +286,7 @@ def _cas_resolve_grant(
 @remembers_the_decision(DECLINED)  # P256-FIX-N13-4: a decline is remembered too
 def deny_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Refuse a pending grant. An approval denial FAILS the subject; a question
@@ -367,7 +367,7 @@ class AnswerRequest(BaseModel):
 async def answer_question(
     grant_id: int,
     body: AnswerRequest,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Answer a pending question: record the answer, resume the parked subject

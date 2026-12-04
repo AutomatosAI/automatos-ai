@@ -111,7 +111,8 @@ async def test_an_editor_member_has_an_editors_permissions_and_not_an_admins(tea
     assert ctx.auth_type == session_lane.SESSION_AUTH_TYPE and resolve_workspace_role(team.db, ctx) == "editor"
     assert workspace_permission_granted(team.db, ctx, EDITOR_ONLY) is True
     assert workspace_permission_granted(team.db, ctx, ADMIN_ONLY) is False
-    assert workspace_admin.may_answer_workspace_questions(team.db, ctx) is True
+    assert workspace_admin.may_answer_workspace_approvals(team.db, ctx) is True
+    assert workspace_admin.may_answer_workspace_questions(team.db, ctx) is True  # PRD-292: the question rule too
     assert workspace_admin.may_see_own_workspace_health(team.db, ctx) is False
 
 
@@ -155,7 +156,8 @@ def test_a_session_context_is_read_only_by_the_users_id_the_lane_bound(team):
 
     assert resolve_workspace_role(team.db, unbound) is None
     assert workspace_permission_granted(team.db, unbound, EDITOR_ONLY) is False
-    assert workspace_admin.may_answer_workspace_questions(team.db, unbound) is False
+    assert workspace_admin.may_answer_workspace_approvals(team.db, unbound) is False
+    assert workspace_admin.may_read_workspace_questions(team.db, unbound) is False  # PRD-292: not even a reader
 
 
 def test_a_clerk_caller_is_still_read_by_its_clerk_id_whatever_its_claims_say(team):
@@ -178,4 +180,4 @@ def test_a_paired_device_is_still_its_bound_person(team):
 
     assert resolve_workspace_role(team.db, ctx) == "editor"
     assert workspace_permission_granted(team.db, ctx, EDITOR_ONLY) is True
-    assert workspace_admin.may_answer_workspace_questions(team.db, ctx) is True
+    assert workspace_admin.may_answer_workspace_approvals(team.db, ctx) is True

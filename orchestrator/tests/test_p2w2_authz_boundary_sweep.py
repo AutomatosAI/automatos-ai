@@ -11,8 +11,10 @@ route (POST/PUT/PATCH/DELETE) must be classified **exactly one** way:
 (b) super-admin-locked router-wide (the PRD-143 obs tier — classified, never
     relaxed);
 (c) ``require_workspace_admin``-gated (PRD-185 S12 — classified, never relaxed), or
-    ``require_workspace_answerer``-gated (PRD-266 D16: the approval-grant verbs an
-    owner, admin or editor may take; revoke stays workspace-admin), or
+    ``require_workspace_answerer``-gated (PRD-266 D16: the steps an owner, admin or
+    editor may take; revoke stays workspace-admin), or ``require_grant_answerer``-gated
+    (PRD-292: the approval-grant verbs grant, deny and answer, pinned below; a question
+    is answered by a member too, any other grant by the answerer rule), or
     ``require_workspace_eraser``-gated (#1443: the workspace-admin gate, plus a closed
     workspace's owner finishing its erasure; the erase route only, pinned below);
 (d) own non-hybrid auth (widget plane key auth, HMAC/secret webhooks, the
@@ -338,6 +340,14 @@ PENDING_BLOCKS = {
 # answered 503. Any other route carrying require_workspace_eraser fails the sweep.
 WORKSPACE_ERASER_ROUTES = {("POST", "/api/v1/gdpr/erase")}
 
+# PRD-292: the routes that decide an approval grant by its kind (require_grant_answerer). Any other
+# route carrying it fails the sweep.
+GRANT_ANSWERER_ROUTES = {
+    ("POST", "/api/v1/approval-grants/{grant_id}/grant"),
+    ("POST", "/api/v1/approval-grants/{grant_id}/deny"),
+    ("POST", "/api/v1/approval-grants/{grant_id}/answer"),
+}
+
 # The PRD-143 obs tier modules that serve mutating routes — their su lock is
 # classified and additionally asserted per-route (never relaxed).
 SU_LOCKED_ENDPOINT_MODULES = {
@@ -457,6 +467,8 @@ def test_manifest_sweep_no_unclassified_mutating_routes(app_records):
             buckets.append("workspace-admin")
         if rec["wsanswer"]:
             buckets.append("workspace-answerer")
+        if rec["wsgrant"]:
+            buckets.append("grant-answerer")
         if rec["wseraser"]:
             buckets.append("workspace-eraser")
         if key in OWN_AUTH_ROUTES:
@@ -488,6 +500,12 @@ def test_manifest_sweep_no_unclassified_mutating_routes(app_records):
                 failures.append(
                     f"{key[0]} {key[1]} carries require_workspace_eraser, which only "
                     "the erase route may (WORKSPACE_ERASER_ROUTES)"
+                )
+        elif bucket == "grant-answerer":
+            if key not in GRANT_ANSWERER_ROUTES:
+                failures.append(
+                    f"{key[0]} {key[1]} carries require_grant_answerer, which only "
+                    "the approval-grant verbs may (GRANT_ANSWERER_ROUTES)"
                 )
         elif bucket == "admin-in-handler":
             if not rec["admin_in_handler"]:

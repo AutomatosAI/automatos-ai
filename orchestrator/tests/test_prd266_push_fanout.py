@@ -3,8 +3,8 @@
 ``services/push/recipients.py`` and ``services/push/fanout.py``, on Postgres with a fake
 ``PushSender``. Proven here:
 
-* Who: a question reaches the owner's, an admin's and an editor's phones and never a
-  viewer's (D16); a review reaches the roles holding ``missions:update``; ``auto_message``
+* Who: a question reaches the owner's, an admin's, an editor's and (PRD-292) a member's phones
+  and never a viewer's; an approval and a Mission plan never a member's or a viewer's (D16); a review reaches the roles holding ``missions:update``; ``auto_message``
   reaches the named person only (nobody without one); a member made inactive (or a viewer),
   or a deactivated account, after the event receives nothing; the local operator owns every
   workspace.
@@ -283,16 +283,18 @@ def _tokens(*devices) -> set:
 # --------------------------------------------------------------------------- who
 
 
-def test_a_question_reaches_the_owner_admin_and_editor_but_never_a_viewer(saas, ws, db_session):
-    phones = {role: _phone(db_session, ws, _member(db_session, ws, role)) for role in ("admin", "editor", "viewer")}
+def test_a_question_reaches_the_owner_admin_editor_and_member_but_never_a_viewer(saas, ws, db_session):
+    """PRD-292 (owner's decision, 4 Dec 2026): a member answers questions, so their phone is pushed one too."""
+    phones = {role: _phone(db_session, ws, _member(db_session, ws, role))
+              for role in ("admin", "editor", "member", "viewer")}
     phones["owner"] = _phone(db_session, ws, _owner(db_session, ws))
     keys = {phone.expo_push_token: phone.push_key for phone in phones.values()}
     grant_id = _question(db_session, ws)
 
     sender, counts = _deliver(db_session, _question_event(ws, grant_id))
 
-    assert sender.to() == _tokens(phones["owner"], phones["admin"], phones["editor"])
-    assert (counts["recipients"], counts["devices"], counts["sent"]) == (3, 3, 3)
+    assert sender.to() == _tokens(phones["owner"], phones["admin"], phones["editor"], phones["member"])
+    assert (counts["recipients"], counts["devices"], counts["sent"]) == (4, 4, 4)
     for message in sender.sent:
         assert message.body == QUESTION_TEXT
         assert message.category_id == "automatos.question.2"
@@ -308,6 +310,7 @@ def test_every_needs_answer_event_skips_a_viewer_and_a_named_person_must_be_allo
     editor = _member(db_session, ws, "editor")
     viewer = _member(db_session, ws, "viewer")
     editor_phone, viewer_phone = _phone(db_session, ws, editor), _phone(db_session, ws, viewer)
+    _phone(db_session, ws, _member(db_session, ws, "member"))  # PRD-292: a member answers questions, never these
     event = PushEvent(workspace_id=ws, event_type=event_type, link_type=link_type, link_id="7")
 
     assert _deliver(db_session, event)[0].to() == _tokens(editor_phone)

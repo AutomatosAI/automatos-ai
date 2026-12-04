@@ -406,7 +406,7 @@ def _push(db: Session, event: PushEvent, sender: PushSender) -> Dict[str, int]:
     push_type = push_type_for(event.event_type)
     if push_type is None:
         return dict.fromkeys(COUNT_KEYS, 0)
-    people = recipients(db, event.workspace_id, push_type, event.user_id)
+    people = recipients(db, event.workspace_id, push_type, event.user_id, event_type=event.event_type)
     devices = eligible_devices(db, event, people)
     counts = {**dict.fromkeys(COUNT_KEYS, 0), "recipients": len(people), "devices": len(devices)}
     if not devices:

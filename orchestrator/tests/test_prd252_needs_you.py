@@ -135,33 +135,37 @@ def test_a_failure_counts_whatever_its_age(floor, new_session):
 
 
 def test_a_member_who_cannot_answer_is_not_counted_what_they_cannot_open(floor, new_session):
-    from services.needs_you import needs_you
+    """A viewer (PRD-292: a viewer answers neither; a member's questions: test_prd292_questions_for_members)."""
+    from services.needs_you import NO_ASK, needs_you
 
-    out = needs_you(new_session(), UUID(floor.ws), may_answer=False)
+    out = needs_you(new_session(), UUID(floor.ws), answers=NO_ASK)
 
     assert out["counts"] == {"review": 2, "question": 0, "approval": 1, "stuck": 0, "failed": 3}
     assert out["rows"]["question"] == [] and [r["source"] for r in out["rows"]["approval"]] == ["mission"]
     assert sum(len(rows) for rows in out["rows"].values()) == out["total"] == 6
 
 
-@pytest.mark.parametrize("may_answer", [True, False])
-def test_attention_is_the_needs_you_number(floor, new_session, monkeypatch, may_answer):
+@pytest.mark.parametrize("questions, approvals", [(True, True), (True, False), (False, False)],
+                         ids=["owner", "member", "viewer"])
+def test_attention_is_the_needs_you_number(floor, new_session, monkeypatch, questions, approvals):
     """Night 1: ATTENTION counted the blocked ticket and its question twice, and the step."""
     from services.activity_service import ActivityService
-    from services.needs_you import needs_you
+    from services.needs_you import Answers, needs_you
 
+    answers = Answers(questions=questions, approvals=approvals)
     for counter in ("_count_working_now", "_count_channels_live", "_count_agents_active", "_count_tasks_in_queue"):
         monkeypatch.setattr(ActivityService, counter, lambda self: 0)
     monkeypatch.setattr(ActivityService, "_count_completed", lambda self, since: 0)
     for period in ("1d", "7d"):
-        stats = ActivityService(new_session(), UUID(floor.ws)).get_stats(period=period, may_answer=may_answer)
-        assert stats["needs_attention"] == needs_you(new_session(), UUID(floor.ws), may_answer=may_answer)["total"]
+        stats = ActivityService(new_session(), UUID(floor.ws)).get_stats(period=period, answers=answers)
+        assert stats["needs_attention"] == needs_you(new_session(), UUID(floor.ws), answers=answers)["total"]
 
 
 def test_the_endpoint_serves_the_viewers_number(floor, new_session, monkeypatch):
     import api.activity as activity
+    from services.needs_you import NO_ASK
 
-    monkeypatch.setattr(activity, "may_answer_workspace_questions", lambda db, ctx: False)
+    monkeypatch.setattr(activity, "answers_of", lambda db, ctx: NO_ASK)
     out = activity.get_needs_you(db=new_session(), ctx=NS(workspace_id=UUID(floor.ws)))
 
     assert out["total"] == 6 and out["rows"]["question"] == []
@@ -174,7 +178,9 @@ def test_a_failed_read_is_never_nothing_needs_you(monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("relation does not exist")
 
-    monkeypatch.setattr(activity, "may_answer_workspace_questions", lambda db, ctx: True)
+    from services.needs_you import EVERY_ASK
+
+    monkeypatch.setattr(activity, "answers_of", lambda db, ctx: EVERY_ASK)
     monkeypatch.setattr(activity, "needs_you", broken)
     with pytest.raises(HTTPException) as failed:
         activity.get_needs_you(db=NS(), ctx=NS(workspace_id=uuid.uuid4()))
