@@ -91,10 +91,10 @@ The `SystemSettingsTab` component provides an interface for managing system-wide
 
 ### Functionality
 
-*   **Loading Settings**: Fetches settings categorized by `getSettingsByCategory()` and statistics by `getSettingsStats()` [frontend/components/settings/SystemSettingsTab.tsx:56-60]().
+*   **Loading Settings**: Fetches settings categorized by `getSettingsByCategory()` [frontend/components/settings/SystemSettingsTab.tsx:56-60]().
 *   **Saving Settings**: Allows bulk updates to settings within a specific category using `bulkUpdateSettings()` [frontend/components/settings/SystemSettingsTab.tsx:73-107]().
-*   **Resetting to Defaults**: Provides an option to reset settings for a category or all settings to their default values using `resetSettingsToDefaults()` [frontend/components/settings/SystemSettingsTab.tsx:110-125]().
-*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like General, System & Embeddings (the install's model defaults), Logging, Rate Limiting, API Keys (the install's own provider keys), Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
+*   **Resetting to Defaults**: Provides an option to reset a category's settings to their default values using `resetSettingsToDefaults()` [frontend/components/settings/SystemSettingsTab.tsx:110-125]().
+*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like System & Embeddings (the install's model defaults), Logging, Rate Limiting, API Keys (the install's own provider keys), Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
 
 ### Data Flow
 
@@ -102,9 +102,7 @@ The `SystemSettingsTab` component provides an interface for managing system-wide
 graph TD
     A[SystemSettingsTab] --> B{loadSettings}
     B --> C[getSettingsByCategory()]
-    B --> D[getSettingsStats()]
     C --> E[settingsByCategory State]
-    D --> F[stats State]
     A --> G{saveCategorySettings(category, updates)}
     G --> H[bulkUpdateSettings(bulkUpdates)]
     H --> B

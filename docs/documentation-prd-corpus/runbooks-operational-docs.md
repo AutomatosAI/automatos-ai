@@ -12,7 +12,6 @@ The following files were used as context for generating this wiki page:
 - [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md)
 - [docs/runbooks/S10-MEMORY-BASELINE-FREEZE.md](docs/runbooks/S10-MEMORY-BASELINE-FREEZE.md)
 - [frontend/components/__tests__/prd205-auto-speaks.test.ts](frontend/components/__tests__/prd205-auto-speaks.test.ts)
-- [frontend/components/settings/GeneralSettingsTab.tsx](frontend/components/settings/GeneralSettingsTab.tsx)
 - [frontend/components/settings/SessionModeTab.tsx](frontend/components/settings/SessionModeTab.tsx)
 - [orchestrator/core/models/system_settings.py](orchestrator/core/models/system_settings.py)
 - [orchestrator/core/seeds/seed_system_settings.py](orchestrator/core/seeds/seed_system_settings.py)
