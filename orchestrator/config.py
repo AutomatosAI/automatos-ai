@@ -682,8 +682,6 @@ class Config:
     WEB_FETCH_MAX_BYTES: int = int(os.getenv("WEB_FETCH_MAX_BYTES", str(2 * 1024 * 1024)))
     WEB_FETCH_TIMEOUT_SECONDS: int = int(os.getenv("WEB_FETCH_TIMEOUT_SECONDS", "20"))
 
-    NEXT_PUBLIC_API_URL: str = os.getenv("NEXT_PUBLIC_API_URL")
-    
     # =============================================================================
     # AUTH (Clerk, Workspaces)
     # =============================================================================
