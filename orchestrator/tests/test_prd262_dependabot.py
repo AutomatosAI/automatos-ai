@@ -58,13 +58,6 @@ ALL_UPDATE_TYPES = {"major", "minor", "patch"}
 # Lock files no Dependabot updater can regenerate, each with the reason. An entry
 # leaves this map when its lock gains an updater or is deleted.
 LOCKS_DEPENDABOT_CANNOT_UPDATE = {
-    "services/agent-opt-worker/requirements.lock": (
-        "Dependabot's pip and uv updaters read only *.txt and *.in files, and both "
-        "recompile without uv's --overrides, which keeps the PyPI package fi out "
-        "(dependabot-core python/shared_file_fetcher.rb and "
-        "uv/file_updater/compile_file_updater.rb, read 18 Oct 2026). How this lock "
-        "is kept current is open for Gerard and Dave (PRD-262 US-012)."
-    ),
     # PRD-262 US-044. A pip entry for the directory would read requirements.in and
     # requirements-browser.in only, and bump a pin there while leaving the lock
     # behind (test_prd262_worker_locks.py then fails the lock against its input).
@@ -285,8 +278,7 @@ def test_dependabot_config_is_version_2_with_the_three_ecosystems():
 
 def test_docker_covers_exactly_the_directories_that_hold_a_dockerfile():
     expected = {_directory_of(path) for path in _tracked(DOCKERFILE_NAME)}
-    assert {"/orchestrator", "/frontend", "/services/workspace-worker", "/services/media-render",
-            "/services/agent-opt-worker"} <= expected
+    assert {"/orchestrator", "/frontend", "/services/workspace-worker", "/services/media-render"} <= expected
     assert _directories(_entries("docker")[0]) == expected, (
         "a Dockerfile with no docker entry keeps its pins frozen, and an entry with no "
         "Dockerfile fails Dependabot's run: update .github/dependabot.yml"

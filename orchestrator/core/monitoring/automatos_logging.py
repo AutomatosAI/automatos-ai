@@ -409,7 +409,7 @@ def setup_logging(
     """Configure Python logging with both console and log-relay output.
 
     Args:
-        service: Service name (e.g. "automatos-backend", "agent-opt-worker")
+        service: Service name (e.g. "automatos-backend", "workspace-worker")
         level: Logging level (default: LOG_LEVEL, INFO when unset)
         relay_url: Override LOG_RELAY_URL env var
         environment: Override ENVIRONMENT env var

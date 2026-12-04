@@ -7,8 +7,6 @@ REST endpoints for managing system prompts (admin-only):
 - View version history
 - Create new versions (draft or activate)
 - Activate / rollback / delete drafts
-- List assessment runs
-- Trigger FutureAGI assessment / optimization / safety check
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
@@ -27,13 +25,10 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.system_prompts import (
-    EvalRunCreate,
-    EvalRunResponse,
     PromptResponse,
     PromptVersionCreate,
     PromptVersionResponse,
     SystemPrompt,
-    SystemPromptEvalRun,
     SystemPromptVersion,
 )
 
@@ -76,10 +71,8 @@ def _prompt_to_response(prompt: SystemPrompt) -> PromptResponse:
         description=prompt.description,
         variables=prompt.variables,
         is_active=prompt.is_active,
-        futureagi_eval_enabled=prompt.futureagi_eval_enabled,
         active_version_number=active_version.version_number if active_version else None,
         active_content=active_version.content if active_version else None,
-        active_eval_scores=active_version.eval_scores if active_version else None,
         version_count=len(prompt.versions),
         created_at=prompt.created_at.isoformat(),
         updated_at=prompt.updated_at.isoformat(),
@@ -95,7 +88,6 @@ def _version_to_response(v: SystemPromptVersion) -> PromptVersionResponse:
         status=v.status,
         created_by=v.created_by,
         created_at=v.created_at.isoformat(),
-        eval_scores=v.eval_scores,
     )
 
 
@@ -339,138 +331,3 @@ def delete_draft(
 
     db.delete(version)
     db.commit()
-
-
-# ===================================================================
-# FutureAGI toggle
-# ===================================================================
-
-@router.patch("/{prompt_id}/futureagi-toggle", response_model=PromptResponse)
-def toggle_futureagi(
-    prompt_id: UUID,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-):
-    """Toggle FutureAGI live traffic scoring on/off for a prompt."""
-    _assert_admin(ctx)
-    prompt = db.query(SystemPrompt).filter(SystemPrompt.id == prompt_id).first()
-    if not prompt:
-        raise HTTPException(status_code=404, detail="Prompt not found")
-    prompt.futureagi_eval_enabled = not prompt.futureagi_eval_enabled
-    db.commit()
-    db.refresh(prompt)
-    # PRD-262 US-006: chat turns read a cached flag; this process re-reads it on the next
-    # turn, the other API processes within futureagi_service.SCORING_FLAG_TTL_SECONDS.
-    from core.services.futureagi_service import futureagi_service
-    futureagi_service.forget_scoring_flag()
-    state = "enabled" if prompt.futureagi_eval_enabled else "disabled"
-    logger.info(f"FutureAGI scoring {state} for {prompt.slug}")
-    return _prompt_to_response(prompt)
-
-
-# ===================================================================
-# Assessment endpoints (FutureAGI integration)
-# ===================================================================
-
-@router.get("/{prompt_id}/assessment-runs", response_model=List[EvalRunResponse])
-def list_assessment_runs(
-    prompt_id: UUID,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-):
-    """List FutureAGI assessment runs for a prompt."""
-    _assert_admin(ctx)
-    runs = (
-        db.query(SystemPromptEvalRun)
-        .filter(SystemPromptEvalRun.prompt_id == prompt_id)
-        .order_by(desc(SystemPromptEvalRun.created_at))
-        .all()
-    )
-    return [
-        EvalRunResponse(
-            id=str(r.id),
-            prompt_id=str(r.prompt_id),
-            version_id=str(r.version_id) if r.version_id else None,
-            run_type=r.run_type,
-            status=r.status,
-            scores=r.scores,
-            error_message=r.error_message,
-            started_at=r.started_at.isoformat() if r.started_at else None,
-            completed_at=r.completed_at.isoformat() if r.completed_at else None,
-            created_at=r.created_at.isoformat(),
-        )
-        for r in runs
-    ]
-
-
-@router.post("/{prompt_id}/assess", response_model=EvalRunResponse, status_code=201)
-def trigger_assessment(
-    prompt_id: UUID,
-    body: EvalRunCreate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-):
-    """Trigger a FutureAGI assessment/optimization/safety run for a prompt version."""
-    _assert_admin(ctx)
-
-    prompt = db.query(SystemPrompt).filter(SystemPrompt.id == prompt_id).first()
-    if not prompt:
-        raise HTTPException(status_code=404, detail="Prompt not found")
-
-    # Resolve the version to assess
-    version_id = None
-    if body.version_id:
-        version_id = UUID(body.version_id)
-        version = db.query(SystemPromptVersion).filter(SystemPromptVersion.id == version_id).first()
-        if not version:
-            raise HTTPException(status_code=404, detail="Version not found")
-    else:
-        # Use active version
-        version = next((v for v in prompt.versions if v.status == "active"), None)
-        if not version:
-            raise HTTPException(status_code=400, detail="No active version to assess")
-        version_id = version.id
-
-    # Create the run record
-    run = SystemPromptEvalRun(
-        prompt_id=prompt_id,
-        version_id=version_id,
-        run_type=body.run_type,
-        status="pending",
-        metadata_=body.config,
-    )
-    db.add(run)
-    db.commit()
-    db.refresh(run)
-
-    # Dispatch assessment via FastAPI BackgroundTasks (works in sync endpoints)
-    try:
-        from core.services.futureagi_service import futureagi_service
-
-        import asyncio
-
-        def _run_assessment_sync(run_id: str):
-            try:
-                asyncio.run(futureagi_service.run_assessment(run_id))
-            except Exception as e:
-                logger.error(f"FutureAGI assessment run {run_id} failed: {e}")
-
-        background_tasks.add_task(_run_assessment_sync, str(run.id))
-    except ImportError:
-        logger.warning("FutureAGI service not available, assessment run will stay pending")
-    except Exception as e:
-        logger.warning(f"Could not dispatch assessment run: {e}")
-
-    return EvalRunResponse(
-        id=str(run.id),
-        prompt_id=str(run.prompt_id),
-        version_id=str(run.version_id) if run.version_id else None,
-        run_type=run.run_type,
-        status=run.status,
-        scores=run.scores,
-        error_message=run.error_message,
-        started_at=run.started_at.isoformat() if run.started_at else None,
-        completed_at=run.completed_at.isoformat() if run.completed_at else None,
-        created_at=run.created_at.isoformat(),
-    )

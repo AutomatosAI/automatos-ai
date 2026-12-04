@@ -1216,7 +1216,7 @@ class StreamingChatService:
         self._driving_user_id = person
 
     # ─────────────────────────────────────────────────────────────────────
-    # Post-response: memory, metrics, eval
+    # Post-response: memory, metrics
     # ─────────────────────────────────────────────────────────────────────
 
     async def _post_response(
@@ -1227,19 +1227,11 @@ class StreamingChatService:
         agent_runtime,
         agent_id: int,
         response,
-        orchestrated: Any,
         user_id: Optional[int] = None,
     ) -> AsyncGenerator[str, None]:
-        """Store memory, emit memory-stored event, update metrics, fire eval."""
+        """Store memory, emit memory-stored event, update metrics."""
         async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
             yield chunk
-
-        # FutureAGI live scoring, in the background. The turn reads a cached flag and
-        # never the database (PRD-262 US-006).
-        from core.services.futureagi_service import futureagi_service
-        futureagi_service.schedule_live_eval(
-            latest_text, full_response, getattr(orchestrated, "system_prompt", "") or "",
-        )
 
         _update_runtime_metrics(agent_runtime, response)
 
@@ -2912,10 +2904,10 @@ class StreamingChatService:
             if f187_verdict is not None:
                 f187_verdict.log(getattr(_saved, "id", None))
 
-            # Post-response: memory, metrics, eval
+            # Post-response: memory, metrics
             async for chunk in self._post_response(
                 latest_text, full_response, chat_id,
-                agent_runtime, agent_id, response, orchestrated,
+                agent_runtime, agent_id, response,
                 user_id=user_id,
             ):
                 yield chunk

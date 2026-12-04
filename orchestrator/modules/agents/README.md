@@ -353,7 +353,6 @@ print(f"Reasoning: {result['explanation']}")
 - **[Agent Factory & Runtime](../../../docs/agents/agent-factory-runtime.md)** - How agents are created and run tasks
 - **[Mission Coordination](../../../docs/missions-multi-agent-coordination/coordinator-service-dispatcher.md)** - How agents collaborate on Missions
 - **[Plugins & Skills](../../../docs/agents/agent-plugins-skills.md)** - Agent capabilities
-- **[Prompt Optimization](../../../docs/prompt-optimization/prompt-optimization.md)** - Evaluating and improving system prompts
 
 ---
 
