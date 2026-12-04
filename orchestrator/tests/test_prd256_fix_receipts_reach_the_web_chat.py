@@ -17,7 +17,7 @@ from consumers.chatbot import receipts as rc
 from consumers.chatbot.streaming import get_streaming_handler
 
 MOVED = {"action": "platform_update_task_status", "kind": "write", "status": "done", "subject": "#0422",
-         "effect": "moved to Done", "link": "/command-center?tab=board&task_id=422", "reason": None}
+         "effect": "moved to Done", "link": "/command-center/board?task_id=422", "reason": None}
 ABOVE_LINE = "I tried to approve the mission and it didn't go through: Mission m-1 is not waiting for approval."
 
 

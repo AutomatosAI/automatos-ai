@@ -105,7 +105,8 @@ _NAME_KEYS = ("title", "document_title", "agent_name", "name", "filename", "file
 _CARD_KEYS = ("task_id", "task_number", "number")
 _CARD_NUMBER = re.compile(r"#?0*(\d+(?:\.\d+)?)")   # a card's number however it is written (F449)
 # The UI's pages for what a call touched (frontend/lib/ticket-links.ts, the agent page at /agents/<id>).
-CARD_LINK = "/command-center?tab=board&task_id={id}"
+# PRD-292 D14: the section form, now Automatos Go (#79) reads it; old ?tab= links still redirect.
+CARD_LINK = "/command-center/board?task_id={id}"
 AGENT_LINK = "/agents/{id}"
 
 

@@ -537,7 +537,8 @@ class ActivityService:
             summary=summary,
             source_id=str(t.id),
             # PRD-252 R1 (F218): the board opens a ticket for ?task_id=; ?task= opened nothing.
-            source_url=f"/command-center?tab=board&task_id={t.id}",
+            # PRD-292 D14: the section form; rows written with ?tab=board still redirect.
+            source_url=f"/command-center/board?task_id={t.id}",
             trigger=t.source_type,
             error_message=t.error_message,
         )
