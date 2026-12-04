@@ -194,7 +194,6 @@ class TestSystemSettingsWriteChokepoint:
         assert write_routes == {
             ("PUT", "/api/system-settings/{setting_id}"),
             ("POST", "/api/system-settings/"),
-            ("DELETE", "/api/system-settings/{setting_id}"),
             ("POST", "/api/system-settings/bulk-update"),
             ("POST", "/api/system-settings/reset-to-defaults"),
         }
@@ -225,10 +224,6 @@ class TestSystemSettingsWriteChokepoint:
         # 4) POST /reset-to-defaults -> 422 when a default_value is disallowed
         r_reset = client.post("/api/system-settings/reset-to-defaults?category=orchestrator_llm")
         assert r_reset.status_code == 422
-
-        # 5) DELETE /{setting_id} -> 422 for locked provider setting
-        r_del = client.delete(f"/api/system-settings/{s_prov.id}")
-        assert r_del.status_code == 422
 
         # Allowed write still succeeds (200)
         r_ok = client.put(f"/api/system-settings/{s_temp.id}", json={"value": "0.5"})

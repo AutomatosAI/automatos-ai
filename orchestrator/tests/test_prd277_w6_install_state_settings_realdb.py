@@ -83,24 +83,18 @@ def test_the_lists_leave_the_marker_out(db_session, rows):
     assert rows.other in listed and rows.marker not in listed
     assert settings_api.list_system_settings(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=ADMIN) == []
 
-    categories = settings_api.list_setting_categories(db=db_session, ctx=ADMIN)
-    assert ELSEWHERE in categories and edition_change.MARKER_CATEGORY not in categories
-
     grouped = {group.category for group in settings_api.get_settings_by_category(db=db_session, ctx=ADMIN)}
     assert ELSEWHERE in grouped and edition_change.MARKER_CATEGORY not in grouped
 
-    stats = settings_api.get_settings_stats(db=db_session, ctx=ADMIN)
-    assert ELSEWHERE in stats.categories and edition_change.MARKER_CATEGORY not in stats.categories
 
-
-def test_the_marker_cannot_be_read_written_or_deleted(db_session, rows):
-    _not_found(lambda: settings_api.get_system_setting(setting_id=rows.marker, db=db_session, ctx=ADMIN))
+def test_the_marker_cannot_be_written(db_session, rows):
     _not_found(lambda: settings_api.update_system_setting(
         setting_id=rows.marker, update_data=SystemSettingUpdate(value="local"), db=db_session, ctx=ADMIN))
-    _not_found(lambda: settings_api.delete_system_setting(setting_id=rows.marker, db=db_session, ctx=ADMIN))
 
     assert _marker_value(db_session) == MARKED
-    assert settings_api.get_system_setting(setting_id=rows.other, db=db_session, ctx=ADMIN).id == rows.other
+    updated = settings_api.update_system_setting(
+        setting_id=rows.other, update_data=SystemSettingUpdate(value="after"), db=db_session, ctx=ADMIN)
+    assert updated.id == rows.other
 
 
 def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_session, rows):

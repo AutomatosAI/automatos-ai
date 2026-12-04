@@ -25,10 +25,11 @@ def test_llm_settings_categories_exist(client):
     or add fallback to orchestrator_llm in get_provider_and_model_from_settings()
     (manager.py line 96) when the service-specific category has no settings.
     """
-    r = client.get("/api/system-settings/categories")
+    r = client.get("/api/system-settings/by-category")
     assert r.status_code == 200
-    categories = r.json()
-    assert isinstance(categories, list)
+    groups = r.json()
+    assert isinstance(groups, list)
+    categories = [group["category"] for group in groups]
 
     missing = [cat for cat in REQUIRED_SERVICE_CATEGORIES if cat not in categories]
     assert not missing, (

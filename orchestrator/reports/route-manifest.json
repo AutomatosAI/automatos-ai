@@ -1,5 +1,5 @@
 {
-  "route_count": 1101,
+  "route_count": 1097,
   "routes": [
     {
       "method": "GET",
@@ -2910,24 +2910,8 @@
       "path": "/api/system-settings/by-category"
     },
     {
-      "method": "GET",
-      "path": "/api/system-settings/categories"
-    },
-    {
       "method": "POST",
       "path": "/api/system-settings/reset-to-defaults"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system-settings/stats"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/system-settings/{setting_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system-settings/{setting_id}"
     },
     {
       "method": "PUT",

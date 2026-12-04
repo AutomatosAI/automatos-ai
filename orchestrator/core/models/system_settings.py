@@ -36,11 +36,7 @@ class SettingCategory(str, Enum):
     SYSTEM_LOGGING = "system_logging"
     API_RATE_LIMITING = "api_rate_limiting"
     BACKEND_API_KEYS = "backend_api_keys"
-    PERFORMANCE = "performance"
-    SECURITY = "security"
     NOTIFICATIONS = "notifications"
-    BACKUPS = "backups"
-    MONITORING = "monitoring"
     LLM_COST_AUDIT = "llm_cost_audit"  # Cost tracking, budget alerts
 
     # Tool-loop limits (chatbot conversational + recipe step + heartbeat + coordinator)
@@ -158,11 +154,3 @@ class SystemSettingsByCategory(BaseModel):
     category: str
     settings: List[SystemSettingResponse]
     total_count: int
-
-
-class SystemSettingsStats(BaseModel):
-    """System settings statistics"""
-    total_settings: int
-    categories: Dict[str, int]
-    sensitive_settings: int
-    required_settings: int
