@@ -1,6 +1,6 @@
 # PRD-294: Prompts — the stored prompt is the one that runs, a draft is tested before it goes live, and any change can be rolled back
 
-**Status:** Written 4 Dec 2026. Not built. D1 to D5 in §7 are the owner's, given on 4 Dec 2026. O1 is open and goes to the owner as a multiple-choice question. D6 to D18 are the author's and stand unless the owner changes them.
+**Status:** Written 4 Dec 2026; decisions completed 5 Dec 2026. Wave 1 is being built. D1 to D5 and D19 in §7 are the owner's, given on 4 and 5 Dec 2026. D6 to D18 are the author's and stand unless the owner changes them. Nothing is open.
 
 **Written alongside:** PRD-293 (Settings). That PRD gives Prompts its place in Settings, under Platform; this one says what the Prompts screen does and what the code behind it reads.
 
@@ -244,7 +244,7 @@ A new apply kind, `prompt_change`, through HARNESS's existing loop:
 - **Target.** A stored prompt (its slug), install-wide. A new target type beside `TARGET_AGENT`; `drop_reason` accepts a slug for this kind. The ledger gains `target_slug` (Alembic revision); the post-change check learns to judge rows by it.
 - **Evidence.** A failed re-test (§4.6) or a prompt whose cases fail on its live version. Not COLLECT's counts, which are per agent.
 - **Proposal.** HARNESS writes a draft with one model call, through a stored prompt of its own (`harness-prompt-draft`, a contract like the others), given the live text, the contract's placeholders and the failing cases. The draft is saved (it must pass §4.3), then tested (§4.5). The card carries the evidence, the diff and the test result.
-- **Approval.** A card in Approvals, raised by `raise_cards` as for other kinds, for the person O1 names. One open card per prompt.
+- **Approval.** A card in Approvals, raised by `raise_cards` as for other kinds, for the person D19 names. One open card per prompt.
 - **Apply.** On approval, the draft is made live with the reason "Proposed by HARNESS, approved by <person>" and a change row of action `harness`. The prior-value reader is the live version number (a drift check: if a person changed the prompt meanwhile, the card ends `drifted`).
 - **Watch.** The post-change check's metric for this kind is the prompt's case pass rate, re-run weekly for `HARNESS_POST_CHANGE_MAX_WEEKS`; a fall below the version it replaced suggests a rollback, its own card, as for other kinds.
 - **What is new, plainly.** HARNESS makes no model call today; this adds one, so its "no model call" rule (FR-12 in its docstrings) changes for this kind only. The target type, the ledger column, the evidence source, the metric and the approver are new. HARNESS's runs and modes are per workspace and a prompt is install-wide: the kind runs only for the install's default workspace, under that workspace's `propose` mode and `HARNESS_SELF_MANAGEMENT_ENABLED`. Size: about five stories (§5).
@@ -258,7 +258,7 @@ Prompts is a section of Settings, under Platform (PRD-293). Drawn in the same de
 - **Compare.** Two versions side by side, added and removed lines marked.
 - **Test result.** The run's totals and cost, then each case: input, both answers side by side with differences marked, pass or fail per check.
 - **Make live and Roll back** ask once, in one dialog, and want a reason; Make live shows the latest test on that version, or says there is none.
-- **Who sees it.** System admins only (O1). The hosted edition gates it by edition and role as the rest of Platform settings does (PRD-293).
+- **Who sees it.** System admins only (D19). The hosted edition gates it by edition and role as the rest of Platform settings does (PRD-293).
 - **Removed.** The Assessments tab, the scoring toggle, the score panel and the optimiser apply path.
 
 ---
@@ -321,7 +321,7 @@ Against AGENTS.md's list:
 |---|---|
 | A migration that alters or drops existing data | US-101 drops `system_prompt_eval_runs` and its rows, and the columns `futureagi_eval_enabled` and `eval_scores`. US-105 deletes the rows of eight seeded slugs and their versions. US-113 archives any second active version before its index. |
 | The removal of a public API route | `PATCH /api/admin/prompts/{id}/futureagi-toggle`, `GET /api/admin/prompts/{id}/assessment-runs`, `POST /api/admin/prompts/{id}/assess`; the `?activate=true` parameter of the create-version route; `POST /api/admin/prompts/{id}/rollback` changes to take a target version and a reason. |
-| Permissions | Every `/api/admin/prompts` route requires a system admin signed in as a person (§4.4). The HARNESS approver for a prompt change (O1). |
+| Permissions | Every `/api/admin/prompts` route requires a system admin signed in as a person (§4.4). The HARNESS approver for a prompt change (D19). |
 | Anything that spends money | Test runs (§4.5), re-tests on a model change (§4.6) and HARNESS drafts and watches (§4.7) spend model tokens, as the install's overhead (D15). |
 | A guardrail | HARNESS's "no model call" rule changes for one kind (§4.7). |
 | A new dependency | None. The diff for Compare uses Python's `difflib` and a frontend diff already in the tree or written in the component; if neither fits, the build asks first. |
@@ -340,11 +340,11 @@ Against AGENTS.md's list:
 | D4 | This PRD is written and built alongside the Settings PRD (PRD-293), not after it. |
 | D5 | The prompt work is part of HARNESS adjusting the product over time (§4.7). |
 
-**Open, for the owner** (recommendation first):
+**The owner's, 5 Dec 2026:**
 
-| # | Question | Recommended | Alternatives |
-|---|---|---|---|
-| O1 | Who may edit prompts, and who approves a HARNESS prompt change? | A system admin (the operator). On the hosted edition that is Automatos's own staff; a workspace owner does not see Prompts. | Prompts can also be overridden for one workspace by its owner. What that takes: a workspace column on versions and a cache keyed by workspace and slug; every call site passes its workspace to the registry (most do not today); tests, re-tests and HARNESS run per workspace; the screen gains an "install default / this workspace" choice. About one extra wave. |
+| # | Decision |
+|---|---|
+| D19 | **Operator only.** A system admin edits, tests and makes prompts live, and approves a HARNESS prompt proposal. On the hosted edition that is Automatos's own staff; a workspace owner does not see Prompts. A prompt is one text for the whole install; there is no per-workspace override. |
 
 **The author's, standing unless the owner changes them:**
 
@@ -377,7 +377,7 @@ Against AGENTS.md's list:
 - Test on a draft shows cases run, answers changed, pass and fail per case, and a cost equal to the run's usage rows.
 - Changing `system_llm` re-runs the cases of the prompts it serves, and a failing case puts a card in Approvals.
 - A HARNESS prompt proposal reaches Approvals with its test, applies on approval, and its watch can raise a rollback.
-- A search of the repo for `futureagi` and `agent-opt-worker` finds only the `REMOVED:` package lists and the old PRD history.
+- A search of the repo for `futureagi` and `agent-opt-worker` finds only the `REMOVED:` package lists, the old PRD history, the old Alembic revision that added the scoring column, the revision that drops it, and the tests of the removal.
 
 ---
 
