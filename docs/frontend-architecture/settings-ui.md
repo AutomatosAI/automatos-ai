@@ -242,8 +242,8 @@ The `WebhooksSettingsTab` component allows users to configure webhooks for their
 
 ### Functionality
 
-*   **Webhook URL Display**: Displays the unique webhook URL for the workspace. This URL is constructed using the `BACKEND_URL` and the workspace's `webhook_key` [orchestrator/api/workspaces.py:82-83]().
-*   **Webhook Key Management**: The `webhook_key` is automatically generated if missing for older workspaces [orchestrator/api/workspaces.py:77-79]().
+*   **Webhook URL Display**: Displays the unique webhook URL for the workspace to its owners and admins; every other role reads a line that says who can see it. This URL is constructed using the `BACKEND_URL` and the workspace's `webhook_key` [orchestrator/services/workspace_view.py]().
+*   **Webhook Key Management**: The `webhook_key` is automatically generated if missing for older workspaces [orchestrator/services/workspace_view.py]().
 *   **Integration Settings**: The `_ALLOWED_INTEGRATION_KEYS` set defines which keys are permitted within `workspace.settings.integrations`, including various channel-related tokens and trigger modes [orchestrator/api/workspaces.py:38-51]().
 
 ### Implementation Details
