@@ -100,6 +100,15 @@ export function sectionFromPath(pathname: string | null | undefined): SectionOfP
   return { section: DEFAULT_COMMAND_CENTER_SECTION, replace: true }
 }
 
+/**
+ * Where an address that names no section goes (`/command-center/nowhere`, `/command-center/summary`), its query kept
+ * (`?task_id=3`, `?suggestion=…`), or null when the address stands.
+ */
+export function unknownSectionHref(pathname: string | null | undefined, params: ReadableParams | null | undefined): string | null {
+  if (!sectionFromPath(pathname).replace) return null
+  return withQuery(COMMAND_CENTER_HREF, new URLSearchParams(params?.toString() ?? ''))
+}
+
 /** The section an old `?tab=` value named: a section, Feed or History (Activity), else Summary. */
 function sectionOfLegacyTab(tab: string): CommandCenterSection {
   if (isSection(tab)) return tab

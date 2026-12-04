@@ -27,8 +27,17 @@ vi.mock('@/hooks/use-activity-api', () => ({
 vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => undefined }))
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 0 } }) }))
+const questionsRead = vi.hoisted(() => vi.fn())
+const workspace = vi.hoisted(() => ({ role: 'admin' as string | undefined }))
 vi.mock('@/hooks/use-approval-grants', () => ({
-  useQuestions: () => ({ data: questionsData.current }),
+  useQuestions: (options?: { enabled?: boolean }) => {
+    questionsRead(options)
+    return { data: questionsData.current }
+  },
+}))
+vi.mock('@/components/workspace-provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/workspace-provider')>()),
+  useWorkspaceOptional: () => ({ workspace: { role: workspace.role } }),
 }))
 
 // Stub the child tabs/strips so the shell renders without their dependency trees.
@@ -67,5 +76,18 @@ describe('CommandCenterShell — PRD-225 Questions section', () => {
     expect(link).toHaveAttribute('aria-current', 'page')
     // No count when the count is zero.
     expect(link.textContent).not.toMatch(/\d/)
+  })
+
+  it.each([
+    ['admin', true],
+    ['editor', true],
+    ['viewer', false],
+    [undefined, false],
+  ])('the row reads the open questions only for a role that answers them (%s)', (role, enabled) => {
+    workspace.role = role
+    questionsRead.mockReset()
+    render(<CommandCenterShell />)
+    expect(questionsRead).toHaveBeenCalledWith({ enabled })
+    workspace.role = 'admin'
   })
 })

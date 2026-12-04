@@ -15,6 +15,7 @@ import {
   openExecutionHref,
   sectionFromPath,
   sectionHref,
+  unknownSectionHref,
 } from '@/lib/command-center/sections'
 
 const query = (search: string) => new URLSearchParams(search)
@@ -139,5 +140,19 @@ describe('openExecutionHref, for old links to one Playbook run', () => {
     expect(openExecutionHref(query('openExecution='))).toBeNull()
     expect(openExecutionHref(null)).toBeNull()
     expect(openExecutionHref(undefined)).toBeNull()
+  })
+})
+
+describe('unknownSectionHref, for an address that names no section', () => {
+  it('goes to /command-center with its query kept', () => {
+    expect(unknownSectionHref('/command-center/nowhere', query('task_id=3'))).toBe('/command-center?task_id=3')
+    expect(unknownSectionHref('/command-center/summary', query('suggestion=s1'))).toBe('/command-center?suggestion=s1')
+    expect(unknownSectionHref('/command-center/nowhere', null)).toBe('/command-center')
+  })
+
+  it('leaves a section address, the page itself and other pages alone', () => {
+    expect(unknownSectionHref('/command-center/board', query('task_id=3'))).toBeNull()
+    expect(unknownSectionHref('/command-center', query('suggestion=s1'))).toBeNull()
+    expect(unknownSectionHref('/agents', null)).toBeNull()
   })
 })

@@ -43,12 +43,13 @@ const INLINE_TYPES: ReadonlySet<string> = new Set(['routine', 'recipe'])
 // ─── Filter Chip Config ─────────────────────────────────
 
 // PRD-292 §4.1 (D1): Classic's Activity section is this stream. What only the old History tab did is kept here:
-// the Missions filter, the Cancelled and Partial statuses, and pages that reach every run in the period.
+// the Cancelled and Partial statuses, and pages that reach every run in the period. Missions stays "(soon)": the
+// feed (services/activity_service.py get_feed) serves no mission items, so that filter would always be empty.
 const TYPE_CHIPS = [
   { value: 'chat', label: 'Chats', icon: MessageCircle },
   { value: 'routine', label: 'Routines', icon: RefreshCw },
   { value: 'recipe', label: 'Playbooks', icon: ChefHat },
-  { value: 'mission', label: 'Missions', icon: Rocket },
+  { value: 'mission', label: 'Missions', icon: Rocket, comingSoon: true },
 ] as const
 
 const STATUS_OPTIONS = [
@@ -623,19 +624,24 @@ function FilterBar({
       {TYPE_CHIPS.map((chip) => {
         const isActive = activeTypes.includes(chip.value)
         const Icon = chip.icon
+        const isDisabled = 'comingSoon' in chip && chip.comingSoon
         return (
           <Button
             key={chip.value}
             variant={isActive ? 'secondary' : 'ghost'}
             size="sm"
-            onClick={() => onToggleType(chip.value)}
+            onClick={() => !isDisabled && onToggleType(chip.value)}
+            disabled={isDisabled}
             className={cn(
               'text-xs min-h-[44px] sm:min-h-0 sm:h-7 shrink-0 gap-1.5',
-              isActive && 'bg-secondary/80'
+              isActive && 'bg-secondary/80',
+              isDisabled && 'opacity-40 cursor-not-allowed'
             )}
           >
             <Icon className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline">{chip.label}</span>
+            <span className="hidden xs:inline">
+              {chip.label}{isDisabled ? ' (soon)' : ''}
+            </span>
           </Button>
         )
       })}

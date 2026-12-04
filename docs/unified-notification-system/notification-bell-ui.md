@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/activity/command-center-history.tsx](frontend/components/activity/command-center-history.tsx)
+- [frontend/components/activity/activity-feed.tsx](frontend/components/activity/activity-feed.tsx)
 - [frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx](frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx)
 - [frontend/components/activity/widgets/activity-widget.tsx](frontend/components/activity/widgets/activity-widget.tsx)
 - [frontend/components/activity/widgets/needs-you-widget.tsx](frontend/components/activity/widgets/needs-you-widget.tsx)

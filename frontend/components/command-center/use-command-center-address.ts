@@ -4,10 +4,10 @@ import { useEffect } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 
 import {
-  COMMAND_CENTER_HREF,
   legacyCommandCenterHref,
   openExecutionHref,
   sectionFromPath,
+  unknownSectionHref,
   type CommandCenterSection,
 } from '@/lib/command-center/sections'
 
@@ -32,10 +32,7 @@ export function useCommandCenterRedirect(): string | null {
   const pathname = usePathname()
   const params = useSearchParams()
   const router = useRouter()
-  const target =
-    openExecutionHref(params) ??
-    legacyCommandCenterHref(params) ??
-    (sectionFromPath(pathname).replace ? COMMAND_CENTER_HREF : null)
+  const target = openExecutionHref(params) ?? legacyCommandCenterHref(params) ?? unknownSectionHref(pathname, params)
 
   useEffect(() => {
     if (target) router.replace(target)
