@@ -48,7 +48,7 @@ Sources: [orchestrator/core/models/approval_grants.py:1-22](), [orchestrator/cor
 
 A pending grant holds its subject blocked. A grant authorizes only when its status is `GRANTED` and its `expires_at` has not passed; revoked, expired, denied, and pending grants do not authorize. Expiry is checked at read time, so authorization does not depend on a background expiry sweep running on time. [orchestrator/core/models/approval_grants.py:35-49](), [orchestrator/core/services/approval_grants.py:7-11]()
 
-The approval API allows workspace owners, admins, and editors to list grants and answer approval requests; viewers are refused. Revocation is more restrictive: only an owner or admin may retract an authorization that has already been granted. State changes are audited as governance actions. [orchestrator/api/approval_grants.py:8-14]()
+Who may act depends on the grant's kind. Approvals are listed, granted and denied by workspace owners, admins and editors; members and viewers are refused. Questions (`kind=question`) are listed by every workspace role, viewers included, and answered or dismissed by owners, admins, editors and members; viewers only read them. Revocation is more restrictive: only an owner or admin may retract an authorization that has already been granted. State changes are audited as governance actions. [orchestrator/api/approval_grants.py:8-13]()
 
 Sources: [orchestrator/core/models/approval_grants.py:15-21](), [orchestrator/core/models/approval_grants.py:35-49](), [orchestrator/core/services/approval_grants.py:7-11](), [orchestrator/api/approval_grants.py:8-14]()
 
@@ -62,9 +62,10 @@ Approval rows and question rows have distinct API verbs. `question_not_approval`
 
 | Operation | Required role | API behavior |
 |---|---|---|
-| List grants | Owner, admin, or editor via `require_workspace_answerer` | Lists grants in the caller’s workspace, with optional `status` and `kind` filters. [orchestrator/api/approval_grants.py:108-126]() |
-| Grant, deny, or answer | Owner, admin, or editor via `require_workspace_answerer` | The API module’s documented access policy permits workspace answerers to decide; approval and question rows use separate verbs. [orchestrator/api/approval_grants.py:8-10](), [orchestrator/api/approval_grants.py:141-157]() |
-| Revoke | Owner or admin via `require_workspace_admin` | Retracts an authorization after it has been given. [orchestrator/api/approval_grants.py:8-11]() |
+| List questions (`kind=question`) | Any workspace role via `require_workspace_question_reader` | Lists question rows in the caller’s workspace, with an optional `status` filter. [orchestrator/api/approval_grants.py:111-135]() |
+| List approvals (any other `kind`, or no `kind`) | Owner, admin, or editor: the route also calls `require_workspace_answerer` | A member or viewer gets 403 "Only owners, admins and editors can grant or deny approvals." [orchestrator/api/approval_grants.py:124-125](), [orchestrator/core/auth/workspace_admin.py:171-178]() |
+| Grant, deny, or answer | Chosen by the grant’s kind via `require_grant_answerer` | A question is answered or dismissed by an owner, admin, editor, or member; any other grant by an owner, admin, or editor. An id the workspace doesn’t hold is checked by the approvals rule, so a member or viewer gets 403 for it, not 404. Approval and question rows use separate verbs. [orchestrator/core/auth/workspace_admin.py:192-220](), [orchestrator/api/approval_grants.py:146-162]() |
+| Revoke | Owner or admin via `require_workspace_admin` | Retracts an authorization after it has been given. [orchestrator/api/approval_grants.py:8-9]() |
 
 Sources: [orchestrator/api/approval_grants.py:8-14](), [orchestrator/api/approval_grants.py:42-42](), [orchestrator/api/approval_grants.py:59-73](), [orchestrator/api/approval_grants.py:108-157]()
 

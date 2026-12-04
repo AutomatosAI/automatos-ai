@@ -72,7 +72,7 @@ Sources: `[orchestrator/api/approval_grants.py:1-15](), [orchestrator/api/approv
 
 ## 1. Governance tab and system boundaries
 
-The governance API shown here is the approval-grant router, mounted at `/api/v1/approval-grants`. Its list endpoint scopes grants to the request’s workspace and requires `require_workspace_answerer`; the API module also imports `require_workspace_admin` for operations that need the stronger administrator boundary. The router is not, by itself, evidence for a general `/api/governance` endpoint. [orchestrator/api/approval_grants.py:22-28](), [orchestrator/api/approval_grants.py:42-43](), [orchestrator/api/approval_grants.py:108-126]()
+The governance API shown here is the approval-grant router, mounted at `/api/v1/approval-grants`. Its list endpoint scopes grants to the request’s workspace and requires `require_workspace_question_reader`: any workspace role may list questions (`kind=question`), and any other list, including one with no `kind`, also needs `require_workspace_answerer` (owner, admin, or editor). The API module also imports `require_workspace_admin` for operations that need the stronger administrator boundary. The router is not, by itself, evidence for a general `/api/governance` endpoint. [orchestrator/api/approval_grants.py:31-32](), [orchestrator/api/approval_grants.py:111-135]()
 
 The approval-grant API enriches responses with risk-tier oversight information. For question-kind grants, it can also include blocked-cascade details. These response enrichments connect the human-facing concepts of *approval* and *question* to concrete backend entities and functions. [orchestrator/api/approval_grants.py:45-73]()
 
@@ -231,13 +231,17 @@ Sources: `[orchestrator/api/approval_grants.py:76-105](), [orchestrator/services
 
 ## 6. Authorization boundaries and audit attribution
 
-The approval API distinguishes answering a request from retracting an authorization. Its module documentation states that listing, granting, denying, and answering use `require_workspace_answerer`, allowing workspace owners, admins, and editors while refusing viewers. Revocation uses `require_workspace_admin`, restricting it to owners and admins. [orchestrator/api/approval_grants.py:8-11]()
+The approval API distinguishes answering a request from retracting an authorization, and approvals from questions. Approvals are listed, granted, and denied by workspace owners, admins, and editors. Questions are read by every workspace role and answered or dismissed by owners, admins, editors, and members; viewers only read them. Revocation uses `require_workspace_admin`, restricting it to owners and admins. [orchestrator/api/approval_grants.py:8-13]()
 
-The list endpoint shown directly uses `Depends(require_workspace_answerer)` and filters by `ctx.workspace_id`. These protections establish the access boundary for listing grant data in the supplied route; the supplied excerpt does not show the full handler definitions for the mutation routes. [orchestrator/api/approval_grants.py:108-126]()
+The list endpoint uses `Depends(require_workspace_question_reader)` and filters by `ctx.workspace_id`. When the request is not for `kind=question`, the handler also calls `require_workspace_answerer`, so a member or viewer gets 403 "Only owners, admins and editors can grant or deny approvals." [orchestrator/api/approval_grants.py:111-135]()
+
+Grant, deny (a question's dismiss), and answer use `require_grant_answerer`, which reads the grant's kind in the caller's workspace. A question is checked by the question rule (owner, admin, editor, or member); any other grant, and an id the workspace doesn't hold, by the approvals rule. A member or viewer therefore gets 403, not 404, for an id that isn't a question in their workspace. [orchestrator/core/auth/workspace_admin.py:192-220]()
+
+The same split reaches the rest of the Command Center. A question's phone push (`question_pending`) goes to owners, admins, editors, and members; an approval's push and a Mission plan's push still go to owners, admins, and editors. Needs you counts and lists by `Answers(questions, approvals)`: a member's number holds the open questions but no approval grants, and a viewer's holds neither, as before. [orchestrator/services/push/recipients.py:1-11](), [orchestrator/services/needs_you.py:46-77](), [orchestrator/api/activity.py:352-356]()
 
 `_actor_ref` obtains the principal reference from `RequestContext` through `services.board_consent.actor_ref`. `_audit` records the actor as a user and includes the actor reference in audit details; it uses an internal user ID or an integer user ID where available. [orchestrator/api/approval_grants.py:76-103]()
 
-Sources: `[orchestrator/api/approval_grants.py:8-11](), [orchestrator/api/approval_grants.py:76-103](), [orchestrator/api/approval_grants.py:108-126]()`
+Sources: `[orchestrator/api/approval_grants.py:8-13](), [orchestrator/api/approval_grants.py:76-103](), [orchestrator/api/approval_grants.py:111-135](), [orchestrator/core/auth/workspace_admin.py:192-220]()`
 
 ---
 
@@ -247,7 +251,7 @@ The supplied API excerpt establishes the following route and helper behavior. It
 
 | Surface | Behavior established by supplied code |
 |---|---|
-| `GET /api/v1/approval-grants` | Lists up to 200 grants for `ctx.workspace_id`, newest first; accepts optional `status` and `kind`; requires `require_workspace_answerer`. [orchestrator/api/approval_grants.py:108-126]() |
+| `GET /api/v1/approval-grants` | Lists up to 200 grants for `ctx.workspace_id`, newest first; accepts optional `status` and `kind`; requires `require_workspace_question_reader` (any workspace role) for `kind=question` and, for any other list, also `require_workspace_answerer` (owner, admin, or editor). [orchestrator/api/approval_grants.py:111-135]() |
 | `grant_with_oversight(grant)` | Serializes a grant and appends the `oversight_for_risk` mapping. [orchestrator/api/approval_grants.py:45-56]() |
 | `_grant_payload(db, grant)` | Adds question cascade information when `kind` is `KIND_QUESTION`. [orchestrator/api/approval_grants.py:59-73]() |
 | `create_grant(...)` | Stages a pending approval or question grant, sets its expiry, flushes it, and leaves transaction ownership to the caller. [orchestrator/core/services/approval_grants.py:43-99]() |

@@ -52,7 +52,8 @@ After **Deny**, the card says "Denied — the action will not run."
 With the card focused, the keyboard works too: **1** refuses and **3** approves. **2** does nothing for now: it is kept
 for an "Always allow" choice, which is not built. Every approval is for this one action only.
 
-Only owners, admins and editors can approve or refuse an approval; viewers can't.
+Only owners, admins and editors can approve or refuse an approval; members and viewers can't. Questions are
+different: owners, admins, editors and members answer them, and viewers can read them.
 
 The approval card is drawn by Automatos itself, whatever theme you use. A theme can place it but can't restyle or
 replace it.
