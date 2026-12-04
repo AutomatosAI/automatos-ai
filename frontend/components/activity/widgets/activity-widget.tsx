@@ -6,6 +6,7 @@
  * widgets (both read the same feed). Rows open the thing itself, through the
  * Activity tab's own link rules.
  */
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Activity, CheckCircle2, ChefHat, Clock, Eye, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
@@ -14,7 +15,9 @@ import { useActivityFeed, type ActivityFeedItem } from '@/hooks/use-activity-api
 import { feedItemHref } from '@/lib/ticket-links'
 import { boardStatusWord } from '@/components/activity/board-status-word'
 import { numberedTitle } from '@/components/activity/board/ticket-kind'
+import { sectionHrefKeepingPeriod } from '@/components/command-center/period-href'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 const RUNNING_ROWS = 5
 const RECENT_ROWS = 5
@@ -48,11 +51,10 @@ const ts = (iso: string | null) => (iso ? new Date(iso).getTime() : 0)
 
 interface ActivityWidgetProps {
   period: string
-  onViewAll?: () => void
   className?: string
 }
 
-export function ActivityWidget({ period, onViewAll, className }: ActivityWidgetProps) {
+export function ActivityWidget({ period, className }: ActivityWidgetProps) {
   const router = useRouter()
   const running = useActivityFeed({ status: 'working', period, limit: RUNNING_ROWS })
   const done = useActivityFeed({ status: 'done', period, limit: RECENT_ROWS })
@@ -63,6 +65,8 @@ export function ActivityWidget({ period, onViewAll, className }: ActivityWidgetP
     .sort((a, b) => ts(b.started_at) - ts(a.started_at))
     .slice(0, RECENT_ROWS)
   const isLoading = running.isLoading || done.isLoading
+  // PRD-292 US-205: a failed read is never "All quiet" or "No recent activity".
+  const failed = readFailed(running) || readFailed(done)
 
   const open = (item: ActivityFeedItem) => {
     const href = feedItemHref(item)
@@ -75,17 +79,19 @@ export function ActivityWidget({ period, onViewAll, className }: ActivityWidgetP
         <div className="flex items-center gap-2">
           <Activity className="w-4 h-4 text-[hsl(var(--info))]" />
           <h3 className="text-sm font-semibold">Activity</h3>
-          {runningItems.length > 0 && (
+          {failed && <NotLoadedDash />}
+          {!failed && runningItems.length > 0 && (
             <span className="text-xs bg-[hsl(var(--info))]/15 text-[hsl(var(--info))] px-1.5 py-0.5 rounded-full font-medium">
               {runningItems.length} running
             </span>
           )}
         </div>
-        {onViewAll && (
-          <Button variant="ghost" size="sm" className="text-xs h-6" onClick={onViewAll}>
+        {/* PRD-292 §4.7 (US-204): opens the Activity section, in this period. */}
+        <Button asChild variant="ghost" size="sm" className="text-xs h-6">
+          <Link href={sectionHrefKeepingPeriod('activity', period)} scroll={false}>
             View all →
-          </Button>
-        )}
+          </Link>
+        </Button>
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -93,6 +99,8 @@ export function ActivityWidget({ period, onViewAll, className }: ActivityWidgetP
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : failed ? (
+          <WidgetNotLoaded what="Activity" />
         ) : (
           <>
             <section className="px-4 py-2 space-y-1.5" aria-label="Running">

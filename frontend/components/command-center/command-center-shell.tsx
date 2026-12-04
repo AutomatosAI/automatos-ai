@@ -5,7 +5,7 @@
  *
  * Layout (top to bottom):
  *   1. Editorial top: eyebrow + h1 + sub + actions cluster
- *   2. StatsStrip (auto-swaps to prose when everything's zero)
+ *   2. The number strips, which fold to one line (CommandCenterNumbers)
  *   3. The row of the seven sections (Summary · Board · Calendar · Activity ·
  *      Watchlist · Questions · Governance), drawn only where the chrome on screen
  *      does not draw the menu's sub-entries
@@ -25,30 +25,37 @@
  * predates SDK 1.8.0), each section is a link to its address. The row's counts
  * are the sections that ask for action (use-section-counts.ts); the lede's
  * "need your eyes" is the Needs-you number, the one Summary's count shows.
+ *
+ * PRD-292 Wave 2: the period is the address's (`?period=`, §4.9) and its select
+ * is drawn only on the sections it changes (Summary, Activity); a link in the
+ * row keeps it where the target shows it. The two strips are one fold (§4.5,
+ * numbers-fold.tsx). Refresh refetches every read on the page (§4.7,
+ * use-page-refresh.ts). A viewer is told the page is read-only (§4.10).
  */
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { RotateCw } from 'lucide-react'
 
 import { useTabStripScroll } from '@/hooks/use-tab-strip-scroll'
-import { useActivityStats } from '@/hooks/use-activity-api'
 import { useBoardEventStream } from '@/hooks/use-board-event-stream'
-import { useNeedsYou } from '@/hooks/use-needs-you'
 import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import { periodShownOn, type CommandCenterPeriod } from '@/lib/command-center/period'
 import {
   COMMAND_CENTER_SECTIONS,
   COMMAND_CENTER_SECTION_LABELS,
-  sectionHref,
   type CommandCenterSection,
 } from '@/lib/command-center/sections'
 
 import { SetupChecklistCard } from '@/components/onboarding/setup-checklist-card'
 
-import { StatsStrip } from './stats-strip'
-import { PeriodSelect, type Period } from './period-select'
-import { IsItWorkingStrip } from './is-it-working-strip'
+import { CommandCenterLede } from './command-center-lede'
+import { CommandCenterNumbers } from './numbers-fold'
+import { PeriodSelect } from './period-select'
+import { sectionHrefKeepingPeriod } from './period-href'
+import { useCommandCenterPeriod } from './use-command-center-period'
+import { usePageRefresh } from './use-page-refresh'
+import { ViewerNotice } from './viewer-notice'
 import { SummaryTab } from './summary-tab'
 import { BoardTab } from './board-tab'
 import { CalendarTab } from './calendar-tab'
@@ -81,7 +88,7 @@ function todayDateline(): string {
  * The row of the seven sections, each a link to its address, with the counts of the sections that ask for action.
  * Seven are wider than a phone, so the current one is scrolled into view on a compact viewport (PRD-246 US-002).
  */
-function SectionRow({ current }: { current: CommandCenterSection }) {
+function SectionRow({ current, period }: { current: CommandCenterSection; period: CommandCenterPeriod }) {
   const counts = useSectionCounts()
   const tabStrip = useTabStripScroll(current)
   return (
@@ -92,7 +99,7 @@ function SectionRow({ current }: { current: CommandCenterSection }) {
         return (
           <Link
             key={section}
-            href={sectionHref(section)}
+            href={sectionHrefKeepingPeriod(section, period)}
             scroll={false}
             className={`cc-tab${isActive ? ' active' : ''}`}
             aria-current={isActive ? 'page' : undefined}
@@ -106,8 +113,33 @@ function SectionRow({ current }: { current: CommandCenterSection }) {
   )
 }
 
+/** Refresh, which refetches every read on the page and then says when (PRD-292 §4.7, US-203). */
+function RefreshControl() {
+  const { refresh, refreshing, updated } = usePageRefresh()
+  return (
+    <>
+      {updated && (
+        <span className="self-center text-[11px] text-muted-foreground" role="status">
+          {updated}
+        </span>
+      )}
+      <button
+        type="button"
+        className="cc-btn"
+        onClick={() => void refresh()}
+        disabled={refreshing}
+        aria-busy={refreshing}
+        title="Refresh"
+      >
+        <RotateCw className={refreshing ? 'animate-spin' : undefined} style={{ width: 12, height: 12 }} />
+        Refresh
+      </button>
+    </>
+  )
+}
+
 /** The section's body. */
-function SectionBody({ section, period }: { section: CommandCenterSection; period: Period }) {
+function SectionBody({ section, period }: { section: CommandCenterSection; period: CommandCenterPeriod }) {
   switch (section) {
     case 'board':
       return <BoardTab />
@@ -127,19 +159,17 @@ function SectionBody({ section, period }: { section: CommandCenterSection; perio
 }
 
 export function CommandCenterShell() {
-  const router = useRouter()
   const activeSection = useCommandCenterSection()
   const rowShown = !useSubEntriesDrawn()
 
-  // PRD-244 W1: the legacy page's period selector, kept — one period drives
-  // the stats, the Summary tab's read and the Activity stream.
-  const [period, setPeriod] = useState<Period>('1d')
-  const { data: stats } = useActivityStats(period)
-  const { data: needsYou } = useNeedsYou()
+  // PRD-244 W1: one period drives the stats, the Summary tab's read and the
+  // Activity stream. PRD-292 §4.9: it is the address's, so a reload and a move
+  // between sections keep it.
+  const { period, setPeriod } = useCommandCenterPeriod()
 
   // PRD-180 S1 (F090): real-time board push. Subscribes to the LISTEN/NOTIFY
-  // SSE and invalidates the board cache on each pushed event — this is what
-  // makes "Streaming live" honest (the board no longer polls on an interval).
+  // SSE and invalidates the board cache on each pushed event (the board no
+  // longer polls on an interval).
   useBoardEventStream(true)
 
   // F219: the clock is the reader's, so it is written after mount. Rendered on
@@ -147,58 +177,22 @@ export function CommandCenterShell() {
   const [dateline, setDateline] = useState('')
   useEffect(() => setDateline(todayDateline()), [])
 
-  const working = stats?.working_now ?? 0
-  const attn = needsYou?.total ?? 0
-  const isQuiet = working === 0 && attn === 0
-
-  const lede = isQuiet ? (
-    <>
-      A quiet hour. <span className="num">{stats?.agents_active ?? 0}</span> agents
-      working,{' '}
-      <span className="num">{stats?.tasks_in_queue ?? 0}</span> in queue. Routines
-      keep the lights on while you focus on something else.
-    </>
-  ) : (
-    <>
-      <span className="num">{working}</span> agent{working === 1 ? '' : 's'} working,{' '}
-      <span className="num">{stats?.tasks_in_queue ?? 0}</span> in queue
-      {attn > 0 && (
-        <>
-          ,{' '}
-          <span style={{ color: 'hsl(var(--accent))' }}>
-            <span className="num">{attn}</span> need
-            {attn === 1 ? 's' : ''} your eyes
-          </span>
-        </>
-      )}
-      . Streaming live; switch tabs to drill in.
-    </>
-  )
-
   return (
     <div className="cc-page">
       <div className="cc-headrow">
         <div className="cc-head">
+          <ViewerNotice />
           <p className="cc-eyebrow">{dateline ? `Operations · ${dateline}` : 'Operations'}</p>
           <h1 className="cc-h1">Command Center</h1>
-          <p className="cc-sub">{lede}</p>
+          <CommandCenterLede period={period} />
         </div>
         <div className="cc-actions">
-          <PeriodSelect value={period} onChange={setPeriod} />
-          <button
-            type="button"
-            className="cc-btn"
-            onClick={() => router.refresh()}
-            title="Refresh"
-          >
-            <RotateCw style={{ width: 12, height: 12 }} />
-            Refresh
-          </button>
+          {periodShownOn(activeSection) && <PeriodSelect value={period} onChange={setPeriod} />}
+          <RefreshControl />
         </div>
       </div>
 
-      <StatsStrip />
-      <IsItWorkingStrip />
+      <CommandCenterNumbers period={period} />
 
       {/* PRD-222 US-020: the post-setup checklist, dual-surfaced here from the
           same server read-model the chat card reads (self-hides off the
@@ -206,7 +200,7 @@ export function CommandCenterShell() {
       <SetupChecklistCard className="my-3" />
 
       <div className={`cc-work${FILL_SECTIONS.has(activeSection) ? ' fill' : ''}`}>
-        {rowShown && <SectionRow current={activeSection} />}
+        {rowShown && <SectionRow current={activeSection} period={period} />}
 
         <div className="cc-body">
           <SectionBody section={activeSection} period={period} />

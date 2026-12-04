@@ -1,7 +1,6 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
 
 // PRD-268 US-W01a: Auto's Read (components/activity/autos-read), then the Suggested list.
 import { CommandCenterRead as AutosRead } from '@/components/proactive/command-center-read'
@@ -11,7 +10,7 @@ import { CalendarTab } from '@/components/command-center/calendar-tab'
 import { WatchlistTab } from '@/components/command-center/watchlist-tab'
 import { QuestionsTab } from '@/components/command-center/questions-tab'
 import { GovernanceTab } from '@/components/command-center/governance-tab'
-import { commandCenterHref, type CommandCenterSection } from '@/lib/command-center/sections'
+import type { CommandCenterSection } from '@/lib/command-center/sections'
 
 import { ActivityFeed } from './activity-feed'
 
@@ -56,18 +55,15 @@ function BoardSkeleton() {
   )
 }
 
-/** Summary: Auto's read and the widget grid. Its widgets' "View all" opens Board, the Schedule's opens Calendar. */
+/**
+ * Summary: Auto's read and the widget grid. PRD-292 §4.7 (US-204): each widget's "View all" is a link to the section
+ * it names, built from the section addresses (Activity's opened Board here).
+ */
 function ClassicSummary({ period }: { period: string }) {
-  const router = useRouter()
-  const open = (section: CommandCenterSection) => router.push(commandCenterHref(section), { scroll: false })
   return (
     <div className="space-y-4">
       <AutosRead period={period} />
-      <CommandCentreDashboard
-        period={period}
-        onViewAllActivity={() => open('board')}
-        onViewCalendar={() => open('calendar')}
-      />
+      <CommandCentreDashboard period={period} />
     </div>
   )
 }

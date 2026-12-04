@@ -33,8 +33,11 @@ vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => un
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [] } }) }))
-vi.mock('../stats-strip', () => ({ StatsStrip: () => <div /> }))
-vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
+vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 vi.mock('../calendar-tab', () => ({ CalendarTab: () => <div>calendar</div> }))

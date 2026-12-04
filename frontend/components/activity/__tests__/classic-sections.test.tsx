@@ -42,6 +42,14 @@ vi.mock('@/components/command-center/questions-tab', () => ({ QuestionsTab: () =
 vi.mock('@/components/command-center/governance-tab', () => ({
   GovernanceTab: ({ variant }: { variant?: string }) => <div data-testid="body-governance">{variant}</div>,
 }))
+// PRD-292 Wave 2: the head's period, Refresh and read-only line (prd292-classic-head.test.tsx covers them).
+vi.mock('@/components/command-center/use-command-center-period', () => ({
+  useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }),
+}))
+vi.mock('@/components/command-center/use-page-refresh', () => ({
+  usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }),
+}))
+vi.mock('@/components/command-center/viewer-notice', () => ({ ViewerNotice: () => null }))
 
 import { ActivityPage } from '../activity-page'
 

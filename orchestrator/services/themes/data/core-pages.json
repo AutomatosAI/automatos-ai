@@ -12,7 +12,7 @@
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
     "components/agents/studio/agent-management-studio.tsx": "2f29be11c95641cebd7aac79c241606bcaa65a1dbc112a700f5fc3c272f6cc77",
     "components/chatbot/studio-chat-shell.tsx": "eb0aa1b42b3c6971037935b10b7a0e74e257758f7ed3c7a1ba728a0a4887b492",
-    "components/command-center/command-center-shell.tsx": "334e6e6cdd19308ee71693870129e6aa7d6b4d385c4f2b28fcb1089af3190b42",
+    "components/command-center/command-center-shell.tsx": "86d2b0188ec029dd759cd0ee444c1ed2e2111389ceb819e601467139c2530457",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",
     "components/documents/document-management.tsx": "f86b734273e2b7b7edf3402f03799cd93dda321d8e3d069152f4aad8a37e6bbb",
     "components/playbooks/PlaybooksPanel.tsx": "f3486c7ab9d5abc6fa66eb5a7d40be9b27ff60b71bcaff7697f411608b9cf2b6"
