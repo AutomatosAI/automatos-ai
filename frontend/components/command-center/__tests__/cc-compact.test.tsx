@@ -40,11 +40,14 @@ vi.mock('@/hooks/use-mobile', () => ({
   useIsTabletOrBelow: () => width.compact,
 }))
 
+// PRD-292 §4.1: the section is the address.
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams('tab=governance'),
+  usePathname: () => '/command-center/governance',
+  useSearchParams: () => new URLSearchParams(),
 }))
+// The page's own row of sections is drawn (an installed theme's frame that predates SDK 1.8.0).
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 
 vi.mock('@/hooks/use-activity-api', () => ({
   activityQueryKeys: { all: ['activity'] },
@@ -73,7 +76,7 @@ vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 // ActivityTab and CalendarTab are NOT stubbed — they are under test here, and
-// the shell only mounts the tab named by `?tab=` (governance).
+// the shell only mounts the section its address names (governance).
 vi.mock('../watchlist-tab', () => ({ WatchlistTab: () => <div>watchlist</div> }))
 vi.mock('../governance-tab', () => ({ GovernanceTab: () => <div>governance</div> }))
 vi.mock('../questions-tab', () => ({ QuestionsTab: () => <div>questions</div> }))

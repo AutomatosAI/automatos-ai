@@ -15,9 +15,10 @@
  */
 
 import dynamic from 'next/dynamic'
-import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 // PRD-268 US-W01a: Auto's Read (components/activity/autos-read), then the Suggested list.
 import { CommandCenterRead as AutosRead } from '@/components/proactive/command-center-read'
+import { commandCenterHref, type CommandCenterSection } from '@/lib/command-center/sections'
 
 const CommandCentreDashboard = dynamic(
   () =>
@@ -41,13 +42,10 @@ function SummarySkeleton() {
 
 export function SummaryTab({ period = '1d' }: { period?: string } = {}) {
   const router = useRouter()
-  const pathname = usePathname() ?? '/command-center'
-  const searchParams = useSearchParams()
 
-  const goTab = (tab: string) => {
-    const params = new URLSearchParams(searchParams?.toString() ?? '')
-    params.set('tab', tab)
-    router.push(`${pathname}?${params.toString()}` as any, { scroll: false })
+  // PRD-292 §4.1: a widget's "View all" opens a section at its own address.
+  const goTab = (section: CommandCenterSection) => {
+    router.push(commandCenterHref(section), { scroll: false })
   }
 
   return (

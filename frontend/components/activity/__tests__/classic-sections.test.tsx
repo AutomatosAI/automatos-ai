@@ -1,0 +1,112 @@
+/**
+ * PRD-292 §4.1 (US-103, D1) and §4.3 (US-105) — the Classic Command Centre draws the section its address names, from
+ * Studio's seven (Activity in place of the old Feed and History), and draws its own row of sections only where the
+ * chrome on screen does not draw the menu's sub-entries; there each section is a link to its address, the current
+ * one marked, with the counts of the sections that ask for action (Summary's Needs-you total, live watches, open
+ * questions; none on Board, Calendar or Activity, D2 and D3).
+ */
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+
+const nav = vi.hoisted(() => ({ pathname: '/command-center' }))
+const chrome = vi.hoisted(() => ({ subEntriesDrawn: true }))
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => nav.pathname,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('next/link', () => ({
+  default: ({ href, children, scroll: _scroll, ...rest }: { href: string; children?: ReactNode; scroll?: boolean }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}))
+// Both lazy bodies (Summary's widget grid, the board) draw one marker; Summary also draws Auto's read.
+vi.mock('next/dynamic', () => ({ default: () => () => <div data-testid="lazy-body" /> }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => chrome.subEntriesDrawn }))
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, titleAccent }: { title: string; titleAccent: string }) => <h1>{`${title} ${titleAccent}`}</h1>,
+}))
+vi.mock('@/components/shared/stats-bar', () => ({ StatsBar: () => <div /> }))
+vi.mock('../use-classic-vitals', () => ({ useClassicVitals: () => [] }))
+vi.mock('@/hooks/use-activity-api', () => ({ useActivityStats: () => ({ data: undefined }) }))
+vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 4 } }) }))
+vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 2 } }) }))
+vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [{ id: 1 }] } }) }))
+vi.mock('@/components/proactive/command-center-read', () => ({ CommandCenterRead: () => <div data-testid="body-summary" /> }))
+vi.mock('../activity-feed', () => ({ ActivityFeed: () => <div data-testid="body-activity" /> }))
+vi.mock('@/components/command-center/calendar-tab', () => ({ CalendarTab: () => <div data-testid="body-calendar" /> }))
+vi.mock('@/components/command-center/watchlist-tab', () => ({ WatchlistTab: () => <div data-testid="body-watchlist" /> }))
+vi.mock('@/components/command-center/questions-tab', () => ({ QuestionsTab: () => <div data-testid="body-questions" /> }))
+vi.mock('@/components/command-center/governance-tab', () => ({
+  GovernanceTab: ({ variant }: { variant?: string }) => <div data-testid="body-governance">{variant}</div>,
+}))
+
+import { ActivityPage } from '../activity-page'
+
+const BODIES = ['body-summary', 'body-activity', 'body-calendar', 'body-watchlist', 'body-questions', 'body-governance']
+const drawnBodies = () => BODIES.filter((id) => screen.queryByTestId(id) !== null)
+
+afterEach(() => {
+  cleanup()
+  nav.pathname = '/command-center'
+  chrome.subEntriesDrawn = true
+})
+
+describe('the Classic Command Centre reads its section from the address', () => {
+  it.each([
+    ['/command-center', ['body-summary']],
+    ['/command-center/activity', ['body-activity']],
+    ['/command-center/calendar', ['body-calendar']],
+    ['/command-center/watchlist', ['body-watchlist']],
+    ['/command-center/questions', ['body-questions']],
+    ['/command-center/governance', ['body-governance']],
+    ['/command-center/nowhere', ['body-summary']],
+  ])('%s draws %s', (pathname, bodies) => {
+    nav.pathname = pathname
+    render(<ActivityPage />)
+    expect(drawnBodies()).toEqual(bodies)
+  })
+
+  it('draws the board at /command-center/board, and Governance in its classic variant', () => {
+    nav.pathname = '/command-center/board'
+    render(<ActivityPage />)
+    expect(drawnBodies()).toEqual([])
+    expect(screen.getByTestId('lazy-body')).toBeInTheDocument()
+    cleanup()
+    nav.pathname = '/command-center/governance'
+    render(<ActivityPage />)
+    expect(screen.getByTestId('body-governance')).toHaveTextContent('classic')
+  })
+})
+
+describe("the Classic page's own row of sections", () => {
+  it('is not drawn where the chrome on screen draws the sub-entries', () => {
+    render(<ActivityPage />)
+    expect(screen.queryByRole('navigation', { name: 'Command Center sections' })).toBeNull()
+  })
+
+  it('is drawn otherwise, as seven links to their addresses, the current one marked', () => {
+    chrome.subEntriesDrawn = false
+    nav.pathname = '/command-center/activity'
+    render(<ActivityPage />)
+    const row = screen.getByRole('navigation', { name: 'Command Center sections' })
+    const links = within(row).getAllByRole('link')
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/command-center', '/command-center/board', '/command-center/calendar', '/command-center/activity',
+      '/command-center/watchlist', '/command-center/questions', '/command-center/governance',
+    ])
+    expect(links.filter((link) => link.getAttribute('aria-current') === 'page').map((link) => link.textContent)).toEqual(['Activity'])
+    expect(within(row).queryByText('Feed')).toBeNull()
+    expect(within(row).queryByText('History')).toBeNull()
+  })
+
+  it('counts Summary, Watchlist and Questions only', () => {
+    chrome.subEntriesDrawn = false
+    render(<ActivityPage />)
+    const row = screen.getByRole('navigation', { name: 'Command Center sections' })
+    const text = within(row).getAllByRole('link').map((link) => link.textContent)
+    expect(text).toEqual(['Summary(4)', 'Board', 'Calendar', 'Activity', 'Watchlist(2)', 'Questions(1)', 'Governance'])
+  })
+})

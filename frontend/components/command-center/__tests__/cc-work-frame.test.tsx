@@ -15,12 +15,15 @@ import { readFileSync } from 'fs'
 import path from 'path'
 
 const activeTab = vi.hoisted(() => ({ current: 'board' }))
+const chrome = vi.hoisted(() => ({ subEntriesDrawn: false }))
 
+// PRD-292 §4.1: the section is the address (/command-center is Summary).
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams(`tab=${activeTab.current}`),
+  usePathname: () => (activeTab.current === 'summary' ? '/command-center' : `/command-center/${activeTab.current}`),
+  useSearchParams: () => new URLSearchParams(),
 }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => chrome.subEntriesDrawn }))
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityStats: () => ({ data: { working_now: 0, needs_attention: 0 } }),
   useActivityFeed: () => ({ data: { total: 0, items: [] } }),
@@ -63,6 +66,19 @@ describe('PRD-252 R8 — the Command Centre frame', () => {
     expect(work.children[0].matches('nav.cc-tabs')).toBe(true)
     expect(work.children[1].matches('.cc-body')).toBe(true)
     expect(work.previousElementSibling).not.toBeNull() // the head and the stats scroll away above it
+  })
+
+  it('PRD-292 US-105: draws no strip where the menu draws the sections, and the body still fills', () => {
+    chrome.subEntriesDrawn = true
+    try {
+      const work = frame('board')
+      expect(work.className).toBe('cc-work fill')
+      expect(work.querySelector('nav.cc-tabs')).toBeNull()
+      expect(work.children).toHaveLength(1)
+      expect(work.children[0].matches('.cc-body')).toBe(true)
+    } finally {
+      chrome.subEntriesDrawn = false
+    }
   })
 
   it('makes the work area the visible height and sticks the strip', () => {
