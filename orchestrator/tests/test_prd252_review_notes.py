@@ -199,5 +199,5 @@ def test_the_feed_links_a_ticket_the_way_the_board_opens_one():
 
     item = svc._board_feed_item(ticket, {})
 
-    assert item["source_url"] == "/command-center?tab=board&task_id=1169"
+    assert item["source_url"] == "/command-center/board?task_id=1169"
     assert item["source_id"] == "1169" and item["status"] == "pending"
