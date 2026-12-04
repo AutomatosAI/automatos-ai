@@ -46,11 +46,15 @@ const NO_HEADER: Record<string, string> = {
 // wear the core's note (components/theme-host/no-look-editor-note.tsx), which renders PageHeader.
 const IMPORT = /import \{ ([A-Z][A-Za-z]+)[^}]*\} from ["']@\/components\/([^"']+)["']/g
 const COMPONENTS = path.join(FRONTEND, 'components')
+// A catch-all that draws its parent route's page (`import Page from '../page'`, PRD-292's
+// /command-center/[...section]) wears that page's frame.
+const PARENT_PAGE = /import [A-Z][A-Za-z]+ from ["']\.\.\/page["']/
 
 function framed(file: string, depth = 0): boolean {
   const src = readFileSync(file, 'utf8')
   if (src.includes('<PageHeader') || src.includes('className="cc-page"') || src.includes('cc-h1')) return true
   if (depth > 1) return false
+  if (PARENT_PAGE.test(src)) return framed(path.join(path.dirname(file), '..', 'page.tsx'), depth + 1)
   for (const [, , rel] of src.matchAll(IMPORT)) {
     if (rel.includes('main-layout')) continue
     for (const cand of [path.join(COMPONENTS, `${rel}.tsx`), path.join(COMPONENTS, rel, 'index.tsx')]) {
@@ -104,6 +108,13 @@ describe('every page wears a frame', () => {
     expect(all).toContain('/documents/[...section]')
     expect(framed(path.join(APP, 'documents', '[...section]', 'page.tsx'))).toBe(true)
     expect(framed(path.join(APP, 'documents', 'page.tsx'))).toBe(true)
+  })
+
+  it('the Command Center sections have their route, and it wears the Command Center frame (PRD-292 §4.1)', () => {
+    expect(all).toContain('/command-center')
+    expect(all).toContain('/command-center/[...section]')
+    expect('/command-center/[...section]' in NO_HEADER).toBe(false)
+    expect(framed(path.join(APP, 'command-center', '[...section]', 'page.tsx'))).toBe(true)
   })
 
   it('the admin surfaces Gerard named are on the shared frame', () => {
