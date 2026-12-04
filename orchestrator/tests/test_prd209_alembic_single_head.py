@@ -108,7 +108,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-10-19: auto_haiku_default_20261019 chains onto prd263_harness_runs — a data
 # migration: the platform default for Auto becomes Haiku 5.5 and the Auto rows on it move.
 # 2026-10-19 (PRD-262 US-030): prd262_boot_columns chains onto auto_haiku_default_20261019 —
-# the two columns main.py added with an ALTER on every boot (system_prompts.futureagi_eval_enabled,
+# the two columns main.py added with an ALTER on every boot (a system_prompts flag,
 # skills.content_hash) become a revision.
 # 2026-10-20 (PRD-263 PR-3D): prd263_harness_ledger_grants chains onto prd262_boot_columns
 # — harness_task_ledger gains the governed apply columns, and its held rows become expired.
@@ -239,8 +239,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd290_w1_module_owner_20261203 — agents.priority_level, agents.max_concurrent_tasks and agents.auto_start
 # dropped IF EXISTS (no model ever mapped them; a database create_all built never had them). No row is read
 # or written.
+# 2026-12-05 (PRD-294 Wave 1, US-101): prd294_w1_scoring_removed_20261205 chains onto
+# prd291_w3_agents_unmapped_columns_20261203 — the removed prompt scoring's runs table, its per-prompt switch
+# on system_prompts and system_prompt_versions.eval_scores dropped IF EXISTS. No row is kept.
 # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
-# prd291_w3_agents_unmapped_columns_20261203 — the 50 seeded system_settings rows nothing reads are
+# prd294_w1_scoring_removed_20261205 — the 50 seeded system_settings rows nothing reads are
 # deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
 EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"
 

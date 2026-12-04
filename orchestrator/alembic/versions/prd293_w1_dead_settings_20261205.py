@@ -24,7 +24,7 @@ The downgrade does nothing, as for the other revisions that delete rows nothing 
 the rows and nothing reads them, so putting them back would only bring the dead fields back.
 
 Revision ID: prd293_w1_dead_settings_20261205
-Revises: prd291_w3_agents_unmapped_columns_20261203
+Revises: prd294_w1_scoring_removed_20261205
 Create Date: 2026-12-05
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "prd293_w1_dead_settings_20261205"
-down_revision = "prd291_w3_agents_unmapped_columns_20261203"
+down_revision = "prd294_w1_scoring_removed_20261205"
 branch_labels = None
 depends_on = None
 

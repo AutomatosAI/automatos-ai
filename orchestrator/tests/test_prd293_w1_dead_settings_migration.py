@@ -1,6 +1,6 @@
 """prd293_w1_dead_settings_20261205: the seeded settings nothing reads leave system_settings (PRD-293 US-101).
 
-* The revision chains onto ``prd291_w3_agents_unmapped_columns_20261203`` and sits under the one head: it is
+* The revision chains onto ``prd294_w1_scoring_removed_20261205`` and sits under the one head: it is
   the head, or an ancestor of it (another revision may chain onto it later; then only the head pins move).
   Both head pins name it.
 * Its list is exactly the seed test's list of removed settings (``test_prd293_us101_seed_settings.py``).
@@ -25,7 +25,7 @@ from tests.test_prd293_us101_seed_settings import REMOVED
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd293_w1_dead_settings_20261205", "prd291_w3_agents_unmapped_columns_20261203"
+REVISION, PARENT = "prd293_w1_dead_settings_20261205", "prd294_w1_scoring_removed_20261205"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 MIGRATION_LOGGER = "alembic.runtime.migration"
 MARK = "prd293-us101-test"

@@ -17,9 +17,9 @@
 # release does not hold back the rest.
 #
 # Python lock files: Dependabot's pip and uv updaters read only *.txt and *.in
-# files, and both recompile without uv's --overrides. They cannot update
-# services/agent-opt-worker/requirements.lock or the workspace worker's
-# requirements.lock and requirements-browser.lock (PRD-262 US-044), so those have
+# files, and both recompile without uv's --overrides. They cannot update the
+# workspace worker's requirements.lock and requirements-browser.lock (PRD-262
+# US-044), so those have
 # no entry here; the test lists each with its reason. The same goes for the API's
 # requirements.lock and requirements-dev.lock (PRD-262 US-022): an entry for
 # /orchestrator would bump requirements.in and leave the locks behind. Security
@@ -51,7 +51,6 @@ updates:
       - /.oss-scanner
       - /frontend
       - /orchestrator
-      - /services/agent-opt-worker
       - /services/media-render
       - /services/voice-tts
       - /services/workspace-worker

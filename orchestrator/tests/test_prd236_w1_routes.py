@@ -283,7 +283,7 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     haiku_default = (versions / "auto_haiku_default_20261019.py").read_text()
     assert 'down_revision = "prd263_harness_runs"' in haiku_default
     # 2026-10-19 (PRD-262 US-030): prd262_boot_columns chains onto auto_haiku_default_20261019 —
-    # main.py's per-boot ALTERs (futureagi_eval_enabled, skills.content_hash) become a
+    # main.py's per-boot ALTERs (a system_prompts flag, skills.content_hash) become a
     # revision.
     boot_columns = (versions / "prd262_boot_columns.py").read_text()
     assert 'down_revision = "auto_haiku_default_20261019"' in boot_columns
@@ -519,10 +519,14 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — the three agents columns no model maps, dropped IF EXISTS; the guard follows it.
     agent_columns = (versions / "prd291_w3_agents_unmapped_columns_20261203.py").read_text()
     assert 'down_revision = "prd290_w1_module_owner_20261203"' in agent_columns
-    # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto PRD-291 Wave 3's
+    # 2026-12-05 (PRD-294 Wave 1, US-101): prd294_w1_scoring_removed_20261205 chains onto PRD-291 Wave 3's
+    # revision — the removed prompt scoring's runs table and two columns, dropped IF EXISTS; the guard follows it.
+    scoring_removed = (versions / "prd294_w1_scoring_removed_20261205.py").read_text()
+    assert 'down_revision = "prd291_w3_agents_unmapped_columns_20261203"' in scoring_removed
+    # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto PRD-294 Wave 1's
     # revision — the seeded system_settings rows nothing reads, deleted by category and key; the guard follows it.
     dead_settings = (versions / "prd293_w1_dead_settings_20261205.py").read_text()
-    assert 'down_revision = "prd291_w3_agents_unmapped_columns_20261203"' in dead_settings
+    assert 'down_revision = "prd294_w1_scoring_removed_20261205"' in dead_settings
     assert 'EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"' in guard
 
 

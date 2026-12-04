@@ -47,7 +47,7 @@ graph TB
     PluginsPy["marketplace_plugins.py<br/>MarketplacePlugin<br/>AgentAssignedPlugin"]
     OrchPy["orchestration.py<br/>OrchestrationRun (Mission)<br/>OrchestrationTask"]
     RoutingPy["routing.py<br/>RoutingDecisionRecord<br/>RoutingRule, TriggerSubscription"]
-    SystemPy["system_prompts.py<br/>SystemPrompt<br/>SystemPromptVersion<br/>SystemPromptEvalRun"]
+    SystemPy["system_prompts.py<br/>SystemPrompt<br/>SystemPromptVersion"]
     ToolsPy["tools.py & composio_cache.py<br/>ToolUsageLog<br/>AgentAppAssignment<br/>ComposioAppCache"]
     
     Init --> CorePy
@@ -136,7 +136,6 @@ The system includes a versioned prompt management layer that allows admins to ma
 |-------|-------|------|
 | `SystemPrompt` | `system_prompts` | The root prompt entity. Uses a `slug` as a stable identifier for code references (e.g., `routing-classifier`) [orchestrator/core/models/system_prompts.py:32-68](). |
 | `SystemPromptVersion` | `system_prompt_versions` | Immutable snapshots of prompt content. Only one version per prompt is marked as `active` [orchestrator/core/models/system_prompts.py:71-105](). |
-| `SystemPromptEvalRun` | `system_prompt_eval_runs` | Tracks FutureAGI evaluation, optimization, or safety check runs against a specific prompt version [orchestrator/core/models/system_prompts.py:108-138](). |
 
 **Sources:** [orchestrator/core/models/system_prompts.py:32-138]()
 
@@ -173,7 +172,6 @@ The codebase extensively uses `JSONB` for flexibility:
 - **Capabilities**: `LLMModel.capabilities` stores model-specific features [orchestrator/core/models/core.py:57]().
 - **Configuration**: `Agent.model_config` and `Agent.configuration` store LLM parameters and proactive heartbeat settings [orchestrator/alembic/versions/seed_auto_agents_existing_workspaces.py:73-75]().
 - **Budget Tracking**: `OrchestrationRun` uses JSONB for `budget_config` and `budget_spent` tracking [orchestrator/core/models/orchestration.py:115-116]().
-- **Evaluation**: `SystemPromptVersion.eval_scores` and `SystemPromptEvalRun.scores` store complex metric objects [orchestrator/core/models/system_prompts.py:98](), [orchestrator/core/models/system_prompts.py:129]().
 
 **Natural Language Space to Code Entity Mapping**
 
