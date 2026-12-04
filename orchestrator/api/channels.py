@@ -24,7 +24,7 @@ from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
 
 from channels.polling import apply_polling_change
 from channels.drivers import (
@@ -208,6 +208,7 @@ def list_channels(
     except Exception:
         manager = None
 
+    address_shown = may_see_webhook_address(db, ctx)
     out: List[Dict[str, Any]] = []
     for r in rows:
         effective_status = r.status
@@ -219,7 +220,7 @@ def list_channels(
                 "platform": r.platform,
                 "status": effective_status,
                 "mode": r.mode or "webhook",
-                "webhook_url": r.webhook_url,
+                "webhook_url": r.webhook_url if address_shown else None,
                 "last_verified": r.last_verified.isoformat() if r.last_verified else None,
                 "last_error": r.last_error,
                 "metadata": r.metadata or {},

@@ -26,7 +26,6 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
         "platform": r.platform,
         "status": effective_status,
         "mode": r.mode or "webhook",
-        "webhook_url": r.webhook_url,
         "last_verified": r.last_verified.isoformat() if r.last_verified else None,
         "last_error": r.last_error,
         "default_agent_id": r.default_agent_id,
@@ -37,11 +36,15 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
 
 
 async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List the workspace's channel connections, reconciled against live adapter state."""
+    """List the workspace's channel connections, reconciled against live adapter state.
+
+    A channel's webhook address is not part of the answer: the Channels screen shows it to the
+    workspace's owners and admins (``api.channels.list_channels``).
+    """
     try:
         rows = db.execute(
             text("""
-                SELECT id, platform, status, mode, webhook_url, last_verified, last_error,
+                SELECT id, platform, status, mode, last_verified, last_error,
                        metadata, default_agent_id, message_count, last_activity_at, created_at
                 FROM channel_connections
                 WHERE workspace_id = :ws_id

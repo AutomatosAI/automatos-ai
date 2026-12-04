@@ -6,16 +6,20 @@ parts of the route's answer that are more than a field read live here:
 * ``masked_settings``: the workspace settings with each integration token
   masked, as the route has always shown them (moved out unchanged);
 * ``ai_providers_or_none``: the AI providers this workspace's data goes to
-  (``services.ai_providers``, D23), or ``None`` when they cannot be read.
+  (``services.ai_providers``, D23), or ``None`` when they cannot be read;
+* ``webhook_fields``: the workspace's webhook address and key, for a caller who is shown them
+  (moved out of the route).
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Mapping, Optional
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from config import config
 from services import ai_providers
 
 logger = logging.getLogger(__name__)
@@ -26,6 +30,11 @@ TOKEN_MASK_MIN_LENGTH = 8
 TOKEN_MASK_KEEP = 4
 TOKEN_MASK_FILL = "..."
 TOKEN_KEY_MARKER = "token"
+
+# The workspace's webhook address: the install's public address (this one when none is set), then
+# this path, then the workspace's key.
+LOCAL_BACKEND_URL = "http://localhost:8000"
+WORKSPACE_WEBHOOK_PATH = "/api/webhooks/ws/"
 
 
 def masked_settings(settings: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -61,4 +70,23 @@ def ai_providers_or_none(db: Session, workspace_id: Any) -> Optional[List[Dict[s
         return None
 
 
-__all__ = ["ai_providers_or_none", "masked_settings"]
+def webhook_fields(db: Session, workspace: Any, shown: bool) -> Dict[str, Optional[str]]:
+    """The answer's ``webhook_url`` and ``webhook_key``.
+
+    A workspace made before the key existed is given one here, as the route has always done.
+    Both values are ``None`` for a caller who is not shown the address (``shown``:
+    ``core.auth.workspace_permission.may_see_webhook_address``).
+    """
+    if not workspace.webhook_key:
+        workspace.webhook_key = uuid4().hex
+        db.commit()
+    if not shown:
+        return {"webhook_url": None, "webhook_key": None}
+    base = config.BACKEND_URL or LOCAL_BACKEND_URL
+    return {
+        "webhook_url": f"{base}{WORKSPACE_WEBHOOK_PATH}{workspace.webhook_key}",
+        "webhook_key": workspace.webhook_key,
+    }
+
+
+__all__ = ["ai_providers_or_none", "masked_settings", "webhook_fields"]
