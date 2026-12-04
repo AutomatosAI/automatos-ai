@@ -109,7 +109,8 @@ English or Portuguese (Brazil) by `Accept-Language` (or the body's `locale`). An
 
 Roles: `workspace:manage` is owners and admins; `agents:execute` adds editors; `members:read` is every role.
 "Answerer" (`require_workspace_answerer`) is an owner, admin, editor or the super admin. It is the approvals rule;
-questions on `/api/v1/approval-grants` follow their own (PRD-292): every role reads them and members answer them too.
+questions on `/api/v1/approval-grants` follow their own (PRD-292): every role reads them and members answer them too,
+except question cards answered as approvals (held commands, session plans, brand kit proposals), which stay with Answerer.
 The routes below keep Answerer.
 
 | Method and path | Auth | Returns | Refusals |

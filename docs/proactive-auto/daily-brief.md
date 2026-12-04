@@ -75,7 +75,8 @@ finish."), and most rows show a status word (see [Status words](status-and-readi
 - When nothing needs you and nothing is scheduled, the brief says so: "Nothing new needs you, and nothing is
   scheduled today."
 - A **member's** brief lists questions but no approvals in **Needs you**, since members answer questions but don't
-  decide approvals.
+  decide approvals. A question that is really an approval (a held command, a session's plan, a brand kit proposal)
+  is left out too.
 - A **viewer's** brief lists no questions and no approvals in **Needs you**, since a viewer can't answer them. The
   count still matches the badge.
 

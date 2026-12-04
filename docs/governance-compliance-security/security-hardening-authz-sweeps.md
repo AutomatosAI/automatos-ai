@@ -73,7 +73,7 @@ The sweep recognizes these classifications:
 | Workspace permission | Route carries `require_workspace_permission`. |
 | Router-wide super-admin | Router is super-admin-locked; the classification is recorded, not relaxed. |
 | Workspace admin or answerer | Route uses `require_workspace_admin` or `require_workspace_answerer`; these are recognized gates, not exceptions to be loosened. |
-| Grant answerer | Route uses `require_grant_answerer`, which picks who may decide a grant by its kind: a question by an owner, admin, editor, or member, any other grant by an owner, admin, or editor. Only the three approval-grant verbs (`/grant`, `/deny`, `/answer`, listed in `GRANT_ANSWERER_ROUTES`) may carry it; any other route that does fails the sweep. |
+| Grant answerer | Route uses `require_grant_answerer`, which picks who may decide a grant: a plain question by an owner, admin, editor, or member; any other grant, including a question card answered as an approval (`answered_as_a_question` false), by an owner, admin, or editor. Only the three approval-grant verbs (`/grant`, `/deny`, `/answer`, listed in `GRANT_ANSWERER_ROUTES`) may carry it; any other route that does fails the sweep. |
 | Own non-hybrid authentication | Route uses its own widget-key, HMAC, secret, or machine-lane authentication and is structurally shown not to use the shared hybrid dependency. |
 | Public by design | Route is explicitly enumerated as public, such as invitation acceptance, which verifies a Clerk JWT directly. |
 | Handler-body admin gate | Route is enumerated and the endpoint source is checked for the shared `caller_is_admin` helpers. |

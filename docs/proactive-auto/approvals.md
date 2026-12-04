@@ -53,7 +53,9 @@ With the card focused, the keyboard works too: **1** refuses and **3** approves.
 for an "Always allow" choice, which is not built. Every approval is for this one action only.
 
 Only owners, admins and editors can approve or refuse an approval; members and viewers can't. Questions are
-different: owners, admins, editors and members answer them, and viewers can read them.
+different: owners, admins, editors and members answer them, and viewers can read them. A question that would let
+work run or change the workspace, such as allowing a held command, approving a session's plan or saving a brand kit
+proposal, is treated as an approval: members can read it, but only owners, admins and editors can answer it.
 
 The approval card is drawn by Automatos itself, whatever theme you use. A theme can place it but can't restyle or
 replace it.
