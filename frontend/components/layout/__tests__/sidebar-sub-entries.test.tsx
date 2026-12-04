@@ -131,7 +131,8 @@ describe('the classic rail, folded to icons: the same small menu as Studio rail'
   it('marks only the icons whose entry has sub-entries; the others stay links', () => {
     const { container } = renderRail('/chat', true)
     const marks = Array.from(container.querySelectorAll(SUB_ENTRIES_MARK_SELECTOR))
-    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Agent Management', 'Knowledge Base'])
+    // PRD-292 §4.3: Command Centre has its sections too.
+    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Command Centre', 'Agent Management', 'Knowledge Base'])
     expect(container.querySelector('nav a[href="/tools"]')).not.toBeNull()
     expect(container.querySelector(`nav a[href="/tools"] ${SUB_ENTRIES_MARK_SELECTOR}`)).toBeNull()
   })

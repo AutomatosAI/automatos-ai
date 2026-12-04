@@ -23,6 +23,11 @@ entry's. Agent Management and Knowledge Base carry them; ``as_dict`` adds the ``
 to an entry that has some, so every other entry is served as it was. A sub-entry has no gate of its
 own: it is served with its entry.
 
+PRD-292 Wave 1 (US-104, §4.3): Command Centre carries its seven sections (``CMD_CHILDREN``), Summary
+at ``/command-center`` and the others at ``/command-center/<slug>``. The entry keeps its own
+``match`` (``/command-center``, ``/activity``); by the longest prefix, ``/command-center`` and an
+unknown section's address mark Summary.
+
 PRD-289 Wave 1 (US-108) adds Rooms directly after Chat, served only while the install has rooms
 switched on (``NEED_ROOMS``: ``config.ROOMS_ENABLED``), in every edition. Its label is ``ROOMS_LABEL``:
 the product name is still open (PRD-289 D13), so renaming it in the menu is that one line.
@@ -56,6 +61,8 @@ AGENTS_ID = "agents"
 AGENTS_HREF = "/agents"
 KB_ID = "kb"
 KB_HREF = "/documents"
+CMD_ID = "cmd"
+CMD_HREF = "/command-center"
 
 
 @dataclass(frozen=True)
@@ -124,13 +131,23 @@ class MenuSection:
     entries: Tuple[MenuEntry, ...]
 
 
+CMD_CHILDREN: Tuple[MenuChild, ...] = (
+    sub_entry(CMD_ID, "summary", "Summary", CMD_HREF),
+    sub_entry(CMD_ID, "board", "Board", f"{CMD_HREF}/board"),
+    sub_entry(CMD_ID, "calendar", "Calendar", f"{CMD_HREF}/calendar"),
+    sub_entry(CMD_ID, "activity", "Activity", f"{CMD_HREF}/activity"),
+    sub_entry(CMD_ID, "watchlist", "Watchlist", f"{CMD_HREF}/watchlist"),
+    sub_entry(CMD_ID, "questions", "Questions", f"{CMD_HREF}/questions"),
+    sub_entry(CMD_ID, "governance", "Governance", f"{CMD_HREF}/governance"),
+)
+
 OPERATIONS = MenuSection("operations", "OPERATIONS", (
     MenuEntry("chat", "Chat", "Chat", "Your AI workspace", "/chat",
               "messages-square", "nav_chat", ("/chat",)),
     MenuEntry("rooms", ROOMS_LABEL, ROOMS_LABEL, "People and agents, together", ROOMS_HREF,
               "hash", "nav_rooms", (ROOMS_HREF,), needs=frozenset({NEED_ROOMS})),
-    MenuEntry("cmd", "Command Centre", "Command Centre", "Your AI workforce at a glance", "/command-center",
-              "layout-dashboard", "nav_activity", ("/command-center", "/activity")),
+    MenuEntry(CMD_ID, "Command Centre", "Command Centre", "Your AI workforce at a glance", CMD_HREF,
+              "layout-dashboard", "nav_activity", (CMD_HREF, "/activity"), children=CMD_CHILDREN),
     MenuEntry("assign", "Assignments", "Assignments", "Plan, schedule & orchestrate", "/assignments",
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),
     MenuEntry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",

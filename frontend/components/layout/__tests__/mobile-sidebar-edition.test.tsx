@@ -16,7 +16,7 @@ import { Database } from 'lucide-react'
 
 import type { MenuDocument } from '@/lib/menu/types'
 import { withSubEntryHrefs } from '../nav-sub-entries/__tests__/drawn-hrefs'
-import { AGENTS_CHILDREN, CORE_HREFS, CORE_MENU, KB_CHILDREN, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
+import { AGENTS_CHILDREN, CMD_CHILDREN, CORE_HREFS, CORE_MENU, KB_CHILDREN, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 // Dynamic imports transform the whole rail (framer-motion, lucide) on first use;
 // under CI/parallel load that can exceed vitest's 5s default and a timed-out
@@ -66,8 +66,9 @@ function rowLabels(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('nav a')).map((a) => (a.querySelector('p') ?? a).textContent ?? '')
 }
 
-/** SHORT_LABELS with the sub-entries' labels under Agents and Knowledge, as the menu now draws them. */
+/** SHORT_LABELS with the sub-entries' labels under Command Centre (PRD-292 §4.3), Agents and Knowledge, as the menu now draws them. */
 const ROW_LABELS = SHORT_LABELS.flatMap((label) => {
+  if (label === 'Command Centre') return [label, ...CMD_CHILDREN.map((child) => child.label)]
   if (label === 'Agents') return [label, ...AGENTS_CHILDREN.map((child) => child.label)]
   if (label === 'Knowledge') return [label, ...KB_CHILDREN.map((child) => child.label)]
   return [label]
