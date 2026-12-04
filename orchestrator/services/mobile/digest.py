@@ -75,10 +75,10 @@ from core.models.mobile_push import MobileDigestPost
 from services.brief.build import build_brief
 from services.brief.model import PART_TYPE as BRIEF_PART
 from services.brief.model import VIA_SCHEDULE
+from services.brief.needs import answers_of_person
 from services.chat_messenger import deliver_background_message
 from services.digest_service import generate_digest
 from services.notification_events.auto_message import DAILY_DIGEST as DIGEST_ORIGIN
-from services.push.payload import NEEDS_ANSWER
 from services.push.preferences import DAILY_DIGEST_EVENT, PUSH_DESTINATION
 from services.push.recipients import AUTO_MESSAGE, recipients
 
@@ -379,16 +379,12 @@ def recorded_self(db: Session, user_id: Optional[int]) -> Optional[str]:
     return person if person is not None and resolve_recorded_person(db, person) == user_id else None
 
 
-def _may_answer(db: Session, person: DuePerson) -> bool:
-    """PRD-266 D16: the person's role in the workspace answers questions (the badge's rule)."""
-    return person.user_id in recipients(db, person.workspace_id, NEEDS_ANSWER, person.user_id)
-
-
 def brief_of(db: Session, person: DuePerson, read: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """The person's ``Brief@1`` for their local date, in ``person``'s language and zone (PRD-268
     K7): over Auto's Read already made (no second model call), else made here (the brief on open)."""
     return build_brief(db, person.workspace_id, person.user_id, person.local_date, person.locale,
-                       may_answer=_may_answer(db, person), zone=person.zone, digest=read)
+                       answers=answers_of_person(db, person.workspace_id, person.user_id), zone=person.zone,
+                       digest=read)
 
 
 def brief_source(local_date: date, via: Optional[str]) -> Dict[str, str]:

@@ -99,7 +99,14 @@ def test_grant_with_oversight_unknown_falls_safe_to_human_in_the_loop():
 # The list endpoint carries oversight for every grant
 # ---------------------------------------------------------------------------
 
-def test_list_grants_carries_oversight():
+def _decides_approvals(monkeypatch) -> None:
+    """The caller decides approvals (owner, admin or editor), so the list returns every card whole.
+    Who may list is tested in test_prd292_questions_for_members.py."""
+    monkeypatch.setattr("core.auth.workspace_admin.may_answer_workspace_approvals", lambda db, ctx: True)
+
+
+def test_list_grants_carries_oversight(monkeypatch):
+    _decides_approvals(monkeypatch)
     rows = [_Grant(10, RISK_DESTRUCTIVE), _Grant(11, RISK_READ), _Grant(12, None)]
     resp = grants_api.list_grants(status=None, ctx=_ctx(), db=_db_returning(rows))
 

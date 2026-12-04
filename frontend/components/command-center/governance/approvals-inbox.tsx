@@ -6,7 +6,7 @@
  * The front door for durable approval grants: pending grants first (subject,
  * tool, risk tier, Art.14 oversight rationale, estimated cost, requested/expires),
  * decided grants below with a status filter. Grant / Deny call the API gated to
- * owners, admins and editors (PRD-266 D16; a viewer's 403 says so plainly),
+ * owners, admins and editors (PRD-266 D16; a member's or viewer's 403 says so plainly),
  * Revoke the ws-admin-gated one (PRD-196 S2); each refreshes on decision.
  *
  * Reuses the approval cards' oversight presentation (OversightNote: the tier
@@ -35,7 +35,7 @@ import type { ApprovalGrant } from '@/lib/api-client'
 import { ownerLine, ticketLabel } from '@/lib/grant-owner'
 import { useCanAct } from '../use-can-act'
 import { decisionFailedLine, decisionLine, grantAction, grantSubject } from './grant-words'
-import { grantsLoadErrorLine } from '@/lib/grant-refusal'
+import { APPROVALS_REFUSAL_LINE, grantsLoadErrorLine } from '@/lib/grant-refusal'
 import { executedOutcomeLine, executedResultOf, refusedClickLine } from '@/lib/grant-outcome'
 import type { MissionResponse } from '@/types/missions'
 
@@ -320,7 +320,7 @@ export function ApprovalsInbox() {
     return <p className="text-sm text-muted-foreground p-3">Loading approvals…</p>
   }
   if (isError) {
-    return <p className="text-sm text-muted-foreground p-3">{grantsLoadErrorLine(error, LOAD_ERROR)}</p>
+    return <p className="text-sm text-muted-foreground p-3">{grantsLoadErrorLine(error, LOAD_ERROR, APPROVALS_REFUSAL_LINE)}</p>
   }
 
   return (

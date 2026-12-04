@@ -251,7 +251,9 @@ def client(floor, new_session, monkeypatch):
     from core.auth.hybrid import get_request_context_hybrid
     from core.database.database import get_db
 
-    monkeypatch.setattr(activity, "may_answer_workspace_questions", lambda db, ctx: True)
+    from services.needs_you import EVERY_ASK
+
+    monkeypatch.setattr(activity, "answers_of", lambda db, ctx: EVERY_ASK)
     app = FastAPI()
     app.include_router(activity.router)
     db = new_session()

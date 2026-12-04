@@ -16,7 +16,7 @@ workspace, for their local date. Proven here:
   ``spoken`` words beside it and a note that its rows are data; a section names its label, rows
   and count;
 * a viewer's call has no question or approval rows (PRD-266 D16), as ``build_brief`` with
-  ``may_answer`` False; the owner's call has both; another workspace's rows never appear;
+  ``answers`` ``NO_ASK`` (PRD-292: a viewer answers neither); the owner's call has both; another workspace's rows never appear;
 * the call only reads: no claim, no message, no row changes, and no write on the session it
   builds on, which is its own (``handlers_brief._open_session``), never the chat turn's.
 
@@ -218,12 +218,14 @@ def _execute(new_session, ws, params, caller_context):
         return asyncio.run(executor.execute(GET_BRIEF, params, caller_context))
 
 
-def _built(new_session, ws, user_pk, zone, language, *, may_answer):
+def _built(new_session, ws, user_pk, zone, language, *, answers_all):
+    """``build_brief``'s brief for the caller: every ask listed (``answers_all``), or none (a viewer)."""
     from services.brief.build import build_brief
     from services.mobile.digest import date_in_zone
+    from services.needs_you import EVERY_ASK, NO_ASK
 
-    return build_brief(new_session(), ws, user_pk, date_in_zone(zone, NOW), language, may_answer=may_answer,
-                       zone=zone)
+    return build_brief(new_session(), ws, user_pk, date_in_zone(zone, NOW), language,
+                       answers=EVERY_ASK if answers_all else NO_ASK, zone=zone)
 
 
 def _ids(brief, section):
@@ -317,7 +319,7 @@ def test_the_tools_brief_is_build_briefs_for_the_same_caller_and_date(cafe, new_
     reply = _execute(new_session, cafe.ws, {}, {"driving_user_id": str(cafe.sam)})
 
     assert reply["success"] is True, reply
-    expected = _built(new_session, cafe.ws, cafe.sam, SAO_PAULO, None, may_answer=True)
+    expected = _built(new_session, cafe.ws, cafe.sam, SAO_PAULO, None, answers_all=True)
     assert reply["data"]["brief"] == expected
     assert reply["data"]["spoken"] == expected["spoken"] and expected["spoken"]
     # Sam's phone is in São Paulo: the date is his local date there, in English (no locale named).
@@ -332,7 +334,7 @@ def test_the_brief_is_in_the_caller_contexts_language(cafe, new_session, held):
     held.hold(cafe.ws)
     reply = _execute(new_session, cafe.ws, {}, {"driving_user_id": str(cafe.sam), "locale": "pt-BR"})
 
-    expected = _built(new_session, cafe.ws, cafe.sam, SAO_PAULO, "pt-BR", may_answer=True)
+    expected = _built(new_session, cafe.ws, cafe.sam, SAO_PAULO, "pt-BR", answers_all=True)
     assert reply["data"]["brief"] == expected
     assert expected["labels"]["sections"]["needs_you"] != "Needs you"
 
@@ -357,7 +359,7 @@ def test_a_viewers_call_has_no_question_or_approval_rows(cafe, new_session, held
 
     assert _asks(viewer) == []
     # Jo has no phone: their date and greeting are in UTC.
-    assert viewer == _built(new_session, cafe.ws, cafe.jo, None, None, may_answer=False)
+    assert viewer == _built(new_session, cafe.ws, cafe.jo, None, None, answers_all=False)
     assert {f"question:{cafe.question}", f"approval:{cafe.approval}"} <= set(_ids(owner, "needs_you"))
     # The ticket waiting for review is the viewer's to see, as the badge counts it.
     assert f"review:{cafe.review}" in _ids(viewer, "needs_you")
@@ -374,7 +376,7 @@ def test_a_person_outside_the_workspace_gets_no_brief_unless_they_are_the_super_
     assert "OTHER" not in json.dumps(stranger) and "Price list" not in json.dumps(stranger)
     # The stranger's call made no Read of Auto's: only the super admin's did.
     assert held.reads == [cafe.ws]
-    assert admin["data"]["brief"] == _built(new_session, cafe.ws, cafe.kim, None, None, may_answer=True)
+    assert admin["data"]["brief"] == _built(new_session, cafe.ws, cafe.kim, None, None, answers_all=True)
 
 
 def test_another_workspaces_rows_never_appear(cafe, new_session, held):

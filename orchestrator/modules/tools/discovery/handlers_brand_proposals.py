@@ -13,8 +13,9 @@ The Brand designer changes the kit only after the owner approves a proposal card
   There is no test mode: a ``why`` that says the card is not real ("VALIDATION PROBE
   ONLY", F365) files nothing.
 * **Save.** Only the newest proposal card on the caller's own ticket, only when its
-  answer is a plain Approve given on the Questions tab (its route requires a workspace
-  owner or admin, ``api/approval_grants.py``; a Telegram reply proves no role and never
+  answer is a plain Approve given on the Questions tab (its route decides a proposal card
+  by the approvals rule, an owner, admin or editor: ``require_grant_answerer``; the save
+  reads only that the answer came from there; a Telegram reply proves no role and never
   saves the kit), only once, and only while the stored kit is the one the
   proposal was drawn over. It is saved through ``platform_update_brand_kit``'s own
   handler (``update_brand_kit_tool``: the kit's validation and its one writer). The

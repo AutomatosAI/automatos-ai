@@ -5,7 +5,12 @@ event happened, so a member removed (or made a viewer) in between receives nothi
 
 * ``needs_answer`` (a question, an approval, a Mission plan) goes to the people who may answer
   it: owner, admin or editor (``core.auth.workspace_admin.WORKSPACE_ANSWERER_ROLES``, W1
-  US-006a's one list; D16). A viewer never.
+  US-006a's one list; D16). A viewer never. PRD-292: its question event (``question_pending``,
+  raised for a grant of kind ``question`` only) goes to the roles that answer a question, a member
+  too (``WORKSPACE_QUESTION_ANSWERER_ROLES``; ``EVENT_RULES``, read when the caller names the
+  event); an approval and a Mission plan keep the push type's rule. The fan-out names that event
+  only for a plain question (``approval_grants.answered_as_a_question``): a question card
+  answered as an approval keeps the push type's rule too (``fanout._rule_event``).
 * ``review`` goes to the people who may move a ticket on: their role holds
   ``missions:update`` (``modules.policy.roles.workspace_has_permission``).
 * ``auto_message`` goes to the person Auto wrote to, and only while they still belong to the
@@ -33,9 +38,10 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
-from core.auth.workspace_admin import WORKSPACE_ADMIN_ROLES, WORKSPACE_ANSWERER_ROLES
+from core.auth.workspace_admin import (WORKSPACE_ADMIN_ROLES, WORKSPACE_ANSWERER_ROLES,
+                                       WORKSPACE_QUESTION_ANSWERER_ROLES)
 from modules.policy.roles import WorkspaceRole, workspace_has_permission
-from services.push.payload import NEEDS_ANSWER, ROOM_MENTION, SUGGESTION
+from services.push.payload import NEEDS_ANSWER, PUSH_TYPE_EVENTS, QUESTION_EVENT, ROOM_MENTION, SUGGESTION
 
 REVIEW = "review"
 AUTO_MESSAGE = "auto_message"
@@ -69,6 +75,10 @@ def _answers(role: str) -> bool:
     return role in WORKSPACE_ANSWERER_ROLES
 
 
+def _answers_questions(role: str) -> bool:
+    return role in WORKSPACE_QUESTION_ANSWERER_ROLES
+
+
 def _reviews(role: str) -> bool:
     return workspace_has_permission(role, REVIEW_PERMISSION)
 
@@ -90,6 +100,18 @@ ROLE_RULES: Mapping[str, Callable[[str], bool]] = MappingProxyType({
     SUGGESTION: _belongs,
     ROOM_MENTION: _reads_rooms,
 })
+# An event whose own rule stands in for its push type's (PRD-292: a question reaches a member too).
+EVENT_RULES: Mapping[str, Callable[[str], bool]] = MappingProxyType({
+    QUESTION_EVENT: _answers_questions,
+})
+
+
+def _rule_for(push_type: str, event_type: Optional[str]) -> Optional[Callable[[str], bool]]:
+    """The event's own rule (``EVENT_RULES``) when ``event_type`` is one of the push type's events,
+    else the push type's (``ROLE_RULES``); None for an unknown push type."""
+    if event_type in EVENT_RULES and event_type in PUSH_TYPE_EVENTS.get(push_type, ()):
+        return EVENT_RULES[event_type]
+    return ROLE_RULES.get(push_type)
 
 
 def _roles_by_person(db: Session, workspace_id: Any, user_id: Optional[int]) -> Dict[int, Set[str]]:
@@ -108,14 +130,16 @@ def _roles_by_person(db: Session, workspace_id: Any, user_id: Optional[int]) -> 
     return roles
 
 
-def recipients(db: Session, workspace_id: Any, push_type: str, user_id: Optional[int] = None) -> list[int]:
+def recipients(db: Session, workspace_id: Any, push_type: str, user_id: Optional[int] = None, *,
+               event_type: Optional[str] = None) -> list[int]:
     """The ``users.id`` of everyone in the workspace this push type may reach, sorted.
 
-    With ``user_id``: that person only, if they still belong and their role allows it.
+    With ``user_id``: that person only, if they still belong and their role allows it. With
+    ``event_type``: that event's own rule where it has one (``EVENT_RULES``).
     A push type for one named person (``NAMED_PERSON_TYPES``) without a person, and an unknown push
     type, reach nobody.
     """
-    rule = ROLE_RULES.get(push_type)
+    rule = _rule_for(push_type, event_type)
     if rule is None or (push_type in NAMED_PERSON_TYPES and user_id is None):
         return []
     roles = _roles_by_person(db, workspace_id, user_id)
@@ -130,5 +154,5 @@ def workspace_admins(db: Session, workspace_id: Any) -> list[int]:
     return sorted(person for person, held in roles.items() if any(role in WORKSPACE_ADMIN_ROLES for role in held))
 
 
-__all__ = ["AUTO_MESSAGE", "NAMED_PERSON_TYPES", "REVIEW", "REVIEW_PERMISSION", "ROLE_RULES", "recipients",
-           "workspace_admins"]
+__all__ = ["AUTO_MESSAGE", "EVENT_RULES", "NAMED_PERSON_TYPES", "REVIEW", "REVIEW_PERMISSION", "ROLE_RULES",
+           "recipients", "workspace_admins"]

@@ -81,12 +81,14 @@ describe('CommandCenterShell — PRD-225 Questions section', () => {
     expect(link.textContent).not.toMatch(/\d/)
   })
 
+  // PRD-292 (owner's decision, 4 Dec 2026): every workspace role reads the questions; no role reads none.
   it.each([
     ['admin', true],
     ['editor', true],
-    ['viewer', false],
+    ['member', true],
+    ['viewer', true],
     [undefined, false],
-  ])('the row reads the open questions only for a role that answers them (%s)', (role, enabled) => {
+  ])('the row reads the open questions for anyone with a workspace role (%s)', (role, enabled) => {
     workspace.role = role
     questionsRead.mockReset()
     render(<CommandCenterShell />)

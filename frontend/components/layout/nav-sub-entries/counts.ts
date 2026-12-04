@@ -1,7 +1,7 @@
 /**
  * PRD-292 §4.4 (US-106, D2, D3) — the counts core's own menus draw beside three of Command
  * Centre's sub-entries, as plain data: which sub-entries, how a read becomes a count, and who is
- * asked for the questions read.
+ * asked for the questions read (anyone with a workspace role).
  *
  * - Summary (`cmd/summary`): the Needs-you total, the number Summary's Needs you list counts.
  * - Questions (`cmd/questions`): the open questions, as the page's Questions tab counts them.
@@ -24,15 +24,16 @@ export type SubEntryCounts = Readonly<Record<string, number>>
 export const NO_COUNTS: SubEntryCounts = Object.freeze({})
 
 /**
- * The workspace roles the questions list answers (PRD-266 D16; the server's
- * `require_workspace_answerer`: owner, admin, editor). Anyone else is refused, so the menu never
- * asks for it on their behalf.
+ * The workspace roles the questions list answers: every role (PRD-292, owner's decision of 4 Dec
+ * 2026: questions are read by every workspace role and answered by members too; the server's
+ * `require_workspace_question_reader`). Someone with no role is refused, so the menu never asks
+ * for it on their behalf.
  */
-const QUESTION_ANSWERER_ROLES: readonly string[] = ['owner', 'admin', 'editor']
+const QUESTION_READER_ROLES: readonly string[] = ['owner', 'admin', 'editor', 'member', 'viewer']
 
-/** Whether the menu may read the open questions for someone with `workspaceRole` (unknown: no). */
+/** Whether the menu may read the open questions for someone with `workspaceRole` (no role or an unknown one: no). */
 export function mayReadQuestions(workspaceRole: string | null | undefined): boolean {
-  return workspaceRole != null && QUESTION_ANSWERER_ROLES.includes(workspaceRole)
+  return workspaceRole != null && QUESTION_READER_ROLES.includes(workspaceRole)
 }
 
 /** What a react-query read hands the menu: its data, and whether its last fetch failed. */

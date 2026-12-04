@@ -38,7 +38,7 @@ from core.cli_runtime import (
 from core.llm.usage_context import LANE_BOARD_TASK, LANE_SESSION
 from core.local_projects_mount import PROJECTS_FOLDER, clean_relative
 from services.host_paths import as_host_path, is_absolute_host_path, relative_to_root
-from core.models.approval_grants import SUBJECT_BOARD_TASK
+from core.models.approval_grants import CLI_PERMISSION_MARKER, SUBJECT_BOARD_TASK
 from core.models.cli_hosts import CliHost, CliHostStatus
 from core.models.core import Agent, BoardTask
 from services.board_dispatcher import RUN_ID_KEY, claim_tasks, renew_lease
@@ -1356,7 +1356,7 @@ def _answer_flush(
 # cascade, the bell rings, the Telegram bridge delivers it and correlates the
 # reply — while the ticket keeps RUNNING (the host is waiting, not parked).
 
-SESSION_HOLD_MARKER = "cli_permission"       # ``ApprovalGrant.details[<marker>] = {request_id, task_id}``
+SESSION_HOLD_MARKER = CLI_PERMISSION_MARKER  # ``ApprovalGrant.details[<marker>] = {request_id, task_id}``
 # PRD-245 W2 — a question the SESSION asked through ``ask_human`` (not a held
 # command). The ticket keeps its asks so the turn's end knows to park instead of
 # finishing, and so the answer can be folded into the prompt of the session that

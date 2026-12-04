@@ -7,7 +7,8 @@
  *   words ("Summary, 16 waiting"). Board and the others carry none; zero, loading or failed: none.
  * - Cost: the three reads run only while Command Centre's sub-entries are on screen (its group open,
  *   or its small menu open), never on another page with the group closed. The open questions are
- *   never asked for on behalf of a role that cannot answer them (a viewer, or a role not yet known).
+ *   asked for on behalf of every workspace role (PRD-292), never for someone with no role (or a
+ *   role not yet known).
  */
 import React from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,7 +112,14 @@ describe("Studio's sidebar: counts beside Command Centre's sub-entries", () => {
     nothingRead()
   })
 
-  it.each([['viewer'], [null]])('never asks for the questions for a workspace role %s; the other two still count', (role) => {
+  it.each([['viewer'], ['member']])('asks for the questions for a workspace %s too (PRD-292: every role reads them)', (role) => {
+    workspace.role = role
+    renderStudio('/command-center/board')
+    expect(reads.useQuestions).toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Questions, 3 open' })).toBeInTheDocument()
+  })
+
+  it.each([[null], ['']])('never asks for the questions without a workspace role (%s); the other two still count', (role) => {
     workspace.role = role
     renderStudio('/command-center/board')
     expect(reads.useQuestions).not.toHaveBeenCalled()

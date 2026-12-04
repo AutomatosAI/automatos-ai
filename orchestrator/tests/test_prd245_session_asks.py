@@ -475,8 +475,15 @@ async def test_the_result_leaves_an_answered_row_alone(quiet, monkeypatch):
 # 6. The Questions tab — the existing list route, with the ticket's cascade
 # ===========================================================================
 
+@pytest.fixture
+def decides_approvals(monkeypatch):
+    """The caller decides approvals (owner, admin or editor), so the list returns the card whole, its details
+    included. Who may list, and what a member or viewer reads, is tested in test_prd292_questions_for_members.py."""
+    monkeypatch.setattr("core.auth.workspace_admin.may_answer_workspace_approvals", lambda db, ctx: True)
+
+
 @pytest.mark.asyncio
-async def test_the_questions_tab_lists_the_hold_with_the_tickets_cascade(quiet):
+async def test_the_questions_tab_lists_the_hold_with_the_tickets_cascade(quiet, decides_approvals):
     from api.approval_grants import list_grants
 
     db = _FakeSession()

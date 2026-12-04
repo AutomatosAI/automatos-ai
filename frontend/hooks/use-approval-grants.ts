@@ -6,7 +6,9 @@
  * question-kind asks. Reads `GET /api/v1/approval-grants?status=&kind=` and
  * drives the grant / deny / revoke / answer verbs. The list and grant / deny /
  * answer answer owners, admins and editors (PRD-266 D16), revoke only admins
- * (PRD-196 S2); a refused call is a 403 the surfaces read (lib/grant-refusal.ts).
+ * (PRD-196 S2). PRD-292: the questions (`kind=question`) are read by every
+ * workspace role and answered or dismissed by members too; a viewer reads them
+ * only. A refused call is a 403 the surfaces read (lib/grant-refusal.ts).
  * A decision invalidates the list so the surface refreshes optimistically.
  *
  * PRD-225 consolidation (house rule: no duplicate hooks): the former

@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Opt
 
 from fastapi import Depends, HTTPException, status
 
-from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer
+from core.auth.workspace_admin import require_grant_answerer, require_workspace_admin
 from core.database.database import get_db
 from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM
@@ -121,10 +121,11 @@ def _refused_to_all_but_its_asker(db: Any, ctx: Any, grant_id: int) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ONLY_THE_ASKER)
 
 
-def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_workspace_answerer),
+def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_grant_answerer),
                           db: Any = Depends(get_db)) -> None:
-    """A dependency for the routes that answer a card (grant, deny, answer), built on the answerer gate those
-    routes carry: 403 for anyone but a room card's asker."""
+    """A dependency for the routes that answer a card (grant, deny, answer), built on the gate those routes
+    carry (``require_grant_answerer``: the card itself picks who may answer it): 403 for anyone but a room
+    card's asker."""
     _refused_to_all_but_its_asker(db, ctx, grant_id)
 
 

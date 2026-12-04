@@ -61,7 +61,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.auth.device import token_kinds
-from core.models.approval_grants import ApprovalGrant, GrantStatus
+from core.models.approval_grants import ApprovalGrant, GrantStatus, answered_as_a_question
 from core.models.core import BoardTask
 from core.models.mobile_devices import MobileDevice, MobileDeviceKind, MobileDeviceStatus
 from core.models.mobile_push import MobilePushTicket
@@ -72,6 +72,7 @@ from services.mobile.events import PUSH_FAILED, with_event
 from services.push import consent
 from services.push.payload import (
     FOLLOWS_SWITCH,
+    QUESTION_EVENT,
     ROOM_MENTION,
     SUGGESTION,
     RoomLines,
@@ -308,10 +309,19 @@ def _suggestion_title(db: Session, event: PushEvent, settings: Any) -> Optional[
     ).scalar()
 
 
-def _context(db: Session, event: PushEvent) -> _Context:
+def _rule_event(event: PushEvent, grant: Optional[ApprovalGrant]) -> Optional[str]:
+    """The event ``recipients`` reads its rule by (PRD-292). A question's event reaches a member only
+    for a plain question still waiting (``answered_as_a_question``); a question card answered as an
+    approval, or one no longer waiting, goes by its push type's rule, to the people who decide approvals."""
+    if event.event_type != QUESTION_EVENT or (grant is not None and answered_as_a_question(grant)):
+        return event.event_type
+    return None
+
+
+def _context(db: Session, event: PushEvent, grant: Optional[ApprovalGrant]) -> _Context:
     settings = db.query(Workspace.settings).filter(Workspace.id == _workspace_uuid(event.workspace_id)).scalar()
     return _Context(
-        grant=_grant(db, event),
+        grant=grant,
         ticket_number=_ticket_number(db, event),
         redact=redact_questions_enabled(settings),
         suggestion_title=_suggestion_title(db, event, settings),
@@ -406,13 +416,14 @@ def _push(db: Session, event: PushEvent, sender: PushSender) -> Dict[str, int]:
     push_type = push_type_for(event.event_type)
     if push_type is None:
         return dict.fromkeys(COUNT_KEYS, 0)
-    people = recipients(db, event.workspace_id, push_type, event.user_id)
+    grant = _grant(db, event)
+    people = recipients(db, event.workspace_id, push_type, event.user_id, event_type=_rule_event(event, grant))
     devices = eligible_devices(db, event, people)
     counts = {**dict.fromkeys(COUNT_KEYS, 0), "recipients": len(people), "devices": len(devices)}
     if not devices:
         return counts
     now = _now()
-    context = _context(db, event)
+    context = _context(db, event, grant)
     if push_type == ROOM_MENTION and (context.room_lines is None or not claim(event)):
         return counts
     messages = [_message(device, event, context, now) for device in devices]

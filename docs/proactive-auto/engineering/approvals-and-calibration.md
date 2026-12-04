@@ -58,7 +58,8 @@ the card doesn't. Ticket parameters show by board number.
 ### The view route
 
 `grant_id` is a number (an approval grant) or a UUID (a Mission plan, which has no grant row). Who may read it is who
-may answer it: owners, admins, editors or the super admin (`require_workspace_answerer`); a viewer is 403. Another
+may answer it: owners, admins, editors or the super admin (`require_workspace_answerer`); a member or viewer is 403.
+Members answer questions (PRD-292), but questions have no view here, so this route keeps the approvals rule. Another
 workspace's id, a question (answered, never allowed) and an id that names nothing are 404. A database that can't be
 read is 503.
 

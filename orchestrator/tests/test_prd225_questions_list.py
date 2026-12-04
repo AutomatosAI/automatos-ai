@@ -217,8 +217,15 @@ def test_cascade_traversal_batches_dependent_lookups():
 # list route — kind filter + question-only cascade enrichment
 # ===========================================================================
 
+@pytest.fixture
+def decides_approvals(monkeypatch):
+    """The caller decides approvals (owner, admin or editor), so the list returns every card whole.
+    Who may list, and what a member or viewer reads, is tested in test_prd292_questions_for_members.py."""
+    monkeypatch.setattr("core.auth.workspace_admin.may_answer_workspace_approvals", lambda db, ctx: True)
+
+
 @pytest.mark.asyncio
-async def test_list_filters_by_kind_and_enriches_cascade():
+async def test_list_filters_by_kind_and_enriches_cascade(decides_approvals):
     from api.approval_grants import list_grants
 
     db = _FakeSession()
@@ -249,7 +256,7 @@ async def test_list_filters_by_kind_and_enriches_cascade():
 
 
 @pytest.mark.asyncio
-async def test_list_without_kind_does_not_enrich_approvals():
+async def test_list_without_kind_does_not_enrich_approvals(decides_approvals):
     """An approval-kind grant carries no cascade key (only questions do)."""
     from api.approval_grants import list_grants
 
