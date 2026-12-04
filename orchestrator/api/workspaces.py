@@ -8,7 +8,7 @@ dependency (`get_request_context_hybrid`) provides a request-scoped workspace UU
 
 import logging
 from typing import Any, Dict, List, Optional
-from uuid import UUID
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -91,7 +91,11 @@ def get_current_workspace(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    webhook = webhook_fields(db, workspace, may_see_webhook_address(db, ctx))
+    # A workspace made before the key existed is given one on its first read.
+    if not workspace.webhook_key:
+        workspace.webhook_key = uuid4().hex
+        db.commit()
+    webhook = webhook_fields(workspace.webhook_key, may_see_webhook_address(db, ctx))
 
     # Mask sensitive integration tokens for the GET response
     settings = masked_settings(workspace.settings)

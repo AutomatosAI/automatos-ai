@@ -102,28 +102,16 @@ def test_a_key_or_a_caller_with_no_person_is_not_shown_the_address():
 
 def test_the_two_fields_carry_the_address_only_when_shown(monkeypatch):
     monkeypatch.setattr(config, "BACKEND_URL", BACKEND)
-    workspace = SimpleNamespace(webhook_key=KEY)
+    nothing = {"webhook_url": None, "webhook_key": None}
 
-    shown = workspace_view.webhook_fields(_Session(), workspace, True)
-    hidden = workspace_view.webhook_fields(_Session(), workspace, False)
-
-    assert shown == {"webhook_url": f"{BACKEND}/api/webhooks/ws/{KEY}", "webhook_key": KEY}
-    assert hidden == {"webhook_url": None, "webhook_key": None}
-
-
-@pytest.mark.parametrize("shown", [True, False])
-def test_a_workspace_with_no_key_is_given_one_whoever_asks(monkeypatch, shown):
-    monkeypatch.setattr(config, "BACKEND_URL", BACKEND)
-    workspace = SimpleNamespace(webhook_key=None)
-    db = _Session()
-
-    fields = workspace_view.webhook_fields(db, workspace, shown)
-
-    assert workspace.webhook_key and db.commits == 1
-    assert (fields["webhook_key"] == workspace.webhook_key) is shown
+    assert workspace_view.webhook_fields(KEY, True) == {
+        "webhook_url": f"{BACKEND}/api/webhooks/ws/{KEY}", "webhook_key": KEY,
+    }
+    assert workspace_view.webhook_fields(KEY, False) == nothing
+    assert workspace_view.webhook_fields(None, True) == nothing
 
 
-def _current_workspace(monkeypatch, ctx):
+def _current_workspace(monkeypatch, ctx, workspace=None, db=None):
     """The route's answer for ``ctx``, with the parts that read other tables answered empty."""
     import services.plan_tiers as plan_tiers
 
@@ -133,12 +121,17 @@ def _current_workspace(monkeypatch, ctx):
     monkeypatch.setattr(workspaces_api, "public_snapshot", lambda ws: {})
     monkeypatch.setattr(workspaces_api, "socials_state", lambda settings: {})
     monkeypatch.setattr(workspaces_api, "ai_providers_or_none", lambda db, workspace_id: None)
-    workspace = SimpleNamespace(
-        id=WS, name="N", slug="n", plan="basic", plan_limits={}, settings={}, onboarding={}, webhook_key=KEY,
-    )
-    db = _Session()
+    workspace = workspace or _workspace(KEY)
+    db = db or _Session()
     db.query = lambda _model: SimpleNamespace(get=lambda _id: workspace)
     return workspaces_api.get_current_workspace(ctx=ctx, db=db)
+
+
+def _workspace(webhook_key):
+    return SimpleNamespace(
+        id=WS, name="N", slug="n", plan="basic", plan_limits={}, settings={}, onboarding={},
+        webhook_key=webhook_key,
+    )
 
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -157,6 +150,16 @@ def test_the_workspace_answer_leaves_the_address_out_for_other_roles(monkeypatch
     assert answer["role"] == role and answer["name"] == "N", "the rest of the answer is unchanged"
     assert answer["webhook_url"] is None and answer["webhook_key"] is None
     assert KEY not in repr(answer)
+
+
+@pytest.mark.parametrize("role", ["owner", "viewer"])
+def test_a_workspace_with_no_key_is_given_one_whoever_asks(monkeypatch, roles, role):
+    workspace, db = _workspace(None), _Session()
+
+    answer = _current_workspace(monkeypatch, _member(role), workspace=workspace, db=db)
+
+    assert workspace.webhook_key and db.commits == 1
+    assert answer["webhook_key"] == (workspace.webhook_key if role == "owner" else None)
 
 
 # ---------------------------------------------------------------------------

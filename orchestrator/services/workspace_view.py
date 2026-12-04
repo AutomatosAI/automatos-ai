@@ -7,15 +7,13 @@ parts of the route's answer that are more than a field read live here:
   masked, as the route has always shown them (moved out unchanged);
 * ``ai_providers_or_none``: the AI providers this workspace's data goes to
   (``services.ai_providers``, D23), or ``None`` when they cannot be read;
-* ``webhook_fields``: the workspace's webhook address and key, for a caller who is shown them
-  (moved out of the route).
+* ``webhook_fields``: the workspace's webhook address and key, for a caller who is shown them.
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Mapping, Optional
-from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
@@ -70,23 +68,16 @@ def ai_providers_or_none(db: Session, workspace_id: Any) -> Optional[List[Dict[s
         return None
 
 
-def webhook_fields(db: Session, workspace: Any, shown: bool) -> Dict[str, Optional[str]]:
-    """The answer's ``webhook_url`` and ``webhook_key``.
+def webhook_fields(webhook_key: Optional[str], shown: bool) -> Dict[str, Optional[str]]:
+    """The answer's ``webhook_url`` and ``webhook_key``, read from the workspace's key.
 
-    A workspace made before the key existed is given one here, as the route has always done.
     Both values are ``None`` for a caller who is not shown the address (``shown``:
-    ``core.auth.workspace_permission.may_see_webhook_address``).
+    ``core.auth.workspace_permission.may_see_webhook_address``), and when there is no key.
     """
-    if not workspace.webhook_key:
-        workspace.webhook_key = uuid4().hex
-        db.commit()
-    if not shown:
+    if not shown or not webhook_key:
         return {"webhook_url": None, "webhook_key": None}
     base = config.BACKEND_URL or LOCAL_BACKEND_URL
-    return {
-        "webhook_url": f"{base}{WORKSPACE_WEBHOOK_PATH}{workspace.webhook_key}",
-        "webhook_key": workspace.webhook_key,
-    }
+    return {"webhook_url": f"{base}{WORKSPACE_WEBHOOK_PATH}{webhook_key}", "webhook_key": webhook_key}
 
 
 __all__ = ["ai_providers_or_none", "masked_settings", "webhook_fields"]
