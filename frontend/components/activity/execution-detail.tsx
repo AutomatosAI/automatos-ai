@@ -514,7 +514,10 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => router.push(`/command-center?tab=board&agent_id=${item.agent?.id}`)}
+              onClick={() => {
+                // PRD-292 §4.7: a routine's reports are on its agent's Activity tab (the board never filtered by agent).
+                if (item.agent?.id) router.push(agentHref(item.agent.id, 'activity'))
+              }}
               className="text-xs min-h-[44px] sm:min-h-0 justify-center"
             >
               <FileText className="w-3.5 h-3.5 mr-1.5" />

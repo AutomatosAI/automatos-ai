@@ -7,26 +7,28 @@
  * feed built `?task=<id>`, which nothing read, and Needs you linked to the whole
  * board, so a click landed on a column of tickets instead of the one that needed
  * the owner. Every surface builds its link here.
+ *
+ * PRD-292 §4.1: each Command Center section has its own address (`/command-center/board`, …), built by
+ * lib/command-center/sections.ts; an old `?tab=` link is replaced with it.
  */
 import { agentHref } from '@/lib/agents/agent-address'
+import { commandCenterHref } from '@/lib/command-center/sections'
 import type { ApprovalGrant } from './api-client'
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 
-export const BOARD_HREF = '/command-center?tab=board'
-export const QUESTIONS_HREF = '/command-center?tab=questions'
+export const BOARD_HREF = commandCenterHref('board')
+export const QUESTIONS_HREF = commandCenterHref('questions')
 
 type QuestionRef = Pick<ApprovalGrant, 'id' | 'subject_type' | 'subject_id' | 'owner'>
 
 /** The board, opened at one ticket and, when given, at one of its questions. */
 export function ticketHref(taskId: string | number, questionId?: string | number | null): string {
-  const params = new URLSearchParams({ tab: 'board', task_id: String(taskId) })
-  if (questionId != null) params.set('question', String(questionId))
-  return `/command-center?${params.toString()}`
+  return commandCenterHref('board', { task_id: taskId, question: questionId })
 }
 
 /** A question known only by its id (a notification): the board finds its ticket. */
 export function questionIdHref(questionId: string | number): string {
-  return `/command-center?${new URLSearchParams({ tab: 'board', question: String(questionId) }).toString()}`
+  return commandCenterHref('board', { question: questionId })
 }
 
 /** The ticket a question was asked on, or null for a question about anything else. */
@@ -48,13 +50,13 @@ export function missionHref(missionId: string | number): string {
 }
 
 /** The Command Center's summary, where Auto's Read and the Suggested list are (PRD-268 US-W01a). */
-export const SUGGESTED_HREF = '/command-center?tab=summary'
+export const SUGGESTED_HREF = commandCenterHref('summary')
 /** The query parameter that scrolls the Suggested list to one card and outlines it. */
 export const SUGGESTION_PARAM = 'suggestion'
 
 /** One suggestion's card in the Suggested list: what its suggestion_ready bell row opens. */
 export function suggestionHref(suggestionId: string): string {
-  return `/command-center?${new URLSearchParams({ tab: 'summary', [SUGGESTION_PARAM]: suggestionId }).toString()}`
+  return commandCenterHref('summary', { [SUGGESTION_PARAM]: suggestionId })
 }
 
 /** The chat. */

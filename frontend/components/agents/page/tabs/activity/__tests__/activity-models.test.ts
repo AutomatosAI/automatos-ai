@@ -113,7 +113,7 @@ describe('the feed rows', () => {
   })
 
   it('links each row type as the Command Center does', () => {
-    expect(feedRowHref(feedItem({ id: 'task-9', type: 'task', source_id: '9' }), 12)).toBe('/command-center?tab=board&task_id=9')
+    expect(feedRowHref(feedItem({ id: 'task-9', type: 'task', source_id: '9' }), 12)).toBe('/command-center/board?task_id=9')
     expect(feedRowHref(feedItem({ id: 'recipe-77', type: 'recipe', source_id: '3' }), 12))
       .toBe('/activity/execution?id=77&recipeId=3')
     expect(feedRowHref(feedItem({ source_url: '/deliverables/explorer?path=a' }), 12)).toBe('/deliverables/explorer?path=a')

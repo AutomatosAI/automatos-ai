@@ -77,6 +77,6 @@ describe('TaskCard', () => {
   it('opens the ticket on the board', () => {
     render(<TaskCard card={card} />)
     screen.getByRole('button', { name: /Open on the board/ }).click()
-    expect(push).toHaveBeenCalledWith('/command-center?tab=board&task_id=92')
+    expect(push).toHaveBeenCalledWith('/command-center/board?task_id=92')
   })
 })

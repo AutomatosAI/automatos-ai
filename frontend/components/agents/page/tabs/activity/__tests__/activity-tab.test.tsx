@@ -172,7 +172,7 @@ describe('Recent activity', () => {
       `/chat?chatId=${CHAT_ID}`,
       '/deliverables/explorer?path=r.md',
       '/activity/execution?id=77&recipeId=3',
-      '/command-center?tab=board&task_id=9',
+      '/command-center/board?task_id=9',
     ])
     expect(within(rows[3]).getByText('Playbook')).toBeTruthy()
     expect(within(rows[4]).getByText('#0009 · Run')).toBeTruthy()

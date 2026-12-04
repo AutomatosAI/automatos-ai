@@ -14,7 +14,7 @@ afterEach(cleanup)
 
 const MOVED: Receipt = {
   action: 'platform_update_task_status', kind: 'write', status: 'done', subject: '#0422',
-  effect: 'moved to Done', link: '/command-center?tab=board&task_id=422', reason: null,
+  effect: 'moved to Done', link: '/command-center/board?task_id=422', reason: null,
 }
 const REFUSED: Receipt = {
   action: 'generate_document', kind: 'write', status: 'refused', subject: 'Letter to Maya Osei',
@@ -33,7 +33,7 @@ describe('receipts', () => {
     render(<ReceiptsBlock receipts={receiptsOf({ receipts, parts: [] })} />)
     expect(lines()).toHaveLength(1)
     expect(lines()[0]).toHaveTextContent('#0422: moved to Done')
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/command-center?tab=board&task_id=422')
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/command-center/board?task_id=422')
     expect(screen.queryByText('No actions on the board.')).toBeNull()
   })
 

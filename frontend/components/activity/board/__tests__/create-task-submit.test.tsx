@@ -33,13 +33,13 @@ describe('filing a task now', () => {
 
     expect(toast.success).toHaveBeenCalledWith('Task assigned to Words.', expect.anything())
     toast.success.mock.calls[0][1].action.onClick()
-    expect(push).toHaveBeenCalledWith('/command-center?tab=board&task_id=1206')   // it was ?tab=board
+    expect(push).toHaveBeenCalledWith('/command-center/board?task_id=1206')   // it was the board alone; PRD-292: Board's own address
     expect(onDone).toHaveBeenCalled()
   })
 
   it('opens the board when the create returned no id', () => {
-    expect(filedTicketHref(undefined)).toBe('/command-center?tab=board')
-    expect(filedTicketHref({ id: '7' })).toBe('/command-center?tab=board&task_id=7')
+    expect(filedTicketHref(undefined)).toBe('/command-center/board')
+    expect(filedTicketHref({ id: '7' })).toBe('/command-center/board?task_id=7')
   })
 
   // PRD-256 F430: a ticket for a CLI-session agent that cannot call what it names says so.

@@ -14,6 +14,7 @@
 import type { EvidenceRef } from './types'
 import { agentHref } from '@/lib/agents/agent-address'
 import { chatHref, DELIVERABLE_PARAM, DELIVERABLES_HREF, missionHref, ticketHref } from '@/lib/ticket-links'
+import { commandCenterHref, sectionHref } from '@/lib/command-center/sections'
 
 /** The ref type whose id is a board number (modules/proactive/provenance.py TICKET). */
 export const TICKET_REF = 'ticket'
@@ -45,16 +46,17 @@ const rowTicket: HrefOf = (id) => (ROW_ID.test(id) ? ticketHref(id) : null)
 const EVIDENCE_KINDS: Readonly<Record<string, EvidenceKind>> = Object.freeze({
   task: { label: 'Ticket', href: rowTicket, showId: false },
   board_task: { label: 'Ticket', href: rowTicket, showId: false },
-  report: { label: 'Report', href: (id) => `/command-center?tab=feed&report=${encodeURIComponent(id)}` },
-  run: { label: 'Check-in run', href: always('/command-center?tab=feed') },
-  heartbeat: { label: 'Heartbeat', href: always('/command-center?tab=feed') },
+  // PRD-292 §4.1: each Command Center kind opens its section's own address; Classic's old Feed is Activity (D1).
+  report: { label: 'Report', href: (id) => commandCenterHref('activity', { report: id }) },
+  run: { label: 'Check-in run', href: always(sectionHref('activity')) },
+  heartbeat: { label: 'Heartbeat', href: always(sectionHref('activity')) },
   document: { label: 'Document', href: always('/documents') },
   deliverable: { label: 'Deliverable', href: (id) => `${DELIVERABLES_HREF}?${DELIVERABLE_PARAM}=${encodeURIComponent(id)}` },
   mission: { label: 'Mission', href: missionHref },
   chat: { label: 'Chat', href: chatHref },
-  watch: { label: 'Watch', href: always('/command-center?tab=watchlist') },
-  grant: { label: 'Approval', href: always('/command-center?tab=governance') },
-  scheduled_task: { label: 'Scheduled task', href: always('/command-center?tab=calendar') },
+  watch: { label: 'Watch', href: always(sectionHref('watchlist')) },
+  grant: { label: 'Approval', href: always(sectionHref('governance')) },
+  scheduled_task: { label: 'Scheduled task', href: always(sectionHref('calendar')) },
   credits: { label: 'AI credits', href: always('/settings?tab=billing'), showId: false },
   agent: { label: 'Agent', href: (id) => agentHref(id) },
 })

@@ -35,7 +35,7 @@ afterEach(cleanup)
 
 const MOVED: Receipt = {
   action: 'platform_update_task_status', kind: 'write', status: 'done', subject: '#0422',
-  effect: 'moved to Done', link: '/command-center?tab=board&task_id=422', reason: null,
+  effect: 'moved to Done', link: '/command-center/board?task_id=422', reason: null,
 }
 const TRIED = "I tried to approve the mission and it didn't go through: Mission m-1 is not waiting for approval."
 const FRAME_DATA = { receipts: [MOVED], model: 'google/gemini-2.5-flash', above: [TRIED] }

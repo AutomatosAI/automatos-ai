@@ -65,7 +65,7 @@ describe('buildEventActions', () => {
     const actions = buildEventActions(item({ type: 'task_due', board_task_id: 42, agent_id: 3 }), d)
     expect(labels(actions)).toEqual(['Open on board', 'Open agent'])
     actions[0].run()
-    expect(d.navigate).toHaveBeenCalledWith('/command-center?tab=board&task_id=42')
+    expect(d.navigate).toHaveBeenCalledWith('/command-center/board?task_id=42')
   })
 
   it('an item with nothing to act on still opens the activity view', () => {
@@ -73,7 +73,7 @@ describe('buildEventActions', () => {
     const actions = buildEventActions(item({ type: 'recipe' }), d)
     expect(labels(actions)).toEqual(['Open activity'])
     actions[0].run()
-    expect(d.navigate).toHaveBeenCalledWith('/command-center?tab=activity')
+    expect(d.navigate).toHaveBeenCalledWith('/command-center/activity')
   })
 
   it('deadline items are missions and board tasks only', () => {

@@ -31,6 +31,7 @@ import {
   useDismissNotification,
 } from '@/hooks/use-notifications-api'
 import { BOARD_HREF, QUESTIONS_HREF, SUGGESTED_HREF, questionIdHref, suggestionHref, ticketHref } from '@/lib/ticket-links'
+import { commandCenterHref } from '@/lib/command-center/sections'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 
 // PRD-287: where a workspace's keys and models are set (the Models tab of Settings).
@@ -48,8 +49,8 @@ const MODELS_SETTINGS_PATH = '/settings?tab=models'
  * Exported for the PRD-227 US-003 drift guard: a unit test enumerates every
  * ``link_type`` the backend writes to a notification row and asserts each
  * resolves here, so a future producer without a case fails CI instead of
- * navigating nowhere. ``governance`` / ``watchlist`` are real Command Center
- * tab keys the shell reads (command-center-shell.tsx VALID_TABS).
+ * navigating nowhere. Every Command Center link is a section's own address
+ * (lib/command-center/sections.ts, PRD-292 §4.1).
  */
 export function linkFor(row: NotificationRow): string | null {
   const { link_type, link_id } = row
@@ -63,24 +64,24 @@ export function linkFor(row: NotificationRow): string | null {
       return link_id ? `/assignments?tab=missions&mission=${link_id}` : '/assignments?tab=missions'
     case 'playbook':
       return link_id ? `/assignments?tab=playbooks&execution=${link_id}` : '/assignments?tab=playbooks'
+    // PRD-292 D1: what opened Classic's Feed opens the Activity section, in both styles.
     case 'heartbeat':
-      return '/command-center?tab=feed'
-    case 'report':
-      return link_id ? `/command-center?tab=feed&report=${link_id}` : '/command-center?tab=feed'
     case 'trigger':
-      return '/command-center?tab=feed'
+      return commandCenterHref('activity')
+    case 'report':
+      return commandCenterHref('activity', link_id ? { report: link_id } : {})
     case 'agent':
       return link_id ? agentHref(link_id) : '/agents'
     // PRD-227 US-003: approval grants → the Command Center Governance pane
     // (its ws-admin-gated approvals surface); watches → the Watchlist tab.
     case 'approval_grant':
-      return '/command-center?tab=governance'
+      return commandCenterHref('governance')
     case 'watch':
-      return '/command-center?tab=watchlist'
+      return commandCenterHref('watchlist')
     // PRD-266 US-016c: a content report → Governance, whose Audit pane lists it
     // (owners and admins: who receives the notice and who can open the tab).
     case 'content_report':
-      return '/command-center?tab=governance'
+      return commandCenterHref('governance')
     // PRD-266 US-012b: Auto messaged you → that chat (the Command Center feed's chat link).
     case 'chat':
       return link_id ? `/chat?chatId=${link_id}` : '/chat'

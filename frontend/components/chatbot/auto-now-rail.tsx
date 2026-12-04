@@ -20,14 +20,16 @@ import { formatRelative } from '@/lib/format-relative'
 import { needsYouBreakdown } from '@/lib/needs-you-breakdown'
 import type { ApprovalGrant, FleetAgentRow } from '@/lib/api-client'
 import { questionHref, ticketHref } from '@/lib/ticket-links'
+import { sectionHref } from '@/lib/command-center/sections'
 import { cn } from '@/lib/utils'
 
+/** Each section's eyebrow opens its Command Center section, at its own address (PRD-292 §4.1). */
 export const AUTO_NOW_LINKS = {
-  summary: '/command-center?tab=summary',
-  board: '/command-center?tab=board',
-  questions: '/command-center?tab=questions',
-  watchlist: '/command-center?tab=watchlist',
-  governance: '/command-center?tab=governance',
+  summary: sectionHref('summary'),
+  board: sectionHref('board'),
+  questions: sectionHref('questions'),
+  watchlist: sectionHref('watchlist'),
+  governance: sectionHref('governance'),
 } as const
 
 /** An agent at work opens the ticket it is on; a mission step, the board. */

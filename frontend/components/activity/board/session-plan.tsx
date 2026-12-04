@@ -11,6 +11,8 @@
 
 import Link from 'next/link'
 
+import { QUESTIONS_HREF } from '@/lib/ticket-links'
+
 export interface SessionPlan {
   round: number
   plan: string
@@ -54,7 +56,7 @@ export function SessionPlanPanel({ runtimeRef }: { runtimeRef: Record<string, an
       {plan.waiting && (
         <p className="text-muted-foreground">
           Answer it on the Plan card in{' '}
-          <Link href="/command-center?tab=questions" className="underline underline-offset-2 hover:text-foreground">
+          <Link href={QUESTIONS_HREF} className="underline underline-offset-2 hover:text-foreground">
             Command Center → Questions
           </Link>{' '}
           or on Telegram: Approve starts the work, Reject sends the ticket to review, and your own words have it
