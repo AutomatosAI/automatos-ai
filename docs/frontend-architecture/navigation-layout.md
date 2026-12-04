@@ -115,6 +115,13 @@ An entry may also carry `children`: its sub-entries, one level only, each with a
 
 | Entry | Sub-entry ID | Label | Route |
 |---|---|---|---|
+| `cmd` | `cmd/summary` | Summary | `/command-center` |
+| `cmd` | `cmd/board` | Board | `/command-center/board` |
+| `cmd` | `cmd/calendar` | Calendar | `/command-center/calendar` |
+| `cmd` | `cmd/activity` | Activity | `/command-center/activity` |
+| `cmd` | `cmd/watchlist` | Watchlist | `/command-center/watchlist` |
+| `cmd` | `cmd/questions` | Questions | `/command-center/questions` |
+| `cmd` | `cmd/governance` | Governance | `/command-center/governance` |
 | `agents` | `agents/roster` | Roster | `/agents` |
 | `agents` | `agents/org-chart` | Org Chart | `/agents/org-chart` |
 | `agents` | `agents/skills` | Skills | `/agents/skills` |
@@ -123,6 +130,8 @@ An entry may also carry `children`: its sub-entries, one level only, each with a
 | `kb` | `kb/codegraph` | CodeGraph | `/documents/codegraph` |
 | `kb` | `kb/knowledge-graph` | Knowledge Graph | `/documents/knowledge-graph` |
 | `kb` | `kb/memory` | Memory | `/documents/memory` |
+
+Command Centre's sections (PRD-292 §4.3): `/command-center` and an unknown section's address mark Summary, by the longest prefix; the entry keeps `/activity` in its own `match`, where no section is marked. Core's own menus draw a count beside Summary (Needs you), Questions and Watchlist, read only while those sub-entries are on screen; themes show none (PRD-292 §4.4, [frontend/lib/menu/README.md]()).
 
 **Diagram: From the server's menu to each shell**
 

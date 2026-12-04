@@ -7,8 +7,6 @@
  * Audit pane filters the reports and shows each one's reason.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { readFileSync } from 'fs'
-import path from 'path'
 import { render, screen, fireEvent } from '@testing-library/react'
 import type { AuditLogRow } from '@/lib/api-client'
 import type { NotificationRow } from '@/hooks/use-notifications-api'
@@ -19,6 +17,7 @@ vi.mock('@/hooks/use-governance', () => ({ useGovernanceAuditLog }))
 
 import { AuditPane } from '../audit-pane'
 import { linkFor } from '@/components/notifications/notification-bell'
+import { sectionFromPath } from '@/lib/command-center/sections'
 
 const REPORT_ROW: AuditLogRow = {
   id: 41,
@@ -84,17 +83,12 @@ describe('PRD-266 US-016c — content reports in Governance', () => {
   })
 
   it('linkFor routes link_type content_report to the Governance tab', () => {
-    expect(linkFor(notice('content_report'))).toBe('/command-center?tab=governance')
-    expect(linkFor(notice('content_report', '41'))).toBe('/command-center?tab=governance')
+    expect(linkFor(notice('content_report'))).toBe('/command-center/governance')
+    expect(linkFor(notice('content_report', '41'))).toBe('/command-center/governance')
   })
 
-  it('the Governance route names a tab the Command Center shell actually reads', () => {
-    const shell = readFileSync(
-      path.resolve(__dirname, '..', '..', 'command-center-shell.tsx'),
-      'utf8',
-    )
+  it('the Governance route is an address the Command Center draws as Governance (PRD-292 §4.1)', () => {
     const route = linkFor(notice('content_report'))!
-    const tab = new URLSearchParams(route.split('?')[1]).get('tab')!
-    expect(shell).toContain(`'${tab}'`)
+    expect(sectionFromPath(route)).toEqual({ section: 'governance', replace: false })
   })
 })

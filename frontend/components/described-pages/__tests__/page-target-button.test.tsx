@@ -59,7 +59,7 @@ describe('a room or ticket button', () => {
     renderDescribed(api, documentOf(TO_ROOM, TO_TICKET), { pageId: 'incident' })
 
     expect(await screen.findByRole('link', { name: 'Open the room' })).toHaveAttribute('href', `/rooms?room=${ROOM_ID}`)
-    expect(screen.getByRole('link', { name: 'Open the ticket' })).toHaveAttribute('href', '/command-center?tab=board&task_id=42')
+    expect(screen.getByRole('link', { name: 'Open the ticket' })).toHaveAttribute('href', '/command-center/board?task_id=42')
     expect(api.get).toHaveBeenCalledWith(`/api/modules/${encodeURIComponent(MODULE_ID)}/pages/incident/opens?record=${RECORD_ONE}`)
   })
 

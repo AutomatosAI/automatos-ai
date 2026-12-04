@@ -78,7 +78,7 @@ describe('deliverableIdFromLink: the Deliverable a receipt link names', () => {
   })
 
   it('ignores card and agent pages, and ids that cannot go in a link', () => {
-    expect(deliverableIdFromLink('/command-center?tab=board&task_id=12')).toBeNull()
+    expect(deliverableIdFromLink('/command-center/board?task_id=12')).toBeNull()
     expect(deliverableIdFromLink('/agents/7')).toBeNull()
     expect(deliverableIdFromLink('https://app.example/agents?deliverable=d-7')).toBeNull()
     expect(deliverableIdFromLink('/deliverables/a%2Fb')).toBeNull()

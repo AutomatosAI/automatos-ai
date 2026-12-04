@@ -18,7 +18,7 @@ afterEach(cleanup)
 
 const MOVED: Receipt = {
   action: 'platform_update_task_status', kind: 'write', status: 'done', subject: '#0422',
-  effect: 'moved to Done', link: '/command-center?tab=board&task_id=422', reason: null,
+  effect: 'moved to Done', link: '/command-center/board?task_id=422', reason: null,
 }
 const user = { id: 'u1', role: 'user', content: 'Approve #0422', parts: [] } as unknown as ChatMessage
 const reply = { id: 'a1', role: 'assistant', content: 'Done.', parts: [] } as unknown as ChatMessage

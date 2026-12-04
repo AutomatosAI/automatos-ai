@@ -1,9 +1,10 @@
 /**
- * PRD-252 R5 — one "Needs you" number. The Board tab badge, the lede's "need
- * your eyes" and the stats strip's ATTENTION all show useNeedsYou's total, and
- * the Summary tab carries no second count. F246: the number has no period, so
- * every counter asks for it the same way. (Auto's pill: auto-now-rail.test.tsx.
- * The widget's rows: needs-you-widget.test.tsx.)
+ * PRD-252 R5 — one "Needs you" number. The lede's "need your eyes" and the
+ * stats strip's ATTENTION show useNeedsYou's total, and so does one section's
+ * count. PRD-292 D3: that count sits on Summary, where the Needs you list is,
+ * and Board carries none (it never counted Board's tickets). F246: the number
+ * has no period, so every counter asks for it the same way. (Auto's pill:
+ * auto-now-rail.test.tsx. The widget's rows: needs-you-widget.test.tsx.)
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
@@ -19,8 +20,10 @@ vi.mock('@/hooks/use-needs-you', () => ({
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams('tab=summary'),
+  useSearchParams: () => new URLSearchParams(),
 }))
+// The page's own row of sections is drawn (an installed theme's frame that predates SDK 1.8.0).
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 // The stats' own needs_attention is not what any counter shows any more.
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityStats: () => ({ data: { working_now: 1, agents_active: 1, tasks_in_queue: 0, needs_attention: 99 } }),
@@ -45,11 +48,11 @@ vi.mock('@/components/onboarding/setup-checklist-card', () => ({ SetupChecklistC
 import { CommandCenterShell } from '../command-center-shell'
 
 describe('the one Needs-you number in the Command Centre', () => {
-  it('is the Board badge, the lede and ATTENTION, whatever the period', () => {
+  it('is the Summary count, the lede and ATTENTION, whatever the period', () => {
     render(<CommandCenterShell />)
 
-    expect(screen.getByRole('button', { name: /Board/ }).textContent).toContain('5')
-    expect(screen.getByRole('button', { name: /Summary/ }).textContent).not.toMatch(/\d/)
+    expect(screen.getByRole('link', { name: /Summary/ }).textContent).toBe('Summary5')
+    expect(screen.getByRole('link', { name: /Board/ }).textContent).not.toMatch(/\d/)
     expect(screen.getByText(/need your eyes/).textContent).toContain('5')
     const attention = screen.getByText('ATTENTION').closest('.cell') as HTMLElement
     expect(within(attention).getByText('5')).toBeInTheDocument()

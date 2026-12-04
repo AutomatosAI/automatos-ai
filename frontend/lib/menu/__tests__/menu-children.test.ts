@@ -65,7 +65,8 @@ describe('PRD-291 §4.10 — reading sub-entries', () => {
     const carriers = [...(menu?.sections ?? []).flatMap((s) => s.entries), ...(menu?.footer ?? [])]
       .filter((entry) => 'children' in entry)
       .map((entry) => entry.id)
-    expect(carriers).toEqual(['agents', 'kb'])
+    // PRD-292 §4.3: Command Centre carries its seven sections too.
+    expect(carriers).toEqual(['cmd', 'agents', 'kb'])
   })
 
   it('reads an empty list as no sub-entries', () => {

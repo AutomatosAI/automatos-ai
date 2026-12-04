@@ -15,6 +15,8 @@ import {
   Eye,
   MessageCircle,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { formatDistanceToNow } from 'date-fns'
@@ -33,26 +35,16 @@ import { ExecutionDetail } from './execution-detail'
 import { feedItemHref } from '@/lib/ticket-links'
 import { boardStatusWord } from './board-status-word'
 import { numberedTitle } from './board/ticket-kind'
-import dynamic from 'next/dynamic'
 import { cn } from '@/lib/utils'
 
-// Lazy-load ExecutionKitchen (heavy component with streaming, theater sub-components)
-const ExecutionKitchen = dynamic(
-  () => import('@/components/workflows/execution-kitchen').then((m) => m.ExecutionKitchen),
-  { ssr: false, loading: () => <KitchenSkeleton /> }
-)
-
-function KitchenSkeleton() {
-  return (
-    <div className="space-y-4 animate-pulse">
-      <div className="h-8 w-32 bg-secondary/30 rounded" />
-      <div className="h-[400px] bg-secondary/20 rounded-xl" />
-    </div>
-  )
-}
+/** Row types that open inline (ExecutionDetail) instead of navigating away. */
+const INLINE_TYPES: ReadonlySet<string> = new Set(['routine', 'recipe'])
 
 // ─── Filter Chip Config ─────────────────────────────────
 
+// PRD-292 §4.1 (D1): Classic's Activity section is this stream. What only the old History tab did is kept here:
+// the Cancelled and Partial statuses, and pages that reach every run in the period. Missions stays "(soon)": the
+// feed (services/activity_service.py get_feed) serves no mission items, so that filter would always be empty.
 const TYPE_CHIPS = [
   { value: 'chat', label: 'Chats', icon: MessageCircle },
   { value: 'routine', label: 'Routines', icon: RefreshCw },
@@ -66,8 +58,11 @@ const STATUS_OPTIONS = [
   { value: 'completed', label: 'Done' },
   { value: 'failed', label: 'Needs Attention' },
   { value: 'pending', label: 'Upcoming' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'paused', label: 'Partial' },
 ] as const
 
+/** One page of the stream (the feed answers at most 100 a request, api/activity.py). */
 const PAGE_SIZE = 20
 
 // ─── Status Helpers ─────────────────────────────────────
@@ -124,15 +119,19 @@ function formatTimestamp(dateStr: string | null) {
 
 interface ActivityFeedProps {
   period?: string
-  openExecution?: string | null
-  deepLinkRecipeId?: string | null
 }
 
-export function ActivityFeed({ period = '1d', openExecution, deepLinkRecipeId }: ActivityFeedProps) {
+/**
+ * The Classic Command Center's Activity section (PRD-292 §4.1): one stream of chats, routines, Playbook runs,
+ * Missions and Tasks, filtered by kind and status, a page at a time. A row opens the thing itself; a routine, a
+ * Playbook run, or a row with nowhere to go, opens here (ExecutionDetail: Re-run, Edit, the live run). An old link to one Playbook run (`?openExecution=`)
+ * is sent to the live run viewer before the page draws (lib/command-center/sections.ts openExecutionHref).
+ */
+export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
   const router = useRouter()
   const [activeTypes, setActiveTypes] = useState<string[]>([])
   const [statusFilter, setStatusFilter] = useState('all')
-  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [page, setPage] = useState(0)
   const [selectedItem, setSelectedItem] = useState<ActivityFeedItem | null>(null)
 
   const filters = useMemo<ActivityFeedFilters>(
@@ -140,20 +139,19 @@ export function ActivityFeed({ period = '1d', openExecution, deepLinkRecipeId }:
       types: activeTypes.length > 0 ? activeTypes : undefined,
       status: statusFilter !== 'all' ? statusFilter : null,
       period,
-      limit,
-      offset: 0,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
     }),
-    [activeTypes, statusFilter, period, limit]
+    [activeTypes, statusFilter, period, page]
   )
 
   const { data, isLoading, isFetching } = useActivityFeed(filters)
 
   const items = data?.items ?? []
   const total = data?.total ?? 0
-  const hasMore = items.length < total
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   const newItemIds = useNewItemIds(items)
-  useOpenExecutionLink({ openExecution, deepLinkRecipeId, items, isLoading, onOpen: setSelectedItem })
 
   const toggleType = useCallback((type: string) => {
     setActiveTypes((prev) => {
@@ -161,22 +159,19 @@ export function ActivityFeed({ period = '1d', openExecution, deepLinkRecipeId }:
       // Exclusive selection: clicking active chip deselects, clicking another selects only that one
       return prev.length === 1 && prev[0] === type ? [] : [type]
     })
-    setLimit(PAGE_SIZE)
+    setPage(0)
   }, [])
 
   const handleStatusChange = useCallback((value: string) => {
     setStatusFilter(value)
-    setLimit(PAGE_SIZE)
-  }, [])
-
-  const handleLoadMore = useCallback(() => {
-    setLimit((prev) => prev + PAGE_SIZE)
+    setPage(0)
   }, [])
 
   const handleViewItem = useCallback((item: ActivityFeedItem) => {
-    // A row opens the thing itself: a playbook's run, the chat, the ticket
-    // (PRD-252 R1; F218 built ?task=, which nothing read). Routines open inline.
-    const href = item.type === 'routine' ? null : feedItemHref(item)
+    // A row opens the thing itself: the chat, the ticket, the Mission (PRD-252 R1).
+    // Routines and Playbook runs open inline in ExecutionDetail, which keeps what the
+    // old History tab offered: Re-run, Edit, and a link to the live run (PRD-292 §4.1).
+    const href = INLINE_TYPES.has(item.type) ? null : feedItemHref(item)
     if (href) router.push(href as any)
     else setSelectedItem(item)
   }, [router])
@@ -188,28 +183,6 @@ export function ActivityFeed({ period = '1d', openExecution, deepLinkRecipeId }:
   // ─── Execution Detail Drill-Down ──────────────────
 
   if (selectedItem) {
-    // Playbooks → full ExecutionKitchen (cooking theater with streaming logs, self-learning)
-    if (selectedItem.type === 'recipe') {
-      // Extract execution ID: source_url has ?openExecution=X or id is recipe-X
-      const execId =
-        selectedItem.source_url?.match(/openExecution=([^&]+)/)?.[1] ??
-        selectedItem.id.replace('recipe-', '')
-      const recipeId = selectedItem.source_id ?? selectedItem.source_url?.match(/recipeId=([^&]+)/)?.[1] ?? ''
-
-      return (
-        <ExecutionKitchen
-          workflowId={0}
-          onBack={handleCloseDetail}
-          autoStart={false}
-          executionType="recipe"
-          recipeExecutionId={execId}
-          recipeId={recipeId}
-          recipeSteps={[]}
-        />
-      )
-    }
-
-    // Non-recipes → standard detail view
     return <ExecutionDetail item={selectedItem} onClose={handleCloseDetail} />
   }
 
@@ -273,26 +246,51 @@ export function ActivityFeed({ period = '1d', openExecution, deepLinkRecipeId }:
         </AnimatePresence>
       </div>
 
-      {hasMore && (
-        <div className="flex justify-center pt-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleLoadMore}
-            disabled={isFetching}
-            className="min-w-[120px] w-full sm:w-auto min-h-[44px] sm:min-h-0"
-          >
-            {isFetching ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
-                Loading...
-              </>
-            ) : (
-              'Load More'
-            )}
-          </Button>
-        </div>
-      )}
+      {total > PAGE_SIZE && <FeedPager page={page} totalPages={totalPages} total={total} onPage={setPage} />}
+    </div>
+  )
+}
+
+// ─── Pager (the old History tab's: every run in the period is reachable) ──
+
+interface FeedPagerProps {
+  page: number
+  totalPages: number
+  total: number
+  onPage: (update: (page: number) => number) => void
+}
+
+function FeedPager({ page, totalPages, total, onPage }: FeedPagerProps) {
+  return (
+    <div className="flex items-center justify-between text-xs text-muted-foreground">
+      <span>
+        {total} {total === 1 ? 'run' : 'runs'} total
+      </span>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={page === 0}
+          onClick={() => onPage((p) => Math.max(0, p - 1))}
+          className="h-7 w-7 p-0"
+          aria-label="Previous page"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </Button>
+        <span>
+          Page {page + 1} of {totalPages}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={page + 1 >= totalPages}
+          onClick={() => onPage((p) => p + 1)}
+          className="h-7 w-7 p-0"
+          aria-label="Next page"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </Button>
+      </div>
     </div>
   )
 }
@@ -323,51 +321,6 @@ function useNewItemIds(items: ActivityFeedItem[]): Set<string> {
   }, [items])
 
   return newItemIds
-}
-
-interface OpenExecutionLink {
-  openExecution?: string | null
-  deepLinkRecipeId?: string | null
-  items: ActivityFeedItem[]
-  isLoading: boolean
-  onOpen: (item: ActivityFeedItem) => void
-}
-
-/** Deep-link: /activity?openExecution=X&recipeId=Y → auto-select the matching item. */
-function useOpenExecutionLink({ openExecution, deepLinkRecipeId, items, isLoading, onOpen }: OpenExecutionLink) {
-  const handled = useRef(false)
-  useEffect(() => {
-    if (!openExecution || handled.current || items.length === 0) return
-    // Find matching item by execution ID in the source_url or id
-    const match = items.find(
-      (item) =>
-        item.source_url?.includes(`openExecution=${openExecution}`) ||
-        item.id === `recipe-${openExecution}`
-    )
-    if (match) {
-      onOpen(match)
-      handled.current = true
-    } else if (!isLoading) {
-      // Item not in current page — build a minimal stub so ExecutionDetail can render
-      onOpen({
-        id: `recipe-${openExecution}`,
-        type: 'recipe',
-        name: 'Playbook Execution',
-        status: 'completed',
-        started_at: null,
-        completed_at: null,
-        duration_seconds: null,
-        agent: null,
-        agents: [],
-        summary: '',
-        source_id: deepLinkRecipeId || null,
-        source_url: `/activity?openExecution=${openExecution}&recipeId=${deepLinkRecipeId}`,
-        trigger: null,
-        error_message: null,
-      })
-      handled.current = true
-    }
-  }, [openExecution, deepLinkRecipeId, items, isLoading, onOpen])
 }
 
 function FeedEmpty() {

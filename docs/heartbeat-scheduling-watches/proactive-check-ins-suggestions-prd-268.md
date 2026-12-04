@@ -10,7 +10,7 @@ The following files were used as context for generating this wiki page:
 - [docs/proactive-auto/engineering/data-and-routes.md](docs/proactive-auto/engineering/data-and-routes.md)
 - [docs/proactive-auto/engineering/operations.md](docs/proactive-auto/engineering/operations.md)
 - [docs/proactive-auto/switches-and-privacy.md](docs/proactive-auto/switches-and-privacy.md)
-- [frontend/components/activity/command-center-history.tsx](frontend/components/activity/command-center-history.tsx)
+- [frontend/components/activity/activity-feed.tsx](frontend/components/activity/activity-feed.tsx)
 - [frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx](frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx)
 - [frontend/components/activity/widgets/activity-widget.tsx](frontend/components/activity/widgets/activity-widget.tsx)
 - [frontend/components/activity/widgets/needs-you-widget.tsx](frontend/components/activity/widgets/needs-you-widget.tsx)

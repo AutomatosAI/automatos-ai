@@ -151,7 +151,8 @@ describe("Studio's rail (collapsed): a small menu of sub-entries beside the rail
   it('puts a corner mark only on the icons whose entry has sub-entries; the others stay plain links', () => {
     const { container } = renderStudio('/chat', true)
     const marks = Array.from(container.querySelectorAll(SUB_ENTRIES_MARK_SELECTOR))
-    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Agent Management', 'Knowledge Base'])
+    // PRD-292 §4.3: Command Centre has its sections too.
+    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Command Centre', 'Agent Management', 'Knowledge Base'])
     const tools = container.querySelector('nav a[href="/tools"]') as HTMLElement
     expect(tools).toHaveAttribute('title', 'Tools & Integrations')
     expect(tools.querySelector(SUB_ENTRIES_MARK_SELECTOR)).toBeNull()

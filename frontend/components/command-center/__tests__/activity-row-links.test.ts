@@ -6,7 +6,7 @@ const base = { id: 'x', name: '', status: 'completed', started_at: null, complet
 
 describe('feedItemHref', () => {
   it('a task opens the ticket on the board (the board reads ?task_id=)', () => {
-    expect(feedItemHref({ ...base, type: 'task', source_id: '121' } as any)).toBe('/command-center?tab=board&task_id=121')
+    expect(feedItemHref({ ...base, type: 'task', source_id: '121' } as any)).toBe('/command-center/board?task_id=121')
   })
   it('a routine opens the report it produced when there is one', () => {
     expect(feedItemHref({ ...base, type: 'routine', source_url: '/deliverables/explorer?path=reports%2Fops.md', agent: { id: 9, name: 'OPS' } } as any)).toBe('/deliverables/explorer?path=reports%2Fops.md')

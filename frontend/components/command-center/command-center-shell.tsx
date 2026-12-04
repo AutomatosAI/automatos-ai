@@ -6,32 +6,43 @@
  * Layout (top to bottom):
  *   1. Editorial top: eyebrow + h1 + sub + actions cluster
  *   2. StatsStrip (auto-swaps to prose when everything's zero)
- *   3. Tab strip (Summary · Board · Calendar · Activity) with live counts
- *   4. Tab body
+ *   3. The row of the seven sections (Summary · Board · Calendar · Activity ·
+ *      Watchlist · Questions · Governance), drawn only where the chrome on screen
+ *      does not draw the menu's sub-entries
+ *   4. The section's body
  *
  * PRD-252 R8: the page scrolls as one. The head and the stats scroll away, the
- * tab strip sticks at the top, and the strip with the tab body (`.cc-work`) is
- * at least the visible height, so a work surface can take the whole screen.
- * Board and Calendar fill it exactly and keep their own inner scroll; the other
- * tabs grow with their content under the stuck strip (globals.css).
+ * row sticks at the top, and the row with the body (`.cc-work`) is at least the
+ * visible height, so a work surface can take the whole screen. Board and
+ * Calendar fill it exactly and keep their own inner scroll; the other sections
+ * grow with their content under the stuck row (globals.css).
  *
- * The active tab is driven by `?tab=` in the URL. Counts on tabs come from
- * the same data hooks that the tabs use, so they stay in sync as backend
- * state changes. PRD-252 R5: the Board tab's badge and the lede's "need your
- * eyes" are the Needs-you number, the one the Needs you widget lists.
+ * PRD-292 §4.1 (US-103): the section on screen comes from the address
+ * (`/command-center` is Summary, `/command-center/<section>` the others;
+ * lib/command-center/sections.ts), so moving between sections is navigation.
+ * §4.3 (US-105): where the menu draws the sections as sub-entries, the page
+ * draws no row of its own; where it draws one (an installed theme whose frame
+ * predates SDK 1.8.0), each section is a link to its address. The row's counts
+ * are the sections that ask for action (use-section-counts.ts); the lede's
+ * "need your eyes" is the Needs-you number, the one Summary's count shows.
  */
 
-import { useEffect, useMemo, useState } from 'react'
-import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { RotateCw } from 'lucide-react'
 
 import { useTabStripScroll } from '@/hooks/use-tab-strip-scroll'
-import { useActivityStats, useActivityFeed } from '@/hooks/use-activity-api'
+import { useActivityStats } from '@/hooks/use-activity-api'
 import { useBoardEventStream } from '@/hooks/use-board-event-stream'
-import { useActivitySchedule } from '@/hooks/use-activity-api'
 import { useNeedsYou } from '@/hooks/use-needs-you'
-import { useWatches } from '@/hooks/use-watches-api'
-import { useQuestions } from '@/hooks/use-approval-grants'
+import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import {
+  COMMAND_CENTER_SECTIONS,
+  COMMAND_CENTER_SECTION_LABELS,
+  sectionHref,
+  type CommandCenterSection,
+} from '@/lib/command-center/sections'
 
 import { SetupChecklistCard } from '@/components/onboarding/setup-checklist-card'
 
@@ -45,36 +56,13 @@ import { ActivityTab } from './activity-tab'
 import { WatchlistTab } from './watchlist-tab'
 import { GovernanceTab } from './governance-tab'
 import { QuestionsTab } from './questions-tab'
-import { isPausedItem } from './calendar-actions'
+import { useCommandCenterSection } from './use-command-center-address'
+import { useSectionCounts } from './use-section-counts'
 
-type TabKey =
-  | 'summary'
-  | 'board'
-  | 'calendar'
-  | 'activity'
-  | 'watchlist'
-  | 'questions'
-  | 'governance'
-
-const TABS: { key: TabKey; label: string }[] = [
-  { key: 'summary', label: 'Summary' },
-  { key: 'board', label: 'Board' },
-  { key: 'calendar', label: 'Calendar' },
-  { key: 'activity', label: 'Activity' },
-  // PRD-204 S11: the watchlist -- work Auto is supervising to a verdict.
-  { key: 'watchlist', label: 'Watchlist' },
-  // PRD-225 (G2): the Questions tab -- every open agent ask, with the blocked
-  // cascade behind it. The badge is a live count of open questions.
-  { key: 'questions', label: 'Questions' },
-  // PRD-196 (P2-15): the governance pillar (Approvals · Audit · Policy ·
-  // Compliance), ws-admin-only but Approvals, which editors answer too
-  // (PRD-266 D16). The human surface for the policy plane.
-  { key: 'governance', label: 'Governance' },
-]
-
-const VALID_TABS = new Set<TabKey>(TABS.map((t) => t.key))
-// PRD-252 R8: the work surfaces that take the whole height under the tab strip.
-const FILL_TABS = new Set<TabKey>(['board', 'calendar'])
+/** The row's name for a screen reader. */
+const SECTIONS_LABEL = 'Command Center sections'
+// PRD-252 R8: the work surfaces that take the whole height under the row.
+const FILL_SECTIONS = new Set<CommandCenterSection>(['board', 'calendar'])
 
 function todayDateline(): string {
   const now = new Date()
@@ -89,28 +77,65 @@ function todayDateline(): string {
   return `${date} · ${time} ${tz}`
 }
 
+/**
+ * The row of the seven sections, each a link to its address, with the counts of the sections that ask for action.
+ * Seven are wider than a phone, so the current one is scrolled into view on a compact viewport (PRD-246 US-002).
+ */
+function SectionRow({ current }: { current: CommandCenterSection }) {
+  const counts = useSectionCounts()
+  const tabStrip = useTabStripScroll(current)
+  return (
+    <nav className="cc-tabs" aria-label={SECTIONS_LABEL} ref={tabStrip}>
+      {COMMAND_CENTER_SECTIONS.map((section) => {
+        const isActive = section === current
+        const count = counts[section] ?? 0
+        return (
+          <Link
+            key={section}
+            href={sectionHref(section)}
+            scroll={false}
+            className={`cc-tab${isActive ? ' active' : ''}`}
+            aria-current={isActive ? 'page' : undefined}
+          >
+            <span>{COMMAND_CENTER_SECTION_LABELS[section]}</span>
+            {count > 0 && <span className="cc-tab-ct">{count}</span>}
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
+/** The section's body. */
+function SectionBody({ section, period }: { section: CommandCenterSection; period: Period }) {
+  switch (section) {
+    case 'board':
+      return <BoardTab />
+    case 'calendar':
+      return <CalendarTab />
+    case 'activity':
+      return <ActivityTab period={period} />
+    case 'watchlist':
+      return <WatchlistTab />
+    case 'questions':
+      return <QuestionsTab />
+    case 'governance':
+      return <GovernanceTab />
+    default:
+      return <SummaryTab period={period} />
+  }
+}
+
 export function CommandCenterShell() {
   const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-
-  const rawTab = (searchParams?.get('tab') ?? 'summary') as TabKey
-  const activeTab: TabKey = VALID_TABS.has(rawTab) ? rawTab : 'summary'
+  const activeSection = useCommandCenterSection()
+  const rowShown = !useSubEntriesDrawn()
 
   // PRD-244 W1: the legacy page's period selector, kept — one period drives
   // the stats, the Summary tab's read and the Activity stream.
   const [period, setPeriod] = useState<Period>('1d')
   const { data: stats } = useActivityStats(period)
   const { data: needsYou } = useNeedsYou()
-  const { data: schedule } = useActivitySchedule('7d')
-  // The backend caps `limit` at 100 (api/activity.py) — 200 was a 422 and an
-  // empty Activity count; PR #397 found the same on the tab (harvested here).
-  const { data: feed } = useActivityFeed({ limit: 100 })
-  // PRD-204 S11: live watches only (the default list) -- the tab badge is
-  // "how many things is Auto supervising right now".
-  const { data: watchlist } = useWatches()
-  // PRD-225: open (pending) question-kind asks — the Questions tab badge.
-  const { data: questions } = useQuestions()
 
   // PRD-180 S1 (F090): real-time board push. Subscribes to the LISTEN/NOTIFY
   // SSE and invalidates the board cache on each pushed event — this is what
@@ -121,28 +146,6 @@ export function CommandCenterShell() {
   // the server it carried the server's time and zone, and React logged #418.
   const [dateline, setDateline] = useState('')
   useEffect(() => setDateline(todayDateline()), [])
-  // Seven tabs are wider than a phone, so the active one is scrolled into
-  // view on a compact viewport (PRD-246 US-002).
-  const tabStrip = useTabStripScroll(activeTab)
-
-  const tabCounts: Record<TabKey, number> = useMemo(
-    () => ({
-      // PRD-252 R5: the one Needs-you number sits on Board; it counted every open ticket.
-      summary: 0,
-      board: needsYou?.total ?? 0,
-      // PRD-266 D27: a paused task stays in the feed, but only work that will run counts.
-      calendar: schedule?.scheduled?.filter((item) => !isPausedItem(item)).length ?? 0,
-      activity: feed?.total ?? feed?.items?.length ?? 0,
-      watchlist: watchlist?.total ?? 0,
-      // PRD-225: the count of open questions — the wave's most user-visible
-      // surface earns a live badge (a member without ws-admin gets 0).
-      questions: questions?.grants?.length ?? 0,
-      // No live badge on Governance — the pending-approvals count lives inside
-      // the ws-admin-gated pane, not fetched for every member on the shell.
-      governance: 0,
-    }),
-    [needsYou, schedule, feed, watchlist, questions],
-  )
 
   const working = stats?.working_now ?? 0
   const attn = needsYou?.total ?? 0
@@ -171,12 +174,6 @@ export function CommandCenterShell() {
       . Streaming live; switch tabs to drill in.
     </>
   )
-
-  const setTab = (k: TabKey) => {
-    const params = new URLSearchParams(searchParams?.toString() ?? '')
-    params.set('tab', k)
-    router.push(`${pathname}?${params.toString()}` as any, { scroll: false })
-  }
 
   return (
     <div className="cc-page">
@@ -208,34 +205,11 @@ export function CommandCenterShell() {
           powerup/completed stages or once dismissed). */}
       <SetupChecklistCard className="my-3" />
 
-      <div className={`cc-work${FILL_TABS.has(activeTab) ? ' fill' : ''}`}>
-        <nav className="cc-tabs" aria-label="Command Center sections" ref={tabStrip}>
-          {TABS.map((t) => {
-            const isActive = t.key === activeTab
-            const count = tabCounts[t.key]
-            return (
-              <button
-                key={t.key}
-                type="button"
-                className={`cc-tab${isActive ? ' active' : ''}`}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() => setTab(t.key)}
-              >
-                <span>{t.label}</span>
-                {count > 0 && <span className="cc-tab-ct">{count}</span>}
-              </button>
-            )
-          })}
-        </nav>
+      <div className={`cc-work${FILL_SECTIONS.has(activeSection) ? ' fill' : ''}`}>
+        {rowShown && <SectionRow current={activeSection} />}
 
         <div className="cc-body">
-          {activeTab === 'summary' && <SummaryTab period={period} />}
-          {activeTab === 'board' && <BoardTab />}
-          {activeTab === 'calendar' && <CalendarTab />}
-          {activeTab === 'activity' && <ActivityTab period={period} />}
-          {activeTab === 'watchlist' && <WatchlistTab />}
-          {activeTab === 'questions' && <QuestionsTab />}
-          {activeTab === 'governance' && <GovernanceTab />}
+          <SectionBody section={activeSection} period={period} />
         </div>
       </div>
     </div>

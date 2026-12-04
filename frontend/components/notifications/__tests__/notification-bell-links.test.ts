@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'fs'
-import path from 'path'
 
 import { linkFor } from '@/components/notifications/notification-bell'
+import { sectionFromPath } from '@/lib/command-center/sections'
 import type { NotificationRow } from '@/hooks/use-notifications-api'
 
 // PRD-227 US-003 — bell deep-link drift guard.
@@ -77,8 +76,8 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
   })
 
   it('routes approval_grant → Governance and watch → Watchlist (the new cases)', () => {
-    expect(linkFor(row('approval_grant'))).toBe('/command-center?tab=governance')
-    expect(linkFor(row('watch'))).toBe('/command-center?tab=watchlist')
+    expect(linkFor(row('approval_grant'))).toBe('/command-center/governance')
+    expect(linkFor(row('watch'))).toBe('/command-center/watchlist')
   })
 
   it('routes a plan notice to its page, a batch to the Queue and the weekly note to the plan\'s Posted (PRD-251B/C)', () => {
@@ -112,28 +111,32 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
   })
 
   it('routes question → the Questions tab (PRD-225)', () => {
-    expect(linkFor(row('question'))).toBe('/command-center?tab=questions')
+    expect(linkFor(row('question'))).toBe('/command-center/questions')
   })
 
   it('PRD-252 R1: a notice that names its ticket or question opens it on the board', () => {
-    expect(linkFor(row('task', '1169'))).toBe('/command-center?tab=board&task_id=1169')
+    expect(linkFor(row('task', '1169'))).toBe('/command-center/board?task_id=1169')
     // A question notice carries only the question; the board finds its ticket.
-    expect(linkFor(row('question', '41'))).toBe('/command-center?tab=board&question=41')
-    expect(linkFor(row('task'))).toBe('/command-center?tab=board')
+    expect(linkFor(row('question', '41'))).toBe('/command-center/board?question=41')
+    expect(linkFor(row('task'))).toBe('/command-center/board')
   })
 
-  it('the new routes use tab params the Command Center shell actually reads', () => {
-    // Cross-file guard: a tab rename in the shell must break this, not just
-    // dead-link the bell. Extract each new route's ?tab= value and assert the
-    // shell declares it as a real tab key.
-    const shell = readFileSync(
-      path.resolve(__dirname, '..', '..', 'command-center', 'command-center-shell.tsx'),
-      'utf8',
-    )
-    for (const lt of ['approval_grant', 'watch', 'question'] as const) {
-      const route = linkFor(row(lt))!
-      const tab = new URLSearchParams(route.split('?')[1]).get('tab')!
-      expect(shell).toContain(`'${tab}'`)
+  it('PRD-292 D1: what opened the old Feed tab opens the Activity section, a report with its id', () => {
+    expect(linkFor(row('heartbeat'))).toBe('/command-center/activity')
+    expect(linkFor(row('trigger'))).toBe('/command-center/activity')
+    expect(linkFor(row('report', '12'))).toBe('/command-center/activity?report=12')
+    expect(linkFor(row('report'))).toBe('/command-center/activity')
+  })
+
+  it('the Command Center routes name sections the page actually draws', () => {
+    // Cross-file guard: a section rename must break this, not just dead-link
+    // the bell. Each route's path must name a section, never fall back to
+    // Summary for an address the page does not know.
+    for (const lt of ['approval_grant', 'watch', 'question', 'heartbeat', 'report'] as const) {
+      const route = linkFor(row(lt, lt === 'report' ? '12' : null))!
+      const where = sectionFromPath(route)
+      expect(where.replace, route).toBe(false)
+      expect(where.section, route).not.toBe('summary')
     }
   })
 

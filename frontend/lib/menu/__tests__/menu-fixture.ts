@@ -3,7 +3,8 @@
  * in three groups, Docs and Settings at the foot) as an admin on the hosted edition sees it, one
  * module's section, and helpers that cut or extend it the way core does for a member, the local
  * edition or a plan. Every menu test draws from here. Agent Management and Knowledge Base carry
- * their sub-entries (PRD-291 §4.10), as core serves them.
+ * their sub-entries (PRD-291 §4.10), and Command Centre its seven sections (PRD-292 §4.3), as core
+ * serves them.
  */
 import type { MenuChild, MenuDocument, MenuEntry, MenuSection } from '../types'
 
@@ -28,6 +29,17 @@ function child(id: string, label: string, href: string): MenuChild {
   return { id, label, href, match: [href] }
 }
 
+/** PRD-292 §4.3 — Command Centre's seven sections, as core serves them. */
+export const CMD_CHILDREN: readonly MenuChild[] = [
+  child('cmd/summary', 'Summary', '/command-center'),
+  child('cmd/board', 'Board', '/command-center/board'),
+  child('cmd/calendar', 'Calendar', '/command-center/calendar'),
+  child('cmd/activity', 'Activity', '/command-center/activity'),
+  child('cmd/watchlist', 'Watchlist', '/command-center/watchlist'),
+  child('cmd/questions', 'Questions', '/command-center/questions'),
+  child('cmd/governance', 'Governance', '/command-center/governance'),
+]
+
 /** PRD-291 §4.10 — Agent Management's sub-entries, as core serves them. */
 export const AGENTS_CHILDREN: readonly MenuChild[] = [
   child('agents/roster', 'Roster', '/agents'),
@@ -50,7 +62,7 @@ export const OPERATIONS: MenuSection = {
   module: null,
   entries: [
     entry({ id: 'chat', label: 'Chat', short_label: 'Chat', description: 'Your AI workspace', href: '/chat', icon: 'messages-square', icon_key: 'nav_chat', match: ['/chat'] }),
-    entry({ id: 'cmd', label: 'Command Centre', short_label: 'Command Centre', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'] }),
+    entry({ id: 'cmd', label: 'Command Centre', short_label: 'Command Centre', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
     entry({ id: 'assign', label: 'Assignments', short_label: 'Assignments', description: 'Plan, schedule & orchestrate', href: '/assignments', icon: 'clipboard-list', icon_key: 'nav_assignments', match: ['/assignments', '/missions/', '/playbooks'] }),
     entry({ id: 'deliv', label: 'Deliverables', short_label: 'Deliverables', description: 'Files, code & agent output', href: '/deliverables', icon: 'package', icon_key: 'nav_workspace', match: ['/deliverables'] }),
   ],

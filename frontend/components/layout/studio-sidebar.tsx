@@ -52,6 +52,8 @@ const STUDIO_SUB_ENTRY_LOOK: SubEntryLook = {
   item: 'sh-sub',
   itemPage: 'active',
   itemRest: '',
+  // PRD-292 §4.4: a sub-entry's count, a small muted pill after its label, in the `.sh-ct` count's type.
+  count: 'ml-auto shrink-0 rounded-full bg-secondary px-1.5 font-mono text-[9.5px] font-semibold leading-4 text-muted-foreground',
 };
 
 type Alert = string | number | undefined;

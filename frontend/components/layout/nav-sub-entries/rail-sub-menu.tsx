@@ -15,6 +15,10 @@
  * menu and between its items with the arrows, closes on Esc and on a click outside, and returns
  * focus to the trigger. Only the Right and Left arrows are added here. It is not modal, so a click
  * on another rail icon both closes it and does what it does.
+ *
+ * PRD-292 §4.4: Command Centre's Summary, Questions and Watchlist carry a count in it. The menu's
+ * content (components/ui/dropdown-menu.tsx, no `forceMount`) is mounted only while it is open, so
+ * the counts are read only then (sub-entry-counts.tsx).
  */
 import Link from 'next/link'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -27,8 +31,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { railEntryName } from './copy'
+import { railEntryName, subEntryLinkName } from './copy'
+import { countFor, type SubEntryCounts } from './counts'
 import type { NavEntryView } from './model'
+import { SubEntryCountsScope, SubEntryText } from './sub-entry-counts'
 
 /** The gap between the rail and its menu, in pixels. */
 const RAIL_MENU_GAP = 8
@@ -43,6 +49,8 @@ const MARK_CLASS =
 const ITEM_CLASS = 'w-full cursor-pointer'
 const ITEM_PAGE_CLASS = 'bg-secondary font-medium text-foreground'
 const ITEM_REST_CLASS = 'text-muted-foreground'
+/** PRD-292 §4.4: a sub-entry's count, a small muted pill after its label on the menu's own tokens. */
+const COUNT_CLASS = 'ml-auto shrink-0 rounded-full bg-secondary px-1.5 text-xs font-semibold tabular-nums text-muted-foreground'
 
 interface RailSubMenuProps {
   readonly view: NavEntryView
@@ -61,6 +69,28 @@ interface RailSubMenuProps {
 /** The small corner mark on an icon whose entry has sub-entries. */
 function SubEntriesMark() {
   return <span aria-hidden data-sub-entries-mark="" className={MARK_CLASS} />
+}
+
+/** The menu's items: each sub-entry as a link, with its count when it has one. */
+function RailSubMenuItems({ view, counts }: { view: NavEntryView; counts: SubEntryCounts }) {
+  return (
+    <>
+      {view.subEntries.map(({ child, isPage }) => {
+        const count = countFor(counts, child.id)
+        return (
+          <DropdownMenuItem key={child.id} asChild className={cn(ITEM_CLASS, isPage ? ITEM_PAGE_CLASS : ITEM_REST_CLASS)}>
+            <Link
+              href={child.href}
+              aria-current={isPage ? 'page' : undefined}
+              aria-label={subEntryLinkName(child.label, child.id, count)}
+            >
+              <SubEntryText child={child} count={count} countClassName={COUNT_CLASS} />
+            </Link>
+          </DropdownMenuItem>
+        )
+      })}
+    </>
+  )
 }
 
 export function RailSubMenu({ view, triggerClassName, icon, extra }: RailSubMenuProps) {
@@ -90,13 +120,12 @@ export function RailSubMenu({ view, triggerClassName, icon, extra }: RailSubMenu
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" sideOffset={RAIL_MENU_GAP} className="min-w-[200px]" onKeyDown={closeOnLeft}>
         <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        {view.subEntries.map(({ child, isPage }) => (
-          <DropdownMenuItem key={child.id} asChild className={cn(ITEM_CLASS, isPage ? ITEM_PAGE_CLASS : ITEM_REST_CLASS)}>
-            <Link href={child.href} aria-current={isPage ? 'page' : undefined}>
-              {child.label}
-            </Link>
-          </DropdownMenuItem>
-        ))}
+        {/* The content is mounted only while the menu is open (and while it fades out), so its items are shown. */}
+        <SubEntryCountsScope
+          entryId={view.entry.id}
+          shown
+          draw={(counts) => <RailSubMenuItems view={view} counts={counts} />}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -4,7 +4,9 @@
   Database, CodeGraph, Knowledge Graph and Memory, in that order, each ``{id, label, href, match}``
   with the id ``<entry id>/<slug>`` and ``match`` its own address.
 * No other entry carries the key: not core's others, not the footer, not a module's, with rooms on
-  and with modules visible. So every entry served before this wave is served as it was.
+  and with modules visible. So every entry served before this wave is served as it was. PRD-292
+  Wave 1 (US-104) adds Command Centre's seven sections, so ``cmd`` carries it too
+  (``tests/test_prd292_menu_command_center.py`` pins them).
 * The document's schema name is unchanged: the field is additive.
 * ``match`` is read by the rule the file states (``services/core_menu/entries.py``): a path is under
   a prefix when it equals it or continues past it at a ``/``, and the longest prefix wins. Each
@@ -40,7 +42,7 @@ from services.module_host.visible import VisibleModule  # noqa: E402
 
 WS = uuid.uuid4()
 TIERS = {"business": {"display_name": "Business", "families": {"nl2sql": True, "team": True}}}
-WITH_CHILDREN = ("agents", "kb")
+WITH_CHILDREN = ("cmd", "agents", "kb")  # PRD-292 US-104: Command Centre's sections, in the served order
 
 AGENTS_CHILDREN = [
     {"id": "agents/roster", "label": "Roster", "href": "/agents", "match": ["/agents"]},

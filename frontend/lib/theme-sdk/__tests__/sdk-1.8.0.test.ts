@@ -98,7 +98,7 @@ describe('SDK 1.8.0 — sub-entries in the core nav', () => {
     expect(Object.isFrozen(agents?.children)).toBe(true)
     expect(agents?.children?.every((child) => Object.isFrozen(child) && !('match' in child))).toBe(true)
     const carriers = [...primary, ...footer].filter((item) => 'children' in item).map((item) => item.id)
-    expect(carriers).toEqual(['agents', 'kb'])
+    expect(carriers).toEqual(['cmd', 'agents', 'kb']) // PRD-292 §4.3: Command Centre's sections too
   })
 
   it('names the active sub-entry with the host resolver, and nothing before a menu is known', () => {

@@ -24,6 +24,7 @@ import { useAgentReports } from '@/hooks/use-activity-api'
 import type { AgentReport } from '@/hooks/use-activity-api'
 import { useAgents } from '@/hooks/use-agent-api'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { agentHref } from '@/lib/agents/agent-address'
 import { formatDistanceToNow } from 'date-fns'
 import { cn } from '@/lib/utils'
 
@@ -86,7 +87,9 @@ function ReportCard({ report, premiumIconName }: { report: AgentReport; premiumI
     if (report.latest_file_path) {
       router.push(`/deliverables/explorer?path=${encodeURIComponent(report.latest_file_path)}`)
     } else if (report.agent_id) {
-      router.replace(`/command-center?tab=board&agent_id=${report.agent_id}`, { scroll: false })
+      // PRD-292 §4.7: the agent's reports, on its page's Activity tab; pushed, so Back returns here. It opened the
+      // board with an agent_id nothing read, in place of this page.
+      router.push(agentHref(report.agent_id, 'activity'))
     }
   }
 

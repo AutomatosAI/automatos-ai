@@ -178,11 +178,12 @@ describe('SuggestedList, the evidence links', () => {
     })]
     render(<SuggestedList />)
     const links = within(screen.getByRole('list', { name: EVIDENCE_LIST_LABEL }))
-    expect(links.getByRole('link', { name: 'Report 12' })).toHaveAttribute('href', '/command-center?tab=feed&report=12')
-    expect(links.getByRole('link', { name: 'Check-in run 5d0c2b1a' })).toHaveAttribute('href', '/command-center?tab=feed')
+    // PRD-292 §4.1: a report and a run open the Activity section at its own address (Classic's Feed is gone, D1).
+    expect(links.getByRole('link', { name: 'Report 12' })).toHaveAttribute('href', '/command-center/activity?report=12')
+    expect(links.getByRole('link', { name: 'Check-in run 5d0c2b1a' })).toHaveAttribute('href', '/command-center/activity')
     expect(links.getByRole('link', { name: 'Document 88' })).toHaveAttribute('href', '/documents')
     // A ticket's row id opens it on the board, and is never shown as its number.
-    expect(links.getByRole('link', { name: 'Ticket' })).toHaveAttribute('href', '/command-center?tab=board&task_id=2680')
+    expect(links.getByRole('link', { name: 'Ticket' })).toHaveAttribute('href', '/command-center/board?task_id=2680')
     expect(links.getByRole('link', { name: 'Mission m-1' })).toHaveAttribute('href', '/missions/m-1')
     expect(links.getByText('Calendar event 9').tagName).toBe('SPAN')
     expect(links.getByText('Report ../../admin').tagName).toBe('SPAN')
@@ -195,7 +196,7 @@ describe('SuggestedList, the evidence links', () => {
     ] })
     render(<SuggestedList />)
     fireEvent.click(screen.getByRole('button', { name: 'Ticket #0419' }))
-    await waitFor(() => expect(state.push).toHaveBeenCalledWith('/command-center?tab=board&task_id=2680'))
+    await waitFor(() => expect(state.push).toHaveBeenCalledWith('/command-center/board?task_id=2680'))
     expect(state.request).toHaveBeenCalledWith('/api/v1/tasks?search=0419&finished_limit=200')
   })
 
@@ -204,7 +205,7 @@ describe('SuggestedList, the evidence links', () => {
     state.request.mockResolvedValue({ tasks: [{ id: 900, title: 'Launch plan', workspace_seq: 51, number: '#0051' }] })
     render(<SuggestedList />)
     fireEvent.click(screen.getByRole('button', { name: 'Ticket #0051.3' }))
-    await waitFor(() => expect(state.push).toHaveBeenCalledWith('/command-center?tab=board&task_id=900'))
+    await waitFor(() => expect(state.push).toHaveBeenCalledWith('/command-center/board?task_id=900'))
     expect(state.request).toHaveBeenCalledWith('/api/v1/tasks?search=0051&finished_limit=200')
   })
 
@@ -219,12 +220,13 @@ describe('SuggestedList, the evidence links', () => {
 
 describe("the bell's suggestion param", () => {
   it('a suggestion_ready row links to its card in the Suggested list', () => {
-    expect(linkFor(bellRow('suggestion', SECOND))).toBe(`/command-center?tab=summary&suggestion=${SECOND}`)
-    expect(linkFor(bellRow('suggestion', null))).toBe('/command-center?tab=summary')
+    // PRD-292 §4.1: Summary is the page itself, /command-center.
+    expect(linkFor(bellRow('suggestion', SECOND))).toBe(`/command-center?suggestion=${SECOND}`)
+    expect(linkFor(bellRow('suggestion', null))).toBe('/command-center')
   })
 
   it('scrolls to the card the bell opened, once, outlines and focuses it, and makes its Start the primary', () => {
-    state.params = new URLSearchParams({ tab: 'summary', suggestion: SECOND })
+    state.params = new URLSearchParams({ suggestion: SECOND })
     const { rerender } = render(<SuggestedList />)
     const focused = card('Renew the domain')
     expect(focused.closest('li')).toHaveAttribute('data-focused', 'true')
@@ -259,8 +261,9 @@ describe('CommandCenterRead, in both shells', () => {
     expect(autos.compareDocumentPosition(screen.getByRole('region', { name: SUGGESTED_LABEL })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("is what Studio's SummaryTab and Classic's ActivityPage mount in Auto's Read's place", () => {
-    for (const file of ['components/command-center/summary-tab.tsx', 'components/activity/activity-page.tsx']) {
+  it("is what Studio's SummaryTab and Classic's Summary section mount in Auto's Read's place", () => {
+    // PRD-292: Classic's section bodies moved out of activity-page.tsx into classic-section-body.tsx.
+    for (const file of ['components/command-center/summary-tab.tsx', 'components/activity/classic-section-body.tsx']) {
       const source = read(file)
       expect(source).toContain(IMPORT)
       expect(source).toContain('<AutosRead period={period} />')

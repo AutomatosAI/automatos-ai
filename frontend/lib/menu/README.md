@@ -33,6 +33,13 @@ interface MenuEntry {
 
 | Entry | Sub-entry id | Label | Address |
 |---|---|---|---|
+| `cmd` (Command Centre, PRD-292 §4.3) | `cmd/summary` | Summary | `/command-center` |
+| | `cmd/board` | Board | `/command-center/board` |
+| | `cmd/calendar` | Calendar | `/command-center/calendar` |
+| | `cmd/activity` | Activity | `/command-center/activity` |
+| | `cmd/watchlist` | Watchlist | `/command-center/watchlist` |
+| | `cmd/questions` | Questions | `/command-center/questions` |
+| | `cmd/governance` | Governance | `/command-center/governance` |
 | `agents` (Agent Management) | `agents/roster` | Roster | `/agents` |
 | | `agents/org-chart` | Org Chart | `/agents/org-chart` |
 | | `agents/skills` | Skills | `/agents/skills` |
@@ -42,8 +49,30 @@ interface MenuEntry {
 | | `kb/knowledge-graph` | Knowledge Graph | `/documents/knowledge-graph` |
 | | `kb/memory` | Memory | `/documents/memory` |
 
-Each sub-entry's `match` is its own address. The two entries keep their own `href` and `match` (`/agents`,
-`/documents`).
+Each sub-entry's `match` is its own address. The three entries keep their own `href` and `match` (`/command-center`
+and `/activity`, `/agents`, `/documents`).
+
+## Counts beside sub-entries (PRD-292 §4.4)
+
+Core's own menus (Studio's sidebar and its rail's small menu, the classic rail expanded and folded, the classic phone
+menu) draw a count beside three of Command Centre's sub-entries. It is a core decoration keyed by sub-entry id, not a
+field of the served menu: the document and the theme SDK carry no count, so themes show none.
+
+| Sub-entry id | Counts | Read by |
+|---|---|---|
+| `cmd/summary` | the Needs-you total, the number Summary's Needs you list counts | `useNeedsYou()` `.total` |
+| `cmd/questions` | the open questions | `useQuestions()` `.grants.length` |
+| `cmd/watchlist` | the live watches | `useWatches()` `.total` |
+
+- The same hooks the page reads, so the menu and the page share one cached response. Zero, loading or a failed read
+  draws nothing. Board has no count: the Needs-you total is not Board's.
+- The count is a small muted pill after the label, in each menu's look (`SubEntryLook.count`); the link's name says it
+  in words ("Summary, 16 waiting").
+- The reads run only while Command Centre's sub-entries are on screen: its group open in an open menu, or its small
+  menu open on a folded rail. Elsewhere nothing is read. The open questions are read only for a workspace role that
+  can answer them (owner, admin, editor); for anyone else Questions has no count.
+- The code: `components/layout/nav-sub-entries/counts.ts` (the ids and the rules), `use-sub-entry-counts.ts` (the
+  hook), `sub-entry-counts.tsx` (where the reads run, and the pill).
 
 ## Which one is active (`active.ts`)
 

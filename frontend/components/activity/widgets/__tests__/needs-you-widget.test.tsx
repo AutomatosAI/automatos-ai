@@ -76,10 +76,10 @@ describe('NeedsYouWidget', () => {
     render(<NeedsYouWidget />)
     const href = (text: string) => screen.getByText(text).closest('a')?.getAttribute('href')
     // The owner: "it just takes me to the board and I see loads of tickets in review, when one needs me."
-    expect(href('Monday dispatch')).toBe('/command-center?tab=board&task_id=760')
-    expect(href('Which café?')).toBe('/command-center?tab=board&task_id=612&question=41')
-    expect(href('Which vendor?')).toBe('/command-center?tab=questions')     // asked about no ticket
-    expect(href('Send the price list')).toBe('/command-center?tab=board&task_id=760&question=11')
+    expect(href('Monday dispatch')).toBe('/command-center/board?task_id=760')
+    expect(href('Which café?')).toBe('/command-center/board?task_id=612&question=41')
+    expect(href('Which vendor?')).toBe('/command-center/questions')     // asked about no ticket
+    expect(href('Send the price list')).toBe('/command-center/board?task_id=760&question=11')
     expect(href('Ship the invoice run')).toBe('/missions/m1')                 // at its plan, where Approve is
     expect(href('Launch the autumn blend')).toBe('/missions/run-9')           // a failed mission card: its mission
   })
@@ -120,7 +120,7 @@ describe('NeedsYouWidget', () => {
     })
     render(<NeedsYouWidget />)
     const approval = screen.getByText('#0192 · Reply to Ruth at Quayside Pantry').closest('a') as HTMLElement
-    expect(approval).toHaveAttribute('href', '/command-center?tab=board&task_id=1438&question=1220')
+    expect(approval).toHaveAttribute('href', '/command-center/board?task_id=1438&question=1220')
     expect(approval).toHaveTextContent('Support Agent')
     expect(screen.getByText('Where is the invoice file?').closest('a')).toHaveTextContent('#0176.1 · Analyst')
   })
@@ -156,7 +156,7 @@ describe('NeedsYouWidget', () => {
       }],
     })
     render(<NeedsYouWidget />)
-    expect(screen.getByText('#0324.1 · Margin on the Rwanda').closest('a')).toHaveAttribute('href', '/command-center?tab=board&task_id=1636')
+    expect(screen.getByText('#0324.1 · Margin on the Rwanda').closest('a')).toHaveAttribute('href', '/command-center/board?task_id=1636')
   })
 
   it('lists a failed step and a paused mission as stuck, each opening its mission (F293)', () => {
@@ -183,7 +183,7 @@ describe('NeedsYouWidget', () => {
     query.data = waiting({ review: [{ ticket_id: 1, title: 'One', agent_name: null, mission_id: null, at: null }] }, { review: 27 })
     render(<NeedsYouWidget />)
     expect(screen.getByText('In review · 27')).toBeInTheDocument()
-    expect(screen.getByText('26 more →')).toHaveAttribute('href', '/command-center?tab=board')
+    expect(screen.getByText('26 more →')).toHaveAttribute('href', '/command-center/board')
   })
 
   it('hides a family that has nothing', () => {

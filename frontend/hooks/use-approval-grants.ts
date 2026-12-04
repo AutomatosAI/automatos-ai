@@ -31,18 +31,24 @@ export const approvalGrantsQueryKeys = {
     ['approval-grants', 'list', status ?? 'all', kind ?? 'all'] as const,
 }
 
-export function useApprovalGrants(status?: string, kind?: string) {
+/** `enabled: false` skips the read (e.g. for a workspace role the server refuses). */
+export interface GrantsReadOptions {
+  readonly enabled?: boolean
+}
+
+export function useApprovalGrants(status?: string, kind?: string, { enabled = true }: GrantsReadOptions = {}) {
   return useQuery<ApprovalGrantsResponse>({
     queryKey: approvalGrantsQueryKeys.list(status, kind),
     queryFn: () => apiClient.listApprovalGrants(status, kind),
     // Pending approvals are time-sensitive; keep them fresh without hammering.
     refetchInterval: 30_000,
+    enabled,
   })
 }
 
 // PRD-225: the Questions tab — open (pending) question-kind asks, newest first.
-export function useQuestions() {
-  return useApprovalGrants('pending', 'question')
+export function useQuestions(options: GrantsReadOptions = {}) {
+  return useApprovalGrants('pending', 'question', options)
 }
 
 export function useGrantApproval() {

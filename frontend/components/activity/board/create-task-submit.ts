@@ -17,10 +17,11 @@ import { toast } from 'sonner'
 import { useCreateTask, type CreateTaskPayload } from '@/hooks/use-board-tasks-api'
 import { useCreateScheduledBoardTask } from '@/hooks/use-scheduled-tasks-api'
 import { BOARD_HREF, ticketHref } from '@/lib/ticket-links'
+import { sectionHref } from '@/lib/command-center/sections'
 import { buildSchedulePayload, describeSchedule, isScheduleInFuture, type ScheduleMode } from './schedule-choice'
 import { toastAssignmentWarning } from './assignment-warning'
 
-const CALENDAR_HREF = '/command-center?tab=calendar'
+const CALENDAR_HREF = sectionHref('calendar')
 
 interface SubmitOptions {
   buildPayload: () => CreateTaskPayload

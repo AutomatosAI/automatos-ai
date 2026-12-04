@@ -57,13 +57,14 @@ describe('AutoNowRail', () => {
     data.watches.data = { watches: [{ id: 'w1', title: 'Invoice run', next_check_at: '2026-09-17T16:00:00Z' }] }
     data.needsYou.data = { total: 1, counts: { review: 0, question: 1, approval: 0, failed: 0 } }
     render(<AutoNowRail />)
-    expect(screen.getByText('OPS').closest('a')).toHaveAttribute('href', '/command-center?tab=board&task_id=1')
+    // PRD-292 §4.1: each link is a Command Center section's own address.
+    expect(screen.getByText('OPS').closest('a')).toHaveAttribute('href', '/command-center/board?task_id=1')
     expect(screen.getByText('Draft the Q3 vendor email')).toBeInTheDocument()
     expect(screen.queryByText('IDLE')).toBeNull()
-    expect(screen.getByText('Which vendor?').closest('a')).toHaveAttribute('href', '/command-center?tab=board&task_id=7&question=41')
-    expect(screen.getByText('Invoice run').closest('a')).toHaveAttribute('href', '/command-center?tab=watchlist')
-    // PRD-252 R5: the one Needs-you number, opening the widget that lists it.
-    expect(screen.getByText('1 waiting for you').closest('a')).toHaveAttribute('href', '/command-center?tab=summary')
+    expect(screen.getByText('Which vendor?').closest('a')).toHaveAttribute('href', '/command-center/board?task_id=7&question=41')
+    expect(screen.getByText('Invoice run').closest('a')).toHaveAttribute('href', '/command-center/watchlist')
+    // PRD-252 R5: the one Needs-you number, opening the widget that lists it (Summary is the page itself).
+    expect(screen.getByText('1 waiting for you').closest('a')).toHaveAttribute('href', '/command-center')
     expect(screen.getByText('1 question')).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument() // queue stat
   })
