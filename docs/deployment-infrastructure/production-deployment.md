@@ -13,13 +13,8 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/requirements-dev.lock](orchestrator/requirements-dev.lock)
 - [orchestrator/requirements-dev.txt](orchestrator/requirements-dev.txt)
 - [orchestrator/requirements.lock](orchestrator/requirements.lock)
-- [orchestrator/tests/test_prd262_agent_opt_worker_image.py](orchestrator/tests/test_prd262_agent_opt_worker_image.py)
 - [orchestrator/tests/test_prd262_media_render_esbuild.py](orchestrator/tests/test_prd262_media_render_esbuild.py)
 - [orchestrator/tests/test_prd262_media_render_stages.py](orchestrator/tests/test_prd262_media_render_stages.py)
-- [services/agent-opt-worker/Dockerfile](services/agent-opt-worker/Dockerfile)
-- [services/agent-opt-worker/overrides.txt](services/agent-opt-worker/overrides.txt)
-- [services/agent-opt-worker/requirements.in](services/agent-opt-worker/requirements.in)
-- [services/agent-opt-worker/requirements.lock](services/agent-opt-worker/requirements.lock)
 - [services/media-render/Dockerfile](services/media-render/Dockerfile)
 - [services/media-render/requirements.lock](services/media-render/requirements.lock)
 - [services/media-render/tests/test_image_esbuild.py](services/media-render/tests/test_image_esbuild.py)
@@ -62,7 +57,6 @@ flowchart LR
         OrchestratorImage["orchestrator/Dockerfile production"]
         FrontendImage["frontend/Dockerfile production"]
         MediaImage["services/media-render/Dockerfile production"]
-        AgentOptImage["services/agent-opt-worker/Dockerfile production"]
     end
 
     Backend --> Compose
@@ -73,22 +67,19 @@ flowchart LR
     Backend -. "image build details" .-> OrchestratorImage
     Frontend -. "image build details" .-> FrontendImage
     MediaImage -. "enabled by media profile" .-> Compose
-    AgentOptImage -. "separate worker image" .-> AgentOptImage
 ```
 
-Sources: [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30](), [services/agent-opt-worker/Dockerfile:1-10]()
+Sources: [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30]()
 
 ### Worker profiles and supporting services
 
 The Compose default includes `workspace-worker`; the `core` override places it behind a `workspace` profile, allowing the backend and frontend to run without it. In that configuration, workspace tools, the Deliverables file browser, and Code Canvas require the worker and report that it is unavailable when the worker is not running. Qdrant (memory) runs by default; the `search`, `media`, and `voice` profiles enable SearXNG, media rendering, and voice TTS respectively. [docker-compose.yml:52-80]()
 
-The FutureAGI agent optimization worker is a separate container image. Its Dockerfile creates a `worker` user, exposes port `8080`, starts `uvicorn main:app`, and documents that startup requires `AGENT_OPT_WORKER_TOKEN`. The file describes the worker as an isolated service called by the API with `X-Internal-Token`; it does not establish that this worker is part of the shown Compose profiles or a Railway topology. [services/agent-opt-worker/Dockerfile:1-36]()
-
-Sources: [docker-compose.yml:52-80](), [services/agent-opt-worker/Dockerfile:1-36]()
+Sources: [docker-compose.yml:52-80]()
 
 ### Production request and worker topology
 
-The Compose overview identifies the default app and data services, while the Dockerfiles document the backend, frontend, media-render, and agent-opt-worker image build targets. The supplied excerpts do not show enough service wiring to assert request paths, ports, or network links between those containers. [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30](), [services/agent-opt-worker/Dockerfile:1-36]()
+The Compose overview identifies the default app and data services, while the Dockerfiles document the backend, frontend and media-render image build targets. The supplied excerpts do not show enough service wiring to assert request paths, ports, or network links between those containers. [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30]()
 
 **Diagram: Deployment roles and image artifacts**
 
@@ -106,7 +97,6 @@ flowchart TB
     FrontendArtifact["frontend/Dockerfile production"]
     BackendArtifact["orchestrator/Dockerfile production"]
     MediaArtifact["services/media-render/Dockerfile production"]
-    AgentOptArtifact["services/agent-opt-worker/Dockerfile production"]
 
     User --> Frontend
     User --> Backend
@@ -117,10 +107,9 @@ flowchart TB
     Redis -. "data service" .-> Backend
     Media -. "built from" .-> MediaArtifact
     Voice -. "profile listed in Compose overview" .-> Backend
-    AgentOptArtifact -. "separate worker image; topology not shown" .-> AgentOptArtifact
 ```
 
-Sources: [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30](), [services/agent-opt-worker/Dockerfile:1-36]()
+Sources: [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-10](), [services/media-render/Dockerfile:1-30]()
 
 ---
 
@@ -137,10 +126,9 @@ The Compose overview says CI publishes images under `ghcr.io/automatosai/automat
 | Backend | `orchestrator/Dockerfile` uses a multi-stage build; the shown dependency installation uses `requirements.lock`, split into stable and remaining dependency sets, with hash checking. [orchestrator/Dockerfile:1-13](), [orchestrator/Dockerfile:44-78]() |
 | Frontend | `frontend/Dockerfile` uses Node 24 Alpine, installs dependencies with `npm ci`, and passes `NEXT_PUBLIC_*` values as build-time configuration. [frontend/Dockerfile:16-34](), [frontend/Dockerfile:69-110]() |
 | Media renderer | `services/media-render/Dockerfile` identifies `production` as the last stage and describes a multi-stage build for assets and runtime dependencies. [services/media-render/Dockerfile:13-30]() |
-| Agent optimization worker | `services/agent-opt-worker/Dockerfile` defines the production stage after a runtime stage and runs the app as the non-root `worker` user. [services/agent-opt-worker/Dockerfile:10-17](), [services/agent-opt-worker/Dockerfile:30-44]() |
 | Workspace worker | The Compose overview lists `workspace-worker` as a default service. Its Dockerfile and entrypoint are not among the supplied file contents, so their build and runtime details cannot be established here. [docker-compose.yml:52-66]() |
 
-Sources: [docker-compose.yml:25-44](), [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [orchestrator/Dockerfile:44-78](), [frontend/Dockerfile:16-35](), [frontend/Dockerfile:69-110](), [services/media-render/Dockerfile:13-30](), [services/agent-opt-worker/Dockerfile:10-17](), [services/agent-opt-worker/Dockerfile:30-44]()
+Sources: [docker-compose.yml:25-44](), [docker-compose.yml:52-80](), [orchestrator/Dockerfile:1-13](), [orchestrator/Dockerfile:44-78](), [frontend/Dockerfile:16-35](), [frontend/Dockerfile:69-110](), [services/media-render/Dockerfile:13-30]()
 
 ---
 

@@ -1137,7 +1137,7 @@ hidden locally by an explicit list (`frontend/lib/auth-edition.ts`,
 | The community hub | **Themes, agents, Playbooks, packages and plugins shipped.** Marketplace → **Sync with Automatos Cloud** pulls what Automatos Cloud lists, only when an owner or admin presses the button: themes only in versions an Automatos key signed, agents, Playbooks, packages and plugins as **Reviewed on Automatos Cloud** (never Official), each shown with what it will use before it is added. It is pull only and sends no account, workspace or install id, and `AUTOMATOS_CLOUD_URL=` (empty) turns it off ([Sync with Automatos Cloud](../community-marketplace/sync-with-automatos-cloud.md)). On the hosted edition the Marketplace is public at `/marketplace`, browsable signed out. The seeded catalogue is local and offline. Pulling needs no account and nothing is paywalled; publishing happens on the hosted edition, with a free account, and passes review. |
 | S3 Vectors RAG | Hosted-only; local RAG runs on pgvector (`S3_VECTORS_ENABLED=false`). Never enable it against MinIO. |
 | Auto Live voice (Retell) | The switch and the Retell credentials live in the hosted edition's system settings; nothing in the local stack configures them. |
-| Loki / Prometheus / log relay, the agent-opt worker | Hosted telemetry and prompt-optimisation services — silenced by empty URLs in `envs/api.defaults`. |
+| Loki / Prometheus / log relay | Hosted telemetry services — silenced by empty URLs in `envs/api.defaults`. |
 
 Product capability is not gated: every agent, tool, Playbook, Mission and
 Deliverable feature that exists in the code runs locally.

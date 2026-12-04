@@ -302,7 +302,6 @@ tests:
                       - {name: LOCAL_OPERATOR_EMAIL, value: local@automatos.local}
                       - {name: WORKSPACE_VOLUME_PATH, value: /workspaces}
                       - {name: WORKER_INTERNAL_URL, value: "http://demo-automatos-worker:8081"}
-                      - {name: AGENT_OPT_WORKER_URL, value: ""}
                       - {name: ENVIRONMENT, value: production}
                       - {name: LOG_LEVEL, value: INFO}
                       - {name: LOG_RELAY_ENABLED, value: "false"}
@@ -398,7 +397,6 @@ tests:
                       - {name: LOCAL_OPERATOR_EMAIL, value: local@automatos.local}
                       - {name: WORKSPACE_VOLUME_PATH, value: /workspaces}
                       - {name: WORKER_INTERNAL_URL, value: "http://demo-automatos-worker:8081"}
-                      - {name: AGENT_OPT_WORKER_URL, value: ""}
                       - {name: ENVIRONMENT, value: production}
                       - {name: LOG_LEVEL, value: INFO}
                       - {name: LOG_RELAY_ENABLED, value: "false"}

@@ -70,7 +70,7 @@ Sources: [.github/workflows/test.yml:1-23](), [.github/workflows/images.yml:1-31
 
 The `test` workflow runs on pull requests, pushes to `main`, and manual `workflow_dispatch`. It uses a concurrency group keyed by workflow and Git ref, cancelling a superseded run on the same ref. The workflow comments explain that running on every branch caused duplicate work for PR commits; branches receive the test net by opening a PR. [.github/workflows/test.yml:12-18](), [.github/workflows/test.yml:31-41]()
 
-The `changes` job determines which path-gated lanes a run needs. It has a five-minute timeout, read permissions for contents and pull requests, and exposes outputs for the image, frontend, CLI host, simulation, agent optimization, references, and backend test planning lanes. Its checkout is sparse: it includes `orchestrator/tests` and `scripts/ci`. [.github/workflows/test.yml:43-80]()
+The `changes` job determines which path-gated lanes a run needs. It has a five-minute timeout, read permissions for contents and pull requests, and exposes outputs for the image, frontend, CLI host, simulation, references, and backend test planning lanes. Its checkout is sparse: it includes `orchestrator/tests` and `scripts/ci`. [.github/workflows/test.yml:43-80]()
 
 The planner step receives the GitHub event, repository, PR number, and a backend shard count of eight. The workflow comments identify `scripts/ci/backend_test_plan.py` as the backend planner: broad backend-impacting changes run all tests in parallel shards; narrower changes select tests based on touched files; changes with no test readers can select no backend tests. The available excerpt does not show the planner implementation or the commands used by downstream jobs, so those details are not inferred here. [.github/workflows/test.yml:49-72](), [.github/workflows/test.yml:82-88]()
 
@@ -80,7 +80,7 @@ The planner step receives the GitHub event, repository, PR number, and a backend
 | `BACKEND_SHARDS` | Sets the backend shard count to `8`: each full shard within 10 minutes ([CONTRIBUTING.md](../../CONTRIBUTING.md#backend-test-shards)). |
 | `backend_mode`, `backend_keywords` | Outputs for backend test selection. |
 | `backend_shards`, `backend_shard_count` | Outputs for backend shard planning. |
-| `prod_images`, `frontend`, `cli_host`, `sim`, `agent_opt`, `references` | Outputs controlling path-gated lanes. |
+| `prod_images`, `frontend`, `cli_host`, `sim`, `references` | Outputs controlling path-gated lanes. |
 
 [.github/workflows/test.yml:62-72](), [.github/workflows/test.yml:82-88]()
 
@@ -100,7 +100,6 @@ flowchart LR
     Match --> ImageLane["prod_images"]
     Match --> CliLane["cli_host"]
     Match --> SimLane["sim"]
-    Match --> AgentOptLane["agent_opt"]
     Match --> ReferencesLane["references"]
 ```
 
@@ -118,7 +117,7 @@ For publishing, a `main` push receives a `sha-<short>` tag, while a version tag 
 
 Builds run on native architecture-specific runners, avoiding QEMU. Each architecture’s pushed digest is scanned with Grype. The stated image scan policy blocks fixable Critical findings and any severity matching CISA’s Known Exploited Vulnerabilities list unless `.grype.yaml` provides an allowlist entry with a reason and expiry. The merge job waits for all build jobs before combining digests into a multi-architecture index and signing it using keyless cosign through GitHub OIDC. [.github/workflows/images.yml:22-31]()
 
-The workflow also describes image-specific handling: `agent-opt-worker` is built for amd64 and is not published to GHCR; `media-render` and `voice-tts` are built for both architectures but are likewise kept out of GHCR publication. The media-render image’s scan is report-only until its initial findings are fixed or allowlisted. [.github/workflows/images.yml:32-48]()
+The workflow also describes image-specific handling: `media-render` and `voice-tts` are built for both architectures but are kept out of GHCR publication. The media-render image’s scan is report-only until its initial findings are fixed or allowlisted. [.github/workflows/images.yml:32-48]()
 
 #### Diagram: Image build, scan, and publication entities
 
