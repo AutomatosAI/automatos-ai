@@ -39,12 +39,14 @@ owner, admin, editor, member or viewer) and answered by an owner, admin, editor 
 (``may_answer_workspace_questions``); a viewer reads it and does not answer it. Granting or denying
 any other grant, and everything else ``require_workspace_answerer`` gates, stays an owner's, admin's
 or editor's (``may_answer_workspace_approvals``). The grant verbs (grant, deny, answer) pick the
-rule by the grant's own kind (``require_grant_answerer``). API keys, SDK keys and the saas
+rule by the grant itself (``require_grant_answerer``): a question whose answer lets work run or
+changes the workspace (a held command, a session's plan, a brand kit proposal, or a question on
+any subject but a ticket or a step) is answered as an approval. API keys, SDK keys and the saas
 anonymous principal hold no role, so every rule here refuses them, as before.
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Sequence
 
 from fastapi import Depends, HTTPException, status
 
@@ -56,7 +58,7 @@ from core.auth.principal import claimed_user_pk, resolve_user_pk
 from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.super_admin import SUPER_ADMIN_ROLE
 from core.database.database import get_db
-from core.models.approval_grants import KIND_QUESTION, ApprovalGrant
+from core.models.approval_grants import ApprovalGrant, answered_as_a_question
 from modules.policy.roles import WorkspaceRole
 
 # workspace_members.role values that administer a workspace.
@@ -189,16 +191,17 @@ def require_workspace_question_reader(
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=QUESTION_READER_ONLY)
 
 
-def _grant_kind(db, ctx: RequestContext, grant_id: int) -> Optional[str]:
-    """The kind of the grant ``grant_id`` names in the caller's workspace, or None when it holds none."""
+def _answered_as_a_question(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant ``grant_id`` names in the caller's workspace is answered by the question rule
+    (``answered_as_a_question``); False when the workspace holds no such grant."""
     if ctx.workspace_id is None:
-        return None
+        return False
     row = (
-        db.query(ApprovalGrant.kind)
+        db.query(ApprovalGrant.kind, ApprovalGrant.subject_type, ApprovalGrant.details)
         .filter(ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == ctx.workspace_id)
         .first()
     )
-    return row[0] if row is not None else None
+    return row is not None and answered_as_a_question(row)
 
 
 def require_grant_answerer(
@@ -208,11 +211,13 @@ def require_grant_answerer(
 ) -> RequestContext:
     """403 unless the caller may answer the grant ``grant_id`` names (grant, deny, answer).
 
-    A question is answered by the question rule (PRD-292: owner, admin, editor or member); any
-    other grant, and an id this workspace does not hold, by the approvals rule (PRD-266 D16), so
-    the answer never says which ids exist to someone who may not decide them.
+    A plain question is answered by the question rule (PRD-292: owner, admin, editor or member).
+    Any other grant, a question whose answer lets work run or changes the workspace
+    (``core.models.approval_grants.answered_as_a_question``), and an id this workspace does not
+    hold, by the approvals rule (PRD-266 D16), so the answer never says which ids exist to someone
+    who may not decide them.
     """
-    if _grant_kind(db, ctx, grant_id) == KIND_QUESTION:
+    if _answered_as_a_question(db, ctx, grant_id):
         if may_answer_workspace_questions(db, ctx):
             return ctx
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=QUESTION_ANSWERER_ONLY)

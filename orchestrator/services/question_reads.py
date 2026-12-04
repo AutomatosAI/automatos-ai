@@ -15,6 +15,7 @@ from core.auth.workspace_admin import may_answer_workspace_approvals
 QUESTION_READER_FIELDS = (
     "id", "kind", "status", "subject_type", "subject_id", "agent_id", "asked_by_agent_id", "question_md",
     "options", "answer_text", "answered_at", "requested_at", "expires_at", "cascade", "owner",
+    "answered_by_approvers",  # a card answered as an approval: a member reads it and does not answer it
 )
 
 

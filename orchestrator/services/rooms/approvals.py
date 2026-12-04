@@ -124,7 +124,7 @@ def _refused_to_all_but_its_asker(db: Any, ctx: Any, grant_id: int) -> None:
 def answered_by_its_asker(grant_id: int, ctx: Any = Depends(require_grant_answerer),
                           db: Any = Depends(get_db)) -> None:
     """A dependency for the routes that answer a card (grant, deny, answer), built on the gate those routes
-    carry (``require_grant_answerer``: the card's kind picks who may answer it): 403 for anyone but a room
+    carry (``require_grant_answerer``: the card itself picks who may answer it): 403 for anyone but a room
     card's asker."""
     _refused_to_all_but_its_asker(db, ctx, grant_id)
 

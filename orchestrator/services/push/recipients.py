@@ -8,7 +8,9 @@ event happened, so a member removed (or made a viewer) in between receives nothi
   US-006a's one list; D16). A viewer never. PRD-292: its question event (``question_pending``,
   raised for a grant of kind ``question`` only) goes to the roles that answer a question, a member
   too (``WORKSPACE_QUESTION_ANSWERER_ROLES``; ``EVENT_RULES``, read when the caller names the
-  event); an approval and a Mission plan keep the push type's rule.
+  event); an approval and a Mission plan keep the push type's rule. The fan-out names that event
+  only for a plain question (``approval_grants.answered_as_a_question``): a question card
+  answered as an approval keeps the push type's rule too (``fanout._rule_event``).
 * ``review`` goes to the people who may move a ticket on: their role holds
   ``missions:update`` (``modules.policy.roles.workspace_has_permission``).
 * ``auto_message`` goes to the person Auto wrote to, and only while they still belong to the

@@ -18,6 +18,10 @@ the fixtures and helpers of ``tests/test_prd266_editors_answer.py``:
   the fan-out names the event to ``recipients``;
 * Needs you: a member's counts and stats include the open question and not the approval; a viewer's
   are unchanged (neither).
+* approval-like question cards (a held command, a session's plan, a brand kit proposal, a question on
+  any subject but a ticket or a step) keep the approvals rule: a member gets 403 answering or
+  dismissing one and an editor answers it; their push and Needs you leave members out; every
+  question card carries ``answered_by_approvers``.
 """
 from __future__ import annotations
 
@@ -29,7 +33,8 @@ from fastapi import HTTPException
 
 from core.auth import workspace_admin as admin
 from core.auth.dependencies import RequestContext, UserContext
-from core.models.approval_grants import KIND_APPROVAL, KIND_QUESTION
+from core.models.approval_grants import (APPROVING_MARKERS, KIND_APPROVAL, KIND_QUESTION, ApprovalGrant,
+                                         answered_as_a_question)
 from tests import test_prd266_editors_answer as editors
 from tests.test_prd266_editors_answer import (
     GRANTS,
@@ -247,17 +252,24 @@ def test_the_question_rule_stands_in_only_for_its_own_push_type():
     assert recipients._rule_for("review", QUESTION_EVENT) is recipients.ROLE_RULES["review"]
 
 
-def test_the_fan_out_names_the_event_to_recipients(monkeypatch):
+@pytest.mark.parametrize("grant, named", [
+    (SimpleNamespace(kind=KIND_QUESTION, subject_type="board_task", details={}), QUESTION_EVENT),
+    (SimpleNamespace(kind=KIND_QUESTION, subject_type="board_task", details={"cli_plan": {}}), None),
+    (None, None),
+], ids=["plain question", "approval-like question", "no longer waiting"])
+def test_the_fan_out_names_the_question_event_only_for_a_plain_question(monkeypatch, grant, named):
     from services.push import fanout
 
     asked = []
+    monkeypatch.setattr(fanout, "_grant", lambda db, event: grant)
     monkeypatch.setattr(fanout, "recipients", lambda *args, **kwargs: asked.append(kwargs) or [])
     monkeypatch.setattr(fanout, "eligible_devices", lambda *args, **kwargs: [])
     event = fanout.PushEvent(workspace_id="ws", event_type=QUESTION_EVENT)
 
     fanout._push(SimpleNamespace(), event, sender=None)
 
-    assert asked == [{"event_type": QUESTION_EVENT}]
+    assert asked == [{"event_type": named}]
+    assert fanout._rule_event(fanout.PushEvent(workspace_id="ws", event_type=APPROVAL_EVENT), None) == APPROVAL_EVENT
 
 
 # --------------------------------------------------------------------------- Needs you
@@ -277,3 +289,116 @@ def test_needs_you_counts_a_members_questions_and_not_their_approvals(ws, db_ses
         seen[role] = (counts["question"], counts["approval"], len(rows["question"]), stats.json()["needs_attention"])
 
     assert seen == {"member": (1, 0, 1, 1), "viewer": (0, 0, 0, 0), "editor": (1, 1, 1, 2)}
+
+
+# --------------------------------------------------------------------------- approval-like question cards
+# A question card whose answer lets work run or changes the workspace keeps the approvals rule: a held
+# command (cli_permission), a session's plan (cli_plan), a brand kit proposal, and a question on any
+# subject but a ticket or a step (a channel's held message).
+
+APPROVAL_LIKE = {
+    "cli_permission": ("board_task", {"cli_permission": {"request_id": "r-1", "task_id": 1}}),
+    "cli_plan": ("board_task", {"cli_plan": {"task_id": 1, "version": 1, "attempt": 1}}),
+    "brand_kit_proposal": ("board_task", {"brand_kit_proposal": {"proposal": {}, "board_path": "b.png", "base": "x"}}),
+    "channel hold": ("channel", {}),
+}
+
+
+def _question_card(db, workspace_id, subject_type="board_task", details=None) -> int:
+    """A pending question on ``subject_type`` carrying ``details`` (its filer's marker, if any)."""
+    grant = ApprovalGrant(
+        workspace_id=workspace_id, kind=KIND_QUESTION, status="pending", subject_type=subject_type,
+        subject_id=f"prd292-card-{uuid.uuid4().hex[:8]}", question_md="Allow the command?",
+        options=list(OPTIONS), details=dict(details or {}),
+    )
+    db.add(grant)
+    editors._settle(db)
+    return grant.id
+
+
+def test_the_predicate_answers_only_a_plain_question_as_a_question():
+    def card(kind=KIND_QUESTION, subject_type="board_task", details=None):
+        return SimpleNamespace(kind=kind, subject_type=subject_type, details=details)
+
+    assert answered_as_a_question(card()) and answered_as_a_question(card(subject_type="tool_call"))
+    assert answered_as_a_question(card(details={"cli_ask": {"task_id": 1}, "playbook_ask": {}}))
+    assert not answered_as_a_question(card(kind=KIND_APPROVAL))
+    for subject_type, details in APPROVAL_LIKE.values():
+        assert not answered_as_a_question(card(subject_type=subject_type, details=details))
+    assert not answered_as_a_question(card(details={"cli_ask": {}, "brand_kit_proposal": {}}))  # a session's card
+
+
+def test_the_filers_markers_are_the_ones_the_predicate_reads():
+    from modules.tools.discovery.brand_proposal_card import PROPOSAL_MARKER
+    from services.cli_host_service import SESSION_HOLD_MARKER
+    from services.session_plans import PLAN_MARKER
+
+    assert (SESSION_HOLD_MARKER, PLAN_MARKER, PROPOSAL_MARKER) == APPROVING_MARKERS
+    assert set(APPROVING_MARKERS) == {key for _subject, details in APPROVAL_LIKE.values() for key in details}
+
+
+@pytest.mark.parametrize("which", list(APPROVAL_LIKE))
+def test_a_member_never_answers_or_dismisses_an_approval_like_card_and_an_editor_does(ws, db_session, ran, which):
+    subject_type, details = APPROVAL_LIKE[which]
+    answered, dismissed = (_question_card(db_session, ws, subject_type, details) for _ in range(2))
+    member, editor = _as(db_session, ws, "member"), _as(db_session, ws, "editor")
+
+    refused = [member.post(f"{GRANTS}/{answered}/answer", json={"option": OPTIONS[0]}),
+               member.post(f"{GRANTS}/{dismissed}/deny")]
+    assert [(r.status_code, r.json()["detail"]) for r in refused] == [(403, admin.ANSWERER_ONLY)] * 2
+    assert _statuses(db_session, answered, dismissed) == ["pending", "pending"]
+
+    assert editor.post(f"{GRANTS}/{answered}/answer", json={"option": OPTIONS[0]}).status_code == 200
+    assert editor.post(f"{GRANTS}/{dismissed}/deny").status_code == 200
+    assert _statuses(db_session, answered, dismissed) == ["granted", "denied"]
+
+
+def test_a_member_still_answers_a_plain_session_question(ws, db_session, ran):
+    asked = _question_card(db_session, ws, details={"cli_ask": {"task_id": 1}})
+
+    response = _as(db_session, ws, "member").post(f"{GRANTS}/{asked}/answer", json={"option": OPTIONS[1]})
+
+    assert response.status_code == 200, response.text
+    assert _statuses(db_session, asked) == ["granted"]
+
+
+def test_an_approval_like_cards_push_leaves_members_out(ws, db_session):
+    from services.push import fanout, recipients
+
+    member, editor = _person(db_session, ws, "member"), _person(db_session, ws, "editor")
+    plain, held = _question_card(db_session, ws), _question_card(db_session, ws, *APPROVAL_LIKE["cli_permission"])
+
+    def reached(grant_id) -> set:
+        event = fanout.PushEvent(workspace_id=ws, event_type=QUESTION_EVENT, link_type="question", link_id=str(grant_id))
+        named = fanout._rule_event(event, fanout._grant(db_session, event))
+        return set(recipients.recipients(db_session, ws, NEEDS_ANSWER, event_type=named))
+
+    assert {member.pk, editor.pk} <= reached(plain)
+    assert editor.pk in reached(held) and member.pk not in reached(held)
+
+
+def test_needs_you_leaves_approval_like_cards_out_of_a_members_number(ws, db_session, quiet_stats):
+    from api import activity
+
+    _question_card(db_session, ws)
+    for subject_type, details in APPROVAL_LIKE.values():
+        _question_card(db_session, ws, subject_type, details)
+    seen = {}
+    for role in ("member", "editor"):
+        client = _client(db_session, _clerk_ctx(ws, _person(db_session, ws, role)), activity)
+        found = client.get("/api/activity/needs-you").json()
+        seen[role] = (found["counts"]["question"], len(found["rows"]["question"]))
+
+    assert seen == {"member": (1, 1), "editor": (1 + len(APPROVAL_LIKE), 1 + len(APPROVAL_LIKE))}
+
+
+@pytest.mark.parametrize("role", ["member", "viewer", "editor"])
+def test_every_question_card_says_whether_approvers_answer_it(ws, db_session, role):
+    from services.question_reads import QUESTION_READER_FIELDS
+
+    plain, held = _question_card(db_session, ws), _question_card(db_session, ws, *APPROVAL_LIKE["cli_plan"])
+
+    cards = {card["id"]: card for card in _as(db_session, ws, role).get(GRANTS, params={"kind": KIND_QUESTION}).json()["grants"]}
+
+    assert "answered_by_approvers" in QUESTION_READER_FIELDS
+    assert (cards[plain]["answered_by_approvers"], cards[held]["answered_by_approvers"]) == (False, True)

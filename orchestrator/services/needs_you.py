@@ -46,7 +46,9 @@ F293 (night 8): what waited for the owner was missed, and what didn't was counte
 Approval grants are decided by owners, admins and editors only (the grants API,
 PRD-266 D16), so for a member or a viewer they are neither counted nor listed.
 PRD-292: questions are answered by members too, so a member's number counts and
-lists the open questions; a viewer reads them on the Questions tab but cannot answer
+lists the open questions they answer: not a question card answered as an approval
+(``approval_grants.answered_as_a_question``), which stays with the people who decide
+approvals. A viewer reads them on the Questions tab but cannot answer
 them, so a viewer's number leaves them out, as before (``Answers``). ``needs_you``
 serves the count and the rows; ATTENTION and every badge read the same count.
 """
@@ -120,11 +122,17 @@ _COUNTS = text("""
 # it is not waiting for anyone (F246: #999 and #1000, lapsed six days). Neither
 # counts once the ticket it is about is cancelled or closed (#1138 for #0093,
 # #0144, #0166): the ticket a grant belongs to is the one grant_owners names.
+# ``:plain_only`` keeps only the questions a member answers, as
+# ``approval_grants.answered_as_a_question`` reads a row: on a ticket or a step,
+# with none of the approving markers in ``details`` (PRD-292).
 _ASKS = text("""
     SELECT g.id, COUNT(*) OVER () AS of_all
       FROM approval_grants g
      WHERE g.workspace_id = CAST(:ws AS uuid) AND g.status = 'pending'
        AND (COALESCE(g.kind, 'approval') = 'question') = CAST(:questions AS boolean)
+       AND (NOT CAST(:plain_only AS boolean)
+            OR (g.subject_type = ANY(CAST(:question_subjects AS text[]))
+                AND NOT (COALESCE(g.details, CAST('{}' AS jsonb)) ?| CAST(:approving_markers AS text[]))))
        AND (COALESCE(g.kind, 'approval') = 'question' OR g.expires_at IS NULL OR g.expires_at > :now)
        AND NOT EXISTS (
          SELECT 1 FROM board_tasks gone
@@ -248,7 +256,8 @@ def _counted(
     """Every kind's exact count with ``total``, and the newest ``limit`` of the
     questions, approval grants and stuck tickets (one read gives both)."""
     row = db.execute(_COUNTS, {"ws": str(workspace_id), "ended": _ended_states()}).first()
-    questions = _asks(db, workspace_id, questions=True, limit=limit) if answers.questions else (0, [])
+    questions = (_asks(db, workspace_id, questions=True, limit=limit, plain_only=not answers.approvals)
+                 if answers.questions else (0, []))
     approvals = _asks(db, workspace_id, questions=False, limit=limit) if answers.approvals else (0, [])
     stuck = stuck_tickets(db, workspace_id, limit=limit)
     counts = {
@@ -266,11 +275,17 @@ def _count(row: Any, name: str) -> int:
     return int(getattr(row, name, 0) or 0) if row is not None else 0
 
 
-def _asks(db: Session, workspace_id: Any, *, questions: bool, limit: int) -> Tuple[int, List[int]]:
+def _asks(db: Session, workspace_id: Any, *, questions: bool, limit: int,
+          plain_only: bool = False) -> Tuple[int, List[int]]:
     """How many open questions (``questions``) or approvals that can still be
-    given there are, and the ids of the newest ``limit``."""
+    given there are, and the ids of the newest ``limit``. ``plain_only``: only the
+    questions answered by the question rule (``answered_as_a_question``)."""
+    from core.models.approval_grants import APPROVING_MARKERS, QUESTION_SUBJECTS
+
     found = db.execute(_ASKS, {"ws": str(workspace_id), "questions": questions,
-                               "now": datetime.now(timezone.utc), "limit": limit}).all()
+                               "now": datetime.now(timezone.utc), "limit": limit, "plain_only": plain_only,
+                               "question_subjects": list(QUESTION_SUBJECTS),
+                               "approving_markers": list(APPROVING_MARKERS)}).all()
     return (int(found[0].of_all) if found else 0), [r.id for r in found]
 
 

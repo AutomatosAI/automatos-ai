@@ -9,8 +9,8 @@ served route+method with the authorization facts the sweep asserts on:
 - ``su``       — ``require_super_admin`` present (PRD-143 obs lock)
 - ``wsadmin``  — ``require_workspace_admin`` present (PRD-185 S12)
 - ``wsanswer`` — ``require_workspace_answerer`` present (PRD-266 D16: owner, admin or editor)
-- ``wsgrant``  — ``require_grant_answerer`` present (PRD-292: the grant verbs; a question by an owner,
-  admin, editor or member, any other grant by the ``wsanswer`` rule)
+- ``wsgrant``  — ``require_grant_answerer`` present (PRD-292: the grant verbs; a plain question by an
+  owner, admin, editor or member, any other grant, an approval-like question included, by the ``wsanswer`` rule)
 - ``wseraser`` — ``require_workspace_eraser`` present (#1443: the workspace-admin gate, plus a
   closed workspace's owner finishing its erasure)
 - ``perm``     — the ``require_workspace_permission`` marker string, if gated

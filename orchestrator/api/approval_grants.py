@@ -10,7 +10,7 @@ editor decides an approval; revoke keeps ``require_workspace_admin`` (PRD-185 S1
 decision, 4 Dec 2026): questions are read by every workspace role and answered by members too;
 approvals unchanged. The list (``require_workspace_question_reader``) serves ``kind=question`` to any
 role and every other list, no kind included, to the approvals rule only; grant, deny (a question's
-dismiss) and answer (``require_grant_answerer``) pick the rule by the grant's own kind.
+dismiss) and answer (``require_grant_answerer``) pick the rule by the grant (``answered_as_a_question``).
 
 Every state change is audited (governance action) via the S1 nullable-user audit
 path — the actor here is the human approver.
@@ -32,7 +32,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import (require_grant_answerer, require_workspace_admin, require_workspace_answerer,
                                        require_workspace_question_reader)
 from core.database.database import get_db
-from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus
+from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus, answered_as_a_question
 from api.approval_grant_lapses import the_card_can_run
 from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
@@ -62,15 +62,15 @@ def grant_with_oversight(grant: ApprovalGrant) -> Dict[str, Any]:
 def _grant_payload(db: Session, grant: ApprovalGrant) -> Dict[str, Any]:
     """List payload for one grant. Question-kind rows carry their blocked
     cascade (PRD-225) so the Questions tab renders the downstream work stuck
-    behind the ask without a second round-trip."""
+    behind the ask without a second round-trip, and ``answered_by_approvers`` (PRD-292: a card
+    answered as an approval, ``answered_as_a_question`` false, which a member reads and does not answer)."""
     data = grant_with_oversight(grant)
     if getattr(grant, "kind", None) == KIND_QUESTION:
+        data["answered_by_approvers"] = not answered_as_a_question(grant)
         if grant.subject_type == SUBJECT_BOARD_TASK:
             from services.ask_cascade import board_task_cascade_detail
 
-            data["cascade"] = board_task_cascade_detail(
-                db, grant.workspace_id, grant.subject_id
-            )
+            data["cascade"] = board_task_cascade_detail(db, grant.workspace_id, grant.subject_id)
         else:
             data["cascade"] = {"total": 0, "tasks": []}
     return data
