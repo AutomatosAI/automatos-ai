@@ -25,6 +25,11 @@ vi.setConfig({ testTimeout: 30_000 })
 
 const nav = vi.hoisted(() => ({ pathname: '/chat' }))
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+// PRD-292 §4.4: on a Command Centre page its group opens and reads its sub-entries' counts; here
+// those reads are still loading, so no count is drawn and no query client is needed.
+vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: undefined, isError: false }) }))
+vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: undefined, isError: false }) }))
+vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: undefined, isError: false }) }))
 
 type Served = MenuDocument | 'failed' | null
 

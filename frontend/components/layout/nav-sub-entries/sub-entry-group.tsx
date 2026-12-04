@@ -8,14 +8,19 @@
  * One implementation for the three menus; each passes its own look (class names: Studio's `.sh-*`
  * rules, Tailwind tokens for the classic menus). The list stays in the page while closed, `hidden`,
  * so the chevron's `aria-controls` always names it.
+ *
+ * PRD-292 §4.4: Command Centre's Summary, Questions and Watchlist carry a count, read only while
+ * the group is open (sub-entry-counts.tsx).
  */
 import Link from 'next/link'
 import { useId, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
-import { CURRENT_SECTION_NOTE, groupToggleName } from './copy'
+import { CURRENT_SECTION_NOTE, groupToggleName, subEntryLinkName } from './copy'
+import { countFor, type SubEntryCounts } from './counts'
 import type { NavEntryView } from './model'
+import { SubEntryCountsScope, SubEntryText } from './sub-entry-counts'
 import type { SetGroupOpen } from './use-open-choices'
 
 export interface SubEntryLook {
@@ -29,6 +34,8 @@ export interface SubEntryLook {
   readonly itemPage: string
   /** Added to every other sub-entry. */
   readonly itemRest: string
+  /** PRD-292 §4.4: the small muted pill holding a sub-entry's count, after its label. */
+  readonly count: string
 }
 
 /** Heard, not seen, after the name of an entry holding the page (the eye sees its own mark). */
@@ -71,22 +78,43 @@ interface SubEntryListProps {
   readonly onNavigate?: () => void
 }
 
+interface SubEntryItemsProps extends Omit<SubEntryListProps, 'id'> {
+  readonly counts: SubEntryCounts
+}
+
+/** Each sub-entry as a link, with its count when it has one. */
+function SubEntryItems({ view, look, onNavigate, counts }: SubEntryItemsProps) {
+  return (
+    <>
+      {view.subEntries.map(({ child, isPage }) => {
+        const count = countFor(counts, child.id)
+        return (
+          <li key={child.id}>
+            <Link
+              href={child.href}
+              className={cn(look.item, isPage ? look.itemPage : look.itemRest)}
+              aria-current={isPage ? 'page' : undefined}
+              aria-label={subEntryLinkName(child.label, child.id, count)}
+              onClick={onNavigate}
+            >
+              <SubEntryText child={child} count={count} countClassName={look.count} />
+            </Link>
+          </li>
+        )
+      })}
+    </>
+  )
+}
+
 /** The sub-entries, indented under their entry; the one that is the page has the fill. */
 function SubEntryList({ id, view, look, onNavigate }: SubEntryListProps) {
   return (
     <ul id={id} className={look.list} hidden={!view.open}>
-      {view.subEntries.map(({ child, isPage }) => (
-        <li key={child.id}>
-          <Link
-            href={child.href}
-            className={cn(look.item, isPage ? look.itemPage : look.itemRest)}
-            aria-current={isPage ? 'page' : undefined}
-            onClick={onNavigate}
-          >
-            <span>{child.label}</span>
-          </Link>
-        </li>
-      ))}
+      <SubEntryCountsScope
+        entryId={view.entry.id}
+        shown={view.open}
+        draw={(counts) => <SubEntryItems view={view} look={look} onNavigate={onNavigate} counts={counts} />}
+      />
     </ul>
   )
 }

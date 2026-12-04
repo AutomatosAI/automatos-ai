@@ -11,6 +11,8 @@ const LIST = 'ml-6 mt-0.5 mb-1 pl-3 border-l border-border/50 space-y-0.5'
 const ITEM = 'flex items-center w-full rounded-xl text-sm transition-all duration-220'
 const ITEM_PAGE = 'bg-primary/10 border border-primary/20 font-semibold text-foreground'
 const ITEM_REST = 'font-medium text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
+/** PRD-292 §4.4: a sub-entry's count, a small muted pill after its label. */
+const COUNT = 'ml-auto shrink-0 rounded-full bg-secondary/60 px-2 text-xs font-semibold tabular-nums text-muted-foreground'
 
 /** The classic rail, expanded (256 wide). */
 export const CLASSIC_RAIL_SUB_LOOK: SubEntryLook = {
@@ -21,6 +23,7 @@ export const CLASSIC_RAIL_SUB_LOOK: SubEntryLook = {
   item: `${ITEM} px-3 py-1.5`,
   itemPage: ITEM_PAGE,
   itemRest: ITEM_REST,
+  count: COUNT,
 }
 
 /** The classic phone menu: 48-pixel sub-entry rows and a 44-pixel chevron, tapped with a thumb. */
@@ -32,4 +35,5 @@ export const CLASSIC_PHONE_SUB_LOOK: SubEntryLook = {
   item: `${ITEM} px-4 py-3 min-h-[48px]`,
   itemPage: ITEM_PAGE,
   itemRest: `${ITEM_REST} active:bg-secondary/60`,
+  count: `${COUNT} py-0.5`,
 }
