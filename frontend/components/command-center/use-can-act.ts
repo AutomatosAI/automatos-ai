@@ -28,6 +28,22 @@ export function useCanAct(): boolean {
   return workspace?.canEdit ?? true
 }
 
+/** The roles that decide approvals (the server's `WORKSPACE_ANSWERER_ROLES`, PRD-266 D16). */
+const APPROVAL_DECIDER_ROLES: readonly string[] = ['owner', 'admin', 'editor']
+
+/**
+ * Whether the person may answer the question card `q` (PRD-292): a card answered as an approval
+ * (`answered_by_approvers`: a held command, a session's plan, a brand kit proposal) only by an owner, admin or editor;
+ * any other card by anyone `useCanAct` lets act. A member reads the former and gets no controls on it.
+ */
+export function useCanAnswer(q: { answered_by_approvers?: boolean }): boolean {
+  const workspace = useWorkspaceOptional()
+  const canAct = useCanAct()
+  if (!canAct || q.answered_by_approvers !== true) return canAct
+  const role = workspace?.workspace?.role
+  return role == null ? workspace == null : APPROVAL_DECIDER_ROLES.includes(role)
+}
+
 /** Whether the person is a workspace viewer, as far as the workspace has said: false while it loads. */
 export function useIsViewer(): boolean {
   const workspace = useWorkspaceOptional()

@@ -284,6 +284,8 @@ export interface ApprovalGrant {
   channel_refs?: Record<string, unknown>
   /** Downstream tasks blocked behind a question (question rows only). */
   cascade?: QuestionCascade
+  /** PRD-292: a question card answered as an approval: owner, admin or editor only (question rows only). */
+  answered_by_approvers?: boolean
 }
 
 export interface ApprovalGrantsResponse {

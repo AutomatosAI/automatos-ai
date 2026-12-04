@@ -31,7 +31,7 @@ import { questionTicketId, ticketHref } from '@/lib/ticket-links'
 import { CardActions, CARD_ACTION_BUTTON, CARD_ACTION_ICON } from './card-actions'
 import { boardStatusWord } from '@/components/activity/board-status-word'
 import { grantSubject } from './governance/grant-words'
-import { useCanAct } from './use-can-act'
+import { useCanAnswer } from './use-can-act'
 
 const DISMISS_HINT = 'Answer "use your judgment" to unblock instead.'
 
@@ -96,7 +96,9 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
   const [text, setText] = useState('')
   const [showFreeText, setShowFreeText] = useState(!Array.isArray(q.options) || q.options.length === 0)
   const [resolved, setResolved] = useState<null | 'answered' | 'dismissed'>(null)
-  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the question; the answer box and buttons are not drawn
+  // PRD-292 §4.10: a viewer reads the question; the answer box and buttons are not drawn. A member gets none on a card
+  // answered as an approval (`answered_by_approvers`).
+  const canAct = useCanAnswer(q)
   const busy = answerMut.isLoading || dismissMut.isLoading
 
   const submit = async (payload: { answer_text?: string; option?: string }) => {
