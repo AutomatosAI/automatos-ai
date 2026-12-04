@@ -120,35 +120,4 @@ def tier_penalty_settings(category: str, defaults: dict) -> list[dict]:
     ]
 
 
-def tier_call_settings(category: str, defaults: dict) -> list[dict]:
-    """How long to wait for one LLM call, and how often to retry it."""
-    return [
-        {
-            "category": category,
-            "key": "timeout_seconds",
-            "default_value": defaults["timeout_seconds"],
-            "value_type": "number",
-            "description": (
-                "How long to wait for the LLM to respond before giving up. "
-                "Premium models can be slow on long generations — 120s is safe "
-                "for Auto, 60s is plenty for the System tier."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": 10, "max": 600},
-        },
-        {
-            "category": category,
-            "key": "max_retries",
-            "default_value": defaults["max_retries"],
-            "value_type": "number",
-            "description": (
-                "How many times to retry a failed LLM call before surfacing the "
-                "error. 3 covers transient network blips without inflating cost."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": 0, "max": 5},
-        },
-    ]
-
-
-__all__ = ["tier_call_settings", "tier_penalty_settings", "tier_route_settings", "tier_sampling_settings"]
+__all__ = ["tier_penalty_settings", "tier_route_settings", "tier_sampling_settings"]

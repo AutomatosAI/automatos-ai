@@ -7,7 +7,7 @@
   ``prd287_w1_key_state_and_facts_20261202`` onto that, PRD-288 Wave 1's ``prd288_w1_module_host_20261202``
   onto that, PRD-287 Wave 2's ``prd287_w2_suggested_model_20261202`` onto that, and PRD-289 Wave 1's
   ``prd289_w1_rooms_20261202`` onto that, and ``messages_chat_created_index_20261203`` onto that, and ``prd287_w4_key_tried_at_20261203`` onto that,
-  and ``prd288_w3_records_and_pages_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, ``prd290_w1_module_owner_20261203`` onto that, ``prd291_w3_agents_unmapped_columns_20261203`` onto that, the one head
+  and ``prd288_w3_records_and_pages_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, ``prd290_w1_module_owner_20261203`` onto that, ``prd291_w3_agents_unmapped_columns_20261203`` onto that, ``prd293_w1_dead_settings_20261205`` onto that, the one head
   both head pins name.
 * Its upgrade adds ``oidc_pending_sign_ins.step_up_session_id`` (a nullable UUID) only when missing,
   writing no row, adding no key and touching no other table; its downgrade drops exactly that column.
@@ -45,7 +45,7 @@ TABLE, COLUMN = "oidc_pending_sign_ins", "step_up_session_id"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO)\b")
 # Wave 6 part 2 (US-603) chains onto this revision and adds four more columns to the table.
 PHONE_SIGN_IN = "prd277_w6b_phone_sign_in_20261121"
-HEAD = "prd291_w3_agents_unmapped_columns_20261203"  # PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd293_w1_dead_settings_20261205"  # PRD-293 Wave 1's dead settings, on PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 
 
 def _constants(path: Path = MIGRATION) -> dict:
@@ -102,7 +102,7 @@ def test_the_revision_chains_onto_part_1_and_wave_6_part_2_chains_onto_it():
     # prd287_w1_key_state_and_facts_20261202 onto that, and PRD-288 Wave 1 prd288_w1_module_host_20261202
     # onto that, and PRD-287 Wave 2 prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1
     # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, and prd287_w4_key_tried_at_20261203 onto that,
-    # and prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that, so the one head is HEAD.
+    # and prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that, prd293_w1_dead_settings_20261205 onto that, so the one head is HEAD.
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [PHONE_SIGN_IN]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert heads == {HEAD}

@@ -25,7 +25,6 @@ it directly. Keep descriptions plain-English, no jargon.
 import logging
 from sqlalchemy.orm import Session
 
-from config import config
 from core.models.system_settings import SystemSetting, SettingCategory
 from core.seeds.install_policy_seed import (
     active_seed_policy,
@@ -36,7 +35,6 @@ from core.seeds.install_policy_seed import (
 )
 from core.seeds.llm_tier_route import on_the_default_route
 from core.seeds.llm_tier_settings import (
-    tier_call_settings,
     tier_penalty_settings,
     tier_route_settings,
     tier_sampling_settings,
@@ -64,7 +62,6 @@ def _llm_tier_settings(category: str, defaults: dict) -> list[dict]:
         *tier_route_settings(category, defaults),
         *tier_sampling_settings(category, defaults),
         *tier_penalty_settings(category, defaults),
-        *tier_call_settings(category, defaults),
     ]
 
 
@@ -73,8 +70,7 @@ def seed_system_settings(db: Session):
     Seed default system settings for all configuration categories.
 
     Categories:
-    - general:           Environment, deployment, NextAuth, plus a small set of
-                         non-LLM feature flags (memory truncation, consistency check).
+    - general:           Non-LLM feature flags (memory truncation, consistency check).
     - orchestrator_llm:  Auto — the brain. Premium, user-facing, low-volume.
     - system_llm:        System — cheap-fast model for all internal calls.
     - embeddings:        Vectorization model + chunking + reranking.
@@ -87,28 +83,9 @@ def seed_system_settings(db: Session):
     settings_to_create: list[dict] = []
 
     # =========================================================================
-    # GENERAL SETTINGS (environment, deployment, frontend, feature flags)
+    # GENERAL SETTINGS (non-LLM feature flags)
     # =========================================================================
     settings_to_create.extend([
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "environment",
-            "default_value": "development",
-            "value_type": "string",
-            "description": "Application environment (development, staging, production).",
-            "is_required": True,
-            "validation_rules": {"options": ["development", "staging", "production"]},
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "log_level",
-            "default_value": "INFO",
-            "value_type": "string",
-            "description": "Python logging level.",
-            "is_required": False,
-            "validation_rules": {"options": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]},
-        },
-
         # PRD-136: non-LLM feature flags lifted out of retired LLM categories
         {
             "category": SettingCategory.GENERAL.value,
@@ -135,78 +112,6 @@ def seed_system_settings(db: Session):
             "is_required": False,
             "validation_rules": {"min": 500, "max": 20000, "step": 500},
         },
-
-        # Deployment Configuration
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "deploy_host",
-            "default_value": "",
-            "value_type": "string",
-            "description": "Deployment host (SSH).",
-            "is_required": False,
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "deploy_port",
-            "default_value": "22",
-            "value_type": "number",
-            "description": "Deployment SSH port.",
-            "is_required": False,
-            "validation_rules": {"min": 1, "max": 65535},
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "deploy_user",
-            "default_value": "root",
-            "value_type": "string",
-            "description": "Deployment SSH user.",
-            "is_required": False,
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "deploy_key_path",
-            "default_value": "",
-            "value_type": "string",
-            "description": "Path to deployment SSH key.",
-            "is_required": False,
-            "is_sensitive": True,
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "deploy_enabled",
-            "default_value": "false",
-            "value_type": "boolean",
-            "description": "Enable automated deployment.",
-            "is_required": False,
-            "validation_rules": {"options": ["true", "false"]},
-        },
-
-        # Frontend Configuration
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "nextauth_secret",
-            "default_value": "",
-            "value_type": "string",
-            "description": "NextAuth secret key.",
-            "is_required": False,
-            "is_sensitive": True,
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "nextauth_url",
-            "default_value": "",
-            "value_type": "string",
-            "description": "NextAuth callback URL.",
-            "is_required": False,
-        },
-        {
-            "category": SettingCategory.GENERAL.value,
-            "key": "next_public_api_url",
-            "default_value": config.NEXT_PUBLIC_API_URL or "",
-            "value_type": "string",
-            "description": "Public API URL for frontend.",
-            "is_required": True,
-        },
     ])
 
     # =========================================================================
@@ -220,8 +125,6 @@ def seed_system_settings(db: Session):
             "top_p": "1.0",
             "frequency_penalty": "0.0",
             "presence_penalty": "0.0",
-            "timeout_seconds": "120",
-            "max_retries": "3",
         },
     ))
 
@@ -250,8 +153,6 @@ def seed_system_settings(db: Session):
             "top_p": "1.0",
             "frequency_penalty": "0.0",
             "presence_penalty": "0.0",
-            "timeout_seconds": "60",
-            "max_retries": "3",
         },
     ))
 
@@ -300,46 +201,12 @@ def seed_system_settings(db: Session):
         },
         {
             "category": SettingCategory.EMBEDDINGS.value,
-            "key": "max_seq_length",
-            "default_value": "256",
-            "value_type": "number",
-            "description": (
-                "Max tokens per chunk fed to the embedding model. 256 is the "
-                "standard chunk size — increase only if your docs have long "
-                "self-contained sections."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": 64, "max": 8192},
-        },
-        {
-            "category": SettingCategory.EMBEDDINGS.value,
             "key": "chunk_size",
             "default_value": "512",
             "value_type": "number",
             "description": "Document chunk size (characters) for embedding ingestion.",
             "is_required": False,
             "validation_rules": {"min": 64, "max": 4096},
-        },
-        {
-            "category": SettingCategory.EMBEDDINGS.value,
-            "key": "chunk_overlap",
-            "default_value": "50",
-            "value_type": "number",
-            "description": (
-                "Overlap (characters) between adjacent chunks. Helps preserve "
-                "context across chunk boundaries."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": 0, "max": 256},
-        },
-        {
-            "category": SettingCategory.EMBEDDINGS.value,
-            "key": "vector_store_type",
-            "default_value": "faiss",
-            "value_type": "string",
-            "description": "Vector store backend.",
-            "is_required": False,
-            "validation_rules": {"options": ["faiss", "chroma", "pinecone", "weaviate"]},
         },
         {
             "category": SettingCategory.EMBEDDINGS.value,
@@ -406,33 +273,14 @@ def seed_system_settings(db: Session):
     settings_to_create.extend([
         {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_level", "default_value": "INFO", "value_type": "string", "description": "System logging level.", "is_required": False, "validation_rules": {"options": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]}},
         {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_format", "default_value": "json", "value_type": "string", "description": "Log format.", "is_required": False, "validation_rules": {"options": ["json", "text", "structured"]}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_file_path", "default_value": "/var/log/automatos/app.log", "value_type": "string", "description": "Path to log file.", "is_required": False},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_max_size", "default_value": "100", "value_type": "number", "description": "Maximum log file size (MB).", "is_required": False, "validation_rules": {"min": 1, "max": 1000}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_backup_count", "default_value": "7", "value_type": "number", "description": "Number of backup log files to keep.", "is_required": False, "validation_rules": {"min": 1, "max": 50}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_rotation_interval", "default_value": "24", "value_type": "number", "description": "Log rotation interval (hours).", "is_required": False, "validation_rules": {"min": 1, "max": 168}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_retention_days", "default_value": "30", "value_type": "number", "description": "Log retention period (days).", "is_required": False, "validation_rules": {"min": 1, "max": 365}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_compress", "default_value": "false", "value_type": "boolean", "description": "Enable log file compression.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_buffer_size", "default_value": "64", "value_type": "number", "description": "Log buffer size (KB).", "is_required": False, "validation_rules": {"min": 1, "max": 1024}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_flush_interval", "default_value": "5", "value_type": "number", "description": "Log flush interval (seconds).", "is_required": False, "validation_rules": {"min": 1, "max": 60}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_async", "default_value": "false", "value_type": "boolean", "description": "Enable async logging.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
-        {"category": SettingCategory.SYSTEM_LOGGING.value, "key": "log_queue_size", "default_value": "1000", "value_type": "number", "description": "Log queue size for async logging.", "is_required": False, "validation_rules": {"min": 100, "max": 10000}},
     ])
 
     # =========================================================================
     # API RATE LIMITING (operational — untouched by PRD-136)
     # =========================================================================
     settings_to_create.extend([
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "enabled", "default_value": "true", "value_type": "boolean", "description": "Enable API rate limiting.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
         {"category": SettingCategory.API_RATE_LIMITING.value, "key": "requests_per_window", "default_value": "100", "value_type": "number", "description": "Maximum requests per time window.", "is_required": False, "validation_rules": {"min": 1, "max": 10000}},
         {"category": SettingCategory.API_RATE_LIMITING.value, "key": "window_seconds", "default_value": "60", "value_type": "number", "description": "Rate limiting time window (seconds).", "is_required": False, "validation_rules": {"min": 1, "max": 3600}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "burst_limit", "default_value": "200", "value_type": "number", "description": "Maximum burst requests.", "is_required": False, "validation_rules": {"min": 1, "max": 1000}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "recovery_time", "default_value": "300", "value_type": "number", "description": "Time to recover from rate limit (seconds).", "is_required": False, "validation_rules": {"min": 1, "max": 3600}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "skip_successful_requests", "default_value": "false", "value_type": "boolean", "description": "Don't count successful requests in rate limit.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "skip_failed_requests", "default_value": "false", "value_type": "boolean", "description": "Don't count failed requests in rate limit.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "storage_backend", "default_value": "redis", "value_type": "string", "description": "Storage backend for rate limiting.", "is_required": False, "validation_rules": {"options": ["redis", "memory"]}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "cleanup_interval", "default_value": "300", "value_type": "number", "description": "Cleanup interval for rate limit keys (seconds).", "is_required": False, "validation_rules": {"min": 60, "max": 3600}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "max_keys", "default_value": "100000", "value_type": "number", "description": "Maximum number of rate limit keys to store.", "is_required": False, "validation_rules": {"min": 1000, "max": 1000000}},
-        {"category": SettingCategory.API_RATE_LIMITING.value, "key": "key_expiry", "default_value": "3600", "value_type": "number", "description": "Rate limit key expiry time (seconds).", "is_required": False, "validation_rules": {"min": 60, "max": 86400}},
     ])
 
     # =========================================================================
@@ -440,31 +288,12 @@ def seed_system_settings(db: Session):
     # =========================================================================
     settings_to_create.extend([
         {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "cohere_api_key", "default_value": "", "value_type": "string", "description": "Cohere API key for reranking. Get one at dashboard.cohere.com.", "is_required": False, "is_sensitive": True},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_key", "default_value": "", "value_type": "string", "description": "Backend API key for authentication.", "is_required": False, "is_sensitive": True},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_port", "default_value": "8000", "value_type": "number", "description": "Backend API port.", "is_required": False, "validation_rules": {"min": 1, "max": 65535}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_url", "default_value": "", "value_type": "string", "description": "Backend API URL.", "is_required": False},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_key_length", "default_value": "32", "value_type": "number", "description": "API key length for generated keys.", "is_required": False, "validation_rules": {"min": 16, "max": 128}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_key_expiry", "default_value": "90", "value_type": "number", "description": "API key expiry period (days).", "is_required": False, "validation_rules": {"min": 1, "max": 365}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "max_api_keys_per_user", "default_value": "5", "value_type": "number", "description": "Maximum API keys per user.", "is_required": False, "validation_rules": {"min": 1, "max": 10}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_key_prefix", "default_value": "ak_", "value_type": "string", "description": "Prefix for generated API keys.", "is_required": False},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_timeout", "default_value": "30", "value_type": "number", "description": "API request timeout (seconds).", "is_required": False, "validation_rules": {"min": 5, "max": 300}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_retry_attempts", "default_value": "3", "value_type": "number", "description": "API retry attempts on failure.", "is_required": False, "validation_rules": {"min": 0, "max": 5}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_rate_limit_per_key", "default_value": "1000", "value_type": "number", "description": "Rate limit per API key (requests per hour).", "is_required": False, "validation_rules": {"min": 1, "max": 10000}},
-        {"category": SettingCategory.BACKEND_API_KEYS.value, "key": "api_monitoring_enabled", "default_value": "false", "value_type": "boolean", "description": "Enable API monitoring.", "is_required": False, "validation_rules": {"options": ["true", "false"]}},
     ])
 
     # =========================================================================
     # LLM COST AUDIT (cost tracking — keeps service-level granularity)
     # =========================================================================
     settings_to_create.extend([
-        {
-            "category": SettingCategory.LLM_COST_AUDIT.value,
-            "key": "enabled",
-            "default_value": "true",
-            "value_type": "boolean",
-            "description": "Track every LLM call's tokens, model, and estimated cost.",
-            "is_required": False,
-        },
         {
             "category": SettingCategory.LLM_COST_AUDIT.value,
             "key": "mission_budget_alert_usd",
@@ -483,14 +312,6 @@ def seed_system_settings(db: Session):
             "is_required": False,
             "validation_rules": {"min": 1.00, "max": 500.00, "step": 1.00},
         },
-        {
-            "category": SettingCategory.LLM_COST_AUDIT.value,
-            "key": "log_every_call",
-            "default_value": "true",
-            "value_type": "boolean",
-            "description": "Emit a structured log line for every LLM call (model, tokens, cost).",
-            "is_required": False,
-        },
     ])
 
     # =========================================================================
@@ -508,7 +329,7 @@ def seed_system_settings(db: Session):
                 "creates agents, sweeps the marketplace and configures them, and "
                 "PRD-223's 8 cut it off mid-job. The per-turn cost governor "
                 "(model_policy.turn_cost_ceiling_usd) is the governing limit; "
-                "mission work uses coordinator.task_max_tool_iterations instead. "
+                "a mission task uses its power mode's budget instead. "
                 "Per-agent override: set agent.configuration.max_iterations."
             ),
             "is_required": True,
@@ -687,25 +508,6 @@ def seed_system_settings(db: Session):
             ),
             "is_required": True,
             "validation_rules": {"min": 1, "max": 20},
-        },
-    ])
-
-    # =========================================================================
-    # MISSION COORDINATOR (per-task tool budget for orchestrated mission tasks)
-    # =========================================================================
-    settings_to_create.extend([
-        {
-            "category": SettingCategory.COORDINATOR.value,
-            "key": "task_max_tool_iterations",
-            "default_value": "10",
-            "value_type": "number",
-            "description": (
-                "Tool-call turns each mission task gets. The coordinator runs "
-                "tasks concurrently so this caps any single task — keep it "
-                "modest unless tasks routinely chain many tools."
-            ),
-            "is_required": True,
-            "validation_rules": {"min": 1, "max": 50},
         },
     ])
 

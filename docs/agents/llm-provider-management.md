@@ -164,7 +164,6 @@ flowchart LR
         EmbeddingsCategory["embeddings settings category"]
         SeedBuilder["_llm_tier_settings"]
         TierRoute["tier_route_settings"]
-        TierCall["tier_call_settings"]
         EmbeddingConfig["EmbeddingConfig"]
         GetSystemDimension["_get_system_dimension"]
         SystemSetting["SystemSetting"]
@@ -176,7 +175,6 @@ flowchart LR
     EmbeddingsService --> EmbeddingsCategory
     EmbeddingsCategory --> SeedBuilder
     SeedBuilder --> TierRoute
-    SeedBuilder --> TierCall
     EmbeddingsCategory --> GetSystemDimension
     GetSystemDimension --> SystemSetting
     EmbeddingConfig --> GetSystemDimension

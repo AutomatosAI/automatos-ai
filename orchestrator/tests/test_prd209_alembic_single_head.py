@@ -239,7 +239,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd290_w1_module_owner_20261203 — agents.priority_level, agents.max_concurrent_tasks and agents.auto_start
 # dropped IF EXISTS (no model ever mapped them; a database create_all built never had them). No row is read
 # or written.
-EXPECTED_HEAD = "prd291_w3_agents_unmapped_columns_20261203"
+# 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
+# prd291_w3_agents_unmapped_columns_20261203 — the 50 seeded system_settings rows nothing reads are
+# deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
+EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"
 
 
 def _literal(node: ast.AST):

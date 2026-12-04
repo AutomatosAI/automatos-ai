@@ -39,11 +39,10 @@ class SettingCategory(str, Enum):
     NOTIFICATIONS = "notifications"
     LLM_COST_AUDIT = "llm_cost_audit"  # Cost tracking, budget alerts
 
-    # Tool-loop limits (chatbot conversational + recipe step + heartbeat + coordinator)
+    # Tool-loop limits (chatbot conversational + recipe step + heartbeat)
     CHATBOT = "chatbot"
     RECIPE = "recipe"
     AGENT_HEARTBEAT = "agent_heartbeat"
-    COORDINATOR = "coordinator"
 
     # PRD-207: Auto Live — the live-voice master switch + Retell credentials.
     VOICE = "voice"
