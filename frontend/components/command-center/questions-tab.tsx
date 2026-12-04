@@ -5,12 +5,13 @@
  * queued: each ask parked its subject, and answering it here resumes the work
  * automatically. Each question is a QuestionCard (its own module, since PRD-252
  * R1 renders the same card inside the ticket the question was asked on).
- * PRD-266 D16: owners, admins and editors answer; a viewer's 403 says so plainly.
+ * PRD-292: every workspace role reads the questions; owners, admins, editors and members answer
+ * (a viewer's card draws no answer controls, QuestionCard). Someone with no role gets a 403, said plainly.
  */
 
 import { Clock } from 'lucide-react'
 import { useQuestions } from '@/hooks/use-approval-grants'
-import { grantsLoadErrorLine } from '@/lib/grant-refusal'
+import { QUESTIONS_REFUSAL_LINE, grantsLoadErrorLine } from '@/lib/grant-refusal'
 import { QuestionCard } from './question-card'
 
 const LOAD_ERROR = 'Could not load questions.'
@@ -23,7 +24,7 @@ export function QuestionsTab() {
     return <p className="p-3 text-sm text-muted-foreground">Loading questions…</p>
   }
   if (isError) {
-    return <p className="p-3 text-sm text-muted-foreground">{grantsLoadErrorLine(error, LOAD_ERROR)}</p>
+    return <p className="p-3 text-sm text-muted-foreground">{grantsLoadErrorLine(error, LOAD_ERROR, QUESTIONS_REFUSAL_LINE)}</p>
   }
   if (questions.length === 0) {
     return (

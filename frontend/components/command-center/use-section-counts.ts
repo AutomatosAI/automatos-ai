@@ -17,8 +17,8 @@ export type SectionCounts = Readonly<Partial<Record<CommandCenterSection, number
  * volume.
  *
  * Each read becomes a number by the menu's rule (`countOf`): 0 while loading or after a failed fetch, so the row
- * and the menu's counts never disagree. The open questions are read only for a role that can answer them
- * (`mayReadQuestions`), as in the menu: anyone else would be refused every 30 seconds.
+ * and the menu's counts never disagree. The open questions are read for anyone with a workspace role (PRD-292: every
+ * role reads them; `mayReadQuestions`), as in the menu: someone with none would be refused every 30 seconds.
  */
 export function useSectionCounts(): SectionCounts {
   const workspaceRole = useWorkspaceOptional()?.workspace?.role

@@ -6,9 +6,9 @@
  * `SubEntryCountsScope` reads the counts only for Command Centre's sub-entries, and only while they
  * are `shown` (an open group in an open menu, or the folded rail's small menu while it is open).
  * Anywhere else it hands out no counts and reads nothing, so a page with the menu on screen polls
- * nothing it did not poll before. The open questions are read only for a workspace role that can
- * answer them (owner, admin, editor); anyone else would get a 403 every 30 seconds, so for them
- * Questions has no count, as the page's tab shows none.
+ * nothing it did not poll before. The open questions are read for anyone with a workspace role
+ * (PRD-292: every role reads them, `mayReadQuestions`); someone with none would get a 403 every 30
+ * seconds, so for them Questions has no count.
  *
  * `SubEntryText` draws a sub-entry's label and, when it has a count, a small muted pill after it in
  * the menu's own look. The pill is hidden from a screen reader: the link carries the count in words
@@ -29,14 +29,14 @@ interface CountsProps {
   readonly draw: DrawWithCounts
 }
 
-/** For a role that answers questions: Needs you, watches and the open questions. */
+/** For anyone with a workspace role: Needs you, watches and the open questions. */
 function CountsWithQuestions({ draw }: CountsProps) {
   const questions = useQuestions()
   const counts = useSubEntryCounts(questions)
   return <>{draw(counts)}</>
 }
 
-/** For anyone else: Needs you and watches; the questions list is never asked for. */
+/** For someone with no workspace role: Needs you and watches; the questions list is never asked for. */
 function CountsWithoutQuestions({ draw }: CountsProps) {
   const counts = useSubEntryCounts()
   return <>{draw(counts)}</>

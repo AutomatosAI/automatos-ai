@@ -1,7 +1,7 @@
 /**
  * PRD-292 §4.4 (US-106) — the counts beside Command Centre's sub-entries, as data (counts.ts) and
  * words (copy.ts): only Summary, Questions and Watchlist carry one; zero, loading and failed carry
- * none; the map is frozen; the questions list is read only for a role that answers it.
+ * none; the map is frozen; the questions list is read for every workspace role, never without one.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -57,11 +57,13 @@ describe('PRD-292 §4.4 — a read becomes a count', () => {
 })
 
 describe('PRD-292 §4.4 — who the questions list is read for', () => {
-  it.each(['owner', 'admin', 'editor'])('a workspace %s: yes', (role) => {
+  // PRD-292 (owner's decision, 4 Dec 2026): every workspace role reads the questions; a member answers
+  // them too, a viewer only reads them.
+  it.each(['owner', 'admin', 'editor', 'member', 'viewer'])('a workspace %s: yes', (role) => {
     expect(mayReadQuestions(role)).toBe(true)
   })
 
-  it.each([['viewer'], ['member'], [null], [undefined], ['']])('%s: no', (role) => {
+  it.each([[null], [undefined], [''], ['guest']])('%s (no workspace role): no', (role) => {
     expect(mayReadQuestions(role)).toBe(false)
   })
 })
