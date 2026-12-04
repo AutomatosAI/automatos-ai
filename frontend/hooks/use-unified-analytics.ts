@@ -440,6 +440,9 @@ export function useCostAnalyticsUnified(days: number = 30) {
       const topSpender = byAgent[0]
 
       return {
+        // PRD-292 §4.7: safeRequest turns a failed summary into null, which would read as "no spend";
+        // this says it failed, so a reader can show a dash instead of a 0.
+        summaryFailed: summary === null,
         summary: {
           totalTokens,
           totalCost,

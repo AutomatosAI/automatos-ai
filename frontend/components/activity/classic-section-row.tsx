@@ -12,11 +12,11 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { sectionHrefKeepingPeriod } from '@/components/command-center/period-href'
 import { useSectionCounts } from '@/components/command-center/use-section-counts'
 import {
   COMMAND_CENTER_SECTIONS,
   COMMAND_CENTER_SECTION_LABELS,
-  sectionHref,
   type CommandCenterSection,
 } from '@/lib/command-center/sections'
 import { cn } from '@/lib/utils'
@@ -46,9 +46,10 @@ const CLASSIC_CURRENT = 'text-foreground font-bold'
  * PRD-292 §4.3 (US-105) — Classic's in-page row of the seven sections (D1), each a LINK to its address
  * (lib/command-center/sections.ts). The page draws it only where the chrome on screen does not draw the menu's
  * sub-entries, so every section stays reachable. The counts are the Studio row's (use-section-counts.ts): Summary's
- * Needs-you total, live watches and open questions, each shown only when there is one.
+ * Needs-you total, live watches and open questions, each shown only when there is one. A link to a section the
+ * period changes (Summary, Activity) keeps the page's period (§4.9, period-href.ts).
  */
-export function ClassicSectionRow({ current }: { readonly current: CommandCenterSection }) {
+export function ClassicSectionRow({ current, period }: { readonly current: CommandCenterSection; readonly period: string }) {
   const counts = useSectionCounts()
   return (
     <nav className={CLASSIC_LIST} aria-label={SECTIONS_LABEL}>
@@ -58,7 +59,7 @@ export function ClassicSectionRow({ current }: { readonly current: CommandCenter
         return (
           <Link
             key={section}
-            href={sectionHref(section)}
+            href={sectionHrefKeepingPeriod(section, period)}
             scroll={false}
             className={cn(CLASSIC_ITEM, section === current && CLASSIC_CURRENT)}
             aria-current={section === current ? 'page' : undefined}
