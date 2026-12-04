@@ -234,8 +234,6 @@ describe('Auto\'s model under the install lock (PRD-287 US-303)', () => {
         top_p: 1.0,
         frequency_penalty: 0.0,
         presence_penalty: 0.0,
-        stop: null,
-        timeout: 180,
         follows_install_default: false,
       },
     }
@@ -255,12 +253,10 @@ describe('Auto\'s model under the install lock (PRD-287 US-303)', () => {
       return (
         <OrchestratorLLMSection
           orchConfig={cfg.orchConfig}
-          formData={{}}
           saving={llmSave.selfSaving}
           onLLMChange={cfg.handleLLMChange}
           onLLMPatch={cfg.handleLLMPatch}
           onOrchChange={cfg.handleOrchChange}
-          onInputChange={vi.fn()}
           onSave={llmSave.handleSaveLLM}
           onReset={llmSave.handleReset}
         />

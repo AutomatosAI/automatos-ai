@@ -32,7 +32,7 @@ AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", "thinking_level"
 # The Auto agent's model_config keys a save writes from the payload's llm.
 LLM_KEYS = (
     "provider", "model_id", "temperature", "max_tokens", "top_p", "frequency_penalty",
-    "presence_penalty", "stop", "timeout", "fallback_model_id",
+    "presence_penalty", "fallback_model_id",
 )
 # The route keys: a save that names no model leaves both as stored.
 ROUTE_KEYS = ("provider", "model_id")
@@ -56,8 +56,6 @@ def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
         "top_p": mc.get("top_p", 1.0),
         "frequency_penalty": mc.get("frequency_penalty", 0.0),
         "presence_penalty": mc.get("presence_penalty", 0.0),
-        "stop": mc.get("stop"),
-        "timeout": mc.get("timeout"),
         "fallback_model_id": mc.get("fallback_model_id"),
         FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }

@@ -1,6 +1,6 @@
 /**
  * Settings > Orchestrator, section 1: LLM Configuration (PRD-55) — Auto's model, thinking level,
- * sampling and the advanced performance settings of the orchestrator (the Auto agent). Moved out
+ * sampling and the advanced sampling settings of the orchestrator (the Auto agent). Moved out
  * of SystemLLMSettingsTab.tsx (PRD-263 PR-1E-a) so each part fits the component length rule.
  * PRD-287 US-303: Auto's model is the closed field (auto-model-field.tsx), in place of the
  * provider and model dropdowns.
@@ -24,20 +24,18 @@ type LLMChange = (key: string, value: LLMValue) => void
 
 interface OrchestratorLLMSectionProps {
   orchConfig: OrchestratorConfig | null
-  formData: Record<string, string>
   saving: boolean
   onLLMChange: LLMChange
   onLLMPatch: LLMPatch
   onOrchChange: (key: string, value: string | boolean) => void
-  onInputChange: (key: string, value: string) => void
   onSave: () => void
   onReset: () => void
 }
 
 export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
   const {
-    orchConfig, formData, saving,
-    onLLMChange, onLLMPatch, onOrchChange, onInputChange, onSave, onReset,
+    orchConfig, saving,
+    onLLMChange, onLLMPatch, onOrchChange, onSave, onReset,
   } = props
   const [llmOpen, setLlmOpen] = useState(true)
   const policy = useModelPolicy()
@@ -66,12 +64,7 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
             <ModelPolicyNotice locked={policy.locked} policy={policy} />
             <AutoModelField llm={orchConfig?.llm} onLLMPatch={onLLMPatch} onReset={onReset} saving={saving} />
             <LLMTuningFields orchConfig={orchConfig} onLLMChange={onLLMChange} onOrchChange={onOrchChange} />
-            <LLMAdvancedSettings
-              orchConfig={orchConfig}
-              formData={formData}
-              onLLMChange={onLLMChange}
-              onInputChange={onInputChange}
-            />
+            <LLMAdvancedSettings orchConfig={orchConfig} onLLMChange={onLLMChange} />
 
             {/* LLM Save */}
             <div className="flex justify-end gap-2">
@@ -148,12 +141,10 @@ function LLMTuningFields({ orchConfig, onLLMChange, onOrchChange }: LLMTuningFie
 
 interface LLMAdvancedSettingsProps {
   orchConfig: OrchestratorConfig | null
-  formData: Record<string, string>
   onLLMChange: LLMChange
-  onInputChange: (key: string, value: string) => void
 }
 
-function LLMAdvancedSettings({ orchConfig, formData, onLLMChange, onInputChange }: LLMAdvancedSettingsProps) {
+function LLMAdvancedSettings({ orchConfig, onLLMChange }: LLMAdvancedSettingsProps) {
   return (
     <Collapsible>
       <CollapsibleTrigger asChild>
@@ -165,38 +156,6 @@ function LLMAdvancedSettings({ orchConfig, formData, onLLMChange, onInputChange 
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-3">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Request Timeout (seconds) <InlineHelp id="settings.llm.timeout" size="sm" /></Label>
-            <Input
-              type="number" min="5" max="300"
-              value={orchConfig?.llm?.timeout ?? 180}
-              onChange={(e) => onLLMChange('timeout', parseInt(e.target.value) || null)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Retry Attempts <InlineHelp id="settings.llm.retry_attempts" size="sm" /></Label>
-            <Input
-              type="number" min="0" max="5"
-              value={formData.llm_retry_attempts || '3'}
-              onChange={(e) => onInputChange('llm_retry_attempts', e.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Concurrent Requests <InlineHelp id="settings.llm.concurrent_requests" size="sm" /></Label>
-            <Input
-              type="number" min="1" max="10"
-              value={formData.llm_concurrent_requests || '5'}
-              onChange={(e) => onInputChange('llm_concurrent_requests', e.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Cache TTL (seconds) <InlineHelp id="settings.llm.cache_ttl" size="sm" /></Label>
-            <Input
-              type="number" min="0" max="3600"
-              value={formData.llm_cache_ttl || '300'}
-              onChange={(e) => onInputChange('llm_cache_ttl', e.target.value)}
-            />
-          </div>
           <div className="space-y-2">
             <Label className="flex items-center gap-1">Top P <InlineHelp id="settings.llm.top_p" size="sm" /></Label>
             <Input
@@ -219,18 +178,6 @@ function LLMAdvancedSettings({ orchConfig, formData, onLLMChange, onInputChange 
               type="number" step="0.1" min="-2" max="2"
               value={orchConfig?.llm?.presence_penalty ?? 0}
               onChange={(e) => onLLMChange('presence_penalty', parseFloat(e.target.value) || 0)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Stop Sequences <InlineHelp id="settings.llm.stop_sequences" size="sm" /></Label>
-            <Input
-              value={(orchConfig?.llm?.stop || []).join(', ')}
-              onChange={(e) => {
-                const val = e.target.value
-                const sequences = val ? val.split(',').map((s: string) => s.trim()).filter(Boolean) : null
-                onLLMChange('stop', sequences)
-              }}
-              placeholder="\n\n, ###, END"
             />
           </div>
         </div>

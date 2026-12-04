@@ -402,8 +402,6 @@ describe('Auto\'s model under a lock on your own model server', () => {
       top_p: 1.0,
       frequency_penalty: 0.0,
       presence_penalty: 0.0,
-      stop: null,
-      timeout: 180,
     },
   }
 
@@ -412,12 +410,10 @@ describe('Auto\'s model under a lock on your own model server', () => {
     render(withQueryClient(
       <OrchestratorLLMSection
         orchConfig={lockedConfig}
-        formData={{}}
         saving={false}
         onLLMChange={vi.fn()}
         onLLMPatch={vi.fn()}
         onOrchChange={vi.fn()}
-        onInputChange={vi.fn()}
         onSave={vi.fn()}
         onReset={vi.fn()}
       />,
