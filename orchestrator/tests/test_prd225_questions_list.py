@@ -222,7 +222,6 @@ def decides_approvals(monkeypatch):
     """The caller decides approvals (owner, admin or editor), so the list returns every card whole.
     Who may list, and what a member or viewer reads, is tested in test_prd292_questions_for_members.py."""
     monkeypatch.setattr("core.auth.workspace_admin.may_answer_workspace_approvals", lambda db, ctx: True)
-    monkeypatch.setattr("services.question_reads.may_answer_workspace_approvals", lambda db, ctx: True)
 
 
 @pytest.mark.asyncio

@@ -103,7 +103,6 @@ def _decides_approvals(monkeypatch) -> None:
     """The caller decides approvals (owner, admin or editor), so the list returns every card whole.
     Who may list is tested in test_prd292_questions_for_members.py."""
     monkeypatch.setattr("core.auth.workspace_admin.may_answer_workspace_approvals", lambda db, ctx: True)
-    monkeypatch.setattr("services.question_reads.may_answer_workspace_approvals", lambda db, ctx: True)
 
 
 def test_list_grants_carries_oversight(monkeypatch):

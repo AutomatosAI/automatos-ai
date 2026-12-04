@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from core.auth.workspace_admin import may_answer_workspace_approvals
+from core.auth import workspace_admin
 
 QUESTION_READER_FIELDS = (
     "id", "kind", "status", "subject_type", "subject_id", "agent_id", "asked_by_agent_id", "question_md",
@@ -22,6 +22,6 @@ QUESTION_READER_FIELDS = (
 def as_a_question_reader_sees_them(db: Any, ctx: Any, payloads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """``payloads`` (question cards) as the caller may read them: whole for someone who decides approvals,
     else only ``QUESTION_READER_FIELDS``."""
-    if may_answer_workspace_approvals(db, ctx):
+    if workspace_admin.may_answer_workspace_approvals(db, ctx):  # read through the module: one rule, one place
         return payloads
     return [{key: payload[key] for key in QUESTION_READER_FIELDS if key in payload} for payload in payloads]
