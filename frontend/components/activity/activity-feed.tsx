@@ -143,6 +143,11 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
   const addressStatus = useAddressStatus(OFFERED_STATUSES)
   const [statusFilter, setStatusFilter] = useState(addressStatus ?? 'all')
   const [page, setPage] = useState(0)
+  // The address can change while Activity stays mounted (the Errors card clicked on Activity, Back, Forward).
+  useEffect(() => {
+    setStatusFilter(addressStatus ?? 'all')
+    setPage(0)
+  }, [addressStatus])
   const [selectedItem, setSelectedItem] = useState<ActivityFeedItem | null>(null)
 
   const filters = useMemo<ActivityFeedFilters>(

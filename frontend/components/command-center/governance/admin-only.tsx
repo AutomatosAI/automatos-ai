@@ -26,8 +26,11 @@ export function adminOnlyLine(what: string): string {
 export function AdminOnly({ what, children }: { readonly what: string; readonly children: ReactNode }) {
   const workspace = useWorkspaceOptional()
   if (!workspace) return <>{children}</>
-  if (workspace.isLoading) return <p className="p-3 text-sm text-muted-foreground">Loading…</p>
-  if (!mayManageKnowledge(workspace.workspace?.role)) {
+  // First load only: a re-fetch of a known workspace keeps the pane (and its filters) mounted.
+  if (workspace.isLoading && !workspace.workspace) return <p className="p-3 text-sm text-muted-foreground">Loading…</p>
+  // The workspace could not be read: no role to judge by, so the pane is drawn and the server decides.
+  if (!workspace.workspace) return <>{children}</>
+  if (!mayManageKnowledge(workspace.workspace.role)) {
     return <p className="p-3 text-sm text-muted-foreground" data-testid="governance-admin-only">{adminOnlyLine(what)}</p>
   }
   return <>{children}</>

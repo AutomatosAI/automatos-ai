@@ -12,7 +12,7 @@ import type { ReactElement, ReactNode } from 'react'
 import type { BoardTask } from '@/types/board'
 
 type Role = 'owner' | 'editor' | 'viewer'
-type WorkspaceState = { workspace: { role: Role }; isLoading: boolean; canEdit: boolean } | null
+type WorkspaceState = { workspace: { role: Role } | null; isLoading: boolean; canEdit: boolean } | null
 type DropEnd = (result: unknown) => void
 type DragChildren = (provided: unknown, snapshot: unknown) => ReactNode
 
@@ -142,11 +142,18 @@ describe.each(BOARDS)('%s board', (_style, Board) => {
     expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument()
   })
 
-  it('nothing drags while the workspace is still loading', () => {
-    host.state = { workspace: { role: 'editor' }, isLoading: true, canEdit: true }
+  it('nothing drags while the workspace is first loading', () => {
+    host.state = { workspace: null, isLoading: true, canEdit: true }
     board.tasks = [ticket()]
     draw(<Board />)
     expect(dnd.disabled['1201']).toBe(true)
+  })
+
+  it("an editor's cards keep dragging while a known workspace is fetched again", () => {
+    host.state = { workspace: { role: 'editor' }, isLoading: true, canEdit: true }
+    board.tasks = [ticket()]
+    draw(<Board />)
+    expect(dnd.disabled['1201']).toBe(false)
   })
 })
 

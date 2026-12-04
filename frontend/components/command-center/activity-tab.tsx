@@ -15,7 +15,7 @@
  * weren't wired anywhere.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Rows, Table2 } from 'lucide-react'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -138,6 +138,8 @@ export function ActivityTab({ period = '1d' }: { period?: string } = {}) {
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const addressStatus = useAddressStatus(OFFERED_STATUSES)
   const [errorsOnly, setErrorsOnly] = useState(addressStatus === FAILED)
+  // The address can change while Activity stays mounted (the Errors card clicked on Activity, Back, Forward).
+  useEffect(() => setErrorsOnly(addressStatus === FAILED), [addressStatus])
 
   const filters = {
     ...(typeFilter !== 'all' ? { types: [typeFilter] } : {}),

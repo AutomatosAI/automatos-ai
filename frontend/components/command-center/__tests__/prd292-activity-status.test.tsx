@@ -68,6 +68,26 @@ describe("Studio's Activity reads ?status=", () => {
     expect(statuses()).toContain('failed')
   })
 
+  it('follows the address while it stays mounted (the Errors card clicked on Activity, then Back)', () => {
+    const { rerender } = render(<ActivityTab />)
+    expect(screen.getByTitle('Toggle errors-only filter')).not.toHaveClass('on')
+    nav.search = '?status=failed'
+    rerender(<ActivityTab />)
+    expect(screen.getByTitle('Toggle errors-only filter')).toHaveClass('on')
+    expect(statuses()).toContain('failed')
+    nav.search = ''
+    rerender(<ActivityTab />)
+    expect(screen.getByTitle('Toggle errors-only filter')).not.toHaveClass('on')
+  })
+
+  it("Classic's stream follows the address while it stays mounted", () => {
+    const { rerender } = render(<ActivityFeed />)
+    nav.search = '?status=failed'
+    rerender(<ActivityFeed />)
+    const asked = statuses()
+    expect(asked[asked.length - 1]).toBe('failed')
+  })
+
   it('an unknown value is ignored: Errors off, no status asked for', () => {
     nav.search = '?status=bogus'
     render(<ActivityTab />)

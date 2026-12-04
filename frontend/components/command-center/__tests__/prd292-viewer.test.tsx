@@ -184,4 +184,17 @@ describe('Governance\'s admin panes say who they are for', () => {
     render(<AdminOnly what="Compliance"><div data-testid="pane-compliance" /></AdminOnly>)
     expect(screen.getByTestId('pane-compliance')).toBeInTheDocument()
   })
+
+  it('draws the pane when the workspace could not be read (no role to judge by: the server decides)', () => {
+    host.state = { workspace: null, isLoading: false, canEdit: true }
+    render(<AdminOnly what="The audit log"><div data-testid="pane-audit" /></AdminOnly>)
+    expect(screen.getByTestId('pane-audit')).toBeInTheDocument()
+  })
+
+  it("keeps an admin's pane mounted while a known workspace is fetched again", () => {
+    host.state = { workspace: { role: 'admin' }, isLoading: true, canEdit: true }
+    render(<AdminOnly what="The audit log"><div data-testid="pane-audit" /></AdminOnly>)
+    expect(screen.getByTestId('pane-audit')).toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
 })

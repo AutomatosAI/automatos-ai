@@ -42,6 +42,8 @@ export function usePageRefresh(): PageRefresh {
     try {
       await queryClient.invalidateQueries()
       setUpdatedAt(new Date())
+    } catch {
+      // A read that fails shows its own failed state (a muted dash); Refresh only stops spinning.
     } finally {
       setRefreshing(false)
     }

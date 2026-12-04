@@ -23,7 +23,8 @@ export const NO_RETRY: RetryTarget = Object.freeze({})
 
 export function useCanAct(): boolean {
   const workspace = useWorkspaceOptional()
-  if (workspace?.isLoading === true) return false
+  // Only the first load hides controls: a re-fetch of a known workspace keeps them, so a drag is never cut short.
+  if (workspace?.isLoading === true && !workspace.workspace) return false
   return workspace?.canEdit ?? true
 }
 
