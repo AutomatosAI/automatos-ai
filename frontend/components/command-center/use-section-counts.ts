@@ -24,10 +24,12 @@ export function useSectionCounts(): SectionCounts {
   const workspaceRole = useWorkspaceOptional()?.workspace?.role
   const needsYou = useNeedsYou()
   const watchlist = useWatches()
-  const questions = useQuestions({ enabled: mayReadQuestions(workspaceRole) })
+  const mayRead = mayReadQuestions(workspaceRole)
+  const questions = useQuestions({ enabled: mayRead })
   return {
     summary: countOf(needsYou, (data) => data.total),
     watchlist: countOf(watchlist, (data) => data.total),
-    questions: countOf(questions, (data) => data.grants?.length ?? 0),
+    // A disabled read can still hand back an answer cached by another reader: it is not this role's to count.
+    questions: mayRead ? countOf(questions, (data) => data.grants?.length ?? 0) : 0,
   }
 }

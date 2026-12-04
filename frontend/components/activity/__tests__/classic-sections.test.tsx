@@ -34,6 +34,11 @@ vi.mock('@/hooks/use-activity-api', () => ({ useActivityStats: () => ({ data: un
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 4 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 2 } }) }))
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [{ id: 1 }] } }) }))
+// The open questions are counted for a role that answers them (use-section-counts.ts).
+vi.mock('@/components/workspace-provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/workspace-provider')>()),
+  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: 'admin' }, isLoading: false, canEdit: true }),
+}))
 vi.mock('@/components/proactive/command-center-read', () => ({ CommandCenterRead: () => <div data-testid="body-summary" /> }))
 vi.mock('../activity-feed', () => ({ ActivityFeed: () => <div data-testid="body-activity" /> }))
 vi.mock('@/components/command-center/calendar-tab', () => ({ CalendarTab: () => <div data-testid="body-calendar" /> }))

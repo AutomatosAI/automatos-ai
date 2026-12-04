@@ -148,6 +148,8 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
     setStatusFilter(addressStatus ?? 'all')
     setPage(0)
   }, [addressStatus])
+  // A new period is a new list: start again at its first page.
+  useEffect(() => setPage(0), [period])
   const [selectedItem, setSelectedItem] = useState<ActivityFeedItem | null>(null)
 
   const filters = useMemo<ActivityFeedFilters>(
