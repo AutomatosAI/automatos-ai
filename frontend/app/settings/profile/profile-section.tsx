@@ -14,7 +14,8 @@ import { EnterpriseProfile } from './enterprise-profile'
 import { InstallVersion } from './install-version'
 
 /**
- * Profile page — one route, two editions (PRD-233 S6).
+ * Settings → Profile, the body of `/settings/profile` (PRD-293 §4.2; components/settings/shell/section-bodies.tsx),
+ * one section, each edition its own form (PRD-233 S6).
  *
  *   local → the operator's profile row (name / username / avatar; email is the
  *           lookup key and read-only) via GET/PUT /api/profile. No Clerk, no

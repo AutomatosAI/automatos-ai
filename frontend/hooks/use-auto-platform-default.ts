@@ -2,7 +2,7 @@
  * The "Platform default for Auto" card (System Settings > System & Embeddings).
  *
  * Its rows are system_settings orchestrator_llm provider + model, read from the same
- * by-category endpoint SystemSettingsTab loads (that tab passes the card nothing).
+ * by-category endpoint the install-wide sections load (the card is passed nothing).
  * Save goes through bulk-update, which moves the Auto agents still on the platform
  * default to the new one (api/system_settings.py); Reset saves each row's
  * default_value through that same path, so the Auto agents move then too.

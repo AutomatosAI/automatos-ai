@@ -1,0 +1,230 @@
+/**
+ * PRD-293 §4.1 and §4.3 (US-301, US-302, US-303) — Settings' sections: who has which, and how; each section's
+ * address; and where every old `/settings?tab=` link goes, with its other parameters and its hash.
+ */
+import { describe, expect, it } from 'vitest'
+
+import {
+  SETTINGS_GROUP_IDS,
+  SETTINGS_SECTIONS,
+  SETTINGS_SECTION_IDS,
+  firstSettingsSection,
+  legacySettingsHref,
+  settingsAddressOf,
+  settingsGroupsFor,
+  settingsSectionHref,
+  settingsSectionsFor,
+} from '../sections'
+import type { SettingsPerson, SettingsSectionId, WorkspaceRole } from '../sections'
+
+const HOSTED = { isSaaS: true, isLocal: false, isEnterprise: false }
+const LOCAL = { isSaaS: false, isLocal: true, isEnterprise: false }
+const ENTERPRISE = { isSaaS: false, isLocal: false, isEnterprise: true }
+const NO_SYNC = { cloudSyncOn: false }
+
+function person(role: WorkspaceRole | undefined, overrides: Partial<SettingsPerson> = {}): SettingsPerson {
+  return { role, isOperator: false, edition: HOSTED, hosted: NO_SYNC, ...overrides }
+}
+
+const LOCAL_OPERATOR = person('owner', { isOperator: true, edition: LOCAL })
+
+/** `id:access` for every section the person has, in list order. */
+const accessList = (who: SettingsPerson) => settingsSectionsFor(who).map(({ section, access }) => `${section.id}:${access}`)
+const groupsOf = (who: SettingsPerson) => settingsGroupsFor(who).map((group) => group.label)
+const idsOf = (who: SettingsPerson) => settingsSectionsFor(who).map(({ section }) => section.id)
+
+const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit']
+const PLATFORM = ['prompts', 'limits', 'logging', 'blocked-actions', 'icons']
+
+describe('the sections (§4.1)', () => {
+  it('lists the 24 sections in the five groups, in order', () => {
+    expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([...SETTINGS_SECTION_IDS])
+    expect(SETTINGS_SECTION_IDS).toHaveLength(24)
+    const groups = SETTINGS_SECTIONS.map((section) => section.group)
+    expect([...new Set(groups)]).toEqual([...SETTINGS_GROUP_IDS])
+  })
+
+  it('gives every section a label, a line and an icon', () => {
+    for (const section of SETTINGS_SECTIONS) {
+      expect(section.label, section.id).not.toBe('')
+      expect(section.line, section.id).not.toBe('')
+      expect(section.icon, section.id).not.toBe('')
+    }
+  })
+})
+
+describe('who has which section (§4.1, D20, D29)', () => {
+  it.each(['viewer', 'editor', 'member'] as const)(
+    'a hosted %s has You, and Workspace and Connections to read, without Credentials, Billing, Developer or Platform',
+    (role) => {
+      expect(accessList(person(role))).toEqual([
+        ...YOU_EDIT,
+        'auto:read', 'models:read', 'modules:read', 'themes:read',
+        'channels:read', 'voice:read', 'socials:read',
+      ])
+      expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections'])
+    },
+  )
+
+  it.each(['owner', 'admin'] as const)('a hosted %s has You, Workspace, Connections and Developer, all to change', (role) => {
+    expect(accessList(person(role))).toEqual([
+      ...YOU_EDIT,
+      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'billing:edit',
+      'channels:edit', 'credentials:edit', 'voice:edit', 'socials:edit',
+      'api-keys:edit', 'webhooks:edit', 'widget:edit',
+    ])
+    expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections', 'Developer'])
+  })
+
+  it('the operator of a local install has every group but Developer, no Billing, and Session mode', () => {
+    expect(groupsOf(LOCAL_OPERATOR)).toEqual(['You', 'Workspace', 'Connections', 'Platform'])
+    expect(idsOf(LOCAL_OPERATOR)).not.toContain('billing')
+    const platform = settingsSectionsFor(LOCAL_OPERATOR).filter(({ section }) => section.group === 'platform')
+    expect(platform.map(({ section }) => section.id)).toEqual([...PLATFORM, 'session-mode', 'about'])
+    expect(accessList(LOCAL_OPERATOR).every((entry) => entry.endsWith(':edit'))).toBe(true)
+  })
+
+  it('Cloud sync is there only while this install syncs and the Sync is on', () => {
+    const syncing = { ...LOCAL_OPERATOR, hosted: { cloudSyncOn: true } }
+    expect(idsOf(syncing).slice(-3)).toEqual(['session-mode', 'cloud-sync', 'about'])
+    expect(idsOf(LOCAL_OPERATOR)).not.toContain('cloud-sync')
+  })
+
+  it('an enterprise manager has Developer (D20), and no Billing', () => {
+    const manager = person('admin', { edition: ENTERPRISE })
+    expect(groupsOf(manager)).toEqual(['You', 'Workspace', 'Connections', 'Developer'])
+    expect(idsOf(manager)).not.toContain('billing')
+  })
+
+  it("an enterprise install's operator has Platform without Session mode, and Developer", () => {
+    const operator = person('owner', { isOperator: true, edition: ENTERPRISE })
+    expect(groupsOf(operator)).toEqual(['You', 'Workspace', 'Connections', 'Developer', 'Platform'])
+    expect(idsOf(operator)).not.toContain('session-mode')
+  })
+
+  it('a hosted workspace owner is not the operator: no Platform group', () => {
+    expect(idsOf(person('owner'))).not.toContain('prompts')
+  })
+
+  it('a person whose role is not known yet has You, and Workspace and Connections to read', () => {
+    expect(groupsOf(person(undefined))).toEqual(['You', 'Workspace', 'Connections'])
+  })
+
+  it('/settings opens Profile, the first section everyone has', () => {
+    expect(firstSettingsSection(person('viewer'))).toBe('profile')
+    expect(firstSettingsSection(LOCAL_OPERATOR)).toBe('profile')
+  })
+})
+
+describe('the address of each section (§4.3)', () => {
+  it.each(SETTINGS_SECTION_IDS.map((id) => [id]))('%s has its own address under /settings', (id) => {
+    expect(settingsSectionHref(id as SettingsSectionId)).toBe(`/settings/${id}`)
+  })
+
+  it('carries a query and a hash', () => {
+    expect(settingsSectionHref('models', { params: { model: 'anthropic:claude' }, hash: 'model-limit' }))
+      .toBe('/settings/models?model=anthropic%3Aclaude#model-limit')
+    expect(settingsSectionHref('billing', { params: { plan: 'pro' } })).toBe('/settings/billing?plan=pro')
+    expect(settingsSectionHref('models', { hash: '#model-provider-openai' })).toBe('/settings/models#model-provider-openai')
+  })
+})
+
+const query = (search: string) => new URLSearchParams(search)
+const HOSTED_OWNER = person('owner')
+
+describe('every old ?tab= link lands on its section (§4.3)', () => {
+  it.each([
+    ['tab=profile', '/settings/profile'],
+    ['tab=notifications', '/settings/notifications'],
+    ['tab=phones-devices', '/settings/phones-devices'],
+    ['tab=orchestrator', '/settings/auto'],
+    ['tab=models', '/settings/models'],
+    ['tab=model-keys', '/settings/models'],
+    ['tab=modules', '/settings/modules'],
+    ['tab=billing', '/settings/billing'],
+    ['tab=credentials', '/settings/credentials'],
+    ['tab=channels', '/settings/channels'],
+    ['tab=voice', '/settings/voice'],
+    ['tab=socials', '/settings/socials'],
+    ['tab=api-keys', '/settings/api-keys'],
+    ['tab=webhooks', '/settings/webhooks'],
+    ['tab=widget-sdk', '/settings/widget'],
+    ['tab=appearance', '/settings/themes'],
+  ])('%s → %s for a hosted owner', (search, target) => {
+    expect(legacySettingsHref(query(search), { person: HOSTED_OWNER })).toBe(target)
+  })
+
+  it.each([
+    ['tab=session-mode', '/settings/session-mode'],
+    ['tab=automatos-cloud', '/settings/cloud-sync'],
+    ['tab=system-settings', '/settings/prompts'],
+  ])('%s → %s for the operator of a syncing local install', (search, target) => {
+    const syncing = { ...LOCAL_OPERATOR, hosted: { cloudSyncOn: true } }
+    expect(legacySettingsHref(query(search), { person: syncing })).toBe(target)
+  })
+
+  it('keeps every other parameter and the hash', () => {
+    expect(legacySettingsHref(query('tab=models&model=anthropic%3Aclaude-sonnet'), { person: HOSTED_OWNER }))
+      .toBe('/settings/models?model=anthropic%3Aclaude-sonnet')
+    expect(legacySettingsHref(query('tab=models'), { person: HOSTED_OWNER, hash: '#model-limit' }))
+      .toBe('/settings/models#model-limit')
+    expect(legacySettingsHref(query('tab=billing&checkout=return'), { person: HOSTED_OWNER }))
+      .toBe('/settings/billing?checkout=return')
+    expect(legacySettingsHref(query('tab=billing&plan=pro'), { person: HOSTED_OWNER }))
+      .toBe('/settings/billing?plan=pro')
+    expect(legacySettingsHref(query('tab=orchestrator&a=1&b=2'), { person: HOSTED_OWNER, hash: 'x' }))
+      .toBe('/settings/auto?a=1&b=2#x')
+  })
+
+  it('Appearance is Themes for a manager and Theme for anyone else', () => {
+    expect(legacySettingsHref(query('tab=appearance'), { person: person('admin') })).toBe('/settings/themes')
+    expect(legacySettingsHref(query('tab=appearance'), { person: person('viewer') })).toBe('/settings/theme')
+  })
+
+  it('System Settings is the first Platform section the person has, else /settings', () => {
+    expect(legacySettingsHref(query('tab=system-settings'), { person: LOCAL_OPERATOR })).toBe('/settings/prompts')
+    expect(legacySettingsHref(query('tab=system-settings'), { person: HOSTED_OWNER })).toBe('/settings')
+  })
+
+  it('an unknown tab, or a section the person does not have, goes to /settings', () => {
+    expect(legacySettingsHref(query('tab=integrations&plan=pro'), { person: HOSTED_OWNER })).toBe('/settings')
+    expect(legacySettingsHref(query('tab=billing&plan=pro'), { person: LOCAL_OPERATOR })).toBe('/settings')
+    expect(legacySettingsHref(query('tab=credentials'), { person: person('viewer') })).toBe('/settings')
+  })
+
+  it('an address with no tab is not an old link', () => {
+    expect(legacySettingsHref(query('plan=pro'), { person: HOSTED_OWNER })).toBeNull()
+    expect(legacySettingsHref(null)).toBeNull()
+  })
+
+  it('without the person, Appearance is Theme and System Settings is Prompts', () => {
+    expect(legacySettingsHref(query('tab=appearance'))).toBe('/settings/theme')
+    expect(legacySettingsHref(query('tab=system-settings'))).toBe('/settings/prompts')
+  })
+})
+
+describe('what an address shows (§4.1, §4.3)', () => {
+  const at = (pathname: string, search = '', hash = '') =>
+    settingsAddressOf({ pathname, params: query(search), hash }, HOSTED_OWNER)
+
+  it('/settings is Settings itself', () => {
+    expect(at('/settings')).toEqual({ kind: 'home' })
+    expect(at('/settings/')).toEqual({ kind: 'home' })
+  })
+
+  it("a section's address is that section", () => {
+    expect(at('/settings/auto')).toEqual({ kind: 'section', section: 'auto' })
+    expect(at('/settings/billing', 'checkout=return')).toEqual({ kind: 'section', section: 'billing' })
+  })
+
+  it('an old ?tab= link is replaced with its section, its hash kept', () => {
+    expect(at('/settings', 'tab=models', '#model-limit')).toEqual({ kind: 'replace', href: '/settings/models#model-limit' })
+  })
+
+  it('an unknown section, a deeper path, or a section the person lacks is replaced with /settings, never the 404', () => {
+    expect(at('/settings/nowhere')).toEqual({ kind: 'replace', href: '/settings' })
+    expect(at('/settings/auto/more')).toEqual({ kind: 'replace', href: '/settings' })
+    expect(at('/settings/prompts')).toEqual({ kind: 'replace', href: '/settings' })
+    expect(settingsAddressOf({ pathname: '/settings/billing' }, LOCAL_OPERATOR)).toEqual({ kind: 'replace', href: '/settings' })
+  })
+})

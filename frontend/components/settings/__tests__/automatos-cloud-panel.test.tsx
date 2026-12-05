@@ -2,12 +2,14 @@
  * PRD-270 US-270-05b — Settings › Automatos Cloud (§5.5, K18). The panel shows the URL in use, the
  * last success, check and error, the last Sync's counts and the themes held, Sync now (the
  * Marketplace header's mutation and toast) and how to turn it off; it says plainly when the Sync is
- * off. SettingsPanel gains the tab on the local edition only, for an owner or admin while the status
- * says the Sync is on; the hosted edition and a member never see it and ask nothing.
+ * off. Settings has the section Cloud sync (PRD-293 §4.1, a Platform section) on the local edition
+ * only, for the operator who is an owner or admin while the status says the Sync is on; the hosted
+ * edition and a member never have it and ask nothing.
  *
- * Every other Settings tab body is stubbed (settings-panel-edition.test.tsx's doubles); the tab strip
- * is a stand-in that lists the tabs and the open one. `@clerk/nextjs` is the double
- * sync-button.test.tsx uses (the error words come from lib/theme-host/api.ts, which imports it).
+ * The section list is read through the person Settings builds (components/settings/shell/
+ * use-settings-person.ts) and the sections it gives them (lib/settings/sections.ts). `@clerk/nextjs`
+ * is the double sync-button.test.tsx uses (the error words come from lib/theme-host/api.ts, which
+ * imports it).
  */
 import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -17,7 +19,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const edition = vi.hoisted(() => ({ local: true }))
 const workspace = vi.hoisted(() => ({ role: 'owner' as string }))
-const nav = vi.hoisted(() => ({ search: '' }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
@@ -43,52 +44,19 @@ vi.mock('next/link', () => ({
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(nav.search),
+  useSearchParams: () => new URLSearchParams(''),
   usePathname: () => '/settings',
 }))
 vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => ({ isAdmin: true, systemRole: 'super_admin', isLoading: false }),
 }))
-vi.mock('@/components/shared', () => ({
-  PageHeader: () => null,
-  FilterTabs: ({ tabs, value, children }: any) => (
-    <div>
-      <output data-testid="active-tab">{value}</output>
-      <nav aria-label="settings tabs">
-        {tabs.map((tab: any) => (
-          <button key={tab.value} type="button">
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-      {children}
-    </div>
-  ),
-  TabsContent: ({ children }: any) => <section>{children}</section>,
-}))
-vi.mock('../CredentialsTab', () => ({ CredentialsTab: () => null }))
-vi.mock('../SystemSettingsTab', () => ({ default: () => null }))
-vi.mock('../SystemLLMSettingsTab', () => ({ default: () => null }))
-vi.mock('../WebhooksSettingsTab', () => ({ default: () => null }))
-vi.mock('../models/models-tab', () => ({ ModelsTab: () => null }))  // PRD-287 §4.5: Models (was Model keys)
-vi.mock('../ChannelsSettingsTab', () => ({ ChannelsSettingsTab: () => null }))
-vi.mock('../ApiKeyManager', () => ({ ApiKeyManager: () => null }))
-vi.mock('../WidgetSdkTab', () => ({ WidgetSdkTab: () => null }))
-vi.mock('../NotificationsSettingsTab', () => ({ NotificationsSettingsTab: () => null }))
-vi.mock('../SessionModeTab', () => ({ SessionModeTab: () => null }))
-vi.mock('../WorkspaceSocialsCard', () => ({ WorkspaceSocialsCard: () => null }))
-vi.mock('../WorkspaceVoiceLiveCard', () => ({ WorkspaceVoiceLiveCard: () => null }))
-vi.mock('../themes/appearance-tab', () => ({ AppearanceTab: () => null }))
-vi.mock('../modules/modules-tab', () => ({ ModulesTab: () => null }))  // PRD-288 US-106
-vi.mock('../phones-devices/phones-devices-tab', () => ({ PhonesDevicesTab: () => null }))
-vi.mock('../billing/billing-tab', () => ({ BillingTab: () => null }))
-vi.mock('../proactive-auto/proactive-auto-section', () => ({ ProactiveAutoSection: () => null }))  // PRD-268 §6.9
 
 import { cloudSyncKeys } from '@/hooks/use-cloud-sync'
 import type { CloudSyncResult, CloudSyncStatus } from '@/lib/marketplace/cloud-sync'
+import { settingsSectionsFor } from '@/lib/settings/sections'
 
 import { AutomatosCloudPanel } from '../automatos-cloud-panel'
-import { LOCAL_EDITION_SETTINGS_TABS, SettingsPanel } from '../SettingsPanel'
+import { useSettingsPerson } from '../shell/use-settings-person'
 
 const STATUS_PATH = '/api/marketplace/cloud-sync/status'
 const SYNC_PATH = '/api/marketplace/cloud-sync'
@@ -119,14 +87,24 @@ function renderWithClient(ui: ReactElement) {
   return client
 }
 
-const tabLabels = () => screen.getAllByRole('button').map((button) => button.textContent ?? '')
+/** The sections Settings gives the person, as Settings decides them, once the person is known. */
+function SettingsSectionLabels() {
+  const person = useSettingsPerson()
+  if (person === null) return <p data-testid="settings-person-pending" />
+  return (
+    <ul aria-label="sections">
+      {settingsSectionsFor(person).map(({ section }) => <li key={section.id}>{section.label}</li>)}
+    </ul>
+  )
+}
+
+const sectionLabels = () => screen.getAllByRole('listitem').map((item) => item.textContent ?? '')
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 beforeEach(() => {
   vi.clearAllMocks()
   edition.local = true
   workspace.role = 'owner'
-  nav.search = ''
   api.get.mockResolvedValue(status())
 })
 
@@ -245,46 +223,51 @@ describe('the Automatos Cloud panel', () => {
   })
 })
 
-describe('the Automatos Cloud tab in Settings', () => {
-  it.each(['owner', 'admin'])('a local %s gets the tab, and ?tab=automatos-cloud opens it', async (role) => {
+describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
+  it.each(['owner', 'admin'])('a local %s, the operator, has Cloud sync while the Sync is on', async (role) => {
     workspace.role = role
-    nav.search = 'tab=automatos-cloud'
-    renderWithClient(<SettingsPanel />)
+    renderWithClient(<SettingsSectionLabels />)
 
-    expect(await screen.findByRole('button', { name: 'Automatos Cloud' })).toBeInTheDocument()
-    expect(tabLabels().indexOf('Automatos Cloud')).toBe(tabLabels().indexOf('Appearance') + 1)
-    expect(screen.getByTestId('active-tab')).toHaveTextContent('automatos-cloud')
-    expect(await screen.findByTestId('automatos-cloud-url')).toHaveTextContent(CLOUD_URL)
-    expect(LOCAL_EDITION_SETTINGS_TABS.has('automatos-cloud')).toBe(true)
+    await waitFor(() => expect(sectionLabels()).toContain('Cloud sync'))
+    expect(sectionLabels().indexOf('Cloud sync')).toBe(sectionLabels().indexOf('Session mode') + 1)
+    expect(api.get).toHaveBeenCalledWith(STATUS_PATH)
   })
 
-  it.each(['member', 'viewer'])('a local %s never gets the tab, and nothing is asked', async (role) => {
-    workspace.role = role
-    renderWithClient(<SettingsPanel />)
+  it('waits for the Sync status before saying which sections there are', async () => {
+    api.get.mockReturnValue(new Promise(() => undefined))
+    renderWithClient(<SettingsSectionLabels />)
 
     await settle()
-    expect(tabLabels()).not.toContain('Automatos Cloud')
-    expect(screen.queryByTestId('automatos-cloud')).not.toBeInTheDocument()
+    expect(screen.getByTestId('settings-person-pending')).toBeInTheDocument()
+    expect(screen.queryAllByRole('listitem')).toEqual([])
+  })
+
+  it.each(['member', 'viewer'])('a local %s never has it, and nothing is asked', async (role) => {
+    workspace.role = role
+    renderWithClient(<SettingsSectionLabels />)
+
+    await settle()
+    expect(sectionLabels()).toContain('Profile')
+    expect(sectionLabels()).not.toContain('Cloud sync')
     expect(api.get).not.toHaveBeenCalled()
   })
 
-  it('the hosted edition never has the tab, and asks nothing', async () => {
+  it('the hosted edition never has it, and asks nothing', async () => {
     edition.local = false
-    renderWithClient(<SettingsPanel />)
+    renderWithClient(<SettingsSectionLabels />)
 
     await settle()
-    expect(tabLabels()).toContain('Billing')
-    expect(tabLabels()).not.toContain('Automatos Cloud')
+    expect(sectionLabels()).toContain('Billing')
+    expect(sectionLabels()).not.toContain('Cloud sync')
     expect(api.get).not.toHaveBeenCalled()
   })
 
-  it('AUTOMATOS_CLOUD_URL= (empty) hides the tab with the Marketplace button', async () => {
+  it('AUTOMATOS_CLOUD_URL= (empty) leaves it out, with the Marketplace button', async () => {
     api.get.mockResolvedValue(status({ enabled: false, cloudUrl: null }))
-    renderWithClient(<SettingsPanel />)
+    renderWithClient(<SettingsSectionLabels />)
 
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(STATUS_PATH))
-    await settle()
-    expect(tabLabels()).not.toContain('Automatos Cloud')
-    expect(screen.queryByTestId('automatos-cloud')).not.toBeInTheDocument()
+    await waitFor(() => expect(sectionLabels()).toContain('Profile'))
+    expect(sectionLabels()).not.toContain('Cloud sync')
   })
 })

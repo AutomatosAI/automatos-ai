@@ -1,7 +1,7 @@
 /**
  * PRD-288 D24 — "Add a module" in Settings › Modules.
  *
- * - Only a system admin sees it (SettingsPanel passes `useSystemRole().isAdmin`).
+ * - Only a system admin sees it (the Modules section passes `useSystemRole().isAdmin`).
  * - A file off the package's shape is refused with one sentence, and nothing is sent.
  * - A good file is sent to its manifest's own module path with `{manifest, files, signature, services_confirmed}`;
  *   "Services installed" shows only for a module with a service part.
