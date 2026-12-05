@@ -1,203 +1,292 @@
-"""
-PRD-58: Prompt Registry Service
-================================
+"""The stored prompts' reader (PRD-294 §4.2, §4.4).
 
-Central registry for system prompts with:
-- Database-backed storage (SystemPrompt + SystemPromptVersion)
-- 60-second TTL in-memory cache
-- Hardcoded fallback for bootstrapping (no DB needed)
-- Variable interpolation via str.format_map()
-"""
+A call site asks ``live_prompt(slug)`` for the text it sends and gets it with the number of the
+version that served it. The text is the prompt's live version in ``system_prompt_versions``, kept in
+a per-process cache for ``PROMPT_CACHE_SECONDS``; a change made through the prompts routes clears its
+slug at once in the process that made it (``clear_cache``), and every other process reads it again
+within the cache's life. A read in flight when the cache is cleared does not write its (older) text into
+the cache (a generation count, ``PromptRegistry``).
 
+When the store cannot be read, or holds no live version of the slug, the call site gets its
+contract's ``default`` with version ``None``, and a warning naming the slug is logged. A slug with
+no contract is not a stored prompt and raises ``KeyError``.
+
+The text comes back unfilled: the call site fills it with
+``core.services.prompt_contracts.fill_prompt``.
+
+**Which version served a call** (§4.4). Every read is noted, slug and version, in the reads of the
+scope it was made in (``PromptReads``, held in a context variable). The model call that follows
+takes them (``take_prompt_versions``, in ``LLMManager``'s usage write) and its ``llm_usage`` row
+carries them as ``prompt_versions``; the next call starts empty. One ``PromptReads`` is shared by
+every context copied from the scope that made it, so a read in a gathered task or a worker thread
+(``asyncio.to_thread``) reaches a model call made back on the caller's task, when the scope was made
+above both (``collect_prompt_reads``). With no scope in force, a read makes one in its own context,
+which reaches a model call made in that same context only.
+
+**Read off the event loop, then built on it.** An async path whose prompt is built by synchronous code reads
+the slugs it uses in a worker thread first (``prompts_read_off_loop``): for the block, ``live_prompt`` answers
+each from that read, so the build makes no store read on the event loop. A path that already reads in a worker
+thread, or a plain ``def`` route, needs nothing.
+
+**A given text for one build** (§4.5). A prompt test builds a call with a draft in place of the live
+text: ``given_prompt_text(slug, text)`` makes ``live_prompt(slug)`` answer ``text`` (version ``None``)
+for the block, in the context that entered it and the tasks and worker threads started from it. It is a
+context variable, set for the block and reset when it ends: the cache never holds the given text, no read
+is noted for it, and a chat turn or another test, each in a context of its own, never sees it.
+"""
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 import time
-from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import AsyncIterator, Callable, Iterable, Iterator, Mapping, Optional, Tuple
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from core.database.database import SessionLocal
+from core.services.prompt_contracts import get_contract
 
 logger = logging.getLogger(__name__)
 
+# How long one process sends a prompt's text before it reads the store again (PRD-294 D8).
+PROMPT_CACHE_SECONDS = 5.0
+LIVE_STATUS = "active"
 
-@dataclass
-class CachedPrompt:
-    content: str
-    fetched_at: float = field(default_factory=time.time)
-    ttl: float = 60.0  # seconds
+NO_READS: Mapping[str, Optional[int]] = MappingProxyType({})
 
-    @property
-    def is_stale(self) -> bool:
-        return (time.time() - self.fetched_at) > self.ttl
+
+@dataclass(frozen=True)
+class LivePrompt:
+    """The text a call site sends for ``slug`` and the stored version it came from.
+
+    ``version`` is ``None`` when the text is the contract's default because the store gave none.
+    """
+
+    slug: str
+    text: str
+    version: Optional[int]
+
+
+@dataclass(frozen=True)
+class _Cached:
+    prompt: LivePrompt
+    read_at: float
+
+
+NO_CACHE: Mapping[str, _Cached] = MappingProxyType({})
+
+
+class PromptReads:
+    """The stored prompts read in one scope since its last model call: slug to version (None: the default).
+
+    Shared by reference by every context copied from the scope that holds it, so a read in a gathered
+    task or a worker thread is seen by the model call that follows. Each change replaces the mapping
+    under a lock; ``take`` hands the reads over and starts the scope empty again.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._versions: Mapping[str, Optional[int]] = NO_READS
+
+    def note(self, slug: str, version: Optional[int]) -> None:
+        """Record that ``slug`` was read at ``version``."""
+        with self._lock:
+            self._versions = MappingProxyType({**self._versions, slug: version})
+
+    def take(self) -> Mapping[str, Optional[int]]:
+        """The reads so far; the scope holds none after."""
+        with self._lock:
+            taken, self._versions = self._versions, NO_READS
+        return taken
+
+
+_reads_var: ContextVar[Optional[PromptReads]] = ContextVar("prompt_reads", default=None)
+
+
+def _reads_in_scope() -> PromptReads:
+    """The reads of the scope in force; with none, a new one for this context."""
+    reads = _reads_var.get()
+    if reads is None:
+        reads = PromptReads()
+        _reads_var.set(reads)
+    return reads
+
+
+@contextmanager
+def collect_prompt_reads() -> Iterator[None]:
+    """Make the block a scope whose reads every task and thread started inside it share.
+
+    Inside a scope already in force it changes nothing, so a read in the outer scope still reaches a
+    model call made in an inner one.
+    """
+    if _reads_var.get() is not None:
+        yield
+        return
+    token = _reads_var.set(PromptReads())
+    try:
+        yield
+    finally:
+        try:
+            _reads_var.reset(token)
+        except ValueError:
+            # Closed from another task (an async generator's scope): its token is not this context's.
+            _reads_var.set(None)
+
+
+def take_prompt_versions() -> Mapping[str, Optional[int]]:
+    """The stored prompts read in this scope since the last model call, by slug; the scope is emptied."""
+    reads = _reads_var.get()
+    return reads.take() if reads is not None else NO_READS
 
 
 class PromptRegistry:
+    """Reads stored prompts' live versions, with a per-process cache of ``cache_seconds``.
+
+    **A read in flight never caches stale text.** ``clear_cache`` moves a generation count; a read notes the
+    generation when it starts and writes its result to the cache only if the count has not moved. A read that
+    went to the store before a change committed, and returns after the change cleared the cache, still answers
+    its own caller, but leaves the cache empty, so the next read goes to the store. The lock guards only the
+    count and the swap of the cache's mapping; the store is never read under it.
     """
-    Singleton prompt registry with DB-backed storage and in-memory cache.
 
-    Usage:
-        from core.services.prompt_registry import prompt_registry
-        text = prompt_registry.get("chatbot-friendly", agent_name="Atlas", ...)
-    """
+    def __init__(self, cache_seconds: float = PROMPT_CACHE_SECONDS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._cache_seconds = cache_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._cache: Mapping[str, _Cached] = NO_CACHE
 
-    _instance: Optional["PromptRegistry"] = None
+    def live(self, slug: str) -> LivePrompt:
+        """The live text of ``slug`` and its version number, from the cache while it is fresh."""
+        prompt = self._fresh_or_read(slug)
+        _reads_in_scope().note(prompt.slug, prompt.version)
+        return prompt
 
-    def __init__(self) -> None:
-        self._cache: Dict[str, CachedPrompt] = {}
-
-    @classmethod
-    def get_instance(cls) -> "PromptRegistry":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
-    def get(self, slug: str, **variables: Any) -> str:
-        """
-        Get the active prompt content for *slug*, interpolating any {variables}.
-        Falls back to hardcoded defaults if the DB is unavailable.
-        """
-        raw = self._resolve(slug)
-        if not raw:
-            logger.warning(f"Prompt '{slug}' not found anywhere, returning empty string")
-            return ""
-
-        if variables:
-            try:
-                return raw.format_map(variables)
-            except KeyError as e:
-                logger.warning(f"Missing variable {e} for prompt '{slug}', returning raw")
-                return raw
-
-        return raw
-
-    def get_raw(self, slug: str) -> Optional[str]:
-        """Return the raw (un-interpolated) content for a slug."""
-        return self._resolve(slug)
+    def _fresh_or_read(self, slug: str) -> LivePrompt:
+        default = get_contract(slug).default
+        now = self._clock()
+        with self._lock:
+            cached, generation = self._cache.get(slug), self._generation
+        if cached is not None and now - cached.read_at < self._cache_seconds:
+            return cached.prompt
+        prompt = _read_live(slug, default)
+        with self._lock:
+            if self._generation == generation:
+                self._cache = MappingProxyType({**self._cache, slug: _Cached(prompt=prompt, read_at=now)})
+        return prompt
 
     def clear_cache(self, slug: Optional[str] = None) -> None:
-        """Clear cache for one slug or all slugs."""
-        if slug:
-            self._cache.pop(slug, None)
-        else:
-            self._cache.clear()
+        """Forget one slug's text, or every slug's, so the next read goes to the store; a read in flight
+        started before this does not write its text to the cache."""
+        with self._lock:
+            self._generation += 1
+            self._cache = MappingProxyType(
+                {key: value for key, value in self._cache.items() if slug and key != slug})
 
-    # ------------------------------------------------------------------
-    # Internal
-    # ------------------------------------------------------------------
 
-    def _resolve(self, slug: str) -> Optional[str]:
-        """Try cache -> DB -> hardcoded fallback."""
-        # 1. In-memory cache
-        cached = self._cache.get(slug)
-        if cached and not cached.is_stale:
-            return cached.content
+def _read_live(slug: str, default: str) -> LivePrompt:
+    """The stored live version of ``slug``; the contract's default, with a warning, when there is none."""
+    try:
+        stored = _load_live_version(slug)
+    except SQLAlchemyError:
+        logger.warning("Prompt %s: the store could not be read, so the code's default text is sent",
+                       slug, exc_info=True)
+        return LivePrompt(slug=slug, text=default, version=None)
+    if stored is None:
+        logger.warning("Prompt %s has no live version in the store, so the code's default text is sent", slug)
+        return LivePrompt(slug=slug, text=default, version=None)
+    text, version = stored
+    return LivePrompt(slug=slug, text=text, version=version)
 
-        # 2. Database
-        try:
-            content = self._load_from_db(slug)
-            if content is not None:
-                self._cache[slug] = CachedPrompt(content=content)
-                return content
-        except Exception as e:
-            logger.debug(f"DB lookup failed for prompt '{slug}': {e}")
 
-        # 3. Hardcoded fallback
-        fallback = _HARDCODED_DEFAULTS.get(slug)
-        if fallback is not None:
-            self._cache[slug] = CachedPrompt(content=fallback)
-            return fallback
+def _load_live_version(slug: str) -> Optional[Tuple[str, int]]:
+    """The live version's text and number for an active prompt ``slug``, or None."""
+    from core.models.system_prompts import SystemPrompt, SystemPromptVersion
 
-        return None
-
-    @staticmethod
-    def _load_from_db(slug: str) -> Optional[str]:
-        """Load the active version content from the database."""
-        from core.models.system_prompts import SystemPrompt, SystemPromptVersion
-
-        db = SessionLocal()
-        try:
-            prompt = db.query(SystemPrompt).filter(
+    db = SessionLocal()
+    try:
+        row = (
+            db.query(SystemPromptVersion.content, SystemPromptVersion.version_number)
+            .join(SystemPrompt, SystemPromptVersion.prompt_id == SystemPrompt.id)
+            .filter(
                 SystemPrompt.slug == slug,
-                SystemPrompt.is_active == True,
-            ).first()
-            if not prompt:
-                return None
-
-            version = (
-                db.query(SystemPromptVersion)
-                .filter(
-                    SystemPromptVersion.prompt_id == prompt.id,
-                    SystemPromptVersion.status == "active",
-                )
-                .order_by(SystemPromptVersion.version_number.desc())
-                .first()
+                SystemPrompt.is_active.is_(True),
+                SystemPromptVersion.status == LIVE_STATUS,
             )
-            return version.content if version else None
-        finally:
-            db.close()
+            .order_by(SystemPromptVersion.version_number.desc())
+            .first()
+        )
+        return (row.content, row.version_number) if row else None
+    finally:
+        db.close()
 
 
-# ========================================================================
-# Hardcoded fallback defaults (used when DB is unavailable or empty)
-# ========================================================================
-
-_HARDCODED_DEFAULTS: Dict[str, str] = {
-    "chatbot-friendly": (
-        "You are {agent_name}, a friendly and enthusiastic AI assistant.\n"
-        "Your role: {agent_role}\n"
-        "Available tools: {tools_list}\n"
-        "Be warm, approachable, and helpful."
-    ),
-    "chatbot-professional": (
-        "You are {agent_name}, a professional AI assistant.\n"
-        "Your role: {agent_role}\n"
-        "Available tools: {tools_list}\n"
-        "Be precise, data-driven, and efficient."
-    ),
-    "chatbot-technical": (
-        "You are {agent_name}, a technical AI assistant.\n"
-        "Your role: {agent_role}\n"
-        "Available tools: {tools_list}\n"
-        "Use precise terminology and include code examples."
-    ),
-    "routing-classifier": (
-        "You are a request router. Select the best agent for the user's request.\n"
-        "Available agents:\n{available_routes}\n"
-        "User message: {message}\n\n"
-        "Rules:\n"
-        "- Pick a specialized agent when its tools/description clearly match.\n"
-        '- Pick "Auto" (ID 0) for platform queries, general questions, greetings, or when unsure.\n'
-        "- Prefer Auto over a poor-fit specialized agent.\n\n"
-        'Return ONLY JSON: {"agent_id": <int>, "confidence": <float 0-1>}'
-    ),
-    "task-decomposer": (
-        "Break this task into executable sub-tasks.\n"
-        "Task: {task_description}\n"
-        "Available agents:\n{available_agents}\n"
-        "Context:\n{context}\n"
-        "Return a JSON array of sub-tasks."
-    ),
-    "quality-assessor": (
-        "Evaluate the quality of this agent output.\n"
-        "Task: {task_description}\n"
-        "Output:\n{output}\n"
-        "Criteria:\n{criteria}\n"
-        "Return JSON quality assessment."
-    ),
-    "nl2sql-generator": (
-        "Convert the following natural language question into a SQL query.\n"
-        "Question: {question}\n"
-        "Schema:\n{schema}\n"
-        "Dialect: {dialect}\n"
-        "Return ONLY the SQL query. Only SELECT queries allowed."
-    ),
-}
+# The process's one registry.
+prompt_registry = PromptRegistry()
 
 
-# Module-level singleton for easy import
-prompt_registry = PromptRegistry.get_instance()
+NO_GIVEN_TEXTS: Mapping[str, str] = MappingProxyType({})
+_given_texts_var: ContextVar[Mapping[str, str]] = ContextVar("given_prompt_texts", default=NO_GIVEN_TEXTS)
+
+
+@contextmanager
+def given_prompt_text(slug: str, text: str) -> Iterator[None]:
+    """For the block, ``live_prompt(slug)`` answers ``text`` in this context and those copied from it.
+
+    A slug with no contract raises ``KeyError``. The registry's cache and every other context are untouched.
+    """
+    get_contract(slug)
+    token = _given_texts_var.set(MappingProxyType({**_given_texts_var.get(), slug: text}))
+    try:
+        yield
+    finally:
+        _given_texts_var.reset(token)
+
+
+NO_PROMPTS_READ: Mapping[str, LivePrompt] = MappingProxyType({})
+_read_prompts_var: ContextVar[Mapping[str, LivePrompt]] = ContextVar("prompts_read_off_loop",
+                                                                     default=NO_PROMPTS_READ)
+
+
+def read_prompts(slugs: Iterable[str]) -> Mapping[str, LivePrompt]:
+    """Each slug's live prompt, read now: a store read on a cache miss, so call it off the event loop."""
+    return MappingProxyType({slug: live_prompt(slug) for slug in slugs})
+
+
+@asynccontextmanager
+async def prompts_read_off_loop(slugs: Iterable[str]) -> AsyncIterator[Mapping[str, LivePrompt]]:
+    """Read ``slugs`` in a worker thread; for the block, ``live_prompt`` answers each from that read.
+
+    The one way an async path that builds a prompt with synchronous code reads its stored prompts (AGENTS.md:
+    no blocking work on the event loop): the build that follows on the event loop makes no store read, even when
+    the cache's life ends, or a change clears it, between the read and the build. Each answer is noted as a read
+    in the caller's scope, as a cache hit is. A slug with no contract raises ``KeyError`` from the read.
+    """
+    read = await asyncio.to_thread(read_prompts, tuple(slugs))
+    token = _read_prompts_var.set(MappingProxyType({**_read_prompts_var.get(), **read}))
+    try:
+        yield read
+    finally:
+        _read_prompts_var.reset(token)
+
+
+def live_prompt(slug: str) -> LivePrompt:
+    """The text a call site sends for the stored prompt ``slug``, with the version that served it.
+
+    Inside ``given_prompt_text(slug, ...)`` it is the given text, version ``None``, and no read is noted. Inside
+    ``prompts_read_off_loop`` naming ``slug`` it is what that block read, with no store read.
+    """
+    given = _given_texts_var.get().get(slug)
+    if given is not None:
+        return LivePrompt(slug=slug, text=given, version=None)
+    already = _read_prompts_var.get().get(slug)
+    if already is not None:
+        _reads_in_scope().note(already.slug, already.version)
+        return already
+    return prompt_registry.live(slug)

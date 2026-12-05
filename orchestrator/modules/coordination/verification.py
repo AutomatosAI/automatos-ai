@@ -15,6 +15,7 @@ Source: PRD-103 (Verification Quality)
         PRD-82A Section 5 (cross-model principle)
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -24,6 +25,7 @@ from uuid import UUID
 
 from config import Config
 from core.llm import create_llm_manager
+from core.services.prompt_registry import live_prompt
 from core.utils.exception_telemetry import record_error
 from modules.coordination.deterministic_checks import DeterministicChecker, DeterministicResult
 from modules.coordination.what_was_asked import checked_against_its_brief
@@ -141,23 +143,9 @@ def _select_verifier_model(executor_model: Optional[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# LLM judge prompt
+# LLM judge prompt: the system prompt is the stored prompt "quality-assessor"
+# (PRD-294 §4.2); the JSON shape the parser reads is this user prompt's, code.
 # ---------------------------------------------------------------------------
-
-_VERIFIER_SYSTEM_PROMPT = """\
-You are a quality reviewer for an AI agent platform. Your job is to review \
-a task's output and provide constructive feedback — what's good, what could \
-be improved, and specific suggestions for improvement.
-
-Rules:
-- Score each dimension on a scale of 0.0 to 1.0.
-- Be objective: shorter outputs are not worse if they meet criteria; \
-longer outputs are not better if they don't.
-- Use absolute scoring, not relative comparison.
-- Your feedback is ADVISORY ONLY — it will NOT reject or retry the task.
-- Focus on actionable suggestions: "add X", "clarify Y", "fix Z".
-- Return ONLY a single JSON object (no markdown, no explanation).
-"""
 
 
 def _build_judge_prompt(
@@ -484,8 +472,9 @@ class VerificationService:
             definition_of_done=definition_of_done,
         )
 
+        system_prompt = await asyncio.to_thread(live_prompt, "quality-assessor")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _VERIFIER_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 
@@ -676,9 +665,10 @@ class VerificationService:
         verifier_model = _select_verifier_model(None)  # fallback model
         max_retries = Config.COORDINATOR_MAX_VERIFICATION_RETRIES
 
-        prompt = self._build_consistency_prompt(goal, task_outputs)
+        prompt = self._build_consistency_prompt(goal, task_outputs)  # holds the JSON shape the parser reads
+        system_prompt = await asyncio.to_thread(live_prompt, "mission-consistency")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _CONSISTENCY_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 
@@ -822,31 +812,4 @@ Return ONLY a JSON object with this exact structure:
     }}
   ]
 }}
-"""
-
-
-# ---------------------------------------------------------------------------
-# Consistency verification prompt (PRD-82B US-006)
-# ---------------------------------------------------------------------------
-
-_CONSISTENCY_SYSTEM_PROMPT = """\
-You are a consistency verification judge for an AI agent platform. Your job is \
-to check whether multiple task outputs from the same mission are consistent \
-with each other and collectively satisfy the mission goal.
-
-Check for:
-1. **Contradictions** — Do any outputs contradict each other (conflicting facts, \
-dates, numbers, recommendations)?
-2. **Goal coverage** — Do the outputs collectively address all aspects of the \
-mission goal? Are there significant gaps?
-3. **Redundant duplication** — Is there excessive overlap that indicates wasted \
-effort or copy-paste?
-4. **Logical coherence** — Do the outputs form a coherent narrative when read \
-together? Do later tasks properly build on earlier outputs?
-
-Rules:
-- Score on a scale of 0.0 (completely inconsistent) to 1.0 (perfectly consistent).
-- Set "passed" to true if score >= 0.7 and no high-severity issues exist.
-- Be pragmatic: minor formatting differences or stylistic variations are fine.
-- Return ONLY a single JSON object (no markdown, no explanation outside JSON).
 """

@@ -19,6 +19,8 @@ line points at the team's earlier answers (F305's ``scope: "past_work"``).
 """
 from __future__ import annotations
 
+from core.services.prompt_contracts.auto_chat import AUTO_OWN_FACTS_RULE, REFUSED_WRITE_RULE
+
 BRIEF_HEADING = "## When the brief or the owner says otherwise"
 BRIEF_RULES = (
     f"{BRIEF_HEADING}\n"
@@ -37,13 +39,8 @@ BRIEF_RULES = (
 # F337 (night 10): Auto's counter flyer (PDF 1fc4eef7) said the box posts "October 15th" (the owner's
 # note: Monday 5 October; Auto never read it), "green apple" (red), "a hint of jasmine" (not in the
 # note); its letter to Quay said "our standard payment terms will change" when only Quay's did. The
-# brand kit's rules (consumers/chatbot/brand_turn) give the voice; this gives the facts.
-AUTO_OWN_FACTS_RULE = (
-    "- **Words the owner never gave** — In anything written for their customers (a flyer, a letter, a post, a "
-    "quote), I use only facts the owner gave me or the workspace holds: products, prices, names, dates, terms, "
-    "each exactly as given (one customer's change is theirs, not everyone's). I never add descriptions, tasting "
-    "notes, ingredients, colours or claims of my own. When a fact is missing I look it up, and ask if it isn't there"
-)
+# brand kit's rules (consumers/chatbot/brand_turn) give the voice; this gives the facts. AUTO_OWN_FACTS_RULE
+# is defined beside Auto's stored prompts (core/services/prompt_contracts/auto_chat.py).
 
 # Auto's half (F322 and F327): "You're right, Lantern Kitchen is a great customer!" (chat
 # e95c1b6b; the shop said 82 kg, 28th of 31), and an "account id" and a "lot code" asked
@@ -54,18 +51,16 @@ AUTO_OWN_FACTS_RULE = (
 # PRD-256 US-006 (F108, F132, F266, night 10b): the commonest false claim was a write that was
 # refused, on its arguments or by a gate, then reported as done. One rule, in Auto's prompt
 # (below) and in the tool loop's nudge after a refused write (modules/tools/execution/nudges).
-REFUSED_WRITE_RULE = "A reply after a refused write says the write was refused and why; it never reports it done."
+def auto_owner_rules() -> str:
+    """Auto's rules on the owner's facts: the live text of the stored prompt "auto-owner-rules" (PRD-294 §4.2).
 
-AUTO_OWNER_RULES = (
-    f"- **Reporting a refused write as done** — {REFUSED_WRITE_RULE} I say what refused it and what I need\n"
-    "- **Agreeing with a fact I haven't checked** — When the owner states a figure or a fact about their business, "
-    "I check it in their documents or their system before I agree. If it's wrong, I say so plainly, with the right "
-    "figure and where it comes from. \"Is that right?\" is a question: I check, then answer it\n"
-    "- **Asking the owner for what I can look up** — Account ids, codes, column or parameter names, a date range "
-    "they already gave: I find them with my tools. Their own stock, orders and customers are in their system and "
-    "documents, never on the web\n"
-    "- **Guessing a document's id** — To read a document I pass platform_read_document the file name a search "
-    "result showed (\"wholesale-terms-2026.md\"), never an id I haven't seen in a tool result\n"
-) + AUTO_OWN_FACTS_RULE
+    Read each time a prompt is built, so a version made live on the Prompts screen is in the next one. On a
+    cache miss the registry reads the database: an ``async`` caller runs this on a worker thread.
+    """
+    from core.services.prompt_registry import live_prompt
 
-__all__ = ["AUTO_OWNER_RULES", "AUTO_OWN_FACTS_RULE", "BRIEF_HEADING", "BRIEF_RULES", "REFUSED_WRITE_RULE"]
+    owner_rules = live_prompt("auto-owner-rules")
+    return owner_rules.text
+
+
+__all__ = ["AUTO_OWN_FACTS_RULE", "BRIEF_HEADING", "BRIEF_RULES", "REFUSED_WRITE_RULE", "auto_owner_rules"]

@@ -1,0 +1,243 @@
+"""Changing what a stored prompt sends, with a record (PRD-294 §4.3, §4.4).
+
+* **Save** writes a new draft. Saving never makes a version live. The text is checked first
+  (``prompt_check.refusal_for``): a refused text is never stored.
+* **Make live** takes a draft, **Roll back** any archived version (any earlier one, not only the
+  previous), **Reset to default** saves the contract's ``default`` as a new version and makes it live.
+  Make live of a draft with no finished test run (§4.5) is allowed (D18): its change row has
+  ``without_test`` set and its audit row says ``without_test: true``; after one, the audit row names that
+  run (``test_run_id``).
+  Each wants a reason, runs the same check on the text, and in one transaction archives the live
+  version, makes the chosen one live, writes a ``system_prompt_changes`` row and one ``audit_logs`` row
+  (``services/admin_audit.record``, which commits them together). When the audit row cannot be written
+  the whole change is rolled back (``admin_audit``'s rule for a revocation lift): a prompt never goes
+  live unrecorded, and the version live before stays live. The audit row holds the slug, the two
+  version numbers and the reason; never the text.
+* One live version per prompt is held by the database (``ONE_LIVE_INDEX``); a change that loses a race
+  to another is refused, changing nothing.
+* **Delete** removes a draft only: archived versions are history. A draft whose test run is queued or
+  running is refused (409) until the run ends.
+
+After a change commits, this process's registry forgets the slug (``prompt_registry.clear_cache``); every
+other process reads it again within ``PROMPT_CACHE_SECONDS``.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Mapping, Optional, Tuple
+from uuid import UUID
+
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from core.models.system_prompts import (
+    CHANGE_MAKE_LIVE,
+    CHANGE_RESET,
+    CHANGE_ROLL_BACK,
+    VERSION_ARCHIVED,
+    VERSION_DRAFT,
+    VERSION_LIVE,
+    SystemPrompt,
+    SystemPromptChange,
+    SystemPromptVersion,
+)
+from core.services import prompt_registry
+from core.services.prompt_check import NOT_READ, refusal_for
+from core.services.prompt_contracts import CONTRACTS
+from core.services.prompt_run_reads import close_stopped_runs, draft_is_being_tested, finished_run
+from services import admin_audit
+
+logger = logging.getLogger(__name__)
+
+NOT_FOUND, CONFLICT, UNPROCESSABLE, UNAVAILABLE = 404, 409, 422, 503
+
+AUDIT_ACTIONS = {
+    CHANGE_MAKE_LIVE: "prompts:make_live",
+    CHANGE_ROLL_BACK: "prompts:roll_back",
+    CHANGE_RESET: "prompts:reset",
+}
+AUDIT_RESOURCE = "system_prompt"
+# What Make live's audit row says of the draft's test (D18): made live without a finished test run, or after one.
+WITHOUT_TEST, TEST_RUN_ID = "without_test", "test_run_id"
+
+PROMPT_NOT_FOUND = "Prompt not found."
+VERSION_NOT_FOUND = "Version not found."
+ONLY_A_DRAFT_GOES_LIVE = "Only a draft can be made live. To return to an earlier version, roll back to it."
+ONLY_AN_EARLIER_VERSION = "Roll back returns to an earlier version: this one is live, or still a draft."
+ONLY_A_DRAFT_IS_DELETED = "Only a draft can be deleted. Live and archived versions are the prompt's history."
+DRAFT_BEING_TESTED = "This draft is being tested, so it cannot be deleted until its test run ends."
+CONCURRENT_CHANGE = "Someone changed this prompt at the same moment. Reload and try again."
+CHANGE_NOT_RECORDED = "Nothing was changed: the change could not be recorded. Try again."
+
+
+class PromptChangeRefused(Exception):
+    """A change that was not made, with the status and the sentence the route answers."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+def find_prompt(db: Session, prompt_id: UUID, *, lock: bool = False) -> SystemPrompt:
+    """The prompt ``prompt_id``, locked for the change when ``lock``; 404 when there is none."""
+    query = db.query(SystemPrompt).filter(SystemPrompt.id == prompt_id)
+    prompt = (query.with_for_update() if lock else query).first()
+    if prompt is None:
+        raise PromptChangeRefused(NOT_FOUND, PROMPT_NOT_FOUND)
+    return prompt
+
+
+def find_version(db: Session, prompt_id: UUID, version_id: UUID) -> SystemPromptVersion:
+    """Version ``version_id`` of prompt ``prompt_id``; 404 when it is not one of its versions."""
+    version = (db.query(SystemPromptVersion)
+               .filter(SystemPromptVersion.id == version_id, SystemPromptVersion.prompt_id == prompt_id)
+               .first())
+    if version is None:
+        raise PromptChangeRefused(NOT_FOUND, VERSION_NOT_FOUND)
+    return version
+
+
+def live_version(db: Session, prompt_id: UUID) -> Optional[SystemPromptVersion]:
+    """The prompt's live version, or None."""
+    return (db.query(SystemPromptVersion)
+            .filter(SystemPromptVersion.prompt_id == prompt_id, SystemPromptVersion.status == VERSION_LIVE)
+            .first())
+
+
+def _checked(slug: str, text: str) -> None:
+    refusal = refusal_for(slug, text)
+    if refusal is not None:
+        raise PromptChangeRefused(UNPROCESSABLE, refusal)
+
+
+def _add_version(db: Session, prompt: SystemPrompt, content: str, change_note: Optional[str],
+                 author: str) -> SystemPromptVersion:
+    highest = (db.query(func.max(SystemPromptVersion.version_number))
+               .filter(SystemPromptVersion.prompt_id == prompt.id).scalar())
+    version = SystemPromptVersion(prompt_id=prompt.id, version_number=(highest or 0) + 1, content=content,
+                                  change_note=change_note, status=VERSION_DRAFT, created_by=author)
+    db.add(version)
+    db.flush()
+    return version
+
+
+def save_draft(db: Session, prompt_id: UUID, content: str, change_note: Optional[str],
+               user_id: int) -> SystemPromptVersion:
+    """A new draft of the prompt, checked first; nothing is stored when the text is refused."""
+    prompt = find_prompt(db, prompt_id, lock=True)
+    _checked(prompt.slug, content)
+    try:
+        version = _add_version(db, prompt, content, change_note, str(user_id))
+        db.commit()
+    except IntegrityError as clash:
+        db.rollback()
+        raise PromptChangeRefused(CONFLICT, CONCURRENT_CHANGE) from clash
+    db.refresh(version)
+    return version
+
+
+def _swap_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, action: str, reason: str,
+               who: admin_audit.AdminRequest, without_test: bool) -> Tuple[Optional[int], int]:
+    """Archive the live version, make ``target`` live and add the change row, unflushed past the index."""
+    before = live_version(db, prompt.id)
+    from_version = before.version_number if before is not None else None
+    (db.query(SystemPromptVersion)
+     .filter(SystemPromptVersion.prompt_id == prompt.id, SystemPromptVersion.status == VERSION_LIVE)
+     .update({SystemPromptVersion.status: VERSION_ARCHIVED}, synchronize_session=False))
+    (db.query(SystemPromptVersion).filter(SystemPromptVersion.id == target.id)
+     .update({SystemPromptVersion.status: VERSION_LIVE}, synchronize_session=False))
+    db.add(SystemPromptChange(prompt_id=prompt.id, to_version=target.version_number, from_version=from_version,
+                              action=action, reason=reason, made_by=who.user_id, without_test=without_test))
+    db.flush()
+    return from_version, target.version_number
+
+
+def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, action: str, reason: str,
+             who: admin_audit.AdminRequest, test: Optional[Mapping[str, Any]] = None) -> SystemPromptVersion:
+    """Make ``target`` live with its change row and audit row, all committed together, or nothing.
+
+    ``test`` (Make live only) is what the record says of the draft's test: ``without_test`` and the finished
+    run it was made live after (``test_run_id``), in the audit row's details; ``without_test`` on the change row.
+    """
+    _checked(prompt.slug, target.content)
+    slug, target_id = prompt.slug, target.id
+    without_test = bool((test or {}).get(WITHOUT_TEST))
+    try:
+        from_version, to_version = _swap_live(db, prompt, target, action, reason, who, without_test)
+    except IntegrityError as clash:
+        db.rollback()
+        raise PromptChangeRefused(CONFLICT, CONCURRENT_CHANGE) from clash
+    details = {"slug": slug, "from_version": from_version, "to_version": to_version, "reason": reason, **(test or {})}
+    entry = admin_audit.record(db, who, action=AUDIT_ACTIONS[action], resource_type=AUDIT_RESOURCE,
+                               resource_id=prompt.id, details=details)
+    if entry is None:
+        logger.error("Prompt %s: version %s was not made live, the change could not be recorded", slug, to_version)
+        raise PromptChangeRefused(UNAVAILABLE, CHANGE_NOT_RECORDED)
+    prompt_registry.prompt_registry.clear_cache(slug)
+    logger.info("Prompt %s: version %s made live (%s) by users.id=%s", slug, to_version, action, who.user_id)
+    return db.query(SystemPromptVersion).filter(SystemPromptVersion.id == target_id).one()
+
+
+def _test_record(db: Session, version_id: UUID) -> Mapping[str, Any]:
+    """What Make live records of the draft's test (D18): its latest finished run, or that it had none."""
+    run = finished_run(db, version_id)
+    return {WITHOUT_TEST: run is None, TEST_RUN_ID: str(run.id) if run is not None else None}
+
+
+def make_live(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
+              who: admin_audit.AdminRequest) -> SystemPromptVersion:
+    """Make a draft live. A draft with no finished test run still goes live, with its reason (D18), and the
+    change row and the audit row say it was made live without a test."""
+    prompt = find_prompt(db, prompt_id, lock=True)
+    target = find_version(db, prompt_id, version_id)
+    if target.status != VERSION_DRAFT:
+        raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_GOES_LIVE)
+    return _go_live(db, prompt, target, CHANGE_MAKE_LIVE, reason, who, _test_record(db, version_id))
+
+
+def roll_back(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
+              who: admin_audit.AdminRequest) -> SystemPromptVersion:
+    """Make an archived version live again: any earlier version, not only the previous one."""
+    prompt = find_prompt(db, prompt_id, lock=True)
+    target = find_version(db, prompt_id, version_id)
+    if target.status != VERSION_ARCHIVED:
+        raise PromptChangeRefused(CONFLICT, ONLY_AN_EARLIER_VERSION)
+    return _go_live(db, prompt, target, CHANGE_ROLL_BACK, reason, who)
+
+
+def reset_to_default(db: Session, prompt_id: UUID, reason: str,
+                     who: admin_audit.AdminRequest) -> SystemPromptVersion:
+    """Save the contract's default as a new version and make it live, in one transaction."""
+    prompt = find_prompt(db, prompt_id, lock=True)
+    contract = CONTRACTS.get(prompt.slug)
+    if contract is None:
+        raise PromptChangeRefused(UNPROCESSABLE, NOT_READ)
+    try:
+        target = _add_version(db, prompt, contract.default, reason, str(who.user_id))
+    except IntegrityError as clash:
+        db.rollback()
+        raise PromptChangeRefused(CONFLICT, CONCURRENT_CHANGE) from clash
+    return _go_live(db, prompt, target, CHANGE_RESET, reason, who)
+
+
+def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
+    """Delete a draft. A live or archived version is history and stays; a draft with a run queued or running
+    stays until the run ends (deleting it would take the run's row with it while the runner still calls
+    models). Runs that stopped are closed first; a start takes the same prompt lock, so none begins meanwhile."""
+    close_stopped_runs(db, prompt_id)
+    find_prompt(db, prompt_id, lock=True)
+    version = find_version(db, prompt_id, version_id)
+    if version.status != VERSION_DRAFT:
+        raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_IS_DELETED)
+    if draft_is_being_tested(db, version_id):
+        raise PromptChangeRefused(CONFLICT, DRAFT_BEING_TESTED)
+    db.delete(version)
+    db.commit()
+
+
+__all__ = [
+    "DRAFT_BEING_TESTED", "AUDIT_ACTIONS", "AUDIT_RESOURCE", "TEST_RUN_ID", "WITHOUT_TEST", "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
+    "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
+]

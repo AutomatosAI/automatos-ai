@@ -1,5 +1,5 @@
 {
-  "route_count": 1100,
+  "route_count": 1111,
   "routes": [
     {
       "method": "GET",
@@ -138,8 +138,52 @@
       "path": "/api/admin/prompts/{prompt_id}"
     },
     {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/changes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/compare"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/reset"
+    },
+    {
       "method": "POST",
       "path": "/api/admin/prompts/{prompt_id}/rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/estimate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/{run_id}"
     },
     {
       "method": "GET",

@@ -204,10 +204,20 @@ def _prepare_agent(db: Session, record: RunRecord, hb_config: Dict[str, Any],
                  llm=heartbeat_llm(workspace_id, agent_id))
 
 
+async def check_in_context(db: Session, agent: Any, workspace_id: Any, task: str, llm: Any) -> Any:
+    """A check-in's built context: the ``check_in`` mode with ``task`` as its task, sized by ``llm``'s own route
+    (PRD-285 §5.4). Its system prompt and tools are the turn's; the start message follows them."""
+    from modules.context import ContextMode, ContextService
+
+    return await ContextService(db).build_context(
+        mode=ContextMode.CHECK_IN, agent=agent, workspace_id=str(workspace_id), task_description=task,
+        model_id=getattr(getattr(llm, "config", None), "model", None), llm_manager=llm,
+    )
+
+
 async def _converse(db: Session, plan: _Plan, now: datetime) -> LoopResult:
     """Build the check-in's context and run its turn, as one ask in the ``check_in`` lane."""
     from core.llm.usage_context import usage_scope
-    from modules.context import ContextMode, ContextService
     from services.credits.asks import ask_scope
 
     record = plan.record
@@ -216,11 +226,7 @@ async def _converse(db: Session, plan: _Plan, now: datetime) -> LoopResult:
                     inherit=False),
         ask_scope(CHECK_IN_PURPOSE, workspace_id=record.workspace_id, background=True, new=True),
     ):
-        context = await ContextService(db).build_context(
-            mode=ContextMode.CHECK_IN, agent=plan.agent, workspace_id=str(record.workspace_id),
-            task_description=plan.task, model_id=getattr(getattr(plan.llm, "config", None), "model", None),
-            llm_manager=plan.llm,  # PRD-285 §5.4: sized by the call's own route
-        )
+        context = await check_in_context(db, plan.agent, record.workspace_id, plan.task, plan.llm)
         spec = LoopSpec(run_id=record.run_id, workspace_id=record.workspace_id, agent_id=record.agent_id,
                         system_prompt=context.system_prompt, start_message=start_message(now),
                         tools=tuple(context.tools or ()), reads=plan.reads)

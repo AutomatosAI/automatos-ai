@@ -730,12 +730,14 @@ class LLMManager:
         PRD-265: the row is written under its charge class (customer work or
         absorbed overhead, ``services.credits.classification``) for the meter."""
         try:
+            from core.services.prompt_registry import take_prompt_versions
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
             from .usage_tracker import UsageTracker, calling_workspace
 
             scope = current_usage_scope()
+            prompt_versions = take_prompt_versions()  # PRD-294 §4.4: taken here, on the caller's context
             ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
@@ -748,11 +750,9 @@ class LLMManager:
                     output_tokens=counts.output_tokens,
                     agent_id=self._tracking_ctx.get("agent_id") or scope.get("agent_id"),
                     execution_id=scope.get("execution_id") or self._tracking_ctx.get("execution_id"),
-                    request_type=(
-                        scope.get("request_type")
-                        or self._tracking_ctx.get("request_type")
-                        or self.service_name
-                    ),
+                    request_type=(scope.get("request_type") or self._tracking_ctx.get("request_type")
+                                  or self.service_name),
+                    prompt_versions=prompt_versions,
                     latency_ms=latency_ms,
                     status=status,
                     is_byok=self._tracking_ctx.get("is_byok", False),

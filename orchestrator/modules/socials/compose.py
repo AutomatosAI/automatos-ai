@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.social_cuts import schema_for_length
+from core.services.prompt_registry import live_prompt
 from core.social_templates import resolve_variables
 from modules.socials import compose_checks, compose_facts
 from modules.socials.copy_limits import limits_for
@@ -191,6 +192,7 @@ class ComposeContext:
 
 
 # ── the prompt ──────────────────────────────────────────────────────────────
+# The opening and the answer shape are code; the instructions after them are the stored prompt.
 _ANSWER_SHAPE = {
     "title": "a short working title",
     "copy": {"base": "the text every channel starts from", "channels": {"<toolkit>": "that channel's text"}},
@@ -231,14 +233,15 @@ def _turn_notes(ctx: ComposeContext) -> List[str]:
     return [note for wanted, note in notes if wanted]
 
 
-def _system(ctx: ComposeContext) -> str:
+def _system(ctx: ComposeContext, text: Optional[str] = None) -> str:
+    """The system prompt: the opening and answer shape (code), then the stored prompt "socials-compose" as it
+    is live now (PRD-294 §4.2), or ``text`` when given (a prompt test's draft, §4.5), then the notes. Reads the
+    store on a cache miss: build it off the event loop."""
+    instructions = live_prompt("socials-compose").text if text is None else text
     parts = [
         "You draft social media posts for this workspace. Answer with ONE JSON object only, shaped:",
         json.dumps(_ANSWER_SHAPE),
-        "Write every channel listed a text of its own within its limits. Choose a template from the list "
-        "and give each of its variables a value that fits its schema. A variable marked claim is a fact: "
-        "bind it to one of the candidate sources by kind and ref, or leave it out of sources. Never invent "
-        "a source, a URL or a number. Follow the brand voice: use its tone and never its banned phrases.",
+        instructions,
         FACTS_NOTE,
         HANDLE_NOTE,
         WEBSITE_NOTE,
@@ -453,7 +456,7 @@ async def propose(ctx: ComposeContext, llm_factory: Callable[[], Any], timeout: 
     for again when it holds a placeholder (F378), and follow-ups for the template's required
     variables the answer left empty; what is still missing is asked of the owner (``questions``)."""
     llm = llm_factory()
-    messages = build_messages(ctx)
+    messages = await asyncio.to_thread(build_messages, ctx)  # the stored prompt's read stays off the loop
     deadline = _now() + timeout * PROPOSE_BUDGET_CALLS  # F378: every follow-up fits in this
     for attempt in range(ATTEMPTS):
         raw = await _ask(llm, messages, timeout)

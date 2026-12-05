@@ -120,6 +120,22 @@ def _reset_theme_boot_files():
 
 
 @pytest.fixture(autouse=True)
+def _reset_stored_prompt_cache():
+    """PRD-294: a stored prompt's live text is kept in memory for seconds
+    (core/services/prompt_registry.py), so no test may send another test's saved
+    text. Like the caches above, only a module already imported."""
+    def _reset():
+        registry = getattr(sys.modules.get("core.services.prompt_registry"), "prompt_registry", None)
+        clear = getattr(registry, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+    _reset()
+    yield
+    _reset()
+
+
+@pytest.fixture(autouse=True)
 def _reset_setting_values():
     """PRD-293: an install-wide setting's stored row is kept in memory for seconds
     (core/settings_register/resolver.py), so no test may read another test's row.

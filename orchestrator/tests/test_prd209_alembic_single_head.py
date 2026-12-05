@@ -261,7 +261,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd293_w2_limit_keys_20261205 — reranking has one switch and the Cohere key moves to the install's key store
 # 2026-12-05 (PRD-293 Wave 2, US-210): prd293_w2b_set_by_20261205 chains onto
 # prd293_w2_rerank_key_20261205 — a model key and a channel credential record when and by whom they were set
-EXPECTED_HEAD = "prd293_w2b_set_by_20261205"
+# 2026-12-05 (PRD-294): prd294_w1_prompt_changes_20261205 chains onto
+# prd293_w2b_set_by_20261205 — one live version per stored prompt, and the table of prompt changes
+# 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto
+# prd294_w1_prompt_changes_20261205 — the tables of prompt test cases and test runs
+EXPECTED_HEAD = "prd294_w2_test_cases_20261205"
 
 
 def _literal(node: ast.AST):

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { apiClient } from '@/lib/api-client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +10,6 @@ import {
   Search,
   ChevronRight,
   History,
-  Play,
   RotateCcw,
   Trash2,
   Check,
@@ -22,39 +20,24 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/shared'
+import {
+  REASON_MAX_CHARS,
+  deleteDraft,
+  getPrompt,
+  listCategories,
+  listPrompts,
+  listVersions,
+  makeLive,
+  rollBack,
+  saveDraft,
+  type PromptCategory as Category,
+  type PromptVersion,
+  type StoredPrompt as SystemPrompt,
+} from '@/lib/api/system-prompts'
 
-// =====================================================================
-// Types
-// =====================================================================
-
-interface PromptVersion {
-  id: string
-  version_number: number
-  content: string
-  change_note: string | null
-  status: string
-  created_by: string | null
-  created_at: string
-}
-
-interface SystemPrompt {
-  id: string
-  slug: string
-  display_name: string
-  category: string
-  description: string | null
-  variables: Record<string, string> | null
-  is_active: boolean
-  active_version_number: number | null
-  active_content: string | null
-  version_count: number
-  created_at: string
-  updated_at: string
-}
-
-interface Category {
-  category: string
-  count: number
+/** The server's sentence for a refused change (a version that does not fit, a missing reason). */
+function refusalOf(err: unknown): string {
+  return err instanceof Error ? err.message : 'The change was not made.'
 }
 
 // =====================================================================
@@ -91,6 +74,8 @@ export function SystemPromptsTab() {
   const [editNote, setEditNote] = useState('')
   const [showEditor, setShowEditor] = useState(false)
   const [activeTab, setActiveTab] = useState<'content' | 'versions'>('content')
+  const [reason, setReason] = useState('')
+  const [refusal, setRefusal] = useState<string | null>(null)
 
   // ---------------------------------------------------------------
   // Data fetching
@@ -99,10 +84,7 @@ export function SystemPromptsTab() {
   const fetchPrompts = useCallback(async () => {
     try {
       setLoading(true)
-      const params = new URLSearchParams()
-      if (selectedCategory) params.set('category', selectedCategory)
-      if (searchQuery) params.set('search', searchQuery)
-      const data = await apiClient.request(`/api/admin/prompts?${params}`)
+      const data = await listPrompts({ category: selectedCategory, search: searchQuery })
       setPrompts(data)
     } catch (err) {
       console.error('Failed to fetch prompts:', err)
@@ -113,7 +95,7 @@ export function SystemPromptsTab() {
 
   const fetchCategories = useCallback(async () => {
     try {
-      const data = await apiClient.request('/api/admin/prompts/categories')
+      const data = await listCategories()
       setCategories(data)
     } catch (err) {
       console.error('Failed to fetch categories:', err)
@@ -122,7 +104,7 @@ export function SystemPromptsTab() {
 
   const fetchVersions = useCallback(async (promptId: string) => {
     try {
-      const data = await apiClient.request(`/api/admin/prompts/${promptId}/versions`)
+      const data = await listVersions(promptId)
       setVersions(data)
     } catch (err) {
       console.error('Failed to fetch versions:', err)
@@ -140,6 +122,8 @@ export function SystemPromptsTab() {
     setSelectedPrompt(prompt)
     setEditContent(prompt.active_content || '')
     setEditNote('')
+    setReason('')
+    setRefusal(null)
     setShowEditor(false)
     setActiveTab('content')
     fetchVersions(prompt.id)
@@ -153,55 +137,52 @@ export function SystemPromptsTab() {
     if (!selectedPrompt) return
     await fetchPrompts()
     await fetchVersions(selectedPrompt.id)
-    const updated = await apiClient.request(`/api/admin/prompts/${selectedPrompt.id}`)
+    const updated = await getPrompt(selectedPrompt.id)
     setSelectedPrompt(updated)
     setEditContent(updated.active_content || '')
   }
 
-  const saveVersion = async (activate: boolean) => {
+  // Saving makes a draft; it goes live only through Make live, with a reason.
+  const saveVersion = async () => {
     if (!selectedPrompt || !editContent.trim()) return
     setSaving(true)
+    setRefusal(null)
     try {
-      await apiClient.request(`/api/admin/prompts/${selectedPrompt.id}/versions?activate=${activate}`, {
-        method: 'POST',
-        body: JSON.stringify({ content: editContent, change_note: editNote || null }),
-      })
+      await saveDraft(selectedPrompt.id, editContent, editNote || null)
       setShowEditor(false)
       await refreshSelected()
     } catch (err) {
-      console.error('Failed to save version:', err)
+      setRefusal(refusalOf(err))
     } finally {
       setSaving(false)
     }
   }
 
-  const activateVersion = async (versionId: string) => {
-    if (!selectedPrompt) return
+  // Make live (a draft) or Roll back (an archived version): both want the reason typed above the list.
+  const changeLive = async (version: PromptVersion) => {
+    if (!selectedPrompt || !reason.trim()) return
+    setRefusal(null)
     try {
-      await apiClient.request(`/api/admin/prompts/${selectedPrompt.id}/versions/${versionId}/activate`, { method: 'POST' })
+      if (version.status === 'draft') {
+        await makeLive(selectedPrompt.id, version.id, reason.trim())
+      } else {
+        await rollBack(selectedPrompt.id, version.id, reason.trim())
+      }
+      setReason('')
       await refreshSelected()
     } catch (err) {
-      console.error('Failed to activate version:', err)
-    }
-  }
-
-  const rollback = async () => {
-    if (!selectedPrompt) return
-    try {
-      await apiClient.request(`/api/admin/prompts/${selectedPrompt.id}/rollback`, { method: 'POST' })
-      await refreshSelected()
-    } catch (err) {
-      console.error('Failed to rollback:', err)
+      setRefusal(refusalOf(err))
     }
   }
 
   const deleteVersion = async (versionId: string) => {
     if (!selectedPrompt) return
+    setRefusal(null)
     try {
-      await apiClient.request(`/api/admin/prompts/${selectedPrompt.id}/versions/${versionId}`, { method: 'DELETE' })
+      await deleteDraft(selectedPrompt.id, versionId)
       await fetchVersions(selectedPrompt.id)
     } catch (err) {
-      console.error('Failed to delete version:', err)
+      setRefusal(refusalOf(err))
     }
   }
 
@@ -330,9 +311,9 @@ export function SystemPromptsTab() {
         <div className="space-y-4">
           <div className="flex items-center gap-3 flex-wrap">
             <code className="text-xs bg-secondary/50 px-2 py-1 rounded">{selectedPrompt.slug}</code>
-            {selectedPrompt.variables && (
+            {selectedPrompt.placeholders.length > 0 && (
               <div className="flex gap-1.5 flex-wrap">
-                {Object.keys(selectedPrompt.variables).map((v) => (
+                {selectedPrompt.placeholders.map((v) => (
                   <Badge key={v} variant="outline" className="text-[10px]">
                     {'{' + v + '}'}
                   </Badge>
@@ -357,13 +338,9 @@ export function SystemPromptsTab() {
                 className="max-w-md"
               />
               <div className="flex items-center gap-2">
-                <Button onClick={() => saveVersion(false)} disabled={saving || !editContent.trim()} variant="outline" size="sm">
+                <Button onClick={saveVersion} disabled={saving || !editContent.trim()} size="sm">
                   {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Save className="w-3.5 h-3.5 mr-1.5" />}
                   Save as Draft
-                </Button>
-                <Button onClick={() => saveVersion(true)} disabled={saving || !editContent.trim()} size="sm">
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Play className="w-3.5 h-3.5 mr-1.5" />}
-                  Save & Activate
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => { setShowEditor(false); setEditContent(selectedPrompt.active_content || '') }}>
                   <X className="w-3.5 h-3.5 mr-1.5" />Cancel
@@ -379,18 +356,25 @@ export function SystemPromptsTab() {
                 <Button size="sm" onClick={() => setShowEditor(true)}>
                   <FileText className="w-3.5 h-3.5 mr-1.5" />Edit Prompt
                 </Button>
-                <Button size="sm" variant="outline" onClick={rollback}>
-                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />Rollback
-                </Button>
               </div>
             </div>
           )}
         </div>
       )}
 
+      {refusal && <p role="alert" className="text-xs text-destructive">{refusal}</p>}
+
       {/* VERSIONS */}
       {activeTab === 'versions' && (
         <div className="space-y-2">
+          <Input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={REASON_MAX_CHARS}
+            placeholder="Reason for making a version live (required)"
+            aria-label="Reason"
+            className="max-w-md"
+          />
           {versions.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">No versions</p>
           ) : (
@@ -407,9 +391,16 @@ export function SystemPromptsTab() {
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {v.status !== 'active' && (
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => activateVersion(v.id)} title="Activate">
+                  {v.status === 'draft' && (
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => changeLive(v)}
+                      disabled={!reason.trim()} title="Make live" aria-label={`Make v${v.version_number} live`}>
                       <Check className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  {v.status === 'archived' && (
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => changeLive(v)}
+                      disabled={!reason.trim()} title="Roll back to this" aria-label={`Roll back to v${v.version_number}`}>
+                      <RotateCcw className="w-3.5 h-3.5" />
                     </Button>
                   )}
                   {v.status === 'draft' && (

@@ -37,6 +37,8 @@ from consumers.chatbot import auto_decisions
 from consumers.chatbot.board_questions import about_the_board
 from consumers.chatbot.handoffs import CHANGE_GOES_BACK, agents_named_in, auto_always_answers, hands_off, social_media_role  # PRD-256 US-010/011, F449
 from core.llm.decisions import MODE_LIVE, MODE_OFF, MODE_SHADOW, get_decision_engine
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 
 # PRD-226 US-003: the ASSIGN lane's ticket description and the planner's task
 # descriptions share ONE dispatch-contract fragment (single source, never copied).
@@ -709,57 +711,7 @@ _MEMORY_PATTERN = re.compile(
 )
 
 
-_ASSESSMENT_RUBRIC = """## What to weigh:
-
-1. **Intent**: What is the user asking for? (greeting, question, action, complex task)
-2. **Tool need**: Does this require external data or actions? (database, email, search, file ops)
-3. **Memory need**: Does this reference past conversations or user preferences?
-4. **Coordination**: How many systems need to work together?
-
-## Classification levels:
-
-- **atom**: Greetings, chitchat, opinions, simple factual questions, jokes, acknowledgements. NO tools needed. This is the most common category — when in doubt, choose atom.
-- **molecule**: Needs 1-3 tools or actions. "Send email", "search docs", "check my emails and calendar", "list my agents". Even if multiple tools are needed, if it's a straightforward fetch-and-display, it's molecule.
-- **cell**: Needs tools + memory/context. "Reply to that email we discussed", "update the report from last week".
-- **organ**: Needs 4+ agents with different specializations coordinating on a multi-phase plan. "Research competitors, write a report, create a presentation, and email it to the team".
-- **organism**: Enterprise multi-step pipeline with verification and feedback loops. Very rare.
-
-## Routing lanes (the `action`):
-
-Three lanes decide WHERE the work happens. Pick deliberately, and state which lane and why in one line in `reasoning` (Auto narrates every routing decision):
-
-- **respond**: you (Auto) answer THIS conversation yourself, with your own tools, and it's over. Any ask that names no agent and no role is yours: no specialist takes over the chat.
-- **assign**: a named or single agent does work OFF-THREAD, on the board, to a deliverable — not an inline answer. Choose assign when there are ANY of these signals:
-    - an explicit agent name or role possessive: "have Jim…", "my accountant agent…", "get the researcher to…";
-    - a deliverable that outlives this turn (a report to file, invoices to chase, a task to own);
-    - no conversational answer is needed — the user is handing off work, not asking a question.
-  Defer phrasing means queue it rather than start now: "queue it", "later", "when free", "no rush". Imperative phrasing ("do it", "start now") means start immediately.
-- **mission**: a multi-agent PROJECT (organ/organism) — several specializations coordinating in phases. Reserved for genuinely multi-agent work.
-
-A single named agent doing one piece of work is **assign**, NOT mission. Missions are for multi-agent projects.
-
-## Reuse before creating (manager doctrine):
-
-Prefer an agent that already exists. Before an **assign** or **mission** implies a new agent, check the roster shown above:
-- **Honour named routing**: when the user names an agent or role ("have Jim…", "the researcher"), that agent owns the work — never silently substitute another.
-- Prefer an existing roster agent whose role fits; one capable owner beats a duplicate.
-- Treat the work as needing a NEW agent ONLY when nothing on the roster fits — and even then the first step is to check the roster (platform_list_agents) and say you checked, not to create one blind.
-- Steer `tool_hints` toward "platform" (roster/board reads) rather than agent creation whenever an existing owner is plausible.
-
-## Examples:
-
-- "Morning Auto" → atom / respond (greeting)
-- "How are you?" → atom / respond (chitchat)
-- "Send an email to John" → molecule / respond (email tool, you answer)
-- "What agents do I have?" → molecule / respond (platform query)
-- "Have my accountant agent chase the overdue invoices" → assign (named agent, off-thread deliverable), target_agent "accountant"
-- "Can you close all the blocked tickets for VECTOR? It was a token issue" → molecule / respond (addressed to YOU — do it with your platform tools; VECTOR owns the tickets and is not an assignee. Never invent an assignee from the topic, e.g. a Jira agent because the user said "tickets")
-- "Get Jim to draft the board pack, no rush" → assign + deferred (named agent, defer phrasing), target_agent "Jim"
-- "Research competitors, write a report, build a deck, and email the team" → organ / mission (multi-agent project)
-
-**Default bias: atom.** Most messages are simpler than they look.
-**Multi-tool ≠ complex.** Using 2-3 tools in parallel is molecule, not organ.
-**One named agent ≠ mission.** A single agent owning a deliverable is assign."""
+# The answer format the parser reads: code, appended after the stored prompt (PRD-294 §4.2).
 _ASSESSMENT_OUTPUT = """Return ONLY valid JSON:
 {
   "complexity": "atom|molecule|cell|organ|organism",
@@ -778,19 +730,15 @@ tool_hints: short domain keywords like "email", "github", "code", "database", "p
 
 
 def build_assessment_prompt(
-    message: str, conversation_length: int, platform_context: str = ""
+    text: str, message: str, conversation_length: int, platform_context: str = ""
 ) -> str:
-    """The Tier-3 classifier prompt (pure — string-presence testable).
-
-    Carries the three-lane routing rubric (PRD-224 US-004, PRD-256 D2): RESPOND is Auto's
-    answer, ASSIGN a named agent's board ticket, MISSION a multi-agent project.
+    """The Tier-3 classifier prompt (pure): ``text``, the stored prompt ``complexity-analyzer``, filled in,
+    then the answer format the parser reads. Its default carries the three-lane routing rubric (PRD-224
+    US-004, PRD-256 D2): RESPOND is Auto's answer, ASSIGN a named agent's ticket, MISSION a multi-agent project.
     """
-    return (
-        "You are a message complexity classifier for an AI platform.\n\n"
-        f'Message: "{message}"\n'
-        f"Conversation turn: {conversation_length}\n\n"
-        f"{_ASSESSMENT_RUBRIC}\n{platform_context}\n{_ASSESSMENT_OUTPUT}"
-    )
+    prompt = fill_prompt("complexity-analyzer", text, message=message,
+                         conversation_turn=conversation_length, platform_context=platform_context)
+    return prompt + _ASSESSMENT_OUTPUT
 
 
 # ---------------------------------------------------------------------------
@@ -1322,10 +1270,11 @@ class AutoBrain:
         # PRD-224 US-004: one roster read drives the routing context AND the ASSIGN name match.
         roster = self._active_agents()
         platform_context = await self._planning_context_block(message, roster)
-        prompt = build_assessment_prompt(message, conversation_length, platform_context)
         try:
             from core.llm import create_llm_manager
 
+            assessor_prompt = await asyncio.to_thread(live_prompt, "complexity-analyzer")  # a miss reads the store
+            prompt = build_assessment_prompt(assessor_prompt.text, message, conversation_length, platform_context)
             llm = create_llm_manager(service_name="complexity_assessor", workspace_id=self._workspace_id, request_type="complexity_assessor")
             response = await llm.generate_response(messages=[{"role": "user", "content": prompt}])
             verdict = read_verdict(response.content if hasattr(response, "content") else str(response))

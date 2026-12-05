@@ -48,12 +48,14 @@ class LeaderSeeds:
 
 
 def _seed_system_prompts() -> None:
-    """New prompts may ship with code changes."""
+    """New prompts may ship with code changes; then their starter test cases, which need the prompts' rows."""
     from core.database.database import get_db_session
+    from core.seeds.seed_prompt_test_cases import seed_prompt_test_cases
     from core.seeds.seed_system_prompts import seed_system_prompts
 
     with get_db_session() as db:
         seed_system_prompts(db)
+        seed_prompt_test_cases(db)
 
 
 def _seed_system_settings() -> None:

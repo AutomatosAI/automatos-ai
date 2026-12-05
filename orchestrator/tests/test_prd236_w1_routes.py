@@ -550,7 +550,13 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-05 (PRD-293 Wave 2, US-210): prd293_w2b_set_by_20261205 chains onto that revision — a model key and a channel credential record when and by whom they were set; the guard follows it.
     prd293_w2b_set_by = (versions / "prd293_w2b_set_by_20261205.py").read_text()
     assert 'down_revision = "prd293_w2_rerank_key_20261205"' in prd293_w2b_set_by
-    assert 'EXPECTED_HEAD = "prd293_w2b_set_by_20261205"' in guard
+    # 2026-12-05 (PRD-294): prd294_w1_prompt_changes_20261205 chains onto that revision — one live version per stored prompt, and the table of prompt changes; the guard follows it.
+    prd294_w1_prompt_changes = (versions / "prd294_w1_prompt_changes_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2b_set_by_20261205"' in prd294_w1_prompt_changes
+    # 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto that revision — the tables of prompt test cases and test runs; the guard follows it.
+    prd294_w2_test_cases = (versions / "prd294_w2_test_cases_20261205.py").read_text()
+    assert 'down_revision = "prd294_w1_prompt_changes_20261205"' in prd294_w2_test_cases
+    assert 'EXPECTED_HEAD = "prd294_w2_test_cases_20261205"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
