@@ -1,5 +1,6 @@
 """HARNESS handler functions for PlatformActionExecutor (PRD-121)."""
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, Optional
@@ -162,9 +163,10 @@ async def harness_apply(
     ``applied`` or ``failed``. A grant never granted changes nothing (reconciliation records
     its end). Not committed: the approval API's resume commits with the grant's result.
     A prompt change (PRD-294 US-305) passes the same checks, its prior value the live version
-    number, and then makes its draft live through the prompt store (_apply_prompt), whose
-    change and audit rows commit together. A prompt rollback (US-306) does the same with the
-    version the change replaced, through the store's roll back.
+    number, and then makes its draft live through the prompt store (_apply_prompt), which checks
+    the live version again under the prompt's lock and commits its change row, its audit row and
+    this row's ``applied`` together. A prompt rollback (US-306) does the same with the version
+    the change replaced, through the store's roll back.
     """
     rx_id = params.get("rx_id") if isinstance(params, dict) else None
     if not isinstance(rx_id, str) or not rx_id:
@@ -205,7 +207,8 @@ async def _apply(db: Session, workspace_id: UUID, rx_id: str) -> Dict[str, Any]:
     if not harness_grants.move(db, row, LEDGER_APPLYING):
         return _nothing_changed(APPLY_DECIDED.format(state=LEDGER_APPLYING))
     if harness_changes.targets_a_prompt(row.kind):  # PRD-294 US-305: the prompt store, not an agent
-        return _apply_prompt(db, workspace_id, row, grant, current)
+        # The store waits for the prompt's lock, swaps and commits on a synchronous session: off the event loop.
+        return await asyncio.to_thread(_apply_prompt, db, workspace_id, row, grant, current)
     return await _apply_as_auto(db, workspace_id, row, current)
 
 
@@ -215,21 +218,33 @@ def _apply_prompt(
     """Make a prompt change's draft live through the prompt store (PRD-294 US-305), or for a prompt
     rollback (US-306) the version the change replaced: only in the install's default workspace
     with proposals on (D12), attributed to the system admin who approved the card, with its change
-    row (action ``harness`` or ``roll_back``) and audit row. The store commits them with this
-    row's ``applying``; the row then ends ``applied``, or ``failed`` with why nothing was made live
-    (the store's refusal rolls back its own writes). An applied rollback moves the change it undoes
-    to ``rolled_back``."""
-    from services import harness_changes, harness_post_change, harness_prompt_change
+    row (action ``harness`` or ``roll_back``) and audit row.
+
+    The store holds the prompt's lock while it checks that the live version is still this row's prior
+    value: a version a person made live after ``_apply``'s own drift check ends the row ``drifted``,
+    and nothing goes live. The row's ``applied`` (and, for a rollback, the ``rolled_back`` of the change
+    it undoes) is written in the store's transaction (``record``), so the change and its ledger entry
+    commit together or not at all. Any other refusal ends the row ``failed`` with why nothing was made
+    live (the store's refusal rolls back its own writes)."""
+    from core.services.prompt_versions import LIVE_VERSION_MOVED
+    from services import harness_changes, harness_grants, harness_post_change, harness_prompt_change
 
     rollback = row.kind == harness_changes.PROMPT_ROLLBACK
+
+    def record(session: Session) -> bool:
+        if not _mark_applied(session, workspace_id, row, current):
+            return False
+        if rollback:
+            harness_post_change.close_rolled_back(session, row)
+        return True
+
     apply = harness_prompt_change.roll_back_prompt if rollback else harness_prompt_change.make_draft_live
-    refused = apply(db, workspace_id, row, grant)
+    refused = apply(db, workspace_id, row, grant, record)
+    if refused == LIVE_VERSION_MOVED:
+        harness_grants.move(db, row, LEDGER_DRIFTED, from_state=LEDGER_APPLYING)
+        return _nothing_changed(APPLY_DRIFTED)
     if refused is not None:
         return _failed(db, row, refused[:ERROR_CHARS])
-    if not _mark_applied(db, workspace_id, row, current):
-        return {"success": False, "error": APPLY_UNRECORDED}
-    if rollback:
-        harness_post_change.close_rolled_back(db, row)
     proposed = row.proposed_value if isinstance(row.proposed_value, dict) else {}
     message = PROMPT_ROLLED_BACK_MESSAGE if rollback else PROMPT_APPLIED_MESSAGE
     return {

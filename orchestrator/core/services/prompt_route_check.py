@@ -14,6 +14,11 @@ system (``started_by`` NULL), its job queued in the same transaction. One run of
 time (the runs table's partial unique index): a prompt with a run in progress is skipped this time, and the next
 check catches the change. No prompt's text changes here, ever.
 
+**A re-test that broke.** A run that ends ``failed`` (the model could not answer, the time ran out) leaves the
+latest finished run on the old route, so the route still reads as moved. The check does not start that re-test
+again on every save and every boot: once a re-test of the live version on the route it takes now has ended
+``failed``, the next one waits ``RETRY_BROKEN_AFTER`` (:func:`broke_lately`).
+
 **A system-started run.** :func:`start_system_run` is the one way the system starts a run, with no person behind
 it: the re-test here, HARNESS's test of its own draft and its weekly watch of a change it made (PRD-294 §4.7,
 ``services.harness_prompt_jobs`` and ``services.harness_prompt_watch``). ``prompt_test_runs.start_run`` stays the
@@ -26,7 +31,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Callable, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import exists, or_
@@ -35,6 +41,7 @@ from sqlalchemy.orm import Session
 
 from core.models.system_prompts import (
     RUN_DONE,
+    RUN_FAILED,
     RUN_QUEUED,
     RUN_RUNNING,
     VERSION_LIVE,
@@ -48,6 +55,8 @@ from core.services.prompt_contracts import CONTRACTS
 logger = logging.getLogger(__name__)
 
 NOT_SET_LABEL = "not set"
+# How long the check waits before it starts again a re-test that ended ``failed`` on the same route.
+RETRY_BROKEN_AFTER = timedelta(hours=24)
 OnStarted = Callable[[Session, SystemPromptTestRun], None]
 
 
@@ -141,9 +150,28 @@ def route_now(db: Session, slug: str, workspace_id: str) -> Optional[RouteKey]:
     return route_key(args.service, route.provider, route.model) if is_usable(route) else None
 
 
+def _is(column: Any, value: Optional[str]) -> Any:
+    """``column`` equals ``value``, where no value is NULL."""
+    return column.is_(None) if value is None else column == value
+
+
+def broke_lately(db: Session, prompt_id: UUID, version_id: UUID, route: RouteKey,
+                 at: Optional[datetime] = None) -> bool:
+    """A system re-test of ``version_id`` on ``route`` ended ``failed`` within ``RETRY_BROKEN_AFTER``: the check
+    leaves it until then, so a model that cannot answer is not called again on every save, restamp and boot."""
+    since = (at or datetime.utcnow()) - RETRY_BROKEN_AFTER  # the runs table keeps naive UTC, as its default does
+    return db.query(SystemPromptTestRun.id).filter(
+        SystemPromptTestRun.prompt_id == prompt_id, SystemPromptTestRun.state == RUN_FAILED,
+        SystemPromptTestRun.started_by.is_(None),
+        SystemPromptTestRun.draft_version_id == version_id, SystemPromptTestRun.live_version_id == version_id,
+        SystemPromptTestRun.route_service == route.service, _is(SystemPromptTestRun.route_provider, route.provider),
+        _is(SystemPromptTestRun.route_model, route.model),
+        SystemPromptTestRun.started_at >= since).first() is not None
+
+
 def change_of(db: Session, prompt: SystemPrompt, live: SystemPromptVersion, workspace_id: str) -> Optional[RouteChange]:
     """The prompt's route change, or None: no finished run on its live version, a model it cannot run on now,
-    or the same route."""
+    the same route, or a re-test on the new route that broke a short while ago (:func:`broke_lately`)."""
     last = latest_finished_run(db, prompt.id, live.id)
     if last is None:
         return None
@@ -153,6 +181,9 @@ def change_of(db: Session, prompt: SystemPrompt, live: SystemPromptVersion, work
         return None
     old = run_route(last)
     if not route_changed(now, old):
+        return None
+    if broke_lately(db, prompt.id, live.id, now):
+        logger.info("[prompt-route] %s: its re-test on %s broke lately; the next one waits", prompt.slug, now.label())
         return None
     return RouteChange(prompt_id=prompt.id, slug=prompt.slug, display_name=prompt.display_name,
                        live_version_id=live.id, old=old, new=now, old_run_id=last.id,
@@ -239,7 +270,8 @@ def start_retest(db: Session, change: RouteChange, workspace_id: str,
 
 
 __all__ = [
-    "NOT_SET_LABEL", "RouteChange", "RouteKey", "change_of", "failed_on", "has_active_run", "latest_finished_run",
+    "NOT_SET_LABEL", "RETRY_BROKEN_AFTER", "RouteChange", "RouteKey", "broke_lately", "change_of", "failed_on",
+    "has_active_run", "latest_finished_run",
     "prompts_with_cases", "route_changed", "route_changes", "route_key", "route_now", "run_route", "start_retest",
     "SystemRun", "start_system_run",
 ]

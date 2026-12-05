@@ -330,6 +330,21 @@ def test_no_draft_is_written_once_the_evidence_moved(db_session, home, drafting)
     assert drafting.asked == []
 
 
+def test_a_draft_written_while_harness_was_switched_off_is_not_saved(db_session, home, drafting,  # noqa: F811
+                                                                     monkeypatch):
+    from config import config
+
+    async def switched_off_meanwhile(values, workspace_id, key):
+        monkeypatch.setattr(config, "HARNESS_SELF_MANAGEMENT_ENABLED", False)
+        return NEW_TEXT
+
+    monkeypatch.setattr(hpd, "write_draft", switched_off_meanwhile)
+
+    assert asyncio.run(jobs.draft_one(home.ws, drafting.payload)) is None
+    assert versions(db_session, home.prompt.id) == [(1, "active"), (2, "draft"), (3, "draft")]
+    assert _new_runs(db_session, home.prompt, drafting.evidence_run.id) == [] and drafting.runs == []
+
+
 def test_a_draft_whose_model_is_not_set_is_saved_but_not_tested(db_session, home, drafting,  # noqa: F811
                                                                  monkeypatch):
     from core.services import prompt_route_check

@@ -73,7 +73,9 @@ def stored(monkeypatch):
             return now
 
         monkeypatch.setattr(check, "route_now", now_route)
+        monkeypatch.setattr(check, "broke_lately", lambda db, prompt_id, live_id, route: install.broke)
         return pairs
+    install.broke = False
     return install
 
 
@@ -93,6 +95,12 @@ def test_a_moved_route_is_a_change_naming_both_routes_and_the_old_failures(store
     (change,) = check.route_changes(object(), "ws")
     assert (change.old, change.new, change.old_failed) == (PLANNER_GPT, new, 1)
     assert change.live_version_id == pairs[0][1].id and change.slug == "task-decomposer"
+
+
+def test_a_moved_route_whose_re_test_broke_lately_is_not_a_change_yet(stored):
+    stored.broke = True
+    stored([(_prompt(), _run)], check.route_key("planner", "openai", "gpt-6"))
+    assert check.route_changes(object(), "ws") == ()
 
 
 def test_the_old_failures_are_the_live_arms_when_the_live_version_was_the_one_compared(stored):

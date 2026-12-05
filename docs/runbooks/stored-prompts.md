@@ -143,6 +143,35 @@ gives no cost, and says so.
 started the run from. `prompt_test` is overhead: the install's cost, never a workspace's credits. The run's
 cost is the sum of those rows.
 
+## When a prompt's model changes
+
+A stored prompt is written for the model it runs on. The system checks whether that model has moved:
+
+- after a save or a reset of a setting that picks a prompt's model, in System Settings or through the platform tool;
+- after the Auto model restamp;
+- once a day at 04:00 UTC, and once at boot. These two also catch a change nobody saved: the environment, the
+  install's model policy, a migration.
+
+For each prompt with a live version and at least one test case, the check compares where its calls go now (the
+service, the provider and the model) with the latest finished run on the live version. A prompt with no finished
+run has nothing to compare and is left alone. A prompt whose model is not set, or not allowed on this install,
+is logged and skipped.
+
+When any of the three differs, the system starts a re-test of the live version on the model it runs on now. A
+re-test asks each case once. One run of a prompt is queued or running at a time: a prompt with a run in progress
+is skipped, and the next check catches it. A re-test never changes a prompt's text.
+
+A re-test that finishes with a failed case, or that could not finish, files one ticket in the install's default
+workspace, in Review for a person: the prompt, the old and the new model, the cases that failed and a link to
+the run. One ticket is open per prompt and model change. Nothing waits on a re-test, and nothing changes until
+a person acts.
+
+A re-test that could not finish (the model did not answer, the run broke) is not started again on the same
+model for 24 hours. The checks in between start nothing, so a model that cannot answer is not called again on
+every save.
+
+The re-tests are the install's overhead, never a workspace's credits.
+
 ## What Make live records about the test
 
 Make live and the version list show the latest test run on that exact version: its state, totals, cost and
@@ -189,7 +218,10 @@ failures of each version, answers changed, cost, and its link); and the lines th
 adds (`+ `), up to 60. A prompt has one open HARNESS card at a time. Only a system admin signed in as a person
 approves, denies or withdraws it. Approving makes that draft live if the live version is still the one the
 card names; the change row's action is `harness` and its reason "Proposed by HARNESS, approved by <person>".
-If another version went live in the meantime, nothing changes and the card ends `drifted`.
+If another version went live in the meantime, nothing changes and the card ends `drifted`. That is checked
+twice: before the change starts, and again by the store while it holds the prompt's lock, so a version a person
+made live at the same moment is never replaced. The card's ledger entry is written in the same transaction as
+the change: a prompt is never live with its card still open.
 
 ## HARNESS watches its change
 

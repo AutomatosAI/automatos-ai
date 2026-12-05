@@ -51,6 +51,8 @@ REPORT_ONLY = '{"orchestrator": {"harness": {"mode": "report_only"}}}'
 DIAGNOSIS = {"window": "2026-W49"}
 LEDGER = text("SELECT * FROM harness_task_ledger WHERE workspace_id = CAST(:ws AS uuid) ORDER BY id")
 GRANT_ROWS = text("SELECT * FROM approval_grants WHERE workspace_id = CAST(:ws AS uuid) ORDER BY id")
+# The application code a writer of ``granted_by`` could live in (not tests, migrations or scripts).
+WRITER_TREES = ("api", "core", "modules", "services")
 
 
 @pytest.fixture(autouse=True)
@@ -308,6 +310,67 @@ def test_a_click_whose_person_cannot_be_read_makes_nothing_live(db_session, home
     assert reply["success"] is False
     assert hgx.row(db_session, ledger_id)["entry"]["reason"] == hpcx.NO_APPROVER
     _nothing_went_live(db_session, home)
+
+
+def test_a_version_made_live_after_the_first_check_is_never_replaced(db_session, home, monkeypatch):  # noqa: F811
+    """The store reads the live version again under the prompt's lock: a person's change that landed after
+    platform_harness_apply's own drift check ends the row drifted, and their version stays live."""
+    from core.services import prompt_versions
+    from services import admin_audit
+
+    ledger_id, _ = _granted_row(db_session, home)
+    other = [v for v in home.prompt.versions if v.version_number == OTHER_DRAFT][0]
+    prompt_versions.make_live(db_session, home.prompt.id, other.id, "A person's own change",
+                              admin_audit.AdminRequest(user_id=home.admin.pk, workspace_id=home.ws))
+    monkeypatch.setattr(harness_grants, "unchanged", lambda current, row: True)  # the first check saw version 1
+
+    reply = _apply(db_session, home)
+
+    assert reply["success"] is False
+    assert hgx.row(db_session, ledger_id)["state"] == "drifted"
+    assert versions(db_session, home.prompt.id) == [(1, "archived"), (2, "draft"), (3, "active")]
+    assert [c.action for c in changes(db_session, home.prompt.id)] == ["make_live"]
+
+
+def test_the_change_and_its_ledger_entry_commit_together(db_session, home):  # noqa: F811
+    """The row's ``applied`` is written in the store's transaction, so the prompt is never live with its
+    card still open: what the caller had not committed is thrown away here, and the row is still applied."""
+    ledger_id, _ = _granted_row(db_session, home)
+
+    reply = _apply(db_session, home)
+    db_session.rollback()
+
+    assert reply["success"] is True
+    assert hgx.row(db_session, ledger_id)["state"] == "applied"
+    assert versions(db_session, home.prompt.id) == [(1, "archived"), (2, "active"), (3, "draft")]
+
+
+def test_a_numbered_click_is_a_users_id_and_never_another_persons_clerk_id(db_session, home):  # noqa: F811
+    numbered = "987654321"  # no users.id; one person's Clerk id reads the same
+    other = person(db_session, "user")
+    db_session.execute(text("UPDATE users SET clerk_user_id = :c WHERE id = :id"), {"c": numbered, "id": other.pk})
+    settle(db_session)
+
+    assert hpcx.approver_of(db_session, NS(granted_by=f"user:{numbered}", revoked_by=None)) is None
+    named = hpcx.approver_of(db_session, NS(granted_by=f"user:{home.admin.pk}", revoked_by=None))
+    assert named is not None and named.user_id == home.admin.pk
+
+
+def test_who_granted_a_card_is_written_only_behind_the_gate():
+    """D19 is enforced where ``granted_by`` is written: the approve route, behind ``require_grant_answerer``.
+    The apply trusts that name. A new writer of ``granted_by`` has to take the same gate, so the files that
+    write it are pinned here: board consent grants board tickets only, never a card."""
+    import re
+    from pathlib import Path
+
+    root = Path(hpcx.__file__).resolve().parents[1]
+    writes = re.compile(r"""granted_by\s*=(?!=)|["']granted_by["']\s*:""")
+    found = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py")
+                   if path.relative_to(root).parts[0] in WRITER_TREES
+                   and writes.search(path.read_text(encoding="utf-8")))
+
+    assert found == ["api/approval_grants.py", "core/models/approval_grants.py", "core/services/approval_grants.py",
+                     "services/board_consent.py"]
 
 
 def _elsewhere(db, home, monkeypatch, where: str) -> None:

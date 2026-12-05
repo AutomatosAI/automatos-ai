@@ -19,7 +19,10 @@ holds the pieces of the kind that are not the registry's:
 * **Applying.** :func:`make_draft_live` makes the proposed draft live through the prompt store's own
   ``make_live``, with the reason "Proposed by HARNESS, approved by <person>" and a change row of action
   ``harness``; ``platform_harness_apply`` runs it after its own checks (the grant, the drift check on the
-  live version number). Denying leaves the draft a draft and the live version as it was.
+  live version number). The store checks the live version number again under the prompt's lock
+  (``prompt_versions.Proposed``), so a version a person made live in between is never replaced, and it
+  writes the ledger row's ``applied`` in the same transaction as the change (``record``): the prompt is
+  never live with its card still open. Denying leaves the draft a draft and the live version as it was.
 * **Rolling back (US-306).** A ``prompt_rollback`` card, raised when the weekly re-runs after a change show
   the version HARNESS made live passing fewer cases than the one it replaced, makes that version live again:
   :func:`roll_back_prompt`, through the store's ``roll_back``, with the reason "Rolled back by HARNESS,
@@ -31,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 from uuid import UUID
 
 from sqlalchemy import or_
@@ -52,6 +55,9 @@ NO_APPROVER = "the person who approved it could not be read"
 NO_DRAFT = "the proposed draft is no longer there"
 DRAFT_GONE = "the proposed version is not a draft of this prompt"
 NOT_ARCHIVED = "the version to roll back to is no longer an earlier version of this prompt"
+NO_PRIOR = "the version this change was proposed over could not be read"
+# The ledger row's own writes, made in the store's transaction: False when they could not be made.
+Record = Callable[[Session], bool]
 EXPECTED = "{name} passes its cases"
 
 
@@ -167,16 +173,18 @@ def is_prompt_card(db: Session, workspace_id: Any, grant_id: Any) -> bool:
 
 
 def approver_of(db: Session, grant: Any) -> Optional[Approver]:
-    """The person whose click granted ``grant`` (its ``granted_by``, ``user:<id>``: a ``users.id``, a Clerk
-    id or an email, as the sign-in lane named them), or None when no ``users`` row matches."""
+    """The person whose click granted ``grant`` (its ``granted_by``, ``user:<id>``, as the sign-in lane named
+    them), or None when no ``users`` row matches. A number is a ``users.id`` and matches nothing else; any
+    other text is a Clerk id or an email. Only the approve route writes ``granted_by`` on a prompt card, and
+    it lets through a system admin signed in as a person alone (D19)."""
     from core.models.core import User
     from services.click_memory import APPROVED, owner_of
 
     who = owner_of(grant, APPROVED)
     if who is None:
         return None
-    matches = [User.clerk_user_id == who, User.email == who, *([User.id == int(who)] if who.isdigit() else [])]
-    row = db.query(User.id, User.name, User.email).filter(or_(*matches)).first()
+    match = User.id == int(who) if who.isdigit() else or_(User.clerk_user_id == who, User.email == who)
+    row = db.query(User.id, User.name, User.email).filter(match).first()
     return Approver(row[0], row[1] or row[2]) if row is not None else None
 
 
@@ -190,13 +198,21 @@ def harness_reason(person: str, template: str = HARNESS_REASON) -> str:
 # ------------------------------------------------------------------ applying (US-305)
 
 
-def make_draft_live(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any) -> Optional[str]:
-    """Make the row's proposed draft live through ``prompt_versions.make_live`` (action ``harness``,
-    attributed to the approver, its audit row in this workspace), or say why nothing was made live. The
-    store commits the change with its change row and audit row, or rolls all of it back."""
-    from core.models.system_prompts import CHANGE_HARNESS
-    from core.services import prompt_versions
-    from services import admin_audit
+@dataclass(frozen=True)
+class _Ready:
+    """What an apply hands the store: who approved it, the version to make live and the proposal's part."""
+
+    approver: Approver
+    version: Any
+    proposed: Any
+
+
+def _ready(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any, record: Record, *,
+           status: str, gone: str) -> Union[str, _Ready]:
+    """Everything an apply needs, or the sentence saying why nothing is applied: the place and the mode
+    (D12), the approver, the row's proposed version while its status is ``status`` (else ``gone``), and
+    the live version number the change was proposed over."""
+    from core.services.prompt_versions import Proposed
 
     if not prompt_kind_on(db, workspace_id):
         return NOT_HERE
@@ -204,43 +220,60 @@ def make_draft_live(db: Session, workspace_id: Union[UUID, str], row: Any, grant
     if approver is None:
         return NO_APPROVER
     proposed = row.proposed_value if isinstance(row.proposed_value, dict) else {}
-    draft = _draft_of(db, row.target_slug, proposed.get(hc.VERSION_KEY))
-    if draft is None:
-        return NO_DRAFT
-    who = admin_audit.AdminRequest(user_id=approver.user_id, workspace_id=workspace_id)
+    version = _version_of(db, row.target_slug, proposed.get(hc.VERSION_KEY), status)
+    if version is None:
+        return gone
+    over = row.prior_value.get(hc.VERSION_KEY) if isinstance(row.prior_value, dict) else None
+    if isinstance(over, bool) or not isinstance(over, int):
+        return NO_PRIOR
+    return _Ready(approver, version, Proposed(over_version=over, record=record))
+
+
+def make_draft_live(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any,
+                    record: Record) -> Optional[str]:
+    """Make the row's proposed draft live through ``prompt_versions.make_live`` (action ``harness``,
+    attributed to the approver, its audit row in this workspace), or say why nothing was made live. The
+    store refuses it when the live version is no longer the row's prior value, and commits the change with
+    its change row, its audit row and ``record``'s writes, or rolls all of it back."""
+    from core.models.system_prompts import CHANGE_HARNESS, VERSION_DRAFT
+    from core.services import prompt_versions
+    from services import admin_audit
+
+    ready = _ready(db, workspace_id, row, grant, record, status=VERSION_DRAFT, gone=NO_DRAFT)
+    if isinstance(ready, str):
+        return ready
+    who = admin_audit.AdminRequest(user_id=ready.approver.user_id, workspace_id=workspace_id)
     try:
-        prompt_versions.make_live(db, draft.prompt_id, draft.id, harness_reason(approver.name), who,
-                                  action=CHANGE_HARNESS)
+        prompt_versions.make_live(db, ready.version.prompt_id, ready.version.id,
+                                  harness_reason(ready.approver.name), who, action=CHANGE_HARNESS,
+                                  proposed=ready.proposed)
     except prompt_versions.PromptChangeRefused as refusal:
         return refusal.message
     return None
 
 
-def roll_back_prompt(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any) -> Optional[str]:
+def roll_back_prompt(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any,
+                     record: Record) -> Optional[str]:
     """Make the version a HARNESS prompt change replaced live again (US-306), through
     ``prompt_versions.roll_back`` (action ``roll_back``, the reason naming HARNESS and the approver, its audit
-    row in this workspace), or say why nothing changed. The store commits it all or rolls it all back."""
+    row in this workspace), or say why nothing changed. The same check on the live version and the same
+    transaction as :func:`make_draft_live`."""
     from core.models.system_prompts import VERSION_ARCHIVED
     from core.services import prompt_versions
     from services import admin_audit
 
-    if not prompt_kind_on(db, workspace_id):
-        return NOT_HERE
-    approver = approver_of(db, grant)
-    if approver is None:
-        return NO_APPROVER
-    proposed = row.proposed_value if isinstance(row.proposed_value, dict) else {}
-    earlier = _version_of(db, row.target_slug, proposed.get(hc.VERSION_KEY), VERSION_ARCHIVED)
-    if earlier is None:
-        return NOT_ARCHIVED
-    who = admin_audit.AdminRequest(user_id=approver.user_id, workspace_id=workspace_id)
+    ready = _ready(db, workspace_id, row, grant, record, status=VERSION_ARCHIVED, gone=NOT_ARCHIVED)
+    if isinstance(ready, str):
+        return ready
+    who = admin_audit.AdminRequest(user_id=ready.approver.user_id, workspace_id=workspace_id)
     try:
-        prompt_versions.roll_back(db, earlier.prompt_id, earlier.id, harness_reason(approver.name, ROLLBACK_REASON),
-                                  who)
+        prompt_versions.roll_back(db, ready.version.prompt_id, ready.version.id,
+                                  harness_reason(ready.approver.name, ROLLBACK_REASON), who,
+                                  proposed=ready.proposed)
     except prompt_versions.PromptChangeRefused as refusal:
         return refusal.message
     return None
 
 
-__all__ = ["Approver", "approver_of", "harness_reason", "is_default_workspace", "is_prompt_card",
+__all__ = ["Approver", "Record", "approver_of", "harness_reason", "is_default_workspace", "is_prompt_card",
            "make_draft_live", "prompt_kind_on", "prompt_prescription", "propose", "roll_back_prompt"]

@@ -117,8 +117,9 @@ class Asked:
 
 
 def evidence_again(db: Any, workspace_id: str, payload: Mapping[str, Any]) -> Optional[Asked]:
-    """The prompt's evidence now, when it is still the run the tick saw and HARNESS may still act on it."""
-    from core.models.system_prompts import SystemPrompt, SystemPromptVersion
+    """The prompt's evidence now, when it is still the run the tick saw, about the version still live, and
+    HARNESS may still act on it."""
+    from core.models.system_prompts import VERSION_LIVE, SystemPrompt, SystemPromptVersion
     from core.services.prompt_contracts import get_contract
     from services.harness_prompt_change import prompt_kind_on
     from services.harness_prompt_draft import case_values
@@ -126,7 +127,7 @@ def evidence_again(db: Any, workspace_id: str, payload: Mapping[str, Any]) -> Op
 
     prompt = db.get(SystemPrompt, UUID(str(payload["prompt_id"])))
     live = db.get(SystemPromptVersion, UUID(str(payload["live_version_id"])))
-    if not prompt_kind_on(db, workspace_id) or prompt is None or live is None:
+    if not prompt_kind_on(db, workspace_id) or prompt is None or live is None or live.status != VERSION_LIVE:
         return None
     evidence = evidence_now(db, workspace_id, prompt, live)
     if evidence is None or str(evidence.run_id) != str(payload.get("evidence_run_id")):
@@ -152,11 +153,18 @@ def _queue_first_look(db: Any, run: Any, *, payload: Mapping[str, Any], evidence
 
 def save_and_test(db: Any, workspace_id: str, payload: Mapping[str, Any], evidence: Any, text: str) -> Optional[UUID]:
     """Save the draft through the prompt store and start its test against the live version; the test run's id,
-    or None when the store refused the draft or no test could start (logged: no card)."""
+    or None when HARNESS may no longer act on the prompt, the store refused the draft or no test could start
+    (logged: no card). The model call before this can take minutes, so the evidence and the switch (D12) are
+    read once more first: a draft is not saved, and no test is paid for, after HARNESS was switched off, a
+    card was raised, a run started or another version went live meanwhile."""
     from core.services import prompt_versions
     from core.services.prompt_route_check import SystemRun, route_now, start_system_run
     from services.harness_prompt_evidence import HARNESS_AUTHOR
 
+    if evidence_again(db, workspace_id, payload) is None:
+        logger.info("[HARNESS] %s: HARNESS may no longer act on it since its draft was written; the draft is "
+                    "not saved", evidence.slug)
+        return None
     try:
         draft = prompt_versions.save_draft(db, evidence.prompt_id, text, DRAFT_NOTE.format(run_id=evidence.run_id),
                                            HARNESS_AUTHOR)
