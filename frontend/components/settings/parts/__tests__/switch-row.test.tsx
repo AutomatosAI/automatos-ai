@@ -45,8 +45,14 @@ describe('a switch row', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     renderSwitch(vi.fn().mockResolvedValue(undefined))
     fireEvent.click(theSwitch())
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
-    act(() => vi.advanceTimersByTime(SAVED_SHOWN_MS))
+    // No waitFor here: it waits on a timer of its own, and the clock is stopped.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Saved')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SAVED_SHOWN_MS)
+    })
     expect(screen.queryByRole('status')).toBeNull()
     expect(theSwitch()).toHaveAttribute('aria-checked', 'true')
   })
