@@ -285,3 +285,37 @@ describe('Settings → Blocked actions, Reset this section', () => {
     expect(api.bulkUpdateSettings).not.toHaveBeenCalled()
   })
 })
+
+describe('Settings → Blocked actions, a re-read that fails after a save', () => {
+  const ADDED = [...D16, 'FAL_AI_BUY_CREDITS']
+
+  async function saveThenFailReread() {
+    answer()
+    renderSection()
+    await type(ADDED.join('\n'))
+    api.getSettingsByCategory.mockRejectedValueOnce(new Error('Service unavailable'))
+    await pressSave()
+    return screen.findByTestId('blocked-reread-failed')
+  }
+
+  it('says the list shown may not be in force, takes no typing, and Retry reads it again', async () => {
+    const failed = await saveThenFailReread()
+    expect(failed).toHaveTextContent('The list could not be read again')
+    expect(await editor()).toHaveAttribute('readonly')
+
+    answer(JSON.stringify(ADDED))
+    await act(async () => { fireEvent.click(within(failed).getByRole('button', { name: 'Retry' })) })
+    await waitFor(() => expect(screen.queryByTestId('blocked-reread-failed')).toBeNull())
+    expect((await editor()).value.split('\n')).toEqual(ADDED)
+    expect(await editor()).not.toHaveAttribute('readonly')
+  })
+
+  it('refuses a Save until the list has been read again, so an earlier addition is not undone', async () => {
+    await saveThenFailReread()
+    await type(D16.join('\n'))
+    await pressSave()
+
+    expect(within(saveBar() as HTMLElement).getByRole('alert')).toHaveTextContent('The blocked list was not saved: the list must be read again first')
+    expect(api.bulkUpdateSettings).toHaveBeenCalledOnce()
+  })
+})

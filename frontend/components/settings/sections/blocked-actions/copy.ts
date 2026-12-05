@@ -16,6 +16,12 @@ export const UNREADABLE_STORED =
   'saved again. It is shown below as stored: rewrite it as one action slug per line, then save.'
 export const NOT_SEEDED = 'The list of blocked actions is not in the database yet: run the pending migrations.'
 export const NOTHING_BLOCKED = 'No action is blocked.'
+export const REREAD_FAILED =
+  'The list could not be read again, so the one shown may not be the one in force. It cannot be changed until it ' +
+  'has been read again.'
+export const REREAD_RETRY = 'Retry'
+/** Why a save is refused while the list shown may not be the one stored. */
+export const REREAD_FIRST = 'the list must be read again first, so a save does not undo a change it has not shown'
 
 /** "8 actions" */
 export function actionsCount(count: number): string {

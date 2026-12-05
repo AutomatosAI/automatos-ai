@@ -35,7 +35,9 @@ export function BlockedActionsSection({ readOnly }: SectionBodyProps) {
   const { row } = list
   const ready = list.read.state === 'ready'
   const main = !ready ? null : row
-    ? <DenyListCard stored={row.value} setHere={row.source === 'here'} readOnly={readOnly} onSave={list.save} />
+    ? (
+      <DenyListCard stored={row.value} setHere={row.source === 'here'} readOnly={readOnly} reread={list.reread} onSave={list.save} />
+    )
     : <NotSeeded />
   const side = ready && row
     ? (
