@@ -1,5 +1,5 @@
 {
-  "route_count": 1101,
+  "route_count": 1098,
   "routes": [
     {
       "method": "GET",
@@ -136,18 +136,6 @@
     {
       "method": "GET",
       "path": "/api/admin/prompts/{prompt_id}"
-    },
-    {
-      "method": "POST",
-      "path": "/api/admin/prompts/{prompt_id}/assess"
-    },
-    {
-      "method": "GET",
-      "path": "/api/admin/prompts/{prompt_id}/assessment-runs"
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/admin/prompts/{prompt_id}/futureagi-toggle"
     },
     {
       "method": "POST",

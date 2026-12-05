@@ -2,7 +2,7 @@
 PRD-58: System Prompt Management Models
 ========================================
 
-Database models for versioned system prompts with evaluation tracking.
+Database models for versioned system prompts.
 """
 
 from __future__ import annotations
@@ -49,7 +49,6 @@ class SystemPrompt(Base):
     description = Column(Text, nullable=True)
     variables = Column(JSONB, nullable=True)  # e.g. {"agent_name": "str", "tools_list": "str[]"}
     is_active = Column(Boolean, default=True, nullable=False)
-    futureagi_eval_enabled = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -59,12 +58,6 @@ class SystemPrompt(Base):
         back_populates="prompt",
         cascade="all, delete-orphan",
         order_by="SystemPromptVersion.version_number.desc()",
-    )
-    eval_runs = relationship(
-        "SystemPromptEvalRun",
-        back_populates="prompt",
-        cascade="all, delete-orphan",
-        order_by="SystemPromptEvalRun.created_at.desc()",
     )
 
 
@@ -94,48 +87,12 @@ class SystemPromptVersion(Base):
     created_by = Column(String(255), nullable=True)  # user id or "system"
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    # Eval scores snapshot (populated after FutureAGI evaluation)
-    eval_scores = Column(JSONB, nullable=True)
-
     # Relationships
     prompt = relationship("SystemPrompt", back_populates="versions")
 
     __table_args__ = (
         UniqueConstraint("prompt_id", "version_number", name="uq_prompt_version"),
     )
-
-
-class SystemPromptEvalRun(Base):
-    """
-    Tracks a FutureAGI evaluation run against a prompt version.
-    """
-
-    __tablename__ = "system_prompt_eval_runs"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    prompt_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("system_prompts.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    version_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("system_prompt_versions.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    run_type = Column(String(30), nullable=False, default="evaluate")  # evaluate | optimize | safety
-    status = Column(String(20), nullable=False, default="pending")  # pending | running | completed | failed
-    scores = Column(JSONB, nullable=True)
-    metadata_ = Column("metadata", JSONB, nullable=True)
-    error_message = Column(Text, nullable=True)
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-    # Relationships
-    prompt = relationship("SystemPrompt", back_populates="eval_runs")
-    version = relationship("SystemPromptVersion")
 
 
 # ========================================================================
@@ -158,7 +115,6 @@ class PromptVersionResponse(BaseModel):
     status: str
     created_by: Optional[str] = None
     created_at: str
-    eval_scores: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 
@@ -171,34 +127,10 @@ class PromptResponse(BaseModel):
     description: Optional[str] = None
     variables: Optional[Dict[str, Any]] = None
     is_active: bool
-    futureagi_eval_enabled: bool = False
     active_version_number: Optional[int] = None
     active_content: Optional[str] = None
-    active_eval_scores: Optional[Dict[str, Any]] = None
     version_count: int = 0
     created_at: str
     updated_at: str
 
     model_config = {"from_attributes": True}
-
-
-class EvalRunResponse(BaseModel):
-    id: str
-    prompt_id: str
-    version_id: Optional[str] = None
-    run_type: str
-    status: str
-    scores: Optional[Dict[str, Any]] = None
-    error_message: Optional[str] = None
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    created_at: str
-
-    model_config = {"from_attributes": True}
-
-
-class EvalRunCreate(BaseModel):
-    """Request body for triggering a FutureAGI evaluation."""
-    version_id: Optional[str] = None  # If None, uses active version
-    run_type: str = "evaluate"  # evaluate | optimize | safety
-    config: Optional[Dict[str, Any]] = None  # Extra config (algorithm, metrics, etc.)

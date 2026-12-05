@@ -114,11 +114,10 @@ The `orchestrator/core/database/migrations` directory contains SQL migration scr
 
 ### System Prompt Management (PRD-58)
 
-Automatos AI features a sophisticated, versioned system prompt registry that allows for A/B testing and evaluation of LLM instructions.
+Automatos AI keeps a versioned system prompt registry for LLM instructions.
 
 *   **`SystemPrompt`**: The top-level entity identified by a unique `slug` (e.g., `routing-classifier`) used by the code [orchestrator/core/models/system_prompts.py:32-41]().
 *   **`SystemPromptVersion`**: Immutable snapshots of prompt content. Only one version per prompt can be `active` at a time [orchestrator/core/models/system_prompts.py:71-93]().
-*   **`SystemPromptEvalRun`**: Tracks evaluation scores from FutureAGI for specific prompt versions, covering quality, safety, and optimization metrics [orchestrator/core/models/system_prompts.py:108-135]().
 
 **Sources:** [orchestrator/core/models/system_prompts.py:32-135]()
 
