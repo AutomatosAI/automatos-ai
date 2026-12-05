@@ -19,6 +19,7 @@
  * component each section draws is section-bodies.test.tsx's. The link stand-in moves the page with the router on
  * a plain click no one stopped, as Next's Link does.
  */
+import { cloneElement } from 'react'
 import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -142,8 +143,11 @@ function show(ui: ReactElement) {
     logger: { log: () => {}, warn: () => {}, error: () => {} },
   })
   const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
-  /** Draws the same page again, as a change in what it reads does. */
-  const again = () => view.rerender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  /**
+   * Draws the same page again, as a change in what it reads does. A fresh element each time: React skips a child
+   * handed the very element it already drew, so the page would never read the changed world.
+   */
+  const again = () => view.rerender(<QueryClientProvider client={client}>{cloneElement(ui)}</QueryClientProvider>)
   return { ...view, again }
 }
 
