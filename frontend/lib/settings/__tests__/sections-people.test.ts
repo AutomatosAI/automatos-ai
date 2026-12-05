@@ -69,15 +69,19 @@ describe('editors and viewers on each edition', () => {
     }
   })
 
-  it.each([
-    ['local', LOCAL, ['session-mode']],
-    ['enterprise', ENTERPRISE, ['api-keys', 'webhooks', 'widget']],
-  ] as const)('a %s owner who is not the operator changes the workspace, without Platform', (_name, edition, extra) => {
-    const ids = settingsSectionsFor(person('owner', edition, false)).map(({ section }) => section.id)
+  it('a local owner who is not the operator changes the workspace, without Platform or Session mode', () => {
+    const ids = settingsSectionsFor(person('owner', LOCAL, false)).map(({ section }) => section.id)
     expect(ids).toContain('credentials')
     expect(ids).not.toContain('prompts')
+    expect(ids).not.toContain('session-mode')
     expect(ids).not.toContain('billing')
-    for (const id of extra) expect(ids.includes(id), id).toBe(id !== 'session-mode')
+  })
+
+  it('an enterprise owner who is not the operator has Developer, without Platform or Billing', () => {
+    const ids = settingsSectionsFor(person('owner', ENTERPRISE, false)).map(({ section }) => section.id)
+    expect(ids).toEqual(expect.arrayContaining(['credentials', 'api-keys', 'webhooks', 'widget']))
+    expect(ids).not.toContain('prompts')
+    expect(ids).not.toContain('billing')
   })
 })
 
