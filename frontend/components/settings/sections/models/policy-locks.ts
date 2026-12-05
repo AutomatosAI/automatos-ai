@@ -23,3 +23,22 @@ export function lockOf(policy: ModelPolicy, control: ModelPolicyControl): string
 export function ownKeyLockOf(policy: ModelPolicy, on: boolean): string | null {
   return on ? null : lockOf(policy, 'use_own_key')
 }
+
+/** A row of the install's model settings held by the install's model lock: why, and the value the lock holds. */
+export interface RowLock {
+  readonly reason: string
+  readonly value: string
+}
+
+/**
+ * The embeddings rows the install's model lock holds, by key, as the old tier card pinned them: the provider to the
+ * lock's provider and the model to the lock's embedding model, each where the lock names one. Empty when unlocked.
+ */
+export function embeddingRowLocks(policy: ModelPolicy): Readonly<Record<string, RowLock>> {
+  if (!policy.locked) return {}
+  const reason = lockOf(policy, 'embeddings') ?? modelPolicyNoticeText(policy)
+  return {
+    ...(policy.provider ? { provider: { reason, value: policy.provider } } : {}),
+    ...(policy.embedding_model ? { model: { reason, value: policy.embedding_model } } : {}),
+  }
+}

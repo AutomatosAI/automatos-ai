@@ -6,11 +6,14 @@
  * model, dimensions, chunk size, cache folder). A tier's model is the closed model field, so only a model the
  * catalogue lists is saved; a pick writes the tier's `model` and `provider` rows together.
  *
- * Every row says where its value comes from; a row the environment holds is locked with that reason. Edits wait
- * for the section's Save; the card says Unsaved meanwhile, and Changed while a row is set here.
+ * Every row says where its value comes from; a row the environment holds is locked with that reason. Under the
+ * install's model lock each card says so, as the old tier card did, and the embeddings card holds its provider and
+ * model at the lock's, locked with the reason. Edits wait for the section's Save; the card says Unsaved meanwhile,
+ * and Changed while a row is set here.
  */
 import { ModelField } from '@/components/models/model-field'
 import type { ModelPurpose } from '@/components/models/model-types'
+import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
 import { LOCKED_BY_ENVIRONMENT } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
@@ -18,6 +21,7 @@ import { InstallCard } from '@/components/settings/parts/settings-card'
 import { SourceChip } from '@/components/settings/parts/source-chip'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
+import type { ModelPolicy } from '@/lib/api/model-policy'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import { INSTALL_AREA_LABELS, INSTALL_ROW_MISSING, TIER_DESCRIPTIONS, TIER_MODEL_LABEL } from './copy'
 import {
@@ -25,6 +29,8 @@ import {
 } from './install-rows'
 import type { ModelCategory, TierCategory } from './install-rows'
 import { InstallValueRow } from './install-value-row'
+import { embeddingRowLocks } from './policy-locks'
+import type { RowLock } from './policy-locks'
 import { useCardDraft } from './use-card-draft'
 import type { CardDraft } from './use-card-draft'
 import type { InstallModels } from './use-install-models'
@@ -37,6 +43,8 @@ interface TierRowsProps {
   readonly rows: readonly SystemSetting[]
   readonly draft: CardDraft
   readonly install: InstallModels
+  /** The rows the install's model lock holds, by key. */
+  readonly locks: Readonly<Record<string, RowLock>>
 }
 
 function TierModelRow({ category, rows, draft, install }: TierRowsProps & { readonly category: TierCategory }) {
@@ -67,12 +75,12 @@ function TierModelRow({ category, rows, draft, install }: TierRowsProps & { read
   )
 }
 
-function ValueRows({ category, rows, draft, install, keys }: TierRowsProps & { readonly keys: readonly string[] }) {
+function ValueRows({ category, rows, draft, install, keys, locks }: TierRowsProps & { readonly keys: readonly string[] }) {
   return (
     <>
       {keys.map((key) => rowOf(rows, key)).filter((row): row is SystemSetting => row !== undefined).map((row) => (
         <InstallValueRow key={row.key} row={row} value={draft.valueOf(row)} onChange={(next) => draft.set(row.key, next)}
-          onReset={() => install.resetRow(category, row.key)} />
+          onReset={() => install.resetRow(category, row.key)} lock={locks[row.key]} />
       ))}
     </>
   )
@@ -94,24 +102,29 @@ export interface TierCardProps {
   readonly category: ModelCategory
   readonly rows: readonly SystemSetting[]
   readonly install: InstallModels
+  readonly policy: ModelPolicy
 }
+
+const NO_LOCKS: Readonly<Record<string, RowLock>> = {}
 
 /** The keys a card draws; reranking's rows sit in the embeddings category but have their own card. */
 function shownKeys(category: ModelCategory): readonly string[] {
   return category === 'embeddings' ? EMBEDDING_KEYS : [MODEL_KEY, PROVIDER_KEY, ...TIER_VALUE_KEYS]
 }
 
-export function TierCard({ category, rows, install }: TierCardProps) {
+export function TierCard({ category, rows, install, policy }: TierCardProps) {
   const label = INSTALL_AREA_LABELS[category]
   const shown = rows.filter((row) => shownKeys(category).includes(row.key))
   const draft = useCardDraft({ area: category, label, rows: shown, saveRows: install.saveRows })
   const { dirtyAreas } = useDraft()
+  const locks = category === 'embeddings' ? embeddingRowLocks(policy) : NO_LOCKS
   return (
     <InstallCard
       alwaysOpen title={label} description={TIER_DESCRIPTIONS[category]} testId={`install-card-${category}`}
       unsaved={dirtyAreas.includes(category)} changed={shown.some((row) => valueSourceOf(row) === 'set_here')}
     >
-      <CardRows category={category} rows={shown} draft={draft} install={install} />
+      <ModelPolicyNotice locked={policy.locked} policy={policy} className="my-3" />
+      <CardRows category={category} rows={shown} draft={draft} install={install} locks={locks} />
     </InstallCard>
   )
 }

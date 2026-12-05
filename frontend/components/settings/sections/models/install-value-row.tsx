@@ -5,7 +5,8 @@
  * by whom it was set, where its value comes from (Default, Set here with Reset, Set by the environment), and its
  * control (a list when the register gives choices, a number, or text). Its edit waits for the section's Save.
  *
- * A row the environment holds is a locked row with that reason; it offers no Reset.
+ * A row the environment holds is a locked row with that reason; it offers no Reset. So is a row the install's model
+ * lock holds (`lock`), drawn with the value the lock holds.
  */
 import type { ReactNode } from 'react'
 
@@ -18,6 +19,7 @@ import { SourceChip } from '@/components/settings/parts/source-chip'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import { cn } from '@/lib/utils'
+import type { RowLock } from './policy-locks'
 import { choiceLabel, choicesOf, isNumberRow, lockedByEnvironment, rowLabel, storedValue, valueSourceOf } from './install-rows'
 
 const FIELD_CLASS = cn(
@@ -61,16 +63,19 @@ export interface InstallValueRowProps {
   readonly onChange: (next: string) => void
   /** Puts the row back to the environment's value or the default; rejects when refused. */
   readonly onReset: () => Promise<void>
+  /** The install's model lock on this row, when it holds it. */
+  readonly lock?: RowLock
 }
 
-export function InstallValueRow({ row, value, onChange, onReset }: InstallValueRowProps) {
+export function InstallValueRow({ row, value, onChange, onReset, lock }: InstallValueRowProps) {
   const reset = useInstantSave()
-  const locked = lockedByEnvironment(row)
+  const locked = lock !== undefined || lockedByEnvironment(row)
+  const reason = lock?.reason ?? (locked ? LOCKED_BY_ENVIRONMENT : undefined)
   const label = rowLabel(row)
   return (
     <SettingRow
-      label={label} help={rowHelp(row)} keyName={row.key} readOnly={locked} value={choiceLabel(storedValue(row))}
-      lockedReason={locked ? LOCKED_BY_ENVIRONMENT : undefined} testId={`install-row-${row.category}-${row.key}`}
+      label={label} help={rowHelp(row)} keyName={row.key} readOnly={locked} value={choiceLabel(lock?.value ?? storedValue(row))}
+      lockedReason={reason} testId={`install-row-${row.category}-${row.key}`}
       marks={<SourceChip source={valueSourceOf(row)} label={label} onReset={locked ? undefined : () => { void reset.run(onReset) }} />}
       control={(ids) => <ValueField row={row} value={value} onChange={onChange} ids={ids} />}
     >

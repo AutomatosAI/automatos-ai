@@ -33,7 +33,7 @@ export interface InstallCardsProps {
   readonly summary: ModelsSummaryAnswer | null
 }
 
-function RowCards({ install, ...keyRead }: Omit<InstallCardsProps, 'policy' | 'summary'>) {
+function RowCards({ install, policy, ...keyRead }: Omit<InstallCardsProps, 'summary'>) {
   const keys = useInstallKeyWrites()
   const { rows } = install
   if (rows.state !== 'ready') {
@@ -47,9 +47,9 @@ function RowCards({ install, ...keyRead }: Omit<InstallCardsProps, 'policy' | 's
   }
   return (
     <>
-      <TierCard category="orchestrator_llm" rows={rows.rows.orchestrator_llm} install={install} />
-      <TierCard category="system_llm" rows={rows.rows.system_llm} install={install} />
-      <TierCard category="embeddings" rows={rows.rows.embeddings} install={install} />
+      <TierCard category="orchestrator_llm" rows={rows.rows.orchestrator_llm} install={install} policy={policy} />
+      <TierCard category="system_llm" rows={rows.rows.system_llm} install={install} policy={policy} />
+      <TierCard category="embeddings" rows={rows.rows.embeddings} install={install} policy={policy} />
       <RerankCard
         rows={rows.rows.embeddings} install={install} keys={keys} installKeys={keyRead.installKeys}
         installKeysFailed={keyRead.installKeysFailed} retryInstallKeys={keyRead.retryInstallKeys}
@@ -62,7 +62,7 @@ export function InstallCards(props: InstallCardsProps) {
   const keys = useInstallKeyWrites()
   return (
     <>
-      <RowCards install={props.install} installKeys={props.installKeys} installKeysFailed={props.installKeysFailed}
+      <RowCards install={props.install} policy={props.policy} installKeys={props.installKeys} installKeysFailed={props.installKeysFailed}
         retryInstallKeys={props.retryInstallKeys} />
       <InstallKeysCard policy={props.policy} installKeys={props.installKeys} failed={props.installKeysFailed}
         retry={props.retryInstallKeys} keys={keys} />

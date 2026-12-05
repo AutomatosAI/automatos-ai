@@ -78,6 +78,7 @@ import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/compon
 import { answer } from '@/components/models/__tests__/model-fixtures'
 import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-types'
 import { UNLOCKED_MODEL_POLICY, modelPolicyNoticeText } from '@/lib/api/model-policy'
+import type { ModelPolicy } from '@/lib/api/model-policy'
 import { LIST_NEVER_UPDATED, autoModelsMoved } from '../copy'
 import { INSTALL_ROWS, KEPT_REASON, REGISTRY, policy, renderModels, routeReads, row, savedKey, withRow, withRows } from './models-world'
 import type { World } from './models-world'
@@ -349,5 +350,36 @@ describe('Settings → Models, the operator’s other cards', () => {
     fireEvent.change(anthropic.getByLabelText('New value for Anthropic'), { target: { value: 'typed-anthropic-value' } })
     await act(async () => { fireEvent.click(anthropic.getByRole('button', { name: 'Save key' })) })
     expect(api.put).toHaveBeenCalledWith('/api/keys/platform', { provider: 'anthropic', api_key: 'typed-anthropic-value' })
+  })
+})
+
+describe('Settings → Models, the tiers under the install’s model lock', () => {
+  const FIXED = 'The operator has fixed this install’s embedding model.'
+  const LOCK: ModelPolicy = { ...policy({ embeddings: FIXED }), locked: true, provider: 'openai', embedding_model: 'fake-embed-locked' }
+  const ROWS = withRows(INSTALL_ROWS, 'embeddings', [row(33, 'embeddings', 'model', 'fake-embed-other', 'fake-embed-other', { label: 'Embeddings model' })])
+
+  it('holds the embeddings provider and model at the lock’s, locked with the reason, and says so on every tier', async () => {
+    setWorld({ policy: LOCK }, ROWS)
+    renderModels(true)
+    for (const key of ['provider', 'model']) {
+      const locked = await part(`install-row-embeddings-${key}`)
+      expect(locked.getByTestId('setting-row-locked')).toHaveTextContent(FIXED)
+      expect(locked.queryByRole('textbox')).toBeNull()
+      expect(locked.queryByRole('combobox')).toBeNull()
+    }
+    expect((await part('install-row-embeddings-provider')).getByTestId('setting-row-value')).toHaveTextContent('openai')
+    expect((await part('install-row-embeddings-model')).getByTestId('setting-row-value')).toHaveTextContent('fake-embed-locked')
+    for (const tier of ['orchestrator_llm', 'system_llm', 'embeddings']) {
+      expect((await part(`install-card-${tier}`)).getByTestId('model-policy-locked-notice')).toHaveTextContent(modelPolicyNoticeText(LOCK))
+    }
+  })
+
+  it('leaves the embeddings provider and model free, with no notice, when the install is not locked', async () => {
+    setWorld({}, ROWS)
+    renderModels(true)
+    const model = await part('install-row-embeddings-model')
+    expect(model.getByRole('textbox')).toHaveValue('fake-embed-other')
+    expect(model.queryByTestId('setting-row-locked')).toBeNull()
+    expect((await part('install-card-embeddings')).queryByTestId('model-policy-locked-notice')).toBeNull()
   })
 })
