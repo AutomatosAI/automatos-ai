@@ -5,7 +5,8 @@
  * a link back, its name and what it does, then its text (saved with the section's Save, as a new draft), Compare,
  * its versions and its test cases. With `&run=<id>` the run's result is shown instead; the text stays mounted,
  * hidden, so an unsaved edit is kept and leaving still asks. The versions are read once; when that read fails,
- * nothing is drawn to change, and Retry reads again.
+ * nothing is drawn to change, and Retry reads again. After a draft is saved, until the versions read has it, the
+ * text shown stays the one saved and Test and Make live wait; when that re-read failed, it says so, with Retry.
  */
 import { useState } from 'react'
 
@@ -14,7 +15,7 @@ import type { PromptVersion, StoredPrompt } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 
 import { CompareCard } from './compare-card'
-import { VERSIONS_FAILED } from './copy'
+import { VERSIONS_FAILED, VERSIONS_REREAD_FAILED } from './copy'
 import { PromptActions } from './prompt-actions'
 import { PromptBackLink } from './prompt-back-link'
 import { isRunActive, liveVersion, newestDraft, promptsHref } from './prompt-model'
@@ -50,17 +51,25 @@ function Head({ prompt }: { readonly prompt: StoredPrompt }) {
   )
 }
 
+/** The versions read again after a change: whether that failed, and Retry. */
+interface VersionsReread {
+  readonly failed: boolean
+  readonly retry: () => void
+}
+
 interface ReadyProps {
   readonly prompt: StoredPrompt
   readonly versions: readonly PromptVersion[]
+  readonly reread: VersionsReread
   readonly hidden: boolean
   readonly readOnly: boolean
 }
 
-function OpenReady({ prompt, versions, hidden, readOnly }: ReadyProps) {
+function OpenReady({ prompt, versions, reread, hidden, readOnly }: ReadyProps) {
   const draft = newestDraft(versions)
   const from = draft ?? liveVersion(versions)
-  const text = usePromptText(prompt.id, from?.content ?? prompt.active_content ?? '')
+  const text = usePromptText(prompt.id, from?.content ?? prompt.active_content ?? '', versions)
+  const current = text.behind ? undefined : draft
   const runs = usePromptRuns(prompt.id)
   const [comparing, setComparing] = useState(false)
   const [asking, setAsking] = useState<ReasonTarget | null>(null)
@@ -68,16 +77,19 @@ function OpenReady({ prompt, versions, hidden, readOnly }: ReadyProps) {
   const active = runs.data?.find((run) => isRunActive(run.state))
   const actions = (
     <PromptActions
-      hasDraft={draft !== undefined} dirty={text.dirty} canCompare={versions.length > 1} comparing={comparing}
-      runningHref={active ? promptsHref(prompt.slug, active.id) : null}
-      onTest={() => setTesting(draft ?? null)}
-      onMakeLive={() => setAsking(draft ? { action: 'make_live', version: draft } : null)}
+      hasDraft={current !== undefined} waiting={text.behind} dirty={text.dirty} canCompare={versions.length > 1}
+      comparing={comparing} runningHref={active ? promptsHref(prompt.slug, active.id) : null}
+      onTest={() => setTesting(current ?? null)}
+      onMakeLive={() => setAsking(current ? { action: 'make_live', version: current } : null)}
       onCompare={() => setComparing((open) => !open)}
     />
   )
   return (
     <div hidden={hidden} className={cn('flex-col gap-4', hidden ? 'hidden' : 'flex')} data-testid="prompt-editor">
-      <PromptTextCard names={prompt.placeholders} from={from} text={text} readOnly={readOnly} actions={actions} />
+      <PromptTextCard names={prompt.placeholders} from={text.behind ? undefined : from} text={text} readOnly={readOnly} actions={actions} />
+      {text.behind && reread.failed && (
+        <FailedLine text={VERSIONS_REREAD_FAILED} onRetry={reread.retry} testId="prompt-versions-reread-failed" />
+      )}
       {comparing && <CompareCard promptId={prompt.id} versions={versions} />}
       <VersionsCard
         promptId={prompt.id} slug={prompt.slug} versions={versions} readOnly={readOnly}
@@ -97,7 +109,12 @@ export function PromptOpen({ prompt, runId, run, readOnly }: PromptOpenProps) {
     <div className="flex flex-col gap-4" data-testid={`prompt-open-${prompt.slug}`}>
       <Head prompt={prompt} />
       {showingRun && <TestRunPanel state={run} promptName={prompt.display_name} />}
-      {versions.data && <OpenReady prompt={prompt} versions={versions.data} hidden={showingRun} readOnly={readOnly} />}
+      {versions.data && (
+        <OpenReady
+          prompt={prompt} versions={versions.data} hidden={showingRun} readOnly={readOnly}
+          reread={{ failed: versions.isError && !versions.isFetching, retry: () => { void versions.refetch() } }}
+        />
+      )}
       {!versions.data && versions.isError && !showingRun && (
         <FailedLine text={VERSIONS_FAILED} onRetry={() => { void versions.refetch() }} testId="prompt-versions-failed" />
       )}

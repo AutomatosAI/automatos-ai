@@ -202,6 +202,36 @@ describe('an opened prompt', () => {
   })
 })
 
+describe('an opened prompt, after a draft is saved and the versions cannot be read again', () => {
+  const SAVED_TEXT = 'You are {agent_name} of {workspace_name}. Be kind.'
+  const V14 = { ...versionsWith(null)[0], id: 'v14', version_number: 14, content: SAVED_TEXT }
+
+  it('keeps the saved text, says so with Retry, and Test and Make live wait for the versions', async () => {
+    api.saveDraft.mockResolvedValue(V14)
+    const actions = await openIdentity()
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: SAVED_TEXT } })
+    api.listVersions.mockRejectedValueOnce(refusal('Service unavailable', 503))
+    await act(async () => { fireEvent.click(actions.getByRole('button', { name: 'Save as draft' })) })
+
+    const failed = within(await screen.findByTestId('prompt-versions-reread-failed'))
+    expect(screen.getByLabelText('Text')).toHaveValue(SAVED_TEXT)
+    expect(actions.getByRole('button', { name: 'Test' })).toBeDisabled()
+    expect(actions.getByRole('button', { name: 'Make live' })).toBeDisabled()
+    expect(actions.getByTestId('prompt-actions-hint')).toHaveTextContent('Test and Make live wait until the versions are read again.')
+
+    api.listVersions.mockResolvedValue([{ ...V14, status: 'draft' }, ...versionsWith(null).map((v) => (v.id === 'v13' ? { ...v, status: 'archived' as const } : v))])
+    await act(async () => { fireEvent.click(failed.getByRole('button', { name: 'Retry' })) })
+    await waitFor(() => expect(screen.queryByTestId('prompt-versions-reread-failed')).toBeNull())
+    expect(screen.getByLabelText('Text')).toHaveValue(SAVED_TEXT)
+
+    fireEvent.click(actions.getByRole('button', { name: 'Make live' }))
+    const dialog = within(await screen.findByTestId('reason-dialog'))
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Kinder answers' } })
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Make live' })) })
+    await waitFor(() => expect(api.makeLive).toHaveBeenCalledWith('p1', 'v14', 'Kinder answers'))
+  })
+})
+
 describe('Make live, Roll back and the reason', () => {
   it('shows the latest run on that version and sends the reason', async () => {
     const actions = await openIdentity()

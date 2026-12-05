@@ -6,12 +6,16 @@
  * changed or a note typed. Save as draft (or the section's Save) sends the text and the note only, as a new
  * draft: it never makes a version live. A refused text keeps the edit and keeps the server's sentence, so the
  * names it names are drawn in the error tone; Discard clears both.
+ *
+ * A saved draft is kept (`saved`) until the versions read has it: while the versions are read
+ * again, or when that read failed, the text shown is the one saved, never an older one, and `behind` says that
+ * the versions on screen do not have it yet, so nothing may test it or make it live.
  */
 import { useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
-import { saveDraft } from '@/lib/api/system-prompts'
+import { saveDraft, type PromptVersion } from '@/lib/api/system-prompts'
 
 import { EMPTY_TEXT, TEXT_AREA } from './copy'
 import { refusalSentence } from './prompt-model'
@@ -27,10 +31,17 @@ interface Edits {
 
 const NO_EDITS: Edits = {}
 
-export function usePromptText(promptId: string, base: string) {
+/**
+ * @param read The text read: the newest draft's, else the live one's.
+ * @param versions The versions read, newest first.
+ */
+export function usePromptText(promptId: string, read: string, versions: readonly PromptVersion[]) {
   const [edits, setEdits] = useState<Edits>(NO_EDITS)
   const [refused, setRefused] = useState<string | null>(null)
+  const [saved, setSaved] = useState<PromptVersion | null>(null)
   const refresh = useRefreshPrompts()
+  const behind = saved !== null && !versions.some((version) => version.id === saved.id)
+  const base = behind && saved ? saved.content : read
   const content = edits.content ?? base
   const note = edits.note ?? ''
   const dirty = edits.content !== undefined || note.trim() !== ''
@@ -40,14 +51,16 @@ export function usePromptText(promptId: string, base: string) {
     save: async () => {
       if (!content.trim()) throw new DraftRefusal(EMPTY_TEXT)
       setRefused(null)
+      let version: PromptVersion
       try {
-        await saveDraft(promptId, content, note.trim() || null)
+        version = await saveDraft(promptId, content, note.trim() || null)
       } catch (error) {
         setRefused(refusalSentence(error))
         throw error
       }
-      await refresh()
+      setSaved(version)
       setEdits(NO_EDITS)
+      await refresh()
     },
     discard: () => {
       setEdits(NO_EDITS)
@@ -59,7 +72,7 @@ export function usePromptText(promptId: string, base: string) {
     setEdits((prev) => (next === base ? { note: prev.note } : { ...prev, content: next }))
   const setNote = (next: string) => setEdits((prev) => ({ ...prev, note: next }))
 
-  return { content, note, dirty, refused, setContent, setNote }
+  return { content, note, dirty, refused, behind, setContent, setNote }
 }
 
 export type PromptText = ReturnType<typeof usePromptText>

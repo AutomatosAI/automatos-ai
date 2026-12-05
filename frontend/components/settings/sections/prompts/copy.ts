@@ -54,6 +54,10 @@ export const COMPARE = 'Compare'
 export const HIDE_COMPARE = 'Hide compare'
 export const SAVE_FIRST = 'Save the text as a draft before you test it or make it live.'
 export const NO_DRAFT_YET = 'Edit the text and save it as a draft to test it or make it live.'
+export const VERSIONS_NOT_READ_YET = 'The draft is saved. Test and Make live wait until the versions are read again.'
+export const VERSIONS_REREAD_FAILED =
+  'The draft was saved, but the versions could not be read again, so the text shown is the one you saved. Test and '
+  + 'Make live wait until the versions are read.'
 /** The text's area in the section's draft: the Save bar and the leave question name it. */
 export const TEXT_AREA = TEXT_LABEL
 
