@@ -498,8 +498,8 @@ before any of the release's ordinary resources exist.
 {{- end }}
 {{- end }}
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
-{{- /* OWN_MODEL_API_KEY and OWN_MODEL_EMBEDDING_API_KEY: your own model server's keys (PRD-285 US-302), locked or not. */}}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" }}
+{{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) and AZURE_OPENAI_API_KEY (ENT-016): optional keys of existingSecret. */}}
+{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" }}
 {{- if and .Values.worker.enabled .Values.worker.existingSecret }}
 {{- /* The worker's own Secret must hold the token (PRD-280 US-202), so the API's must too. */}}
 {{- $required = append $required "WORKER_INTERNAL_TOKEN" }}

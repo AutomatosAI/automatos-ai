@@ -42,6 +42,16 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: AZURE_OPENAI_ENDPOINT, value: https://foundry-atm-dev.cognitiveservices.azure.com}
         template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AZURE_OPENAI_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: AZURE_OPENAI_API_KEY
+                optional: true
+        template: templates/api-deployment.yaml
       - notExists:
           path: spec.template.metadata.labels["azure.workload.identity/use"]
         template: templates/worker.yaml
