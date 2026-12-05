@@ -186,7 +186,7 @@ Sources: [orchestrator/core/services/notification_dispatcher.py:3-7] [orchestrat
 
 In-app delivery creates notification rows, providing the persisted input for the user-facing notification surface. The event may carry link metadata, and push delivery can use related identifiers to direct a phone to the associated resource. [orchestrator/core/services/notification_dispatcher.py:146-151] [orchestrator/services/push/fanout.py:114-131]()
 
-For details on `NotificationBell`, polling, popover behavior, link routing, read and dismiss actions, `NotificationsSettingsTab`, and the needs-you widget, see [Notification Bell UI](#23.3).
+For details on `NotificationBell`, polling, popover behavior, link routing, read and dismiss actions, Settings → Notifications, and the needs-you widget, see [Notification Bell UI](#23.3).
 
 Sources: [orchestrator/core/services/notification_dispatcher.py:146-151] [orchestrator/services/push/fanout.py:114-131]()
 

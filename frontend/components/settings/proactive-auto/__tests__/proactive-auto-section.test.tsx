@@ -8,7 +8,7 @@
  * - The caps edit within the bounds the route accepts (none looser than `platform_caps`, the shortest gap no longer
  *   than the longest), and Save sends only the caps that changed.
  * - Pause suggestions is not here: it is in Settings → Notifications (PRD-293 §4.2,
- *   ../../notifications/__tests__/pause-suggestions-row.test.tsx).
+ *   ../../sections/notifications/__tests__/pause-suggestions-row.test.tsx).
  * - A refused change goes back to what it was, with the server's sentence.
  * - One line says what Auto is doing here, from the reads' `effective_mode`: live, shadow, or off while the switch is
  *   on; nothing when it is off and so is the switch. A flip reads the mode again rather than show the old one.

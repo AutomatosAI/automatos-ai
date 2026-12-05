@@ -3,13 +3,14 @@ import path from 'path'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { chooseStyle } from '../support/hello-theme'
 
-// PRD-261 A-07d (@host): Settings › Appearance › Themes, end to end on the local edition, against
-// the real backend and the real files route (no route interception):
+// PRD-261 A-07d (@host), PRD-293 US-403 and US-406: Settings → Themes and Settings → Theme, end to
+// end on the local edition, against the real backend and the real files route (no route interception):
 //
-//   upload hello.autotheme (built by the lane's "Build the test theme packages" step from
-//   orchestrator/tests/fixtures/themes/build.py) → the scan report and "Private · not reviewed" →
-//   Use this theme → the opt-in dialog with the server's wording → opt in → the choice is stored
-//   and the page reloads into the theme → reload again → still active, and the server says so.
+//   Themes: upload hello.autotheme (built by the lane's "Build the test theme packages" step from
+//   orchestrator/tests/fixtures/themes/build.py) → the scan report and "Private · not reviewed", and
+//   the theme in the installed list → Theme: Use this theme → the opt-in dialog with the server's
+//   wording → opt in → the choice is stored and the page reloads into the theme → reload again →
+//   still active, and the server says so.
 //
 // Chromium only: the lane's backend is one database for the whole run, and an opt-in is recorded
 // per member and package for good (there is no opt-out route), so a second browser would find the
@@ -22,7 +23,8 @@ const PACKAGES_DIR = process.env.E2E_THEME_PACKAGES ?? ''
 const HELLO_PACKAGE = 'hello.autotheme'
 const HELLO_THEME_ID = 'automatos-e2e/hello'
 const HELLO_NAME = 'Hello theme'
-const SETTINGS_PATH = '/settings'
+const THEMES_PATH = '/settings/themes'
+const THEME_PATH = '/settings/theme'
 const STATUS_ATTR = 'data-theme-host'
 const STYLE_COOKIE = 'automatos-style'
 const INSTALLED_STYLE_PREFIX = 'theme:install:'
@@ -52,14 +54,20 @@ async function resetHello(request: APIRequestContext): Promise<void> {
   expect((await request.put(`${API_URL}/api/themes/choice`, { data: { choice: STUDIO } })).status()).toBe(200)
 }
 
+/** Settings → Themes, where a manager installs: the installed list and the Install theme card. */
 async function openThemes(page: Page): Promise<void> {
-  await page.goto(SETTINGS_PATH)
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Appearance', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Installed themes' })).toBeVisible()
+  await page.goto(THEMES_PATH)
+  await expect(page.getByTestId('themes-installed')).toBeVisible()
 }
 
-function helloRow(page: Page): Locator {
-  return page.locator('[data-testid^="installed-theme-"]').filter({ hasText: HELLO_NAME })
+/** Settings → Theme, where a member chooses among the installed themes. */
+async function openTheme(page: Page): Promise<void> {
+  await page.goto(THEME_PATH)
+  await expect(page.getByTestId('theme-choice')).toBeVisible()
+}
+
+function helloRow(scope: Page | Locator): Locator {
+  return scope.locator('[data-testid^="installed-theme-"]').filter({ hasText: HELLO_NAME })
 }
 
 async function expectHelloActive(page: Page): Promise<void> {
@@ -67,7 +75,7 @@ async function expectHelloActive(page: Page): Promise<void> {
   await expect(page.getByTestId('hello-theme-frame')).toBeVisible()
 }
 
-test.describe('Settings › Appearance › Themes', () => {
+test.describe('Settings → Themes and Theme', () => {
   test.beforeEach(async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'one database per run: the opt-in is proved once (see the header)')
     expect(PACKAGES_DIR, 'E2E_THEME_PACKAGES is set by the lane step that builds the packages').not.toBe('')
@@ -87,7 +95,10 @@ test.describe('Settings › Appearance › Themes', () => {
     await expect(result).toContainText(PRIVATE_NOT_REVIEWED)
     await expect(result.getByTestId('theme-scan-report')).toContainText('Sizes')
 
-    const row = helloRow(page)
+    await expect(helloRow(page.getByTestId('themes-installed'))).toContainText(PRIVATE_NOT_REVIEWED)
+
+    await openTheme(page)
+    const row = helloRow(page.getByTestId('theme-choice'))
     await expect(row).toContainText(PRIVATE_NOT_REVIEWED)
     await row.getByRole('button', { name: 'Use this theme' }).click()
 

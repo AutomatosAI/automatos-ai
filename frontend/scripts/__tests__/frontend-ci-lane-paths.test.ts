@@ -2,7 +2,7 @@
 /**
  * PRD-261: test.yml starts frontend-ci for a pull request only when one of its files matches
  * FRONTEND_PATHS. Several frontend tests read server files as text so that drift fails them:
- * scan-report.test.ts reads review_stage.py and scan.py, appearance-tab.test.tsx reads optin.py,
+ * scan-report.test.ts reads review_stage.py and scan.py, theme-section.test.tsx reads optin.py,
  * validator-parity.test.ts the validators, the api-client theme tests the dicts their types
  * mirror. A pull request that changes only such a file has to start frontend-ci too. Otherwise
  * the drift turns up later, as an unrelated red on the next pull request that touches frontend/.
@@ -27,7 +27,7 @@ const PY_LITERAL = /['"](\w+\.py)['"]/g
 const SOURCE_FILE = /\.(ts|tsx|js|mjs)$/
 const TEST_FILE = /\.test\.[jt]sx?$/
 const TESTS_DIR = '__tests__'
-/** Modules scan-report.test.ts and appearance-tab.test.tsx read: the scan must keep finding them. */
+/** Modules scan-report.test.ts and theme-section.test.tsx read: the scan must keep finding them. */
 const KNOWN_MODULE_STEMS = ['review_stage', 'scan', 'optin']
 /** A theme module no frontend test reads, which the lane must not match. */
 const UNREAD_MODULE = `${THEMES_PY}/not_read_by_the_frontend.py`

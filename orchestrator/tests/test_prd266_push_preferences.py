@@ -19,9 +19,9 @@ Postgres through a ``TestClient``. Proven here:
 * ``with_push_defaults`` is pure: a new list, its input untouched, a push row already there
   kept as it is.
 
-The web settings tab offers every event, push switch events among them (PRD-293 US-113); that
+The web Settings section offers every event, push switch events among them (PRD-293 US-113); that
 it sends an event's push rows back with every change is proven beside it
-(frontend/components/settings/notifications/__tests__/notification-events.test.ts).
+(frontend/components/settings/sections/notifications/__tests__/notification-events.test.ts).
 
 CI's test database has no ``notification_preferences`` or ``notifications`` (no model;
 ``init_test_db`` does not build them), so the fixture runs the real ``prd128_notifications``

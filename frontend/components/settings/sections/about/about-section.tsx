@@ -10,7 +10,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 
-import { EDITION_LABELS, reportedVersion } from '@/app/settings/profile/install-version'
+import { EDITION_LABELS, reportedVersion } from '@/lib/settings/install-version'
 import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'

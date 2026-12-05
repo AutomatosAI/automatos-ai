@@ -6,7 +6,7 @@
  * - **The workspace switch** (`settings.proactive.enabled`): an owner or admin flips it and tightens the caps
  *   (GET/PUT /api/proactive/settings); everyone else sees the switch read-only with who can change it.
  * - **Pause suggestions**, the person's own, is in Settings → Notifications (PRD-293 §4.2,
- *   `../notifications/pause-suggestions-row.tsx`).
+ *   `../sections/notifications/pause-suggestions-row.tsx`).
  *
  * Both reads answer the workspace's `effective_mode` (the platform's mode where the switch is on, else off, failing
  * closed), never the platform setting itself; the section draws one line from it. Both editions draw the same

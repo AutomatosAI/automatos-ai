@@ -4,37 +4,37 @@
  * PRD-293 §4.2 — what each section draws until Wave 4 rebuilds it: today's tab, as it is. Where §4.2 sends a part
  * of an old tab elsewhere, the part is drawn there:
  * - Orchestrator is Auto; Appearance is two sections, Theme (choosing one, for everyone) and Themes (installing,
- *   updating, the default; rebuilt in sections/themes/);
- * - Pause suggestions, the person's own, is on Notifications, drawn by that tab itself (US-113);
+ *   updating, the default);
+ * - Pause suggestions, the person's own, is on Notifications (US-113);
  * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models,
- *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is About.
+ *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is
+ *   About, and Profile shows it too.
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import ProfileSection from '@/app/settings/profile/profile-section'
 import { ApiKeyManager } from '@/components/settings/ApiKeyManager'
 import { AutomatosCloudPanel } from '@/components/settings/automatos-cloud-panel'
 import { ChannelsSettingsTab } from '@/components/settings/ChannelsSettingsTab'
 import { CredentialsTab } from '@/components/settings/CredentialsTab'
 import { ModelsTab } from '@/components/settings/models/models-tab'
-import { NotificationsSettingsTab } from '@/components/settings/NotificationsSettingsTab'
-import { PhonesDevicesTab } from '@/components/settings/phones-devices/phones-devices-tab'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
+import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
+import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
+import { ProfileSection } from '@/components/settings/sections/profile/profile-section'
+import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
 import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
 import { SessionModeTab } from '@/components/settings/SessionModeTab'
 import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
-import { InstalledList } from '@/components/settings/themes/installed-list'
 import WebhooksSettingsTab from '@/components/settings/WebhooksSettingsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import { WidgetSdkTab } from '@/components/settings/WidgetSdkTab'
 import { WorkspaceSocialsCard } from '@/components/settings/WorkspaceSocialsCard'
 import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLiveCard'
-import { Card, CardContent } from '@/components/ui/card'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import {
@@ -49,16 +49,6 @@ export interface SectionBodyProps {
 }
 
 const STACK = 'space-y-6'
-
-function ThemeBody() {
-  return (
-    <Card>
-      <CardContent className="pt-6">
-        <InstalledList canManage={false} />
-      </CardContent>
-    </Card>
-  )
-}
 
 function AutoBody() {
   return (
@@ -99,9 +89,9 @@ function SocialsBody({ isOperator }: SectionBodyProps) {
 
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
-  notifications: NotificationsSettingsTab,
-  'phones-devices': PhonesDevicesTab,
-  theme: ThemeBody,
+  notifications: NotificationsSection,
+  'phones-devices': PhonesDevicesSection,
+  theme: ThemeSection,
   auto: AutoBody,
   models: ModelsBody,
   modules: ModulesSection,
@@ -129,7 +119,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'modules', 'themes', 'billing', 'icons', 'about',
+  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'icons', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
