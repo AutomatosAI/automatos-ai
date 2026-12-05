@@ -109,7 +109,7 @@ def _mute_notifications(monkeypatch):
 def restamps(monkeypatch):
     calls = []
     monkeypatch.setattr(auto_model_sync, "restamp_after_settings_change",
-                        lambda db, changed: calls.append([(s.key, old) for s, old in changed]) or MOVED)
+                        lambda db, changed, stamps: calls.append([(s.key, old) for s, old in changed]) or MOVED)
     return calls
 
 

@@ -67,6 +67,8 @@ export interface BulkUpdateRequest {
   value?: string
   /** Empties a secret; refused for any other row. */
   remove?: boolean
+  /** The person chose this value on the screen: a row not yet set here is set here even at the value it shows. */
+  set_here?: boolean
 }
 
 /** What a save that moved the platform default for Auto did to the Auto agents (api/system_settings.py). */

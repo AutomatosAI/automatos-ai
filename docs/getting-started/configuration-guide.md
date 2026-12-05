@@ -231,7 +231,7 @@ Sources: [orchestrator/config.py:84-135]()
 Database-backed global configurations and feature flags are managed through the `SystemSetting` model, structured around categories defined in `SettingCategory` [orchestrator/core/models/system_settings.py]().
 
 - **Idempotent Seeding**: The seeding script (`seed_system_settings.py`) initializes missing settings with their default values but strictly preserves existing user-configured values [orchestrator/core/seeds/seed_system_settings.py:10-17]().
-- **Admin UI Integration**: The install's operator reviews and updates these settings on the Settings page: the Platform sections (Prompts, Limits, Logging, Blocked actions, Icons) and the cards "For the whole install" on Models, Voice and Socials, each reading and saving its own category [frontend/components/settings/shell/install-bodies.tsx]().
+- **Admin UI Integration**: The install's operator reviews and updates these settings on the Settings page: the Platform sections (Prompts, Limits, Logging, Blocked actions, Icons) and the cards "For the whole install" on Models, Voice and Socials, each reading and saving its own category [frontend/components/settings/shell/install-bodies.tsx](). A value the operator chooses on a screen is saved as set here even when it equals the value shown (the save's `set_here` flag), so it then wins over the environment and a request limit chosen at its default starts to apply. A section that only sends back the values it loaded sets nothing here [orchestrator/api/system_settings.py]().
 
 ### Diagram: System Settings Domain Model & UI Interaction
 

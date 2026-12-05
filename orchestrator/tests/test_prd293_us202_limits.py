@@ -7,8 +7,8 @@
 * Requests a minute for one server key: the value set on the screen is the ceiling every key meets.
 * A value set on the screen below the floor is refused at save with a plain sentence, and one stored
   anyway is read as the floor; the environment's value applies as it is.
-* Each limit follows a saved row on the next request (real rows, through the resolver's session seam,
-  in a transaction rolled back at the end), and the daily spend limit follows D24's order.
+* Each limit follows a saved row once the refresher has read it (real rows, through the resolver's session
+  seam, in a transaction rolled back at the end), and the daily spend limit follows D24's order.
 * main.py installs the limiter with its middleware whatever the plane says.
 """
 from __future__ import annotations
@@ -25,19 +25,23 @@ from sqlalchemy import text
 from starlette.requests import Request
 
 from config import config
+from core.auth import request_limits
 from core.auth import server_key_ip_limit as ip_limit
 from core.auth.app_rate_limit import AppRateLimitMiddleware, install_app_rate_limit
+from core.auth.request_limit_sync import RequestLimitSync
 from core.auth.request_limits import (
     CATEGORY,
     MIN_REQUESTS_PER_MINUTE as FLOOR,
     REQUESTS_KEY,
     SERVER_KEY_REQUESTS_KEY,
     floor_refusal,
+    keep_limit_rows,
     limit_applies,
     requests_per_minute,
     server_key_requests_per_minute,
 )
 from core.settings_register import resolver
+from core.settings_register.resolver import StoredRow
 from services import credit_watch, daily_spend_guard, key_limits
 from services.daily_spend_guard import SOURCE_ENVIRONMENT, SOURCE_SETTING, SpendLimit
 
@@ -61,13 +65,12 @@ INSERT_ROW = (
 
 @pytest.fixture
 def screen(monkeypatch) -> dict:
-    """The values set on the screen (empty: nothing set). The resolver answers as its contract says: a
-    value set here, else the environment's value the reader passes."""
+    """The values set on the screen (empty: nothing set), as the rows the request limits keep: a value here
+    is a row set here, and a key with none has no row kept. The lock is off."""
     stored: dict = {}
-    monkeypatch.setattr(resolver, "setting_value",
-                        lambda category, key, env_value, default: stored.get((category, key), env_value))
-    monkeypatch.setattr(resolver, "source_of", lambda category, key: (
-        resolver.SOURCE_HERE if (category, key) in stored else resolver.SOURCE_DEFAULT))
+    monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
+    monkeypatch.setattr(request_limits, "_row", lambda key: (
+        StoredRow(value=str(stored[(CATEGORY, key)]), set_here=True) if (CATEGORY, key) in stored else None))
     return stored
 
 
@@ -215,12 +218,14 @@ def test_the_server_key_ceiling_is_the_value_set_on_the_screen(screen, monkeypat
 @pytest.fixture
 def rows(monkeypatch, db_session):
     """Saves a row as a save does (its value, and ``set_at`` when set here) and tells the resolver; the
-    resolver reads through this test's session. No twin is set and the lock is off."""
+    resolver reads through this test's session, and the request limits' refresher reads the rows once (its
+    next tick). No twin is set and the lock is off."""
     for name in TWINS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
     monkeypatch.setattr(resolver, "_session_scope", lambda: nullcontext(db_session))
     resolver.forget()
+    keep_limit_rows({})
 
     def save(category: str, key: str, value: str, *, here: bool = True) -> None:
         db_session.execute(text(DELETE_ROWS), {"category": category, "key": key})
@@ -228,9 +233,11 @@ def rows(monkeypatch, db_session):
                                               "set_at": datetime.now(timezone.utc) if here else None})
         db_session.flush()
         resolver.forget(category, key)
+        assert RequestLimitSync().tick() is True
 
     yield save
     resolver.forget()
+    keep_limit_rows({})
 
 
 def test_the_address_limit_follows_a_saved_value_on_the_next_request(rows, monkeypatch):

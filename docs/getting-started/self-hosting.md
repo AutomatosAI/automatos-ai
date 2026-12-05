@@ -575,9 +575,11 @@ Any other value of either setting does not stop the backend: it uses the default
 `text`) and writes one warning that names the setting and the values it takes.
 
 The level can also be saved in System Settings (Logging). A saved level wins over `LOG_LEVEL`, and
-every API process applies it within about a minute, with no restart. It moves the root logger and its
-handlers only: uvicorn's own loggers and the floors below keep the level the process started with.
-The format is chosen when a process starts, so System Settings shows it as set by the environment
+every API process applies it within about a minute, with no restart. It moves the root logger, the
+handlers the backend's logging set up and uvicorn's own loggers; a handler other code added keeps its
+own level, and the floors below keep the level the process started with. With `LOG_FORMAT=json`,
+uvicorn's handlers also drop lines under `LOG_LEVEL`, so there a saved level can quieten uvicorn's
+lines but not show more of them than `LOG_LEVEL` does. The format is chosen when a process starts, so System Settings shows it as set by the environment
 (`LOG_FORMAT`) and never changes it. uvicorn's supervising process, which starts the API processes
 with more than one worker, never loads the app and keeps the environment's level.
 

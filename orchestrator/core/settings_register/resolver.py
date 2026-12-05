@@ -20,19 +20,27 @@ reader's ``env_value``, then ``default``, read through ``core.llm.manager`` each
 
 The rows of settings with a twin are read through an in-process cache of ``CACHE_SECONDS``. ``forget`` drops it:
 every save and reset in this process calls it, so this process sees the change at once and every other within
-``CACHE_SECONDS``, without a restart. A read that fails is logged and is never cached; the environment or the
-default applies, unless the reader asked for ``strict``, when ``SettingReadFailed`` is raised.
+``CACHE_SECONDS``, without a restart. A read that fails is logged once, with its traceback, and remembered for
+``FAILED_READ_SECONDS``: meanwhile every read of that setting answers the environment or the default from
+memory, without asking the database again and without another log line, so a database that is away is not
+asked, and the log not written, once per caller. A ``strict`` read is never answered from a remembered failure:
+it reads, and raises ``SettingReadFailed`` when that read fails. ``forget`` drops remembered failures too.
 
-Two seams for tests: ``_entry_for`` (the register lookup) and ``_session_scope`` (where a read gets its session).
+A reader that must not read the database at all (one on the event loop) keeps its own copy of a row, read
+elsewhere with ``read_row``, and asks ``value_of_row`` and ``source_of_stored`` with it: the same order, no read.
+
+Three seams for tests: ``_entry_for`` (the register lookup), ``_session_scope`` (where a read gets its session)
+and ``_clock`` (the time a remembered failure is measured with).
 """
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Callable, ContextManager, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, ContextManager, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from cachetools import TTLCache
 from sqlalchemy.orm import Session
@@ -57,6 +65,8 @@ INVALID_VALUE_STATUS = 422  # a value a setting's check refuses
 
 CACHE_SECONDS = 30
 CACHE_ENTRIES = 1024
+# How long a failed read of a setting's row is remembered: the fallback is answered from memory meanwhile.
+FAILED_READ_SECONDS = 5.0
 TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
 
 
@@ -112,11 +122,14 @@ def _own_session() -> Iterator[Session]:
         db.close()
 
 
-# Seams: the register lookup, and where a read gets its session. Tests replace them.
+# Seams: the register lookup, where a read gets its session, and the clock. Tests replace them.
 _entry_for: Callable[[str, str], Optional[SettingEntry]] = entry_for
 _session_scope: Callable[[], ContextManager[Session]] = _own_session
+_clock: Callable[[], float] = time.monotonic
 
 _cache: TTLCache = TTLCache(maxsize=CACHE_ENTRIES, ttl=CACHE_SECONDS)
+# (category, key) -> the ``_clock`` time until which its failed read is remembered, under ``_cache_lock``.
+_failed: Dict[Tuple[str, str], float] = {}
 _cache_lock = threading.Lock()
 # How many times the cache has been forgotten, under ``_cache_lock``: a read caches its answer only if this
 # has not moved since it began, so a read begun before a save never stores its answer over the save.
@@ -158,7 +171,12 @@ def is_locked(category: str, key: str) -> bool:
 
 def source_of(category: str, key: str) -> str:
     """Where the setting's value comes from: ``"here"``, ``"environment"`` or ``"default"`` (cached read)."""
-    row = _stored(category, key)
+    return source_of_stored(category, key, _stored(category, key))
+
+
+def source_of_stored(category: str, key: str, row: Optional[StoredRow]) -> str:
+    """``source_of`` for a ``StoredRow`` already in hand (None: no row read yet, answered as a failed read):
+    no read."""
     return _source(_entry_for(category, key), row is not None and row.set_here)
 
 
@@ -224,15 +242,28 @@ def setting_value(category: str, key: str, env_value: Any, default: Any, *, stri
     entry = _entry_for(category, key)
     if entry is None or not (entry.env or _environment_only(entry)):
         return _value_without_twin(category, key, env_value, default, strict)
-    environment_sets = _environment_sets(entry)
     if _locked(entry):
-        return env_value if environment_sets else default
-    row = _stored(category, key, strict=strict)
+        return env_value if _environment_sets(entry) else default
+    return _value_in_order(category, key, entry, _stored(category, key, strict=strict), env_value, default)
+
+
+def value_of_row(category: str, key: str, row: Optional[StoredRow], env_value: Any, default: Any) -> Any:
+    """``setting_value`` of a setting with an environment twin, from a ``StoredRow`` already in hand (None: no
+    row read yet, answered as a failed read is): the same order, typed the same way, and no read."""
+    entry = _entry_for(category, key)
+    if _locked(entry):
+        return env_value if _environment_sets(entry) else default
+    return _value_in_order(category, key, entry, row, env_value, default)
+
+
+def _value_in_order(category: str, key: str, entry: Optional[SettingEntry], row: Optional[StoredRow],
+                    env_value: Any, default: Any) -> Any:
+    """Set here, then the environment, then the stored value or ``default`` (the module docstring)."""
     if row is not None and row.set_here:
         applied, value = _typed_row(category, key, row.value, default)
         if applied:
             return value
-    if environment_sets:
+    if _environment_sets(entry):
         return env_value
     return _stored_or_default(category, key, row, default)
 
@@ -307,44 +338,66 @@ def _read_row(category: str, key: str) -> StoredRow:
     return _NO_ROW if row is None else StoredRow(value=row.value, set_here=row.set_at is not None)
 
 
+def read_row(category: str, key: str) -> StoredRow:
+    """The setting's row read now, past the cache, for a reader that keeps its own copy (read it off the event
+    loop). Raises what the read raises; the caller logs it."""
+    return _read_row(category, key)
+
+
 def _stored(category: str, key: str, *, strict: bool = False) -> Optional[StoredRow]:
-    """The setting's row from the cache, else read and cached. None when the read fails (logged, not cached);
-    with ``strict``, ``SettingReadFailed`` instead."""
+    """The setting's row from the cache, else read and cached. None when the read fails, or failed less than
+    ``FAILED_READ_SECONDS`` ago (logged once, remembered, not cached); with ``strict``, read, and
+    ``SettingReadFailed`` when that read fails."""
     cache_key = (category, key)
     with _cache_lock:
         found = _cache.get(cache_key)
         began = _generation[0]
+        failing = _clock() < _failed.get(cache_key, float("-inf"))
     if found is not None:
         return found
+    if failing and not strict:
+        return None
     try:
         row = _read_row(category, key)
     except Exception as exc:
-        logger.exception("The setting %s.%s could not be read; the environment or the default applies",
-                         category, key)
+        _remember_failure(cache_key, began)
+        logger.exception("The setting %s.%s could not be read; the environment or the default applies for "
+                         "the next %s seconds", category, key, FAILED_READ_SECONDS)
         if strict:
             raise SettingReadFailed(f"{category}.{key}") from exc
         return None
     with _cache_lock:
         if _generation[0] == began:
             _cache[cache_key] = row
+            _failed.pop(cache_key, None)
     return row
 
 
+def _remember_failure(cache_key: Tuple[str, str], began: int) -> None:
+    """Remember a failed read for ``FAILED_READ_SECONDS``, unless the cache was forgotten since it began."""
+    with _cache_lock:
+        if _generation[0] == began:
+            _failed[cache_key] = _clock() + FAILED_READ_SECONDS
+
+
+def _named(cached: Tuple[str, str], category: Optional[str], key: Optional[str]) -> bool:
+    return category is None or (cached[0] == category and (key is None or cached[1] == key))
+
+
 def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
-    """Drop this process's cached rows: every one, a category's, or one setting's. A save or a reset calls it,
-    so the next read here sees the change; no read begun before now caches its answer."""
+    """Drop this process's cached rows and remembered failures: every one, a category's, or one setting's. A
+    save or a reset calls it, so the next read here sees the change; no read begun before now caches its
+    answer or remembers its failure."""
     with _cache_lock:
         _generation[0] += 1
-        if category is None:
-            _cache.clear()
-            return
-        for cached in [k for k in list(_cache.keys()) if k[0] == category and (key is None or k[1] == key)]:
-            _cache.pop(cached, None)
+        for store in (_cache, _failed):
+            for cached in [k for k in list(store.keys()) if _named(k, category, key)]:
+                store.pop(cached, None)
 
 
 __all__ = [
-    "CACHE_SECONDS", "ENVIRONMENT_ONLY_MESSAGE", "LOCKED_MESSAGE", "REFUSED_STATUS", "SOURCE_DEFAULT",
-    "SOURCE_ENVIRONMENT", "SOURCE_HERE", "SettingReadFailed", "StoredRow", "VALUE_CHECKS", "WriteRefusal",
-    "environment_value", "forget", "is_locked", "process_value", "setting_value", "source_of", "source_of_row",
-    "write_refusal",
+    "CACHE_SECONDS", "ENVIRONMENT_ONLY_MESSAGE", "FAILED_READ_SECONDS", "LOCKED_MESSAGE", "REFUSED_STATUS",
+    "SOURCE_DEFAULT", "SOURCE_ENVIRONMENT", "SOURCE_HERE", "SettingReadFailed", "StoredRow", "VALUE_CHECKS",
+    "WriteRefusal", "environment_value", "forget", "is_locked", "process_value", "read_row", "setting_value",
+    "source_of", "source_of_row", "source_of_stored", "value_of_row", "write_refusal",
 ]

@@ -109,6 +109,8 @@ def test_the_cache_serves_a_second_read_without_a_query_and_forget_drops_it(monk
 
 def test_a_failed_read_falls_back_to_the_environment_or_the_default_and_is_not_cached(
         monkeypatch, register, category):
+    now = [1000.0]
+    monkeypatch.setattr(resolver, "_clock", lambda: now[0])
     monkeypatch.setattr(resolver, "_session_scope", _down)
     assert resolver.setting_value(category, "per_minute", 75, 10) == 10
     monkeypatch.setenv(TWIN, "75")
@@ -116,6 +118,7 @@ def test_a_failed_read_falls_back_to_the_environment_or_the_default_and_is_not_c
 
     session = _OneRow(SimpleNamespace(value="90", set_at=datetime.now(timezone.utc)))
     monkeypatch.setattr(resolver, "_session_scope", lambda: nullcontext(session))
+    now[0] += resolver.FAILED_READ_SECONDS  # the failure is remembered no longer: the row is read
     assert resolver.setting_value(category, "per_minute", 75, 10) == 90 and session.queries == 1
 
 

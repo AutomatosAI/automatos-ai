@@ -174,9 +174,9 @@ def restamps(monkeypatch):
     return calls
 
 
-def _save(setting, value, ctx=ADMIN):
+def _save(setting, value, ctx=ADMIN, db=None):
     """One row changed through the bulk update, the one route that changes a setting; the session it used."""
-    db = _SettingsDb(setting)
+    db = db or _SettingsDb(setting)
     settings_api.bulk_update_settings(
         request=None, updates=[settings_api.BulkUpdateItem(id=setting.id, value=value)], db=db, ctx=ctx)
     return db
@@ -243,9 +243,24 @@ def test_a_failed_restamp_puts_the_setting_back_so_the_same_save_retries(monkeyp
     setting = _setting("orchestrator_llm", "model", "old")
     db = _SettingsDb(setting)
     with pytest.raises(settings_api.HTTPException) as raised:
-        _put(setting, "new", db=db)
+        _save(setting, "new", db=db)
     assert raised.value.status_code == 500 and raised.value.detail == settings_api.RESTAMP_UNDONE
     assert setting.value == "old" and db.rolled_back == 1 and db.committed == 2   # saved, then undone
+
+
+def test_a_failed_restamp_puts_back_who_set_the_setting_and_when(monkeypatch):
+    """A row nobody had set here is not left reading as set here: ``set_at`` and ``set_by`` go back too."""
+    monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", _boom)
+    never_set = _setting("orchestrator_llm", "model", "old")
+    with pytest.raises(settings_api.HTTPException):
+        _save(never_set, "new")
+    assert (never_set.value, never_set.set_at, never_set.set_by) == ("old", None, None)
+
+    set_before = _setting("orchestrator_llm", "model", "old")
+    set_before.set_at, set_before.set_by = STAMP, 42
+    with pytest.raises(settings_api.HTTPException):
+        _save(set_before, "new")
+    assert (set_before.value, set_before.set_at, set_before.set_by) == ("old", STAMP, 42)
 
 
 class _UndoFailsDb(_SettingsDb):
@@ -259,7 +274,7 @@ def test_when_the_undo_fails_too_the_admin_is_told_how_to_retry(monkeypatch):
     monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", _boom)
     setting = _setting("orchestrator_llm", "model", "old")
     with pytest.raises(settings_api.HTTPException) as raised:
-        _put(setting, "new", db=_UndoFailsDb(setting))
+        _save(setting, "new", db=_UndoFailsDb(setting))
     assert raised.value.detail == settings_api.RESTAMP_FAILED
 
 

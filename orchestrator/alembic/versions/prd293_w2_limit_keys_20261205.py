@@ -20,7 +20,9 @@ may start limiting on the day this merges (PRD-293 D25), so:
 4. The log level, ``system_logging.log_level``, is read through the settings resolver too, and a level
    set here applies over ``LOG_LEVEL`` (PRD-293 US-203). A level stored before this release never
    applied, so the row is put back to its default and marked as set by nobody, as in step 2: every
-   process keeps the level ``LOG_LEVEL`` (or the default) gives it on the day this merges.
+   process keeps the level ``LOG_LEVEL`` (or the default) gives it on the day this merges. Before it is
+   put back, a stored level that differs from its default is named in one info line (a log level is
+   not a secret), so an operator who stored one learns it was reset.
 
 Every statement uses bound parameters. On a database without the table, or without the rows (one
 ``create_all`` built, or a second run), nothing changes.
@@ -68,6 +70,10 @@ UNMARKED_ROWS = (
     "WHERE category = :category AND key = :key AND set_at IS NULL ORDER BY id"
 )
 MARK_SET = "UPDATE system_settings SET set_at = COALESCE(updated_at, NOW()) WHERE id = :id AND set_at IS NULL"
+STORED_LEVELS = (
+    "SELECT value, default_value FROM system_settings "
+    "WHERE category = :category AND key = :key ORDER BY id"
+)
 
 
 def _is_number(value: Any) -> bool:
@@ -94,6 +100,17 @@ def _keep_a_chosen_spend_limit(bind) -> int:
     return marked
 
 
+def _name_stored_levels(bind) -> None:
+    """One info line for each stored log level that differs from its default, naming it and the default it
+    is reset to: it never applied, and the operator who stored it learns it is gone."""
+    for key in LOG_KEYS:
+        rows = bind.execute(sa.text(STORED_LEVELS), {"category": LOG_CATEGORY, "key": key}).fetchall()
+        for value, default in rows:
+            if (value or "").strip() and value != default:
+                logger.info("[prd293_w2_limit_keys] %s.%s held the log level %r, which never applied; "
+                            "it is reset to its default %r", LOG_CATEGORY, key, value, default)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     if not sa.inspect(bind).has_table(TABLE):
@@ -102,6 +119,7 @@ def upgrade() -> None:
     deleted = _run(bind, DELETE_ROWS, OLD_KEYS, LIMIT_CATEGORY)
     cleared = _run(bind, CLEAR_SET, NEW_KEYS, LIMIT_CATEGORY)
     marked = _keep_a_chosen_spend_limit(bind)
+    _name_stored_levels(bind)
     levels = _run(bind, CLEAR_SET, LOG_KEYS, LOG_CATEGORY)
     logger.info(
         "[prd293_w2_limit_keys] %d old limit row(s) deleted, %d limit row(s) put back, %d spend limit(s) kept, "

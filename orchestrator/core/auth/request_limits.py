@@ -10,9 +10,14 @@
   twin ``SERVER_KEY_REQUESTS_PER_MINUTE``): the ceiling every server key meets
   (``services.key_limits``); a key's own limit can only lower it.
 
-Both are read through the settings resolver (a value set on the screen, then the environment, then
-the default; PRD-293 D24), so a saved value applies within the resolver's cache time, without a
-restart.
+Both follow the settings resolver's order (a value set on the screen, then the environment, then
+the default; PRD-293 D24), from memory: they are read in async middleware on the event loop, where
+a database read would block every request. Their rows are read off the loop, every
+``request_limit_sync.REFRESH_SECONDS`` (``core.auth.request_limit_sync``), and kept here
+(``keep_limit_rows``); every reader below answers from the rows kept, so a saved value applies
+within that time, without a restart. Until a first read succeeds no row is kept, and each limit
+answers as a failed read does: the environment's value or the default, and a limit nobody set on
+the screen does not apply.
 
 A value below ``MIN_REQUESTS_PER_MINUTE`` is refused where it is saved (``floor_refusal``), and one
 stored anyway is read as the floor. The environment's value is applied as it is, as before.
@@ -20,13 +25,18 @@ stored anyway is read as the floor. The environment's value is applied as it is,
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional
+
+if TYPE_CHECKING:  # the resolver is imported where it is used: core.settings_register imports this module
+    from core.settings_register.resolver import StoredRow
 
 logger = logging.getLogger(__name__)
 
 CATEGORY = "api_rate_limiting"
 REQUESTS_KEY = "requests_per_minute"
 SERVER_KEY_REQUESTS_KEY = "server_key_requests_per_minute"
+LIMIT_KEYS = (REQUESTS_KEY, SERVER_KEY_REQUESTS_KEY)
 
 # The lowest value the screen may set for either limit. slowapi counts each route on its own, and the
 # web app's fastest poll reads one route every 2 seconds (a Mission's live progress): 30 a minute
@@ -60,18 +70,55 @@ def floor_refusal(value: Any) -> Optional[str]:
     return None
 
 
+class _KeptRows:
+    """The limits' rows as last read off the event loop, by key: a read-only mapping, replaced whole."""
+
+    def __init__(self) -> None:
+        self._rows: Mapping[str, "StoredRow"] = MappingProxyType({})
+
+    def get(self, key: str) -> Optional["StoredRow"]:
+        return self._rows.get(key)
+
+    def replace(self, rows: Mapping[str, "StoredRow"]) -> None:
+        self._rows = MappingProxyType(dict(rows))
+
+
+_kept = _KeptRows()
+
+
+def read_limit_rows() -> Dict[str, "StoredRow"]:
+    """Both limits' rows, read now from the database, by key. Raises what the read raises. Call it off the
+    event loop (``core.auth.request_limit_sync``)."""
+    from core.settings_register import resolver
+
+    return {key: resolver.read_row(CATEGORY, key) for key in LIMIT_KEYS}
+
+
+def keep_limit_rows(rows: Mapping[str, "StoredRow"]) -> None:
+    """Keep ``rows`` (by key, as ``read_limit_rows`` answers them) as the rows every reader here answers from;
+    an empty mapping keeps none."""
+    _kept.replace(rows)
+
+
+def _row(key: str) -> Optional["StoredRow"]:
+    """The kept row of ``key``; None until a read of it succeeded."""
+    return _kept.get(key)
+
+
 def _per_minute(key: str, configured: int) -> int:
-    """The limit in force for ``key``: the resolver's value, a value set here never under the floor.
+    """The limit in force for ``key``, from its kept row in the resolver's order: a value set here never
+    under the floor. No database read.
 
     ``configured`` is the config attribute, which holds the environment's value or the default, so it
     is both the resolver's environment value and its default.
     """
     from core.settings_register import resolver
 
-    count = _whole_number(resolver.setting_value(CATEGORY, key, configured, configured))
+    row = _row(key)
+    count = _whole_number(resolver.value_of_row(CATEGORY, key, row, configured, configured))
     if count is None:
         return configured
-    if count < MIN_REQUESTS_PER_MINUTE and resolver.source_of(CATEGORY, key) == resolver.SOURCE_HERE:
+    if count < MIN_REQUESTS_PER_MINUTE and resolver.source_of_stored(CATEGORY, key, row) == resolver.SOURCE_HERE:
         logger.warning("[limits] %s.%s holds %d, under the floor; %d applies",
                        CATEGORY, key, count, MIN_REQUESTS_PER_MINUTE)
         return MIN_REQUESTS_PER_MINUTE
@@ -101,9 +148,9 @@ def plane_on() -> bool:
 
 def limit_applies() -> bool:
     """Whether requests a minute from one address are limited now: while the policy plane is on, or
-    once a value is set on the screen."""
+    once a value is set on the screen (its kept row; no database read)."""
     if plane_on():
         return True
     from core.settings_register import resolver
 
-    return resolver.source_of(CATEGORY, REQUESTS_KEY) == resolver.SOURCE_HERE
+    return resolver.source_of_stored(CATEGORY, REQUESTS_KEY, _row(REQUESTS_KEY)) == resolver.SOURCE_HERE

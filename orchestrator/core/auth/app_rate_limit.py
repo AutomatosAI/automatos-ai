@@ -9,6 +9,9 @@ it is iterated, so ``limit_value`` is computed per request. A provider that take
 ``key`` is called with none. Whether a limit applies at all is decided before slowapi runs
 (``AppRateLimitMiddleware``): slowapi has no limit that means "none", and its request filters skip
 setting the state its header step then reads.
+
+Both run on the event loop, so both answer from memory: ``request_limits`` keeps the limit's row, which
+``core.auth.request_limit_sync`` reads off the loop. No request reads the database for its limit.
 """
 from __future__ import annotations
 

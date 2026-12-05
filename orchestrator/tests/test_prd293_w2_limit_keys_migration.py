@@ -8,7 +8,8 @@
   nobody; afterwards no request limit applies (read through the settings resolver) and no limit row is
   set here. A daily spend limit that holds a number is marked set here, so it is kept; an empty one is
   not. A stored log level is put back to its default and set by nobody, so ``LOG_LEVEL`` or the default
-  decides the level. A second run changes nothing.
+  decides the level; one that differs from its default is named in one info line first (also checked
+  without a database). A second run changes nothing.
 """
 from __future__ import annotations
 
@@ -22,7 +23,13 @@ import pytest
 from sqlalchemy import text
 
 from config import config
-from core.auth.request_limits import limit_applies, requests_per_minute, server_key_requests_per_minute
+from core.auth.request_limit_sync import RequestLimitSync
+from core.auth.request_limits import (
+    keep_limit_rows,
+    limit_applies,
+    requests_per_minute,
+    server_key_requests_per_minute,
+)
 from core.monitoring.log_level_sync import current_level_setting
 from core.settings_register import resolver
 from tests.test_prd293_w1_dead_settings_migration import ORCH, VERSIONS, _ancestors, _parents, _revisions
@@ -67,9 +74,9 @@ def test_the_revision_chains_onto_its_parent_and_sits_under_the_one_head():
 
 def test_every_statement_uses_bound_parameters():
     mig = _migration()
-    for statement in (mig.DELETE_ROWS, mig.CLEAR_SET, mig.UNMARKED_ROWS, mig.MARK_SET):
+    for statement in (mig.DELETE_ROWS, mig.CLEAR_SET, mig.UNMARKED_ROWS, mig.MARK_SET, mig.STORED_LEVELS):
         assert "%" not in statement and "{" not in statement
-    for statement in (mig.DELETE_ROWS, mig.CLEAR_SET, mig.UNMARKED_ROWS):
+    for statement in (mig.DELETE_ROWS, mig.CLEAR_SET, mig.UNMARKED_ROWS, mig.STORED_LEVELS):
         assert ":category" in statement and ":key" in statement
     assert (mig.OLD_KEYS, mig.NEW_KEYS, mig.SPEND_KEY) == (OLD_KEYS, NEW_KEYS, SPEND_KEY)
 
@@ -80,6 +87,39 @@ def test_the_downgrade_does_nothing():
     mig.op = SimpleNamespace(get_bind=lambda: calls.append("get_bind"), execute=calls.append)
     mig.downgrade()
     assert calls == []
+
+
+class _LevelBind:
+    """A connection answering the stored log level rows, ``(value, default_value)``, and recording each ask."""
+
+    def __init__(self, rows) -> None:
+        self.rows = rows
+        self.asked: list = []
+
+    def execute(self, statement, params):
+        self.asked.append(params)
+        return SimpleNamespace(fetchall=lambda: self.rows)
+
+
+def _level_lines(caplog) -> list:
+    return [r.getMessage() for r in caplog.records
+            if r.name == MIGRATION_LOGGER and "held the log level" in r.getMessage()]
+
+
+def test_a_stored_level_that_differs_from_its_default_is_named_before_it_is_reset(caplog):
+    caplog.set_level(logging.INFO, logger=MIGRATION_LOGGER)
+    bind = _LevelBind([("DEBUG", "INFO")])
+    _migration()._name_stored_levels(bind)
+    (line,) = _level_lines(caplog)
+    assert "system_logging.log_level" in line and "'DEBUG'" in line and "'INFO'" in line
+    assert bind.asked == [{"category": LOGGING, "key": LOG_KEY}]
+
+
+@pytest.mark.parametrize("rows", [[], [("INFO", "INFO")], [("", "INFO")], [(None, "INFO")]])
+def test_no_line_when_no_level_is_stored_or_it_is_the_default(caplog, rows):
+    caplog.set_level(logging.INFO, logger=MIGRATION_LOGGER)
+    _migration()._name_stored_levels(_LevelBind(rows))
+    assert _level_lines(caplog) == []
 
 
 @pytest.mark.parametrize("value, number", [("25", True), ("0", True), (" 12.50 ", True), ("", False),
@@ -125,15 +165,18 @@ def run(db_session, caplog, monkeypatch):
     mig.op = SimpleNamespace(get_bind=db_session.connection)
     caplog.set_level(logging.INFO, logger=MIGRATION_LOGGER)
     resolver.forget()
+    keep_limit_rows({})
 
     def _run() -> str:
         caplog.clear()
         mig.upgrade()
         resolver.forget()
+        assert RequestLimitSync().tick() is True  # the request limits' refresher reads the rows the revision left
         return caplog.text
 
     yield _run
     resolver.forget()
+    keep_limit_rows({})
 
 
 def test_old_values_never_start_limiting_and_no_row_is_set_here(db_session, run, monkeypatch):
@@ -207,7 +250,9 @@ def test_a_stored_level_is_put_back_and_the_environment_or_the_default_still_dec
 ):
     _put_level(db_session, "DEBUG", set_here=set_here)
 
-    assert "1 log level(s) put back" in run()
+    logged = run()
+    assert "1 log level(s) put back" in logged
+    assert "held the log level 'DEBUG', which never applied; it is reset to its default 'INFO'" in logged
 
     assert _rows(db_session, LOGGING, LOG_KEY) == [("INFO", False, None)]
     assert current_level_setting() == "INFO"
@@ -226,5 +271,6 @@ def test_a_level_at_its_default_is_left_and_a_second_run_changes_nothing(db_sess
         {"c": LOGGING, "k": LOG_KEY})
     assert marked.rowcount == 1
     assert "1 log level(s) put back" in run()
-    assert "0 log level(s) put back" in run()
+    second = run()
+    assert "0 log level(s) put back" in second and "held the log level" not in second
     assert _rows(db_session, LOGGING, LOG_KEY) == [("INFO", False, None)]

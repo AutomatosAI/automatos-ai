@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -522,16 +522,17 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
         return {"success": False, "error": str(exc)}
 
 
-def _restamp_auto_models(db: Session, setting, old_value: Optional[str]) -> Dict[str, Any]:
+def _restamp_auto_models(db: Session, setting, old_value: Optional[str], old_stamp: Tuple[Any, Any]) -> Dict[str, Any]:
     """A change of the platform default for Auto (orchestrator_llm provider/model)
     moves the Auto rows still on it, as the System Settings API does
     (core/llm/auto_model_sync): ``{"auto_models": counts}``, or nothing for any other
-    setting. A failed move puts the setting back and raises, so the tool reports it."""
+    setting. A failed move puts the setting back (its value, and its ``set_at`` and ``set_by``
+    from ``old_stamp``) and raises, so the tool reports it."""
     from core.llm import auto_model_sync
 
     if not auto_model_sync.changes_platform_default(setting.category, setting.key, old_value, setting.value):
         return {}
-    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)])}
+    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)], [old_stamp])}
 
 
 def _driver_pk(params: Dict[str, Any]) -> Optional[int]:
@@ -557,6 +558,7 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.auto_model_sync import set_stamp
         from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting, record_set
         from core.settings_register import resolver
@@ -579,7 +581,7 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         if refusal is not None:
             return {"success": False, "error": refusal.message, "status_code": refusal.status_code}
 
-        old_value = setting.value
+        old_value, old_stamp = setting.value, set_stamp(setting)
         setting.value = str(value)
         setting.updated_at = datetime.utcnow()
         record_set(setting, _driver_pk(params))
@@ -592,7 +594,7 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         )
         # The restamp locks and writes every Auto row: off the event loop, as the
         # module's other blocking work runs (the session is not used meanwhile).
-        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value)
+        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value, old_stamp)
         return {"success": True, "setting": _masked_setting(setting), **restamped}
     except Exception as exc:
         db.rollback()

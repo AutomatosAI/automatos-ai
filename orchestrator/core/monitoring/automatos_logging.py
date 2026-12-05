@@ -391,6 +391,17 @@ CREDENTIALS_LOGGER = "core.credentials"
 # (core.utils.logging_adapter.install_request_context_logging).
 TEXT_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
+# The mark ``setup_logging`` puts on each root handler it creates: ``apply_log_level`` moves only those. A
+# handler someone else added keeps its own level (core.seeds.fingerprint.ErrorWatch counts ERROR records;
+# lowered, it would count INFO lines as errors).
+OWN_HANDLER_MARK = "automatos_follows_log_level"
+
+
+def _own(handler: logging.Handler) -> logging.Handler:
+    """``handler``, marked as one ``setup_logging`` created."""
+    setattr(handler, OWN_HANDLER_MARK, True)
+    return handler
+
 
 def _console_formatter(service: str, log_format: str) -> logging.Formatter:
     if log_format == log_settings.LOG_FORMAT_JSON:
@@ -445,7 +456,7 @@ def setup_logging(
 
     # Console handler (always present)
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
-        console = logging.StreamHandler()
+        console = _own(logging.StreamHandler())
         console.setLevel(level)
         console.setFormatter(console_formatter)
         root.addHandler(console)
@@ -453,11 +464,11 @@ def setup_logging(
     # Log-relay handler (ships to Loki via log-relay)
     should_enable = enable_relay if enable_relay is not None else LOG_RELAY_ENABLED
     if should_enable:
-        relay = LogRelayHandler(
+        relay = _own(LogRelayHandler(
             url=relay_url or LOG_RELAY_URL,
             service=service,
             environment=environment or ENVIRONMENT,
-        )
+        ))
         relay.setLevel(level)
         root.addHandler(relay)
 
@@ -473,11 +484,13 @@ def setup_logging(
 
 
 def apply_log_level(level: str) -> bool:
-    """Put the root logger and each of its handlers at ``level`` (a level name, any case), and change nothing else.
+    """Put the root logger, the root handlers ``setup_logging`` created and uvicorn's loggers at ``level`` (a
+    level name, any case), and change nothing else.
 
-    The format, the formatters, uvicorn's loggers and the floors ``setup_logging`` gave the HTTP
-    libraries and the credential loggers stay as they are. A name logging cannot use is refused:
-    one warning (never the value), the level stays as it was, and the answer is False.
+    A root handler someone else added keeps its level (``OWN_HANDLER_MARK``). The format, the formatters and
+    the floors ``setup_logging`` gave the HTTP libraries and the credential loggers stay as they are. A name
+    logging cannot use is refused: one warning (never the value), the level stays as it was, and the answer
+    is False.
     """
     name = level.strip().upper() if isinstance(level, str) else ""
     value = log_settings.LOG_LEVELS.get(name)
@@ -488,7 +501,9 @@ def apply_log_level(level: str) -> bool:
     root = logging.getLogger()
     root.setLevel(value)
     for handler in root.handlers:
-        handler.setLevel(value)
+        if getattr(handler, OWN_HANDLER_MARK, False):
+            handler.setLevel(value)
+    level_server_lines(value)
     logging.getLogger(__name__).info("The log level is now %s.", name)
     return True
 

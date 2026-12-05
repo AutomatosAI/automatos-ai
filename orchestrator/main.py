@@ -595,6 +595,7 @@ def _start_serving(
     starts nothing; never raises). So do the background health checks (PRD-282: the
     database's, for readiness, and each dependency's). The background boot runs the rest.
     """
+    from core.auth.request_limit_sync import start_request_limit_sync
     from core.loop_watchdog import start_loop_watchdog
     from core.monitoring.log_level_sync import start_log_level_sync
 
@@ -602,6 +603,8 @@ def _start_serving(
     app_instance.state.loop_watchdog = start_loop_watchdog()
     health_dependencies.start(app_instance.state)
     app_instance.state.log_level_sync = start_log_level_sync()  # PRD-293 US-203: stops with the process
+    # PRD-293 US-202: the request limits' rows, read off the event loop; stops with the process
+    app_instance.state.request_limit_sync = start_request_limit_sync()
     app_instance.state.background_boot = asyncio.create_task(
         _boot_in_background(app_instance, report, seeds, trust_passed)
     )

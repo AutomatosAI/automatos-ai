@@ -46,17 +46,22 @@ from core.models.system_settings import (
 )
 from core.settings_register import entry_for, resolver
 from core.workspaces.audit import AuditService
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 from services.rooms.roster import names_of
 
 
 class BulkUpdateItem(BaseModel):
     """One item of a bulk update: the row's new ``value``; or, for a secret only, ``remove: true``,
-    which empties it. A secret sent with an empty ``value`` keeps the value it has."""
+    which empties it. A secret sent with an empty ``value`` keeps the value it has. ``set_here: true`` says a
+    person chose the value on a screen: see ``_chosen_here``."""
     id: int
     value: str = ""
     remove: bool = False
+    set_here: bool = Field(
+        default=False,
+        description="The person chose this value on the screen, even if it equals the value shown.",
+    )
 
 
 class ResetChange(BaseModel):
@@ -208,12 +213,13 @@ def _moves_auto_default(setting: SystemSetting, old_value: Optional[str]) -> boo
     return auto_model_sync.changes_platform_default(setting.category, setting.key, old_value, setting.value)
 
 
-def _restamp_auto_models(db: Session, changed: Changed) -> Dict[str, Any]:
+def _restamp_auto_models(db: Session, changed: Changed, stamps: List[auto_model_sync.SetStamp]) -> Dict[str, Any]:
     """Move the Auto rows still on the platform default to the one just saved, in
     this request (auto_model_sync.restamp_after_settings_change). If the move fails,
-    the saved settings in ``changed`` are put back and the admin gets a 500 saying so."""
+    the saved settings in ``changed`` are put back, with the ``(set_at, set_by)`` each had
+    before (``stamps``), and the admin gets a 500 saying so."""
     try:
-        return auto_model_sync.restamp_after_settings_change(db, changed)
+        return auto_model_sync.restamp_after_settings_change(db, changed, stamps)
     except auto_model_sync.AutoRestampError as exc:
         resolver.forget()  # the settings were put back
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -256,11 +262,22 @@ def get_settings_by_category(db: Session = Depends(get_db), ctx: RequestContext 
         raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
+def _chosen_here(setting: SystemSetting, item: BulkUpdateItem) -> bool:
+    """True when ``item`` is a change even at the value the row shows: the person chose the value on the
+    screen (``set_here``), the row is not set here yet (``set_at`` is null) and the environment does not hold
+    it (not locked). The save marks it set here, so it answers source ``here`` and wins over the environment
+    (D24); a request limit then applies (D27). An item without the flag is a change only when its value
+    differs from the one shown, so a client that sends back every row marks nothing; a row already set here
+    is no change at the same value; a locked row is answered as without the flag."""
+    return item.set_here and setting.set_at is None and not resolver.is_locked(setting.category, setting.key)
+
+
 def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
     """The value ``item`` writes to ``setting``, or None when it leaves the row as it is: a secret sent
     empty is kept, and the value the row shows (``_shown_value``: the environment's, where it comes from
-    there) is no change. So the stored value sent to a row the environment sets is a change: it is set here.
-    ``remove`` empties a secret; on any other row it is refused (422)."""
+    there) is no change, unless the person chose it here (``_chosen_here``). So the stored value sent to a
+    row the environment sets is a change: it is set here. ``remove`` empties a secret; on any other row it is
+    refused (422)."""
     if item.remove:
         if not setting.is_sensitive:
             raise HTTPException(status_code=422, detail=REMOVE_NOT_A_SECRET)
@@ -269,6 +286,8 @@ def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
         return None
     else:
         new_value = item.value
+    if _chosen_here(setting, item):
+        return new_value
     if new_value == _shown_value(setting) or _held_and_unchanged(setting, new_value):
         return None
     return new_value
@@ -306,8 +325,12 @@ def _apply_bulk_changes(changes: List[Tuple[SystemSetting, str]], user_pk: Optio
         setting.updated_at = datetime.utcnow()
         record_set(setting, user_pk)
         changed.append((setting, old_value))
-        logger.info("Updated setting %s.%s: '%s' -> '%s'", setting.category, setting.key,
-                    _shown(setting, old_value), _shown(setting, new_value))
+        if old_value == new_value:  # chosen on the screen at the value it held: now set here
+            logger.info("Set setting %s.%s here at the value it held, '%s'", setting.category, setting.key,
+                        _shown(setting, new_value))
+        else:
+            logger.info("Updated setting %s.%s: '%s' -> '%s'", setting.category, setting.key,
+                        _shown(setting, old_value), _shown(setting, new_value))
     return changed
 
 
@@ -322,7 +345,8 @@ def bulk_update_settings(
     (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may trigger,
     in its threadpool.
 
-    Only a row whose value changes is written, with when and by whom. A secret sent with an empty
+    Only a row whose value changes is written, with when and by whom; an item with ``set_here: true`` for a
+    row not set here and not locked is written at any value, and the row is then set here. A secret sent with an empty
     ``value`` keeps its value; ``{"id": <id>, "remove": true}`` empties a secret, and is refused for any
     other row. Answers ``{message, settings}``, ``settings`` being the rows changed as the list answers
     them, with ``auto_models`` when the platform default for Auto moved."""
@@ -334,6 +358,7 @@ def bulk_update_settings(
 
         logger.info(f"Received bulk update request with {len(updates)} items")
         changes = _resolve_bulk_changes(db, updates)
+        stamps = [auto_model_sync.set_stamp(setting) for setting, _ in changes]  # before the save marks them
         changed = _apply_bulk_changes(changes, resolve_user_pk(db, ctx) if changes else None)
         if changed:
             db.commit()
@@ -344,7 +369,7 @@ def bulk_update_settings(
 
         response: Dict[str, Any] = {"message": f"Updated {len(changed)} settings successfully"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
-            response["auto_models"] = _restamp_auto_models(db, changed)
+            response["auto_models"] = _restamp_auto_models(db, changed, stamps)
         response["settings"] = _views(db, [setting for setting, _ in changed])
         return response
     except HTTPException:
@@ -463,6 +488,7 @@ def reset_settings_to_defaults(
             _enforce_setting_policy(setting.category, setting.key, setting.default_value)
 
         changed: Changed = [(setting, setting.value) for setting in targets]
+        stamps = [auto_model_sync.set_stamp(setting) for setting in targets]  # before the reset clears them
         for setting in targets:
             setting.value = setting.default_value
             clear_set(setting)
@@ -472,7 +498,7 @@ def reset_settings_to_defaults(
         logger.info("Reset %d settings to defaults", len(targets))
         response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
-            response["auto_models"] = _restamp_auto_models(db, changed)
+            response["auto_models"] = _restamp_auto_models(db, changed, stamps)
         response["settings"] = _views(db, targets)
         return response
     except HTTPException:
