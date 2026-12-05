@@ -415,10 +415,11 @@ class TestCrossWorkspaceIsolation:
             if (isinstance(node, ast.AsyncFunctionDef)
                     and node.name == "_update_activity_stats"):
                 body_src = ast.get_source_segment(base_src, node) or ""
-                # The bound param MUST come from self.connection_id —
-                # never from any inbound message field.
-                assert '"conn_id": self.connection_id' in body_src, (
-                    "_update_activity_stats MUST bind self.connection_id "
+                # The row written MUST be self.connection_id — never any
+                # inbound message field. The UPDATE itself is the shared
+                # record_channel_activity (the webhook path writes through it too).
+                assert "record_channel_activity(db, self.connection_id)" in body_src, (
+                    "_update_activity_stats MUST write self.connection_id's row "
                     "(no payload-controlled conn_id)"
                 )
                 return

@@ -9,7 +9,7 @@ Keys are encrypted at rest using the platform's EncryptionService.
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import List, Optional, Dict, Any
+from typing import List, Mapping, Optional, Dict, Any
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,6 +17,9 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
+from core.models.secret_set import secret_set_values
+from services.rooms.roster import names_of
 from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
@@ -114,6 +117,9 @@ class ApiKeyOut(BaseModel):
     # PRD-287 §4.5: the endpoint or address saved with the key (Azure, your own model server), for the
     # people who manage keys only; None for everyone else and for a provider that takes none.
     base_url: Optional[str] = None
+    # PRD-293 US-210: when a person saved the key and that person's name; both None when no person did.
+    set_at: Optional[datetime] = None
+    set_by_name: Optional[str] = None
     # PRD-287 R16: only on a Save or a Test that passed (services.key_follow_up): what the key did to Auto
     # (US-402), and the agents whose model still cannot be called, for "Move them too" (US-403).
     auto_move: Optional[AutoMoveOut] = None
@@ -150,9 +156,17 @@ def _mask_key(raw: str) -> str:
     return raw[:5] + "..." + raw[-4:]
 
 
+def _setter_names(db: Session, rows: List[Any]) -> Mapping[int, str]:
+    """The names of the people who saved these keys (``set_by``), read at once (PRD-293 US-210)."""
+    return names_of(db, [r.set_by for r in rows if getattr(r, "set_by", None) is not None], [])[0]
+
+
 def _row_to_out(
     row: UserApiKey, encryption, validation: Optional[ApiKeyValidation] = None, with_words: bool = True,
+    setters: Optional[Mapping[int, str]] = None,
 ) -> ApiKeyOut:
+    """``row`` as the routes answer it: the key masked, never whole; when and by whom it was saved, the
+    person named from ``setters`` (``_setter_names``)."""
     try:
         raw = encryption.decrypt(row.encrypted_key)
     except Exception:
@@ -168,6 +182,8 @@ def _row_to_out(
         created_at=row.created_at,
         validation=validation,
         base_url=getattr(row, "base_url", None) if with_words else None,
+        set_at=getattr(row, "set_at", None),
+        set_by_name=(setters or {}).get(getattr(row, "set_by", None)),
         **key_state.state_out(row, with_words=with_words),
     )
 
@@ -296,12 +312,14 @@ def _enforce_install_provider(provider: str) -> None:
 
 
 def _store_checked_key(
-    db: Session, fields: Dict[str, Any], raw_key: str, encryption: Any, validation: ApiKeyValidation,
+    db: Session, fields: Dict[str, Any], raw_key: str, encryption: Any, validation: ApiKeyValidation, ctx: Any,
 ) -> UserApiKey:
-    """Save's database work, after its check: the key stored encrypted with its state (PRD-287 R4), "use my
-    key" switched on when it passed, committed. A plain ``def``: the route runs it off the event loop."""
+    """Save's database work, after its check: the key stored encrypted with its state (PRD-287 R4), when and
+    by whom it was saved (PRD-293 US-210: neither when no person is behind the request), "use my key"
+    switched on when it passed, committed. A plain ``def``: the route runs it off the event loop."""
     row = UserApiKey(
         **fields,
+        **secret_set_values(resolve_user_pk(db, ctx)),
         encrypted_key=encryption.encrypt(raw_key),
         is_active=validation.valid,
         usage_count=0,
@@ -423,7 +441,8 @@ async def add_api_key(
         "display_name": body.display_name or _default_key_name(provider, body.provider),
     }
     # The database work is synchronous: off the event loop (AGENTS.md), the request's context carried.
-    row = await asyncio.to_thread(_store_checked_key, db, fields, raw_key, encryption, validation)
+    row = await asyncio.to_thread(_store_checked_key, db, fields, raw_key, encryption, validation, ctx)
+    setters = await asyncio.to_thread(_setter_names, db, [row])
 
     # Nothing from the request body is logged (CodeQL py/clear-text-logging-sensitive-data: the body
     # carries the key): the provider is the registry's own slug, the outcome the branch taken.
@@ -435,7 +454,7 @@ async def add_api_key(
     else:
         logger.info("API key saved for provider=%s workspace=%s (failed validation, BYOK NOT enabled)",
                     slug, ctx.workspace_id)
-    out = _row_to_out(row, encryption, validation=validation)
+    out = _row_to_out(row, encryption, validation=validation, setters=setters)
     return await _with_follow_up(out, validation.valid, db, ctx.workspace_id, provider)
 
 
@@ -453,7 +472,7 @@ def list_api_keys(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List all API keys for the current workspace (masked)."""
+    """List all API keys for the current workspace (masked), each with when and by whom it was saved."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
@@ -466,7 +485,8 @@ def list_api_keys(
     encryption = get_encryption_service()
     # PRD-287 R4: every member sees each key's state; only one who manages keys reads the provider's words.
     with_words = workspace_permission_granted(db, ctx, KEYS_PERMISSION)
-    return [_row_to_out(r, encryption, with_words=with_words) for r in rows]
+    setters = _setter_names(db, rows)
+    return [_row_to_out(r, encryption, with_words=with_words, setters=setters) for r in rows]
 
 
 @router.delete("/{key_id}", status_code=204, dependencies=[Depends(require_workspace_permission("workspace:manage"))])

@@ -120,6 +120,20 @@ class ChannelDriver(ABC):
     # on every retry of one delivery (the generic webhook sends it as ``X-Automatos-Delivery``).
     ACCEPTS_DELIVERY_ID: bool = False
 
+    #: PRD-293 US-209: the keys of the verify metadata stored on the row that name the account the
+    #: channel is connected as, in order of preference. Empty: the platform names no account.
+    account_keys: tuple[str, ...] = ()
+
+    @classmethod
+    def account_of(cls, metadata: Mapping[str, Any]) -> Optional[str]:
+        """The account the channel is connected as ("Connected as ..."), from the metadata its last
+        passing verify stored on the row; None when that metadata names none. Reads no platform."""
+        for key in cls.account_keys:
+            value = metadata.get(key)
+            if value:
+                return str(value)
+        return None
+
     # ------------------------------------------------------------------
     # Required lifecycle
     # ------------------------------------------------------------------

@@ -91,8 +91,21 @@ Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:176-181](), [orch
 - **Purpose:** Lists channel connections for the current workspace. The handler documentation states that status is reconciled against `ChannelManager` at read time [orchestrator/api/channels.py:182-188]().
 - **Runtime check:** `ChannelManager.is_running()` checks whether an adapter is loaded and running; its documentation identifies it as a source used by `GET /api/channels` status reconciliation [orchestrator/channels/manager.py:176-187]().
 - **Webhook address:** each connection's `webhook_url` is given to the workspace's owners and admins (`workspace:manage`); it is `null` for every other role [orchestrator/core/auth/workspace_permission.py]().
+- **Facts (PRD-293 US-209, US-210):** each entry also carries the channel's facts, each read from where it already lives; one that nothing records is `null`. The read calls no platform [orchestrator/channels/facts.py]().
 
-Sources: [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187]()
+| Field | Meaning | From |
+|---|---|---|
+| `connected_as` | The account the channel is connected as: Telegram's `@` handle, Slack's team (else its user), Discord's username, WhatsApp's verified name (else its number); `null` for the Webhook URL channel and before a verify passed | the verify metadata the driver stored on the row (`ChannelDriver.account_of`) |
+| `state` | `connected`, `not_connected` or `error` | `status`, as reconciled above |
+| `last_error` | The last failure's text, with the channel's credential values, any platform-shaped token and every URL's path and query replaced by `REDACTED` | `last_error` (`clean_error`) |
+| `created_at` / `last_activity_at` / `mode` | When it was connected, its last message, its connection mode | the row's own columns; a message counts whether it was polled or arrived by webhook (`channels.base.record_channel_activity`) |
+| `last_test` | `{ok, at}` of the last **Test** (`POST /api/channels/{id}/test`); `null` until one ran | `last_test_ok`, `last_test_at` |
+| `used_by` | A list of `{use: "auto_questions"}` (the workspace's first Telegram channel), `{use: "notifications", events: [...]}` (the first channel of a platform the notification settings deliver to) and `{use: "agent", agent_id, name}` (its default agent, when that agent is the workspace's own) | `handlers_asks`, `notification_preferences`, `agents` |
+| `set_at` / `set_by_name` | When a person last set the channel's credentials, and that person's name; both `null` when no person did (an API key, Auto) or before this was recorded | `set_at`, `set_by` joined to `users` |
+
+The answers of `POST /api/channels` and `POST /api/channels/{id}/test` carry the same cleaned error text in `detail`. A new `config` from `POST /api/channels` or `PUT /api/channels/{id}` records `set_at` and `set_by` for the person behind the request, and clears both when there is none; a change of `trigger_mode` alone records nothing.
+
+Sources: [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187](), [orchestrator/channels/facts.py]()
 
 ### Other channel operations
 
@@ -125,12 +138,14 @@ Sources: [orchestrator/api/channels.py:1-10](), [orchestrator/api/channels.py:17
 | `default_agent_id` | Optional default-routing agent identifier [orchestrator/core/models/channels.py:41]() |
 | `message_count` / `last_activity_at` | Message activity count and latest activity timestamp [orchestrator/core/models/channels.py:42-43]() |
 | `created_at` / `updated_at` | Creation and update timestamps [orchestrator/core/models/channels.py:44-45]() |
+| `last_test_at` / `last_test_ok` | Time and outcome of the last **Test**; empty until one runs (PRD-293 US-209) [orchestrator/core/models/channels.py]() |
+| `set_at` / `set_by` | When a person last set the credentials, and that person's `users.id`; empty when no person did (PRD-293 US-210) [orchestrator/core/models/secret_set.py]() |
 
 Sources: [orchestrator/core/models/channels.py:19-45]()
 
 ### Connectable platforms and their fields
 
-The channel drivers are the one list of platforms a channel can be connected to. `GET /api/channels/platforms` answers one entry per registered driver: `platform`, `display_name`, `modes`, `default_mode`, `required_config` and `optional_config` (each field a `key`, `label` and `placeholder`). Connecting (`POST /api/channels`) refuses a platform with no driver and any field its driver requires that is left empty, before a row is written [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](). The Settings → Channels tab draws one card per entry, its fields from the entry, and its mode choice from `modes` [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts]().
+The channel drivers are the one list of platforms a channel can be connected to. `GET /api/channels/platforms` answers one entry per registered driver: `platform`, `display_name`, `modes`, `default_mode`, `required_config` and `optional_config` (each field a `key`, `label` and `placeholder`), and `connected`: whether the caller's workspace has a connected channel on that platform (PRD-293 US-209). Connecting (`POST /api/channels`) refuses a platform with no driver and any field its driver requires that is left empty, before a row is written [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](). The Settings → Channels tab draws one card per entry, its fields from the entry, and its mode choice from `modes` [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts]().
 
 | Platform | Name shown | Required fields | Optional fields | Modes |
 |---|---|---|---|---|
@@ -152,7 +167,7 @@ Sources: [orchestrator/channels/drivers/__init__.py](), [orchestrator/channels/d
 
 `start_adapter()` stops an existing adapter for the same connection ID before creating and starting a replacement. `_create_adapter()` selects a platform adapter through a mapping and lazy imports; the shown mapping includes Telegram, Slack, Discord, and WhatsApp [orchestrator/channels/manager.py:88-114](), [orchestrator/channels/manager.py:126-170](). `stop_adapter()` removes the adapter from the in-memory mapping and stops it when present [orchestrator/channels/manager.py:116-120]().
 
-The API helper `_save_verify_outcome()` is documented as best-effort. It sets status to `active` on successful verification or `error` on failure, updates `last_verified` only on success, writes `last_error`, merges returned and extra metadata, and commits; on exception it logs and rolls back [orchestrator/api/channels.py:95-148]().
+The API helper `_save_verify_outcome()` is documented as best-effort. It sets status to `active` on successful verification or `error` on failure, updates `last_verified` only on success, writes `last_error`, merges returned and extra metadata, records `last_test_at` and `last_test_ok` when the verify was a **Test**, and commits; on exception it logs and rolls back [orchestrator/api/channels.py:95-148]().
 
 **Diagram: Verification and polling lifecycle code flow**
 

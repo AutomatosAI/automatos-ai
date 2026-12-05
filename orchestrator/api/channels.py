@@ -24,8 +24,11 @@ from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
+from core.models.secret_set import secret_set_values
 
+from channels.facts import clean_error, connected_platforms, list_channel_views, status_reader
 from channels.polling import apply_polling_change
 from channels.drivers import (
     ConnectivityMode,
@@ -38,7 +41,6 @@ from channels.drivers import (
 from services.ingress_gate import (  # PRD-225 US-006: per-channel trust gate
     TRIGGER_MODES,
     normalize_trigger_mode,
-    trigger_mode_of,
     with_trigger_mode,
 )
 
@@ -70,9 +72,13 @@ def _webhook_url_for(db: Session, workspace_id) -> Optional[str]:
     return f"https://{_PUBLIC_API_HOST}/api/webhooks/ws/{row.webhook_key}"
 
 
-def _verify_result_dict(result: VerifyResult) -> Dict[str, Any]:
+UNKNOWN_ERROR = "Unknown error"
+
+
+def _verify_result_dict(result: VerifyResult, config: Dict[str, Any]) -> Dict[str, Any]:
     """Marshal a ``VerifyResult`` into the dict shape the dashboard
-    /test handler consumes."""
+    /test handler consumes. An error's text carries none of the channel's
+    credentials (``channels.facts.clean_error``)."""
     if result.ok:
         return {
             "status": "connected",
@@ -81,7 +87,7 @@ def _verify_result_dict(result: VerifyResult) -> Dict[str, Any]:
             "team": (result.metadata or {}).get("team"),
             "metadata": dict(result.metadata or {}),
         }
-    return {"status": "error", "detail": result.error or "Unknown error"}
+    return {"status": "error", "detail": clean_error(result.error, config) or UNKNOWN_ERROR}
 
 
 def _save_verify_outcome(
@@ -90,9 +96,11 @@ def _save_verify_outcome(
     result: VerifyResult,
     *,
     extra_metadata: Optional[Dict[str, Any]] = None,
+    tested: bool = False,
 ) -> None:
     """Persist the outcome of a verify on the row: status,
-    last_verified, last_error, and any metadata the driver returned.
+    last_verified, last_error, and any metadata the driver returned; for a
+    Test (``tested``), its outcome and time too (PRD-293 US-209).
     Best-effort — never raises."""
     try:
         now = datetime.now(timezone.utc)
@@ -120,6 +128,8 @@ def _save_verify_outcome(
                     last_verified = CASE WHEN :ok THEN :now ELSE last_verified END,
                     last_error = :err,
                     metadata = CAST(:meta AS JSON),
+                    last_test_at = CASE WHEN :tested THEN :now ELSE last_test_at END,
+                    last_test_ok = CASE WHEN :tested THEN :ok ELSE last_test_ok END,
                     updated_at = NOW()
                 WHERE id = :id
                 """
@@ -130,6 +140,7 @@ def _save_verify_outcome(
                 "now": now,
                 "err": new_error,
                 "meta": _json.dumps(existing_meta),
+                "tested": tested,
                 "id": channel_id,
             },
         )
@@ -157,7 +168,10 @@ def list_channels(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List all channel connections for the current workspace.
+    """List all channel connections for the current workspace, each with its
+    facts (PRD-293 US-209: ``channels.facts``): the account it is connected as,
+    its state in words and its error's text with nothing secret in it, the last
+    Test, what uses it, and when and by whom its credentials were set (US-210).
 
     The ``status`` column is reconciled against ``ChannelManager`` at
     read time: a row whose polling adapter is still running is reported
@@ -165,53 +179,11 @@ def list_channels(
     the polling worker publishes). The DB is not written back: the polling
     worker converges the adapters to the rows, so writing a running
     adapter's state into its row would undo a stop saved on another worker
-    before the polling worker had applied it. A plain ``def``: it awaits
-    nothing, so FastAPI runs its database and Redis reads in the threadpool.
+    before the polling worker had applied it. No platform is called. A plain
+    ``def``: it awaits nothing, so FastAPI runs its database and Redis reads in
+    the threadpool.
     """
-    rows = db.execute(
-        text("""
-            SELECT id, platform, status, mode, webhook_url, last_verified, last_error,
-                   metadata, config, default_agent_id, message_count, last_activity_at, created_at
-            FROM channel_connections
-            WHERE workspace_id = :ws_id
-            ORDER BY created_at DESC
-        """),
-        {"ws_id": str(ctx.workspace_id)},
-    ).fetchall()
-
-    try:
-        from channels.manager import get_channel_manager
-        manager = get_channel_manager()
-    except Exception:
-        manager = None
-
-    address_shown = may_see_webhook_address(db, ctx)
-    out: List[Dict[str, Any]] = []
-    for r in rows:
-        effective_status = r.status
-        if manager is not None and manager.is_running(str(r.id)):
-            effective_status = "active"
-        out.append(
-            {
-                "id": str(r.id),
-                "platform": r.platform,
-                "status": effective_status,
-                "mode": r.mode or "webhook",
-                "webhook_url": r.webhook_url if address_shown else None,
-                "last_verified": r.last_verified.isoformat() if r.last_verified else None,
-                "last_error": r.last_error,
-                "metadata": r.metadata or {},
-                # PRD-225 US-006: the ingress trust gate mode. Surface only this
-                # one config key — never the whole config (it holds credentials).
-                "trigger_mode": trigger_mode_of(r.config),
-                "default_agent_id": r.default_agent_id,
-                "message_count": r.message_count or 0,
-                "last_activity_at": r.last_activity_at.isoformat() if r.last_activity_at else None,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-        )
-
-    return out
+    return list_channel_views(db, ctx.workspace_id, may_see_webhook_address(db, ctx))
 
 
 @router.post("", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -220,7 +192,7 @@ async def create_channel(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Create a new channel connection."""
+    """Create a new channel connection, recording who set its credentials and when (PRD-293 US-210)."""
     try:
         return await connect_channel_for_workspace(
             db,
@@ -229,6 +201,7 @@ async def create_channel(
             config=payload.get("config", {}),
             default_agent_id=payload.get("default_agent_id"),
             mode=payload.get("mode"),
+            set_by=resolve_user_pk(db, ctx),
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -265,13 +238,16 @@ def _insert_inactive_connection(
     platform: str,
     config: Dict[str, Any],
     default_agent_id: Optional[str],
+    set_by: Optional[int],
 ) -> UUID:
-    """Save the new row as ``inactive``; the driver's verify decides what it becomes."""
+    """Save the new row as ``inactive``, with when and by whom its credentials were set (neither when no
+    person is behind the connect); the driver's verify decides what it becomes."""
     conn_id = uuid4()
     db.execute(
         text("""
-            INSERT INTO channel_connections (id, workspace_id, platform, config, status, default_agent_id, created_at, updated_at)
-            VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, NOW(), NOW())
+            INSERT INTO channel_connections
+                (id, workspace_id, platform, config, status, default_agent_id, set_at, set_by, created_at, updated_at)
+            VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, :set_at, :set_by, NOW(), NOW())
         """),
         {
             "id": str(conn_id),
@@ -279,6 +255,7 @@ def _insert_inactive_connection(
             "platform": platform,
             "config": _json.dumps(config),
             "agent_id": default_agent_id,
+            **secret_set_values(set_by),
         },
     )
     db.commit()
@@ -351,6 +328,7 @@ def _connected_reply(
     webhook_url: Optional[str],
     verify_result: VerifyResult,
     install_result: Optional[VerifyResult],
+    config: Dict[str, Any],
 ) -> Dict[str, Any]:
     """What the connect flow answers once verify passed."""
     return {
@@ -359,9 +337,9 @@ def _connected_reply(
         "status": "active",
         "mode": requested_mode,
         "webhook_url": webhook_url,
-        "test": _verify_result_dict(verify_result),
+        "test": _verify_result_dict(verify_result, config),
         "install": (
-            _verify_result_dict(install_result)
+            _verify_result_dict(install_result, config)
             if install_result is not None else None
         ),
     }
@@ -374,6 +352,7 @@ async def connect_channel_for_workspace(
     config: Dict[str, Any],
     default_agent_id: Optional[str] = None,
     mode: Optional[str] = None,
+    set_by: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Create, verify and activate a channel connection — the single connect flow.
 
@@ -383,11 +362,12 @@ async def connect_channel_for_workspace(
     by the worker that owns channel polling (``channels.polling``), never in
     the request's own process. Raises ``ValueError`` on a platform with no
     driver or a required field left empty, before any row is written — the
-    router maps that to HTTP 400.
+    router maps that to HTTP 400. ``set_by`` is the person (``users.id``)
+    setting the credentials; None records neither who nor when (PRD-293 US-210).
     """
     platform = (platform or "").lower()
     _validate_connect_request(db, workspace_id, platform, config, default_agent_id)
-    conn_id = _insert_inactive_connection(db, workspace_id, platform, config, default_agent_id)
+    conn_id = _insert_inactive_connection(db, workspace_id, platform, config, default_agent_id, set_by)
 
     # PRD-008-A.4 — driver-mediated verify + (install_webhook | the polling worker)
     driver = get_driver(platform)()
@@ -411,7 +391,7 @@ async def connect_channel_for_workspace(
             "platform": platform,
             "status": "error",
             "mode": requested_mode,
-            "test": _verify_result_dict(verify_result),
+            "test": _verify_result_dict(verify_result, config),
         }
 
     webhook_url: Optional[str] = None
@@ -424,7 +404,7 @@ async def connect_channel_for_workspace(
     elif requested_mode == "polling":
         await apply_polling_change(str(conn_id))
 
-    return _connected_reply(conn_id, platform, requested_mode, webhook_url, verify_result, install_result)
+    return _connected_reply(conn_id, platform, requested_mode, webhook_url, verify_result, install_result, config)
 
 
 def _current_channel_config(db: Session, channel_id: str) -> Dict[str, Any]:
@@ -479,7 +459,9 @@ def update_channel(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Update a channel connection's config."""
+    """Update a channel connection's config. A new ``config`` sets the channel's
+    credentials: when and by whom is recorded, neither when no person is behind
+    the request (PRD-293 US-210)."""
     row = db.execute(
         text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
         {"id": channel_id, "ws_id": str(ctx.workspace_id)},
@@ -495,6 +477,9 @@ def update_channel(
     if new_config is not None:
         updates.append("config = :config")
         params["config"] = _json.dumps(new_config)
+    if "config" in payload:
+        updates.extend(("set_at = :set_at", "set_by = :set_by"))
+        params.update(secret_set_values(resolve_user_pk(db, ctx)))
     if "default_agent_id" in payload:
         from core.security.workspace_scope import agent_in_workspace
 
@@ -577,11 +562,17 @@ async def delete_channel(
 # ---------------------------------------------------------------------------
 
 @router.get("/platforms")
-async def list_supported_platforms() -> List[Dict[str, Any]]:
+def list_supported_platforms(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
     """Return every registered driver with the config fields the connect
-    form needs to collect and the connectivity modes it supports. This is
-    the one list of platforms a channel can be connected to: connect
-    validates against the same drivers."""
+    form needs to collect and the connectivity modes it supports, and
+    whether the caller's workspace has a connected channel on it
+    (``connected``, PRD-293 US-209). This is the one list of platforms a
+    channel can be connected to: connect validates against the same drivers.
+    A plain ``def``: it reads the database and awaits nothing."""
+    connected = connected_platforms(db, ctx.workspace_id, status_reader())
     out: List[Dict[str, Any]] = []
     for platform in list_platforms():
         try:
@@ -601,6 +592,7 @@ async def list_supported_platforms() -> List[Dict[str, Any]]:
                 {"key": k, "label": label, "placeholder": placeholder}
                 for k, label, placeholder in driver.optional_config
             ],
+            "connected": platform in connected,
         })
     return out
 
@@ -641,8 +633,8 @@ async def test_channel(
         logger.exception("test_channel: driver.verify raised for %s", row.platform)
         verify_result = VerifyResult(ok=False, error=f"driver raised: {exc}")
 
-    _save_verify_outcome(db, channel_id, verify_result)
-    return _verify_result_dict(verify_result)
+    _save_verify_outcome(db, channel_id, verify_result, tested=True)
+    return _verify_result_dict(verify_result, config)
 
 
 @router.post("/{channel_id}/start", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

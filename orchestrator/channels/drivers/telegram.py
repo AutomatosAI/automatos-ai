@@ -44,6 +44,7 @@ _RUNNING: dict[str, Any] = {}
 
 _API_BASE = "https://api.telegram.org"
 _HTTP_TIMEOUT = 10.0
+HANDLE_PREFIX = "@"  # how Telegram writes a bot's username
 
 
 def _api(token: str, method: str) -> str:
@@ -56,6 +57,13 @@ class TelegramDriver(ChannelDriver):
     required_config = (
         ("bot_token", "Bot Token", "From @BotFather — e.g. 1234567890:AAF..."),
     )
+    account_keys = ("username",)  # the bot getMe names
+
+    @classmethod
+    def account_of(cls, metadata: Mapping[str, Any]) -> Optional[str]:
+        """The bot's handle as Telegram writes one: ``@`` and its username."""
+        username = super().account_of(metadata)
+        return f"{HANDLE_PREFIX}{username.lstrip(HANDLE_PREFIX)}" if username else None
 
     # ------------------------------------------------------------------
     # Verify

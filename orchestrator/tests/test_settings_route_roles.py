@@ -40,7 +40,7 @@ CONFIG_WRITES = {("POST", "/api/system/config"), ("PUT", "/api/system/config/{co
 
 
 class _Session:
-    """Counts commits and answers the channel list's one read."""
+    """Counts commits and answers the channel list's reads: its rows, and no notification settings."""
 
     def __init__(self, rows=()):
         self.rows = list(rows)
@@ -50,7 +50,7 @@ class _Session:
         self.commits += 1
 
     def execute(self, *_args, **_kwargs):
-        return SimpleNamespace(fetchall=lambda: self.rows)
+        return SimpleNamespace(fetchall=lambda: self.rows, fetchone=lambda: None)
 
 
 def _member(role):
@@ -171,7 +171,8 @@ def _channel_row():
     return SimpleNamespace(
         id="11111111-2222-3333-4444-555555555555", platform="whatsapp", status="active", mode="webhook",
         webhook_url=CHANNEL_ADDRESS, last_verified=None, last_error=None, metadata={}, config={},
-        default_agent_id=None, message_count=0, last_activity_at=None, created_at=None,
+        default_agent_id=None, message_count=0, last_activity_at=None, created_at=None, last_test_at=None,
+        last_test_ok=None, set_at=None, default_agent_name=None, set_by_name=None, first_of_platform=True,
     )
 
 

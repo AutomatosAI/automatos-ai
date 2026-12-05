@@ -45,6 +45,7 @@ class WhatsAppDriver(ChannelDriver):
     optional_config = (
         ("verify_token", "Verify Token", "Webhook GET handshake string"),
     )
+    account_keys = ("verified_name", "display_phone_number")  # the business name, else its number
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
         phone_id = str(config.get("phone_number_id") or "").strip()

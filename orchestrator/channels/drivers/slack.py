@@ -43,6 +43,7 @@ class SlackDriver(ChannelDriver):
     optional_config = (
         ("default_channel", "Default Channel", "#sales-leads or C0123ABCDEF"),
     )
+    account_keys = ("team", "user")  # auth.test's workspace name, else the bot user
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
         token = str(config.get("bot_token") or "").strip()

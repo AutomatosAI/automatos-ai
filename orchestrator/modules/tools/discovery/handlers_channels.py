@@ -11,13 +11,20 @@ always comes from the executor context, never the params.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from channels.facts import TRIGGER_MODE_KEY, clean_error
+from core.models.secret_set import secret_set_values
+
 logger = logging.getLogger(__name__)
+
+# Who the call is made for: the executor injects it from the server-built context and strips any value the
+# model wrote (``platform_executor._DRIVER_AWARE_ACTIONS``). Absent when the call is made for nobody.
+DRIVING_USER_PARAM = "_driving_user_id"
 
 
 def _row_dict(r, effective_status: str) -> Dict[str, Any]:
@@ -27,7 +34,7 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
         "status": effective_status,
         "mode": r.mode or "webhook",
         "last_verified": r.last_verified.isoformat() if r.last_verified else None,
-        "last_error": r.last_error,
+        "last_error": clean_error(r.last_error, r.config),  # PRD-293 US-209: no credential in the text
         "default_agent_id": r.default_agent_id,
         "message_count": r.message_count or 0,
         "last_activity_at": r.last_activity_at.isoformat() if r.last_activity_at else None,
@@ -44,7 +51,7 @@ async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         rows = db.execute(
             text("""
-                SELECT id, platform, status, mode, last_verified, last_error,
+                SELECT id, platform, status, mode, last_verified, last_error, config,
                        metadata, default_agent_id, message_count, last_activity_at, created_at
                 FROM channel_connections
                 WHERE workspace_id = :ws_id
@@ -89,6 +96,7 @@ async def connect_channel(db: Session, workspace_id: UUID, params: Dict[str, Any
             config=config,
             default_agent_id=params.get("default_agent_id"),
             mode=params.get("mode"),
+            set_by=params.get(DRIVING_USER_PARAM),
         )
         return {"success": True, **result}
     except ValueError as exc:
@@ -96,6 +104,13 @@ async def connect_channel(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         logger.error("[channels] connect_channel failed: %s", exc, exc_info=True)
         return {"success": False, "error": str(exc)}
+
+
+def _credential_change(config: Dict[str, Any], set_by: Optional[int]) -> Dict[str, Any]:
+    """The ``set_at`` and ``set_by`` a config change from Auto writes (PRD-293 US-210): the person the call
+    is made for (``set_by``, the executor's ``_driving_user_id``), neither when it is made for nobody;
+    nothing at all when the change names only the trigger mode, which is no credential."""
+    return secret_set_values(set_by) if any(key != TRIGGER_MODE_KEY for key in config) else {}
 
 
 async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -135,6 +150,9 @@ async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, A
                 merged = with_trigger_mode(merged, mode)
             updates.append("config = :config")
             bind["config"] = _json.dumps(merged)
+            stamp = _credential_change(params["config"], params.get(DRIVING_USER_PARAM))
+            updates.extend(f"{column} = :{column}" for column in stamp)
+            bind.update(stamp)
         if "default_agent_id" in params:
             from core.security.workspace_scope import agent_in_workspace
 

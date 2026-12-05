@@ -21,6 +21,33 @@ logger = logging.getLogger(__name__)
 NO_ROUTE_REPLY = "I'm not sure how to handle that request. Please try rephrasing."
 
 
+def record_channel_activity(db, connection_id: Any) -> None:
+    """Count one message on the channel's row and set when it last had one (``message_count``,
+    ``last_activity_at``): what Settings → Channels draws as its last message. The one write of those
+    columns, for a polled message (``BaseChannelAdapter._update_activity_stats``) and one that arrives by
+    webhook (``api.webhooks``). Scoped to that one row. Best effort: a failed write is logged and rolled
+    back, and never stops the message."""
+    from datetime import datetime
+
+    from sqlalchemy import text
+
+    try:
+        db.execute(
+            text(
+                "UPDATE channel_connections "
+                "SET message_count = COALESCE(message_count, 0) + 1, "
+                "    last_activity_at = :now, "
+                "    updated_at = :now "
+                "WHERE id = :conn_id"
+            ),
+            {"conn_id": str(connection_id), "now": datetime.utcnow()},
+        )
+        db.commit()
+    except Exception:  # noqa: BLE001 — the count is best effort; the message goes on
+        logger.exception("[Channel:%s] Failed to update activity stats", connection_id)
+        db.rollback()
+
+
 class BaseChannelAdapter(ABC):
     """Abstract base for platform channel adapters."""
 
@@ -277,24 +304,8 @@ class BaseChannelAdapter(ABC):
             )
 
     async def _update_activity_stats(self, db) -> None:
-        """Increment message_count and set last_activity_at on the connection row."""
-        try:
-            from sqlalchemy import text
-            from datetime import datetime
-
-            db.execute(
-                text(
-                    "UPDATE channel_connections "
-                    "SET message_count = COALESCE(message_count, 0) + 1, "
-                    "    last_activity_at = :now, "
-                    "    updated_at = :now "
-                    "WHERE id = :conn_id"
-                ),
-                {"conn_id": self.connection_id, "now": datetime.utcnow()},
-            )
-            db.commit()
-        except Exception as e:
-            logger.warning("[Channel:%s] Failed to update activity stats: %s", self.connection_id, e)
+        """Increment message_count and set last_activity_at on this adapter's own connection row."""
+        record_channel_activity(db, self.connection_id)
 
     @abstractmethod
     def _to_envelope(self, platform_message: Dict[str, Any]) -> Optional["RequestEnvelope"]:
