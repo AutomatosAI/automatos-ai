@@ -538,11 +538,13 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
 
         from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting, record_set
+        from services.daily_spend_guard import spend_limit_refusal
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
         allowed, reason = check_system_setting_write(str(category), str(key), str(value))
-        if not allowed:
-            return {"success": False, "error": reason, "status_code": 422}
+        refusal = reason if not allowed else spend_limit_refusal(str(category), str(key), str(value))
+        if refusal is not None:
+            return {"success": False, "error": refusal, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)

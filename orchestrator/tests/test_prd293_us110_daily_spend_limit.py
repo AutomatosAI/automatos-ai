@@ -3,6 +3,9 @@
 * The guard reads ``llm_cost_audit.spend_ceiling_usd``, then ``SPEND_CEILING_USD``, and nothing else.
   With nothing set there is no limit and nothing is stopped; a value on the row stops at that value;
   the environment's value applies when the row holds none; ``daily_budget_alert_usd`` is never read.
+  A stored value that is not a finite number is no limit, logged as a warning naming the key.
+* A save of the limit (the system-settings routes' chokepoint and Auto's settings tool) refuses ``nan``,
+  ``inf``, a negative number and anything else that is not a number, with a 422 and a plain sentence.
 * The seed holds ``spend_ceiling_usd`` with no limit and no ``daily_budget_alert_usd``.
 * ``GET /api/kpi/daily-spend`` answers a system admin with the limit in force, where it comes from,
   the workspace's spend so far in the spend day and when that day ends; it refuses everyone else.
@@ -11,6 +14,7 @@ PURE: no database (the settings read, the ledger and the database are stand-ins)
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -106,6 +110,44 @@ def test_a_row_that_is_not_a_number_leaves_the_limit_to_the_environment(settings
     settings.stored[(CATEGORY, LIMIT_KEY)] = "twenty"
     assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
     assert _refused() is False
+
+
+@pytest.mark.parametrize("stored", ["nan", "inf", "-inf", "1e400"])
+def test_a_row_that_is_not_a_finite_number_is_no_limit_and_is_logged(settings, caplog, stored):
+    settings.stored[(CATEGORY, LIMIT_KEY)] = stored
+    with caplog.at_level(logging.WARNING, logger=daily_spend_guard.logger.name):
+        assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
+        assert _refused() is False
+    assert f"{CATEGORY}.{LIMIT_KEY}" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", "inf", "-inf", "Infinity", "1e400", "-1", "twenty"])
+def test_a_save_of_a_spend_limit_that_is_not_a_number_of_0_or_more_is_refused(value):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from api import system_settings as settings_api
+    from modules.tools.discovery import handlers_workspace as tools
+
+    refusal = daily_spend_guard.SPEND_LIMIT_NOT_A_NUMBER
+    assert daily_spend_guard.spend_limit_refusal(CATEGORY, LIMIT_KEY, value) == refusal
+    with pytest.raises(HTTPException) as refused:
+        settings_api._enforce_setting_policy(CATEGORY, LIMIT_KEY, value)
+    assert (refused.value.status_code, refused.value.detail) == (422, refusal)
+    by_tool = asyncio.run(tools.update_system_setting(None, "ws-1", {
+        "category": CATEGORY, "key": LIMIT_KEY, "value": value}))
+    assert by_tool == {"success": False, "error": refusal, "status_code": 422}
+
+
+@pytest.mark.parametrize("value", ["", "  ", "0", "25", " 12.50 "])
+def test_a_spend_limit_that_is_empty_or_a_number_of_0_or_more_may_be_saved(value):
+    assert daily_spend_guard.spend_limit_refusal(CATEGORY, LIMIT_KEY, value) is None
+
+
+def test_another_setting_is_not_held_to_the_spend_limits_rule():
+    assert daily_spend_guard.spend_limit_refusal(CATEGORY, "mission_budget_alert_usd", "nan") is None
+    assert daily_spend_guard.spend_limit_refusal("other", LIMIT_KEY, "-1") is None
 
 
 def test_a_failed_read_stops_nothing(settings, monkeypatch):

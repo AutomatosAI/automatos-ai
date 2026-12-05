@@ -19,6 +19,7 @@ counted in the read-out but never the reason for a stop.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -39,6 +40,11 @@ NO_CEILING = 0.0
 SOURCE_SETTING = "setting"
 SOURCE_ENVIRONMENT = "environment"
 SPEND_DAY = timedelta(days=1)
+# What a save of a spend limit that is not a finite number of 0 or more is told (422).
+SPEND_LIMIT_NOT_A_NUMBER = (
+    "The daily spend limit must be a number of dollars, 0 or more. Leave it empty to set none here, "
+    "or enter 0 for no limit."
+)
 
 
 @dataclass(frozen=True)
@@ -82,13 +88,33 @@ class SpendToday:
     ends: datetime
 
 
+def _finite_number(raw: Any) -> Optional[float]:
+    """``raw`` as a finite number, or ``None`` when it is not one (``nan`` and ``inf`` included)."""
+    try:
+        number = float(str(raw).strip())
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def spend_limit_refusal(category: str, key: str, value: Optional[str]) -> Optional[str]:
+    """Why ``value`` cannot be saved as the daily spend limit, or ``None`` when it can (or the
+    setting is another one). Empty is allowed: the row then holds no limit."""
+    if (category, key) != (SPEND_CATEGORY, SPEND_LIMIT_KEY) or value is None or not str(value).strip():
+        return None
+    number = _finite_number(value)
+    return None if number is not None and number >= NO_CEILING else SPEND_LIMIT_NOT_A_NUMBER
+
+
 def _stored_limit() -> Optional[float]:
     """``llm_cost_audit.spend_ceiling_usd`` as a limit, or ``None`` when the row holds none.
 
     How each value is read:
 
-    * a missing row, an empty or blank value, or a value that is not a number: the row
-      holds no limit (``None``), and the environment's value decides;
+    * a missing row, or an empty or blank value: the row holds no limit (``None``), and the
+      environment's value decides;
+    * a value that is not a finite number (``nan`` and ``inf`` included): the same, logged as a
+      warning naming the key; a save refuses such a value (``spend_limit_refusal``);
     * a read that fails: the same as a missing row, logged; a failed read never stops work;
     * ``0`` (or less): no limit, chosen on the row, so the environment is not consulted;
     * a number above 0: the limit.
@@ -97,12 +123,17 @@ def _stored_limit() -> Optional[float]:
         from core.llm.manager import get_system_setting
 
         raw = get_system_setting(SPEND_CATEGORY, SPEND_LIMIT_KEY, "")
-        if raw is None or not str(raw).strip():
-            return None
-        return max(NO_CEILING, float(raw))
     except Exception:  # noqa: BLE001 — an unreadable limit must not block work
         logger.debug("[spend-guard] setting %s.%s unreadable", SPEND_CATEGORY, SPEND_LIMIT_KEY, exc_info=True)
         return None
+    if raw is None or not str(raw).strip():
+        return None
+    number = _finite_number(raw)
+    if number is None:
+        logger.warning("[spend-guard] setting %s.%s holds %r, not a finite number: no limit is read from it",
+                       SPEND_CATEGORY, SPEND_LIMIT_KEY, str(raw))
+        return None
+    return max(NO_CEILING, number)
 
 
 def _environment_limit() -> float:

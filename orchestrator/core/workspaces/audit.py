@@ -60,6 +60,42 @@ class AuditService:
     def __init__(self, db):
         self.db = db
 
+    @staticmethod
+    def _entry(
+        workspace_id: str,
+        user_id: Optional[int],
+        action: str,
+        *,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[str] = None,
+        resource_name: Optional[str] = None,
+        details: Optional[dict] = None,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None,
+        actor_type: str = "user",
+    ) -> AuditLog:
+        """The audit row ``log`` and ``add`` write."""
+        return AuditLog(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            actor_type=actor_type,
+            action=action,
+            resource_type=resource_type,
+            resource_id=str(resource_id) if resource_id else None,
+            resource_name=resource_name,
+            details=details or {},
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+    def add(self, workspace_id: str, user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
+        """Add an audit row to the caller's transaction, without committing: the caller's commit writes
+        it together with the change it records, and a failure to write it is the caller's to handle.
+        ``fields`` are ``log``'s keyword arguments."""
+        entry = self._entry(workspace_id, user_id, action, **fields)
+        self.db.add(entry)
+        return entry
+
     def log(
         self,
         workspace_id: str,
@@ -81,17 +117,10 @@ class AuditService:
         write when there is no human principal (PRD-181 S1 / Art.12).
         """
         try:
-            entry = AuditLog(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                actor_type=actor_type,
-                action=action,
-                resource_type=resource_type,
-                resource_id=str(resource_id) if resource_id else None,
-                resource_name=resource_name,
-                details=details or {},
-                ip_address=ip_address,
-                user_agent=user_agent,
+            entry = self._entry(
+                workspace_id, user_id, action,
+                resource_type=resource_type, resource_id=resource_id, resource_name=resource_name,
+                details=details, ip_address=ip_address, user_agent=user_agent, actor_type=actor_type,
             )
             self.db.add(entry)
             self.db.commit()
