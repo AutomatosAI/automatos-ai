@@ -57,7 +57,7 @@ const SERVED: ChannelPlatform[] = [
 ]
 
 const REMOVED_NAMES = ['Google Chat', 'Signal', 'iMessage', 'IRC', 'Matrix', 'LINE']
-const STRAY_SECRET = 'tok-12345-never-shown'
+const STRAY_VALUE = 'value-never-shown'
 
 function stored(id: string, platform: string, extra: Partial<ConnectedChannel> = {}): ConnectedChannel {
   return {
@@ -311,13 +311,13 @@ describe("connect, Test, Disconnect and Remove send today's requests", () => {
 
 describe('secrets and the Save bar', () => {
   it('never draws a secret, even one an answer carried', async () => {
-    serve(SERVED, [{ ...TELEGRAM, config: { bot_token: STRAY_SECRET } }])
+    serve(SERVED, [{ ...TELEGRAM, config: { bot_token: STRAY_VALUE } }])
     const view = renderSection({ open: 'ch-1' })
 
     await screen.findByTestId('channel-open-ch-1')
-    expect(screen.queryByText(new RegExp(STRAY_SECRET))).not.toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(STRAY_VALUE))).not.toBeInTheDocument()
     const values = Array.from(view.container.querySelectorAll('input')).map((input) => input.value)
-    expect(values).not.toContain(STRAY_SECRET)
+    expect(values).not.toContain(STRAY_VALUE)
   })
 
   it('draws no Save bar and asks nothing when leaving an opened channel or a typed connect form', async () => {

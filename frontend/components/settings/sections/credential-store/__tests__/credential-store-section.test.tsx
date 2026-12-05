@@ -41,7 +41,7 @@ import { saveSecret } from '../credential-commands'
 import { CredentialStoreHeadAction } from '../credential-store-head-action'
 import { CredentialStoreSection } from '../credential-store-section'
 
-const STORED_SECRET = 'stored-secret-value-9981'
+const STORED_VALUE = 'value-kept-on-server'
 
 const TYPE: CredentialType = {
   id: 7, name: 'postgres', display_name: 'PostgreSQL', category: 'database', icon: null, logo: null, description: null,
@@ -66,7 +66,7 @@ function serve(rows: unknown) {
   else api.list.mockResolvedValue({ items: rows, total: (rows as unknown[]).length, skip: 0, limit: 100, pages: 1, current_page: 1 })
   api.types.mockResolvedValue([TYPE])
   api.type.mockResolvedValue(TYPE)
-  api.get.mockResolvedValue({ ...row(), credential_data: { host: 'db.example', password: STORED_SECRET } })
+  api.get.mockResolvedValue({ ...row(), credential_data: { host: 'db.example', password: STORED_VALUE } })
   api.update.mockResolvedValue(row())
 }
 
@@ -158,10 +158,10 @@ describe('a credential opened in place', () => {
     const secret = within(await screen.findByTestId('credential-secret-password'))
     expect(secret.getByTestId('secret-state')).toHaveTextContent('Set')
     expect(screen.getByLabelText(/^Host/)).toHaveValue('db.example')
-    expect(screen.queryByText(STORED_SECRET)).not.toBeInTheDocument()
+    expect(screen.queryByText(STORED_VALUE)).not.toBeInTheDocument()
     const drawn = Array.from(document.querySelectorAll('input, textarea')).map((el) => (el as HTMLInputElement).value)
-    expect(drawn).not.toContain(STORED_SECRET)
-    expect(document.body.innerHTML).not.toContain(STORED_SECRET)
+    expect(drawn).not.toContain(STORED_VALUE)
+    expect(document.body.innerHTML).not.toContain(STORED_VALUE)
   })
 
   it('never sends an empty secret', async () => {
