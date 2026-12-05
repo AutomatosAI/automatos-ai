@@ -5,7 +5,8 @@
  * services send this workspace's messages to, and where a Playbook's own webhook is set. Nothing here is saved:
  * the address comes from the workspace's read (`GET /api/workspaces/current`, through the workspace provider),
  * which sends it to the roles that may see it and leaves it out for the rest. A workspace that did not load shows
- * the failed card with Retry, never an empty page.
+ * the failed card with Retry, never an empty page. A person who may manage the workspace, in a section that is not
+ * read-only, also has Replace address at the foot of the side column.
  */
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -15,6 +16,7 @@ import type { LoadingCards } from "@/components/settings/parts/section-frame";
 import { sectionReadOf } from "@/components/settings/parts/section-read";
 import { SettingsCard } from "@/components/settings/parts/settings-card";
 import type { SectionBodyProps } from "@/components/settings/shell/section-bodies";
+import { isWorkspaceManager } from "@/components/shared/page/manager-rule";
 import { useWorkspace } from "@/components/workspace-provider";
 import { settingsSectionHref } from "@/lib/settings/sections";
 import { AddressCard } from "./address-card";
@@ -22,6 +24,9 @@ import {
   CHANNELS_LINE, CHANNELS_LINK, CHANNELS_TITLE, FAILED_DETAIL, PLAYBOOKS_HREF, PLAYBOOKS_LINE, PLAYBOOKS_LINK,
   PLAYBOOKS_TITLE,
 } from "./copy";
+import { ReplaceAddress } from "./replace-address";
+import type { ReplaceAddressOptions } from "./use-replace-address";
+import { useShownAddress } from "./use-shown-address";
 
 const LOADING_CARDS: LoadingCards = { main: 2, side: 1 };
 const LINK_CLASS = "inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground underline underline-offset-[3px] hover:text-muted-foreground";
@@ -48,6 +53,20 @@ function ChannelsFact() {
   );
 }
 
+interface WebhooksSideProps extends ReplaceAddressOptions {
+  /** The person may manage the workspace and the section is not read-only: Replace address is drawn. */
+  readonly manages: boolean;
+}
+
+function WebhooksSide({ manages, onReplaced, refresh }: WebhooksSideProps) {
+  return (
+    <>
+      <ChannelsFact />
+      {manages && <ReplaceAddress onReplaced={onReplaced} refresh={refresh} />}
+    </>
+  );
+}
+
 /** The workspace's read, in the frame's terms: no workspace once the read is over is a failed read. */
 function useWorkspaceRead() {
   const { workspace, isLoading, refreshWorkspace } = useWorkspace();
@@ -55,21 +74,23 @@ function useWorkspaceRead() {
     [{ data: workspace ?? undefined, isError: !workspace && !isLoading, isFetching: isLoading, refetch: refreshWorkspace }],
     FAILED_DETAIL,
   );
-  return { read, workspace };
+  return { read, workspace, refresh: refreshWorkspace };
 }
 
 export function WebhooksSection({ readOnly }: SectionBodyProps) {
-  const { read, workspace } = useWorkspaceRead();
+  const { read, workspace, refresh } = useWorkspaceRead();
+  const address = useShownAddress(workspace?.id, workspace?.webhookUrl || undefined);
+  const manages = !readOnly && isWorkspaceManager(workspace?.role);
   return (
     <SectionFrame
       section="webhooks" readOnly={readOnly} read={read} loadingCards={LOADING_CARDS}
       main={workspace ? (
         <>
-          <AddressCard address={workspace.webhookUrl || undefined} readOnly={readOnly} />
+          <AddressCard address={address.shown} readOnly={readOnly} />
           <PlaybooksCard />
         </>
       ) : null}
-      side={workspace ? <ChannelsFact /> : null}
+      side={workspace ? <WebhooksSide manages={manages} onReplaced={address.keep} refresh={refresh} /> : null}
     />
   );
 }

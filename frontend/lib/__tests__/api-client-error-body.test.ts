@@ -110,6 +110,21 @@ describe('apiClient error body', () => {
     expect(error.body).toEqual({ detail: 'Not authenticated' })
   })
 
+  it('keeps the response headers, so a 429 can say when to try again', async () => {
+    const body = { detail: 'Too many requests. Try again later.' }
+    stubFetch(new Response(JSON.stringify(body), {
+      status: 429, statusText: 'Too Many Requests', headers: { ...JSON_HEADERS, 'Retry-After': '1441' },
+    }))
+
+    const error = await caught(apiClient.getInstalledThemes())
+
+    expect(error.status).toBe(429)
+    expect(error.message).toBe(body.detail)
+    expect(error.body).toEqual(body)
+    expect(error.headers).toBeInstanceOf(Headers)
+    expect(error.headers?.get('Retry-After')).toBe('1441')
+  })
+
   it('still answers a 2xx with its JSON and a 204 with null', async () => {
     stubFetch(jsonResponse(200, { installs: [] }))
     await expect(apiClient.getInstalledThemes()).resolves.toEqual({ installs: [] })

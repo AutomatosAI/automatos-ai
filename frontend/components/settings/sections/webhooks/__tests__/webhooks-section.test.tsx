@@ -25,6 +25,12 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/settings/webhooks',
 }))
+// Replace address has its own test file; its client is a double here, so nothing is sent.
+vi.mock('@/lib/settings/webhook-address', () => ({
+  previewWebhookAddressReplace: () => new Promise(() => {}),
+  replaceWebhookAddress: vi.fn(),
+}))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
 import { COPY_ADDRESS, WEBHOOK_ADDRESS_HIDDEN_TEXT } from '../copy'

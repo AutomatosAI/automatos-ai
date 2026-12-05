@@ -1447,17 +1447,17 @@ export interface ApiHttpError extends Error {
   status?: number
   /** PRD-261 §2.2: the parsed JSON body, when the response had one (step-up's top-level `clerk_error`). */
   body?: unknown
+  /** The response's headers, such as a 429's `Retry-After`. */
+  headers?: Headers
 }
 
 /**
- * The error for a non-2xx response: the message is the body's `detail` (a string, or the
- * JSON of a structured one), else the status text; the status rides it (so a caller can
- * tell a conflict, 409, from a failure) and, since PRD-261, the parsed body rides it as
- * `body`, so a caller can read a structured refusal such as step-up's (A-07d's lib/theme-host/api.ts).
+ * The error for a non-2xx response: the message is the body's `detail` (a string, or the JSON of a structured
+ * one), else the status text. The status (a conflict, 409, told from a failure), the parsed body as `body` (PRD-261:
+ * a structured refusal such as step-up's, lib/theme-host/api.ts) and the response's `headers` ride it.
  */
 async function httpErrorOf(response: Response): Promise<ApiHttpError> {
   console.error('❌ API Error:', response.status, response.statusText)
-  // Try to extract detail message from response body
   let detail = response.statusText
   let errorBody: unknown
   try {
@@ -1469,15 +1469,15 @@ async function httpErrorOf(response: Response): Promise<ApiHttpError> {
   } catch {
     // Response body not JSON, use statusText
   }
-  const withBody = errorBody === undefined ? {} : { body: errorBody }
+  const attached = { headers: response.headers, ...(errorBody === undefined ? {} : { body: errorBody }) }
   if (response.status === 401) {
     reportUnauthorized(errorBody)
     return Object.assign(new Error(
       'HTTP 401: Unauthorized (missing/invalid Clerk token). ' +
       'Make sure you are signed in and the API client is configured with Clerk.'
-    ), withBody)
+    ), attached)
   }
-  return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...withBody })
+  return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...attached })
 }
 
 class ApiClient {
