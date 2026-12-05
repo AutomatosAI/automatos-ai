@@ -10,6 +10,7 @@ from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, F
 from sqlalchemy.sql import func
 from pydantic import BaseModel, field_validator, model_validator, ConfigDict, ValidationInfo
 from typing import Dict, Any, Optional, List
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -94,14 +95,35 @@ class SystemSetting(Base):
 
 def record_set(setting: SystemSetting, user_pk: Optional[int]) -> None:
     """Mark ``setting`` as saved now by ``user_pk`` (None when the caller is no person)."""
-    setting.set_at = datetime.now(timezone.utc)
-    setting.set_by = user_pk
+    mark_saved(setting, SavedBy(user_pk))
 
 
 def clear_set(setting: SystemSetting) -> None:
     """Mark ``setting`` as saved by nobody: what a reset leaves."""
     setting.set_at = None
     setting.set_by = None
+
+
+@dataclass(frozen=True)
+class SavedBy:
+    """A person's save of a setting, for a writer that also serves system jobs: the person's
+    ``users.id``, or None when the caller names no person (the install's API key). A system write
+    passes no ``SavedBy`` and records neither ``set_at`` nor ``set_by``."""
+
+    user_pk: Optional[int]
+
+
+def save_marks(saved_by: Optional[SavedBy]) -> Dict[str, Any]:
+    """The columns a save writes beside the value: when and who for a person's save, none for a system write."""
+    if saved_by is None:
+        return {}
+    return {"set_at": datetime.now(timezone.utc), "set_by": saved_by.user_pk}
+
+
+def mark_saved(setting: SystemSetting, saved_by: Optional[SavedBy]) -> None:
+    """Write ``save_marks(saved_by)`` onto ``setting``: a person's save records when and who."""
+    for column, value in save_marks(saved_by).items():
+        setattr(setting, column, value)
 
 
 # Pydantic Models for API
