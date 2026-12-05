@@ -132,7 +132,7 @@ This tab implements the PRD-136 specification, which consolidates 12 LLM configu
 2.  **System (`system_llm`)**: Used for all internal background workers, including codegraph, coordination, complexity routing, memory, document processing, RAG synthesis, NL2SQL, knowledge graph extraction, and chatbot scaffolding [frontend/components/settings/LLMModelsSettingsTab.tsx:39-40]().
 3.  **Embeddings (`embeddings`)**: Dedicated to vectorization for RAG, memory, and semantic search [frontend/components/settings/LLMModelsSettingsTab.tsx:41]().
 
-Each tier shares a canonical schema for configuration parameters like `provider`, `model`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, and `presence_penalty` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97](). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size`, `cache_dir`, and `max_seq_length` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
+Each tier shares a canonical schema for configuration parameters like `provider`, `model`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, and `presence_penalty` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97](). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size` and `cache_dir` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
 
 ### Implementation Details
 
@@ -159,7 +159,7 @@ The Orchestrator tab is `SystemLLMSettingsTab.tsx`, a shell that composes four s
     *   `PERSONALITY_PRESETS`: Predefined personality modes like "Friendly," "Professional," "Technical," and "Custom" [frontend/components/settings/orchestrator-settings-config.ts]().
     *   `COMMUNICATION_STYLES`: Options like "Concise," "Balanced," and "Detailed" [frontend/components/settings/orchestrator-settings-config.ts]().
     *   The persona includes the "Manager's Doctrine," a compact set of principles for agent management, which is composed with the base personality voice [orchestrator/core/seeds/seed_auto_agent.py:63-80, orchestrator/core/seeds/seed_auto_agent.py:83-96](). This doctrine is tested to ensure it remains consistent across different parts of the codebase [orchestrator/tests/test_prd226_doctrine.py:106-125]().
-3.  **Heartbeat** (`orchestrator-heartbeat-section.tsx`): Configures the orchestrator's proactive monitoring, including `enabled` status, `interval_minutes`, `active_hours`, `timezone`, `checklist`, and `notification_channel`.
+3.  **Heartbeat** (`orchestrator-heartbeat-section.tsx`): Configures the orchestrator's proactive monitoring, including `enabled` status, `interval_minutes`, `active_hours`, `timezone` and `checklist`. A saved change applies within about a minute. Its reports go where Notifications sends "Heartbeat complete": the section has no channel field, and one line links to `/settings/notifications`. Run Now and the last result are served to workspace owners and admins (`workspace:manage`).
     *   `PROACTIVE_LEVELS`: Defines how proactive the heartbeat is, from "Silent" to "Fully Autonomous" [frontend/components/settings/orchestrator-settings-config.ts]().
 4.  **HARNESS — Self-Optimizing Organization Loop** (`harness-settings-section.tsx`): Configures the HARNESS system, including `enabled` status, `schedule`, and `mode`.
 
@@ -216,7 +216,7 @@ Sources:
 
 ## Channels Tab
 
-The `ChannelsSettingsTab` component allows users to configure and manage various communication channels through which the Automatos AI platform can interact. This includes integrations with platforms like Telegram, Slack, Discord, WhatsApp, and Google Chat.
+The `ChannelsSettingsTab` component allows users to configure and manage various communication channels through which the Automatos AI platform can interact. It draws one card per platform the server serves from its channel drivers (`GET /api/channels/platforms`): today Discord, Slack, Telegram, Webhook URL and WhatsApp.
 
 ### Functionality
 
