@@ -6,7 +6,8 @@
  * the Sync with Automatos Cloud is on.
  *
  * Null until every fact is known, so an address is never judged (and replaced) on a half-read person: the
- * workspace, the system role, the server's edition read (./use-settings-edition.ts, US-213; while it fails the
+ * workspace (its first read only: a save that reads the workspace again keeps the person, so the page and what is
+ * typed in it stay; the role follows once the new read lands), the system role, the server's edition read (./use-settings-edition.ts, US-213; while it fails the
  * person stays unknown and the page shows its failed state) and, for an operator who manages the open workspace
  * on an edition that calls the Sync (the only person the Cloud sync section can be for), the Sync's status. The
  * status is the read Settings has always made for that section (`workspace:manage`, hooks/use-cloud-sync.ts),
@@ -39,11 +40,12 @@ function useCloudSyncGate(edition: SettingsEdition | undefined, role: WorkspaceR
 
 export function useSettingsPerson(): SettingsPerson | null {
   const { workspace, isLoading } = useWorkspace()
+  const firstRead = isLoading && !workspace
   const system = useSystemRole()
   const edition = useSettingsEdition().facts
   const role = workspace?.role
   const cloud = useCloudSyncGate(edition, role, system.isAdmin)
-  const pending = isLoading || system.isLoading || edition === undefined || cloud.pending
+  const pending = firstRead || system.isLoading || edition === undefined || cloud.pending
   return useMemo(() => {
     if (pending || edition === undefined) return null
     return { role, isOperator: system.isAdmin, edition, hosted: { cloudSyncOn: cloud.on } }

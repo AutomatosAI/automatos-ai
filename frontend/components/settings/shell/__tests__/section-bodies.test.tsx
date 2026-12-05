@@ -1,7 +1,7 @@
 /**
  * PRD-293 §4.2, Wave 4 — which component each Settings section draws (US-404, US-405, US-407, US-410): Credentials,
  * Auto, Models, Limits, Logging and Prompts draw their rebuilt sections, each given whether the person is the operator and
- * whether they only read; each is listed as rebuilt, so the shell draws no read-only wrapper round it; Credentials
+ * whether they only read, which each draws itself (the shell wraps no section in a read-only part); Credentials
  * has its head action, the others none. The page test stands in for this file's module, so the mapping is tested
  * here. Every section module is a stand-in: each has its own tests.
  */
@@ -71,7 +71,7 @@ vi.mock('@/components/settings/sections/widget/widget-section', () => ({ WidgetS
 
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import { REBUILT_SECTIONS, SectionBody, sectionHeadAction } from '../section-bodies'
+import { SectionBody, sectionHeadAction } from '../section-bodies'
 
 const JOINED: readonly (readonly [SettingsSectionId, string])[] = [
   ['credentials', 'drawn-credentials'],
@@ -93,11 +93,10 @@ describe('the rebuilt sections joined in round 2', () => {
     expect(drawn).toHaveAttribute('data-read-only', 'false')
   })
 
-  it.each(JOINED)('%s is passed a reader’s read-only, and is listed as rebuilt', (id, testId) => {
+  it.each(JOINED)('%s is passed a reader’s read-only', (id, testId) => {
     render(<SectionBody id={id} isOperator={false} readOnly />)
 
     expect(screen.getByTestId(testId)).toHaveAttribute('data-read-only', 'true')
-    expect(REBUILT_SECTIONS.has(id)).toBe(true)
   })
 
   it('Credentials has its head action; Auto, Models, Limits, Logging and Prompts have none', () => {

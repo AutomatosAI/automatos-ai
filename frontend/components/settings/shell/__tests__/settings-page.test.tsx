@@ -11,10 +11,11 @@
  * `GET /api/settings/attention`), answered here through the api client; the edition is the hosted one unless a
  * test says otherwise. The enterprise and local people are use-settings-person.test.tsx's.
  *
- * The section bodies are stand-ins (each section has its own tests): each draws one button, so the read-only
- * wrapper can be seen to disable it, and one part with an id a hash can name; with `world.unsaved` it also holds
- * an unsaved change under its own leave question, as a section's frame does. The Advanced card is a stand-in too
- * (advanced-card.test.tsx); a section draws its own cards "For the whole install" (each section's tests), and which
+ * The section bodies are stand-ins (each section has its own tests): each draws one button, which a reader can
+ * still press (the shell disables nothing wholesale; a section draws its own rows read-only), and one part with an
+ * id a hash can name; with `world.unsaved` it also holds an unsaved change under its own leave guard, as a
+ * section's frame does. The Advanced card is a stand-in too (advanced-card.test.tsx), with its own unsaved draft
+ * under `world.advancedUnsaved`; a section draws its own cards "For the whole install" (each section's tests), and which
  * component each section draws is section-bodies.test.tsx's. The link stand-in moves the page with the router on
  * a plain click no one stopped, as Next's Link does.
  */
@@ -22,6 +23,8 @@ import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { SettingsSectionId } from '@/lib/settings/sections'
 
 const EDITION_PATH = '/api/settings/edition'
 const ATTENTION_PATH = '/api/settings/attention'
@@ -32,8 +35,12 @@ const world = vi.hoisted(() => ({
   role: 'owner' as string,
   isAdmin: false,
   workspaceLoading: false,
+  workspaceRefreshing: false,
+  workspaceFails: false,
+  refreshWorkspace: vi.fn(),
   phone: false,
   unsaved: false,
+  advancedUnsaved: false,
   edition: {} as Record<string, unknown>,
   editionFails: false,
   editionHeld: false,
@@ -81,46 +88,46 @@ vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
 vi.mock('@/hooks/use-below-width', () => ({ useIsBelowWidth: () => world.phone }))
 vi.mock('@/hooks/use-cloud-sync', () => ({ useCloudSyncStatus: () => ({ data: undefined, isInitialLoading: false }) }))
 vi.mock('@/components/workspace-provider', () => {
-  const state = () => ({ workspace: world.workspaceLoading ? null : { id: 'ws-1', role: world.role }, isLoading: world.workspaceLoading })
+  const state = () => {
+    const absent = world.workspaceLoading || world.workspaceFails
+    return {
+      workspace: absent ? null : { id: 'ws-1', role: world.role },
+      isLoading: world.workspaceLoading || world.workspaceRefreshing,
+      error: world.workspaceFails ? new Error('Failed to fetch workspace') : null,
+      refreshWorkspace: world.refreshWorkspace,
+    }
+  }
   return { useWorkspace: state, useWorkspaceOptional: state }
 })
 vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => ({ isAdmin: world.isAdmin, systemRole: world.isAdmin ? 'admin' : 'user', isLoading: false }),
 }))
 vi.mock('../section-bodies', async () => {
-  const { DraftProvider, useDraftPart } = await import('@/components/shared/page/draft/draft-registry')
-  const { LeaveGuard } = await import('@/components/shared/page/draft/leave-guard')
-  const AREAS = [{ id: 'stand-in', label: 'Stand-in card' }]
-  function UnsavedPart() {
-    useDraftPart({ id: 'stand-in', area: 'stand-in', label: 'Stand-in card', dirty: true, save: async () => {}, discard: () => {} })
-    return null
-  }
-  function Unsaved({ id }: { id: string }) {
-    return (
-      <DraftProvider areas={AREAS}>
-        <LeaveGuard name="Stand-in" samePage={(_from, to) => to === `/settings/${id}`} dialogTestId="stand-in-leave">
-          <UnsavedPart />
-        </LeaveGuard>
-      </DraftProvider>
-    )
-  }
+  const { Unsaved } = await import('./unsaved-stand-in')
   return {
-    REBUILT_SECTIONS: new Set<string>(['channels']),
     sectionHeadAction: ({ id }: { id: string }) => (id === 'channels' ? <button type="button">Connect a channel</button> : null),
-    SectionBody: ({ id, readOnly }: { id: string; readOnly: boolean }) => (
+    SectionBody: ({ id, readOnly }: { id: SettingsSectionId; readOnly: boolean }) => (
       <div data-testid={`body-${id}`} data-read-only={readOnly}>
         <button type="button" onPointerDown={world.pressed}>Change it</button>
         <div id={`part-of-${id}`} data-testid={`part-of-${id}`} />
-        {world.unsaved && <Unsaved id={id} />}
+        {world.unsaved && <Unsaved id={id} label="Stand-in card" testId="stand-in-leave" />}
       </div>
     ),
   }
 })
-vi.mock('../advanced/advanced-card', () => ({
-  AdvancedCard: ({ section, isOperator }: { section: string; isOperator: boolean }) =>
-    isOperator ? <button type="button" data-testid={`advanced-${section}`}>Advanced</button> : null,
-}))
+vi.mock('../advanced/advanced-card', async () => {
+  const { Unsaved } = await import('./unsaved-stand-in')
+  return {
+    AdvancedCard: ({ section, isOperator }: { section: SettingsSectionId; isOperator: boolean }) => (
+      <>
+        {isOperator && <button type="button" data-testid={`advanced-${section}`}>Advanced</button>}
+        {world.advancedUnsaved && <Unsaved id={section} label="Advanced" testId="advanced-stand-in-leave" />}
+      </>
+    ),
+  }
+})
 
+import { SETTINGS_HASH_EVENT } from '../use-address-hash'
 import SettingsPage from '@/app/settings/page'
 import SettingsSectionPage from '@/app/settings/[...section]/page'
 
@@ -134,7 +141,10 @@ function show(ui: ReactElement) {
     defaultOptions: { queries: { retry: false } },
     logger: { log: () => {}, warn: () => {}, error: () => {} },
   })
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  /** Draws the same page again, as a change in what it reads does. */
+  const again = () => view.rerender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  return { ...view, again }
 }
 
 function answer(path: string): Promise<unknown> {
@@ -156,8 +166,12 @@ beforeEach(() => {
   world.role = 'owner'
   world.isAdmin = false
   world.workspaceLoading = false
+  world.workspaceRefreshing = false
+  world.workspaceFails = false
+  world.refreshWorkspace.mockReset()
   world.phone = false
   world.unsaved = false
+  world.advancedUnsaved = false
   world.edition = HOSTED_ANSWER
   world.editionFails = false
   world.editionHeld = false
@@ -289,15 +303,22 @@ describe('read-only (D29, US-303)', () => {
     expect(rowOf('billing')).toBeUndefined()
   })
 
-  it("a viewer's read-only section says so, and no control in it can be used", async () => {
-    world.role = 'viewer'
-    at('/settings/auto')
-    show(<SettingsSectionPage />)
+  it.each(['auto', 'models', 'channels'])(
+    "a viewer's read-only %s says so above its body and tells the body, which draws its own rows read-only",
+    async (id) => {
+      world.role = 'viewer'
+      at(`/settings/${id}`)
+      show(<SettingsSectionPage />)
 
-    expect(await screen.findByText('You have read-only access.')).toBeInTheDocument()
-    expect(screen.getByTestId('settings-read-only')).toBeDisabled()
-    expect(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' })).toBeDisabled()
-  })
+      expect(await screen.findByText('You have read-only access.')).toBeInTheDocument()
+      expect(screen.getByTestId(`body-${id}`)).toHaveAttribute('data-read-only', 'true')
+      expect(screen.queryByTestId('settings-read-only')).toBeNull()
+      const control = within(screen.getByTestId(`body-${id}`)).getByRole('button', { name: 'Change it' })
+      expect(control).toBeEnabled()
+      fireEvent.pointerDown(control)
+      expect(world.pressed).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it("a manager's section is not wrapped", async () => {
     at('/settings/auto')
@@ -307,30 +328,6 @@ describe('read-only (D29, US-303)', () => {
     expect(screen.queryByText('You have read-only access.')).toBeNull()
     expect(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' })).toBeEnabled()
     expect(screen.queryByTestId('settings-section-head-action')).toBeNull()
-  })
-
-  it('a rebuilt section is told it is read-only, and is not disabled wholesale', async () => {
-    world.role = 'viewer'
-    at('/settings/channels')
-    show(<SettingsSectionPage />)
-
-    expect(await screen.findByText('You have read-only access.')).toBeInTheDocument()
-    expect(screen.queryByTestId('settings-read-only')).toBeNull()
-    expect(screen.getByTestId('body-channels')).toHaveAttribute('data-read-only', 'true')
-  })
-
-  it('a press on a control in a read-only section reaches nothing: a menu or a select there cannot open', async () => {
-    world.role = 'viewer'
-    at('/settings/auto')
-    const { unmount } = show(<SettingsSectionPage />)
-    fireEvent.pointerDown(within(await screen.findByTestId('body-auto')).getByRole('button', { name: 'Change it' }))
-    expect(world.pressed).not.toHaveBeenCalled()
-    unmount()
-
-    world.role = 'owner'
-    show(<SettingsSectionPage />)
-    fireEvent.pointerDown(within(await screen.findByTestId('body-auto')).getByRole('button', { name: 'Change it' }))
-    expect(world.pressed).toHaveBeenCalledTimes(1)
   })
 
   it("a section's one action sits at the right of its head", async () => {
@@ -343,15 +340,15 @@ describe('read-only (D29, US-303)', () => {
 })
 
 describe('the Advanced card (D30, US-413)', () => {
-  it("is drawn under the open section's body for the operator, outside the read-only part", async () => {
+  it("is drawn under the open section's body for the operator, outside the body a viewer only reads", async () => {
     world.role = 'viewer'
     world.isAdmin = true
     at('/settings/models')
     show(<SettingsSectionPage />)
 
-    const readOnlyPart = await screen.findByTestId('settings-read-only')
+    const body = await screen.findByTestId('body-models')
     const advanced = screen.getByTestId('advanced-models')
-    expect(readOnlyPart).not.toContainElement(advanced)
+    expect(body).not.toContainElement(advanced)
     expect(advanced).toBeEnabled()
     expect(screen.getByTestId('settings-section')).toContainElement(advanced)
   })
@@ -569,5 +566,108 @@ describe('attention marks (US-208)', () => {
     await waitFor(() => expect(world.get).toHaveBeenCalledWith(ATTENTION_PATH))
     expect(screen.queryAllByTestId('settings-attention')).toEqual([])
     expect(rows().length).toBeGreaterThan(0)
+  })
+})
+
+describe('one leave question for the whole page (§4.5)', () => {
+  it("names the body's and the Advanced card's unsaved changes in one question, asked once", async () => {
+    world.isAdmin = true
+    world.unsaved = true
+    world.advancedUnsaved = true
+    at('/settings/models')
+    show(<SettingsSectionPage />)
+    await screen.findByTestId('body-models')
+
+    fireEvent.click(rowOf('auto') as HTMLElement)
+    expect(await screen.findByTestId('stand-in-leave')).toBeInTheDocument()
+    expect(screen.queryByTestId('advanced-stand-in-leave')).toBeNull()
+    expect(screen.getByText('Stand-in has unsaved changes on Stand-in card and Advanced. Save them before you leave?')).toBeInTheDocument()
+    expect(world.push).not.toHaveBeenCalled()
+  })
+
+  it('asks for an unsaved Advanced card alone, under its own test id', async () => {
+    world.isAdmin = true
+    world.advancedUnsaved = true
+    at('/settings/models')
+    show(<SettingsSectionPage />)
+    await screen.findByTestId('body-models')
+
+    fireEvent.click(rowOf('auto') as HTMLElement)
+    expect(await screen.findByTestId('advanced-stand-in-leave')).toBeInTheDocument()
+    expect(world.push).not.toHaveBeenCalled()
+  })
+})
+
+describe('a section drawn at /settings (§4.5)', () => {
+  it('asks before the highlighted row opens the section at its own address, another route', async () => {
+    world.unsaved = true
+    show(<SettingsPage />)
+    await screen.findByTestId('body-profile')
+
+    fireEvent.click(rowOf('profile') as HTMLElement)
+    expect(await screen.findByTestId('stand-in-leave')).toBeInTheDocument()
+    expect(world.push).not.toHaveBeenCalled()
+  })
+
+  it('stays drawn, with what is unsaved, when the window narrows to a phone', async () => {
+    world.unsaved = true
+    const view = show(<SettingsPage />)
+    await screen.findByTestId('body-profile')
+
+    world.phone = true
+    view.again()
+    expect(screen.getByTestId('body-profile')).toBeInTheDocument()
+    expect(screen.queryByTestId('settings-phone-list')).toBeNull()
+    expect(screen.queryByTestId('settings-phone-back')).toBeNull()
+  })
+})
+
+describe('reading the workspace again (§4.5)', () => {
+  it('keeps the page drawn while a save reads the workspace again: the loading state is for the first read only', async () => {
+    world.unsaved = true
+    at('/settings/auto')
+    const view = show(<SettingsSectionPage />)
+    const body = await screen.findByTestId('body-auto')
+
+    world.workspaceRefreshing = true
+    view.again()
+    expect(screen.queryByTestId('settings-loading')).toBeNull()
+    expect(screen.getByTestId('body-auto')).toBe(body)
+  })
+
+  it('says the workspace could not be read, in plain words, and Retry reads it again', async () => {
+    world.workspaceFails = true
+    show(<SettingsPage />)
+
+    const failed = await screen.findByTestId('settings-failed')
+    expect(failed).toHaveTextContent('Settings did not load')
+    expect(failed).toHaveTextContent('Your workspace could not be read, so Settings cannot tell which sections are yours.')
+    expect(screen.queryByTestId('settings-loading')).toBeNull()
+    expect(world.get).not.toHaveBeenCalledWith(EDITION_PATH)
+
+    fireEvent.click(within(failed).getByRole('button', { name: 'Retry' }))
+    expect(world.refreshWorkspace).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a search result on the open section (§4.8, US-413)', () => {
+  it('tells the open section the hash it names, so a folded card can open on it', async () => {
+    world.isAdmin = true
+    world.edition = LOCAL_ANSWER
+    at('/settings/limits')
+    show(<SettingsSectionPage />)
+    await screen.findByTestId('body-limits')
+    const heard = vi.fn()
+    const listen = (event: Event) => heard((event as CustomEvent<string>).detail)
+    window.addEventListener(SETTINGS_HASH_EVENT, listen)
+
+    fireEvent.change(screen.getAllByRole('searchbox', { name: 'Search settings' })[0], { target: { value: 'requests a minute' } })
+    const href = '/settings/limits#setting-api_rate_limiting.requests_per_minute'
+    const found = screen.getAllByTestId('settings-search-result').find((row) => row.getAttribute('href') === href) as HTMLElement
+    fireEvent.click(found)
+    window.removeEventListener(SETTINGS_HASH_EVENT, listen)
+
+    expect(heard).toHaveBeenCalledWith('#setting-api_rate_limiting.requests_per_minute')
+    expect(world.push).toHaveBeenCalledWith(href)
   })
 })

@@ -8,12 +8,17 @@
  * - Below 768: `/settings` is the list; a section has a back arrow to it.
  * `/settings` opens the first section the person has on a wider screen. Both routes draw this page
  * (app/settings/page.tsx, app/settings/[...section]/page.tsx); the section comes from the address.
- * Which sections the person has waits on the server's edition read: loading until it answers, the failed card
- * with Retry if it fails (./settings-edition-gate.tsx), never a guess.
+ * Which sections the person has waits on the workspace and the server's edition read: loading until they answer
+ * (the first time only), the failed card with Retry if either fails (./settings-edition-gate.tsx), never a guess.
+ *
+ * Every draft on the page (the section's body, its Advanced card) answers to one leave question (`LeaveScope`).
+ * A section drawn at `/settings` with something unsaved stays drawn when the window narrows to a phone's width,
+ * where `/settings` is otherwise the list; the section's own address is another route, so a move to it asks.
  */
 import { useMemo } from 'react'
 
 import { MainLayout } from '@/components/layout/main-layout'
+import { LeaveScope, useLeaveScopeDirty } from '@/components/shared/page/draft/leave-scope'
 import { useIsBelowWidth } from '@/hooks/use-below-width'
 import { usePageAPI } from '@/hooks/use-page-api'
 import { firstSettingsSection, settingsGroupsFor } from '@/lib/settings/sections'
@@ -22,7 +27,7 @@ import type {
 } from '@/lib/settings/sections'
 
 import { AdvancedCard } from './advanced/advanced-card'
-import { REBUILT_SECTIONS, SectionBody, sectionHeadAction } from './section-bodies'
+import { SectionBody, sectionHeadAction } from './section-bodies'
 import { PhoneBackLink, SectionSwitcher } from './section-switcher'
 import { SectionView } from './section-view'
 import { LOADING_SETTINGS, SECTIONS_LABEL, SETTINGS_TITLE } from './settings-copy'
@@ -77,9 +82,11 @@ interface SettingsShellProps {
   readonly groups: readonly SettingsGroupView[]
   readonly openId: SettingsSectionId
   readonly isOperator: boolean
+  /** The section is drawn at `/settings`, not at its own address: a phone's way back to the list would go nowhere. */
+  readonly atHome: boolean
 }
 
-function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
+function SettingsShell({ groups, openId, isOperator, atHome }: SettingsShellProps) {
   const open = openViewOf(groups, openId)
   if (!open) return <SettingsLoading />
   const readOnly = open.access === 'read'
@@ -88,10 +95,10 @@ function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
       <SettingsSectionNav groups={groups} openId={openId} className="hidden xl:flex" />
       <div className={`relative flex min-w-0 flex-1 flex-col ${CONTENT_SCROLLS_IN_FULL_BLEED}`}>
         <SectionSwitcher groups={groups} section={open.section} groupLabel={open.groupLabel} />
-        <PhoneBackLink />
+        {!atHome && <PhoneBackLink />}
         <SectionView
           key={openId} section={open.section} groupLabel={open.groupLabel} access={open.access}
-          rebuilt={REBUILT_SECTIONS.has(openId)} action={sectionHeadAction({ id: openId, isOperator, readOnly })}
+          action={sectionHeadAction({ id: openId, isOperator, readOnly })}
           advanced={<AdvancedCard section={openId} isOperator={isOperator} />}
         >
           <SectionBody id={openId} isOperator={isOperator} readOnly={readOnly} />
@@ -103,11 +110,13 @@ function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
 
 function SettingsContent({ person, address }: { readonly person: SettingsPerson | null; readonly address: SettingsAddress | null }) {
   const isPhone = useIsBelowWidth(PHONE_WIDTH_PX, PHONE_ON_SERVER)
+  const unsaved = useLeaveScopeDirty()
   const groups = useMemo(() => (person ? settingsGroupsFor(person) : []), [person])
   if (!person || !address || address.kind === 'replace') return <SettingsLoading />
-  if (address.kind === 'home' && isPhone) return <PhoneList groups={groups} />
+  const atHome = address.kind === 'home'
+  if (atHome && isPhone && !unsaved) return <PhoneList groups={groups} />
   const openId = address.kind === 'section' ? address.section : firstSettingsSection(person)
-  return <SettingsShell groups={groups} openId={openId} isOperator={person.isOperator} />
+  return <SettingsShell groups={groups} openId={openId} isOperator={person.isOperator} atHome={atHome} />
 }
 
 export function SettingsPage() {
@@ -117,7 +126,9 @@ export function SettingsPage() {
   return (
     <MainLayout fullBleed>
       <SettingsEditionGate>
-        <SettingsContent person={person} address={address} />
+        <LeaveScope>
+          <SettingsContent person={person} address={address} />
+        </LeaveScope>
       </SettingsEditionGate>
     </MainLayout>
   )

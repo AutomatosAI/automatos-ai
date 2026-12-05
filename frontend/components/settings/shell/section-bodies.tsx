@@ -2,7 +2,7 @@
 
 /**
  * PRD-293 §4.2, Wave 4 — what each Settings section draws: one component per section, from its own folder
- * (sections/<name>/), rebuilt on the Settings parts. Each rebuilt
+ * (sections/<name>/), rebuilt on the Settings parts. Each
  * section draws its own read-only rows and, for the operator, its own cards "For the whole install", never inside
  * a read-only part. Where §4.2 sends a part of an old tab elsewhere, it is drawn there: Orchestrator is Auto;
  * Pause suggestions, the person's own, is on Notifications (US-113); the System Settings sub-tabs are Platform
@@ -43,7 +43,7 @@ import type { SettingsSectionId } from '@/lib/settings/sections'
 export interface SectionBodyProps {
   /** The install's operator, who also gets the section's cards "For the whole install". */
   readonly isOperator: boolean
-  /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
+  /** The person may read this section and change nothing (D29). The section draws its own rows read-only. */
   readonly readOnly: boolean
 }
 
@@ -73,16 +73,6 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   'cloud-sync': CloudSyncSection,
   about: AboutSection,
 }
-
-/**
- * The sections rebuilt on the Settings parts (Wave 4). Each draws its own read-only state, row by row, so the
- * shell shows the read-only line above it and does not disable the whole body.
- */
-export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'models', 'modules', 'themes', 'billing',
-  'channels', 'credentials', 'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'prompts', 'limits', 'logging',
-  'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
-])
 
 /** A section's one action at the right of its head, where it has one. */
 const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {
