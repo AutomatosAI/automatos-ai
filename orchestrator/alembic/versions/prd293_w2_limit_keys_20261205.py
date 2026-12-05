@@ -17,6 +17,10 @@ may start limiting on the day this merges (PRD-293 D25), so:
    there by a person: a row that holds a number and no ``set_at`` takes its ``updated_at`` (or now),
    so a limit somebody chose is kept (PRD-293 D27). An empty row, or one that is not a number, is
    left as it is.
+4. The log level, ``system_logging.log_level``, is read through the settings resolver too, and a level
+   set here applies over ``LOG_LEVEL`` (PRD-293 US-203). A level stored before this release never
+   applied, so the row is put back to its default and marked as set by nobody, as in step 2: every
+   process keeps the level ``LOG_LEVEL`` (or the default) gives it on the day this merges.
 
 Every statement uses bound parameters. On a database without the table, or without the rows (one
 ``create_all`` built, or a second run), nothing changes.
@@ -50,6 +54,8 @@ OLD_KEYS = ("requests_per_window", "window_seconds")
 NEW_KEYS = ("requests_per_minute", "server_key_requests_per_minute")
 SPEND_CATEGORY = "llm_cost_audit"
 SPEND_KEY = "spend_ceiling_usd"
+LOG_CATEGORY = "system_logging"
+LOG_KEYS = ("log_level",)
 
 DELETE_ROWS = "DELETE FROM system_settings WHERE category = :category AND key = :key"
 CLEAR_SET = (
@@ -96,9 +102,11 @@ def upgrade() -> None:
     deleted = _run(bind, DELETE_ROWS, OLD_KEYS, LIMIT_CATEGORY)
     cleared = _run(bind, CLEAR_SET, NEW_KEYS, LIMIT_CATEGORY)
     marked = _keep_a_chosen_spend_limit(bind)
+    levels = _run(bind, CLEAR_SET, LOG_KEYS, LOG_CATEGORY)
     logger.info(
-        "[prd293_w2_limit_keys] %d old limit row(s) deleted, %d limit row(s) put back, %d spend limit(s) kept",
-        deleted, cleared, marked,
+        "[prd293_w2_limit_keys] %d old limit row(s) deleted, %d limit row(s) put back, %d spend limit(s) kept, "
+        "%d log level(s) put back",
+        deleted, cleared, marked, levels,
     )
 
 

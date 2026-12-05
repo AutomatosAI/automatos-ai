@@ -257,7 +257,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd293_w2_thinking_off_20261205 — the six seeded top P and penalty rows are deleted by category and key (bound parameters)
 # 2026-12-05 (PRD-293 Wave 2, US-202): prd293_w2_limit_keys_20261205 chains onto
 # prd293_w2_sampling_rows_20261205 — the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here
-EXPECTED_HEAD = "prd293_w2_limit_keys_20261205"
+# 2026-12-05 (PRD-293 Wave 2, US-111): prd293_w2_rerank_key_20261205 chains onto
+# prd293_w2_limit_keys_20261205 — reranking has one switch and the Cohere key moves to the install's key store
+EXPECTED_HEAD = "prd293_w2_rerank_key_20261205"
 
 
 def _literal(node: ast.AST):

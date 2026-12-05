@@ -2139,31 +2139,11 @@ class Config:
             return int(os.getenv("RAG_TOP_K", "5"))
     
     @property
-    def RAG_RERANK_ENABLED(self) -> bool:
-        """Rerank on the retrieval hot path (default: ON — PRD-188 S1).
-
-        Cohere stays a graceful-degrade seam: with no COHERE_API_KEY the
-        reranker returns identity order, never an error, so ON is safe even
-        before the key exists.
-        """
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_enabled", "true")
-            return str(val).lower() == "true" if val else True
-        except Exception:
-            return os.getenv("RAG_RERANK_ENABLED", "true").lower() == "true"
-
-    @property
     def RAG_RERANK_MODEL(self) -> str:
-        """Cohere rerank model id — the default lives here, not in
-        rerank_manager (PRD-188 S1). rerank-v3.5 is the current verified
-        Cohere id; upgrading is a setting/env flip, never a code change."""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_model", "rerank-v3.5")
-            return str(val) if val else "rerank-v3.5"
-        except Exception:
-            return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
+        """The Cohere rerank model when Settings names none (``embeddings.rerank_model``, read by
+        ``core/llm/rerank_manager``): ``RAG_RERANK_MODEL``, else rerank-v3.5, the current verified
+        Cohere id. Whether reranking is on is the setting ``embeddings.rerank_enabled`` alone."""
+        return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
 
     # Cohere bills reranking per SEARCH UNIT (one query over up to 100 documents),
     # USD per 1,000 units — the analytics tracker prices each rerank call with it.

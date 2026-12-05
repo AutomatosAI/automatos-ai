@@ -7,7 +7,8 @@
   the old rows go, whatever they held; a row under a new name is put back to its default and set by
   nobody; afterwards no request limit applies (read through the settings resolver) and no limit row is
   set here. A daily spend limit that holds a number is marked set here, so it is kept; an empty one is
-  not. A second run changes nothing.
+  not. A stored log level is put back to its default and set by nobody, so ``LOG_LEVEL`` or the default
+  decides the level. A second run changes nothing.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from sqlalchemy import text
 
 from config import config
 from core.auth.request_limits import limit_applies, requests_per_minute, server_key_requests_per_minute
+from core.monitoring.log_level_sync import current_level_setting
 from core.settings_register import resolver
 from tests.test_prd293_w1_dead_settings_migration import ORCH, VERSIONS, _ancestors, _parents, _revisions
 
@@ -32,7 +34,8 @@ LIMITS, SPEND = "api_rate_limiting", "llm_cost_audit"
 OLD_KEYS = ("requests_per_window", "window_seconds")
 NEW_KEYS = ("requests_per_minute", "server_key_requests_per_minute")
 SPEND_KEY = "spend_ceiling_usd"
-TWINS = ("APP_RATE_LIMIT_PER_MINUTE", "SERVER_KEY_REQUESTS_PER_MINUTE", "SPEND_CEILING_USD")
+LOGGING, LOG_KEY = "system_logging", "log_level"
+TWINS = ("APP_RATE_LIMIT_PER_MINUTE", "SERVER_KEY_REQUESTS_PER_MINUTE", "SPEND_CEILING_USD", "LOG_LEVEL")
 MARK = "prd293-us202-migration-test"
 
 
@@ -108,12 +111,13 @@ def run(db_session, caplog, monkeypatch):
     """Clears every key the revision touches (whatever an earlier seed left goes first), points the settings
     resolver at db_session, and returns a runner that upgrades on db_session's connection and answers what
     it logged. No environment twin is set and the policy plane is off."""
-    for category, keys in ((LIMITS, OLD_KEYS + NEW_KEYS), (SPEND, (SPEND_KEY,))):
+    for category, keys in ((LIMITS, OLD_KEYS + NEW_KEYS), (SPEND, (SPEND_KEY,)), (LOGGING, (LOG_KEY,))):
         for key in keys:
             db_session.execute(text("DELETE FROM system_settings WHERE category = :c AND key = :k"),
                                {"c": category, "k": key})
     for name in TWINS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(config, "LOG_LEVEL", "")
     monkeypatch.setattr(config, "POLICY_PLANE_ENABLED", False)
     monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
     monkeypatch.setattr(resolver, "_session_scope", lambda: nullcontext(db_session))
@@ -178,3 +182,49 @@ def test_a_second_run_changes_nothing(db_session, run):
 def test_a_database_without_the_rows_changes_nothing(db_session, run):
     assert "0 old limit row(s) deleted, 0 limit row(s) put back, 0 spend limit(s) kept" in run()
     assert limit_applies() is False
+
+
+# --------------------------------------------------------------------------- the log level
+
+
+def _put_level(db, value: str, *, set_here: bool) -> None:
+    """The log level row: ``value`` over the default ``INFO``, marked as set here when ``set_here``."""
+    db.execute(text(
+        "INSERT INTO system_settings (category, key, value, default_value, value_type, is_sensitive, "
+        "is_required, created_by, set_at) VALUES (:c, :k, :v, 'INFO', 'string', false, false, :m, "
+        "CASE WHEN CAST(:here AS boolean) THEN NOW() ELSE NULL END)"),
+        {"c": LOGGING, "k": LOG_KEY, "v": value, "m": MARK, "here": set_here})
+
+
+def test_the_revision_names_the_log_level_and_the_one_statement_it_runs_on_it():
+    mig = _migration()
+    assert (mig.LOG_CATEGORY, mig.LOG_KEYS) == (LOGGING, (LOG_KEY,))
+
+
+@pytest.mark.parametrize("set_here", [True, False])
+def test_a_stored_level_is_put_back_and_the_environment_or_the_default_still_decides(
+    db_session, run, monkeypatch, set_here,
+):
+    _put_level(db_session, "DEBUG", set_here=set_here)
+
+    assert "1 log level(s) put back" in run()
+
+    assert _rows(db_session, LOGGING, LOG_KEY) == [("INFO", False, None)]
+    assert current_level_setting() == "INFO"
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.setattr(config, "LOG_LEVEL", "WARNING")
+    resolver.forget()
+    assert current_level_setting() == "WARNING"
+
+
+def test_a_level_at_its_default_is_left_and_a_second_run_changes_nothing(db_session, run):
+    _put_level(db_session, "INFO", set_here=False)
+    assert "0 log level(s) put back" in run()
+
+    marked = db_session.execute(text(
+        "UPDATE system_settings SET value = 'ERROR', set_at = NOW() WHERE category = :c AND key = :k"),
+        {"c": LOGGING, "k": LOG_KEY})
+    assert marked.rowcount == 1
+    assert "1 log level(s) put back" in run()
+    assert "0 log level(s) put back" in run()
+    assert _rows(db_session, LOGGING, LOG_KEY) == [("INFO", False, None)]
