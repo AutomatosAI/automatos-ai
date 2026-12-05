@@ -43,6 +43,7 @@ from services.ticket_redo import RUN_NOW, SENT_BACK, SENT_BACK_WITHOUT_A_NOTE, r
 from services.brand_hooks import a_cards_answer_is_on_brand  # brand kit at generation (night 9b)
 from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
+from core.services.prompt_contracts import get_contract
 from services.board_task_view import board_dict, enrich_with_agents
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
@@ -2074,23 +2075,7 @@ async def plan_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. The user wants to create a task for an AI agent.\n"
-        "Generate exactly 3-4 multiple choice questions to clarify the task scope.\n\n"
-        "Return JSON ONLY in this format:\n"
-        "{\n"
-        '  "questions": [\n'
-        "    {\n"
-        '      "id": "q1",\n'
-        '      "question": "What is the scope?",\n'
-        '      "options": ["Option A", "Option B", "Option C"],\n'
-        '      "default": 0\n'
-        "    }\n"
-        "  ],\n"
-        '  "suggested_title": "A clear task title",\n'
-        '  "suggested_priority": "medium"\n'
-        "}"
-    )
+    system = get_contract("task-plan-questions").default  # the stored prompt's default (PRD-294 §4.2)
 
     # PRD-164 S1 (Q61): ground the questions in what the platform knows —
     # workspace knowledge, prior mission failures, roster.
@@ -2154,17 +2139,7 @@ async def refine_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. Based on the user's task description and their answers "
-        "to clarifying questions, generate a refined, clear task description that an AI agent can execute.\n\n"
-        "Return JSON ONLY:\n"
-        "{\n"
-        '  "title": "Clear task title",\n'
-        '  "description": "Detailed task description with specific instructions based on the answers",\n'
-        '  "priority": "medium",\n'
-        '  "suggested_tags": ["tag1", "tag2"]\n'
-        "}"
-    )
+    system = get_contract("task-plan-refine").default  # the stored prompt's default (PRD-294 §4.2)
 
     answers_text = "\n".join(
         [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]

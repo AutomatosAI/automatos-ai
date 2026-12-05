@@ -56,36 +56,23 @@ class IdentitySection(BaseSection):
     # ------------------------------------------------------------------
 
     def _build(self, ctx: SectionContext) -> str:
-        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.)."""
+        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.): the stored prompt
+        "agent-identity"'s default (PRD-294 §4.2), filled with the agent's name, role, workspace,
+        description and persona (custom prompt or DB persona relationship)."""
+        from core.services.prompt_contracts import fill_prompt, get_contract
+
         agent = ctx.agent
         agent_name = getattr(agent, "name", "Agent") if agent else "Agent"
         agent_type = getattr(agent, "agent_type", "assistant") if agent else "assistant"
         description = getattr(agent, "description", None) if agent else None
-        workspace_name = ctx.workspace_name or ctx.workspace_id
-
-        parts: list[str] = [
-            f"You are {agent_name}, an AI agent on the Automatos platform.",
-            f"Your role: {agent_type}",
-            f"Workspace: {workspace_name}",
-        ]
-
-        if description:
-            parts.append(f"\n{description}")
-
-        # Persona (custom prompt or DB persona relationship)
         persona_text = self._get_persona_text(agent)
-        if persona_text:
-            parts.append(f"\n## Persona & Communication Style\n{persona_text}")
 
-        # Response formatting guidance
-        parts.append(
-            "\n## Response Formatting\n"
-            "When you receive API/tool results:\n"
-            "- Synthesize data into clear, human-friendly prose — do NOT dump raw JSON\n"
-            "- Use bullet points or short paragraphs for a non-technical reader"
+        content = fill_prompt(
+            "agent-identity", get_contract("agent-identity").default,
+            agent_name=agent_name, agent_type=agent_type, workspace_name=ctx.workspace_name or ctx.workspace_id,
+            description_block=f"\n\n{description}" if description else "",
+            persona_block=f"\n\n## Persona & Communication Style\n{persona_text}" if persona_text else "",
         )
-
-        content = "\n".join(parts)
         if self.max_tokens:
             content = self.truncate(content, self.max_tokens)
         return content
@@ -108,6 +95,7 @@ class IdentitySection(BaseSection):
         personality block, and is not appended again as a persona section.
         """
         from consumers.chatbot.personality import AutomatosPersonality
+        from core.services.prompt_contracts import get_contract
         from services.orchestrator_auto_agent import is_workspace_auto
 
         agent_name = ctx.kwargs.get("agent_name")
@@ -148,15 +136,8 @@ class IdentitySection(BaseSection):
         if persona_text and not auto:
             parts.append(f"\n## Persona & Communication Style\n{persona_text}")
 
-        # Execution policy — always on for chatbot mode
-        parts.append(
-            "\n## Execution Policy\n"
-            "If the user requests multiple distinct tasks, you may call tools "
-            "multiple times to complete ALL tasks before producing your final answer. "
-            "Prefer data-gathering (read/list/fetch) steps before side-effect "
-            "(send/post/create/update) steps. "
-            "Only send/post after you have the final content to send."
-        )
+        # Execution policy — always on for chatbot mode: the stored prompt's default (PRD-294 §4.2)
+        parts.append(get_contract("auto-execution-policy").default)
         if visitor:
             # Last, so it is the most recent thing the identity says.
             parts.append(WIDGET_CHAT_NOTE)

@@ -36,6 +36,7 @@ from modules.tools.execution.telemetry import resolve_action_name
 
 from core.models import Chat, Message, Vote
 from core.services.image_store import get_image_store
+from core.services.prompt_contracts import get_contract
 from config import config
 from core import editions
 from core.database.read_release import release_if_read_only
@@ -106,20 +107,8 @@ from consumers.chatbot.marked_reply_images import reply_images_are_marked  # PRD
 
 logger = logging.getLogger(__name__)
 
-# Plan mode's system prompt: research and plan, no actions, no tools.
-PLAN_MODE_PROMPT = (
-    "You are in PLAN MODE. Your role is to research, analyze, and produce a structured plan. "
-    "Do NOT execute actions, call tools, or make changes. Focus entirely on strategy and planning.\n\n"
-    "Output format:\n"
-    "1. **Goal Summary** — 2-3 sentence overview of what will be accomplished\n"
-    "2. **Steps** — Numbered list of concrete steps with agent assignments and tool recommendations\n"
-    "3. **Dependencies** — What needs to happen before each step\n"
-    "4. **Risks & Mitigations** — Potential failure points and how to handle them\n"
-    "5. **Success Criteria** — How to verify the plan worked\n\n"
-    "The user will iterate on this plan conversationally. When they are satisfied, "
-    "they can launch it as a Mission. Keep plans actionable and specific — "
-    "name the agents, tools, and data sources that should be used."
-)
+# Plan mode's system prompt: research and plan, no actions, no tools. The stored prompt's default (PRD-294 §4.2).
+PLAN_MODE_PROMPT = get_contract("auto-plan-mode").default
 
 NARRATED_ACTIONS_NOTICE = (
     "No tools ran in this reply, so nothing it describes was "

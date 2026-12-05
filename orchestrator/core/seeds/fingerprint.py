@@ -57,7 +57,8 @@ SETTING_PREFIX = "seed_fingerprint."
 SETTING_DESCRIPTION = "PRD-262 US-031: the inputs this boot seed stage last ran clean with"
 
 # Every file under these directories...
-INPUT_TREES = ("core/seeds", "modules/documents/templates")
+# (core/services/prompt_contracts holds the stored prompts' defaults that seed_system_prompts writes)
+INPUT_TREES = ("core/seeds", "core/services/prompt_contracts", "modules/documents/templates")
 # ...these files: the loader, its fixture, and the orchestrator modules the seeders import...
 INPUT_FILES = (
     "core/builtin_skills.py",

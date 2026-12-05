@@ -43,9 +43,16 @@ from core.models.routing import (
 )
 from core.routing.cache import RoutingCache, _normalize_content
 from core.services.intent_classifier import IntentClassifier
+from core.services.prompt_contracts import fill_prompt, get_contract
 from modules.context import ContextMode, ContextService
 
 _LLM_CONFIDENCE_THRESHOLD = config.ROUTING_LLM_CONFIDENCE_THRESHOLD
+_ROUTING_PROMPT = get_contract("routing-classifier").default
+# The answer the parser reads (_parse_llm_routing_response): code, never part of the stored prompt.
+_ROUTING_ANSWER_FORMAT = (
+    "Respond with ONLY a JSON object (no markdown, no explanation):\n"
+    '{"agent_id": <int>, "confidence": <float 0-1>}\n'
+)
 
 logger = logging.getLogger(__name__)
 
@@ -877,35 +884,10 @@ class UniversalRouter:
                 "full agent list.\n"
             )
 
-        # PRD-58: Try PromptRegistry (admin-editable), fallback to hardcoded
-        try:
-            from core.services.prompt_registry import prompt_registry
-            custom = prompt_registry.get_raw("routing-classifier")
-            if custom:
-                return custom.format_map({
-                    "message": content,
-                    "available_routes": agents_block,
-                })
-        except Exception:
-            pass
-
-        return (
-            "You are a request router for an AI platform. The user's message "
-            "has already been screened — it is NOT a greeting, platform query, "
-            "or trivial message. It needs a specialized agent.\n\n"
-            f"User request: \"{content}\"\n\n"
-            f"Available agents:\n{agents_block}\n"
-            f"{semantic_hint}\n"
-            "Rules:\n"
-            "- Match the request to the agent whose description, tools, tags, "
-            "or apps are most relevant.\n"
-            "- Prefer a specialized agent. Only pick \"Auto\" (ID 0) if "
-            "genuinely NO specialized agent fits.\n"
-            "- High confidence (0.8-1.0) when description/tools clearly match.\n"
-            "- Medium confidence (0.5-0.8) when it's a reasonable but imperfect fit.\n\n"
-            "Respond with ONLY a JSON object (no markdown, no explanation):\n"
-            '{"agent_id": <int>, "confidence": <float 0-1>}\n'
-        )
+        # The stored prompt's default (PRD-294 §4.2); the answer format the parser reads is appended by code.
+        prompt = fill_prompt("routing-classifier", _ROUTING_PROMPT, message=content,
+                             available_routes=agents_block, semantic_hint=semantic_hint)
+        return prompt + _ROUTING_ANSWER_FORMAT
 
     @staticmethod
     def _parse_llm_routing_response(

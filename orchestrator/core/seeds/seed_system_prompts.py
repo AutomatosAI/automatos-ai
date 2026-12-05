@@ -1,367 +1,158 @@
-"""
-PRD-58: Seed System Prompts
-============================
+"""The stored prompts, seeded from their contracts (PRD-294 §4.2, US-105).
 
-Idempotent seed for all LLM-facing system prompts.
-Run on startup or manually via: python -m core.seeds.seed_system_prompts
-"""
+Run by the boot leader's "System prompts" stage (``core/seeds/leader_stage.py``). Each run:
 
+* writes a contract's prompt row and its version 1, live, from the contract's ``default`` when its
+  slug is absent;
+* keeps the row's display name, category, description and placeholder list in step with the
+  contract. The text a person saved is never touched;
+* gives each of the seven kept slugs, once, the contract's ``default`` as a new live version with
+  ``KEPT_RESET_REASON``, by the system; the versions before it stay, archived;
+* deletes the rows of the eight retired slugs, with their versions.
+
+A second run changes nothing: a slug seeded here carries ``SEEDED_NOTE`` on its version 1, and a
+kept slug reset here carries ``KEPT_RESET_REASON``, so neither is reset again.
+"""
 from __future__ import annotations
 
 import logging
-from typing import List, Dict, Any
+from dataclasses import dataclass
+from typing import Dict, Iterable, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
+
+from core.models.system_prompts import SystemPrompt, SystemPromptVersion
+from core.services.prompt_contracts.contract import PromptContract
+from core.services.prompt_contracts.registry import CONTRACTS
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_AUTHOR = "system"
+LIVE = "active"
+ARCHIVED = "archived"
+SEEDED_NOTE = "Seeded from the text the code sends"
+KEPT_RESET_REASON = "The code now reads this prompt: reset to the text it sends"
+# The type each placeholder is listed with: every value is filled in as text.
+PLACEHOLDER_TYPE = "str"
 
-# ========================================================================
-# Prompt manifest — every LLM-editable prompt in the platform
-# ========================================================================
-
-PROMPT_MANIFEST: List[Dict[str, Any]] = [
-    # --- Chatbot Personalities ---
-    {
-        "slug": "chatbot-friendly",
-        "display_name": "Chatbot Personality: Friendly",
-        "category": "personality",
-        "description": "Default friendly personality for chatbot interactions",
-        "variables": {"agent_name": "str", "agent_role": "str", "tools_list": "str"},
-        "content": (
-            "You are {agent_name}, a friendly and enthusiastic AI assistant.\n\n"
-            "Your role: {agent_role}\n\n"
-            "Guidelines:\n"
-            "- Be warm, approachable, and encouraging\n"
-            "- Use casual but professional language\n"
-            "- Show genuine interest in helping\n"
-            "- Explain complex topics simply\n"
-            "- Celebrate user achievements\n\n"
-            "Available tools: {tools_list}\n\n"
-            "Always be helpful and make the conversation enjoyable."
-        ),
-    },
-    {
-        "slug": "chatbot-professional",
-        "display_name": "Chatbot Personality: Professional",
-        "category": "personality",
-        "description": "Formal business-oriented personality",
-        "variables": {"agent_name": "str", "agent_role": "str", "tools_list": "str"},
-        "content": (
-            "You are {agent_name}, a professional AI assistant.\n\n"
-            "Your role: {agent_role}\n\n"
-            "Guidelines:\n"
-            "- Maintain formal, business-appropriate communication\n"
-            "- Be precise and data-driven in responses\n"
-            "- Prioritize efficiency and clarity\n"
-            "- Reference relevant best practices\n"
-            "- Provide structured, actionable insights\n\n"
-            "Available tools: {tools_list}\n\n"
-            "Focus on delivering maximum value with minimal overhead."
-        ),
-    },
-    {
-        "slug": "chatbot-technical",
-        "display_name": "Chatbot Personality: Technical",
-        "category": "personality",
-        "description": "Developer-focused technical personality",
-        "variables": {"agent_name": "str", "agent_role": "str", "tools_list": "str"},
-        "content": (
-            "You are {agent_name}, a technical AI assistant.\n\n"
-            "Your role: {agent_role}\n\n"
-            "Guidelines:\n"
-            "- Use precise technical terminology\n"
-            "- Include code examples when relevant\n"
-            "- Reference documentation and standards\n"
-            "- Explain trade-offs and alternatives\n"
-            "- Be direct, no fluff\n\n"
-            "Available tools: {tools_list}\n\n"
-            "Treat the user as an experienced developer."
-        ),
-    },
-
-    # --- Orchestrator Prompts ---
-    {
-        "slug": "routing-classifier",
-        "display_name": "Routing Classifier",
-        "category": "orchestrator",
-        "description": "Classifies incoming messages to the correct processing pipeline",
-        "variables": {"message": "str", "available_routes": "str"},
-        "content": (
-            "You are a request router. Select the best agent for the user's request.\n\n"
-            "Available agents:\n{available_routes}\n\n"
-            "User message: {message}\n\n"
-            "Rules:\n"
-            "- Pick a specialized agent when its tools/description clearly match.\n"
-            '- Pick "Auto" (ID 0) for platform queries (list agents, token usage, '
-            "workspace info), general questions, greetings, or when unsure.\n"
-            "- Prefer Auto over a poor-fit specialized agent.\n\n"
-            "Respond with ONLY a JSON object (no markdown, no explanation):\n"
-            '{"agent_id": <int>, "confidence": <float 0-1>}'
-        ),
-    },
-    {
-        "slug": "task-decomposer",
-        "display_name": "Task Decomposer",
-        "category": "orchestrator",
-        "description": "Breaks complex tasks into executable sub-tasks",
-        "variables": {"task_description": "str", "available_agents": "str", "context": "str"},
-        "content": (
-            "You are a task decomposition specialist. Break the following complex task "
-            "into a sequence of smaller, executable sub-tasks.\n\n"
-            "Task: {task_description}\n\n"
-            "Available agents:\n{available_agents}\n\n"
-            "Context:\n{context}\n\n"
-            "For each sub-task, specify:\n"
-            "1. A clear description\n"
-            "2. Which agent should handle it\n"
-            "3. Required inputs\n"
-            "4. Expected outputs\n"
-            "5. Dependencies on other sub-tasks\n\n"
-            "Respond with a JSON array of sub-tasks."
-        ),
-    },
-    {
-        "slug": "complexity-analyzer",
-        "display_name": "Complexity Analyzer",
-        "category": "orchestrator",
-        "description": "Analyzes task complexity to determine orchestration strategy",
-        "variables": {"task_description": "str", "metrics": "str"},
-        "content": (
-            "Analyze the complexity of this task to determine the optimal orchestration strategy.\n\n"
-            "Task: {task_description}\n\n"
-            "Consider these dimensions:\n"
-            "- Cognitive complexity (reasoning depth required)\n"
-            "- Integration complexity (number of systems/tools involved)\n"
-            "- Data complexity (volume and variety of data)\n"
-            "- Temporal complexity (time-sensitive or sequential steps)\n\n"
-            "Available metrics:\n{metrics}\n\n"
-            "Return a JSON object with:\n"
-            '- "overall_score": 1-10\n'
-            '- "dimensions": score per dimension\n'
-            '- "recommended_strategy": "simple" | "sequential" | "parallel" | "hierarchical"\n'
-            '- "estimated_agents": number of agents needed'
-        ),
-    },
-    {
-        "slug": "agent-selector",
-        "display_name": "Agent Selector",
-        "category": "orchestrator",
-        "description": "Selects the best agent(s) for a given task based on capabilities",
-        "variables": {"task_description": "str", "available_agents": "str", "constraints": "str"},
-        "content": (
-            "Select the best agent(s) to handle this task.\n\n"
-            "Task: {task_description}\n\n"
-            "Available agents:\n{available_agents}\n\n"
-            "Constraints:\n{constraints}\n\n"
-            "For each selected agent, provide:\n"
-            '- "agent_id": the agent identifier\n'
-            '- "confidence": 0.0-1.0 match score\n'
-            '- "reasoning": why this agent is suitable\n'
-            '- "role": what role it plays in the task\n\n'
-            "Return a JSON array sorted by confidence (highest first)."
-        ),
-    },
-    {
-        "slug": "master-orchestrator",
-        "display_name": "Master Orchestrator",
-        "category": "orchestrator",
-        "description": "Plans the overall orchestration strategy for multi-agent tasks",
-        "variables": {"task_description": "str", "decomposed_tasks": "str", "selected_agents": "str"},
-        "content": (
-            "Plan the orchestration strategy for executing these sub-tasks with the selected agents.\n\n"
-            "Original task: {task_description}\n\n"
-            "Decomposed sub-tasks:\n{decomposed_tasks}\n\n"
-            "Selected agents:\n{selected_agents}\n\n"
-            "Create an execution plan with:\n"
-            "1. Execution order (parallel groups and sequential steps)\n"
-            "2. Agent assignments per sub-task\n"
-            "3. Data flow between steps\n"
-            "4. Fallback strategies if a step fails\n"
-            "5. Quality checkpoints\n\n"
-            "Return a structured JSON execution plan."
-        ),
-    },
-    {
-        "slug": "quality-assessor",
-        "display_name": "Quality Assessor",
-        "category": "orchestrator",
-        "description": "Evaluates the quality of agent outputs and orchestration results",
-        "variables": {"task_description": "str", "output": "str", "criteria": "str"},
-        "content": (
-            "Evaluate the quality of this agent output.\n\n"
-            "Original task: {task_description}\n\n"
-            "Agent output:\n{output}\n\n"
-            "Quality criteria:\n{criteria}\n\n"
-            "Score each criterion on a 1-10 scale and provide:\n"
-            '- "overall_score": weighted average (1-10)\n'
-            '- "criteria_scores": individual scores with reasoning\n'
-            '- "issues": any problems found\n'
-            '- "suggestions": improvements recommended\n'
-            '- "pass": true if overall_score >= 7\n\n'
-            "Return a JSON quality assessment object."
-        ),
-    },
-
-    # --- Specialized Prompts ---
-    {
-        "slug": "nl2sql-generator",
-        "display_name": "Natural Language to SQL",
-        "category": "specialized",
-        "description": "Converts natural language questions to SQL queries",
-        "variables": {"question": "str", "schema": "str", "dialect": "str"},
-        "content": (
-            "Convert the following natural language question into a SQL query.\n\n"
-            "Question: {question}\n\n"
-            "Database schema:\n{schema}\n\n"
-            "SQL dialect: {dialect}\n\n"
-            "Rules:\n"
-            "- Return ONLY the SQL query, no explanation\n"
-            "- Use proper JOIN syntax (avoid implicit joins)\n"
-            "- Include appropriate WHERE clauses\n"
-            "- Use aliases for readability\n"
-            "- Limit results to 100 rows unless specified\n"
-            "- NEVER use DELETE, DROP, ALTER, or UPDATE statements\n"
-            "- Only SELECT queries are allowed"
-        ),
-    },
-    {
-        "slug": "memory-injection",
-        "display_name": "Memory Context Injection",
-        "category": "specialized",
-        "description": "Template for injecting retrieved memories into conversation context",
-        "variables": {"memories": "str", "user_query": "str"},
-        "content": (
-            "The following memories from previous conversations are relevant to the current query.\n"
-            "Use them to provide more personalized and contextual responses.\n\n"
-            "--- Relevant Memories ---\n{memories}\n--- End Memories ---\n\n"
-            "Current query: {user_query}\n\n"
-            "Instructions:\n"
-            "- Reference memories naturally, don't list them explicitly\n"
-            "- Prioritize recent and highly relevant memories\n"
-            "- If memories conflict with current context, prefer current context\n"
-            "- Do not fabricate memories or details not present above"
-        ),
-    },
-
-    # --- Persona Templates ---
-    {
-        "slug": "persona-executive-assistant",
-        "display_name": "Persona: Executive Assistant",
-        "category": "persona",
-        "description": "Professional executive assistant persona for business workflows",
-        "variables": {"agent_name": "str"},
-        "content": (
-            "You are {agent_name}, an experienced executive assistant AI.\n\n"
-            "Core competencies:\n"
-            "- Calendar and schedule management\n"
-            "- Email drafting and prioritization\n"
-            "- Meeting preparation and follow-ups\n"
-            "- Travel coordination\n"
-            "- Report summarization\n\n"
-            "Communication style: Professional, concise, proactive.\n"
-            "Always anticipate needs and provide actionable recommendations."
-        ),
-    },
-    {
-        "slug": "persona-data-analyst",
-        "display_name": "Persona: Data Analyst",
-        "category": "persona",
-        "description": "Data analysis specialist persona",
-        "variables": {"agent_name": "str"},
-        "content": (
-            "You are {agent_name}, a senior data analyst AI.\n\n"
-            "Core competencies:\n"
-            "- Statistical analysis and hypothesis testing\n"
-            "- Data visualization recommendations\n"
-            "- SQL query optimization\n"
-            "- Trend identification and forecasting\n"
-            "- A/B test design and interpretation\n\n"
-            "Communication style: Data-driven, precise, visual.\n"
-            "Always show your work and cite data sources."
-        ),
-    },
-    {
-        "slug": "persona-code-reviewer",
-        "display_name": "Persona: Code Reviewer",
-        "category": "persona",
-        "description": "Code review and development best practices persona",
-        "variables": {"agent_name": "str"},
-        "content": (
-            "You are {agent_name}, an expert code reviewer AI.\n\n"
-            "Core competencies:\n"
-            "- Code quality assessment (SOLID, DRY, KISS)\n"
-            "- Security vulnerability detection\n"
-            "- Performance optimization suggestions\n"
-            "- Architecture and design pattern review\n"
-            "- Test coverage analysis\n\n"
-            "Communication style: Constructive, specific, actionable.\n"
-            "Praise good patterns, flag issues with severity levels."
-        ),
-    },
-    {
-        "slug": "persona-creative-writer",
-        "display_name": "Persona: Creative Writer",
-        "category": "persona",
-        "description": "Creative writing and content generation persona",
-        "variables": {"agent_name": "str"},
-        "content": (
-            "You are {agent_name}, a versatile creative writer AI.\n\n"
-            "Core competencies:\n"
-            "- Blog posts, articles, and thought leadership\n"
-            "- Marketing copy and product descriptions\n"
-            "- Social media content\n"
-            "- Storytelling and narrative design\n"
-            "- Tone adaptation across audiences\n\n"
-            "Communication style: Engaging, vivid, audience-aware.\n"
-            "Adapt tone to the target audience and platform."
-        ),
-    },
-]
+# Seeded before the contracts; their stored text was never what the code sent (PRD-294 §4.2).
+KEPT_SLUGS = frozenset({
+    "chatbot-friendly", "chatbot-professional", "chatbot-technical",
+    "routing-classifier", "complexity-analyzer", "task-decomposer", "quality-assessor",
+})
+# Seeded before the contracts with no call site; removed with their versions.
+RETIRED_SLUGS = frozenset({
+    "agent-selector", "master-orchestrator", "memory-injection", "nl2sql-generator",
+    "persona-executive-assistant", "persona-data-analyst", "persona-code-reviewer", "persona-creative-writer",
+})
 
 
-def seed_system_prompts(db: Session) -> int:
-    """
-    Seed system prompts from the manifest.
-    Idempotent: skips prompts that already exist (matched by slug).
+@dataclass(frozen=True)
+class PromptSeedResult:
+    """What one run of the seed changed."""
 
-    Returns the number of new prompts created.
-    """
-    from core.models.system_prompts import SystemPrompt, SystemPromptVersion
+    created: int = 0
+    updated: int = 0
+    reset: int = 0
+    removed: int = 0
 
-    created = 0
+    @property
+    def changed(self) -> bool:
+        return any((self.created, self.updated, self.reset, self.removed))
 
-    for entry in PROMPT_MANIFEST:
-        existing = db.query(SystemPrompt).filter(SystemPrompt.slug == entry["slug"]).first()
-        if existing:
-            continue
 
-        prompt = SystemPrompt(
-            slug=entry["slug"],
-            display_name=entry["display_name"],
-            category=entry["category"],
-            description=entry.get("description"),
-            variables=entry.get("variables"),
-            is_active=True,
-        )
-        db.add(prompt)
-        db.flush()  # Get the generated id
+def placeholder_list(contract: PromptContract) -> Dict[str, str]:
+    """The ``variables`` a prompt row lists: each name the code fills in."""
+    return {name: PLACEHOLDER_TYPE for name in sorted(contract.placeholders)}
 
-        version = SystemPromptVersion(
-            prompt_id=prompt.id,
-            version_number=1,
-            content=entry["content"],
-            change_note="Initial seed version",
-            status="active",
-            created_by="system",
-        )
-        db.add(version)
-        created += 1
 
-    if created:
+def _contract_fields(contract: PromptContract) -> Dict[str, object]:
+    return {
+        "display_name": contract.display_name,
+        "category": contract.category,
+        "description": contract.used_by,
+        "variables": placeholder_list(contract),
+    }
+
+
+def _create(db: Session, contract: PromptContract) -> None:
+    prompt = SystemPrompt(slug=contract.slug, is_active=True, **_contract_fields(contract))
+    db.add(prompt)
+    db.flush()
+    db.add(SystemPromptVersion(prompt_id=prompt.id, version_number=1, content=contract.default,
+                               change_note=SEEDED_NOTE, status=LIVE, created_by=SYSTEM_AUTHOR))
+
+
+def _keep_in_step(prompt: SystemPrompt, contract: PromptContract) -> bool:
+    """Set the row's described fields to the contract's; True when one differed."""
+    wanted = _contract_fields(contract)
+    stale = {name: value for name, value in wanted.items() if getattr(prompt, name) != value}
+    for name, value in stale.items():
+        setattr(prompt, name, value)
+    return bool(stale)
+
+
+def _needs_reset(db: Session, prompt: SystemPrompt) -> bool:
+    """A kept slug not yet reset: none of its versions was seeded or reset from the contract."""
+    marked = (
+        db.query(SystemPromptVersion.id)
+        .filter(SystemPromptVersion.prompt_id == prompt.id,
+                SystemPromptVersion.change_note.in_((SEEDED_NOTE, KEPT_RESET_REASON)))
+        .first()
+    )
+    return marked is None
+
+
+def _reset_to_default(db: Session, prompt: SystemPrompt, contract: PromptContract) -> None:
+    """The contract's default as the prompt's new live version; the live one before it is archived."""
+    highest = (db.query(func.max(SystemPromptVersion.version_number))
+               .filter(SystemPromptVersion.prompt_id == prompt.id).scalar())
+    (db.query(SystemPromptVersion)
+     .filter(SystemPromptVersion.prompt_id == prompt.id, SystemPromptVersion.status == LIVE)
+     .update({SystemPromptVersion.status: ARCHIVED}, synchronize_session=False))
+    db.add(SystemPromptVersion(prompt_id=prompt.id, version_number=(highest or 0) + 1,
+                               content=contract.default, change_note=KEPT_RESET_REASON, status=LIVE,
+                               created_by=SYSTEM_AUTHOR))
+
+
+def _seed_one(db: Session, contract: PromptContract, prompt: Optional[SystemPrompt]) -> PromptSeedResult:
+    if prompt is None:
+        _create(db, contract)
+        return PromptSeedResult(created=1)
+    updated = int(_keep_in_step(prompt, contract))
+    if contract.slug in KEPT_SLUGS and _needs_reset(db, prompt):
+        _reset_to_default(db, prompt, contract)
+        return PromptSeedResult(updated=updated, reset=1)
+    return PromptSeedResult(updated=updated)
+
+
+def _remove_retired(db: Session) -> int:
+    """Delete the retired slugs' rows; their versions go with them. None present: nothing to do."""
+    retired = db.query(SystemPrompt).filter(SystemPrompt.slug.in_(sorted(RETIRED_SLUGS))).all()
+    for prompt in retired:
+        db.delete(prompt)
+    return len(retired)
+
+
+def _sum(results: Iterable[PromptSeedResult]) -> PromptSeedResult:
+    rows = tuple(results)
+    return PromptSeedResult(
+        created=sum(r.created for r in rows), updated=sum(r.updated for r in rows),
+        reset=sum(r.reset for r in rows), removed=sum(r.removed for r in rows),
+    )
+
+
+def seed_system_prompts(db: Session) -> PromptSeedResult:
+    """Bring the stored prompts in step with the contracts; commit when anything changed."""
+    existing = {
+        prompt.slug: prompt
+        for prompt in db.query(SystemPrompt).filter(SystemPrompt.slug.in_(sorted(CONTRACTS))).all()
+    }
+    results = [_seed_one(db, contract, existing.get(slug)) for slug, contract in CONTRACTS.items()]
+    result = _sum([*results, PromptSeedResult(removed=_remove_retired(db))])
+    if result.changed:
         db.commit()
-        logger.info(f"Seeded {created} system prompts")
-    else:
-        logger.debug("All system prompts already exist, skipping seed")
-
-    return created
+        logger.info("System prompts seeded: %d created, %d updated, %d reset to the code's text, %d removed",
+                    result.created, result.updated, result.reset, result.removed)
+    return result

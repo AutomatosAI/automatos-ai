@@ -14,11 +14,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from config import config
+from core.services.prompt_contracts import get_contract
 from services.workspace_digest import build_digest_snapshot, render_fallback_digest
 
 logger = logging.getLogger(__name__)
 
 _DIGEST_NAMESPACE = "digest"
+# Auto's read of the workspace: the stored prompt's default (PRD-294 §4.2).
+_DIGEST_PROMPT = get_contract("workspace-digest").default
 
 
 def _digest_ttl() -> int:
@@ -72,14 +75,8 @@ def _build_messages(snapshot: Dict[str, Any]) -> list:
         "active": snapshot.get("active", []),
         "recent_completions": snapshot.get("recent_completions", []),
     }, separators=(",", ":"))
-    system = (
-        "You are Auto, summarising a workspace for its owner. Write a calm, "
-        "plain-English read. Name any blocked or "
-        "failed items explicitly and say why. No raw logs, no JSON, no bullet "
-        "lists — two or three sentences a non-technical owner can act on."
-    )
     return [
-        {"role": "system", "content": system},
+        {"role": "system", "content": _DIGEST_PROMPT},
         {"role": "user", "content": f"Workspace state:\n{payload}"},
     ]
 

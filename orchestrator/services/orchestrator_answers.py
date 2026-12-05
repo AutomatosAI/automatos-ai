@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from config import Config
 from core.models.orchestration_enums import ActorType, EventType
+from core.services.prompt_contracts import fill_prompt, get_contract
 from services.orchestration_state import emit_event
 
 logger = logging.getLogger(__name__)
@@ -482,13 +483,9 @@ def _fleet_blocks(db: Any, subject: ClarificationSubject, question: str) -> List
 # Composition — the one LLM call (injectable seam)
 # ---------------------------------------------------------------------------
 
-_COMPOSE_SYSTEM = (
-    "You are Auto, answering an executing worker agent's clarification DURING a "
-    "run. Answer ONLY from the numbered context below — it is the sole source of "
-    "truth. If the context does not contain the answer, reply with exactly "
-    f"{_NO_ANSWER} and nothing else. Never invent facts, sources, ids, or values. "
-    "Cite the [n] blocks you used. Be concise and decisive."
-)
+# The stored prompt's default (PRD-294 §4.2); the token the reply is read for is filled in by code.
+_COMPOSE_SYSTEM = fill_prompt("clarification-answer", get_contract("clarification-answer").default,
+                              no_answer=_NO_ANSWER)
 
 
 def _default_llm_factory(**kwargs: Any) -> Any:

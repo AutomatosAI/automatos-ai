@@ -36,6 +36,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.security.end_user_turn import reads_no_other_conversation
 from core.security.room_turn import in_a_room_turn
+from core.services.prompt_contracts import fill_prompt, get_contract
 from modules.memory.write_contract import (
     SOURCE_TYPE_DISTILLED,
     build_memory_metadata,
@@ -43,6 +44,9 @@ from modules.memory.write_contract import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The checkpoint prompt: the stored prompt's default (PRD-294 §4.2).
+_CHECKPOINT_PROMPT = get_contract("thread-checkpoint").default
 
 IDLE_SWEEP = "idle_sweep"  # the memory-jobs scheduler's trigger (services/memory_jobs.py)
 NOT_ON_A_PRODUCTS_TURN = "A product's turn keeps no checkpoint: nothing was saved. Tell them it was not saved."
@@ -100,25 +104,7 @@ def build_checkpoint_prompt(transcript: str, prior_summary: Optional[Dict]) -> s
             "re-list decisions or questions from it unless they changed. "
             "Resolved open questions are simply omitted.\n\n"
         )
-    return (
-        "You are checkpointing a conversation thread for an AI assistant "
-        "(\"Auto\") so it can later answer \"where did we leave off?\".\n\n"
-        f"{prior_block}"
-        "From the transcript below, produce ONLY a JSON object with exactly "
-        "these keys:\n"
-        '- "topic": a short (<=8 words) name for what this thread is about\n'
-        '- "last_summary": 2-3 sentences on where the conversation got to\n'
-        '- "next_step": the single most likely next action, or null\n'
-        '- "decisions": array of standalone statements of decisions made, '
-        "each with its reason when stated\n"
-        '- "open_questions": array of standalone statements of things left '
-        "unresolved or promised for later\n\n"
-        "Write every item so it makes sense without the transcript. NEVER "
-        "include secrets, credentials, passwords, API keys or tokens, card "
-        "or bank numbers, or one-time codes in any field.\n\n"
-        f"Transcript:\n{transcript}\n\n"
-        "Checkpoint (JSON object):"
-    )
+    return fill_prompt("thread-checkpoint", _CHECKPOINT_PROMPT, prior_block=prior_block, transcript=transcript)
 
 
 def _string_list(value: Any) -> List[str]:

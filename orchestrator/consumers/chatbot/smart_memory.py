@@ -38,6 +38,10 @@ from modules.memory.write_contract import (  # noqa: F401  (re-export)
 from modules.context.remembered_figures import leaves_counted_figures_out  # F316 (night 9b)
 from modules.context.earlier_conversations import recalled_block  # P256-FIX-N13-5 (F412)
 from modules.memory.remembered_receipts import remembers_the_receipts, the_record_beside_the_reply  # PRD-256 US-003
+from core.services.prompt_contracts import fill_prompt, get_contract
+
+# What the distiller is asked: the stored prompt's default (PRD-294 §4.2).
+_DISTILL_PROMPT = get_contract("memory-distill").default
 
 
 @dataclass
@@ -657,48 +661,10 @@ class SmartMemoryManager:
         No transient-event exclusion: tool outcomes, task/mission learnings and
         playbook patterns are exactly the operational memories we now WANT. The
         ``type`` field classifies them instead of a blanket ban filtering them
-        out.
+        out. The text is the stored prompt "memory-distill"'s default (PRD-294 §4.2).
         """
-        return (
-            "You are curating long-term memory for an AI assistant (\"Auto\"). "
-            "From the single chat exchange below, extract durable facts worth "
-            "remembering for future work — both operational knowledge (what a "
-            "tool call revealed, what a mission/task taught, a reusable playbook "
-            "pattern) and stable knowledge about the user, their business, their "
-            "domain, and their preferences.\n\n"
-            "Classify each fact with a `type` from this taxonomy:\n"
-            "- tool_outcome: a notable result of a tool/integration call "
-            "(a failure + its cause, an auth quirk, a rate limit, a new channel/"
-            "record id, a schema surprise)\n"
-            "- task_learning: what was learned from a mission or task succeeding "
-            "or failing\n"
-            "- playbook_pattern: a reusable pattern/approach surfaced while "
-            "working\n"
-            "- user_fact: a stable fact about the user\n"
-            "- business_fact: a stable fact about their business or domain\n"
-            "- preference: a stated preference (tone, format, tools, cadence)\n"
-            "- procedure: a how-to or standing instruction for getting something "
-            "done\n"
-            "- decision: a decision that was made, with its reason when stated "
-            "(\"we decided X because Y\")\n"
-            "- open_loop: something left unresolved or promised that should be "
-            "picked back up later\n"
-            "- thread_summary: a summary of where a whole conversation thread "
-            "got to (rare in a single exchange — prefer the specific types)\n\n"
-            "Write each `fact` as a standalone, third-person statement that makes "
-            "sense without the surrounding conversation. Preserve specifics "
-            "(names, standards, numbers, ids, spellings). Set `importance` in "
-            "[0,1] (0.8+ = load-bearing, 0.3 = minor). Skip pure pleasantries and "
-            "chit-chat with no durable content. NEVER extract secrets, "
-            "credentials, passwords, API keys or tokens, card or bank numbers, "
-            "or one-time codes — leave such content out entirely.\n\n"
-            "Return ONLY a JSON array of objects "
-            "{\"fact\": str, \"type\": str, \"importance\": number}. "
-            "If nothing durable is worth keeping, return an empty array [].\n\n"
-            f"User: {user_message}\n"
-            f"Assistant: {assistant_response}\n\n"
-            "Typed durable facts (JSON array):"
-        )
+        return fill_prompt("memory-distill", _DISTILL_PROMPT, user_message=user_message,
+                           assistant_response=assistant_response)
 
     @staticmethod
     def _parse_distilled_facts(content: str) -> Optional[List[Dict[str, Any]]]:

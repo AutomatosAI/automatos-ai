@@ -46,6 +46,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from core.services.prompt_contracts import get_contract
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -119,25 +121,9 @@ class Diagnosis:
     confidence: float = 0.5
 
 
-_DIAGNOSIS_SYSTEM_PROMPT = """\
-You are the diagnosis step of a work supervisor. A launched unit of work
-finished badly (failed, or scored below its quality bar). Read the evidence
-and answer with ONE root cause and ONE proposed next action.
-
-Rules:
-- cause: one paragraph, concrete, grounded in the evidence given.
-- proposed_action: exactly one of the allowed actions you are given.
-- step_overrides: ONLY when you propose tweak_rerun and can write a better
-  prompt for a specific step id; otherwise null.
-- Return ONLY a single JSON object.
-"""
-
-_TWEAK_SYSTEM_PROMPT = """\
-You are drafting a one-shot prompt tweak for a playbook step that produced
-weak output. Rewrite the step prompt to fix the diagnosed problem while
-keeping the step's original job. Return ONLY a JSON object:
-{"step_overrides": {"<step_id>": {"prompt_template": "..."}}}
-"""
+# The two jobs' system prompts: the stored prompts' defaults (PRD-294 §4.2).
+_DIAGNOSIS_SYSTEM_PROMPT = get_contract("watch-diagnosis").default
+_TWEAK_SYSTEM_PROMPT = get_contract("watch-tweak").default
 
 
 def _default_llm_factory(watch, model: Optional[str] = None):

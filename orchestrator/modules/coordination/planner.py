@@ -28,6 +28,7 @@ from core.llm import create_llm_manager, output_budget
 from core.models.core import Agent
 from core.utils.exception_telemetry import record_error
 from core.models.orchestration_enums import ComplexityTier, TaskType
+from core.services.prompt_contracts import fill_prompt, get_contract
 from modules.coordination.agent_matcher import CANONICAL_ROLES, _compute_skill_match
 from modules.coordination.dispatch_contract import DISPATCH_CONTRACT_FRAGMENT
 from modules.coordination.templates import match_template, render_template
@@ -164,13 +165,6 @@ async def _build_planning_context(
 # validator no longer rejects a 1-task plan.
 MIN_TASKS = 1
 MAX_TASKS = 20
-# F142: the planner prompts state the range the validator enforces. They said
-# "between 3 and 20", so a two-step goal was padded to three tasks and more.
-_TASK_RANGE_RULE = (
-    f"- The plan MUST contain between {MIN_TASKS} and {MAX_TASKS} tasks inclusive. Use as few "
-    "as the goal needs: one task is a whole plan for a simple goal, and a task is never added "
-    "only to reach a count.\n"
-)
 MAX_PLAN_RETRIES = 3
 # Max power mode plans a focused few tasks.
 MAX_MODE_TASK_BOUNDS = (1, 3)
@@ -671,29 +665,10 @@ async def _plan_with_llm(llm: Any, call: _PlanCall) -> Tuple[List[PlannedTask], 
 # Prompt construction
 # ---------------------------------------------------------------------------
 
-_SYSTEM_PROMPT = """\
-You are a mission planner for an AI agent platform. Your job is to decompose \
-a user's goal into a task DAG that can be executed by the available agents. \
-Tasks may run in parallel when they are independent.
-
-Rules:
-- Each task must be atomic — completable by ONE agent in ONE execution.
-- Each task should produce at most ~4000 words of output.
-- Use dependencies to encode ordering. Tasks with no dependencies on each other \
-can run in parallel.
-- Assign a complexity tier to each task: "simple" (~1000 tokens), "moderate" \
-(~4000 tokens), or "complex" (~8000 tokens).
-- Group independent tasks that can run in parallel under the same parallel_group \
-name (e.g. "research", "analysis"). Tasks in the same parallel_group MUST NOT \
-depend on each other.
-- After parallel groups converge, include a "synthesis" task (task_type="synthesis") \
-that merges and integrates the outputs of the parallel tasks.
-- Every task must specify an agent_role naming the CAPABILITY it needs (e.g. \
-researcher, writer, analyst, summarizer) — NOT a specific agent's name. The \
-platform routes each capability to the best-fit agent.
-""" + _TASK_RANGE_RULE + """\
-- Return ONLY a single JSON object (no markdown, no explanation).
-"""
+# The planner's system prompts: the stored prompts' defaults (PRD-294 §4.2), filled with the range
+# of Tasks the validator enforces (F142: a plan is as long as its goal needs).
+_SYSTEM_PROMPT = fill_prompt("task-decomposer", get_contract("task-decomposer").default,
+                             min_tasks=MIN_TASKS, max_tasks=MAX_TASKS)
 
 _VALID_TASK_TYPES = frozenset(t.value for t in TaskType)
 _VALID_COMPLEXITIES = frozenset({"simple", "moderate", "complex", "synthesis"})
@@ -908,29 +883,8 @@ After parallel groups converge, include a synthesis task that merges the outputs
 """
 
 
-_REPLAN_SYSTEM_PROMPT = """\
-You are a mission replanner for an AI agent platform. A mission has partially \
-completed but one or more tasks failed. Your job is to generate REPLACEMENT \
-tasks that pick up where the mission left off, taking into account what has \
-already been accomplished.
-
-Rules:
-- Do NOT duplicate work already completed by verified tasks.
-- Generate only the tasks needed to replace the failed task and complete the goal.
-- Each task must be atomic — completable by ONE agent in ONE execution.
-- Each task should produce at most ~4000 words of output.
-- Use dependencies to encode ordering. Independent tasks can run in parallel.
-- Assign a complexity tier to each task: "simple", "moderate", or "complex".
-- Group independent parallel tasks under the same parallel_group name. \
-Tasks in the same parallel_group MUST NOT depend on each other.
-- After parallel groups converge, include a "synthesis" task (task_type="synthesis") \
-that merges the parallel outputs.
-- Every task must specify an agent_role naming the CAPABILITY it needs (e.g. \
-researcher, writer, analyst, summarizer) — NOT a specific agent's name. The \
-platform routes each capability to the best-fit agent.
-""" + _TASK_RANGE_RULE + """\
-- Return ONLY a single JSON object (no markdown, no explanation).
-"""
+_REPLAN_SYSTEM_PROMPT = fill_prompt("mission-replanner", get_contract("mission-replanner").default,
+                                    min_tasks=MIN_TASKS, max_tasks=MAX_TASKS)
 
 
 def _build_replan_prompt(

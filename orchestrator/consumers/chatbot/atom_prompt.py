@@ -12,9 +12,13 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from core.services.prompt_contracts import fill_prompt, get_contract
 from modules.context.remembered_figures import labels_what_is_remembered  # F316 (night 9b)
 
 logger = logging.getLogger(__name__)
+
+# The ATOM path's prompt: the stored prompt's default (PRD-294 §4.2).
+_SHORT_REPLY_PROMPT = get_contract("auto-short-reply").default
 
 
 def _last_user_text(messages: List[Dict[str, Any]]) -> Any:
@@ -98,20 +102,11 @@ def atom_system_prompt(metadata: Any, *, identity: str, memory_block: str, facts
     facts_block = f"\n\n{facts}\n" if facts else ""
     # F322 and F327 (night 9b): the owner's turns, not a widget visitor's, carry Auto's rules on their facts.
     owner_block = f"\n\n## What I Avoid\n{AUTO_OWNER_RULES}\n" if facts else ""
-    prompt = (
-        f"You are {metadata.name}, an AI assistant on the Automatos platform.\n\n"
-        f"{time_of_day()}. {today or today_line(None, None)}{identity} "
-        "Read the conversation and match the user's energy. "
-        "If they're frustrated, be direct — skip the niceties and lead with the answer. "
-        "If they're curious, explain the why. If they're casual, be casual back. "
-        "If they're formal, match it. Never be artificially cheerful when someone is having a bad time. "
-        "Never be robotic when someone is being warm.\n\n"
-        "You adapt. That's what makes you good at this.\n"
-        f"{description_block}"
-        f"{persona_block}"
-        f"{facts_block}"
-        f"{owner_block}"
-        f"{memory_block}"
+    prompt = fill_prompt(
+        "auto-short-reply", _SHORT_REPLY_PROMPT,
+        name=metadata.name, greeting=time_of_day(), today=today or today_line(None, None), identity=identity,
+        description_block=description_block, persona_block=persona_block, facts_block=facts_block,
+        owner_block=owner_block, memory_block=memory_block,
     )
     return with_ai_identity_rule(prompt, None)
 

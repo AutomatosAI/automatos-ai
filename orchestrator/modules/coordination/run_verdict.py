@@ -48,6 +48,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from config import Config
+from core.services.prompt_contracts import get_contract
 from modules.coordination.verification import (
     _extract_judge_json,
     _select_verifier_model,
@@ -185,23 +186,7 @@ def _compact(value: Any, limit: int = EXCERPT_CHARS) -> str:
 # Judge prompt
 # ---------------------------------------------------------------------------
 
-_RUN_JUDGE_SYSTEM_PROMPT = """\
-You are a business-quality reviewer for an AI agent platform. You review the
-FINAL OUTPUT of a completed unit of work (a mission or a playbook run)
-against the intent it was launched with, from the perspective of the person
-who asked for it.
-
-Rules:
-- Score each dimension 0.0 to 1.0, absolute (not relative to other runs).
-- business_usefulness: would the requester act on this as delivered?
-- completeness: does it cover everything the intent asked for?
-- evidence_quality: are claims grounded/attributed rather than asserted?
-- clarity: is it immediately understandable without cleanup?
-- actionability: are next steps / conclusions concrete and usable?
-- Shorter is not worse; longer is not better.
-- List concrete caveats the requester should know before trusting the output.
-- Return ONLY a single JSON object (no markdown, no prose outside JSON).
-"""
+_RUN_JUDGE_SYSTEM_PROMPT = get_contract("run-judge").default  # the stored prompt's default (PRD-294 §4.2)
 
 
 def _inputs_section(inputs: Optional[Dict[str, Any]]) -> str:

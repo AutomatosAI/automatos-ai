@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.social_cuts import schema_for_length
+from core.services.prompt_contracts import get_contract
 from core.social_templates import resolve_variables
 from modules.socials import compose_checks, compose_facts
 from modules.socials.copy_limits import limits_for
@@ -191,6 +192,8 @@ class ComposeContext:
 
 
 # ── the prompt ──────────────────────────────────────────────────────────────
+# The draft's instructions: the stored prompt's default (PRD-294 §4.2). The answer shape is code.
+_COMPOSE_INSTRUCTIONS = get_contract("socials-compose").default
 _ANSWER_SHAPE = {
     "title": "a short working title",
     "copy": {"base": "the text every channel starts from", "channels": {"<toolkit>": "that channel's text"}},
@@ -235,10 +238,7 @@ def _system(ctx: ComposeContext) -> str:
     parts = [
         "You draft social media posts for this workspace. Answer with ONE JSON object only, shaped:",
         json.dumps(_ANSWER_SHAPE),
-        "Write every channel listed a text of its own within its limits. Choose a template from the list "
-        "and give each of its variables a value that fits its schema. A variable marked claim is a fact: "
-        "bind it to one of the candidate sources by kind and ref, or leave it out of sources. Never invent "
-        "a source, a URL or a number. Follow the brand voice: use its tone and never its banned phrases.",
+        _COMPOSE_INSTRUCTIONS,
         FACTS_NOTE,
         HANDLE_NOTE,
         WEBSITE_NOTE,
