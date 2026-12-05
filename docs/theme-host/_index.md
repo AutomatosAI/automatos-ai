@@ -60,7 +60,7 @@ The following files were used as context for generating this page:
 - [frontend/components/theme-host/theme-look-runtime.tsx](../../frontend/components/theme-host/theme-look-runtime.tsx)
 - [frontend/lib/theme-sdk/index.ts](../../frontend/lib/theme-sdk/index.ts)
 - [frontend/lib/theme-sdk/surface](../../frontend/lib/theme-sdk/surface)
-- [frontend/components/settings/themes/appearance-tab.tsx](../../frontend/components/settings/themes/appearance-tab.tsx)
+- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
 - [frontend/components/marketplace/themes/tab.tsx](../../frontend/components/marketplace/themes/tab.tsx)
 - [frontend/app/admin/themes/page.tsx](../../frontend/app/admin/themes/page.tsx)
 - [frontend/app/looks/page.tsx](../../frontend/app/looks/page.tsx)

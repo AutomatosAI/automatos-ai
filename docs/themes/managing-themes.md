@@ -7,8 +7,9 @@ The following files were used as context for generating this page:
 
 - [frontend/components/settings/themes/installed-row.tsx](../../frontend/components/settings/themes/installed-row.tsx)
 - [frontend/components/settings/themes/update-compare.tsx](../../frontend/components/settings/themes/update-compare.tsx)
-- [frontend/components/settings/themes/theme-settings.tsx](../../frontend/components/settings/themes/theme-settings.tsx)
-- [frontend/components/settings/themes/theme-pins.tsx](../../frontend/components/settings/themes/theme-pins.tsx)
+- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
+- [frontend/components/settings/sections/themes/manage-actions.tsx](../../frontend/components/settings/sections/themes/manage-actions.tsx)
+- [frontend/components/settings/sections/themes/settings-cards.tsx](../../frontend/components/settings/sections/themes/settings-cards.tsx)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
 - [frontend/components/settings/themes/scan-report.tsx](../../frontend/components/settings/themes/scan-report.tsx)
 - [frontend/components/settings/themes/install-theme.tsx](../../frontend/components/settings/themes/install-theme.tsx)
@@ -33,7 +34,6 @@ The following files were used as context for generating this page:
 - [orchestrator/services/themes/choices.py](../../orchestrator/services/themes/choices.py)
 - [orchestrator/services/themes/auto_update.py](../../orchestrator/services/themes/auto_update.py)
 - [orchestrator/services/marketplace_cloud/updates.py](../../orchestrator/services/marketplace_cloud/updates.py)
-- [frontend/components/settings/themes/theme-pins.tsx](../../frontend/components/settings/themes/theme-pins.tsx)
 - [orchestrator/services/themes/drift.py](../../orchestrator/services/themes/drift.py)
 - [orchestrator/services/themes/review_stage.py](../../orchestrator/services/themes/review_stage.py)
 - [orchestrator/services/themes/revocations.py](../../orchestrator/services/themes/revocations.py)
@@ -44,8 +44,15 @@ The following files were used as context for generating this page:
 </details>
 
 This page is for workspace owners and admins. Everything here is in **Settings › Themes**: the installed
-list, with each theme's actions, and the workspace's theme settings under it. The Marketplace's **Themes** tab shows the
-same installed list under **Installed in this workspace**.
+list, with each theme's actions, then the workspace's theme settings and **Pinned versions**; beside them, **Install a
+theme**. Each change there is saved as soon as it is made: the section has no Save button. The Marketplace's **Themes**
+tab shows the same installed list under **Installed in this workspace**.
+
+An editor or a viewer can open **Settings › Themes** and read it: the list, its labels and every setting, as words,
+with no button. An admin whom **Who may install themes** leaves out sees no **Review update** or **Roll back**, the
+pins locked, and the sentence saying who installs, updates, rolls back and pins. Only the workspace owner changes
+**Who may install themes**; anyone else sees it locked with "Only the workspace owner can change who may install
+themes."
 
 Who can do what:
 
@@ -229,7 +236,7 @@ Safe mode is the way back in when a theme stops the app from working.
 
 ## The workspace's theme settings
 
-Owners and admins see these under the installed list. Each change saves at once ("Theme settings saved.").
+Owners and admins see these under the installed list. Each change saves at once and says "Saved" beside the row, or, under it, why it was not saved.
 
 | Setting | Choices | Default | What it does |
 |---|---|---|---|

@@ -5,7 +5,7 @@
  * does not have (§4.5): files one Task for whoever runs the install, with the change to make, and
  * shows the Task's number. Asking again while it is open files nothing (the server answers the open
  * one), and the button is gone once a request is open: the row then shows its number
- * (module-row.tsx), so this shows the answer's number only until the row is reloaded.
+ * (sections/modules/module-groups.ts `rowLine`), so this shows the answer's number only until the row is reloaded.
  */
 import { useRef } from 'react'
 

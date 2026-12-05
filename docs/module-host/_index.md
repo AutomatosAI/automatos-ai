@@ -25,6 +25,7 @@
 - [orchestrator/api/module_packages.py](../../orchestrator/api/module_packages.py)
 - [orchestrator/services/core_menu/entries.py](../../orchestrator/services/core_menu/entries.py)
 - [orchestrator/api/menu.py](../../orchestrator/api/menu.py)
+- [frontend/components/settings/sections/modules/](../../frontend/components/settings/sections/modules/)
 - [frontend/components/settings/modules/](../../frontend/components/settings/modules/)
 - [frontend/lib/menu/](../../frontend/lib/menu/)
 
@@ -62,6 +63,8 @@ Settings → Modules shows one word for each module, and one action:
 | Off | Switch on | Shows what the module's key may do, asks for a fresh sign-in check, then switches it on |
 | On | Switch off | Removes its menu section and revokes its key. Deletes nothing |
 | Read-only | None | Its pages can be read. Its key cannot write |
+
+The list groups the modules in three cards: in this workspace (On, Read-only), ready to switch on (Off), and not available here yet (Not allowed, Not present). Under each name is one line: a key whose access changed, an open install request, or the reason the module cannot be used here; otherwise its publisher. A module's name opens it in place, at `/settings/modules?open=<id>`: its description, what its state means here (why it is allowed, the reason a state is false), its facts (publisher, version, whether its package was reviewed, its key's prefix) and, for a workspace manager, each copy with a newer default and its records. Workspace editors and viewers read the list and an opened module, with no action. The operator adds a module's package in the card "For the whole install" below the list.
 
 ## The manifest
 
@@ -334,7 +337,7 @@ All under `/api/modules/{module_id}`.
 - **The export** answers `{module, version, exported_at, types, records, next_cursor}`. It holds every record as it is stored, sensitive values included. The server remembers when an export started, and a cursor from another export is refused. The answer with no `next_cursor` marks the export as taken.
 - **`DELETE /records`** is for the workspace's owner, who has just signed in again, and who has taken an export that finished after the newest change to any of the module's records here. Otherwise it is refused with the reason.
 - It works in any state of the module. It deletes records only: never an audit row, and never a record its type's `keep_days` still holds. The answer is `{deleted, kept}`.
-- Settings → Modules offers the export, and, to the owner, the delete after an export.
+- Settings → Modules offers the export in the side column of an opened module, and, to the owner, the delete after an export, at the foot of that column: its confirm lists what is deleted and has a box to tick.
 
 ### What the module's own key may do
 

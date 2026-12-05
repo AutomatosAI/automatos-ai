@@ -13,7 +13,6 @@ export const DELETE_WILL = 'This deletes every record this module keeps in this 
 export const DELETE_WILL_NOT =
   'It does not delete the audit log, and it does not delete a record the module still has to keep. Those stay, and you are told how many.'
 export const DELETE_CONFIRM = 'Delete the records'
-export const CANCEL = 'Cancel'
 
 export function exportDoneSentence(count: number, fileName: string): string {
   return `Exported ${count} ${count === 1 ? 'record' : 'records'} to ${fileName}.`
