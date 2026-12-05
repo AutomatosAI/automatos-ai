@@ -7,7 +7,7 @@ The following files were used as context for generating this page:
 
 - [frontend/components/settings/themes/appearance-tab.tsx](../../frontend/components/settings/themes/appearance-tab.tsx)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
-- [frontend/components/settings/SettingsPanel.tsx](../../frontend/components/settings/SettingsPanel.tsx)
+- [frontend/components/settings/shell/section-bodies.tsx](../../frontend/components/settings/shell/section-bodies.tsx)
 - [frontend/components/ui/theme-toggle.tsx](../../frontend/components/ui/theme-toggle.tsx)
 - [frontend/components/shared/global-search.tsx](../../frontend/components/shared/global-search.tsx)
 - [frontend/components/marketplace/themes/listing-format.ts](../../frontend/components/marketplace/themes/listing-format.ts)

@@ -19,6 +19,7 @@ import type {
   SettingsAddress, SettingsGroupView, SettingsPerson, SettingsSectionId, SettingsSectionView,
 } from '@/lib/settings/sections'
 
+import { SectionInstallCard } from './install-bodies'
 import { REBUILT_SECTIONS, SectionBody, sectionHeadAction } from './section-bodies'
 import { PhoneBackLink, SectionSwitcher } from './section-switcher'
 import { SectionView } from './section-view'
@@ -88,6 +89,7 @@ function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
         <SectionView
           key={openId} section={open.section} groupLabel={open.groupLabel} access={open.access}
           rebuilt={REBUILT_SECTIONS.has(openId)} action={sectionHeadAction({ id: openId, isOperator, readOnly })}
+          install={<SectionInstallCard id={openId} isOperator={isOperator} />}
         >
           <SectionBody id={openId} isOperator={isOperator} readOnly={readOnly} />
         </SectionView>

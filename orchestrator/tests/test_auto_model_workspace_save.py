@@ -230,8 +230,8 @@ def test_a_reset_that_moves_the_platform_default_restamps(restamps):
     model = _setting("orchestrator_llm", "model", "openai/gpt-5.5", "claude-haiku-5-5")
     reply, db = _reset([model, _setting("orchestrator_llm", "temperature", "0.2", "0.7")], "orchestrator_llm")
     assert model.value == "claude-haiku-5-5" and restamps == [db]
-    # the reset, then the moves, then one audit record for each of the two rows
-    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 4 and len(db.added) == 2
+    # the reset with one audit record for each of the two rows, in one commit; then the moves
+    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 2 and len(db.added) == 2
 
 
 def test_a_reset_that_leaves_the_route_does_not_restamp(restamps):

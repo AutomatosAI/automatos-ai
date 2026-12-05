@@ -5,7 +5,8 @@ the seed no longer defines ``daily_budget_alert_usd``. This revision retires tha
 somebody chose (PRD-293 D27):
 
 1. When ``daily_budget_alert_usd`` holds a number other than the seeded 20 (compared as a number, so
-   ``20``, ``20.0`` and ``20.00`` are all the seeded value), somebody chose it. It is copied to
+   ``20``, ``20.0`` and ``20.00`` are all the seeded value; ``nan`` and ``inf`` are not numbers here, as
+   the guard does not read them as a limit), somebody chose it. It is copied to
    ``spend_ceiling_usd`` when that row holds no limit of its own: the row is absent (a new row is
    added, copied from the old one but for its key and its default, which is empty), or its value is
    empty or not a number (the value is replaced). Who set it and when (``set_at``, ``set_by``, which
@@ -28,6 +29,7 @@ Create Date: 2026-12-05
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Optional
 
 import sqlalchemy as sa
@@ -62,13 +64,14 @@ DELETE_ROWS = "DELETE FROM system_settings WHERE category = :category AND key = 
 
 
 def _number(value: Any) -> Optional[float]:
-    """The value as a number, or None when it is missing, empty or not a number."""
+    """The value as a finite number, or None when it is missing, empty or not one (``nan``, ``inf``)."""
     if value is None:
         return None
     try:
-        return float(str(value).strip())
+        number = float(str(value).strip())
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _chosen(value: Any) -> bool:

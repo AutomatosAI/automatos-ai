@@ -33,6 +33,7 @@ from core.models.system_settings import (
 )
 from core.workspaces.audit import AuditService
 from pydantic import BaseModel, ConfigDict
+from services.daily_spend_guard import spend_limit_refusal
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 from services.rooms.roster import names_of
 
@@ -88,6 +89,7 @@ RESET_AUDIT_ACTION = "system_setting.reset"
 AUDIT_RESOURCE_TYPE = "system_setting"
 AUDIT_ACTOR_PERSON = "user"
 AUDIT_ACTOR_SERVICE = "system"
+RESET_NOT_RECORDED = "The reset was not made: it could not be saved with its audit record. Nothing was changed."
 HIDDEN = "****"  # what the server log shows for a secret's value
 INTERNAL_ERROR = "Internal server error"
 
@@ -120,6 +122,16 @@ def _keeps_secret(setting: SystemSetting, value: Optional[str]) -> bool:
     return bool(setting.is_sensitive) and not (value or "").strip()
 
 
+def _kept_secret(db: Session, setting: SystemSetting, description: Optional[str]) -> SystemSettingResponse:
+    """A secret sent no value keeps it; a ``description`` sent with it is saved all the same. Only the
+    value is kept, so ``set_at`` and ``set_by`` (when and by whom the value was set) do not move."""
+    if description is not None and description != setting.description:
+        setting.description = description
+        db.commit()
+        db.refresh(setting)
+    return _views(db, [setting])[0]
+
+
 def _shown(setting: SystemSetting, value: Optional[str]) -> Optional[str]:
     """``value`` as the server log may show it: never a secret's."""
     return HIDDEN if setting.is_sensitive else value
@@ -130,11 +142,15 @@ def _enforce_setting_policy(
     key: str,
     value: Optional[str],
 ) -> None:
-    """Single PRD-284 write chokepoint: raise HTTP 422 on install-policy violation."""
+    """The write chokepoint: HTTP 422 on an install-policy violation (PRD-284), or on a daily spend limit
+    that is not a number of 0 or more (PRD-293 US-110)."""
     try:
         enforce_system_setting_write(category, key, value)
     except DisallowedModelError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    refusal = spend_limit_refusal(category, key, value)
+    if refusal is not None:
+        raise HTTPException(status_code=422, detail=refusal)
 
 
 # The Auto restamp on a change of the platform default (core/llm/auto_model_sync):
@@ -214,7 +230,7 @@ def update_system_setting(
     try:
         setting = _setting(db, setting_id)
         if _keeps_secret(setting, update_data.value):
-            return _views(db, [setting])[0]
+            return _kept_secret(db, setting, update_data.description)
         _enforce_setting_policy(setting.category, setting.key, update_data.value)
         old_value = setting.value
         setting.value = update_data.value
@@ -296,9 +312,11 @@ def _resolve_bulk_changes(
     updates: List[BulkUpdateItem],
 ) -> List[Tuple[SystemSetting, str]]:
     """Every row the bulk update changes, with its new value; install policy is checked for each before
-    any row is changed. A row that is missing (or the install's own) is skipped."""
+    any row is changed. A row that is missing (or the install's own) is skipped. A row listed more than
+    once is changed once, by its last entry, so its change holds the value it had before the update."""
+    last_entry = {item.id: item for item in updates}
     changes: List[Tuple[SystemSetting, str]] = []
-    for item in updates:
+    for item in last_entry.values():
         setting = _settings(db).filter(SystemSetting.id == item.id).first()
         if setting is None:
             logger.warning("Setting %s not found", item.id)
@@ -376,14 +394,14 @@ def _reset_targets(db: Session, category: Optional[str]) -> List[SystemSetting]:
 
 
 def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
-    """One audit record per row a reset changed: who, which key, its value before and after. A reset
-    never changes a secret, so no record carries one."""
+    """One audit record per row a reset changed: who, which key, its value before and after, added to the
+    reset's transaction (uncommitted). A reset never changes a secret, so no record carries one."""
     if not changed:
         return
     user_pk = resolve_user_pk(db, ctx)
     audit = AuditService(db)
     for setting, old_value in changed:
-        audit.log(
+        audit.add(
             workspace_id=str(ctx.workspace_id),
             user_id=user_pk,
             action=RESET_AUDIT_ACTION,
@@ -394,6 +412,18 @@ def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
                      "old_value": old_value, "new_value": setting.value},
             actor_type=AUDIT_ACTOR_PERSON if user_pk is not None else AUDIT_ACTOR_SERVICE,
         )
+
+
+def _commit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
+    """The reset and its audit records in one commit: when either cannot be written, neither is, and the
+    caller is told the reset was not made."""
+    try:
+        _audit_reset(db, ctx, changed)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.exception("A reset of %d system settings was not made: it or its audit records failed", len(changed))
+        raise HTTPException(status_code=500, detail=RESET_NOT_RECORDED) from exc
 
 
 @router.get("/reset-preview", response_model=ResetPreview, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -436,13 +466,12 @@ def reset_settings_to_defaults(
         for setting in targets:
             setting.value = setting.default_value
             clear_set(setting)
-        db.commit()
+        _commit_reset(db, ctx, changed)
 
         logger.info("Reset %d settings to defaults", len(targets))
         response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed)
-        _audit_reset(db, ctx, changed)
         response["settings"] = _views(db, targets)
         return response
     except HTTPException:

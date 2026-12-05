@@ -89,7 +89,7 @@ Sources: [orchestrator/api/heartbeat.py:64-166](), [orchestrator/services/heartb
 The orchestrator heartbeat manages system-wide checks and proactive orchestration sweeps.
 
 ### Endpoints
-- **`POST /api/heartbeat/orchestrator/run`** (`run_orchestrator_heartbeat`): Triggers an immediate orchestrator heartbeat tick in the caller's workspace via `HeartbeatService.run_orchestrator_heartbeat()`, which reads the saved heartbeat block. Workspace owners and admins (`workspace:manage`) may call it. It is held to the `admin_action` rate limit of the workspace (20 a minute by default, `core/security/rate_limiter.py`); a run past it answers 429 with a message that names the limit.
+- **`POST /api/heartbeat/orchestrator/run`** (`run_orchestrator_heartbeat`): Triggers an immediate orchestrator heartbeat tick in the caller's workspace via `HeartbeatService.run_orchestrator_heartbeat()`, which reads the saved heartbeat block. Workspace owners and admins (`workspace:manage`) may call it. It is held to its own rate limit of the workspace, `heartbeat_run_now` (3 runs every 300 seconds by default, `core/security/rate_limiter.py`; overridable by `RATE_LIMIT_HEARTBEAT_RUN_NOW_MAX` and `RATE_LIMIT_HEARTBEAT_RUN_NOW_WINDOW_SECONDS`); a run past it answers 429 with a message that names the limit and a `Retry-After` header. The count is kept in Redis; when Redis cannot be reached the run goes through and the server logs an error.
 - **`GET /api/heartbeat/orchestrator/history`** (`get_orchestrator_heartbeat_history`): The caller's workspace's recent orchestrator heartbeat results, newest first, as `{results, total}`, up to `limit` (1 to 100). Gated like Run now (`workspace:manage`).
 
 ### Schedule

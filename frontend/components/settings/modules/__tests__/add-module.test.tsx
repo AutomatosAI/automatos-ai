@@ -1,7 +1,8 @@
 /**
  * PRD-288 D24 — "Add a module" in Settings › Modules.
  *
- * - Only a system admin sees it (the Modules section passes `useSystemRole().isAdmin`).
+ * - It is drawn beside the list (who sees it is the Settings shell's rule, install-bodies.test.tsx); the list
+ *   itself offers no Add a module.
  * - A file off the package's shape is refused with one sentence, and nothing is sent.
  * - A good file is sent to its manifest's own module path with `{manifest, files, signature, services_confirmed}`;
  *   "Services installed" shows only for a module with a service part.
@@ -47,6 +48,7 @@ vi.mock('@clerk/nextjs', async () => {
   }
 })
 
+import { AddModule } from '../add-module'
 import { ModulesTab } from '../modules-tab'
 import {
   ADD_MODULE,
@@ -80,8 +82,18 @@ const STEP_UP_BODY = {
 const NO_RECORD_TYPES = { module: MODULE_ID, types: [], actions: [], writable: true, reason: null, exported_at: null }
 const ADDED_ROW = moduleRow()
 
+/** The operator's card beside the list, as the Modules section draws them. */
+function renderSection() {
+  return renderWithQuery(
+    <>
+      <AddModule />
+      <ModulesTab />
+    </>,
+  )
+}
+
 async function openDialog() {
-  renderWithQuery(<ModulesTab isSystemAdmin />)
+  renderSection()
   await screen.findByText(NO_MODULES)
   fireEvent.click(screen.getByRole('button', { name: ADD_MODULE }))
   return screen.findByTestId('add-module-dialog')
@@ -112,15 +124,15 @@ beforeEach(() => {
   api.getModuleRecordTypes.mockResolvedValue(NO_RECORD_TYPES)
 })
 
-describe('who sees it', () => {
-  it('is hidden from a caller who is not a system admin, even a workspace owner', async () => {
+describe('where it is drawn', () => {
+  it('the list itself offers no Add a module, even to a workspace owner', async () => {
     renderWithQuery(<ModulesTab />)
     await screen.findByText(NO_MODULES)
     expect(screen.queryByRole('button', { name: ADD_MODULE })).toBeNull()
   })
 
-  it('is shown to a system admin', async () => {
-    renderWithQuery(<ModulesTab isSystemAdmin />)
+  it('the operator’s card offers it beside the list', async () => {
+    renderSection()
     expect(await screen.findByRole('button', { name: ADD_MODULE })).toBeInTheDocument()
   })
 })
