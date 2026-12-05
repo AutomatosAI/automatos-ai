@@ -37,6 +37,7 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
      "get_composio_sync_scheduler"),  # PRD-177 S3
     ("MODEL_CATALOG_REFRESH_ENABLED", "ModelCatalogScheduler", "services.model_catalog_scheduler",
      "get_model_catalog_scheduler"),  # PRD-287 US-103
+    (None, "PromptRouteScheduler", "services.prompt_route_jobs", "get_prompt_route_scheduler"),  # PRD-294 US-301
 )
 _AFTER_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     ("COORDINATOR_ENABLED", "CoordinatorService", "services.coordinator_service", "get_coordinator_service"),  # PRD-82A

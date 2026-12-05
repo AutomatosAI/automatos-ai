@@ -28,6 +28,7 @@ from core.models.system_settings import (
 )
 from pydantic import BaseModel
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
+from services.prompt_route_jobs import queue_check_after_settings_write
 
 class BulkUpdateItem(BaseModel):
     """Single item in bulk update request"""
@@ -175,6 +176,7 @@ def update_system_setting(
         db.commit()
         if _moves_auto_default(setting, old_value):
             _restamp_auto_models(db, [(setting, old_value)])
+        queue_check_after_settings_write([(setting, old_value)])
         db.refresh(setting)
 
         _val = "****" if setting.is_sensitive else setting.value
@@ -291,6 +293,7 @@ def bulk_update_settings(
         response: Dict[str, Any] = {"message": f"Updated {updated_count} settings successfully"}
         if moves_auto_default:
             response["auto_models"] = _restamp_auto_models(db, changed)
+        queue_check_after_settings_write(changed)
         return response
     except HTTPException:
         raise
@@ -327,6 +330,7 @@ def reset_settings_to_defaults(
         response: Dict[str, Any] = {"message": f"Reset {len(settings)} settings to default values"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed)
+        queue_check_after_settings_write(changed)
         return response
     except HTTPException:
         raise

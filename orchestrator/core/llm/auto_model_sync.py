@@ -251,7 +251,10 @@ def restamp_after_settings_change(db: Session, changed: Changed) -> Dict[str, An
     """Move the Auto rows still on the platform default to the one just saved, and
     commit. The settings in ``changed`` are committed first: ``default_route`` reads
     them on its own connection. If the move fails they are put back, so the setting
-    and the rows never part, and ``AutoRestampError`` says what happened."""
+    and the rows never part, and ``AutoRestampError`` says what happened. Once the rows have moved, a check of
+    the stored prompts' models is queued (PRD-294 §4.6), never run here; queueing it never raises."""
+    from services.prompt_route_jobs import TRIGGER_RESTAMP, queue_check
+
     try:
         counts = restamp_inheriting_auto_agents(db)
         db.commit()
@@ -260,6 +263,7 @@ def restamp_after_settings_change(db: Session, changed: Changed) -> Dict[str, An
         logger.exception("Auto model restamp failed after an orchestrator_llm change")
         raise AutoRestampError(_undo_settings(db, changed)) from exc
     logger.info("orchestrator_llm changed: Auto model restamp %s", counts)
+    queue_check(TRIGGER_RESTAMP)
     return counts
 
 
