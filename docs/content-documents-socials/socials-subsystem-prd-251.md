@@ -7,8 +7,8 @@ The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/PRD-251A-SOCIALS-REFERENCE-PIPELINE.md](docs/PRDS/PRD-251A-SOCIALS-REFERENCE-PIPELINE.md)
 - [frontend/components/deliverables/socials/socials-claim-source.tsx](frontend/components/deliverables/socials/socials-claim-source.tsx)
-- [frontend/components/settings/ComposioDenyListTab.tsx](frontend/components/settings/ComposioDenyListTab.tsx)
-- [frontend/components/settings/__tests__/socials-composio-deny-list-tab.test.tsx](frontend/components/settings/__tests__/socials-composio-deny-list-tab.test.tsx)
+- [frontend/components/settings/sections/blocked-actions/blocked-actions-section.tsx](frontend/components/settings/sections/blocked-actions/blocked-actions-section.tsx)
+- [frontend/components/settings/sections/blocked-actions/__tests__/blocked-actions-section.test.tsx](frontend/components/settings/sections/blocked-actions/__tests__/blocked-actions-section.test.tsx)
 - [frontend/lib/api-client.ts](frontend/lib/api-client.ts)
 - [orchestrator/alembic/versions/prd251_socials.py](orchestrator/alembic/versions/prd251_socials.py)
 - [orchestrator/alembic/versions/prd251_wave2.py](orchestrator/alembic/versions/prd251_wave2.py)

@@ -3,9 +3,11 @@ import {
   PROJECTS_ENV_LINES,
   describeDeliverablesRoot,
   describeProjectsFolder,
+  envLinesFor,
+  hostStateWord,
   suggestedDeliverablesRoot,
   type SessionModeSettings,
-} from '@/components/settings/SessionModeTab'
+} from '../session-mode-state'
 
 const base: SessionModeSettings = {
   default_folder: 'projects',
@@ -43,6 +45,21 @@ describe('Settings → Session mode (PRD-239 S6c)', () => {
       'LOCAL_PROJECTS_DIR=/Users/me/Development\nLOCAL_PROJECTS_MOUNT=rw\nAUTOMATOS_WORKSPACE_DIR=/Users/me/Development/deliverables',
     )
     expect(suggestedDeliverablesRoot('/Users/me/Development/')).toBe('/Users/me/Development/deliverables')
+  })
+
+  it('fills the .env lines from the stack, or with the example folder and the root beside it', () => {
+    expect(envLinesFor(base)).toBe(
+      'LOCAL_PROJECTS_DIR=/Users/me/Development\nLOCAL_PROJECTS_MOUNT=rw\nAUTOMATOS_WORKSPACE_DIR=/Users/me/Development/deliverables',
+    )
+    expect(envLinesFor(undefined)).toBe(
+      'LOCAL_PROJECTS_DIR=/Users/you/Development\nLOCAL_PROJECTS_MOUNT=rw\nAUTOMATOS_WORKSPACE_DIR=/Users/you/Development/deliverables',
+    )
+  })
+
+  it('says a computer is connected, not running, or its pairing state', () => {
+    expect(hostStateWord({ status: 'paired', online: true })).toBe('connected')
+    expect(hostStateWord({ status: 'paired', online: false })).toBe('not running')
+    expect(hostStateWord({ status: 'pending', online: false })).toBe('pending')
   })
 })
 

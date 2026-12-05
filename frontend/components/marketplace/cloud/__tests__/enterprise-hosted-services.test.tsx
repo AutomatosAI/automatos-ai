@@ -6,7 +6,7 @@
  *   unreadable or loading shows no button and reads no Sync status; on shows it;
  * - a held Cloud item's badges and the Cloud items layer (the review before an install, the update notices)
  *   show as on the local edition, with every setting off, and when the settings can't be read;
- * - Settings › Automatos Cloud, shown while Cloud sync is on, says a Sync brings themes only while Cloud items
+ * - Settings → Cloud sync, shown while Cloud sync is on, says a Sync brings themes only while Cloud items
  *   are off, and names the operator's settings as the way to turn it off.
  *
  * The build is enterprise through lib/edition-name.ts, the one place that reads it; lib/auth-edition.ts
@@ -29,8 +29,12 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@clerk/nextjs', () => ({
   useReverification: (fetcher: (...args: unknown[]) => Promise<unknown>) => fetcher,
 }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/settings/cloud-sync',
+}))
 
-import { AutomatosCloudPanel } from '@/components/settings/automatos-cloud-panel'
+import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/cloud-sync-section'
 import { isLocal, isSaaS } from '@/lib/auth-edition'
 import { HOSTED_SERVICES_ENDPOINT } from '@/lib/hosted-services'
 import { CLOUD_UPDATES_ENDPOINT } from '@/lib/marketplace/cloud-items'
@@ -130,9 +134,9 @@ describe('an enterprise build', () => {
     expect(paths()).toEqual(expect.arrayContaining([HOSTED_SERVICES_ENDPOINT, STATUS_PATH]))
   })
 
-  it('Settings › Automatos Cloud says a Sync brings themes only while Cloud items are off', async () => {
+  it('Settings → Cloud sync says a Sync brings themes only while Cloud items are off', async () => {
     answering({ themeRevocations: true, cloudSync: true, cloudItems: false })
-    renderAll(<AutomatosCloudPanel />)
+    renderAll(<CloudSyncSection isOperator readOnly={false} />)
 
     expect(await screen.findByText(CLOUD_LEDE_THEMES_ONLY)).toBeInTheDocument()
     expect(screen.queryByText(CLOUD_LEDE)).not.toBeInTheDocument()
@@ -140,9 +144,9 @@ describe('an enterprise build', () => {
     expect(screen.queryByText(TURN_OFF)).not.toBeInTheDocument()
   })
 
-  it('Settings › Automatos Cloud says a Sync brings items too while Cloud items are on', async () => {
+  it('Settings → Cloud sync says a Sync brings items too while Cloud items are on', async () => {
     answering({ themeRevocations: true, cloudSync: true, cloudItems: true })
-    renderAll(<AutomatosCloudPanel />)
+    renderAll(<CloudSyncSection isOperator readOnly={false} />)
 
     expect(await screen.findByText(CLOUD_LEDE)).toBeInTheDocument()
     expect(screen.queryByText(CLOUD_LEDE_THEMES_ONLY)).not.toBeInTheDocument()

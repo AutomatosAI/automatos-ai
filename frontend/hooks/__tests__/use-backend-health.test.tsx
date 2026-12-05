@@ -29,13 +29,23 @@ vi.mock('@/hooks/use-studio-theme', async (importOriginal) => ({
   useActiveTheme: () => layout.theme,
 }))
 
-import { SessionModeTab } from '@/components/settings/SessionModeTab'
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/settings/session-mode',
+}))
+
+import { SessionModeSection } from '@/components/settings/sections/session-mode/session-mode-section'
 import { BACKEND_HEALTH_POLL_MS, useBackendHealth } from '@/hooks/use-backend-health'
 import { FIXTURE_THEME_ENTRY } from '@/lib/theme-host/__tests__/fixture-theme-entry'
 
 /** How long after the poller the reader mounts: well inside one period, out of phase with it. */
 const READER_LATE_MS = 5_000
-const SESSION_MODE_OFF = 'Session mode is off on this instance.'
+const SESSION_MODE_OFF = 'Session mode is off on this install.'
+
+/** Settings → Session mode, as the shell mounts it for the operator. */
+function OperatorSessionMode() {
+  return <SessionModeSection isOperator readOnly={false} />
+}
 
 /** Play's frame: its AsleepGate owns the poll. */
 function FramePoll() {
@@ -112,7 +122,7 @@ describe('Settings → Session mode reads the same /health query', () => {
       newClient(),
       <>
         <Reader />
-        <SessionModeTab />
+        <OperatorSessionMode />
       </>,
     )
     await elapse(0)
@@ -128,7 +138,7 @@ describe('Settings → Session mode reads the same /health query', () => {
     const client = newClient()
     renderWith(client, <FramePoll />)
     await elapse(READER_LATE_MS)
-    renderWith(client, <SessionModeTab />)
+    renderWith(client, <OperatorSessionMode />)
     await elapse(2 * BACKEND_HEALTH_POLL_MS)
     expect(healthCalls()).toBe(1 + 2)
     expect(screen.getByText(SESSION_MODE_OFF)).toBeInTheDocument()
@@ -137,7 +147,7 @@ describe('Settings → Session mode reads the same /health query', () => {
   it("under a theme at its width whose entry has no asleep slot, the tab still polls /health itself", async () => {
     layout.current = 'theme'
     layout.theme = { ...FIXTURE_THEME_ENTRY, slots: FIXTURE_THEME_ENTRY.slots.filter((slot) => slot !== 'asleep@1') }
-    renderWith(newClient(), <SessionModeTab />)
+    renderWith(newClient(), <OperatorSessionMode />)
     await elapse(0)
     expect(healthCalls()).toBe(1)
     await elapse(BACKEND_HEALTH_POLL_MS)
@@ -145,7 +155,7 @@ describe('Settings → Session mode reads the same /health query', () => {
   })
 
   it('outside it (Classic, Studio, Play below its width) the tab polls /health itself, as before', async () => {
-    renderWith(newClient(), <SessionModeTab />)
+    renderWith(newClient(), <OperatorSessionMode />)
     await elapse(0)
     expect(healthCalls()).toBe(1)
     await elapse(BACKEND_HEALTH_POLL_MS)

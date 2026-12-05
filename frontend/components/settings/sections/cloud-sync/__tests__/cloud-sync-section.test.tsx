@@ -1,10 +1,11 @@
 /**
- * PRD-270 US-270-05b — Settings › Automatos Cloud (§5.5, K18). The panel shows the URL in use, the
- * last success, check and error, the last Sync's counts and the themes held, Sync now (the
- * Marketplace header's mutation and toast) and how to turn it off; it says plainly when the Sync is
- * off. Settings has the section Cloud sync (PRD-293 §4.1, a Platform section) on the local edition
- * only, for the operator who is an owner or admin while the status says the Sync is on; the hosted
- * edition and a member never have it and ask nothing.
+ * PRD-270 US-270-05b, PRD-293 US-411 — Settings → Cloud sync on the section frame (§5.5, K18). The section shows
+ * the URL in use, the themes and items held, how to turn it off, and beside them the last success, check and
+ * error, the last Sync's counts and Sync now (the Marketplace header's mutation and toast); it says plainly when
+ * the Sync is off. A status that never answered is the failed card with Retry and the server's sentence; nothing
+ * is a setting, so there is never a Save bar. Read-only draws no Sync now. Settings has the section Cloud sync
+ * (PRD-293 §4.1, a Platform section) on the local edition only, for the operator who is an owner or admin while
+ * the status says the Sync is on; the hosted edition and a member never have it and ask nothing.
  *
  * The section list is read through the person Settings builds (components/settings/shell/
  * use-settings-person.ts) and the sections it gives them (lib/settings/sections.ts). `@clerk/nextjs`
@@ -13,7 +14,7 @@
  */
 import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -45,18 +46,27 @@ vi.mock('next/link', () => ({
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(''),
-  usePathname: () => '/settings',
+  usePathname: () => '/settings/cloud-sync',
 }))
 vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => ({ isAdmin: true, systemRole: 'super_admin', isLoading: false }),
 }))
 
+import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { useSettingsPerson } from '@/components/settings/shell/use-settings-person'
 import { cloudSyncKeys } from '@/hooks/use-cloud-sync'
 import type { CloudSyncResult, CloudSyncStatus } from '@/lib/marketplace/cloud-sync'
 import { settingsSectionsFor } from '@/lib/settings/sections'
 
-import { AutomatosCloudPanel } from '../automatos-cloud-panel'
-import { useSettingsPerson } from '../shell/use-settings-person'
+import { CloudSyncSection } from '../cloud-sync-section'
+
+/** Settings → Cloud sync, as the shell mounts it for the operator. */
+function OperatorCloudSync({ readOnly = false }: { readonly readOnly?: boolean }) {
+  return <CloudSyncSection isOperator readOnly={readOnly} />
+}
+
+/** A fact row's value, without its label. */
+const valueOf = (testId: string) => within(screen.getByTestId(testId)).getByTestId('setting-row-value')
 
 const STATUS_PATH = '/api/marketplace/cloud-sync/status'
 const SYNC_PATH = '/api/marketplace/cloud-sync'
@@ -108,7 +118,7 @@ beforeEach(() => {
   api.get.mockResolvedValue(status())
 })
 
-describe('the Automatos Cloud panel', () => {
+describe('Settings → Cloud sync', () => {
   it('shows the facts from the status: the URL in use, the last Sync, its counts and the themes held', async () => {
     api.get.mockResolvedValue(
       status({
@@ -120,34 +130,55 @@ describe('the Automatos Cloud panel', () => {
         stale: false,
       }),
     )
-    renderWithClient(<AutomatosCloudPanel />)
+    renderWithClient(<OperatorCloudSync />)
 
-    expect(await screen.findByTestId('automatos-cloud-url')).toHaveTextContent(CLOUD_URL)
+    await screen.findByTestId('automatos-cloud-url')
+    expect(valueOf('automatos-cloud-url')).toHaveTextContent(CLOUD_URL)
     expect(screen.getByTestId('automatos-cloud-success')).toHaveTextContent('2m ago')
     expect(screen.getByTestId('automatos-cloud-attempt')).toHaveTextContent('1m ago')
     expect(screen.getByTestId('automatos-cloud-error')).toHaveTextContent('Automatos Cloud did not answer in time.')
     expect(screen.getByTestId('automatos-cloud-counts')).toHaveTextContent('2 new, 1 updated, 5 unchanged, 0 refused')
-    expect(screen.getByTestId('automatos-cloud-themes')).toHaveTextContent(/^3$/)
+    expect(valueOf('automatos-cloud-themes')).toHaveTextContent(/^3$/)
     expect(screen.getByTestId('automatos-cloud-turn-off')).toHaveTextContent(TURN_OFF)
     expect(screen.getByRole('button', { name: 'Sync now' })).toBeEnabled()
+    expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeNull()
     expect(api.get).toHaveBeenCalledWith(STATUS_PATH)
+  })
+
+  it('shows the failed card with the server’s sentence and Retry when the status never answered; Retry reads again', async () => {
+    api.get.mockRejectedValueOnce(Object.assign(new Error('HTTP 503'), { body: { detail: 'Try again shortly.' } }))
+    renderWithClient(<OperatorCloudSync />)
+
+    expect(await screen.findByText('Cloud sync did not load')).toBeInTheDocument()
+    expect(screen.getByText('Nothing was changed. Try again shortly. Themes and items already synced stay as they are.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Sync now' })).toBeEnabled()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('draws the facts and no Sync now for a person who may only read', async () => {
+    renderWithClient(<OperatorCloudSync readOnly />)
+
+    expect(await screen.findByTestId('automatos-cloud-success')).toHaveTextContent('never')
+    expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument()
   })
 
   it('says never and none before any Sync, and renders the error as text', async () => {
     const error = 'The catalogue answered 404. <b>Try again</b> later.'
     api.get.mockResolvedValue(status({ lastError: error }))
-    renderWithClient(<AutomatosCloudPanel />)
+    renderWithClient(<OperatorCloudSync />)
 
     const line = await screen.findByTestId('automatos-cloud-error')
     expect(line).toHaveTextContent(error)
     expect(line.querySelector('b')).toBeNull()
     expect(screen.getByTestId('automatos-cloud-success')).toHaveTextContent('never')
     expect(screen.getByTestId('automatos-cloud-counts')).toHaveTextContent(/^Not synced yet$/)
-    expect(screen.getByTestId('automatos-cloud-themes')).toHaveTextContent(/^0$/)
+    expect(valueOf('automatos-cloud-themes')).toHaveTextContent(/^0$/)
   })
 
   it('keeps the facts and Sync now when a re-read of the status fails', async () => {
-    const client = renderWithClient(<AutomatosCloudPanel />)
+    const client = renderWithClient(<OperatorCloudSync />)
     expect(await screen.findByRole('button', { name: 'Sync now' })).toBeEnabled()
 
     api.get.mockRejectedValueOnce(Object.assign(new Error('HTTP 503'), { body: { detail: 'Try again shortly.' } }))
@@ -161,19 +192,21 @@ describe('the Automatos Cloud panel', () => {
 
   it('names the agents, Playbooks, packages and plugins held here, a type with none left out, or none', async () => {
     api.get.mockResolvedValue(status({ lastSuccessAt: minutesAgo(2), themes: 3, items: { agent: 2, playbook: 0, package: 1, plugin: 1 } }))
-    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><AutomatosCloudPanel /></QueryClientProvider>)
-    expect(await screen.findByTestId('automatos-cloud-items')).toHaveTextContent(/^2 agents, 1 package, 1 plugin$/)
+    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><OperatorCloudSync /></QueryClientProvider>)
+    await screen.findByTestId('automatos-cloud-items')
+    expect(valueOf('automatos-cloud-items')).toHaveTextContent(/^2 agents, 1 package, 1 plugin$/)
     unmount()
 
     api.get.mockResolvedValue(status({ lastSuccessAt: minutesAgo(2), themes: 3 }))
-    renderWithClient(<AutomatosCloudPanel />)
-    expect(await screen.findByTestId('automatos-cloud-items')).toHaveTextContent(/^none$/)
+    renderWithClient(<OperatorCloudSync />)
+    await screen.findByTestId('automatos-cloud-items')
+    expect(valueOf('automatos-cloud-items')).toHaveTextContent(/^none$/)
   })
 
   it('Sync now posts once, is disabled with a spinner while it runs, then shows the toast and the new facts', async () => {
     let answer: (value: CloudSyncResult) => void = () => {}
     api.post.mockReturnValue(new Promise<CloudSyncResult>((resolve) => { answer = resolve }))
-    renderWithClient(<AutomatosCloudPanel />)
+    renderWithClient(<OperatorCloudSync />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled())
@@ -190,7 +223,7 @@ describe('the Automatos Cloud panel', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2 new, 1 updated from Automatos Cloud'))
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.post).toHaveBeenCalledWith(SYNC_PATH)
-    await waitFor(() => expect(screen.getByTestId('automatos-cloud-themes')).toHaveTextContent(/^3$/))
+    await waitFor(() => expect(valueOf('automatos-cloud-themes')).toHaveTextContent(/^3$/))
     expect(screen.getByTestId('automatos-cloud-success')).toHaveTextContent('just now')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sync now' })).toBeEnabled())
     expect(screen.queryByTestId('automatos-cloud-spinner')).not.toBeInTheDocument()
@@ -198,7 +231,7 @@ describe('the Automatos Cloud panel', () => {
 
   it('says plainly when the Sync is off, and offers no Sync now', async () => {
     api.get.mockResolvedValue(status({ enabled: false, cloudUrl: null }))
-    renderWithClient(<AutomatosCloudPanel />)
+    renderWithClient(<OperatorCloudSync />)
 
     expect(await screen.findByTestId('automatos-cloud-off')).toHaveTextContent(
       'Sync with Automatos Cloud is off on this install: AUTOMATOS_CLOUD_URL is empty.',
@@ -209,14 +242,14 @@ describe('the Automatos Cloud panel', () => {
 
   it('renders nothing and asks nothing for a member or on the hosted edition', async () => {
     workspace.role = 'member'
-    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><AutomatosCloudPanel /></QueryClientProvider>)
+    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><OperatorCloudSync /></QueryClientProvider>)
     await settle()
     expect(screen.queryByTestId('automatos-cloud')).not.toBeInTheDocument()
     unmount()
 
     workspace.role = 'owner'
     edition.local = false
-    renderWithClient(<AutomatosCloudPanel />)
+    renderWithClient(<OperatorCloudSync />)
     await settle()
     expect(screen.queryByTestId('automatos-cloud')).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalled()

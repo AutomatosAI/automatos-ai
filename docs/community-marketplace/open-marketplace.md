@@ -21,7 +21,7 @@ The following files were used as context for generating this page:
 - [frontend/components/marketplace/cloud/cloud-item-badges.tsx](../../frontend/components/marketplace/cloud/cloud-item-badges.tsx)
 - [frontend/components/marketplace/cloud/disclosure-dialog.tsx](../../frontend/components/marketplace/cloud/disclosure-dialog.tsx)
 - [frontend/components/marketplace/cloud/update-notices.tsx](../../frontend/components/marketplace/cloud/update-notices.tsx)
-- [frontend/components/settings/automatos-cloud-panel.tsx](../../frontend/components/settings/automatos-cloud-panel.tsx)
+- [frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx](../../frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx)
 - [frontend/components/marketplace/themes/listing-format.ts](../../frontend/components/marketplace/themes/listing-format.ts)
 - [orchestrator/services/marketplace_cloud/pull.py](../../orchestrator/services/marketplace_cloud/pull.py)
 - [orchestrator/services/marketplace_cloud/package.py](../../orchestrator/services/marketplace_cloud/package.py)

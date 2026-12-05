@@ -15,7 +15,8 @@ import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
 //    spinner while the POST is held, then the toast with the counts and the new status line; the
 //    listings are read again and the Cloud listing carries From Automatos Cloud, its screenshot
 //    loaded from Automatos Cloud's catalogue files route (K15: themeFileUrl and img-src allow it).
-// 2. Settings › Automatos Cloud: the URL in use, the last Sync and Sync now.
+// 2. Settings → Cloud sync, opened by the old `?tab=automatos-cloud` link: the URL in use, the last
+//    Sync and Sync now.
 //
 // A screenshot of each is attached. Both browsers: the answers are this page's own, so nothing is
 // shared through the lane's database. Studio is pinned with the style cookie and GET /api/themes/active
@@ -66,7 +67,8 @@ const NOT_SYNCED_YET = 'Not synced yet'
 const SYNCED_TOAST = '1 new, 0 updated from Automatos Cloud'
 const SYNCED_LINE = 'Last synced just now · 1 theme'
 const CLOUD_BADGE = 'From Automatos Cloud'
-const CLOUD_TAB = 'Automatos Cloud'
+/** Where the old `?tab=automatos-cloud` link lands: the Cloud sync section. */
+const CLOUD_SYNC_SECTION = /\/settings\/cloud-sync$/
 const SYNC_NOW = 'Sync now'
 const COUNTS_LINE = '1 new, 0 updated, 0 unchanged, 0 refused'
 
@@ -244,18 +246,20 @@ test.describe('Sync with Automatos Cloud (local edition)', () => {
     expect(cloud.filter((url) => !url.startsWith(CLOUD_FILES_PREFIX)), 'nothing else asked of Automatos Cloud').toEqual([])
   })
 
-  test('Settings › Automatos Cloud shows the URL in use and Sync now', { tag: '@host' }, async ({ page }, testInfo) => {
+  test('Settings → Cloud sync shows the URL in use and Sync now', { tag: '@host' }, async ({ page }, testInfo) => {
     const cloud = await stubAutomatosCloud(page)
     await serveSyncedStatus(page)
     await page.goto(SETTINGS_CLOUD_PATH)
 
-    const tab = page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: CLOUD_TAB, exact: true })
-    await expect(tab).toHaveAttribute('aria-current', 'page')
+    await expect(page).toHaveURL(CLOUD_SYNC_SECTION)
+    const row = page.getByTestId('settings-section-nav').locator('[data-section="cloud-sync"]')
+    await expect(row).toHaveAttribute('aria-current', 'page')
     const panel = page.getByTestId('automatos-cloud')
-    await expect(panel.getByTestId('automatos-cloud-url')).toHaveText(AUTOMATOS_CLOUD_ORIGIN)
-    await expect(panel.getByTestId('automatos-cloud-counts')).toHaveText(COUNTS_LINE)
-    await expect(panel.getByTestId('automatos-cloud-themes')).toHaveText('1')
-    await expect(panel.getByRole('button', { name: SYNC_NOW })).toBeEnabled()
+    await expect(panel.getByTestId('automatos-cloud-url').getByTestId('setting-row-value')).toHaveText(AUTOMATOS_CLOUD_ORIGIN)
+    await expect(panel.getByTestId('automatos-cloud-themes').getByTestId('setting-row-value')).toHaveText('1')
+    const last = page.getByTestId('automatos-cloud-last')
+    await expect(last.getByTestId('automatos-cloud-counts')).toHaveText(COUNTS_LINE)
+    await expect(last.getByRole('button', { name: SYNC_NOW })).toBeEnabled()
     await attachShot(testInfo, 'settings-automatos-cloud', await page.screenshot())
 
     expect(cloud, 'nothing asked of Automatos Cloud').toEqual([])

@@ -5,8 +5,9 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 
-import { hostCliLines } from '@/components/settings/host-clis'
-import { HostsList, type HostRow } from '@/components/settings/SessionModeSections'
+import { hostCliLines } from '../host-clis'
+import { HostsList } from '../hosts-card'
+import type { HostRow } from '../session-mode-state'
 
 const clis = {
   claude: { version: '2.1.236 (Claude Code)', served: true },

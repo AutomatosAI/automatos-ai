@@ -25,7 +25,6 @@ interface StubProps {
 
 vi.mock('@/components/settings/APIRateLimitingSettingsTab', () => ({ default: (props: StubProps) => stub('limits', props) }))
 vi.mock('@/components/settings/SystemLoggingSettingsTab', () => ({ default: (props: StubProps) => stub('logging', props) }))
-vi.mock('@/components/settings/ComposioDenyListTab', () => ({ default: (props: StubProps) => stub('composio', props) }))
 vi.mock('@/components/settings/VoiceLiveArmingTab', () => ({ default: (props: StubProps) => stub('voice', props) }))
 vi.mock('@/components/settings/BackendAPIKeysSettingsTab', () => ({ default: () => <div data-testid="tab-provider-keys" /> }))
 vi.mock('@/components/settings/LLMModelsSettingsTab', () => ({
@@ -47,7 +46,6 @@ function stub(name: string, { settings, onSave, onReset }: StubProps) {
 }
 
 import {
-  BlockedActionsBody,
   LimitsBody,
   LoggingBody,
   ModelsInstallCard,
@@ -69,7 +67,6 @@ const CATEGORIES = [
     ],
   },
   { category: 'system_logging', total_count: 1, settings: [row(4, 'system_logging', 'log_level', 'info')] },
-  { category: 'composio', total_count: 1, settings: [row(5, 'composio', 'deny_list', '[]')] },
   { category: 'system_llm', total_count: 1, settings: [row(6, 'system_llm', 'default_model', 'm')] },
   { category: 'embeddings', total_count: 1, settings: [row(7, 'embeddings', 'embedding_model', 'e')] },
   { category: 'voice', total_count: 1, settings: [row(8, 'voice', 'voice_live', 'off')] },
@@ -87,7 +84,6 @@ describe('a Platform section mounted alone', () => {
   it.each([
     ['Limits', LimitsBody, 'tab-limits', 'requests_per_minute,burst,window'],
     ['Logging', LoggingBody, 'tab-logging', 'log_level'],
-    ['Blocked actions', BlockedActionsBody, 'tab-composio', 'deny_list'],
   ] as const)('%s reads and shows its own category', async (_name, Body, testId, keys) => {
     render(<Body />)
 

@@ -10,8 +10,8 @@ The following files were used as context for generating this wiki page:
 - [docs/PRDS/PRD-234-SESSION-MODE-SUBSCRIPTION-RUNTIME.md](docs/PRDS/PRD-234-SESSION-MODE-SUBSCRIPTION-RUNTIME.md)
 - [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md)
 - [frontend/components/landing/landing-page.tsx](frontend/components/landing/landing-page.tsx)
-- [frontend/components/settings/SessionModeTab.tsx](frontend/components/settings/SessionModeTab.tsx)
-- [frontend/components/settings/WebhooksSettingsTab.tsx](frontend/components/settings/WebhooksSettingsTab.tsx)
+- [frontend/components/settings/sections/session-mode/session-mode-section.tsx](frontend/components/settings/sections/session-mode/session-mode-section.tsx)
+- [frontend/components/settings/sections/webhooks/webhooks-section.tsx](frontend/components/settings/sections/webhooks/webhooks-section.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
 - [orchestrator/alembic/versions/prd_workspace_models_backfill.py](orchestrator/alembic/versions/prd_workspace_models_backfill.py)
 - [orchestrator/core/auth/hybrid.py](orchestrator/core/auth/hybrid.py)
@@ -170,7 +170,7 @@ The `services/cli-host/automatos_cli_host/allowlist.py` module defines the allow
 
 ### Session Mode Frontend
 
-The `SessionModeTab.tsx` component (`frontend/components/settings/SessionModeTab.tsx`) in the frontend provides the user interface for managing CLI hosts. This includes functionality to create pairing codes, view paired hosts, and potentially revoke them.
+Settings → Session mode (`/settings/session-mode`, the install's operator, local edition; `frontend/components/settings/sections/session-mode/session-mode-section.tsx`) is the user interface for CLI hosts: whether session mode is on, the paired computers and the tools each offers, a one-time pairing code shown as the command to run, the default permission mode and where a ticket with no folder runs (each saved at once), and the projects folder and deliverables root the stack was started with. It does not revoke a host.
 
 ```mermaid
 graph TD
@@ -193,7 +193,7 @@ graph TD
     end
 
     subgraph "Frontend"
-        FE[Settings UI] --> SMT[SessionModeTab.tsx];
+        FE[Settings UI] --> SMT[Settings → Session mode];
         SMT -- "Manage Hosts" --> CHS;
     end
 
@@ -217,11 +217,11 @@ Sources:
 - `orchestrator/services/cli_host_service.py`
 - `orchestrator/tests/test_prd234_s1a_cli_hosts_realdb.py`
 - `services/cli-host/automatos_cli_host/allowlist.py`
-- `frontend/components/settings/SessionModeTab.tsx`
+- `frontend/components/settings/sections/session-mode/session-mode-section.tsx`
 
 Sources:
 - `docs/PRDS/PRD-234-SESSION-MODE-SUBSCRIPTION-RUNTIME.md`
-- `frontend/components/settings/SessionModeTab.tsx`
+- `frontend/components/settings/sections/session-mode/session-mode-section.tsx`
 - `frontend/components/workspace-provider.tsx`
 - `orchestrator/core/seeds/seed_system_settings.py`
 - `orchestrator/services/cli_host_service.py`

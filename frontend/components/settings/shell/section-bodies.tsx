@@ -12,7 +12,6 @@
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import { AutomatosCloudPanel } from '@/components/settings/automatos-cloud-panel'
 import { ChannelsSettingsTab } from '@/components/settings/ChannelsSettingsTab'
 import { CredentialsTab } from '@/components/settings/CredentialsTab'
 import { ModelsTab } from '@/components/settings/models/models-tab'
@@ -21,26 +20,26 @@ import { AboutSection } from '@/components/settings/sections/about/about-section
 import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-keys-head-action'
 import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
+import { BlockedActionsSection } from '@/components/settings/sections/blocked-actions/blocked-actions-section'
+import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/cloud-sync-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
 import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
 import { ProfileSection } from '@/components/settings/sections/profile/profile-section'
+import { SessionModeSection } from '@/components/settings/sections/session-mode/session-mode-section'
 import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
 import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
 import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
 import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
 import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
-import { SessionModeTab } from '@/components/settings/SessionModeTab'
 import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLiveCard'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import {
-  BlockedActionsBody, LimitsBody, LoggingBody, ModelsInstallCard, VoiceInstallCard,
-} from './install-bodies'
+import { LimitsBody, LoggingBody, ModelsInstallCard, VoiceInstallCard } from './install-bodies'
 
 export interface SectionBodyProps {
   /** The install's operator, who also gets the section's card "For the whole install". */
@@ -99,10 +98,10 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   prompts: SystemPromptsTab,
   limits: LimitsBody,
   logging: LoggingBody,
-  'blocked-actions': BlockedActionsBody,
+  'blocked-actions': BlockedActionsSection,
   icons: IconsSection,
-  'session-mode': SessionModeTab,
-  'cloud-sync': AutomatosCloudPanel,
+  'session-mode': SessionModeSection,
+  'cloud-sync': CloudSyncSection,
   about: AboutSection,
 }
 
@@ -112,7 +111,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
   'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'socials',
-  'api-keys', 'webhooks', 'widget', 'icons', 'about',
+  'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
