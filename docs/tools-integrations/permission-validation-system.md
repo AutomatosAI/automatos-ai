@@ -6,7 +6,7 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md](docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md)
-- [frontend/components/settings/ApiKeyManager.tsx](frontend/components/settings/ApiKeyManager.tsx)
+- [frontend/components/settings/sections/api-keys/api-keys-section.tsx](frontend/components/settings/sections/api-keys/api-keys-section.tsx)
 - [frontend/components/settings/LLMModelsSettingsTab.tsx](frontend/components/settings/LLMModelsSettingsTab.tsx)
 - [frontend/components/settings/LLMTierCard.tsx](frontend/components/settings/LLMTierCard.tsx)
 - [frontend/components/widgets/CodeWidget/index.tsx](frontend/components/widgets/CodeWidget/index.tsx)

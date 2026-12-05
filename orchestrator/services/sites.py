@@ -203,7 +203,7 @@ def _workspace_is_shopify_connected(db: Session, workspace) -> tuple[bool, Optio
     Either signal is sufficient. The decrypt is best-effort: failure
     falls back to ``(True, None)`` so the Site still gets tagged as
     Shopify, even though dashboard panels that require ``external_id``
-    (like ShopifyTab) may stay degraded until the merchant edits it.
+    (like the Shopify store card in Settings → Widget) may stay degraded until the merchant edits it.
     """
     settings = workspace.settings or {}
     domain = settings.get("shopify_domain")

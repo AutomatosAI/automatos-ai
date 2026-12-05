@@ -15,8 +15,7 @@ import {
 import { NOTIFICATION_SETTINGS_HREF } from '@/components/agents/page/tabs/heartbeat/heartbeat-copy'
 import { SETTINGS_HREF as KEY_CARD_SETTINGS_HREF } from '@/components/models/key-card/key-card-copy'
 import { TOP_UP_HREF } from '@/components/onboarding/trial-exhausted-banner'
-import { WIDGET_KEY_HREF } from '@/components/settings/WidgetSdkTab'
-import { CHANNELS_SETTINGS_HREF } from '@/components/sites/CallbackPanel'
+import { CHANNELS_HREF as CHANNELS_SETTINGS_HREF, WIDGET_KEY_HREF } from '@/components/settings/sections/widget/site-address'
 
 describe('Settings → Models links', () => {
   it('opens Models at /settings/models', () => {

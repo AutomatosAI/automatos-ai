@@ -1,6 +1,7 @@
 /**
- * Types and option lists for the SDK API Keys surface (Settings › API keys).
- * Mirrors the `/api/api-keys` request and response shapes in orchestrator/api/api_keys.py.
+ * Types and option lists for Settings → API keys (components/settings/sections/api-keys/). Mirrors the
+ * `/api/api-keys` request and response shapes in orchestrator/api/api_keys.py. Settings → Modules reads the
+ * scope lists from here too, so a scope reads the same on both screens.
  */
 import type { ModelRoute } from "@/components/models/model-types";
 
@@ -90,13 +91,6 @@ export interface CreateKeyFormValues {
   formExpiry: ExpiryOption;
   /** A server key's allowed models (PRD-287 US-408); a public key sends none. */
   formModelAllowList: ModelRoute[];
-}
-
-/** A key's status badge: its label, the Badge variant and the token colours. */
-export interface KeyStatus {
-  label: string;
-  variant: "default" | "secondary" | "destructive" | "outline";
-  className: string;
 }
 
 // ---------------------------------------------------------------------------

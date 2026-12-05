@@ -5,11 +5,11 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/WidgetSdkTab.tsx](frontend/components/settings/WidgetSdkTab.tsx)
-- [frontend/components/sites/CallbackPanel.tsx](frontend/components/sites/CallbackPanel.tsx)
-- [frontend/components/sites/CartIdlePanel.tsx](frontend/components/sites/CartIdlePanel.tsx)
-- [frontend/components/sites/ShopifyTab.tsx](frontend/components/sites/ShopifyTab.tsx)
-- [frontend/components/sites/SyncPanel.tsx](frontend/components/sites/SyncPanel.tsx)
+- [frontend/components/settings/sections/widget/widget-section.tsx](frontend/components/settings/sections/widget/widget-section.tsx)
+- [frontend/components/settings/sections/widget/callback-card.tsx](frontend/components/settings/sections/widget/callback-card.tsx)
+- [frontend/components/settings/sections/widget/cart-idle-card.tsx](frontend/components/settings/sections/widget/cart-idle-card.tsx)
+- [frontend/components/settings/sections/widget/shopify-store-card.tsx](frontend/components/settings/sections/widget/shopify-store-card.tsx)
+- [frontend/components/settings/sections/widget/catalog-sync-card.tsx](frontend/components/settings/sections/widget/catalog-sync-card.tsx)
 - [frontend/lib/sites/api.ts](frontend/lib/sites/api.ts)
 - [frontend/lib/sites/types.ts](frontend/lib/sites/types.ts)
 - [orchestrator/api/sites.py](orchestrator/api/sites.py)
@@ -29,7 +29,7 @@ The following files were used as context for generating this wiki page:
 
 Section 27.2 documents the workspace-scoped Sites resource and its dashboard-facing API, callback handoff configuration, destination dispatch, widget trigger settings, and frontend sites library. It also describes the catalog-sync panels where they are part of the Sites dashboard surface. Details that require source files not included here—such as the callback submission endpoint implementation and the cart-idle panel’s trigger behavior—are identified as outside the available implementation evidence rather than inferred.
 
-Sources: [orchestrator/api/sites.py:1-23](), [frontend/components/settings/WidgetSdkTab.tsx:29-65](), [frontend/lib/sites/types.ts:18-73]()
+Sources: [orchestrator/api/sites.py:1-23](), [frontend/components/settings/sections/widget/widget-section.tsx](), [frontend/lib/sites/types.ts:18-73]()
 
 ---
 
@@ -63,7 +63,7 @@ The API calls `validate_settings` through `_refuse_a_silent_ai_notice`. An `AIDi
 
 ```mermaid
 flowchart LR
-    Merchant["Merchant loads Sites dashboard"] --> SitesTab["WidgetSdkTab"]
+    Merchant["Merchant opens Settings → Widget"] --> SitesTab["WidgetSection"]
     SitesTab --> ListSites["listSites"]
     ListSites --> SitesRoute["GET /api/sites"]
     SitesRoute --> Auth["get_request_context_hybrid"]
@@ -74,22 +74,22 @@ flowchart LR
     PublicDict --> SitesTab
 ```
 
-Sources: [frontend/components/settings/WidgetSdkTab.tsx:31-52](), [frontend/lib/sites/api.ts:5-8](), [orchestrator/api/sites.py:99-117](), [orchestrator/api/sites.py:47-56]()
+Sources: [frontend/components/settings/sections/widget/use-sites-read.ts](), [frontend/lib/sites/api.ts:5-8](), [orchestrator/api/sites.py:99-117](), [orchestrator/api/sites.py:47-56]()
 
 **Diagram: Site settings update mapped to UI, client, route, and service names**
 
 ```mermaid
 flowchart LR
-    Merchant["Merchant edits Site settings"] --> Panel["CallbackPanel"]
+    Merchant["Merchant edits Site settings and presses Save"] --> Panel["WidgetDraftParts"]
     Panel --> UpdateApi["updateSiteSettings"]
     UpdateApi --> SettingsRoute["PATCH /api/sites/{site_id}/settings"]
     SettingsRoute --> WorkspaceContext["ctx.workspace_id"]
     SettingsRoute --> UpdateService["update_site_settings"]
     UpdateService --> PublicResult["public_site_dict response"]
-    PublicResult --> UpdatedSite["onUpdated Site"]
+    PublicResult --> UpdatedSite["the site replaced in the sites read"]
 ```
 
-Sources: [frontend/components/sites/CallbackPanel.tsx:63-80](), [frontend/components/sites/CallbackPanel.tsx:153-164](), [frontend/lib/sites/api.ts:38-45](), [orchestrator/api/sites.py:7-14](), [orchestrator/api/sites.py:47-56]()
+Sources: [frontend/components/settings/sections/widget/widget-draft-parts.tsx](), [frontend/components/settings/sections/widget/use-sites-read.ts](), [frontend/lib/sites/api.ts:38-45](), [orchestrator/api/sites.py:7-14](), [orchestrator/api/sites.py:47-56]()
 
 ---
 
@@ -119,8 +119,8 @@ The dashboard’s “Send test” action calls `POST /api/sites/{site_id}/callba
 
 ```mermaid
 flowchart LR
-    Merchant["Merchant configures callback"] --> CallbackPanel["CallbackPanel"]
-    CallbackPanel --> UpdateSiteSettings["updateSiteSettings"]
+    Merchant["Merchant configures callback"] --> CallbackCard["CallbackCard"]
+    CallbackCard --> UpdateSiteSettings["updateSiteSettings"]
     UpdateSiteSettings --> SiteSettings["Site.settings.callback"]
     Shopper["Widget callback test request"] --> TestRoute["POST /api/sites/{site_id}/callback/test"]
     TestRoute --> DispatchForSite["dispatch_callback_for_site"]
@@ -132,7 +132,7 @@ flowchart LR
     DispatchOne --> WidgetEvent["log_widget_event"]
 ```
 
-Sources: [frontend/components/sites/CallbackPanel.tsx:153-177](), [frontend/lib/sites/api.ts:38-45](), [frontend/lib/sites/api.ts:66-77](), [orchestrator/api/sites.py:43-45](), [orchestrator/services/destinations/dispatcher.py:53-70](), [orchestrator/services/destinations/dispatcher.py:72-78](), [orchestrator/services/destinations/dispatcher.py:154-198](), [orchestrator/tests/test_prd008a_callback_test_endpoint.py:48-89]()
+Sources: [frontend/components/settings/sections/widget/callback-card.tsx](), [frontend/components/settings/sections/widget/callback-test-card.tsx](), [frontend/lib/sites/api.ts:38-45](), [frontend/lib/sites/api.ts:66-77](), [orchestrator/api/sites.py:43-45](), [orchestrator/services/destinations/dispatcher.py:53-70](), [orchestrator/services/destinations/dispatcher.py:72-78](), [orchestrator/services/destinations/dispatcher.py:154-198](), [orchestrator/tests/test_prd008a_callback_test_endpoint.py:48-89]()
 
 ---
 
@@ -147,7 +147,7 @@ The frontend type model defines two widget-trigger configuration blocks:
 
 Both are optional entries in `SiteSettings`, alongside callback settings. This establishes the persisted configuration shape; the trigger execution logic is not included in the supplied files. [frontend/lib/sites/types.ts:69-73]()
 
-`WidgetSdkTab` exposes a `cart-idle` section and renders `CartIdlePanel` for the active Site. The panel receives the Site and an update callback; its internal behavior is not shown in the provided source. [frontend/components/settings/WidgetSdkTab.tsx:29-35](), [frontend/components/settings/WidgetSdkTab.tsx:157-161]()
+Settings → Widget edits `cart_idle` for an open Site in `CartIdleCard`: the switch saves `enabled` at once; `idle_seconds` (10 to 600) and the greeting are saved with the section's Save, which sends the whole `cart_idle` object as read with the changes set, `frequency_cap` included. A Site whose capabilities have no cart events says cart-idle is not available. `widget_proactive` has no screen. [frontend/components/settings/sections/widget/cart-idle-card.tsx](), [frontend/components/settings/sections/widget/site-model.ts]()
 
 The supplied files do not establish the implementation of proactive widget trigger evaluation or widget API rate limiting. In particular, they do not provide source for a rate-limit middleware, Redis storage behavior, IP ceilings, or the cart-idle event runtime; those details are therefore not specified here.
 
@@ -155,10 +155,10 @@ The supplied files do not establish the implementation of proactive widget trigg
 
 ```mermaid
 flowchart LR
-    Merchant["Merchant selects Cart-idle section"] --> WidgetSdkTab["WidgetSdkTab"]
-    WidgetSdkTab --> ActiveSite["activeSite"]
-    ActiveSite --> CartIdlePanel["CartIdlePanel"]
-    CartIdlePanel --> SiteSettings["Site.settings"]
+    Merchant["Merchant opens a Site (?open=id)"] --> WidgetSection["WidgetSection"]
+    WidgetSection --> OpenSite["OpenSiteMain"]
+    OpenSite --> CartIdleCard["CartIdleCard"]
+    CartIdleCard --> SiteSettings["Site.settings"]
     SiteSettings --> CartIdle["cart_idle"]
     SiteSettings --> Proactive["widget_proactive"]
     CartIdle --> IdleSeconds["idle_seconds"]
@@ -167,7 +167,7 @@ flowchart LR
     Proactive --> ProactiveFrequency["frequency_cap"]
 ```
 
-Sources: [frontend/components/settings/WidgetSdkTab.tsx:29-35](), [frontend/components/settings/WidgetSdkTab.tsx:157-161](), [frontend/lib/sites/types.ts:43-73]()
+Sources: [frontend/components/settings/sections/widget/open-site.tsx](), [frontend/components/settings/sections/widget/cart-idle-card.tsx](), [frontend/lib/sites/types.ts:43-73]()
 
 ---
 
@@ -192,18 +192,14 @@ The product sync status type includes lifecycle states (`never_synced`, `running
 
 ### Dashboard panels
 
-`WidgetSdkTab` loads Sites with `listSites`, chooses the first Site as active when one exists, and supports switching among multiple Sites. Its sections include API keys, cart-idle, callback, sync, and a Shopify-specific section shown only when the active Site has type `shopify`. [frontend/components/settings/WidgetSdkTab.tsx:31-65](), [frontend/components/settings/WidgetSdkTab.tsx:108-153]()
+Sites are set on **Settings → Widget** (`/settings/widget`, PRD-293 US-409), for a workspace's owners and admins on the hosted and enterprise editions. `WidgetSection` reads the Sites with `listSites` and lists them (type, domain, state in words, Open); a Site opens in place at `/settings/widget?open=<id>`. With no Site the list says how the first appears; a failed read is the section's failed card with Retry. After a save the answered Site replaces its entry in the read. [frontend/components/settings/sections/widget/widget-section.tsx](), [frontend/components/settings/sections/widget/site-list.tsx](), [frontend/components/settings/sections/widget/use-sites-read.ts]()
 
-When a panel updates a Site, `patchSite` replaces the matching entry in local state. The callback and cart-idle sections pass this update function to their panels. If a Sites-dependent section is selected before a Site exists, the tab renders a “no sites” state; it also has separate loading and error states. [frontend/components/settings/WidgetSdkTab.tsx:67-106](), [frontend/components/settings/WidgetSdkTab.tsx:104-106](), [frontend/components/settings/WidgetSdkTab.tsx:155-178]()
+`CallbackCard` shows `site.settings.callback`, defaulting to off with no destination. Its switch saves `enabled` at once; "Send to" and the channel's own field (Slack channel id, Telegram chat id, webhook URL) are saved with the section's Save, which refuses a webhook URL without an http(s) prefix before sending. Only connected chat platforms can be chosen. `CallbackTestCard` calls `sendCallbackTest` and waits, saying why, while the callback has unsaved changes, is off, or has no destination. [frontend/components/settings/sections/widget/callback-card.tsx](), [frontend/components/settings/sections/widget/callback-test-card.tsx](), [frontend/components/settings/sections/widget/widget-draft-parts.tsx]()
 
-`CallbackPanel` initializes its draft from `site.settings.callback`, defaulting to disabled with no destinations. It reduces a legacy or multi-destination array to the first recognized platform for the single-destination UI. It loads callback channels, checks webhook URLs for an HTTP or HTTPS prefix, and requires a connected channel for non-webhook choices. Saving calls `updateSiteSettings`; testing calls `sendCallbackTest` and is enabled only when the current configuration is unchanged, enabled, and has a destination. [frontend/components/sites/CallbackPanel.tsx:31-61](), [frontend/components/sites/CallbackPanel.tsx:63-107](), [frontend/components/sites/CallbackPanel.tsx:135-177]()
+The screen shows one destination at a time, even though the stored type is an array and the dispatcher fans out across configured destinations: `callbackOf` shows and saves the first valid entry. [frontend/components/settings/sections/widget/site-model.ts](), [orchestrator/services/destinations/dispatcher.py:1-17]()
 
-The UI intentionally exposes one destination at a time, even though the stored type is an array and the dispatcher is documented to fan out across configured destinations. If an existing array contains multiple entries, `pickPrimaryDestination` selects the first valid entry. [frontend/components/sites/CallbackPanel.tsx:38-61](), [frontend/services/destinations/dispatcher.py:1-17]()
+The side column of an open Site holds the catalog and order syncs for every Site type, because connectivity is workspace-level rather than derived from Site type. Each reads its status, reads it again every five seconds while a run is going, lets a run stuck past its time be started again, and shows a start the server refused with its reason. A Shopify Site also shows its store's domain, links and capabilities. [frontend/components/settings/sections/widget/use-sync-run.ts](), [frontend/components/settings/sections/widget/catalog-sync-card.tsx](), [frontend/components/settings/sections/widget/orders-sync-card.tsx](), [frontend/components/settings/sections/widget/shopify-store-card.tsx]()
 
-`SyncPanel` describes catalog synchronization as bringing product data into the workspace knowledge graph. It always renders Shopify product and order sync cards, even when `site.type` is not `shopify`, because connectivity is workspace-level rather than derived from Site type. The product card loads status on mount or workspace change, polls every five seconds while running, and permits a manual sync attempt without a frontend connectivity gate; errors from the backend are displayed in the panel. [frontend/components/sites/SyncPanel.tsx:26-55](), [frontend/components/sites/SyncPanel.tsx:63-101](), [frontend/components/sites/SyncPanel.tsx:112-124]()
-
-> **Source-path note:** The `CallbackPanel` section above is supported by `frontend/components/sites/CallbackPanel.tsx`; destination fan-out behavior is supported by `orchestrator/services/destinations/dispatcher.py`.
-
-Sources: [frontend/lib/sites/api.ts:1-151](), [frontend/components/settings/WidgetSdkTab.tsx:31-180](), [frontend/components/sites/CallbackPanel.tsx:31-61](), [frontend/components/sites/CallbackPanel.tsx:63-177](), [frontend/components/sites/SyncPanel.tsx:26-55](), [frontend/components/sites/SyncPanel.tsx:63-124](), [orchestrator/services/destinations/dispatcher.py:1-17]()
+Sources: [frontend/lib/sites/api.ts:1-151](), [frontend/components/settings/sections/widget/widget-section.tsx](), [frontend/components/settings/sections/widget/callback-card.tsx](), [frontend/components/settings/sections/widget/site-model.ts](), [frontend/components/settings/sections/widget/use-sync-run.ts](), [orchestrator/services/destinations/dispatcher.py:1-17]()
 
 ---

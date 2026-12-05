@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/ApiKeyManager.tsx](frontend/components/settings/ApiKeyManager.tsx)
+- [frontend/components/settings/sections/api-keys/api-keys-section.tsx](frontend/components/settings/sections/api-keys/api-keys-section.tsx)
 - [frontend/components/widgets/CodeWidget/index.tsx](frontend/components/widgets/CodeWidget/index.tsx)
 - [frontend/components/widgets/DataWidget/index.tsx](frontend/components/widgets/DataWidget/index.tsx)
 - [frontend/components/widgets/DocumentWidget/index.tsx](frontend/components/widgets/DocumentWidget/index.tsx)
@@ -201,14 +201,14 @@ Widgets respect the `team` lock defined in the API key. Documents with `team_acc
 *   **Categories**: `GET /api/widgets/docs/categories` - Lists tags from accessible documents [orchestrator/api/widgets/docs.py:176-202]().
 
 ### 3. API Key Management
-The `ApiKeyManager` component and backend endpoints allow platform admins to manage SDK access.
+Settings → API keys (`/settings/api-keys`, `ApiKeysSection` with its head action `ApiKeysHeadAction`) and these endpoints let a workspace's owners and admins manage its keys. The section lists each key's name, prefix, type, state, scopes and dates; "Create API key" in its head makes one and shows its value once; a row's Revoke asks first, with a box to tick.
 
 *   **Create**: `POST /api/api-keys` [orchestrator/api/api_keys.py:111-150]()
 *   **List**: `GET /api/api-keys` [orchestrator/api/api_keys.py:153-164]()
 *   **Revoke**: `DELETE /api/api-keys/{key_id}` [orchestrator/api/api_keys.py:166-186]()
 *   **Change a server key's allowed models**: `PATCH /api/api-keys/{key_id}`, body `{"model_allow_list": [...] | null}` only, under `workspace:manage` and step-up (PRD-287 US-408)
 
-**Sources:** [orchestrator/api/widgets/docs.py:1-202](), [orchestrator/api/api_keys.py:1-186](), [frontend/components/settings/ApiKeyManager.tsx:1-173]()
+**Sources:** [orchestrator/api/widgets/docs.py:1-202](), [orchestrator/api/api_keys.py:1-186](), [frontend/components/settings/sections/api-keys/]()
 
 ---
 

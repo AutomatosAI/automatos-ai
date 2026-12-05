@@ -5,11 +5,11 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/WidgetSdkTab.tsx](frontend/components/settings/WidgetSdkTab.tsx)
-- [frontend/components/sites/CallbackPanel.tsx](frontend/components/sites/CallbackPanel.tsx)
-- [frontend/components/sites/CartIdlePanel.tsx](frontend/components/sites/CartIdlePanel.tsx)
-- [frontend/components/sites/ShopifyTab.tsx](frontend/components/sites/ShopifyTab.tsx)
-- [frontend/components/sites/SyncPanel.tsx](frontend/components/sites/SyncPanel.tsx)
+- [frontend/components/settings/sections/widget/widget-section.tsx](frontend/components/settings/sections/widget/widget-section.tsx)
+- [frontend/components/settings/sections/widget/callback-card.tsx](frontend/components/settings/sections/widget/callback-card.tsx)
+- [frontend/components/settings/sections/widget/cart-idle-card.tsx](frontend/components/settings/sections/widget/cart-idle-card.tsx)
+- [frontend/components/settings/sections/widget/shopify-store-card.tsx](frontend/components/settings/sections/widget/shopify-store-card.tsx)
+- [frontend/components/settings/sections/widget/catalog-sync-card.tsx](frontend/components/settings/sections/widget/catalog-sync-card.tsx)
 - [frontend/lib/sites/api.ts](frontend/lib/sites/api.ts)
 - [frontend/lib/sites/types.ts](frontend/lib/sites/types.ts)
 - [orchestrator/api/sites.py](orchestrator/api/sites.py)
@@ -85,7 +85,7 @@ The `orchestrator/api/sites.py` module exposes FastAPI endpoints for managing si
 
 ```mermaid
 graph TD
-    A[Frontend: WidgetSdkTab] --> B{User selects Site}
+    A[Frontend: Settings → Widget] --> B{User opens a Site}
     B --> C[Frontend: listSites()]
     C --> D[Backend: GET /api/sites]
     D --> E[Service: list_sites()]
@@ -94,7 +94,7 @@ graph TD
     E --> D
     D --> C
     C --> G{Active Site selected}
-    G --> H[Frontend: Render SyncPanel, CallbackPanel, CartIdlePanel, ShopifyTab]
+    G --> H[Frontend: Cart-idle and Callback cards; test, syncs and store in the side column]
     H --> I[Frontend: updateSiteSettings()]
     I --> J[Backend: PATCH /api/sites/{site_id}/settings]
     J --> K[Service: update_site_settings()]
@@ -103,8 +103,8 @@ graph TD
     J --> I
 ```
 Sources:
-- [frontend/components/settings/WidgetSdkTab.tsx:31-52]()
-- [frontend/components/settings/WidgetSdkTab.tsx:104-106]()
+- [frontend/components/settings/sections/widget/use-sites-read.ts]()
+- [frontend/components/settings/sections/widget/widget-draft-parts.tsx]()
 - [frontend/lib/sites/api.ts:5-7]()
 - [frontend/lib/sites/api.ts:38-45]()
 - [orchestrator/api/sites.py:86-104]()
@@ -210,53 +210,27 @@ The `WidgetRateLimitMiddleware` [orchestrator/api/widgets/rate_limit.py:174-178]
 
 ## UI Components
 
-The frontend provides several panels for configuring site-related features, accessible via the `WidgetSdkTab` [frontend/components/settings/WidgetSdkTab.tsx]() in the settings.
+Sites are set on **Settings → Widget** (`/settings/widget`, PRD-293 US-409), a section for a workspace's owners and admins on the hosted and enterprise editions. Its files are in `frontend/components/settings/sections/widget/`.
 
-### `WidgetSdkTab`
+### The list of sites
 
-The `WidgetSdkTab` component [frontend/components/settings/WidgetSdkTab.tsx]() serves as the main interface for managing embedded widget settings.
+`WidgetSection` [frontend/components/settings/sections/widget/widget-section.tsx]() reads the sites with `listSites()` (`use-sites-read.ts`) and draws them in the list shape (`site-list.tsx`): each site's type, domain, state in words, and Open. A site opens in place at `/settings/widget?open=<site id>`. With no site the card says the first one appears when the Automatos app is installed on a Shopify store; a failed read is the section's failed card with Retry, never an empty list. The side column says the widget's public key is made under Settings → API keys.
 
-- It fetches and lists all sites associated with the workspace using `listSites()` [frontend/components/settings/WidgetSdkTab.tsx:38-52]().
-- Users can select an active site if multiple exist [frontend/components/settings/WidgetSdkTab.tsx:110-137]().
-- It renders different configuration panels based on the selected section: `ApiKeyManager`, `CartIdlePanel`, `CallbackPanel`, `SyncPanel`, and `ShopifyTab` [frontend/components/settings/WidgetSdkTab.tsx:155-177]().
-- It handles cases where no sites are found or an error occurs during site loading [frontend/components/settings/WidgetSdkTab.tsx:67-101]().
+### An open site: what is saved
 
-### `SyncPanel`
+- **Cart-idle** (`cart-idle-card.tsx`): the switch saves at once; the idle threshold (10 to 600 seconds) and the greeting are saved with the section's one Save. A site type with no cart events says cart-idle is not available. The stored `frequency_cap` is sent back as read.
+- **Callback** (`callback-card.tsx`, `callback-target-rows.tsx`): the switch saves at once; "Send to" (off, a connected Telegram, Slack or WhatsApp channel, or a webhook URL) and the channel's own field (a Slack channel id, a Telegram chat id, a webhook URL) are saved with Save. Channels come from `listCallbackChannels()`; a platform with no connection cannot be chosen, and one that is not active carries a word and a link to Settings → Channels. One destination is shown and saved: the first valid one stored.
+- Each save sends `PATCH /api/sites/{id}/settings` with that form's own key only (`cart_idle` or `callback`), whole, as read with the changed fields set (`widget-draft-parts.tsx`). The edits of every site are kept by the section, so going back to the list keeps them unsaved on the Save bar.
 
-The `SyncPanel` component [frontend/components/sites/SyncPanel.tsx]() manages the synchronization of external platform data (e.g., product catalogs) into the workspace's knowledge graph.
+### An open site: the side column
 
-- It includes a header card explaining its purpose: pulling product catalogs into the knowledge graph for agents to use [frontend/components/sites/SyncPanel.tsx:35-44]().
-- It currently supports Shopify catalog and order synchronization via `ShopifySyncCard` [frontend/components/sites/SyncPanel.tsx:63-170]() and `ShopifyOrdersSyncCard` [frontend/components/sites/SyncPanel.tsx:300-408]().
-- It displays the sync status (never synced, running, complete, error) and relevant statistics (e.g., indexed products, relations, duration) [frontend/components/sites/SyncPanel.tsx:131-164]().
-- Users can manually trigger a full re-sync using the "Sync now" button [frontend/components/sites/SyncPanel.tsx:112-124]().
-- It polls for status updates while a sync is running [frontend/components/sites/SyncPanel.tsx:89-94]().
-- It detects "stuck running" syncs (older than 5 minutes) and allows retrying [frontend/components/sites/SyncPanel.tsx:107-111]().
-
-### `CallbackPanel`
-
-The `CallbackPanel` component [frontend/components/sites/CallbackPanel.tsx]() allows configuration of the callback handoff feature.
-
-- It enables/disables the callback feature for the site [frontend/components/sites/CallbackPanel.tsx:191-194]().
-- Users can select a destination platform (Telegram, Slack, WhatsApp, Webhook) from a dropdown [frontend/components/sites/CallbackPanel.tsx:198-202]().
-- It fetches available channels using `listCallbackChannels()` [frontend/lib/sites/api.ts:14-25]() and filters them to only show platforms relevant for callbacks [frontend/components/sites/CallbackPanel.tsx:86-92]().
-- For webhook destinations, it provides an input field for the `webhook_url` [frontend/components/sites/CallbackPanel.tsx:240-244]().
-- It includes a "Send test" button that triggers the `sendCallbackTest()` API endpoint [frontend/lib/sites/api.ts:66-76]() to verify the integration [frontend/components/sites/CallbackPanel.tsx:166-178]().
-- It displays validation errors and test results [frontend/components/sites/CallbackPanel.tsx:136-143]().
-- Changes are saved via `updateSiteSettings()` [frontend/lib/sites/api.ts:38-45]().
-
-### `CartIdlePanel`
-
-The `CartIdlePanel` component [frontend/components/sites/CartIdlePanel.tsx]() configures proactive messages for idle carts.
-
-- It allows enabling/disabling the feature.
-- Users can set the `idle_seconds` threshold.
-- It configures the `greeting` message.
-- It defines `frequency_cap` settings (scope, max pops).
-- Changes are saved via `updateSiteSettings()` [frontend/lib/sites/api.ts:38-45]().
+- **Test the callback** (`callback-test-card.tsx`): Send test calls `sendCallbackTest()` and lists each destination's result in words. It waits, saying why, while the callback has unsaved changes, is off, or has no destination.
+- **Catalog sync** (`catalog-sync-card.tsx`, `orders-sync-card.tsx`, `use-sync-run.ts`): the Shopify catalog and the order patterns syncs, each with its last run's facts and its start button; the status is read again every five seconds while a run is going, and a run still going after 5 minutes (catalog) or 10 (orders) can be started again. Drawn for every site, since Shopify is reached through the workspace's own connection.
+- **Shopify store** (`shopify-store-card.tsx`), for a Shopify site: its domain, links to its theme editor and admin, and its capabilities.
 
 ## Widget SDK Embedding Instructions
 
-The Automatos AI widget can be embedded into any website. The `WidgetSdkTab` provides instructions for embedding.
+The Automatos AI widget can be embedded into any website. Settings → Widget shows no embedding snippet and no key.
 
 The core embedding involves including a JavaScript snippet on the target website. This snippet typically loads the widget SDK and initializes it with a site-specific API key.
 
@@ -272,13 +246,13 @@ The core embedding involves including a JavaScript snippet on the target website
 </script>
 ```
 
-The `ApiKeyManager` component [frontend/components/settings/ApiKeyManager.tsx]() within the `WidgetSdkTab` is responsible for managing the API keys required for widget authentication.
+The API keys a widget authenticates with are made and revoked on Settings → API keys (`ApiKeysSection`, [frontend/components/settings/sections/api-keys/api-keys-section.tsx]()); the Widget section links there.
 
 Sources:
-- [frontend/components/settings/WidgetSdkTab.tsx]()
-- [frontend/components/sites/SyncPanel.tsx]()
-- [frontend/components/sites/CallbackPanel.tsx]()
-- [frontend/components/sites/CartIdlePanel.tsx]()
+- [frontend/components/settings/sections/widget/widget-section.tsx]()
+- [frontend/components/settings/sections/widget/catalog-sync-card.tsx]()
+- [frontend/components/settings/sections/widget/callback-card.tsx]()
+- [frontend/components/settings/sections/widget/cart-idle-card.tsx]()
 - [frontend/lib/sites/api.ts]()
 - [orchestrator/api/sites.py]()
 - [orchestrator/services/sites.py]()

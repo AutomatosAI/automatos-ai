@@ -12,13 +12,14 @@
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import { ApiKeyManager } from '@/components/settings/ApiKeyManager'
 import { AutomatosCloudPanel } from '@/components/settings/automatos-cloud-panel'
 import { ChannelsSettingsTab } from '@/components/settings/ChannelsSettingsTab'
 import { CredentialsTab } from '@/components/settings/CredentialsTab'
 import { ModelsTab } from '@/components/settings/models/models-tab'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
+import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-keys-head-action'
+import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
@@ -28,12 +29,12 @@ import { ProfileSection } from '@/components/settings/sections/profile/profile-s
 import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
 import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
 import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
+import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
+import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
 import { SessionModeTab } from '@/components/settings/SessionModeTab'
 import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
-import WebhooksSettingsTab from '@/components/settings/WebhooksSettingsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
-import { WidgetSdkTab } from '@/components/settings/WidgetSdkTab'
 import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLiveCard'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
@@ -92,9 +93,9 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   credentials: CredentialsTab,
   voice: VoiceBody,
   socials: SocialsSection,
-  'api-keys': ApiKeyManager,
-  webhooks: WebhooksSettingsTab,
-  widget: WidgetSdkTab,
+  'api-keys': ApiKeysSection,
+  webhooks: WebhooksSection,
+  widget: WidgetSection,
   prompts: SystemPromptsTab,
   limits: LimitsBody,
   logging: LoggingBody,
@@ -111,11 +112,13 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
   'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'socials',
-  'icons', 'about',
+  'api-keys', 'webhooks', 'widget', 'icons', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
-const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {}
+const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {
+  'api-keys': ApiKeysHeadAction,
+}
 
 type OpenSectionProps = SectionBodyProps & { readonly id: SettingsSectionId }
 
