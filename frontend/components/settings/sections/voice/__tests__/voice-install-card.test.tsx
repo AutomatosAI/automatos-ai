@@ -2,8 +2,8 @@
  * PRD-293 US-408, US-211, §4.7, D32 — the operator's card "For the whole install" on Settings → Voice: drawn from
  * the one read (the switch, each secret as Set or Not set with when and by whom, the agent id's value), only for
  * the operator; the install's switch saved at once and alone; a secret never drawn, saved on its own with its own
- * Save and never sent empty; Remove asked once; the agent id saved with the section's Save and alone, a refusal
- * keeping the edit; the leave question with an unsaved agent id; the card's own failed read with Retry; the
+ * Save and never sent empty; Remove asked once; the agent id saved with the section's Save and alone, marked
+ * set here (also when the value shown is typed again on a row not set here), a refusal keeping the edit; the leave question with an unsaved agent id; the card's own failed read with Retry; the
  * reset with its confirm; an operator who only reads the workspace still changes the install.
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -126,7 +126,7 @@ describe('Settings → Voice, the operator’s writes', () => {
     renderSection(true)
     const live = await part('voice-install-switch')
     await act(async () => { fireEvent.click(live.getByRole('switch')) })
-    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 1, value: 'false' }])
+    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 1, value: 'false', set_here: true }])
     await waitFor(() => expect(settingsApi.getSettingsByCategory).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(voiceApi.getVoiceSettings).toHaveBeenCalledTimes(2))
     expect(saveBar()).toBeNull()
@@ -186,8 +186,25 @@ describe('Settings → Voice, the operator’s writes', () => {
     expect(screen.getByTestId('voice-install-card')).toHaveTextContent('Unsaved')
     await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
     expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledOnce()
-    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 4, value: 'agent_new' }])
+    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 4, value: 'agent_new', set_here: true }])
     expect(settingsApi.saveSecret).not.toHaveBeenCalled()
+  })
+
+  it('saves the agent id it shows when typed again on a row not set here, so it becomes Set here', async () => {
+    answer()
+    renderSection(true)
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_fixture_id' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 4, value: 'agent_fixture_id', set_here: true }])
+  })
+
+  it('typing again the agent id a row set here holds is no change', async () => {
+    answer(voiceRows().map((setting) => (setting.id === 4 ? { ...setting, source: 'here' } : setting)))
+    renderSection(true)
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_new' } })
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_fixture_id' } })
+    expect(saveBar()).toBeNull()
+    expect(settingsApi.bulkUpdateSettings).not.toHaveBeenCalled()
   })
 
   it('a refused agent id says why and keeps the edit', async () => {

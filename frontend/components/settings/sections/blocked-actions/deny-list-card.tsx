@@ -51,6 +51,9 @@ interface DenyListCardProps {
   /** The stored value as read: a JSON list, an unreadable value, or nothing. */
   readonly stored: string | null
   readonly readOnly: boolean
+  /** The list is set here; else it is the built-in list or the environment's, and any edit, even back to the
+   * same list, is a change that makes it "Set here". */
+  readonly setHere: boolean
   /** Stores the list's JSON text; rejects when the server refused it. */
   readonly onSave: (value: string) => Promise<void>
 }
@@ -68,14 +71,14 @@ function ReadOnlyCard({ stored }: { readonly stored: string | null }) {
 }
 
 /** The editor: its text is the person's edit, or the stored list when they have not changed it. */
-function EditorCard({ stored, onSave }: Omit<DenyListCardProps, 'readOnly'>) {
+function EditorCard({ stored, setHere, onSave }: Omit<DenyListCardProps, 'readOnly'>) {
   const start = denyListEditorText(stored)
   const [edit, setEdit] = useState<string | null>(null)
   const confirmEmpty = useConfirmEmpty()
   const text = edit ?? start
   const slugs = normalizeDeniedActions(text)
   const invalid = notActionSlugs(slugs)
-  const dirty = edit !== null && edit !== start
+  const dirty = edit !== null && (edit !== start || !setHere)
   useDraftPart({
     id: LIST_PART_ID, area: BLOCKED_LIST_AREA, label: LIST_PART_LABEL, dirty,
     save: async () => {
@@ -105,7 +108,7 @@ function EditorCard({ stored, onSave }: Omit<DenyListCardProps, 'readOnly'>) {
   )
 }
 
-export function DenyListCard({ stored, readOnly, onSave }: DenyListCardProps) {
+export function DenyListCard({ stored, setHere, readOnly, onSave }: DenyListCardProps) {
   if (readOnly) return <ReadOnlyCard stored={stored} />
-  return <EditorCard stored={stored} onSave={onSave} />
+  return <EditorCard stored={stored} setHere={setHere} onSave={onSave} />
 }

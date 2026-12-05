@@ -60,7 +60,8 @@ function InstallRows({ facts, install }: CardProps) {
         testId="voice-api-key"
       />
       <AgentIdRow
-        saved={agentId.value ?? ''} setAt={agentId.set_at} setBy={agentId.set_by_name} onSave={install.saveAgentId}
+        saved={agentId.value ?? ''} setHere={install.agentIdSetHere} setAt={agentId.set_at} setBy={agentId.set_by_name}
+        onSave={install.saveAgentId}
       />
       <SecretField
         label={WEBHOOK_SECRET_LABEL} help={WEBHOOK_SECRET_HELP} isSet={signingKey.is_set} setAt={signingKey.set_at}

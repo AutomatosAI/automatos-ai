@@ -2,7 +2,8 @@
  * PRD-293 US-410, PRD-251 S0.6 (D16) — Settings → Blocked actions on the section frame. It draws the stored slugs
  * one per line from the install-wide read; a failed read shows the failed card with Retry and no form; read-only
  * lists the slugs as text with no editor, no Save and no reset. A save sends the one list row, as the JSON list
- * the server reads (trimmed, upper-cased, without repeats), and reads again; a line that is not an action slug,
+ * the server reads (trimmed, upper-cased, without repeats), marked set here (D24, also when the list typed is the
+ * one shown on a row not set here), and reads again; a line that is not an action slug,
  * a pasted JSON list, or an empty list not confirmed is refused before any request and keeps the text; an
  * unreadable stored value is shown as stored with its warning; a refused save says why. "Reset this section"
  * lists what changes against the built-in list and needs the tick. Leaving with an edit asks.
@@ -158,7 +159,7 @@ describe('Settings → Blocked actions, saving the list', () => {
     expect(saveBar()).toHaveTextContent('on Blocked actions')
     await pressSave()
     expect(api.bulkUpdateSettings).toHaveBeenCalledOnce()
-    expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: JSON.stringify(remaining) }])
+    expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: JSON.stringify(remaining), set_here: true }])
     await waitFor(() => expect(api.getSettingsByCategory).toHaveBeenCalledTimes(2))
   })
 
@@ -168,7 +169,7 @@ describe('Settings → Blocked actions, saving the list', () => {
     await type([...D16, 'fal_ai_buy_credits'].join('\n'))
     await pressSave()
     expect(api.bulkUpdateSettings).toHaveBeenCalledWith([
-      { id: LIST_ROW_ID, value: JSON.stringify([...D16, 'FAL_AI_BUY_CREDITS']) },
+      { id: LIST_ROW_ID, value: JSON.stringify([...D16, 'FAL_AI_BUY_CREDITS']), set_here: true },
     ])
   })
 
@@ -178,8 +179,29 @@ describe('Settings → Blocked actions, saving the list', () => {
     await type('  fal_ai_buy_credits \n\nFAL_AI_BUY_CREDITS\nkie_ai_topup')
     await pressSave()
     expect(api.bulkUpdateSettings).toHaveBeenCalledWith([
-      { id: LIST_ROW_ID, value: JSON.stringify(['FAL_AI_BUY_CREDITS', 'KIE_AI_TOPUP']) },
+      { id: LIST_ROW_ID, value: JSON.stringify(['FAL_AI_BUY_CREDITS', 'KIE_AI_TOPUP']), set_here: true },
     ])
+  })
+
+  it('saves the list it shows when typed again on a row not set here, so it becomes Set here', async () => {
+    answer()
+    renderSection()
+    await type(`${D16.join('\n')}\n`)
+    await type(D16.join('\n'))
+    expect(saveBar()).toHaveTextContent('on Blocked actions')
+    await pressSave()
+    expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: JSON.stringify(D16), set_here: true }])
+  })
+
+  it('typing again the list a row set here holds is no change', async () => {
+    api.getSettingsByCategory.mockResolvedValue([{
+      category: 'composio', total_count: 1, settings: [{ ...listRow(JSON.stringify(D16)), source: 'here' }],
+    }])
+    renderSection()
+    await type(`${D16.join('\n')}\nA_B`)
+    await type(D16.join('\n'))
+    expect(saveBar()).toBeNull()
+    expect(api.bulkUpdateSettings).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -213,7 +235,7 @@ describe('Settings → Blocked actions, saving the list', () => {
     await act(async () => {
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Save the empty list' }))
     })
-    await waitFor(() => expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: '[]' }]))
+    await waitFor(() => expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: '[]', set_here: true }]))
     expect(api.bulkUpdateSettings).toHaveBeenCalledTimes(1)
   })
 

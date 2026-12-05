@@ -4,10 +4,10 @@
  * PRD-293 US-410 — what Settings → Blocked actions reads and writes: the install-wide row `composio.denied_actions`,
  * read with the other install-wide rows (components/settings/shell/use-system-settings.ts).
  *
- * The section's own save and reset go through the same client the shared hook uses (`bulkUpdateSettings`,
- * `resetSettingsToDefaults`), not through the hook's, because the hook's catch every failure and say it in a toast:
- * the section's Save bar and its reset box must hear a refusal to say why and keep the edit. A save sends the one
- * row it changed; a reset returns the category to its defaults, as today. Both read the rows again afterwards.
+ * The section's own save and reset go through the system-settings client (`bulkUpdateSettings`,
+ * `resetSettingsToDefaults`), so the section's Save bar and its reset box hear a refusal, say why and keep the
+ * edit. A save sends the one row the person changed, marked `set_here` (D24): saved here, even at the value it
+ * already shows, the row reads "Set here"; a reset returns the category to its defaults, as today. Both read the rows again afterwards.
  */
 import { useCallback, useEffect, useState } from 'react'
 
@@ -52,7 +52,7 @@ export function useBlockedActionsRead(): BlockedActionsRead {
   )
   const save = useCallback(async (value: string) => {
     if (rowId === undefined) throw new Error('The blocked list has no row to save into.')
-    await bulkUpdateSettings([{ id: rowId, value }])
+    await bulkUpdateSettings([{ id: rowId, value, set_here: true }])
     await reload()
   }, [rowId, reload])
   const reset = useCallback(async () => {

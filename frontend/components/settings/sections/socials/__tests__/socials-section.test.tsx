@@ -179,7 +179,7 @@ describe('Settings → Socials, the operator’s card', () => {
     expect(install.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByTestId('socials-who-decides')).toHaveTextContent(WHO_DECIDES_OPERATOR)
     await act(async () => { fireEvent.click(install.getByRole('switch')) })
-    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 7, value: 'true' }])
+    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 7, value: 'true', set_here: true }])
     await waitFor(() => expect(settingsApi.getSettingsByCategory).toHaveBeenCalledTimes(2))
     expect(workspaceState.refreshWorkspace).toHaveBeenCalledTimes(1)
     expect(saveBar()).toBeNull()

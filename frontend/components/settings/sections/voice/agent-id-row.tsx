@@ -2,7 +2,8 @@
 
 /**
  * PRD-293 US-408 — the agent id on the operator's card: not a secret, so its value is shown in a text field and
- * saved with the section's one Save (the frame's Save bar and leave question). Only a changed value is a change;
+ * saved with the section's one Save (the frame's Save bar and leave question). A changed value is a change, and so
+ * is any value typed while the agent id is not set here, even the one shown (D24): saved, it reads "Set here".
  * Save sends the agent id alone, a refusal keeps the edit, Discard puts the saved value back.
  */
 import { useState } from 'react'
@@ -20,16 +21,18 @@ const INPUT_CLASS =
 export interface AgentIdRowProps {
   /** The agent id as read; empty when none is saved. */
   readonly saved: string
+  /** The agent id is set here (not the default or the environment's). */
+  readonly setHere: boolean
   readonly setAt: string | null
   readonly setBy: string | null
   /** Saves the agent id; rejects when refused. */
   readonly onSave: (value: string) => Promise<void>
 }
 
-export function AgentIdRow({ saved, setAt, setBy, onSave }: AgentIdRowProps) {
+export function AgentIdRow({ saved, setHere, setAt, setBy, onSave }: AgentIdRowProps) {
   /** The text typed since the last save; null when nothing was typed. */
   const [typed, setTyped] = useState<string | null>(null)
-  const dirty = typed !== null && typed.trim() !== saved
+  const dirty = typed !== null && (typed.trim() !== saved || (!setHere && typed.trim() !== ''))
   useDraftPart({
     id: AGENT_ID_PART_ID,
     area: INSTALL_AREA_ID,

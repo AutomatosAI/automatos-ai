@@ -56,7 +56,7 @@ export function useInstallSocials(): InstallSocials {
 
   const saveSwitch = useCallback(async (next: boolean) => {
     if (!switchRow) throw new Error(NO_SWITCH_ROW)
-    await bulkUpdateSettings([{ id: switchRow.id, value: storedSwitch(next) }])
+    await bulkUpdateSettings([{ id: switchRow.id, value: storedSwitch(next), set_here: true }])
     await readAgain()
   }, [switchRow, readAgain])
 
