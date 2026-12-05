@@ -193,6 +193,8 @@ describe('Settings → Voice, the operator’s writes', () => {
   it('saves the agent id it shows when typed again on a row not set here, so it becomes Set here', async () => {
     answer()
     renderSection(true)
+    // A change event that sets the value the field already shows never reaches React: the person clears it first.
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: '' } })
     fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_fixture_id' } })
     await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
     expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 4, value: 'agent_fixture_id', set_here: true }])

@@ -212,7 +212,8 @@ describe('Settings → Auto, the side column', () => {
   it('Run now runs the heartbeat and reads the last result again', async () => {
     serve(api)
     renderAuto(false)
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Run now' })) })
+    const button = await screen.findByRole('button', { name: 'Run now' })
+    await act(async () => { fireEvent.click(button) })
     expect(api.request).toHaveBeenCalledWith(RUN_ROUTE, { method: 'POST' })
     await waitFor(() => expect(asked(api, 'request').filter((path) => path === HISTORY_ROUTE).length).toBeGreaterThan(1))
   })

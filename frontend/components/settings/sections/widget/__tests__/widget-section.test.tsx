@@ -282,7 +282,8 @@ describe('Settings → Widget, the callback', () => {
       results: [{ destination_type: 'telegram', success: true, latency_ms: 12, platform: 'telegram', target: '-100123' }],
     })
     renderSection()
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Send test' })) })
+    const button = await screen.findByRole('button', { name: 'Send test' })
+    await act(async () => { fireEvent.click(button) })
     expect(api.sendCallbackTest).toHaveBeenCalledWith('s1')
     expect(await screen.findByTestId('callback-test-result')).toHaveTextContent('Delivered: Telegram → -100123 (12ms)')
   })

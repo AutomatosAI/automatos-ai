@@ -302,8 +302,7 @@ describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
     workspace.role = role
     renderWithClient(<SettingsSectionLabels />)
 
-    await settle()
-    expect(sectionLabels()).toContain('Profile')
+    await waitFor(() => expect(sectionLabels()).toContain('Profile'))
     expect(sectionLabels()).not.toContain('Cloud sync')
     expect(statusCalls()).toEqual([])
   })
@@ -312,8 +311,7 @@ describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
     edition.local = false
     renderWithClient(<SettingsSectionLabels />)
 
-    await settle()
-    expect(sectionLabels()).toContain('Billing')
+    await waitFor(() => expect(sectionLabels()).toContain('Billing'))
     expect(sectionLabels()).not.toContain('Cloud sync')
     expect(statusCalls()).toEqual([])
   })

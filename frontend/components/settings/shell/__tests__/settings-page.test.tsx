@@ -529,6 +529,7 @@ describe('attention marks (US-208)', () => {
   it("marks a section that cannot work with the server's word, its sentence for a pointer and a screen reader", async () => {
     world.attention = { sections: [NO_KEY, { section: 'prompts', word: 'Not set up', detail: 'x' }] }
     show(<SettingsPage />)
+    await screen.findAllByTestId('settings-section-row')
 
     const mark = await within(rowOf('models') as HTMLElement).findByTestId('settings-attention')
     expect(mark).toHaveTextContent('No key')
@@ -552,6 +553,7 @@ describe('attention marks (US-208)', () => {
     world.attention = { sections: [NO_KEY] }
     at('/settings/auto')
     show(<SettingsSectionPage />)
+    await screen.findAllByTestId('settings-section-row')
     await within(rowOf('models') as HTMLElement).findByTestId('settings-attention')
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch section: Workspace / Auto' }))
