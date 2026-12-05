@@ -20,8 +20,9 @@ commit inside it, by SAVEPOINT). Proven here:
   open suggestions expire, and an insert that loses its race expires nothing; the workspace's
   maximum interval is the longest a failing streak holds a check-in back; caps stored wrong
   refuse every check-in and every suggestion;
-* **the routes**: owners and admins read and change ``settings.proactive`` (editors, viewers
-  and strangers 403), in both editions; the rest of ``settings`` is kept; a cap sent as null
+* **the routes**: owners and admins read and change ``settings.proactive``; editors and viewers
+  read it and do not change it (403); strangers neither (403), in both editions; the rest of
+  ``settings`` is kept; a cap sent as null
   is back at its default; a cap looser than the platform's, or caps that do not fit, are 422
   and nothing is saved; each change is audited once committed; any member reads and changes
   their own pause (a stranger 403, no person behind the caller 403), upserted and audited;
@@ -608,12 +609,19 @@ def test_the_local_operator_reads_and_changes_the_settings_and_its_own_pause(tea
         ("proactive:paused", team.owner.pk)]
 
 
-@pytest.mark.parametrize("role", ["editor", "viewer", "stranger"])
-def test_editors_viewers_and_strangers_neither_read_nor_change_the_settings(team, saas, role):
-    person = team.other_owner if role == "stranger" else getattr(team, role)
+@pytest.mark.parametrize("role", ["editor", "viewer"])
+def test_editors_and_viewers_read_the_settings_and_do_not_change_them(team, saas, role):
+    person = getattr(team, role)
 
-    assert _as(team, person).get(SETTINGS).status_code == 403
+    reply = _as(team, person).get(SETTINGS)
+    assert reply.status_code == 200 and reply.json() == {**DEFAULTS, **MODE_OFF}
     assert _as(team, person).put(SETTINGS, json={"enabled": False}).status_code == 403
+    assert _stored(team)["proactive"] == {"enabled": True} and _audit(team, "workspace") == []
+
+
+def test_a_stranger_neither_reads_nor_changes_the_settings(team, saas):
+    assert _as(team, team.other_owner).get(SETTINGS).status_code == 403
+    assert _as(team, team.other_owner).put(SETTINGS, json={"enabled": False}).status_code == 403
     assert _stored(team)["proactive"] == {"enabled": True} and _audit(team, "workspace") == []
 
 

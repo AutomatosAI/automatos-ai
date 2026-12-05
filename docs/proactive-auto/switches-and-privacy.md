@@ -36,7 +36,7 @@ A workspace runs Proactive Auto only when **both** the platform mode is shadow o
 switched it on. Either one off means off. If Automatos can't read a switch, it treats it as off.
 
 Owners and admins switch the workspace on or off in **Settings → Orchestrator → Proactive Auto**, and tighten its
-limits there. Everyone else sees the switch there, read-only. Under the switch, one line says what Auto is doing in the
+limits there. Editors and viewers can read the switch and the limits, but not change them. Under the switch, one line says what Auto is doing in the
 workspace:
 
 - "Auto is checking in and suggesting." when the platform mode is live;

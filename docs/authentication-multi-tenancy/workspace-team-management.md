@@ -182,6 +182,27 @@ The frontend `WorkspaceContextType` includes `canEdit`, documented as false for 
 
 The provided files do not include team-member CRUD routes, invitation creation or acceptance implementation, or the workspace permission resolver definition. Those operations cannot be specified from these excerpts.
 
+### Reading Settings as an editor or a viewer
+
+Editors and viewers open the You group, and the Workspace and Connections sections read-only. They do not see Credentials, Billing or the Developer group, and the Platform group belongs to the operator (PRD-293 D29). Every read those sections need answers any member of the workspace. Every change stays with owners and admins (`workspace:manage`).
+
+| Read | Who | What an editor or a viewer gets |
+|---|---|---|
+| `GET /api/proactive/settings` (Auto, "Acting on its own") | any member (`members:read`) | The whole answer: the workspace switch, its limits, the platform's limits and the effective mode. It holds switches and whole numbers only. `PUT` needs `workspace:manage`. |
+| `GET /api/workspaces/current`, `GET /api/channels` | any member | The webhook addresses are left out (`may_see_webhook_address`). |
+| `GET /api/keys` | any member | Each key's state. The provider's error message is left out. |
+| `GET /api/voice/live-status` | any member | Both switches. `install: null`: the install's card is the operator's. |
+
+These reads stay closed to editors and viewers, and the screen shows something else instead:
+
+- Auto's heartbeat history: owners and admins only (D28). The last result is not shown.
+- `GET /api/models/where-calls-go`: the operator only. The card is not drawn.
+- A workspace's Azure deployments and the model server's model list: owners and admins only. These appear only in an owner's or admin's controls.
+- The install's push question (`GET /api/v1/mobile/push-consent`): owners and admins, and the operator. The row is drawn locked.
+- Install-wide settings (`GET /api/system-settings/by-category`): the operator only.
+
+`orchestrator/tests/test_prd293_us214_reader_table.py` holds the full table: each route behind those sections, the permission it is served with, and whether an editor or a viewer reaches it.
+
 Sources: [orchestrator/core/auth/hybrid.py:134-190]()[orchestrator/api/workspaces.py:101-114]()[frontend/components/workspace-provider.tsx:84-96]()
 
 ---
