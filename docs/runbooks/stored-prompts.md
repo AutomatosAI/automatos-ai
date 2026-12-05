@@ -86,6 +86,57 @@ never had; it never rewrites one. A starter case can be edited and deleted like 
 A starter case that does not fit its prompt, or whose name another case already holds, is skipped and the
 server logs a warning naming it.
 
+## Testing a draft
+
+**Test** runs every case of the prompt twice: once with the draft's text and once with the live version's.
+Each answer is asked of the model that prompt's call site really uses: the same service and the same provider
+and model (for example the planner's `PLANNER_MODEL`, Auto's model in the workspace you act from, the
+verifiers' fallback model, memory distilling's model). The call is built the way the call site builds it, with
+the version's text in its place. For a section of Auto's prompt, a tool call in the answer is shown, never run.
+
+**The checks.**
+
+- *Must contain* and *must not contain* compare text **ignoring case**; spaces and punctuation count. A tool
+  call's name and arguments are part of the answer they read.
+- An *expectation* is judged by the install's default model (Settings, Orchestrator) with a fixed judging
+  prompt in the code (`orchestrator/core/services/prompt_test_checks.py`). The judge answers pass or fail and
+  one line why. An answer the judge gives that cannot be read, or a judge that cannot be asked, fails the check
+  and says so; it never passes.
+- A case passes for a version when every check passes. A case whose model call fails, or does not answer
+  within 120 seconds, fails for that version with one sentence; the run goes on.
+
+**Starting a run.** `POST /api/admin/prompts/{id}/runs` with `{"version_id": <the draft>}` answers at once with
+the run `queued`. The run is a job on the job queue (`prompt_test.run`), run by a job worker: the process
+needs the `worker` role and `JOBS_ENABLED` on, as for every other job. It moves `queued`, `running`, then
+`done` or `failed`; read it with `GET /api/admin/prompts/{id}/runs/{run_id}` until it ends. Its results and
+totals fill in case by case. A start is refused with one sentence when the prompt has no live version, the
+version is the live one or not a draft, the prompt has no cases or more than 25, or the call site's model is
+not set or not allowed. One run of a prompt is queued or running at a time: a second start is refused until it
+ends. A run is tried once; it is never run again on its own.
+
+**A run that stops.** A run has 30 minutes from when it was started, its wait in the queue included; past that
+it is stopped and fails, saying so. A run still queued or running 45 minutes after it was started (the server
+restarted, or no job worker took it) reads as failed, with the reason, the next time the prompt's runs or
+versions are read or a run of it is started.
+
+**What it costs.** Each case makes two answer calls, and two judge calls when it has an expectation. Before a
+run, `GET /api/admin/prompts/{id}/runs/estimate?version_id=<the draft>` gives the number of model calls and
+the two models. It gives a cost only from what earlier runs really cost: the average cost per case of the
+prompt's last five finished runs on the same provider and model, times the cases now. With no such run it
+gives no cost, and says so.
+
+**Where the cost is booked.** Every call of a run, answers and judgements alike, writes a usage row
+(`llm_usage`) with `request_type` `prompt_test` and `execution_id` `prompt_test:<run id>`, in the workspace you
+started the run from. `prompt_test` is overhead: the install's cost, never a workspace's credits. The run's
+cost is the sum of those rows.
+
+## What Make live records about the test
+
+Make live and the version list show the latest test run on that exact version: its state, totals, cost and
+when. A draft with no finished run can still be made live, with the reason Make live always asks for. Its
+change row has `without_test` set and its audit row says `"without_test": true`. After a finished run, the
+audit row names it (`"test_run_id"`). Roll back and Reset to default record no test.
+
 ## Which version served a call
 
 Each model call's usage row (`llm_usage.prompt_versions`) names the stored prompts the call was built

@@ -19,6 +19,8 @@ export interface PromptVersion {
   status: 'draft' | 'active' | 'archived'
   created_by: string | null
   created_at: string
+  /** The latest test run on this exact version; null when it was never tested. */
+  latest_run: PromptTestRunSummary | null
 }
 
 export interface StoredPrompt {
@@ -53,6 +55,8 @@ export interface PromptChange {
   /** users.id of the person; null is the system. */
   made_by: number | null
   made_at: string
+  /** Made live with no finished test run on that version. */
+  without_test: boolean
 }
 
 export interface PromptDiffLine {
@@ -145,19 +149,29 @@ export interface PromptTestCase extends PromptTestCaseInput {
   updated_at: string
 }
 
+/** queued and running: keep reading the run; done and failed: it has ended. */
 export type PromptTestRunState = 'queued' | 'running' | 'done' | 'failed'
 
 export interface PromptTestCheckResult {
   check: 'must_contain' | 'must_not_contain' | 'expectation'
   text: string
   passed: boolean
-  /** The judge's one line, for an expectation. */
+  /** Why a check failed; for an expectation, the judge's one line either way. */
   why: string | null
 }
 
+export interface PromptTestToolCall {
+  name: string
+  arguments: string
+}
+
 export interface PromptTestAnswer {
+  /** The model's text, then one `[tool call] name arguments` line per tool call (shown, never run). */
   answer: string
+  tool_calls: PromptTestToolCall[]
   passed: boolean
+  /** The one sentence of a case whose model call failed (it then has no checks). */
+  error: string | null
   checks: PromptTestCheckResult[]
 }
 
@@ -166,32 +180,80 @@ export interface PromptTestCaseResult {
   name: string
   input: Record<string, string>
   draft: PromptTestAnswer
-  /** Null when no version was live to compare with. */
   live: PromptTestAnswer | null
   changed: boolean
 }
 
-/** One Test of a draft against the live version, through the call site's model route. */
-export interface PromptTestRun {
+export interface PromptTestRoute {
+  service: string
+  provider: string | null
+  model: string | null
+}
+
+/** One Test of a draft against the live version, without its per-case results. */
+export interface PromptTestRunSummary {
   id: string
-  prompt_id: string
+  state: PromptTestRunState
   draft_version_id: string
+  draft_version_number: number | null
   live_version_id: string | null
-  route_service: string
-  route_provider: string | null
-  route_model: string | null
+  live_version_number: number | null
+  /** Where the answers were asked: the call site's service, provider and model. */
+  route: PromptTestRoute
   /** users.id of the person who started it; null is the system. */
   started_by: number | null
   started_at: string
-  state: PromptTestRunState
+  finished_at: string | null
+  /** Why a failed run failed, one sentence. */
+  error: string | null
   cases_run: number
   answers_changed: number
   draft_passed: number
   draft_failed: number
   live_passed: number
   live_failed: number
+  /** USD: the sum of the run's usage rows, answers and judgements alike. */
   total_cost: number
+}
+
+export interface PromptTestRun extends PromptTestRunSummary {
   results: PromptTestCaseResult[]
+}
+
+/** What a run would do before it starts. `estimated_cost` is null when no earlier run gives one; `basis` says why. */
+export interface PromptTestEstimate {
+  cases: number
+  answer_calls: number
+  /** At most: an expectation is judged only when its answer came back. */
+  judge_calls: number
+  model_calls: number
+  route: PromptTestRoute
+  judge_route: PromptTestRoute
+  estimated_cost: number | null
+  runs_used: number
+  basis: string
+}
+
+/** Estimate a run of a draft. A run that cannot start answers 422 with the sentence to show. */
+export function estimateTestRun(promptId: string, versionId: string): Promise<PromptTestEstimate> {
+  const params = new URLSearchParams({ version_id: versionId })
+  return apiClient.request<PromptTestEstimate>(`${BASE}/${promptId}/runs/estimate?${params.toString()}`)
+}
+
+/** Start testing a draft against the live version: answers at once, queued. 409 while one is queued or running. */
+export function startTestRun(promptId: string, versionId: string): Promise<PromptTestRunSummary> {
+  return apiClient.request<PromptTestRunSummary>(`${BASE}/${promptId}/runs`, {
+    method: 'POST',
+    body: JSON.stringify({ version_id: versionId }),
+  })
+}
+
+export function listTestRuns(promptId: string): Promise<PromptTestRunSummary[]> {
+  return apiClient.request<PromptTestRunSummary[]>(`${BASE}/${promptId}/runs`)
+}
+
+export function getTestRun(promptId: string, runId: string): Promise<PromptTestRun> {
+  return apiClient.request<PromptTestRun>(`${BASE}/${promptId}/runs/${runId}`)
 }
 
 export function listTestCases(promptId: string): Promise<PromptTestCase[]> {
