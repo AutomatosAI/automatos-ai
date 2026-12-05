@@ -81,4 +81,4 @@ def test_the_page_shows_cloud_sync_only_where_the_install_syncs_while_its_gate_s
     assert "'cloud-sync': ({ hosted }) => hosted.cloudSyncOn," in sections
     assert "const asks = isOperator && service === true && isWorkspaceManager(role)" in person
     assert "return { on: asks && status.data?.enabled === true, pending: asks && status.isInitialLoading }" in person
-    assert "const asks = useHostedService('cloudSync') === true && canManageThemes(workspace?.role)" in panel
+    assert "const asks = useHostedService('cloudSync') === true && isWorkspaceManager(workspace?.role)" in panel

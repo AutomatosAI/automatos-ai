@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import * as copy from './heartbeat-copy'
 import {
   REPORT_TO_AUTO, REPORT_TO_WEBHOOK, REPORT_TO_WORKSPACE, intervalOptionsFor, reportChoiceOf,

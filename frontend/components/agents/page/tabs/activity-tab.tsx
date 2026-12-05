@@ -18,7 +18,7 @@ import { useState } from 'react'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { useAgentPage } from '../agent-page-context'
-import { TabPair } from '../tab-layout'
+import { TabPair } from '@/components/shared/page/columns'
 import { AsksSection } from './activity/asks-section'
 import { PerformanceSections } from './activity/performance-sections'
 import { RecentActivity } from './activity/recent-activity'

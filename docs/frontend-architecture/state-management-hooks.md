@@ -7,7 +7,7 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/components/agents/page/README.md](frontend/components/agents/page/README.md)
 - [frontend/components/agents/page/draft/settings-draft.tsx](frontend/components/agents/page/draft/settings-draft.tsx)
-- [frontend/components/agents/page/draft/draft-registry.tsx](frontend/components/agents/page/draft/draft-registry.tsx)
+- [frontend/components/shared/page/draft/draft-registry.tsx](frontend/components/shared/page/draft/draft-registry.tsx)
 - [frontend/components/agents/agent-management.tsx](frontend/components/agents/agent-management.tsx)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
 - [frontend/components/agents/roster/use-roster-data.ts](frontend/components/agents/roster/use-roster-data.ts)
@@ -273,7 +273,7 @@ The components below hold transient UI state in React component state, and a sha
 | Component or hook | Local state examples |
 |---|---|
 | `AgentManagement` (the Classic Roster) | Search term and status filter (`useRosterFilters`), and the view mode. [frontend/components/agents/agent-management.tsx]() |
-| The agent page's draft | General, Model and Tools share one settings form (`useSettingsDraft`: the form as edited and as last saved, the changed fields and tabs). Persona and Heartbeat each register a part (`useDraftPart`). The page's one Save runs every changed part. [frontend/components/agents/page/draft/settings-draft.tsx](), [frontend/components/agents/page/draft/draft-registry.tsx]() |
+| The agent page's draft | General, Model and Tools share one settings form (`useSettingsDraft`: the form as edited and as last saved, the changed fields and tabs). Persona and Heartbeat each register a part (`useDraftPart`). The page's one Save runs every changed part. [frontend/components/agents/page/draft/settings-draft.tsx](), [frontend/components/shared/page/draft/draft-registry.tsx]() |
 | `NewAgentForm` | Category, name, description, tags and, where session mode is on, the runtime. [frontend/components/agents/page/new-agent/use-new-agent.ts]() |
 | `useViewMode` | Shared view-mode preference consumed by agent-management. [frontend/components/agents/agent-management.tsx]() |
 | `ToolsDashboard` | Assembles the page; its state is held by `useToolsPage`: search, sort, category and view, plus which app's details or Disconnect dialog is open. The search box is debounced for the catalogue query (`useToolsCatalogue`, an infinite query that loads more apps as the person scrolls) and filters Your apps and Needs connecting in the browser. [frontend/components/tools/use-tools-page.ts]() |

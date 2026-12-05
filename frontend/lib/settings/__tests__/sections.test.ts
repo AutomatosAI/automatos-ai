@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import type { WorkspaceRole } from '@/components/shared/page/manager-rule'
+
 import {
   SETTINGS_GROUP_IDS,
   SETTINGS_SECTIONS,
@@ -15,7 +17,7 @@ import {
   settingsSectionHref,
   settingsSectionsFor,
 } from '../sections'
-import type { SettingsPerson, SettingsSectionId, WorkspaceRole } from '../sections'
+import type { SettingsPerson, SettingsSectionId } from '../sections'
 
 const HOSTED = { isSaaS: true, isLocal: false, isEnterprise: false }
 const LOCAL = { isSaaS: false, isLocal: true, isEnterprise: false }

@@ -17,8 +17,9 @@ import { useCloudSyncStatus } from '@/hooks/use-cloud-sync'
 import { useHostedService } from '@/hooks/use-hosted-services'
 import { isLocal, isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
-import { isWorkspaceManager } from '@/lib/settings/sections'
-import type { SettingsEdition, SettingsPerson, WorkspaceRole } from '@/lib/settings/sections'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import type { WorkspaceRole } from '@/components/shared/page/manager-rule'
+import type { SettingsEdition, SettingsPerson } from '@/lib/settings/sections'
 
 const EDITION: SettingsEdition = { isSaaS, isLocal, isEnterprise }
 

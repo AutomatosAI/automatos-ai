@@ -9,7 +9,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import type { PageAgent } from '../../agent-page-types'
-import { SECTION_HEADING } from '../../tab-parts'
+import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import * as copy from './general-copy'
 import { agentTypeWord, copiedAgentId, factDate, shownAgentId } from './general-model'
 

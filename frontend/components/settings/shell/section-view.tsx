@@ -9,7 +9,7 @@
  */
 import type { ReactNode } from 'react'
 
-import { ReadOnlyLine } from '@/components/agents/page/agent-head'
+import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import type { SettingsAccess, SettingsSection } from '@/lib/settings/sections'
 
 export function ReadOnlyGate({ readOnly, children }: { readonly readOnly: boolean; readonly children: ReactNode }) {

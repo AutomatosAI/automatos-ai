@@ -1,24 +1,31 @@
 /**
- * PRD-291 §4.5 — what one Save press does with the page's unsaved parts, as pure functions.
+ * PRD-291 §4.5, shared by PRD-293 US-401 — what one Save press does with a page's unsaved parts, as pure
+ * functions.
  *
- * A part is one thing a tab saves through its own existing call (the settings that General, Model and Tools
- * share; Persona; Heartbeat). Save runs every dirty part, one after another, and does not stop at the first
- * failure: a part that fails stays dirty (it keeps its own form), and the sentence names it by its label.
+ * A part is one thing a page saves through its own existing call (on the agent page: the settings that General,
+ * Model and Tools share; Persona; Heartbeat). Its changes sit in one or more areas of the page (a tab, a card),
+ * named by the page's own ids and labels. Save runs every dirty part, one after another, and does not stop at
+ * the first failure: a part that fails stays dirty (it keeps its own form), and the sentence names it by its
+ * label.
  */
-import { AGENT_PAGE_TABS } from '@/lib/agents/agent-address'
-import type { AgentPageTab } from '@/lib/agents/agent-address'
 import type { ApiHttpError } from '@/lib/api-client'
-import { notSavedMessage } from '../agent-page-copy'
-import type { PartFailure } from '../agent-page-copy'
+import { notSavedMessage } from '../page-copy'
+import type { PartFailure } from '../page-copy'
+
+/** One area of a page a part's changes can sit in: its id and the label the Save bar and the question name. */
+export interface DraftArea {
+  readonly id: string
+  readonly label: string
+}
 
 export interface DraftPart {
   /** Unique on the page ('settings', 'persona', 'heartbeat'). */
   readonly id: string
   /**
-   * The tab this part's unsaved changes are on. A part that spans tabs gives a list: only the tabs that are
-   * dirty now, so the tab row marks each of them and no other.
+   * The area this part's unsaved changes are in, by the area's id. A part that spans areas gives a list: only
+   * the areas that are dirty now, so the page marks each of them and no other.
    */
-  readonly tab: AgentPageTab | readonly AgentPageTab[]
+  readonly area: string | readonly string[]
   /** The part's name in "<label> was not saved." ('Persona', 'General and Model'). */
   readonly label: string
   readonly dirty: boolean
@@ -38,14 +45,14 @@ export interface SaveOutcome {
 const CLIENT_ERROR_MIN = 400
 const SERVER_ERROR_MIN = 500
 
-export function tabsOf(part: Pick<DraftPart, 'tab'>): readonly AgentPageTab[] {
-  return typeof part.tab === 'string' ? [part.tab] : part.tab
+export function areasOf(part: Pick<DraftPart, 'area'>): readonly string[] {
+  return typeof part.area === 'string' ? [part.area] : part.area
 }
 
-/** The tabs with unsaved changes, in the tab row's order. */
-export function dirtyTabsOf(parts: readonly Pick<DraftPart, 'tab' | 'dirty'>[]): AgentPageTab[] {
-  const dirty = new Set(parts.filter((part) => part.dirty).flatMap((part) => [...tabsOf(part)]))
-  return AGENT_PAGE_TABS.filter((tab) => dirty.has(tab))
+/** The areas with unsaved changes, in the page's order; an id the page did not list is left out. */
+export function dirtyAreasOf(parts: readonly Pick<DraftPart, 'area' | 'dirty'>[], areas: readonly DraftArea[]): DraftArea[] {
+  const dirty = new Set(parts.filter((part) => part.dirty).flatMap((part) => [...areasOf(part)]))
+  return areas.filter((area) => dirty.has(area.id))
 }
 
 /**
@@ -80,7 +87,7 @@ export async function saveParts(parts: readonly DraftPart[]): Promise<SaveOutcom
     try {
       await part.save()
     } catch (error) {
-      console.error(`[agent page] saving "${part.label}" failed`, error)
+      console.error(`[page draft] saving "${part.label}" failed`, error)
       failures.push({ label: part.label, reason: refusalOf(error) })
     }
   }

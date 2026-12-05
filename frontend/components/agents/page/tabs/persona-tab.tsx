@@ -6,7 +6,7 @@
  * registers no part. A viewer reads the choice and its prompt as text.
  */
 import { useAgentPage } from '../agent-page-context'
-import { LoadFailed } from '../tab-parts'
+import { LoadFailed } from '@/components/shared/page/page-parts'
 import { LOADING, LOAD_FAILED } from './persona/persona-copy'
 import { PersonaForm } from './persona/persona-form'
 import { PersonaReadView } from './persona/persona-read-view'

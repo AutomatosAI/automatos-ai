@@ -12,7 +12,8 @@
  *
  * Pure: no React and no reads. The person's facts come from the caller (components/settings/shell).
  */
-import type { Workspace } from '@/components/workspace-provider'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import type { WorkspaceRole } from '@/components/shared/page/manager-rule'
 
 /** Settings, and the list on a phone. */
 export const SETTINGS_HREF = '/settings'
@@ -138,8 +139,6 @@ export function settingsSection(id: SettingsSectionId): SettingsSection {
 // The person, and what they have
 // ---------------------------------------------------------------------------------------------------------------
 
-export type WorkspaceRole = Workspace['role']
-
 /** The edition, as `lib/auth-edition.ts` says it. */
 export interface SettingsEdition {
   readonly isSaaS: boolean
@@ -189,13 +188,6 @@ const EDITION_GATES: Readonly<Record<SettingsEditionGate, (facts: EditionFacts) 
 /** Whether this edition (and this install's hosted services) has a section with this gate. The one edition test. */
 export function editionAllows(gate: SettingsEditionGate, facts: EditionFacts): boolean {
   return EDITION_GATES[gate](facts)
-}
-
-const MANAGER_ROLES: ReadonlySet<WorkspaceRole> = new Set<WorkspaceRole>(['owner', 'admin'])
-
-/** A workspace manager: owner or admin, the roles with `workspace:manage`. */
-export function isWorkspaceManager(role: WorkspaceRole | undefined): boolean {
-  return role !== undefined && MANAGER_ROLES.has(role)
 }
 
 function isIn(audience: SettingsAudience, person: SettingsPerson): boolean {

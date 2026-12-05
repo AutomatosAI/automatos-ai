@@ -1,22 +1,48 @@
 /**
- * PRD-291 §4.9a (US-401, D30) — the parts every tab is laid out with. A tab is laid out from its own width,
- * never the window's: the app's sidebar may be open or closed and the agent list shown or hidden, so nothing
- * here (and nothing inside a tab's body) uses a viewport breakpoint class to arrange columns. Two columns sit
- * side by side when the tab has room for both and stack, in document order, when it has not: by flex-wrap
- * (TabColumns) or by an auto-fit / auto-fill grid (TabPair, TileGrid). These parts draw no colour.
+ * PRD-291 §4.9a (D30), shared by PRD-293 US-401 — the parts a page's body (an agent's tab, a Settings section)
+ * is laid out with. A body is laid out from its own width, never the window's: the app's sidebar may be open
+ * or closed and a page's list shown or hidden, so nothing here (and nothing inside a body) uses a viewport
+ * breakpoint class to arrange columns. Two columns sit side by side when the body has room for both and stack,
+ * in document order, when it has not: by flex-wrap (TabColumns) or by an auto-fit / auto-fill grid (TabPair,
+ * TileGrid). These parts draw no colour.
+ *
+ * Sizes: the defaults are the agent page's. A page with other sizes passes them as CSS lengths (the side
+ * column's basis, the gap between the columns, the space between cards, the body's padding); a given size is
+ * an inline style and replaces the default class, so the rule that decides stacking stays the same.
  */
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** The widest a tab's body grows, so a line of cards does not run across a very wide monitor. */
+/** The widest a body grows, so a line of cards does not run across a very wide monitor. */
 const TAB_BODY_MAX_WIDTH_CLASS = 'max-w-[1600px]'
+/** The body's box without its padding: for a page that passes its own. */
+const TAB_BODY_BOX_CLASS = `w-full ${TAB_BODY_MAX_WIDTH_CLASS} flex-1`
 
 /**
  * The box every tab is drawn in (the shell's; a tab does not use it). The page's padding, as wide as the area
  * beside the agent list, up to the named maximum. Left-aligned, under the head and the tab row.
  */
-export const TAB_BODY_CLASS = `w-full ${TAB_BODY_MAX_WIDTH_CLASS} flex-1 px-4 pb-16 pt-8 md:px-10`
+export const TAB_BODY_CLASS = `${TAB_BODY_BOX_CLASS} px-4 pb-16 pt-8 md:px-10`
+
+export interface TabBodyProps {
+  readonly children: ReactNode
+  /** The body's padding, a CSS `padding` value ('32px', '0 32px 40px'); the agent page's by default. */
+  readonly padding?: string
+  /** Classes added to the box (merged). */
+  readonly className?: string
+  readonly testId?: string
+}
+
+/** The box a page's body is drawn in: `TAB_BODY_CLASS`, or the same box with the padding given. */
+export function TabBody({ children, padding, className, testId }: TabBodyProps) {
+  const own = padding === undefined
+  return (
+    <div className={cn(own ? TAB_BODY_CLASS : TAB_BODY_BOX_CLASS, className)} style={own ? undefined : { padding }} data-testid={testId}>
+      {children}
+    </div>
+  )
+}
 
 /** Holds a paragraph or a hint to a readable measure (65 characters), however wide its column is. */
 export const READABLE_CLASS = 'max-w-prose'
@@ -27,7 +53,7 @@ export const READABLE_CLASS = 'max-w-prose'
  */
 const COLUMNS_GAP_CLASS = 'gap-10'
 /** Each column stacks its sections. */
-const AREA_STACK_CLASS = `flex flex-col ${COLUMNS_GAP_CLASS}`
+const AREA_STACK_CLASS = 'flex flex-col'
 /** The gap between the areas of a pair, across and down: two sections, or two fields of one form. */
 const PAIR_GAP_CLASS = { section: 'gap-8', field: 'gap-5' } as const
 /** The gap between tiles. */
@@ -61,6 +87,11 @@ function fluidTracks(repeat: 'auto-fit' | 'auto-fill', min: string): string {
   return `repeat(${repeat}, minmax(min(100%, ${min}), 1fr))`
 }
 
+/** A gap: the default class, or the given length as an inline style in its place. */
+function gapOf(size: string | undefined): { readonly className: string; readonly style: CSSProperties | undefined } {
+  return size === undefined ? { className: COLUMNS_GAP_CLASS, style: undefined } : { className: '', style: { gap: size } }
+}
+
 export type TabSideWidth = keyof typeof SIDE_BASIS_CLASS
 export type TileSize = keyof typeof TILE_MIN_WIDTH
 export type TabPairOf = keyof typeof PAIR_MIN_WIDTH
@@ -77,6 +108,12 @@ export interface TabColumnsProps {
   readonly sideAt?: 'end' | 'start'
   /** `'narrow'` (default, 22rem) for facts and actions; `'wide'` (28rem) for rows with a description and a switch. */
   readonly sideWidth?: TabSideWidth
+  /** The side column's basis as a CSS length ('296px'); replaces `sideWidth`'s when given. */
+  readonly sideBasis?: string
+  /** The gap between the two columns, across and, stacked, down, as a CSS length; 2.5rem (`gap-10`) by default. */
+  readonly gap?: string
+  /** The space between the cards (sections) inside each column, as a CSS length; the columns' gap by default. */
+  readonly cardGap?: string
   /** The container's test id; `tab-columns` by default. */
   readonly testId?: string
 }
@@ -91,24 +128,34 @@ export interface TabColumnsProps {
  * area, held to a card's width (`MAIN_ALONE_MAX_CLASS`), and no side area. The container and the keyed main
  * area keep their place, so React keeps the main mounted (its fields, focus and reads) when a side appears or
  * goes. Do not branch between TabColumns and another wrapper for that case, or the main remounts.
+ *
+ * Whatever the sizes, the side wraps under the main when the main could not keep 55% of the container's own
+ * width beside it.
  */
-export function TabColumns({ main, side, sideAt = 'end', sideWidth = 'narrow', testId = 'tab-columns' }: TabColumnsProps) {
+export function TabColumns(props: TabColumnsProps) {
+  const { main, side, sideAt = 'end', sideWidth = 'narrow', sideBasis, gap, cardGap, testId = 'tab-columns' } = props
   const hasSide = side !== null && side !== undefined
+  const columnsGap = gapOf(gap)
+  const cardsGap = gapOf(cardGap ?? gap)
   const mainArea = (
-    <div key="main" className={`${AREA_STACK_CLASS} ${hasSide ? MAIN_AREA_CLASS : MAIN_ALONE_CLASS}`} data-testid="tab-main">
+    <div key="main" className={cn(AREA_STACK_CLASS, cardsGap.className, hasSide ? MAIN_AREA_CLASS : MAIN_ALONE_CLASS)}
+      style={cardsGap.style} data-testid="tab-main">
       {main}
     </div>
   )
+  const sideBasisClass = sideBasis === undefined ? SIDE_BASIS_CLASS[sideWidth] : ''
+  const sideStyle = sideBasis === undefined ? cardsGap.style : { ...cardsGap.style, flexBasis: sideBasis }
   // Always an array of keyed areas, with or without the side, so the main area is the same child either way.
   const areas = hasSide
     ? [mainArea, (
-      <div key="side" className={`${AREA_STACK_CLASS} ${SIDE_AREA_CLASS} ${SIDE_BASIS_CLASS[sideWidth]}`} data-testid="tab-side">
+      <div key="side" className={cn(AREA_STACK_CLASS, cardsGap.className, SIDE_AREA_CLASS, sideBasisClass)} style={sideStyle}
+        data-testid="tab-side">
         {side}
       </div>
     )]
     : [mainArea]
   return (
-    <div className={`flex w-full flex-wrap items-start ${COLUMNS_GAP_CLASS}`} data-testid={testId}>
+    <div className={cn('flex w-full flex-wrap items-start', columnsGap.className)} style={columnsGap.style} data-testid={testId}>
       {sideAt === 'start' ? [...areas].reverse() : areas}
     </div>
   )

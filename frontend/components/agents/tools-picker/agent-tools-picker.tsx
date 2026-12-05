@@ -17,8 +17,8 @@
 import { useCallback, useId, useRef } from 'react'
 import { Search } from 'lucide-react'
 
-import { TileGrid } from '@/components/agents/page/tab-layout'
-import type { TileSize } from '@/components/agents/page/tab-layout'
+import { TileGrid } from '@/components/shared/page/columns'
+import type { TileSize } from '@/components/shared/page/columns'
 import { ConnectControl } from '@/components/tools/connect-control'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
 import { Input } from '@/components/ui/input'

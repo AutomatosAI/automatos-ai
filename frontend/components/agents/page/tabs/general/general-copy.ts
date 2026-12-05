@@ -21,7 +21,7 @@ export const TAGS_LABEL = 'Tags'
 export const TAGS_PLACEHOLDER = 'Add a tag'
 export const TAGS_HELP = 'Lightweight keywords that describe the agent’s strengths. Press Enter or a comma to add one.'
 export const CHANGED = 'Changed'
-export { NOT_SET } from '../../agent-page-copy'
+export { NOT_SET } from '@/components/shared/page/page-copy'
 
 export function removeTagLabel(tag: string): string {
   return `Remove tag ${tag}`

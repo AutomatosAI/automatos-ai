@@ -8,7 +8,7 @@
 import { AGENT_CATEGORIES } from '@/lib/agent-constants'
 import { cn } from '@/lib/utils'
 import { CategoryIcon, useCategoryIcons } from '../category-icon'
-import { TileGrid } from '../tab-layout'
+import { TileGrid } from '@/components/shared/page/columns'
 import { CATEGORY_HINT, CATEGORY_LABEL } from './new-agent-copy'
 
 const RADIO_NAME = 'new-agent-category'
