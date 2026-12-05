@@ -3,17 +3,19 @@
 /**
  * PRD-293 US-406 — one module in the list, in the list shape: its initial, its name (a link that opens it in
  * place, `?open=<id>`) and version, one line (what needs attention, else its publisher), its state, and for a
- * workspace manager the one action its state offers (PRD-288 §4.5). An editor or viewer sees no action.
+ * workspace manager the one action its state offers (PRD-288 §4.5). An editor or viewer sees no action. For a
+ * manager, a module with copies whose default is newer is flagged, as the old list did; the opened module shows
+ * each copy and Replace with the default.
  */
 import Link from 'next/link'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING, StateChip } from '@/components/settings/parts/chips'
 import { ModuleAction } from '@/components/settings/modules/module-action'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import type { ModuleRow } from '@/lib/modules/types'
 import { cn } from '@/lib/utils'
 
-import { OPEN_PARAM } from './copy'
+import { OPEN_PARAM, newerDefaultsFlag } from './copy'
 import { rowLine } from './module-groups'
 import { ModuleStateWord } from './module-state-word'
 
@@ -29,6 +31,7 @@ export interface ModuleListRowProps {
 }
 
 export function ModuleListRow({ row, readOnly, onKeyMinted }: ModuleListRowProps) {
+  const newer = row.newer_defaults?.length ?? 0
   return (
     <li className="flex min-h-[68px] flex-wrap items-center gap-3.5 py-3" data-testid={`module-${row.id}`}>
       <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted/60 text-sm font-semibold text-foreground">
@@ -40,6 +43,7 @@ export function ModuleListRow({ row, readOnly, onKeyMinted }: ModuleListRowProps
             {row.name}
           </Link>
           <span className="text-xs text-muted-foreground">{row.version}</span>
+          {!readOnly && newer > 0 && <StateChip tone="info" testId="module-newer-flag">{newerDefaultsFlag(newer)}</StateChip>}
         </span>
         <span className="text-[12.5px] text-muted-foreground" data-testid="module-line">{rowLine(row)}</span>
       </div>

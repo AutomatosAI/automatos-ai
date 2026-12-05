@@ -67,6 +67,10 @@ export const STATE_CARD_TITLE = 'Its state here'
 export const STATE_CARD_LINE = 'Whether this workspace can use it, and why.'
 export const NOTHING_TO_ADD = 'Nothing more to say about its state.'
 export const NEWER_DEFAULTS_TITLE = 'Newer defaults'
+/** On a manager's list row: how many of the module's copies have a newer default. */
+export function newerDefaultsFlag(count: number): string {
+  return count === 1 ? 'Newer default' : `${count} newer defaults`
+}
 export const NEWER_DEFAULTS_LINE = 'Copies in this workspace whose module ships a newer default. Your copy is kept until you replace it.'
 
 export const FACTS_TITLE = 'Facts'

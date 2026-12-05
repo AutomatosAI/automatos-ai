@@ -191,6 +191,23 @@ describe('a newer default', () => {
     expect(screen.queryByTestId('module-newer-defaults')).toBeNull()
   })
 
+  it('the list flags a module with a newer default for a manager, as the old list did', async () => {
+    const listed = await rowOnScreen(moduleRow({ ...ROWS_BY_STATE.on, newer_defaults: [NEWER] }))
+    expect(within(listed).getByTestId('module-newer-flag')).toHaveTextContent('Newer default')
+  })
+
+  it('the list flags no newer default for a person who only reads', async () => {
+    api.getModules.mockResolvedValue([moduleRow({ ...ROWS_BY_STATE.on, newer_defaults: [NEWER] })])
+    renderModules({ readOnly: true })
+    const listed = await screen.findByTestId(`module-${MODULE_ID}`)
+    expect(within(listed).queryByTestId('module-newer-flag')).toBeNull()
+  })
+
+  it('the list flags nothing on a module with no newer default', async () => {
+    const listed = await rowOnScreen(moduleRow({ ...ROWS_BY_STATE.on }))
+    expect(within(listed).queryByTestId('module-newer-flag')).toBeNull()
+  })
+
   it('shows a value as text: a string as it is, nothing as a dash, the rest as JSON', () => {
     expect(shownValue('a')).toBe('a')
     expect(shownValue(null)).toBe('—')
