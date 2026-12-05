@@ -30,7 +30,7 @@ export interface SiteEditing {
    * Forgets the edits of the form that a save sent, as they were sent (by site). An edit made to a site while its
    * save was out stays, and so stays unsaved.
    */
-  clearSent(form: keyof SiteEdits, sent: Readonly<Record<string, unknown>>): void
+  clearSent<K extends keyof SiteEdits>(form: K, sent: SiteEdits[K]): void
 }
 
 const NO_EDITS: SiteEdits = { cartIdle: {}, callback: {} }
@@ -53,10 +53,8 @@ export function useSiteEdits(): SiteEditing {
   const clear = useCallback((form: keyof SiteEdits) => setEdits((previous) => (
     form === 'cartIdle' ? { ...previous, cartIdle: {} } : { ...previous, callback: {} }
   )), [])
-  const clearSent = useCallback((form: keyof SiteEdits, sent: Readonly<Record<string, unknown>>) => setEdits((previous) => (
-    form === 'cartIdle'
-      ? { ...previous, cartIdle: editsSinceSave(previous.cartIdle, sent as BySite<CartIdleEdits>) }
-      : { ...previous, callback: editsSinceSave(previous.callback, sent as BySite<readonly CallbackDestination[]>) }
+  const clearSent = useCallback(<K extends keyof SiteEdits>(form: K, sent: SiteEdits[K]) => setEdits((previous) => (
+    { ...previous, [form]: editsSinceSave(previous[form], sent) }
   )), [])
   return useMemo(
     () => ({ edits, editCartIdle, editCallback, clear, clearSent }),
