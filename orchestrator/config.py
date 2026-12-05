@@ -407,11 +407,9 @@ class Config:
         """
         from core.llm.defaults import DEFAULT_IMAGE_GEN_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting(
-                "content_creation", "blog_cover_model",
-                os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("content_creation", "blog_cover_model",
+                                 os.getenv("BLOG_COVER_MODEL"), DEFAULT_IMAGE_GEN_MODEL)
         except Exception:
             return os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL)
 
@@ -419,8 +417,8 @@ class Config:
     def PLANNER_MODEL(self) -> str:
         """Planner model — resolves to System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("PLANNER_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("PLANNER_MODEL"), None)
         except Exception:
             return os.getenv("PLANNER_MODEL")
 
@@ -438,8 +436,8 @@ class Config:
     def GRAPHIFY_MODEL(self) -> str:
         """Knowledge-graph extraction model — System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("GRAPHIFY_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("GRAPHIFY_MODEL"), None)
         except Exception:
             return os.getenv("GRAPHIFY_MODEL")
 
@@ -452,10 +450,9 @@ class Config:
         Gemini default 404'd on an Anthropic System LLM) → DEFAULT_LLM_MODEL."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return (get_system_setting("memory", "distill_model")
-                    or os.getenv("MEMORY_DISTILL_MODEL")
-                    or get_system_setting("system_llm", "model", DEFAULT_LLM_MODEL))
+            from core.settings_register.resolver import setting_value
+            return (setting_value("memory", "distill_model", os.getenv("MEMORY_DISTILL_MODEL"), None)
+                    or setting_value("system_llm", "model", None, DEFAULT_LLM_MODEL))
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
 
@@ -468,8 +465,8 @@ class Config:
         from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
         model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("memory", "distill_provider", os.getenv("MEMORY_DISTILL_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
         return (value or "").strip().lower()
@@ -481,8 +478,8 @@ class Config:
         Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
         from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("content_creation", "blog_cover_provider", os.getenv("BLOG_COVER_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("BLOG_COVER_PROVIDER", "")
         return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
@@ -495,11 +492,8 @@ class Config:
         junk can't leak into context. Resolves system_settings
         (memory.relevance_floor) → env MEMORY_RELEVANCE_FLOOR → 0.3."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting(
-                "memory", "relevance_floor",
-                os.getenv("MEMORY_RELEVANCE_FLOOR", "0.3"),
-            )
+            from core.settings_register.resolver import setting_value
+            val = setting_value("memory", "relevance_floor", os.getenv("MEMORY_RELEVANCE_FLOOR"), "0.3")
             return float(val)
         except Exception:
             try:
@@ -511,8 +505,8 @@ class Config:
     def COORDINATOR_TASK_MAX_TOKENS(self) -> int:
         """Mission task max_tokens — canonical System LLM max_tokens (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
+            from core.settings_register.resolver import setting_value
+            val = setting_value("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS"), "8000")
             return int(val)
         except Exception:
             return int(os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
@@ -1395,12 +1389,10 @@ class Config:
     def COORDINATOR_VERIFIER_MODEL_MAPPING(self) -> str:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_mapping
-            return get_system_setting(
-                "coordination", "verifier_model_mapping",
-                os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", default_verifier_mapping()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_model_mapping",
+                                 os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING"), default_verifier_mapping())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", "")
 
@@ -1409,12 +1401,10 @@ class Config:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         from core.llm.defaults import VERIFIER_FALLBACK_MODEL
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_fallback
-            return get_system_setting(
-                "coordination", "verifier_fallback_model",
-                os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", default_verifier_fallback()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_fallback_model",
+                                 os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL"), default_verifier_fallback())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", VERIFIER_FALLBACK_MODEL)
     # History-based agent scoring (PRD-82B US-003)

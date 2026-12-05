@@ -9,7 +9,7 @@ Replaces .env file with database-backed settings.
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, Float
 from sqlalchemy.sql import func
 from pydantic import BaseModel, field_validator, model_validator, ConfigDict, ValidationInfo
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Literal, Optional, List
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -111,6 +111,10 @@ class SystemSettingResponse(BaseModel):
     ``is_set`` says whether the row holds a value; ``set_at`` and ``set_by_name`` say when and by whom a
     person last saved it (the route fills the name). A row marked ``is_sensitive`` never carries its value
     or its default: only ``is_set``. Code inside the server reads a secret from the row, never from here.
+
+    ``source`` says where the value in force comes from (PRD-293 §4.6, D24): ``here`` (set on a screen or
+    through Auto), ``environment`` or ``default``; with ``environment`` the route shows the environment's value
+    as ``value``, never a secret's. ``locked`` says no screen and no tool may change it (the route fills both).
     """
     id: int
     category: str
@@ -128,6 +132,8 @@ class SystemSettingResponse(BaseModel):
     is_set: bool = False
     set_at: Optional[datetime] = None
     set_by_name: Optional[str] = None
+    source: Literal["default", "here", "environment"] = "default"
+    locked: bool = False
 
     # A row written by raw SQL (no ORM defaults, no server defaults) may carry
     # NULL in these three columns. The contract's defaults apply instead of the

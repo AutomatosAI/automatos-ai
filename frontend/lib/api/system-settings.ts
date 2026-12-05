@@ -9,6 +9,11 @@
  * sends `is_set`, and when and by whom it was set. A secret is saved on its own
  * (`saveSecret`) and removed on its own (`removeSecret`); a bulk update that sends
  * a secret empty keeps the value it has.
+ *
+ * Each row says where its value comes from (PRD-293 §4.6): `here` (set on a screen
+ * or through Auto), `environment` (the row's value is then the environment's) or
+ * `default`; and whether it is `locked` (only the environment can change it: the
+ * server refuses a write or a reset). `resetSetting` resets one row.
  */
 
 import { apiClient } from '../api-client'
@@ -35,7 +40,14 @@ export interface SystemSetting {
   set_at?: string | null
   /** That person's name, when it is known. */
   set_by_name?: string | null
+  /** Where the value in force comes from. */
+  source?: SettingSource
+  /** True when only the environment can change it. */
+  locked?: boolean
 }
+
+/** Set here (a screen or Auto), by the environment, or the default. */
+export type SettingSource = 'default' | 'here' | 'environment'
 
 export interface SystemSettingsByCategory {
   category: string
@@ -117,6 +129,18 @@ export async function resetSettingsToDefaults(category?: string): Promise<ResetR
   const response = await apiClient.request('/api/system-settings/reset-to-defaults', {
     method: 'POST',
     params
+  })
+  return response.data || response
+}
+
+/**
+ * Reset one row: it returns to the environment's value or the default, and loses
+ * who set it and when. Refused for a locked row; a secret is never reset.
+ */
+export async function resetSetting(category: string, key: string): Promise<ResetReply> {
+  const response = await apiClient.request('/api/system-settings/reset-to-defaults', {
+    method: 'POST',
+    params: { category, key }
   })
   return response.data || response
 }

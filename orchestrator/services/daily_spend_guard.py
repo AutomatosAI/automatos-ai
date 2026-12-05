@@ -2,9 +2,11 @@
 
 There is no limit unless an operator sets one (PRD-293 D27): people are
 responsible for their own spend, and the credits alerts, the AI credit notice
-and the Mission budget alert already tell them. The limit is read from
-``llm_cost_audit.spend_ceiling_usd``, seeded empty, and then from the
-``SPEND_CEILING_USD`` environment value, which is 0 (no limit) unless set.
+and the Mission budget alert already tell them. The limit is read through the
+settings resolver on every check, in PRD-293 D24's order: a value set on the
+Limits screen (``llm_cost_audit.spend_ceiling_usd``, seeded empty), then the
+``SPEND_CEILING_USD`` environment value, which is 0 (no limit) unless set. A
+saved value applies within the resolver's cache time, without a restart.
 
 What a limit may and may not do matters here. It does NOT kill work that is
 already running: cancelling a Claude Code session mid-write loses the work and
@@ -19,6 +21,7 @@ counted in the read-out but never the reason for a stop.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -82,27 +85,14 @@ class SpendToday:
     ends: datetime
 
 
-def _stored_limit() -> Optional[float]:
-    """``llm_cost_audit.spend_ceiling_usd`` as a limit, or ``None`` when the row holds none.
-
-    How each value is read:
-
-    * a missing row, an empty or blank value, or a value that is not a number: the row
-      holds no limit (``None``), and the environment's value decides;
-    * a read that fails: the same as a missing row, logged; a failed read never stops work;
-    * ``0`` (or less): no limit, chosen on the row, so the environment is not consulted;
-    * a number above 0: the limit.
-    """
+def _usd(value: Any) -> Optional[float]:
+    """``value`` as a limit in USD (0 or less is no limit), or ``None`` when it is missing, empty,
+    not a number or not finite."""
     try:
-        from core.llm.manager import get_system_setting
-
-        raw = get_system_setting(SPEND_CATEGORY, SPEND_LIMIT_KEY, "")
-        if raw is None or not str(raw).strip():
-            return None
-        return max(NO_CEILING, float(raw))
-    except Exception:  # noqa: BLE001 — an unreadable limit must not block work
-        logger.debug("[spend-guard] setting %s.%s unreadable", SPEND_CATEGORY, SPEND_LIMIT_KEY, exc_info=True)
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
         return None
+    return max(NO_CEILING, number) if math.isfinite(number) else None
 
 
 def _environment_limit() -> float:
@@ -116,12 +106,23 @@ def _environment_limit() -> float:
 
 
 def spend_limit() -> SpendLimit:
-    """The limit in force and where it comes from: the row when it holds a value, else the
-    environment. With nothing set anywhere there is no limit and nothing is stopped."""
-    stored = _stored_limit()
-    if stored is not None:
-        return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+    """The limit in force and where it comes from (PRD-293 D24).
+
+    * A value set on the screen wins: a number is the limit, and ``0`` is no limit, chosen there,
+      so the environment is not consulted. A value on the row that nobody set here is not applied.
+    * Else, or when the value set here is empty or not a number, ``SPEND_CEILING_USD`` decides.
+    * With nothing set anywhere there is no limit and nothing is stopped.
+
+    ``SPEND_CEILING_USD`` holds the environment's value or the default (0), so it is both the
+    resolver's environment value and its default. The resolver never raises: a failed read falls
+    back to the environment, so a failed read never stops work.
+    """
+    from core.settings_register import resolver
+
     from_environment = _environment_limit()
+    stored = _usd(resolver.setting_value(SPEND_CATEGORY, SPEND_LIMIT_KEY, from_environment, from_environment))
+    if stored is not None and resolver.source_of(SPEND_CATEGORY, SPEND_LIMIT_KEY) == resolver.SOURCE_HERE:
+        return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
     return SpendLimit(
         usd=from_environment,
         source=SOURCE_ENVIRONMENT if from_environment > NO_CEILING else None,

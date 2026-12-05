@@ -95,8 +95,10 @@ From widest to narrowest. Each takes effect at the next run start, without a res
 | `CALIBRATION_ENABLED=false` (restart) | Calibration routes 404, nothing shows |
 | `PROACTIVE_MAX_SUGGESTION_PUSHES_PER_DAY=0` (restart) | No `suggestion_ready` bell rows |
 
-The spend ceiling (`SPEND_CEILING_USD`, `services/daily_spend_guard.py`) also refuses check-ins and Starts when
-reached, and only credits beyond the trial pay for check-ins on the hosted edition.
+The daily spend limit (`services/daily_spend_guard.py`) also refuses check-ins and Starts when reached. There is
+none by default. A value set on **Settings → Limits** (`llm_cost_audit.spend_ceiling_usd`) wins; otherwise
+`SPEND_CEILING_USD` applies (0 or unset is no limit). A saved value applies within about 30 seconds, with no
+restart. Only credits beyond the trial pay for check-ins on the hosted edition.
 
 ## What to watch in the logs
 

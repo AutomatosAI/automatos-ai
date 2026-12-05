@@ -84,7 +84,7 @@ The application implements a standard middleware stack to handle cross-cutting c
 | `CORSMiddleware` | Configures allowed origins, methods, and headers for the Next.js frontend. | [orchestrator/main.py:14]() |
 | `Authentication` | `get_request_context_hybrid` resolves Clerk JWTs or API keys into a `RequestContext`. | [orchestrator/main.py:17]() |
 | `Logging` | Standard Python logging for request/response cycles. | [orchestrator/main.py:8]() |
-| `Rate Limiting` | `slowapi` integration for protecting sensitive endpoints. | [orchestrator/requirements.in:99]() |
+| `Rate Limiting` | `slowapi` limits requests a minute from one address on every route. The number is read on each request: a value set on **Settings → Limits** (`api_rate_limiting.requests_per_minute`), else `APP_RATE_LIMIT_PER_MINUTE`. It applies while the policy plane is on, or once a value is set on Limits; otherwise no request is limited. A value under 30 cannot be saved. Server keys meet their own ceiling, `api_rate_limiting.server_key_requests_per_minute`, else `SERVER_KEY_REQUESTS_PER_MINUTE`. | [orchestrator/core/auth/app_rate_limit.py](), [orchestrator/core/auth/request_limits.py]() |
 
 ### Data Flow: Request Authentication
 When a request enters the system, it typically passes through the `get_request_context_hybrid` dependency [orchestrator/main.py:17](). This function extracts the `workspace_id` and user identity, which are then used by downstream services to ensure data isolation. The configuration for these security layers is managed centrally in `Config` [orchestrator/config.py:37-58]().

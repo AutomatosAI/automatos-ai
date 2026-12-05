@@ -4,9 +4,10 @@
 limits its owner may set when minting it, both per minute, and until now neither was read:
 
 * **Requests** (``rate_limit_requests``): counted in a Redis sliding window per key, the window the
-  widget plane already uses (``api.widgets.rate_limit.RateLimitStore``). The platform's ceiling,
-  ``SERVER_KEY_REQUESTS_PER_MINUTE``, applies to every server key; a key's own limit can only
-  lower it.
+  widget plane already uses (``api.widgets.rate_limit.RateLimitStore``). The platform's ceiling
+  (``api_rate_limiting.server_key_requests_per_minute`` on the Limits screen, else
+  ``SERVER_KEY_REQUESTS_PER_MINUTE``; ``core.auth.request_limits``) is read on each request and
+  applies to every server key; a key's own limit can only lower it.
 * **Tokens** (``rate_limit_tokens``): the tokens the key used in the last minute, from the usage
   ledger (``llm_usage``): ``board_task:<id>`` for each ticket it filed, the run's own id
   (``exec-…``) for each Playbook run it started (``triggered_by = 'api_key'``, the key in
@@ -65,10 +66,10 @@ class KeyLimits:
 
 def limits_for(db: Any, key_id: Any) -> KeyLimits:
     """The key's own request limit under the platform's ceiling, and its token limit."""
-    from config import config
+    from core.auth.request_limits import server_key_requests_per_minute
     from core.models.sdk_api_keys import SdkApiKey
 
-    ceiling = int(config.SERVER_KEY_REQUESTS_PER_MINUTE)
+    ceiling = server_key_requests_per_minute()
     row = (db.query(SdkApiKey.rate_limit_requests, SdkApiKey.rate_limit_tokens)
            .filter(SdkApiKey.id == key_id).first())
     own_requests, own_tokens = (row[0], row[1]) if row else (None, None)

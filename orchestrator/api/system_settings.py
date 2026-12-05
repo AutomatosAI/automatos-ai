@@ -11,6 +11,13 @@ A secret is saved on its own: in a bulk update a sensitive row sent empty keeps 
 item with ``remove: true`` empties it. A save from these routes records when and by whom
 (``set_at``, ``set_by``); a reset clears both, never touches a secret, and writes one audit record per
 row it changes. Code inside the server reads a secret from the row, as before.
+
+Where a value comes from (PRD-293 §4.6, D24; ``core/settings_register/resolver.py``). Every row answered
+carries ``source`` (``here``, ``environment`` or ``default``) and ``locked``; a row whose source is the
+environment shows the environment's value, never a secret's. A write to a locked row, or to a setting only the
+environment sets, is refused (409) unless it sends the value the row shows; so is a reset of one. A reset of
+one row (``key`` with ``category``) returns it to the environment's value or the default, as a section's
+reset does. Every save and reset makes this process's resolver forget what it cached.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -31,6 +38,7 @@ from core.models.system_settings import (
     SystemSettingCreate, SystemSettingsByCategory,
     clear_set, record_set,
 )
+from core.settings_register import resolver
 from core.workspaces.audit import AuditService
 from pydantic import BaseModel, ConfigDict
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
@@ -90,6 +98,7 @@ AUDIT_ACTOR_PERSON = "user"
 AUDIT_ACTOR_SERVICE = "system"
 HIDDEN = "****"  # what the server log shows for a secret's value
 INTERNAL_ERROR = "Internal server error"
+KEY_WITHOUT_CATEGORY = "Name the setting's category with its key."
 
 
 def _settings(db: Session):
@@ -105,14 +114,52 @@ def _setting(db: Session, setting_id: int) -> SystemSetting:
     return setting
 
 
+def _shown_value(setting: SystemSetting) -> Optional[str]:
+    """The value a screen shows for ``setting``: the environment's where the value comes from there (never a
+    secret's), else the stored one."""
+    if setting.is_sensitive:
+        return setting.value
+    if resolver.source_of_row(setting.category, setting.key, setting.set_at) != resolver.SOURCE_ENVIRONMENT:
+        return setting.value
+    shown = resolver.environment_value(setting.category, setting.key)
+    return setting.value if shown is None else shown
+
+
+def _view(setting: SystemSetting, names: Dict[int, str]) -> SystemSettingResponse:
+    """One row as every route answers it: where its value comes from, whether it is locked, the person who
+    last set it; a secret without its value."""
+    update: Dict[str, Any] = {
+        "set_by_name": names.get(setting.set_by),
+        "source": resolver.source_of_row(setting.category, setting.key, setting.set_at),
+        "locked": resolver.is_locked(setting.category, setting.key),
+    }
+    if not setting.is_sensitive:
+        update["value"] = _shown_value(setting)
+    return SystemSettingResponse.model_validate(setting).model_copy(update=update)
+
+
 def _views(db: Session, settings: List[SystemSetting]) -> List[SystemSettingResponse]:
-    """``settings`` as every route answers them: a secret without its value, each row with the name of
-    the person who last set it (read for all of them at once)."""
+    """``settings`` as every route answers them (``_view``), the names read for all of them at once."""
     names, _ = names_of(db, [s.set_by for s in settings if s.set_by is not None], [])
-    return [
-        SystemSettingResponse.model_validate(setting).model_copy(update={"set_by_name": names.get(setting.set_by)})
-        for setting in settings
-    ]
+    return [_view(setting, names) for setting in settings]
+
+
+def _refuse_write(category: str, key: str, value: Optional[str] = None) -> None:
+    """Raise the refusal of a write of ``value`` to the setting (of a reset when ``value`` is None): a setting
+    the environment holds (409), or a value its check refuses (422)."""
+    refusal = resolver.write_refusal(category, key, value)
+    if refusal is not None:
+        raise HTTPException(status_code=refusal.status_code, detail=refusal.message)
+
+
+def _held_and_unchanged(setting: SystemSetting, value: Optional[str]) -> bool:
+    """True when ``setting`` is one only the environment may change and ``value`` is one a screen was given
+    for it (the value it shows, the stored one, or its default when it shows none): a screen that sends back
+    its snapshot changes nothing and is not refused."""
+    if not resolver.is_locked(setting.category, setting.key):
+        return False
+    shown = _shown_value(setting)
+    return value in (shown, setting.value) or (not shown and value == setting.default_value)
 
 
 def _keeps_secret(setting: SystemSetting, value: Optional[str]) -> bool:
@@ -158,6 +205,7 @@ def _restamp_auto_models(db: Session, changed: Changed) -> Dict[str, Any]:
     try:
         return auto_model_sync.restamp_after_settings_change(db, changed)
     except auto_model_sync.AutoRestampError as exc:
+        resolver.forget()  # the settings were put back
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
@@ -206,15 +254,17 @@ def update_system_setting(
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
     """Update a system setting, recording when and by whom, and answer it as the list does. A secret
-    sent an empty value is left as it is (removing one is the bulk update's ``remove``). A plain ``def``
-    (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may
+    sent an empty value is left as it is (removing one is the bulk update's ``remove``). A row the
+    environment holds is refused unless the value sent is the one it shows (then nothing changes). A plain
+    ``def`` (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may
     trigger, in its threadpool."""
     _require_admin(ctx)
 
     try:
         setting = _setting(db, setting_id)
-        if _keeps_secret(setting, update_data.value):
+        if _keeps_secret(setting, update_data.value) or _held_and_unchanged(setting, update_data.value):
             return _views(db, [setting])[0]
+        _refuse_write(setting.category, setting.key, update_data.value)
         _enforce_setting_policy(setting.category, setting.key, update_data.value)
         old_value = setting.value
         setting.value = update_data.value
@@ -223,6 +273,7 @@ def update_system_setting(
         record_set(setting, resolve_user_pk(db, ctx))
 
         db.commit()
+        resolver.forget(setting.category, setting.key)
         if _moves_auto_default(setting, old_value):
             _restamp_auto_models(db, [(setting, old_value)])
         db.refresh(setting)
@@ -248,6 +299,7 @@ def create_system_setting(
     try:
         if setting_data.category in RESERVED_CATEGORIES:
             raise HTTPException(status_code=400, detail=RESERVED_CATEGORY_MESSAGE)
+        _refuse_write(setting_data.category, setting_data.key, setting_data.value)
         _enforce_setting_policy(setting_data.category, setting_data.key, setting_data.value)
         # Check if setting already exists
         existing = db.query(SystemSetting).filter(
@@ -265,6 +317,7 @@ def create_system_setting(
         record_set(setting, resolve_user_pk(db, ctx))
         db.add(setting)
         db.commit()
+        resolver.forget(setting.category, setting.key)
         db.refresh(setting)
 
         logger.info(f"Created system setting {setting.category}.{setting.key}")
@@ -278,8 +331,9 @@ def create_system_setting(
 
 def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
     """The value ``item`` writes to ``setting``, or None when it leaves the row as it is: a secret sent
-    empty is kept, and a value equal to the stored one is no change. ``remove`` empties a secret; on any
-    other row it is refused (422)."""
+    empty is kept, and the value the row shows (``_shown_value``: the environment's, where it comes from
+    there) is no change. So the stored value sent to a row the environment sets is a change: it is set here.
+    ``remove`` empties a secret; on any other row it is refused (422)."""
     if item.remove:
         if not setting.is_sensitive:
             raise HTTPException(status_code=422, detail=REMOVE_NOT_A_SECRET)
@@ -288,15 +342,18 @@ def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
         return None
     else:
         new_value = item.value
-    return None if new_value == setting.value else new_value
+    if new_value == _shown_value(setting) or _held_and_unchanged(setting, new_value):
+        return None
+    return new_value
 
 
 def _resolve_bulk_changes(
     db: Session,
     updates: List[BulkUpdateItem],
 ) -> List[Tuple[SystemSetting, str]]:
-    """Every row the bulk update changes, with its new value; install policy is checked for each before
-    any row is changed. A row that is missing (or the install's own) is skipped."""
+    """Every row the bulk update changes, with its new value; the environment's hold, each setting's check
+    and install policy are checked for each before any row is changed. A row that is missing (or the
+    install's own) is skipped."""
     changes: List[Tuple[SystemSetting, str]] = []
     for item in updates:
         setting = _settings(db).filter(SystemSetting.id == item.id).first()
@@ -305,6 +362,7 @@ def _resolve_bulk_changes(
             continue
         new_value = _new_value(setting, item)
         if new_value is not None:
+            _refuse_write(setting.category, setting.key, new_value)
             _enforce_setting_policy(setting.category, setting.key, new_value)
             changes.append((setting, new_value))
     return changes
@@ -348,6 +406,7 @@ def bulk_update_settings(
         changed = _apply_bulk_changes(changes, resolve_user_pk(db, ctx) if changes else None)
         if changed:
             db.commit()
+            resolver.forget()
             for setting, _ in changed:
                 db.refresh(setting)
         logger.info("Bulk updated %d system settings", len(changed))
@@ -364,15 +423,33 @@ def bulk_update_settings(
         raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
-def _reset_targets(db: Session, category: Optional[str]) -> List[SystemSetting]:
-    """The rows a reset of ``category`` (every category when None) changes, by category and key: each
-    has a default, is not a secret, and is not at its default already."""
+def _resettable(setting: SystemSetting) -> bool:
+    """A reset changes ``setting`` when it is not a secret, the environment does not hold it, and it is set
+    here or off its default."""
+    if setting.is_sensitive or resolver.write_refusal(setting.category, setting.key) is not None:
+        return False
+    return setting.set_at is not None or (setting.value or "") != setting.default_value
+
+
+def _reset_targets(db: Session, category: Optional[str], key: Optional[str] = None) -> List[SystemSetting]:
+    """The rows a reset changes, by category and key: of ``category`` (every category when None), or the
+    one row ``key`` names in it. Each has a default and is ``_resettable``."""
     query = _settings(db)
     if category:
         query = query.filter(SystemSetting.category == category)
+    if key:
+        query = query.filter(SystemSetting.key == key)
     rows = query.filter(SystemSetting.default_value.isnot(None)).all()
-    targets = [s for s in rows if not s.is_sensitive and (s.value or "") != s.default_value]
-    return sorted(targets, key=lambda s: (s.category, s.key))
+    return sorted([s for s in rows if _resettable(s)], key=lambda s: (s.category, s.key))
+
+
+def _reset_scope(category: Optional[str], key: Optional[str]) -> None:
+    """A reset of one row names its category too, and is refused when the environment holds the row."""
+    if key is None:
+        return
+    if not category:
+        raise HTTPException(status_code=422, detail=KEY_WITHOUT_CATEGORY)
+    _refuse_write(category, key)
 
 
 def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
@@ -399,15 +476,21 @@ def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
 @router.get("/reset-preview", response_model=ResetPreview, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def preview_reset(
     category: Optional[str] = None,
+    key: Optional[str] = None,
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """The rows ``POST /reset-to-defaults`` with the same ``category`` would change, each with its value
-    now and its default; nothing is changed. A secret, and a row already at its default, is never listed.
-    Who may reset may ask (a plain ``def``, as update_system_setting)."""
+    """The rows ``POST /reset-to-defaults`` with the same ``category`` (and ``key``) would change, each with
+    its value now and its default; nothing is changed. A secret, a row the environment holds, and a row at
+    its default and not set here, is never listed. Who may reset may ask (a plain ``def``, as
+    update_system_setting)."""
     _require_admin(ctx)
     try:
-        return ResetPreview(changes=[ResetChange.model_validate(s) for s in _reset_targets(db, category)])
+        if key is not None and not category:
+            raise HTTPException(status_code=422, detail=KEY_WITHOUT_CATEGORY)
+        return ResetPreview(changes=[ResetChange.model_validate(s) for s in _reset_targets(db, category, key)])
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Failed to preview a reset of system settings")
         raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
@@ -416,11 +499,14 @@ def preview_reset(
 @router.post("/reset-to-defaults", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def reset_settings_to_defaults(
     category: Optional[str] = None,
+    key: Optional[str] = None,
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Return the rows of ``category`` (every category when none is given) to their defaults: the rows
-    ``GET /reset-preview`` lists. A secret is never reset and a row at its default is not touched. Each
+    """Return the rows of ``category`` (every category when none is given), or the one row ``key`` names in
+    ``category`` (the screen's per-row Reset), to their defaults: the rows ``GET /reset-preview`` lists. The
+    setting then takes the environment's value where the environment sets it, else the default. A secret is
+    never reset; a row the environment holds is skipped, and a reset of that one row is refused (409). Each
     row changed loses its ``set_at`` and ``set_by`` and gets one audit record. Answers
     ``{message, settings}``, ``settings`` being the rows changed as the list answers them. A reset that
     moves the platform default for Auto restamps the Auto rows on it, as an update does (a plain
@@ -428,7 +514,8 @@ def reset_settings_to_defaults(
     _require_admin(ctx)
 
     try:
-        targets = _reset_targets(db, category)
+        _reset_scope(category, key)
+        targets = _reset_targets(db, category, key)
         for setting in targets:
             _enforce_setting_policy(setting.category, setting.key, setting.default_value)
 
@@ -437,6 +524,7 @@ def reset_settings_to_defaults(
             setting.value = setting.default_value
             clear_set(setting)
         db.commit()
+        resolver.forget()
 
         logger.info("Reset %d settings to defaults", len(targets))
         response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}

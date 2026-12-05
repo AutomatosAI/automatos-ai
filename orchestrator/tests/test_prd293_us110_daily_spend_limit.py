@@ -1,13 +1,15 @@
 """PRD-293 US-110: no install is stopped by a daily spend limit nobody set.
 
-* The guard reads ``llm_cost_audit.spend_ceiling_usd``, then ``SPEND_CEILING_USD``, and nothing else.
-  With nothing set there is no limit and nothing is stopped; a value on the row stops at that value;
-  the environment's value applies when the row holds none; ``daily_budget_alert_usd`` is never read.
+* The guard reads ``llm_cost_audit.spend_ceiling_usd`` through the settings resolver, in PRD-293 D24's
+  order: a value set here, then ``SPEND_CEILING_USD``, and nothing else. With nothing set there is no
+  limit and nothing is stopped; a value set here stops at that value; the environment's value applies
+  when none is set here; ``daily_budget_alert_usd`` is never read.
 * The seed holds ``spend_ceiling_usd`` with no limit and no ``daily_budget_alert_usd``.
 * ``GET /api/kpi/daily-spend`` answers a system admin with the limit in force, where it comes from,
   the workspace's spend so far in the spend day and when that day ends; it refuses everyone else.
 
-PURE: no database (the settings read, the ledger and the database are stand-ins).
+PURE: no database (the resolver, the ledger and the database are stand-ins; the guard's reads of real
+rows are in ``test_prd293_us202_limits``).
 """
 from __future__ import annotations
 
@@ -16,9 +18,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import core.llm.manager as llm_manager
 import core.seeds.seed_system_settings as seed_module
 from config import config
+from core.settings_register import resolver
 from core.auth.super_admin import SYSTEM_ADMIN_ONLY
 from services import credit_watch, daily_spend_guard
 from services.daily_spend_guard import SOURCE_ENVIRONMENT, SOURCE_SETTING, SpendLimit
@@ -41,16 +43,22 @@ SPENT = 30.0
 
 @pytest.fixture
 def settings(monkeypatch) -> SimpleNamespace:
-    """The install's stored settings (empty: nothing set) and every key the guard asks for;
-    the environment's limit is unset and today's spend is ``SPENT``."""
+    """The values set here (``stored``, empty: nothing set) and every key the guard asks the resolver
+    for; the environment's limit is unset and today's spend is ``SPENT``. The resolver answers as its
+    contract says: a value set here, else the environment's value the reader passes."""
     stored: dict = {}
     asked: list = []
 
-    def _get(category, key, default=None):
+    def _value(category, key, env_value, default):
         asked.append((category, key))
-        return stored.get((category, key), default)
+        return stored.get((category, key), env_value)
 
-    monkeypatch.setattr(llm_manager, "get_system_setting", _get)
+    def _source(category, key):
+        asked.append((category, key))
+        return resolver.SOURCE_HERE if (category, key) in stored else resolver.SOURCE_DEFAULT
+
+    monkeypatch.setattr(resolver, "setting_value", _value)
+    monkeypatch.setattr(resolver, "source_of", _source)
     monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
     monkeypatch.setattr(daily_spend_guard, "spent_today_usd", lambda db, workspace_id: SPENT)
     monkeypatch.setattr(credit_watch, "_schedule_check", lambda workspace_id: None)
@@ -108,13 +116,20 @@ def test_a_row_that_is_not_a_number_leaves_the_limit_to_the_environment(settings
     assert _refused() is False
 
 
-def test_a_failed_read_stops_nothing(settings, monkeypatch):
-    def _fails(*_args, **_kwargs):
+def test_a_failed_read_stops_nothing(monkeypatch):
+    def _fails():
         raise RuntimeError("the database is away")
 
-    monkeypatch.setattr(llm_manager, "get_system_setting", _fails)
-    assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
-    assert _refused() is False
+    monkeypatch.setattr(resolver, "_session_scope", _fails)
+    monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
+    monkeypatch.setattr(daily_spend_guard, "spent_today_usd", lambda db, workspace_id: SPENT)
+    monkeypatch.setattr(credit_watch, "_schedule_check", lambda workspace_id: None)
+    resolver.forget()
+    try:
+        assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
+        assert _refused() is False
+    finally:
+        resolver.forget()
 
 
 def test_the_old_alert_row_is_never_read(settings):

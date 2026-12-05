@@ -472,6 +472,27 @@ def setup_logging(
     return root
 
 
+def apply_log_level(level: str) -> bool:
+    """Put the root logger and each of its handlers at ``level`` (a level name, any case), and change nothing else.
+
+    The format, the formatters, uvicorn's loggers and the floors ``setup_logging`` gave the HTTP
+    libraries and the credential loggers stay as they are. A name logging cannot use is refused:
+    one warning (never the value), the level stays as it was, and the answer is False.
+    """
+    name = level.strip().upper() if isinstance(level, str) else ""
+    value = log_settings.LOG_LEVELS.get(name)
+    if value is None:
+        logging.getLogger(__name__).warning(
+            "The log level was not changed: it must be one of %s.", ", ".join(log_settings.LOG_LEVELS))
+        return False
+    root = logging.getLogger()
+    root.setLevel(value)
+    for handler in root.handlers:
+        handler.setLevel(value)
+    logging.getLogger(__name__).info("The log level is now %s.", name)
+    return True
+
+
 # ─────────────────────────────────────────────
 # Middleware Helper
 # ─────────────────────────────────────────────

@@ -120,13 +120,24 @@ The configuration of Automatos AI centers on system settings stored in the datab
 - Supports typed values with validation hints.
 - Settings support default values and flags for required or sensitive inputs.
 
-### 5.2 System Settings Seed (`orchestrator/core/seeds/seed_system_settings.py`)
+### 5.2 System Settings Seed and the settings register
 
-- Seeds default system settings without overwriting user-set values.
-- Settings cover comprehensive LLM tier configurations (e.g., provider, model, temperature, max tokens) for Auto and System tiers.
-- Also includes general environment and deployment settings.
-  
-These seeds ensure a consistent out-of-the-box operational posture while enabling secure and flexible overrides locally or per workspace.
+Every setting has one entry in the settings register, `orchestrator/core/settings_register/` (PRD-293 §4.8). The entries are split by Settings section over its modules (`models_tiers.py`, `models_embeddings.py`, `models_advanced.py`, `auto.py`, `limits.py`, `logging_entries.py`, `install_rows.py`, `workspace.py`). An entry says:
+
+- where the setting lives: a `system_settings` category and key, or category `workspace` and the path in a workspace's settings, such as `orchestrator.heartbeat.enabled`;
+- the Settings section that draws it (one of the 24 in `sections.py`), its label, and whether it sits in the section's folded Advanced card;
+- who may change it: `operator`, `manager`, `person`, or `environment` (never on a screen);
+- the files that read it, its default, whether it is a secret (a secret names no default), and the environment variable that can also set it.
+
+The seed, `orchestrator/core/seeds/seed_system_settings.py`, writes one `system_settings` row for each entry that carries `seed` (the row's type, description, whether required, and validation), and nothing else. A new row starts at its default; a later boot updates a row's default, description, validation and flags, never its value, except where an install's model lock refuses the value (PRD-284). The Voice, Socials and Composio rows are seeded by their own Alembic revisions; their entries carry no `seed`.
+
+**To add a setting:**
+
+1. Add its entry to the module of its section, with `seed` (built with `seed_fields`) when the seed should create its row. Name every file that reads it; each must contain the key as text.
+2. Name an environment variable only when the reader lets that variable apply over a row nobody set (PRD-293 D24); the settings resolver reads it in that order.
+3. Regenerate the dump: `cd orchestrator && python -m scripts.dump_settings_register`, and commit `orchestrator/reports/settings-register.json` with the change.
+
+CI fails when a seeded row has no entry, when a reader file does not contain its key, when the committed dump differs from the register, when a section is not one of the 24, when two entries share a category and key, or when a secret names a default (`orchestrator/tests/test_prd293_us306_register.py`).
 
 ---
 
