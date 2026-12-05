@@ -7,12 +7,11 @@
  *   updating, the default);
  * - Pause suggestions, the person's own, is on Notifications (US-113);
  * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models
- *   and Voice (./install-bodies.tsx) and on Socials (drawn by that section); Automatos Cloud is Cloud sync;
+ *   (./install-bodies.tsx) and on Voice and Socials (each drawn by its section); Automatos Cloud is Cloud sync;
  *   the version line is About, and Profile shows it too.
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import { ChannelsSettingsTab } from '@/components/settings/ChannelsSettingsTab'
 import { CredentialsTab } from '@/components/settings/CredentialsTab'
 import { ModelsTab } from '@/components/settings/models/models-tab'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
@@ -21,6 +20,8 @@ import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-k
 import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
 import { BlockedActionsSection } from '@/components/settings/sections/blocked-actions/blocked-actions-section'
+import { ChannelsHeadAction } from '@/components/settings/sections/channels/channels-head-action'
+import { ChannelsSection } from '@/components/settings/sections/channels/channels-section'
 import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/cloud-sync-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
@@ -31,15 +32,15 @@ import { SessionModeSection } from '@/components/settings/sections/session-mode/
 import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
 import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
 import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
+import { VoiceSection } from '@/components/settings/sections/voice/voice-section'
 import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
 import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
 import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
-import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLiveCard'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import { LimitsBody, LoggingBody, ModelsInstallCard, VoiceInstallCard } from './install-bodies'
+import { LimitsBody, LoggingBody, ModelsInstallCard } from './install-bodies'
 
 export interface SectionBodyProps {
   /** The install's operator, who also gets the section's card "For the whole install". */
@@ -69,15 +70,6 @@ function ModelsBody({ isOperator }: SectionBodyProps) {
   )
 }
 
-function VoiceBody({ isOperator }: SectionBodyProps) {
-  return (
-    <div className={STACK}>
-      <WorkspaceVoiceLiveCard />
-      {isOperator && <VoiceInstallCard />}
-    </div>
-  )
-}
-
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
   notifications: NotificationsSection,
@@ -88,9 +80,9 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   modules: ModulesSection,
   themes: ThemesSection,
   billing: BillingSection,
-  channels: ChannelsSettingsTab,
+  channels: ChannelsSection,
   credentials: CredentialsTab,
-  voice: VoiceBody,
+  voice: VoiceSection,
   socials: SocialsSection,
   'api-keys': ApiKeysSection,
   webhooks: WebhooksSection,
@@ -110,12 +102,13 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'socials',
-  'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
+  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'channels', 'voice',
+  'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
 const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {
+  channels: ChannelsHeadAction,
   'api-keys': ApiKeysHeadAction,
 }
 

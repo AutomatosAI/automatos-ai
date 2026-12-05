@@ -6,8 +6,8 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md](docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md)
-- [frontend/components/settings/ChannelsSettingsTab.tsx](frontend/components/settings/ChannelsSettingsTab.tsx)
-- [frontend/components/settings/__tests__/channels-settings-local.test.ts](frontend/components/settings/__tests__/channels-settings-local.test.ts)
+- [frontend/components/settings/sections/channels/channels-section.tsx](frontend/components/settings/sections/channels/channels-section.tsx)
+- [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts](frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts)
 - [orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py](orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py)
 - [orchestrator/api/channels.py](orchestrator/api/channels.py)
 - [orchestrator/api/heartbeat.py](orchestrator/api/heartbeat.py)
@@ -218,10 +218,10 @@ The API imports `ConnectivityMode`, `DriverNotConfigured`, `UnknownPlatform`, `V
 
 `_webhook_url_for()` reads the workspace’s `webhook_key` and builds a URL using the configured public API host and the `/api/webhooks/ws/{key}` path. It returns `None` if no key is provisioned. [orchestrator/api/channels.py:48-78]()
 
-The settings UI draws one card per platform `GET /api/channels/platforms` serves (Discord, Slack, Telegram, Webhook URL and WhatsApp today), with the fields and modes each driver declares. A stored channel whose platform has no driver is listed apart as no longer available and can be removed. [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts](), [frontend/components/settings/channels/unavailable-channels.tsx]()
+Settings → Channels draws the platforms `GET /api/channels/platforms` serves (Discord, Slack, Telegram, Webhook URL and WhatsApp today): each with a stored channel under Connected, each without under Available, its connect form from the fields and modes its driver declares. A stored channel whose platform has no driver is listed apart as no longer available and can be removed. [frontend/components/settings/sections/channels/channels-section.tsx](), [frontend/components/settings/sections/channels/use-channels.ts](), [frontend/components/settings/sections/channels/channel-list.tsx]()
 
-The UI offers a choice of mode for a platform whose driver declares more than one (Telegram: webhook and polling). Its `defaultModeFor()` helper selects polling for local installations when the platform can poll and otherwise the driver's default mode; `needsPublicUrlLocally()` identifies local platforms that cannot poll. [frontend/components/settings/channels/channel-platforms.ts]()
+The UI offers a choice of mode for a platform whose driver declares more than one (Telegram: webhook and polling). Its `defaultModeFor()` helper selects polling for local installations when the platform can poll and otherwise the driver's default mode; `needsPublicUrlLocally()` identifies local platforms that cannot poll. [frontend/components/settings/sections/channels/channel-platforms.ts]()
 
-Sources: [orchestrator/api/channels.py:5-10](), [orchestrator/api/channels.py:29-51](), [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](), [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/channel-platforms.ts]()
+Sources: [orchestrator/api/channels.py:5-10](), [orchestrator/api/channels.py:29-51](), [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](), [frontend/components/settings/sections/channels/channels-section.tsx](), [frontend/components/settings/sections/channels/channel-platforms.ts]()
 
 ---

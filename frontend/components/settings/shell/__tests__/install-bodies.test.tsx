@@ -25,7 +25,6 @@ interface StubProps {
 
 vi.mock('@/components/settings/APIRateLimitingSettingsTab', () => ({ default: (props: StubProps) => stub('limits', props) }))
 vi.mock('@/components/settings/SystemLoggingSettingsTab', () => ({ default: (props: StubProps) => stub('logging', props) }))
-vi.mock('@/components/settings/VoiceLiveArmingTab', () => ({ default: (props: StubProps) => stub('voice', props) }))
 vi.mock('@/components/settings/BackendAPIKeysSettingsTab', () => ({ default: () => <div data-testid="tab-provider-keys" /> }))
 vi.mock('@/components/settings/LLMModelsSettingsTab', () => ({
   default: ({ systemSettings, embeddingsSettings }: { systemSettings: { key: string }[]; embeddingsSettings: { key: string }[] }) => (
@@ -49,7 +48,6 @@ import {
   LimitsBody,
   LoggingBody,
   ModelsInstallCard,
-  VoiceInstallCard,
 } from '../install-bodies'
 
 function row(id: number, category: string, key: string, value: string | null, defaultValue: string | null = null) {
@@ -69,7 +67,6 @@ const CATEGORIES = [
   { category: 'system_logging', total_count: 1, settings: [row(4, 'system_logging', 'log_level', 'info')] },
   { category: 'system_llm', total_count: 1, settings: [row(6, 'system_llm', 'default_model', 'm')] },
   { category: 'embeddings', total_count: 1, settings: [row(7, 'embeddings', 'embedding_model', 'e')] },
-  { category: 'voice', total_count: 1, settings: [row(8, 'voice', 'voice_live', 'off')] },
 ]
 
 beforeEach(() => {
@@ -164,15 +161,5 @@ describe('the install cards on workspace sections (§4.9)', () => {
     const card = screen.getByRole('region', { name: 'For the whole install' })
     expect(await within(card).findByTestId('tab-system-models')).toHaveTextContent('default_model,embedding_model')
     expect(within(card).getByTestId('tab-provider-keys')).toBeInTheDocument()
-  })
-
-  it.each([
-    ['Voice', VoiceInstallCard, 'tab-voice', 'voice_live'],
-  ] as const)("%s's card holds the install's own rows", async (_name, Card, testId, keys) => {
-    render(<Card />)
-
-    const card = screen.getByTestId('settings-install-card')
-    expect(card).toHaveAccessibleName('For the whole install')
-    expect(await within(card).findByTestId(testId)).toHaveTextContent(keys)
   })
 })

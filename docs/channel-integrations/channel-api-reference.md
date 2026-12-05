@@ -6,8 +6,8 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md](docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md)
-- [frontend/components/settings/ChannelsSettingsTab.tsx](frontend/components/settings/ChannelsSettingsTab.tsx)
-- [frontend/components/settings/__tests__/channels-settings-local.test.ts](frontend/components/settings/__tests__/channels-settings-local.test.ts)
+- [frontend/components/settings/sections/channels/channels-section.tsx](frontend/components/settings/sections/channels/channels-section.tsx)
+- [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts](frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts)
 - [orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py](orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py)
 - [orchestrator/api/channels.py](orchestrator/api/channels.py)
 - [orchestrator/api/heartbeat.py](orchestrator/api/heartbeat.py)
@@ -54,7 +54,7 @@ graph TB
     end
 
     subgraph "CodeEntitySpace"
-        ChannelsSettingsTab["ChannelsSettingsTab"]
+        ChannelsSection["ChannelsSection"]
         ApiRouter["APIRouter /api/channels"]
         list_channels["list_channels"]
         ChannelConnection["ChannelConnection"]
@@ -64,9 +64,9 @@ graph TB
         VerifyResult["VerifyResult"]
     end
 
-    UserChannels --> ChannelsSettingsTab
-    SettingsUI --> ChannelsSettingsTab
-    ChannelsSettingsTab --> ApiRouter
+    UserChannels --> ChannelsSection
+    SettingsUI --> ChannelsSection
+    ChannelsSection --> ApiRouter
     ApiRouter --> list_channels
     list_channels --> ChannelConnection
     list_channels --> is_running
@@ -76,9 +76,9 @@ graph TB
     ApiRouter --> DriverRegistry
 ```
 
-The diagram maps the UI component and the API router to the specific handler and runtime/model entities named in the provided files. The driver registry imports include `get_driver`, `list_platforms`, and `VerifyResult`; the provided excerpt does not show the remaining route handlers or their call sites [frontend/components/settings/ChannelsSettingsTab.tsx:176-181](), [orchestrator/api/channels.py:29-46](), [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187](), [orchestrator/core/models/channels.py:19-45]().
+The diagram maps the UI component and the API router to the specific handler and runtime/model entities named in the provided files. The driver registry imports include `get_driver`, `list_platforms`, and `VerifyResult`; the provided excerpt does not show the remaining route handlers or their call sites [frontend/components/settings/sections/channels/use-channels.ts](), [orchestrator/api/channels.py:29-46](), [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187](), [orchestrator/core/models/channels.py:19-45]().
 
-Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:176-181](), [orchestrator/api/channels.py:29-46](), [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187](), [orchestrator/core/models/channels.py:19-45]()
+Sources: [frontend/components/settings/sections/channels/use-channels.ts](), [orchestrator/api/channels.py:29-46](), [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187](), [orchestrator/core/models/channels.py:19-45]()
 
 ---
 
@@ -130,7 +130,7 @@ Sources: [orchestrator/core/models/channels.py:19-45]()
 
 ### Connectable platforms and their fields
 
-The channel drivers are the one list of platforms a channel can be connected to. `GET /api/channels/platforms` answers one entry per registered driver: `platform`, `display_name`, `modes`, `default_mode`, `required_config` and `optional_config` (each field a `key`, `label` and `placeholder`). Connecting (`POST /api/channels`) refuses a platform with no driver and any field its driver requires that is left empty, before a row is written [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](). The Settings → Channels tab draws one card per entry, its fields from the entry, and its mode choice from `modes` [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts]().
+The channel drivers are the one list of platforms a channel can be connected to. `GET /api/channels/platforms` answers one entry per registered driver: `platform`, `display_name`, `modes`, `default_mode`, `required_config` and `optional_config` (each field a `key`, `label` and `placeholder`). Connecting (`POST /api/channels`) refuses a platform with no driver and any field its driver requires that is left empty, before a row is written [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](). Settings → Channels lists each entry with no stored channel under Available; its connect form takes its fields from the entry and its mode choice from `modes` [frontend/components/settings/sections/channels/channel-list.tsx](), [frontend/components/settings/sections/channels/connect-fields.tsx]().
 
 | Platform | Name shown | Required fields | Optional fields | Modes |
 |---|---|---|---|---|
@@ -140,7 +140,7 @@ The channel drivers are the one list of platforms a channel can be connected to.
 | `webhook` | Webhook URL | `webhook_url` | none | webhook |
 | `whatsapp` | WhatsApp | `phone_number_id`, `access_token` | `verify_token` | webhook |
 
-A stored channel whose platform has no driver is still returned by `GET /api/channels`. The tab lists it under "Connected channels no longer available", says so in words, and offers Remove (`DELETE /api/channels/{id}`); nothing deletes it unasked [frontend/components/settings/channels/unavailable-channels.tsx]().
+A stored channel whose platform has no driver is still returned by `GET /api/channels`. Settings → Channels lists it under "No longer available", says so in words, and offers Remove (`DELETE /api/channels/{id}`, after one question); nothing deletes it unasked [frontend/components/settings/sections/channels/channel-list.tsx]().
 
 Sources: [orchestrator/channels/drivers/__init__.py](), [orchestrator/channels/drivers/base.py:99-112](), [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605]()
 
@@ -190,13 +190,15 @@ Sources: [orchestrator/api/channels.py:95-148](), [orchestrator/channels/manager
 
 ---
 
-## 6. Channels settings tab
+## 6. Settings → Channels
 
-`ChannelsSettingsTab` is the React settings component. It reads the served platforms and the workspace's stored channels through `useChannelPlatforms` and `useConnectedChannels`, and connects, removes and tests through `useChannelActions` [frontend/components/settings/channels/use-channels.ts](). It draws one card per served platform, its form from the platform's `required_config` and `optional_config`; a failed read of either list shows "Channels could not be loaded." with Retry, never an empty screen [frontend/components/settings/ChannelsSettingsTab.tsx]().
+`ChannelsSection` (`/settings/channels`, PRD-293 US-407) is the Settings section. It reads the served platforms and the workspace's stored channels through `useChannelPlatforms` and `useConnectedChannels`, and connects, removes and tests through `useChannelActions` [frontend/components/settings/sections/channels/use-channels.ts](). It draws the list shape: **Connected** (each stored channel on a served platform: the account it is connected as, its state, Test and Disconnect), **Available** (each served platform with no channel, and Connect) and **No longer available** (above). A failed read of either list shows the failed card with Retry, never an empty list [frontend/components/settings/sections/channels/channels-section.tsx]().
 
-A platform whose driver declares more than one mode gets a mode choice (Telegram: webhook and polling). `defaultModeFor()` selects polling in the local edition when the platform can poll and otherwise the driver's default mode. `needsPublicUrlLocally()` says whether the local edition needs a public URL for a platform that cannot poll [frontend/components/settings/channels/channel-platforms.ts]().
+`?open=<id>` opens one in place: a stored channel by its id (its Connection card: each required field as a secret row, "Set" with when and by whom, never its value; its mode; its webhook address with Copy; its last error; and in the side column its facts, last Test and what uses it), or a served platform by its id (its connect form, `POST /api/channels`; on success the new channel opens). An id the workspace lacks shows the list with a line saying so. Workspace owners and admins act; editors and viewers read every value as text with no control [frontend/components/settings/sections/channels/channel-open.tsx](), [frontend/components/settings/sections/channels/connect-open.tsx]().
 
-Sources: [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts](), [frontend/components/settings/channels/channel-platforms.ts]()
+A platform whose driver declares more than one mode gets a mode choice (Telegram: webhook and polling). `defaultModeFor()` selects polling in the local edition when the platform can poll and otherwise the driver's default mode. `needsPublicUrlLocally()` says whether the local edition needs a public URL for a platform that cannot poll [frontend/components/settings/sections/channels/channel-platforms.ts]().
+
+Sources: [frontend/components/settings/sections/channels/channels-section.tsx](), [frontend/components/settings/sections/channels/use-channels.ts](), [frontend/components/settings/sections/channels/channel-platforms.ts]()
 
 ---
 

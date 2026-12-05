@@ -1,0 +1,65 @@
+'use client'
+
+/**
+ * PRD-293 US-408 — the agent id on the operator's card: not a secret, so its value is shown in a text field and
+ * saved with the section's one Save (the frame's Save bar and leave question). Only a changed value is a change;
+ * Save sends the agent id alone, a refusal keeps the edit, Discard puts the saved value back.
+ */
+import { useState } from 'react'
+
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { SettingRow } from '@/components/settings/parts/setting-row'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { cn } from '@/lib/utils'
+import { AGENT_ID_HELP, AGENT_ID_LABEL, INSTALL_AREA_ID, lastSetLine } from './copy'
+
+const AGENT_ID_PART_ID = 'voice-agent-id'
+const INPUT_CLASS =
+  'h-9 w-[220px] max-w-full rounded-lg border border-input bg-card px-2.5 font-mono text-[13.5px] text-foreground'
+
+export interface AgentIdRowProps {
+  /** The agent id as read; empty when none is saved. */
+  readonly saved: string
+  readonly setAt: string | null
+  readonly setBy: string | null
+  /** Saves the agent id; rejects when refused. */
+  readonly onSave: (value: string) => Promise<void>
+}
+
+export function AgentIdRow({ saved, setAt, setBy, onSave }: AgentIdRowProps) {
+  /** The text typed since the last save; null when nothing was typed. */
+  const [typed, setTyped] = useState<string | null>(null)
+  const dirty = typed !== null && typed.trim() !== saved
+  useDraftPart({
+    id: AGENT_ID_PART_ID,
+    area: INSTALL_AREA_ID,
+    label: AGENT_ID_LABEL,
+    dirty,
+    save: async () => {
+      if (typed === null) return
+      await onSave(typed.trim())
+      setTyped(null)
+    },
+    discard: () => setTyped(null),
+  })
+  const when = lastSetLine(setAt, setBy)
+  return (
+    <SettingRow
+      label={AGENT_ID_LABEL}
+      help={when ? <>{AGENT_ID_HELP} <span className="block">{when}</span></> : AGENT_ID_HELP}
+      testId="voice-agent-id"
+      control={(ids) => (
+        <input
+          id={ids.controlId}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby={ids.helpId}
+          value={typed ?? saved}
+          onChange={(event) => setTyped(event.target.value)}
+          className={cn(INPUT_CLASS, FOCUS_RING, TOUCH_TARGET)}
+        />
+      )}
+    />
+  )
+}

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-293 US-112: the data behind Settings → Channels.
+ * PRD-293 US-112, US-407: the data behind Settings → Channels.
  *
  * - `useChannelPlatforms`: the server's one list of connectable platforms (`GET /api/channels/platforms`).
  * - `useConnectedChannels`: the workspace's stored channels (`GET /api/channels`), including any
@@ -21,7 +21,7 @@ import {
   type ConnectChannelAnswer,
   type ConnectChannelRequest,
   type ConnectedChannel,
-} from './channel-types'
+} from '@/components/settings/channels/channel-types'
 
 const CHANNEL_PLATFORMS_KEY = ['channel-platforms'] as const
 const CONNECTED_CHANNELS_ROOT = ['connected-channels'] as const
