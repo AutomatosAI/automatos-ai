@@ -31,11 +31,9 @@ CUSTOM_MODE = "custom"
 THINKING_LEVEL = "thinking_level"
 # The fields a save also writes to the Auto agent's configuration, and GET reads back.
 AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", THINKING_LEVEL)
-# The Auto agent's model_config keys a save writes from the payload's llm.
-LLM_KEYS = (
-    "provider", "model_id", "temperature", "max_tokens", "top_p", "frequency_penalty",
-    "presence_penalty", "fallback_model_id",
-)
+# The Auto agent's model_config keys a save writes from the payload's llm. A key the payload carries beyond
+# them (top P and the penalties among them: PRD-293 D18) is dropped, and the block GET returns leaves it out.
+LLM_KEYS = ("provider", "model_id", "temperature", "max_tokens", "fallback_model_id")
 # The route keys: a save that names no model leaves both as stored.
 ROUTE_KEYS = ("provider", "model_id")
 
@@ -55,9 +53,6 @@ def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
         "model_id": mc.get("model_id", DEFAULT_LLM_MODEL),
         "temperature": mc.get("temperature", 0.7),
         "max_tokens": mc.get("max_tokens", 4000),
-        "top_p": mc.get("top_p", 1.0),
-        "frequency_penalty": mc.get("frequency_penalty", 0.0),
-        "presence_penalty": mc.get("presence_penalty", 0.0),
         "fallback_model_id": mc.get("fallback_model_id"),
         FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }

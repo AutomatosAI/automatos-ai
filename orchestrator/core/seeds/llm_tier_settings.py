@@ -45,7 +45,8 @@ def tier_route_settings(category: str, defaults: dict) -> list[dict]:
 
 
 def tier_sampling_settings(category: str, defaults: dict) -> list[dict]:
-    """Temperature, reply length and nucleus sampling."""
+    """Temperature and reply length. A request carries no top P or penalty from a tier: each model
+    uses its provider's own default for them (PRD-293 D18)."""
     return [
         {
             "category": category,
@@ -74,50 +75,7 @@ def tier_sampling_settings(category: str, defaults: dict) -> list[dict]:
             "is_required": False,
             "validation_rules": {"min": 256, "max": 32000},
         },
-        {
-            "category": category,
-            "key": "top_p",
-            "default_value": defaults["top_p"],
-            "value_type": "number",
-            "description": (
-                "Nucleus sampling — narrows the LLM's word choices to the top "
-                "fraction of the probability mass. 1.0 = no narrowing. Most "
-                "users leave this at 1.0."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": 0.0, "max": 1.0, "step": 0.05},
-        },
     ]
 
 
-def tier_penalty_settings(category: str, defaults: dict) -> list[dict]:
-    """Repetition and novelty penalties."""
-    return [
-        {
-            "category": category,
-            "key": "frequency_penalty",
-            "default_value": defaults["frequency_penalty"],
-            "value_type": "number",
-            "description": (
-                "Discourages the LLM from repeating the same words. Positive "
-                "values reduce repetition; 0 is neutral. Most users leave at 0."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": -2.0, "max": 2.0, "step": 0.1},
-        },
-        {
-            "category": category,
-            "key": "presence_penalty",
-            "default_value": defaults["presence_penalty"],
-            "value_type": "number",
-            "description": (
-                "Encourages the LLM to bring up new topics. Positive values push "
-                "for novelty; 0 is neutral. Most users leave at 0."
-            ),
-            "is_required": False,
-            "validation_rules": {"min": -2.0, "max": 2.0, "step": 0.1},
-        },
-    ]
-
-
-__all__ = ["tier_penalty_settings", "tier_route_settings", "tier_sampling_settings"]
+__all__ = ["tier_route_settings", "tier_sampling_settings"]

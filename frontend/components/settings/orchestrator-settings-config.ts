@@ -6,15 +6,17 @@
  */
 
 import { getDefaultModelConfig } from '@/lib/llm-defaults'
+import type { ModelRoute } from '@/lib/llm-defaults'
 
+/**
+ * Auto's LLM block. It has no top P or penalties (PRD-293 D18): Auto's requests use the provider's own
+ * defaults for them, and the save route drops them if sent.
+ */
 export interface LLMConfig {
   provider: string
   model_id: string
   temperature: number
   max_tokens: number
-  top_p: number
-  frequency_penalty: number
-  presence_penalty: number
   /** Read only: Auto's row follows the install's default model (PRD-287 US-303). A save ignores it. */
   follows_install_default?: boolean
 }
@@ -133,10 +135,16 @@ export function harnessModeOption(mode?: string) {
   return HARNESS_MODE_OPTIONS.find((option) => option.value === mode) ?? HARNESS_MODE_OPTIONS[0]
 }
 
+/** Auto's output budget when nothing is stored. */
+const AUTO_MAX_TOKENS = 4000
+
 /** The LLM block an edit starts from when the config has none yet. */
-export const EMPTY_LLM_CONFIG: LLMConfig = {
-  provider: '', model_id: '', temperature: 0.7, max_tokens: 4000, top_p: 1.0, frequency_penalty: 0.0,
-  presence_penalty: 0.0,
+export const EMPTY_LLM_CONFIG: LLMConfig = { provider: '', model_id: '', temperature: 0.7, max_tokens: AUTO_MAX_TOKENS }
+
+/** Auto's LLM block on `route` (else the cached platform default), with the default temperature and budget. */
+export function autoLLMDefaults(route?: ModelRoute): LLMConfig {
+  const { provider, model_id, temperature } = getDefaultModelConfig(route)
+  return { provider, model_id, temperature, max_tokens: AUTO_MAX_TOKENS }
 }
 
 /** The config the tab shows when the orchestrator endpoint cannot be read. */
@@ -157,10 +165,7 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
       checklist: '- Check agent health status\n- Review pending webhook failures\n- Summarize today\'s activity',
       notification_channel: 'in_app',
     },
-    llm: {
-      ...getDefaultModelConfig(),
-      max_tokens: 4000,
-    },
+    llm: autoLLMDefaults(),
     harness: {
       schedule: 'weekly',
       mode: DEFAULT_HARNESS_MODE,

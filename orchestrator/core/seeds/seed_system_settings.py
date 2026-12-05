@@ -34,11 +34,7 @@ from core.seeds.install_policy_seed import (
     reconciled_value_if_disallowed,
 )
 from core.seeds.llm_tier_route import on_the_default_route
-from core.seeds.llm_tier_settings import (
-    tier_penalty_settings,
-    tier_route_settings,
-    tier_sampling_settings,
-)
+from core.seeds.llm_tier_settings import tier_route_settings, tier_sampling_settings
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +57,6 @@ def _llm_tier_settings(category: str, defaults: dict) -> list[dict]:
     return [
         *tier_route_settings(category, defaults),
         *tier_sampling_settings(category, defaults),
-        *tier_penalty_settings(category, defaults),
     ]
 
 
@@ -122,9 +117,6 @@ def seed_system_settings(db: Session):
         defaults={
             "temperature": "0.7",
             "max_tokens": "8000",
-            "top_p": "1.0",
-            "frequency_penalty": "0.0",
-            "presence_penalty": "0.0",
         },
     ))
 
@@ -150,9 +142,6 @@ def seed_system_settings(db: Session):
         defaults={
             "temperature": "0.3",  # lower than Auto — internal tasks favor consistency
             "max_tokens": "8000",
-            "top_p": "1.0",
-            "frequency_penalty": "0.0",
-            "presence_penalty": "0.0",
         },
     ))
 

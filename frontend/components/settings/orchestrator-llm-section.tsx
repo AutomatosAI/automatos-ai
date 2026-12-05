@@ -1,11 +1,12 @@
 /**
  * Settings > Orchestrator, section 1: LLM Configuration (PRD-55) — Auto's model, thinking level,
- * sampling and the advanced sampling settings of the orchestrator (the Auto agent). Moved out
- * of SystemLLMSettingsTab.tsx (PRD-263 PR-1E-a) so each part fits the component length rule.
+ * temperature and max tokens (the Auto agent). Moved out of SystemLLMSettingsTab.tsx (PRD-263
+ * PR-1E-a) so each part fits the component length rule.
  * PRD-287 US-303: Auto's model is the closed field (auto-model-field.tsx), in place of the
  * provider and model dropdowns.
  * PRD-293 US-205: the thinking dial offers Off, Low, Medium and High, Off by default. It asks the
  * catalogue about Auto's model and is locked, with the reason, when the model does not reason.
+ * PRD-293 D18: there is no top P or penalty field; Auto's requests use the provider's own defaults.
  */
 
 import React, { useEffect, useState } from 'react'
@@ -15,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Save, Brain, Zap, ChevronDown } from 'lucide-react'
+import { Save, Brain, ChevronDown } from 'lucide-react'
 import { InlineHelp } from '@/components/ui/help-tooltip'
 import { useModelPolicy } from '@/hooks/use-model-policy'
 import { CURRENT_LOOKUP_LIMIT, fetchCatalogPage } from '@/components/models/catalog-query'
@@ -73,7 +74,6 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
             <ModelPolicyNotice locked={policy.locked} policy={policy} />
             <AutoModelField llm={orchConfig?.llm} onLLMPatch={onLLMPatch} onReset={onReset} saving={saving} />
             <LLMTuningFields orchConfig={orchConfig} onLLMChange={onLLMChange} onOrchChange={onOrchChange} />
-            <LLMAdvancedSettings orchConfig={orchConfig} onLLMChange={onLLMChange} />
 
             {/* LLM Save */}
             <div className="flex justify-end gap-2">
@@ -203,52 +203,5 @@ function LLMTuningFields({ orchConfig, onLLMChange, onOrchChange }: LLMTuningFie
         <p className="text-xs text-muted-foreground">Max tokens in response</p>
       </div>
     </div>
-  )
-}
-
-interface LLMAdvancedSettingsProps {
-  orchConfig: OrchestratorConfig | null
-  onLLMChange: LLMChange
-}
-
-function LLMAdvancedSettings({ orchConfig, onLLMChange }: LLMAdvancedSettingsProps) {
-  return (
-    <Collapsible>
-      <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-2">
-          <Zap className="h-4 w-4" />
-          Advanced Performance Settings
-          <ChevronDown className="h-3 w-3" />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Top P <InlineHelp id="settings.llm.top_p" size="sm" /></Label>
-            <Input
-              type="number" step="0.1" min="0" max="1"
-              value={orchConfig?.llm?.top_p ?? 1}
-              onChange={(e) => onLLMChange('top_p', parseFloat(e.target.value) || 0)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Frequency Penalty <InlineHelp id="settings.llm.frequency_penalty" size="sm" /></Label>
-            <Input
-              type="number" step="0.1" min="-2" max="2"
-              value={orchConfig?.llm?.frequency_penalty ?? 0}
-              onChange={(e) => onLLMChange('frequency_penalty', parseFloat(e.target.value) || 0)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="flex items-center gap-1">Presence Penalty <InlineHelp id="settings.llm.presence_penalty" size="sm" /></Label>
-            <Input
-              type="number" step="0.1" min="-2" max="2"
-              value={orchConfig?.llm?.presence_penalty ?? 0}
-              onChange={(e) => onLLMChange('presence_penalty', parseFloat(e.target.value) || 0)}
-            />
-          </div>
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
   )
 }

@@ -8,13 +8,14 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
-import { fetchPlatformDefaultRoute, getDefaultModelConfig } from '@/lib/llm-defaults'
+import { fetchPlatformDefaultRoute } from '@/lib/llm-defaults'
 import { canonicalProvider } from '@/lib/api/model-policy'
 import {
   ConnectedChannel,
   EMPTY_LLM_CONFIG,
   LLMValue,
   OrchestratorConfig,
+  autoLLMDefaults,
   connectedChannelsFrom,
   fallbackOrchestratorConfig,
   heartbeatPayload,
@@ -109,7 +110,7 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
   const handleReset = async () => {
     try {
       setSelfSaving(true)
-      const llm = { ...getDefaultModelConfig(await fetchPlatformDefaultRoute()), max_tokens: 4000 }
+      const llm = autoLLMDefaults(await fetchPlatformDefaultRoute())
       await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm }) })
       // Reload orchestrator config to get fresh values
       setOrchConfig(await apiClient.request<OrchestratorConfig>(ORCHESTRATOR_ROUTE))
