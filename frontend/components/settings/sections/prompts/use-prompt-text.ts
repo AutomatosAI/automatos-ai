@@ -14,6 +14,7 @@
 import { useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { saveDraft, type PromptVersion } from '@/lib/api/system-prompts'
 
@@ -51,6 +52,7 @@ export function usePromptText(promptId: string, read: string, versions: readonly
     save: async () => {
       if (!content.trim()) throw new DraftRefusal(EMPTY_TEXT)
       setRefused(null)
+      const sent = edits
       let version: PromptVersion
       try {
         version = await saveDraft(promptId, content, note.trim() || null)
@@ -59,7 +61,7 @@ export function usePromptText(promptId: string, read: string, versions: readonly
         throw error
       }
       setSaved(version)
-      setEdits(NO_EDITS)
+      setEdits((now) => editsSinceSave(now, sent))
       await refresh()
     },
     discard: () => {

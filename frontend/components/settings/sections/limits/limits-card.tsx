@@ -43,10 +43,7 @@ export function LimitsCard({ rows, spend, readOnly, onSave, onReset }: LimitsCar
   const reset = useRowReset(onReset)
   useDraftPart({
     id: LIMITS_AREA_ID, area: LIMITS_AREA_ID, label: LIMITS_PART_LABEL, dirty: edits.dirty,
-    save: async () => {
-      await onSave(edits.updates)
-      edits.clear()
-    },
+    save: () => edits.saveWith(onSave),
     discard: edits.clear,
   })
   return (

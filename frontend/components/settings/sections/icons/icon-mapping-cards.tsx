@@ -13,6 +13,7 @@ import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { IconSelector } from '@/components/shared/icon-selector'
 import { PremiumIcon } from '@/components/shared/premium-icon'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { ICON_GROUPS, MAPPINGS_PART_LABEL, groupSummary } from './copy'
 import type { IconGroup, IconPlace } from './copy'
@@ -92,8 +93,9 @@ export function IconMappingCards({ saved, readOnly, onSave }: IconMappingCardsPr
     label: MAPPINGS_PART_LABEL,
     dirty: changed.length > 0,
     save: async () => {
-      await onSave(mappingsToSave(saved, edits))
-      setEdits(NO_EDITS)
+      const sent = edits
+      await onSave(mappingsToSave(saved, sent))
+      setEdits((now) => editsSinceSave(now, sent))
     },
     discard: () => setEdits(NO_EDITS),
   })

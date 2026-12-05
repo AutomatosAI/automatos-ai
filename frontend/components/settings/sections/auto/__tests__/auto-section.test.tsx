@@ -317,3 +317,20 @@ describe('Settings → Auto, the weekly review (PRD-263 US-017, US-054)', () => 
     },
   )
 })
+
+describe('Settings → Auto, typing while a save is out', () => {
+  it('keeps a value typed during the save, unsaved, and clears only what was sent', async () => {
+    serve(api)
+    let finish: () => void = () => undefined
+    api.put.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ status: 'saved', orchestrator: {} }) }))
+    renderAuto(false)
+    await openAll()
+    fireEvent.change((await row('llm.temperature')).getByLabelText('Temperature'), { target: { value: '0.9' } })
+    await pressSave()
+    fireEvent.change((await row('heartbeat.interval_minutes')).getByLabelText('Interval'), { target: { value: '60' } })
+    await act(async () => { finish() })
+    expect(api.put).toHaveBeenCalledWith(ROUTE, { llm: { temperature: 0.9 } })
+    expect(((await row('heartbeat.interval_minutes')).getByLabelText('Interval') as HTMLInputElement).value).toBe('60')
+    expect(saveBar()).toHaveTextContent('on Heartbeat')
+  })
+})

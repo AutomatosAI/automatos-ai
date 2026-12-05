@@ -295,3 +295,21 @@ describe('Settings → Widget, the callback', () => {
     expect(screen.getByRole('button', { name: 'Send test' })).toBeDisabled()
   })
 })
+
+describe('Settings → Widget, typing while a save is out', () => {
+  it('keeps a cart-idle value typed during the save, unsaved, and clears only what was sent', async () => {
+    nav.search = '?open=s1'
+    let finish: () => void = () => undefined
+    api.updateSiteSettings.mockImplementation((_id: string, patch: Site['settings']) => new Promise((resolve) => {
+      finish = () => resolve(aSite({ settings: { ...aSite().settings, ...patch } }))
+    }))
+    renderSection()
+    fireEvent.change(await idleInput(), { target: { value: '45' } })
+    await pressSave()
+    fireEvent.change(await idleInput(), { target: { value: '60' } })
+    await act(async () => { finish() })
+    expect(api.updateSiteSettings).toHaveBeenCalledWith('s1', { cart_idle: { ...CART_IDLE, idle_seconds: 45 } })
+    expect(await idleInput()).toHaveValue(60)
+    expect(saveBar()).toHaveTextContent('on Cart-idle')
+  })
+})

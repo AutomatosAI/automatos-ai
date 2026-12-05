@@ -9,6 +9,7 @@
 import { useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 
 import { missingFields } from './copy'
@@ -65,9 +66,10 @@ export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail)
     id: DETAILS_PART_ID, area: DETAILS_AREA_ID, label: 'Details', dirty,
     save: async () => {
       checkRequired(detail, edits.data)
-      const answer = await saveDetails(row.id, detailEditsOf(edits))
+      const sent = edits
+      const answer = await saveDetails(row.id, detailEditsOf(sent))
       setNote(bridgeNoteOf(answer))
-      setEdits(NO_EDITS)
+      setEdits((now) => ({ meta: editsSinceSave(now.meta, sent.meta), data: editsSinceSave(now.data, sent.data) }))
       await refresh()
     },
     discard: () => setEdits(NO_EDITS),

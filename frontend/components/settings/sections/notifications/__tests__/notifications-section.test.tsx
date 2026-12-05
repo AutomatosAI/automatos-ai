@@ -350,3 +350,18 @@ describe('Pause suggestions', () => {
     expect(await screen.findByRole('switch', { name: PAUSE_LABEL })).toBeInTheDocument()
   })
 })
+
+describe('Settings → Notifications, choosing while a save is out', () => {
+  it('keeps a choice made during the save, unsaved, and clears only what was sent', async () => {
+    let finish: () => void = () => undefined
+    world.put = () => new Promise((resolve) => { finish = () => resolve({ success: true, updated_count: 1 }) })
+    renderSection()
+    fireEvent.click((await eventRow('task_complete')).getByRole('option', { name: 'Slack' }))
+    await pressSave()
+    fireEvent.click((await eventRow('approval_pending')).getByRole('option', { name: 'Slack' }))
+    await act(async () => { finish() })
+    expect(JSON.parse(puts()[0][1].body).preferences).not.toContainEqual(expect.objectContaining({ event_type: 'approval_pending', destination: 'slack' }))
+    expect((await eventRow('approval_pending')).getByTestId('picker')).toHaveAttribute('data-value', 'slack')
+    expect(saveBar()).toHaveTextContent('on Tasks and approvals')
+  })
+})

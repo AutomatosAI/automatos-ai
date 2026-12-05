@@ -318,3 +318,19 @@ describe('Settings → Profile, enterprise edition', () => {
     expect(screen.getAllByTestId('read-only-line')).toHaveLength(1)
   })
 })
+
+describe('Settings → Profile, typing while a save is out', () => {
+  it('keeps a name typed during the save, unsaved, and clears only what was sent', async () => {
+    api.getProfile.mockResolvedValue(LOCAL_PROFILE)
+    let finish: () => void = () => undefined
+    api.updateProfile.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ ...LOCAL_PROFILE, name: 'Test Operator' }) }))
+    draw('local')
+    fireEvent.change(await screen.findByLabelText('Display name'), { target: { value: 'Test Operator' } })
+    await pressSave()
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Test Operator Two' } })
+    await act(async () => { finish() })
+    expect(api.updateProfile).toHaveBeenCalledWith({ name: 'Test Operator' })
+    expect((screen.getByLabelText('Display name') as HTMLInputElement).value).toBe('Test Operator Two')
+    expect(saveBar()).not.toBeNull()
+  })
+})

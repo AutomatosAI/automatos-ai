@@ -277,3 +277,19 @@ describe('Delete and Test', () => {
     expect(api.test).toHaveBeenCalledWith(1)
   })
 })
+
+describe('a credential opened in place, typing while a save is out', () => {
+  it('keeps what was typed during the save, unsaved, and clears only what was sent', async () => {
+    serve([row()])
+    let finish: () => void = () => undefined
+    api.update.mockReturnValue(new Promise((resolve) => { finish = () => resolve(row({ name: 'Prod DB 2' })) }))
+    renderSection({ open: '1' })
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod DB 2' } })
+    await act(async () => { fireEvent.click(within(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).getByRole('button', { name: 'Save' })) })
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod DB 3' } })
+    await act(async () => { finish() })
+    expect(api.update).toHaveBeenCalledWith(1, { name: 'Prod DB 2' })
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Prod DB 3'))
+    expect(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeInTheDocument()
+  })
+})

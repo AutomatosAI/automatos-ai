@@ -394,3 +394,20 @@ describe('Settings → Models, the tiers under the install’s model lock', () =
     expect((await part('install-card-embeddings')).queryByTestId('model-policy-locked-notice')).toBeNull()
   })
 })
+
+describe('Settings → Models, typing while a save is out', () => {
+  it('keeps a value typed into an install row during the save, unsaved, and clears only what was sent', async () => {
+    setWorld()
+    let finish: () => void = () => undefined
+    settingsApi.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
+    renderModels(true)
+    const auto = await part('install-card-orchestrator_llm')
+    fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.9' } })
+    await save()
+    fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.5' } })
+    await act(async () => { finish() })
+    await waitFor(() => expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 13, value: '0.9', set_here: true }]))
+    expect((auto.getByLabelText('Temperature') as HTMLInputElement).value).toBe('0.5')
+    expect(saveBar()).not.toBeNull()
+  })
+})

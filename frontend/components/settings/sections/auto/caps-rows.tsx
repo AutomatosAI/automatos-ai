@@ -10,6 +10,7 @@
 import { useState } from 'react'
 
 import { SettingRow } from '@/components/settings/parts/setting-row'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useChangeProactiveSettings } from '@/hooks/use-proactive-settings'
@@ -66,8 +67,9 @@ export function CapsRows({ settings, readOnly }: { readonly settings: ProactiveS
     save: async () => {
       const misfit = firstMisfit(values, settings)
       if (misfit) throw new DraftRefusal(misfit)
+      const sent = draft
       await change.mutateAsync({ caps: changedCaps(values, settings.caps) })
-      setDraft(NO_DRAFT)
+      setDraft((now) => editsSinceSave(now, sent))
     },
     discard: () => setDraft(NO_DRAFT),
   })

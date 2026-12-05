@@ -40,8 +40,9 @@ export function AgentIdRow({ saved, setHere, setAt, setBy, onSave }: AgentIdRowP
     dirty,
     save: async () => {
       if (typed === null) return
-      await onSave(typed.trim())
-      setTyped(null)
+      const sent = typed
+      await onSave(sent.trim())
+      setTyped((now) => (now === sent ? null : now))
     },
     discard: () => setTyped(null),
   })

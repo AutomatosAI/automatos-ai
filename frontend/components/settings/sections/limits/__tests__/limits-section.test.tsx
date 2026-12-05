@@ -355,3 +355,19 @@ describe('Settings → Limits, a failed read', () => {
     expect(screen.queryByTestId('limits-card')).toBeNull()
   })
 })
+
+describe('Settings → Limits, typing while a save is out', () => {
+  it('keeps a value typed during the save, unsaved, and clears only what was sent', async () => {
+    answer()
+    let finish: () => void = () => undefined
+    system.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
+    renderSection()
+    fireEvent.change(await input('Requests a minute'), { target: { value: '120' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    fireEvent.change(await input('Requests a minute'), { target: { value: '150' } })
+    await act(async () => { finish() })
+    await waitFor(() => expect(system.getSettingsByCategory).toHaveBeenCalledTimes(2))
+    expect((await input('Requests a minute')).value).toBe('150')
+    expect(saveBar()).not.toBeNull()
+  })
+})

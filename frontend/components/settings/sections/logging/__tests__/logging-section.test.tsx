@@ -201,3 +201,19 @@ describe('Settings → Logging, a failed read', () => {
     expect(await screen.findByTestId('logging-card')).toBeInTheDocument()
   })
 })
+
+describe('Settings → Logging, choosing while a save is out', () => {
+  it('keeps a level chosen during the save, unsaved, and clears only what was sent', async () => {
+    answer()
+    let finish: () => void = () => undefined
+    system.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
+    renderSection()
+    fireEvent.change(await picker(), { target: { value: 'WARNING' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    fireEvent.change(await picker(), { target: { value: 'ERROR' } })
+    await act(async () => { finish() })
+    await waitFor(() => expect(system.getSettingsByCategory).toHaveBeenCalledTimes(2))
+    expect((await picker()).value).toBe('ERROR')
+    expect(saveBar()).not.toBeNull()
+  })
+})

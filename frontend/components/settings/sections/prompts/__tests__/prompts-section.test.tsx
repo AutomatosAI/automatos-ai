@@ -493,3 +493,22 @@ describe('a test case being written', () => {
     expect(api.saveDraft).not.toHaveBeenCalled()
   })
 })
+
+describe('an opened prompt, typing while a draft save is out', () => {
+  const SENT_TEXT = 'You are {agent_name} of {workspace_name}. Be kind.'
+  const SINCE_TEXT = 'You are {agent_name} of {workspace_name}. Be kind and brief.'
+  const V14 = { ...versionsWith(null)[0], id: 'v14', version_number: 14, content: SENT_TEXT }
+
+  it('keeps the text typed during the save, unsaved, and clears only what was sent', async () => {
+    let finish: () => void = () => undefined
+    api.saveDraft.mockReturnValue(new Promise((resolve) => { finish = () => resolve(V14) }))
+    const actions = await openIdentity()
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: SENT_TEXT } })
+    await act(async () => { fireEvent.click(actions.getByRole('button', { name: 'Save as draft' })) })
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: SINCE_TEXT } })
+    await act(async () => { finish() })
+    expect(api.saveDraft).toHaveBeenCalledWith('p1', SENT_TEXT, null)
+    await waitFor(() => expect(screen.getByLabelText('Text')).toHaveValue(SINCE_TEXT))
+    expect(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeInTheDocument()
+  })
+})

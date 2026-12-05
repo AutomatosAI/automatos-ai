@@ -11,6 +11,7 @@ import { useState } from 'react'
 
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { Input } from '@/components/ui/input'
 import type { ProfileResponse, ProfileUpdateRequest } from '@/lib/api-client'
@@ -71,8 +72,9 @@ export function ProfileFormCard({ profile, readOnly, onSave }: ProfileFormCardPr
     label: PROFILE_PART_LABEL,
     dirty,
     save: async () => {
+      const sent = edits
       await onSave(changes)
-      setEdits(NO_EDITS)
+      setEdits((now) => editsSinceSave(now, sent))
     },
     discard: () => setEdits(NO_EDITS),
   })

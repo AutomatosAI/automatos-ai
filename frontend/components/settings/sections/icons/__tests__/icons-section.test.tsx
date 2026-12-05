@@ -186,3 +186,19 @@ describe('Settings → Icons, the style', () => {
     expect(screen.getByTestId('icon-style-core-line-blue')).toHaveAttribute('aria-pressed', 'true')
   })
 })
+
+describe('Settings → Icons, choosing while a save is out', () => {
+  it('keeps an icon chosen during the save, unsaved, and clears only what was sent', async () => {
+    answer()
+    let finish: () => void = () => undefined
+    api.updateSystemConfigKey.mockReturnValue(new Promise((resolve) => { finish = () => resolve({}) }))
+    renderSection()
+    fireEvent.click((await place('nav_chat')).getByRole('button', { name: 'Pick rocket' }))
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    fireEvent.click((await place('nav_team')).getByRole('button', { name: 'Pick rocket' }))
+    await act(async () => { finish() })
+    expect(api.updateSystemConfigKey).toHaveBeenCalledWith('system_icon_mappings', expect.not.objectContaining({ nav_team: 'rocket' }))
+    expect((await place('nav_team')).getByTestId('picker-value')).toHaveTextContent('rocket')
+    expect(saveBar()).not.toBeNull()
+  })
+})

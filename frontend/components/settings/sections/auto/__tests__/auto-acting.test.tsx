@@ -145,3 +145,22 @@ describe('Acting on its own, for an owner or an admin', () => {
     expect(field).toHaveValue(99)
   })
 })
+
+describe('Acting on its own, typing while a save is out', () => {
+  it('keeps a limit typed during the save, unsaved, and clears only what was sent', async () => {
+    serve(api)
+    const served = api.put.getMockImplementation() as (path: string, body: unknown) => Promise<unknown>
+    let finish: () => void = () => undefined
+    api.put.mockImplementationOnce((path: string, body: unknown) => new Promise((resolve) => { finish = () => resolve(served(path, body)) }))
+    renderAuto(false)
+    const card = await actingCard()
+    const field = await card.findByLabelText(CAP_COPY.max_model_runs_per_day.label)
+    fireEvent.change(field, { target: { value: '20' } })
+    await pressSave()
+    fireEvent.change(field, { target: { value: '25' } })
+    await act(async () => { finish() })
+    expect(api.put).toHaveBeenCalledWith(PROACTIVE_ROUTE, { caps: { max_model_runs_per_day: 20 } })
+    await waitFor(() => expect(field).toHaveValue(25))
+    expect(saveBar()).toHaveTextContent('on Acting on its own')
+  })
+})

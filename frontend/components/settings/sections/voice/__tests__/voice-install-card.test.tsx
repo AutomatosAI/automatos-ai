@@ -252,3 +252,19 @@ describe('Settings → Voice, the operator’s writes', () => {
     expect(reset.getByRole('button', { name: 'Reset to defaults' })).toBeDisabled()
   })
 })
+
+describe('Settings → Voice, typing while a save is out', () => {
+  it('keeps an agent id typed during the save, unsaved, and clears only what was sent', async () => {
+    answer()
+    let finish: () => void = () => undefined
+    settingsApi.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
+    renderSection(true)
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_new' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    fireEvent.change((await card()).getByLabelText('Agent id'), { target: { value: 'agent_newer' } })
+    await act(async () => { finish() })
+    expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 4, value: 'agent_new', set_here: true }])
+    expect(((await card()).getByLabelText('Agent id') as HTMLInputElement).value).toBe('agent_newer')
+    expect(saveBar()).not.toBeNull()
+  })
+})

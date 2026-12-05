@@ -10,6 +10,7 @@
  */
 import { useCallback, useState } from 'react'
 
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
 import { lockedByEnvironment, storedValue, valueSourceOf } from './install-rows'
@@ -51,8 +52,9 @@ export function useCardDraft({ area, label, rows, saveRows }: CardDraftOptions):
     label,
     dirty: changes.length > 0,
     save: async () => {
+      const sent = typed
       await saveRows(changes)
-      setTyped(NOTHING_TYPED)
+      setTyped((now) => editsSinceSave(now, sent))
     },
     discard: () => setTyped(NOTHING_TYPED),
   })

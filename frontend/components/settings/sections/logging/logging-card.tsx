@@ -42,10 +42,7 @@ export function LoggingCard({ level, format, readOnly, onSave, onReset }: Loggin
   const reset = useRowReset(onReset)
   useDraftPart({
     id: LOGGING_AREA_ID, area: LOGGING_AREA_ID, label: LOGGING_PART_LABEL, dirty: edits.dirty,
-    save: async () => {
-      await onSave(edits.updates)
-      edits.clear()
-    },
+    save: () => edits.saveWith(onSave),
     discard: edits.clear,
   })
   const levelText = edits.textOf(level)

@@ -319,3 +319,22 @@ describe('Settings → Blocked actions, a re-read that fails after a save', () =
     expect(api.bulkUpdateSettings).toHaveBeenCalledOnce()
   })
 })
+
+describe('Settings → Blocked actions, typing while a save is out', () => {
+  it('keeps the text typed during the save, unsaved, and clears only what was sent', async () => {
+    answer()
+    let finish: () => void = () => undefined
+    api.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
+    renderSection()
+    const sent = D16.slice(1)
+    const since = D16.slice(2)
+    await type(sent.join('\n'))
+    await pressSave()
+    await type(since.join('\n'))
+    await act(async () => { finish() })
+    expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: LIST_ROW_ID, value: JSON.stringify(sent), set_here: true }])
+    await waitFor(() => expect(api.getSettingsByCategory).toHaveBeenCalledTimes(2))
+    expect((await editor()).value.split('\n')).toEqual(since)
+    expect(saveBar()).not.toBeNull()
+  })
+})

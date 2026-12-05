@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react'
 import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
 import { useCardState } from '@/components/settings/parts/use-card-state'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { PreferenceRow } from '@/hooks/use-notifications-api'
 import { EVENTS_PART_LABEL, groupSummary } from './copy'
@@ -78,8 +79,9 @@ export function EventCards({ events, prefs, readOnly, onSave }: EventCardsProps)
     label: EVENTS_PART_LABEL,
     dirty: changed.length > 0,
     save: async () => {
-      await onSave(rowsToSave(prefs, edits))
-      setEdits(NO_EDITS)
+      const sent = edits
+      await onSave(rowsToSave(prefs, sent))
+      setEdits((now) => editsSinceSave(now, sent))
     },
     discard: () => setEdits(NO_EDITS),
   })

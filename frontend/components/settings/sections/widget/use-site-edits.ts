@@ -8,6 +8,7 @@
  */
 import { useCallback, useMemo, useState } from 'react'
 
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import type { CallbackDestination, Site } from '@/lib/sites/types'
 import { callbackOf, sameDestinations, withCartIdleEdit } from './site-model'
 import type { CartIdleEdits } from './site-model'
@@ -23,8 +24,13 @@ export interface SiteEditing {
   readonly edits: SiteEdits
   editCartIdle(site: Site, patch: CartIdleEdits): void
   editCallback(site: Site, destinations: readonly CallbackDestination[]): void
-  /** Forgets the edits of the given sites' form; every site's when no id is given. */
-  clear(form: keyof SiteEdits, siteIds?: readonly string[]): void
+  /** Forgets every site's edits of the form (Discard). */
+  clear(form: keyof SiteEdits): void
+  /**
+   * Forgets the edits of the form that a save sent, as they were sent (by site). An edit made to a site while its
+   * save was out stays, and so stays unsaved.
+   */
+  clearSent(form: keyof SiteEdits, sent: Readonly<Record<string, unknown>>): void
 }
 
 const NO_EDITS: SiteEdits = { cartIdle: {}, callback: {} }
@@ -32,11 +38,6 @@ const NO_EDITS: SiteEdits = { cartIdle: {}, callback: {} }
 function withSite<T>(bySite: BySite<T>, siteId: string, value: T | null): BySite<T> {
   const others = Object.fromEntries(Object.entries(bySite).filter(([id]) => id !== siteId))
   return value === null ? others : { ...others, [siteId]: value }
-}
-
-function without<T>(bySite: BySite<T>, siteIds?: readonly string[]): BySite<T> {
-  if (!siteIds) return {}
-  return Object.fromEntries(Object.entries(bySite).filter(([id]) => !siteIds.includes(id)))
 }
 
 export function useSiteEdits(): SiteEditing {
@@ -49,10 +50,16 @@ export function useSiteEdits(): SiteEditing {
     const unchanged = sameDestinations(destinations, callbackOf(site).destinations)
     return { ...previous, callback: withSite(previous.callback, site.id, unchanged ? null : destinations) }
   }), [])
-  const clear = useCallback((form: keyof SiteEdits, siteIds?: readonly string[]) => setEdits((previous) => (
-    form === 'cartIdle'
-      ? { ...previous, cartIdle: without(previous.cartIdle, siteIds) }
-      : { ...previous, callback: without(previous.callback, siteIds) }
+  const clear = useCallback((form: keyof SiteEdits) => setEdits((previous) => (
+    form === 'cartIdle' ? { ...previous, cartIdle: {} } : { ...previous, callback: {} }
   )), [])
-  return useMemo(() => ({ edits, editCartIdle, editCallback, clear }), [edits, editCartIdle, editCallback, clear])
+  const clearSent = useCallback((form: keyof SiteEdits, sent: Readonly<Record<string, unknown>>) => setEdits((previous) => (
+    form === 'cartIdle'
+      ? { ...previous, cartIdle: editsSinceSave(previous.cartIdle, sent as BySite<CartIdleEdits>) }
+      : { ...previous, callback: editsSinceSave(previous.callback, sent as BySite<readonly CallbackDestination[]>) }
+  )), [])
+  return useMemo(
+    () => ({ edits, editCartIdle, editCallback, clear, clearSent }),
+    [edits, editCartIdle, editCallback, clear, clearSent],
+  )
 }

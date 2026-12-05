@@ -104,8 +104,9 @@ function EditorCard({ stored, setHere, reread, onSave }: Omit<DenyListCardProps,
       if (!reread.current) throw new DraftRefusal(REREAD_FIRST)
       if (invalid.length > 0) throw new DraftRefusal(notSlugsLine(invalid))
       if (slugs.length === 0 && !(await confirmEmpty.ask())) throw new DraftRefusal(EMPTY_NOT_CONFIRMED)
+      const sent = edit
       await onSave(JSON.stringify(slugs))
-      setEdit(null)
+      setEdit((now) => (now === sent ? null : now))
     },
     discard: () => setEdit(null),
   })

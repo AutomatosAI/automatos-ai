@@ -11,6 +11,7 @@
  */
 import { useCallback, useState } from 'react'
 
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
 import type { RowKind, RowRule } from './copy'
 import { isLocked, rowName } from './install-rows'
@@ -55,6 +56,11 @@ export interface RowEdits {
   readonly updates: readonly BulkUpdateRequest[]
   readonly dirty: boolean
   clear(): void
+  /**
+   * Sends the changed rows through `write`; once it is done, clears the texts it sent, as they were sent. A text
+   * typed while the write was out stays, and so stays unsaved.
+   */
+  saveWith(write: (updates: readonly BulkUpdateRequest[]) => Promise<void>): Promise<void>
 }
 
 export function useRowEdits(rows: readonly SystemSetting[], rules: Readonly<Record<string, RowRule>>): RowEdits {
@@ -70,5 +76,10 @@ export function useRowEdits(rows: readonly SystemSetting[], rules: Readonly<Reco
     return typed !== undefined && typed.trim() === '' && !isLocked(row) && shownText(row, ruleOf(row)) !== ''
   }
   const clear = useCallback(() => setEdits(NO_EDITS), [])
-  return { textOf, change, isCleared, updates, dirty: updates.length > 0, clear }
+  const saveWith = async (write: (sending: readonly BulkUpdateRequest[]) => Promise<void>) => {
+    const sent = edits
+    await write(updates)
+    setEdits((now) => editsSinceSave(now, sent))
+  }
+  return { textOf, change, isCleared, updates, dirty: updates.length > 0, clear, saveWith }
 }

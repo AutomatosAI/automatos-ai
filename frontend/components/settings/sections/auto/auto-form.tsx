@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react'
 
 import { OpenCloseAll } from '@/components/settings/parts/settings-card'
 import { useCardState } from '@/components/settings/parts/use-card-state'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import type { AutoSettingPath } from '@/lib/settings/auto-settings'
@@ -53,9 +54,10 @@ function useAutoDraft({ read, readOnly, onSave, onReset }: AutoMainProps) {
     label: AUTO_PART_LABEL,
     dirty: cards.length > 0,
     save: async () => {
-      const body = payloadOf(read, edits, thinking.support)
+      const sent = edits
+      const body = payloadOf(read, sent, thinking.support)
       if (Object.keys(body).length > 0) await onSave(body)
-      setEdits(NO_EDITS)
+      setEdits((now) => editsSinceSave(now, sent))
     },
     discard: () => setEdits(NO_EDITS),
   })
