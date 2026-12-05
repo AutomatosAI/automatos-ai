@@ -7,7 +7,9 @@
  *   updating, the default: the whole of today's tab, whose controls follow the role);
  * - Pause suggestions, the person's own, is on Notifications, drawn by that tab itself (US-113);
  * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models,
- *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is About.
+ *   Voice and Socials (./install-bodies.tsx, drawn by the page beside the body, never inside its read-only part);
+ *   the Audit Logs sub-tab is a link from Credentials to Command Center › Governance (D17); Automatos Cloud is
+ *   Cloud sync; the version line is About.
  */
 import type { ComponentType, ReactNode } from 'react'
 
@@ -37,12 +39,11 @@ import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLive
 import { Card, CardContent } from '@/components/ui/card'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import {
-  BlockedActionsBody, LimitsBody, LoggingBody, ModelsInstallCard, SocialsInstallCard, VoiceInstallCard,
-} from './install-bodies'
+import { AuditLogLink } from './audit-log-link'
+import { BlockedActionsBody, LimitsBody, LoggingBody } from './install-bodies'
 
 export interface SectionBodyProps {
-  /** The install's operator, who also gets the section's card "For the whole install". */
+  /** The install's operator (whose card "For the whole install" the page draws beside the body). */
   readonly isOperator: boolean
   /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
   readonly readOnly: boolean
@@ -70,35 +71,19 @@ function AutoBody() {
   )
 }
 
-function ModelsBody({ isOperator }: SectionBodyProps) {
-  return (
-    <div className={STACK}>
-      <ModelsTab />
-      {isOperator && <ModelsInstallCard />}
-    </div>
-  )
+/** A reader is not taken into a model's details by a `?model=` link: they can open none from the list either. */
+function ModelsBody({ readOnly }: SectionBodyProps) {
+  return <ModelsTab readOnly={readOnly} />
 }
 
-function VoiceBody({ isOperator }: SectionBodyProps) {
+/** D17: the credential audit sub-tab is gone; the workspace's one audit log is in Command Center › Governance. */
+function CredentialsBody() {
   return (
     <div className={STACK}>
-      <WorkspaceVoiceLiveCard />
-      {isOperator && <VoiceInstallCard />}
+      <CredentialsTab />
+      <AuditLogLink />
     </div>
   )
-}
-
-function SocialsBody({ isOperator }: SectionBodyProps) {
-  return (
-    <div className={STACK}>
-      <WorkspaceSocialsCard />
-      {isOperator && <SocialsInstallCard />}
-    </div>
-  )
-}
-
-function ModulesBody({ isOperator }: SectionBodyProps) {
-  return <ModulesTab isSystemAdmin={isOperator} />
 }
 
 function AboutBody() {
@@ -118,13 +103,13 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   theme: ThemeBody,
   auto: AutoBody,
   models: ModelsBody,
-  modules: ModulesBody,
+  modules: ModulesTab,
   themes: AppearanceTab,
   billing: BillingTab,
   channels: ChannelsSettingsTab,
-  credentials: CredentialsTab,
-  voice: VoiceBody,
-  socials: SocialsBody,
+  credentials: CredentialsBody,
+  voice: WorkspaceVoiceLiveCard,
+  socials: WorkspaceSocialsCard,
   'api-keys': ApiKeyManager,
   webhooks: WebhooksSettingsTab,
   widget: WidgetSdkTab,

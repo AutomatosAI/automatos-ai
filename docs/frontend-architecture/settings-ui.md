@@ -62,28 +62,34 @@ Each section names two audiences: who may change it and who may open it.
 - **Managers only** (Billing, Credentials and the Developer group): other roles do not see the section in the menu and cannot open it.
 - **Operator only** (Platform group): the operator is a system admin of the install.
 
-A person who may only read a section sees the line "You have read-only access." under the section head. The section's body then sits in a disabled `fieldset`. The browser disables every native control and button inside it, so switches, selects and menus cannot be used, while everything stays visible.
+A person who may only read a section sees the line "You have read-only access." under the section head. The section's body then sits in a disabled `fieldset`. The browser disables every native control and button inside it, so switches, selects and menus cannot be used, while everything stays visible. A select or a menu opens on a pointer press, which a disabled control still receives, and draws its list outside the `fieldset`; the `fieldset` stops a press on a control inside it, so no such list opens. A `?model=` link on Models opens no model's details for a person who reads the section only.
 
 A section that draws its own read-only rows is marked in `REBUILT_SECTIONS`, in `shell/section-bodies.tsx`. For those the shell shows the line and leaves the body enabled. The set is empty on this branch, so every section goes through the disabled `fieldset`.
 
 ## The card "For the whole install"
 
-An operator sees an extra card at the bottom of Models, Voice and Socials. It is badged "For the whole install" and says: "Only the operator of this install sees this. What is set here applies to every workspace."
+An operator sees an extra card at the bottom of Models, Modules, Voice and Socials. It is badged "For the whole install" and says: "Only the operator of this install sees this. What is set here applies to every workspace."
 
 | On | The card holds |
 |---|---|
 | Models | The system models and embeddings rows, then the install's provider keys. |
+| Modules | Add a module: a module package reaches every workspace. |
 | Voice | The install's voice arming settings. |
 | Socials | The install's socials settings. |
 
-The card reads its rows from `/api/system-settings/by-category`. A save sends the category's non-secret rows, and a reset returns the category to its defaults. The card is drawn only when the person is the operator. Other people see the workspace part of the section alone.
+The Models, Voice and Socials cards read their rows from `/api/system-settings/by-category`. A save sends the category's non-secret rows, and a reset returns the category to its defaults. The card is drawn only when the person is the operator (`SectionInstallCard`, `shell/install-bodies.tsx`), and always outside the read-only `fieldset`: what the operator may do follows from being the operator, so an operator who is an editor or a viewer in the open workspace reads the workspace part and still changes the card. Other people see the workspace part of the section alone.
+
+## Credentials and the audit log
+
+Settings has no audit log of its own. The Credentials section ends with a link to the workspace's audit log in Command Center › Governance (`shell/audit-log-link.tsx`).
 
 ## Addresses
 
 - `/settings/<section>` opens that section if the person has it.
 - An unknown section, a section the person does not have, or a deeper path is replaced with `/settings`. It never reaches a 404 page. The route is one catch-all, `app/settings/[...section]/page.tsx`, so these addresses reach the shell and it replaces them.
 - The replace is `router.replace`, so Back does not return to the old address.
-- Nothing is judged until the person is known: the workspace, the system role and, for an operator whose install syncs, the Sync status. Until then the page shows "Loading settings…".
+- Nothing is judged until the person is known: the workspace, the system role and, for an operator who manages the open workspace, whether the install syncs with Automatos Cloud (on the enterprise edition, the answer of `GET /api/hosted-services`) and then the Sync status. Until then the page shows "Loading settings…". A read that fails ends the wait, with Cloud sync off.
+- A hash in the address (`#model-limit`, `#model-provider-<name>`) is scrolled to once the section has mounted: at once if its target is drawn, or as soon as it appears (`shell/use-scroll-to-hash.ts`).
 
 ### Old `?tab=` links
 
@@ -128,6 +134,8 @@ The Settings shell does not mount that guard, and no section on this page regist
 - `frontend/components/settings/shell/section-view.tsx`
 - `frontend/components/settings/shell/section-bodies.tsx`
 - `frontend/components/settings/shell/install-bodies.tsx`
+- `frontend/components/settings/shell/audit-log-link.tsx`
+- `frontend/components/settings/shell/use-scroll-to-hash.ts`
 - `frontend/components/settings/shell/settings-search.ts`
 - `frontend/components/settings/shell/use-settings-address.ts`
 - `frontend/components/settings/shell/use-settings-person.ts`

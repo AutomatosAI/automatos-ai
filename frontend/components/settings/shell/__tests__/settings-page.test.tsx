@@ -4,8 +4,12 @@
  * its own address; an old `?tab=` link, an unknown section and a section the person lacks are replaced in place;
  * a section the person may only read is drawn read-only; the search box finds sections.
  *
+ * The edition is the hosted one, set here rather than left to the build's default; the enterprise edition's wait
+ * for the install's hosted services is use-settings-person.test.tsx's.
+ *
  * The section bodies are stand-ins (each tab has its own tests): each draws one button, so the read-only wrapper
- * can be seen to disable it.
+ * can be seen to disable it, and one part with an id a hash can name. The install cards are stand-ins too
+ * (install-bodies.test.tsx): the operator's draws one button.
  */
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -20,6 +24,16 @@ const world = vi.hoisted(() => ({
   phone: false,
   replace: vi.fn(),
   push: vi.fn(),
+  pressed: vi.fn(),
+}))
+
+vi.mock('@/lib/edition-name', () => ({ isEnterprise: false, resolveEdition: () => 'saas' }))
+vi.mock('@/lib/auth-edition', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth-edition')>()),
+  authEdition: 'saas',
+  isSaaS: true,
+  isLocal: false,
+  isEnterprise: false,
 }))
 
 vi.mock('next/navigation', () => ({
@@ -52,9 +66,14 @@ vi.mock('../section-bodies', () => ({
   sectionHeadAction: ({ id }: { id: string }) => (id === 'channels' ? <button type="button">Connect a channel</button> : null),
   SectionBody: ({ id, readOnly }: { id: string; readOnly: boolean }) => (
     <div data-testid={`body-${id}`} data-read-only={readOnly}>
-      <button type="button">Change it</button>
+      <button type="button" onPointerDown={world.pressed}>Change it</button>
+      <div id={`part-of-${id}`} data-testid={`part-of-${id}`} />
     </div>
   ),
+}))
+vi.mock('../install-bodies', () => ({
+  SectionInstallCard: ({ id, isOperator }: { id: string; isOperator: boolean }) =>
+    isOperator && id === 'models' ? <button type="button">Change the whole install</button> : null,
 }))
 
 import SettingsPage from '@/app/settings/page'
@@ -76,6 +95,7 @@ beforeEach(() => {
   world.phone = false
   world.replace.mockReset()
   world.push.mockReset()
+  world.pressed.mockReset()
   window.history.replaceState(null, '', '/')
 })
 
@@ -185,12 +205,61 @@ describe('read-only (D29, US-303)', () => {
     expect(screen.getByTestId('body-channels')).toHaveAttribute('data-read-only', 'true')
   })
 
+  it('a press on a control in a read-only section reaches nothing: a menu or a select there cannot open', () => {
+    world.role = 'viewer'
+    at('/settings/auto')
+    const { unmount } = render(<SettingsSectionPage />)
+    fireEvent.pointerDown(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' }))
+    expect(world.pressed).not.toHaveBeenCalled()
+    unmount()
+
+    world.role = 'owner'
+    render(<SettingsSectionPage />)
+    fireEvent.pointerDown(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' }))
+    expect(world.pressed).toHaveBeenCalledTimes(1)
+  })
+
+  it("an operator who only reads the workspace still changes the install's card, drawn outside the read-only part", () => {
+    world.role = 'viewer'
+    world.isAdmin = true
+    at('/settings/models')
+    render(<SettingsSectionPage />)
+
+    const readOnlyPart = screen.getByTestId('settings-read-only')
+    const installCard = screen.getByRole('button', { name: 'Change the whole install' })
+    expect(within(readOnlyPart).getByRole('button', { name: 'Change it' })).toBeDisabled()
+    expect(readOnlyPart).not.toContainElement(installCard)
+    expect(installCard).toBeEnabled()
+  })
+
+  it('nobody but the operator gets the install card', () => {
+    at('/settings/models')
+    render(<SettingsSectionPage />)
+
+    expect(screen.queryByRole('button', { name: 'Change the whole install' })).toBeNull()
+  })
+
   it("a section's one action sits at the right of its head", () => {
     at('/settings/channels')
     render(<SettingsSectionPage />)
 
     const action = screen.getByTestId('settings-section-head-action')
     expect(within(action).getByRole('button', { name: 'Connect a channel' })).toBeInTheDocument()
+  })
+})
+
+describe('an address with a hash (§4.3)', () => {
+  it('scrolls to the part the hash names once the section is drawn', () => {
+    const original = Element.prototype.scrollIntoView
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    window.history.replaceState(null, '', '/settings/models#part-of-models')
+    at('/settings/models')
+    render(<SettingsSectionPage />)
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByTestId('part-of-models'))
+    Element.prototype.scrollIntoView = original
   })
 })
 

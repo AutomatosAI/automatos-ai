@@ -12,11 +12,9 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/verify/page.tsx](frontend/app/verify/page.tsx)
 - [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
 - [frontend/components/auth/sign-in-form.tsx](frontend/components/auth/sign-in-form.tsx)
-- [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
+- [frontend/app/settings/profile/profile-section.tsx](frontend/app/settings/profile/profile-section.tsx)
 - [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
 - [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
-- [frontend/components/settings/__tests__/settings-panel-edition.test.tsx](frontend/components/settings/__tests__/settings-panel-edition.test.tsx)
-- [frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx](frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx)
 - [frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx](frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx)
 - [frontend/components/verify/provenance-check.tsx](frontend/components/verify/provenance-check.tsx)
 - [frontend/components/workflows/json-schema-editor.tsx](frontend/components/workflows/json-schema-editor.tsx)
@@ -154,11 +152,11 @@ The frontend chooses the middleware implementation using `isSaaS`. In SaaS, `cle
 | Edition | Frontend behavior | Consequence |
 |---|---|---|
 | `saas` | `clerkMiddleware` protects non-public routes with `auth.protect()`. [frontend/middleware.ts:40-44]() | The frontend route boundary requires Clerk protection for matched routes that are not public. [frontend/middleware.ts:11-16]()[frontend/middleware.ts:40-44]() |
-| `local` | `localMiddleware` returns `NextResponse.next()`. [frontend/middleware.ts:46-49]() | Frontend middleware does not enforce a Clerk session. The local settings UI also explicitly includes a local-only profile surface. [frontend/middleware.ts:46-49]()[frontend/components/settings/SettingsPanel.tsx:28-33]()[frontend/components/settings/SettingsPanel.tsx:59-73]() |
+| `local` | `localMiddleware` returns `NextResponse.next()`. [frontend/middleware.ts:46-49]() | Frontend middleware does not enforce a Clerk session. Settings › Profile is, in this edition, the operator's own profile form (name, username, picture) read and saved through `/api/profile`, with no Clerk account behind it. [frontend/middleware.ts:46-49]()[frontend/app/settings/profile/profile-section.tsx]() |
 
 The middleware’s public matcher includes sign-in, sign-up, password reset, SSO callback, invitation acceptance, and webhook routes. It also explicitly lists selected public verification, mobile pairing, app-association, and marketplace paths. [frontend/middleware.ts:11-38]()
 
-Sources: [frontend/middleware.ts:3-49]()[frontend/components/settings/SettingsPanel.tsx:28-73]()
+Sources: [frontend/middleware.ts:3-49]()[frontend/app/settings/profile/profile-section.tsx]()
 
 ---
 

@@ -6,15 +6,17 @@
  * Automatos Cloud with the Sync on.
  *
  * Null until every fact is known, so an address is never judged (and replaced) on a half-read person: the
- * workspace, the system role and, for an operator whose install syncs, the Sync's status. The status is the read
- * Settings has always made for that tab (`workspace:manage`, hooks/use-cloud-sync.ts), shared with the panel.
+ * workspace, the system role and, for an operator who manages the open workspace (the only person the Cloud sync
+ * section can be for), whether the install syncs (on the enterprise edition, `GET /api/hosted-services`) and then
+ * the Sync's status. The status is the read Settings has always made for that tab (`workspace:manage`,
+ * hooks/use-cloud-sync.ts), shared with the panel. A read that fails ends the wait, with Cloud sync off.
  */
 import { useMemo } from 'react'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSystemRole } from '@/contexts/role-context'
 import { useCloudSyncStatus } from '@/hooks/use-cloud-sync'
-import { useHostedService } from '@/hooks/use-hosted-services'
+import { useHostedServiceState } from '@/hooks/use-hosted-services'
 import { isLocal, isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
 import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
@@ -29,10 +31,14 @@ interface CloudSyncGate {
 }
 
 function useCloudSyncGate(role: WorkspaceRole | undefined, isOperator: boolean): CloudSyncGate {
-  const service = useHostedService('cloudSync')
-  const asks = isOperator && service === true && isWorkspaceManager(role)
+  const service = useHostedServiceState('cloudSync')
+  const matters = isOperator && isWorkspaceManager(role)
+  const asks = matters && service.on === true
   const status = useCloudSyncStatus(asks)
-  return { on: asks && status.data?.enabled === true, pending: asks && status.isInitialLoading }
+  return {
+    on: asks && status.data?.enabled === true,
+    pending: (matters && service.pending) || (asks && status.isInitialLoading),
+  }
 }
 
 export function useSettingsPerson(): SettingsPerson | null {

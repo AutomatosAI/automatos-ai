@@ -13,14 +13,14 @@ This page lists what each Settings section draws and which API routes it reads a
 | Phones & devices | `PhonesDevicesTab` | `/api/v1/mobile/devices` (list, revoke, push on or off), `/api/v1/mobile/pairing-codes`, `/api/v1/mobile/pair`, `/api/v1/mobile/push-consent`. |
 | Theme | `ThemeBody`, which mounts `InstalledList` with changing turned off | `GET /api/themes/installed`, `GET /api/themes/active`, `PUT /api/themes/choice`. |
 | Auto | `AutoBody`: `WhatAutoDependsOn`, `ProactiveAutoSection`, `SystemLLMSettingsTab` | Readiness: `GET /api/readiness`. Proactive Auto: `/api/proactive/settings` and `/api/proactive/me`. Auto's model and heartbeat: `/api/workspaces/current/orchestrator`, `/api/heartbeat/orchestrator/history`, `/api/heartbeat/orchestrator/run`, `/api/workspaces/current/integrations`, `/api/channels`. |
-| Models | `ModelsBody`: `ModelsTab`, plus `ModelsInstallCard` for an operator | See "Models" below. |
-| Modules | `ModulesTab` | `GET /api/modules`, `/api/modules/{id}/on`, `/api/modules/{id}/off`, `/api/modules/{id}/install-request`, `PUT /api/modules/{id}/package` (operator), `/api/modules/{id}/records` and `records-export` for a module's data. |
+| Models | `ModelsBody`: `ModelsTab`; for an operator, `ModelsInstallCard` beside it | See "Models" below. |
+| Modules | `ModulesTab`; for an operator, `ModulesInstallCard` beside it (Add a module) | `GET /api/modules`, `/api/modules/{id}/on`, `/api/modules/{id}/off`, `/api/modules/{id}/install-request`, `PUT /api/modules/{id}/package` (operator, from the install card), `/api/modules/{id}/records` and `records-export` for a module's data. |
 | Themes | `AppearanceTab` | `/api/themes/installed`, `/api/themes/settings`, `/api/themes/import`, `/api/themes/default`, `/api/themes/installs/{id}` with `opt-in`, `update`, `rollback` and `compare/{packageId}`. |
 | Billing | `BillingTab` | `/api/v1/billing/summary`, `/plans`, `/checkout`, `/payment-method`, `/ledger`, `/plan-change/preview`. |
 | Channels | `ChannelsSettingsTab` | `GET /api/channels/platforms`, `/api/channels`. |
-| Credentials | `CredentialsTab` | `/api/credentials/` and `/api/credentials/{id}` (with `/test`), `/api/credentials/types`, `/api/credentials/audit/logs`, `/api/credentials/stats`. |
-| Voice | `VoiceBody`: `WorkspaceVoiceLiveCard`, plus `VoiceInstallCard` for an operator | `PUT /api/workspaces/current/voice-live`. The install card uses `/api/system-settings`. |
-| Socials | `SocialsBody`: `WorkspaceSocialsCard`, plus `SocialsInstallCard` for an operator | `PUT /api/workspaces/current/socials`. The install card uses `/api/system-settings`. |
+| Credentials | `CredentialsBody`: `CredentialsTab`, then a link to the workspace's audit log in Command Center › Governance (`shell/audit-log-link.tsx`) | `/api/credentials/` and `/api/credentials/{id}` (with `/test`), `/api/credentials/types`, `/api/credentials/stats`. |
+| Voice | `WorkspaceVoiceLiveCard`; for an operator, `VoiceInstallCard` beside it | `PUT /api/workspaces/current/voice-live`. The install card uses `/api/system-settings`. |
+| Socials | `WorkspaceSocialsCard`; for an operator, `SocialsInstallCard` beside it | `PUT /api/workspaces/current/socials`. The install card uses `/api/system-settings`. |
 | API keys | `ApiKeyManager` | `/api/api-keys` (list, create) and `/api/api-keys/{id}` (edit models, revoke). |
 | Webhooks | `WebhooksSettingsTab` | No call of its own. It shows the workspace's webhook address from the workspace record, to managers only. |
 | Widget | `WidgetSdkTab` | `GET /api/sites`, plus the callback, cart-idle, Shopify and sync panels of `components/sites`. |
@@ -46,15 +46,15 @@ Components in `frontend/components/settings/` unless a path is given.
 - the model limit (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
 - the list of all models.
 
-`/settings/models?model=<key>` opens the section with that model in view. `/settings/models#model-limit` scrolls to the limit.
+`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's block, once they are drawn.
 
-For an operator, `ModelsInstallCard` adds "For the whole install": the `system_llm` and `embeddings` rows (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`, which uses `/api/keys/platform` and `/api/keys/platform-status`).
+For an operator, `ModelsInstallCard` adds "For the whole install", drawn outside the section's read-only part: the `system_llm` and `embeddings` rows (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`, which uses `/api/keys/platform` and `/api/keys/platform-status`).
 
 ## Install-wide settings
 
 `use-system-settings.ts` reads `GET /api/system-settings/by-category` once per mount. It writes with `POST /api/system-settings/bulk-update` and resets with `POST /api/system-settings/reset-to-defaults`. Secret rows are never sent by a section's Save. The client for these routes is `frontend/lib/api/system-settings.ts`.
 
-Limits, Logging, Blocked actions and the three install cards each mount alone and read the rows for their own category. Prompts and Icons read for themselves.
+Limits, Logging, Blocked actions and the install cards on Models, Voice and Socials each mount alone and read the rows for their own category. Prompts and Icons read for themselves.
 
 ## Notes
 
