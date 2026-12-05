@@ -4,7 +4,7 @@
  * only when all of them saved; Discard puts every one back; Stay keeps them all. A move one unsaved draft's rule
  * calls its own page asks only when another unsaved draft's rule says it leaves.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
-import { DraftProvider, useDraftPart } from '../draft-registry'
+import { DraftProvider, useDraft, useDraftPart } from '../draft-registry'
 import type { SamePageRule } from '../leave-decision'
 import { LeaveGuard, useLeaveNavigate } from '../leave-guard'
 import { LeaveScope, useLeaveScopeDirty } from '../leave-scope'
@@ -77,6 +77,19 @@ function renderPage({ body = true, advanced = true, advancedRule }: { body?: boo
       <Moves />
     </>,
   ))
+}
+
+/** As a page does once it has deleted or created the thing it edits: put the draft back, then go when it reads as clean. */
+function LeavesOnceClean() {
+  const navigate = useLeaveNavigate()
+  const { dirty, discardAll } = useDraft()
+  const [going, setGoing] = useState(false)
+  useEffect(() => {
+    if (!going || dirty) return
+    setGoing(false)
+    navigate('/chat')
+  }, [going, dirty, navigate])
+  return <button type="button" onClick={() => { discardAll(); setGoing(true) }}>Delete</button>
 }
 
 const dialogs = () => [...screen.queryAllByTestId('section-leave'), ...screen.queryAllByTestId('advanced-leave')]
@@ -161,5 +174,29 @@ describe('a page with two drafts', () => {
     fireEvent.click(screen.getByText('About'))
     expect(dialogs()).toHaveLength(0)
     expect(reached).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a move the page makes from code as its draft turns clean', () => {
+  it('goes without asking: the move is judged on the draft as the page last drew it', async () => {
+    render(
+      <DraftProvider areas={[{ id: 'body', label: 'Spend' }]}>
+        <LeaveGuard name="Limits" samePage={sameLimits} dialogTestId="section-leave">
+          <Part id="body" label="Spend" startDirty />
+          <LeavesOnceClean />
+        </LeaveGuard>
+      </DraftProvider>,
+    )
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) })
+    expect(nav.push).toHaveBeenCalledWith('/chat')
+    expect(nav.push).toHaveBeenCalledTimes(1)
+    expect(dialogs()).toHaveLength(0)
+  })
+
+  it('still asks when the draft is unsaved as the move is made', () => {
+    renderPage({ advanced: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(dialogs()).toHaveLength(1)
+    expect(nav.push).not.toHaveBeenCalled()
   })
 })

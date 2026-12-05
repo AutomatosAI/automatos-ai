@@ -14,7 +14,7 @@
  * The guard hands its draft to the page's one `LeaveScope` (./leave-scope.tsx), which asks one question for every
  * draft on the page; a guard with no scope above it makes its own.
  */
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 
@@ -46,13 +46,15 @@ type MemberProps = Omit<LeaveGuardProps, 'children'> & { readonly scope: LeaveSc
 /** Hands the page's draft and rules to the scope while mounted. */
 function GuardMember({ scope, name, samePage, pageKey, wording, dialogTestId }: MemberProps) {
   const draft = useDraft()
+  const drawn = useRef(draft)
+  drawn.current = draft
   const pathname = usePathname() ?? ''
   const id = useId()
   const title = wording?.title ?? DEFAULT_LEAVE_WORDING.title
   const question = wording?.question ?? DEFAULT_LEAVE_WORDING.question
   useEffect(() => {
     scope.upsert(id, {
-      name, dialogTestId, draft, words: { title, question },
+      name, dialogTestId, draft, current: () => drawn.current, words: { title, question },
       leaves: (toHref, fromHref) => asksBeforeLeaving({
         dirty: true, fromPath: pathname, toHref, origin: window.location.origin, samePage, fromHref, pageKey,
       }),

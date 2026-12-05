@@ -38,6 +38,12 @@ export interface LeaveMember {
   readonly words: LeaveWording
   readonly dialogTestId?: string
   readonly draft: DraftState
+  /**
+   * The draft as its page last drew it. A member reaches the scope one render after its page drew it, so a move a
+   * page makes from code as its draft turns clean (after it created or deleted the thing it edits) is judged on
+   * this one, not on `draft`.
+   */
+  current(): DraftState
   /** Whether a move to `toHref` from `fromHref` leaves this draft's page. */
   leaves(toHref: string, fromHref: string): boolean
 }
@@ -89,15 +95,17 @@ export function LeaveScope({ children }: { readonly children: ReactNode }) {
   const router = useRouter()
   const [pending, setPending] = useState<Pending | null>(null)
   const leaving = useRef(false)
-  const latest = useRef<{ asks: Asks; unsaved: readonly LeaveMember[] }>({ asks: () => false, unsaved: [] })
+  const latest = useRef<{ all: readonly LeaveMember[]; unsaved: readonly LeaveMember[] }>({ all: [], unsaved: [] })
   const { members, value } = useMembers((href) => {
-    if (latest.current.asks(href, window.location.href)) setPending({ kind: 'push', href })
+    const fromHref = window.location.href
+    const asksNow = latest.current.all.some((member) => member.current().dirty && member.leaves(href, fromHref))
+    if (asksNow) setPending({ kind: 'push', href })
     else router.push(href)
   })
   const all = useMemo(() => Object.values(members), [members])
   const unsaved = useMemo(() => all.filter((member) => member.draft.dirty), [all])
   const asks = useCallback<Asks>((toHref, fromHref) => unsaved.some((member) => member.leaves(toHref, fromHref)), [unsaved])
-  latest.current = { asks, unsaved }
+  latest.current = { all, unsaved }
   const dirty = unsaved.length > 0
   useLinkGuard(dirty, asks, setPending)
   useBackGuard(dirty, asks, setPending, leaving)
