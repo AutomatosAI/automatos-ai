@@ -13,6 +13,9 @@ export const MANAGERS_ONLY = 'Only an owner or admin can change it.'
 // A provider's card
 export const API_KEY_LABEL = 'API key'
 export const API_KEY_HELP = 'Automatos never shows a saved key, not even in part.'
+/** Under an install key: who loses the provider when it is removed (the old platform keys card said so). */
+export const INSTALL_KEY_REMOVE_HELP =
+  'Removing it takes this provider away from every workspace that has no key of its own for it.'
 export const KEY_OPTIONAL_HELP = 'Optional here: a server that needs no key is saved with its address alone.'
 export const EMPTY_KEY = 'Type the key first: an empty key is never saved.'
 export const OWN_KEY_LABEL = 'Use my key'

@@ -353,6 +353,17 @@ describe('Settings → Models, the operator’s other cards', () => {
   })
 })
 
+describe('Settings → Models, removing an install key', () => {
+  it('says beside a set key which workspaces lose the provider when it is removed, and nothing on a key not set', async () => {
+    setWorld()
+    renderModels(true)
+    const openai = await part('install-key-openai')
+    expect(openai.getByText(/every workspace that has no key of its own for it/)).toBeInTheDocument()
+    const anthropic = await part('install-key-anthropic')
+    expect(anthropic.queryByText(/every workspace that has no key of its own for it/)).toBeNull()
+  })
+})
+
 describe('Settings → Models, the tiers under the install’s model lock', () => {
   const FIXED = 'The operator has fixed this install’s embedding model.'
   const LOCK: ModelPolicy = { ...policy({ embeddings: FIXED }), locked: true, provider: 'openai', embedding_model: 'fake-embed-locked' }
