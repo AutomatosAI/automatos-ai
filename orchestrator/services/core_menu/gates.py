@@ -7,7 +7,7 @@ role gates in ``lib/studio-menu.ts``), with the same results:
 * Analytics needs a plan that does not hide it.
 * Workspace Admin needs the edition's all-workspaces console (``all_workspaces_admin``, the hosted
   edition's alone) and a system admin (``caller_is_admin``).
-* Settings needs a system admin.
+* Settings needs nothing: every member has at least its You group (PRD-293 §4.4).
 * Rooms (PRD-289) needs the install to have rooms switched on (``config.ROOMS_ENABLED``), in every
   edition: while they are off, every ``/api/rooms`` route answers 404, so the menu does not offer it.
 

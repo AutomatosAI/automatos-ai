@@ -35,7 +35,7 @@ _ORCHESTRATOR_DEFAULTS: Dict[str, Any] = {
     "personality_mode": "friendly",
     "communication_style": "balanced",
     "proactive_level": "notify",
-    "thinking_level": "medium",
+    "thinking_level": "off",
 }
 
 

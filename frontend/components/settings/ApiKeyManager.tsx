@@ -6,8 +6,7 @@
  * models (PRD-287 US-408). The pieces live in ./api-keys/.
  */
 import { useState } from "react";
-import { canManageThemes } from "@/components/settings/themes/theme-labels";
-import { useWorkspaceOptional } from "@/components/workspace-provider";
+import { useIsWorkspaceManager } from "@/components/shared/page/use-workspace-manager";
 import { ApiKeysHeaderCard, ApiKeysListCard } from "./api-keys/api-keys-list";
 import { CreateKeyDialog } from "./api-keys/create-key-dialog";
 import { CreatedKeyDialog } from "./api-keys/created-key-dialog";
@@ -36,7 +35,7 @@ export function ApiKeyManager() {
 
   // A server key's allowed models (PRD-287 US-408): changed by owners and admins, as the route's
   // `workspace:manage` gate allows (the rule Settings › Appearance and Models use).
-  const canManage = canManageThemes(useWorkspaceOptional()?.workspace?.role);
+  const canManage = useIsWorkspaceManager();
   const editModels = useEditKeyModels(fetchKeys);
 
   // ---------------------------------------------------------------------------

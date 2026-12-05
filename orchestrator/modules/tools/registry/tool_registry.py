@@ -688,7 +688,7 @@ class ToolRegistry:
             name="query_database",
             category=ToolCategory.DATABASE_TOOLS,
             description=(
-                "Query a database connected to this workspace (Settings → Data Sources) using natural language. "
+                "Query a database connected to this workspace (Knowledge Base → Database) using natural language. "
                 "Converts your question to SQL and runs it against that database. Can generate charts via PandasAI. "
                 "Use for structured data questions (counts, trends, metrics). For document content, use search_knowledge instead. "
                 "For live internet data, use web search tools."

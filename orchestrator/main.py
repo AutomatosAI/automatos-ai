@@ -595,11 +595,16 @@ def _start_serving(
     starts nothing; never raises). So do the background health checks (PRD-282: the
     database's, for readiness, and each dependency's). The background boot runs the rest.
     """
+    from core.auth.request_limit_sync import start_request_limit_sync
     from core.loop_watchdog import start_loop_watchdog
+    from core.monitoring.log_level_sync import start_log_level_sync
 
     app_instance.state.bootstrap_report = report
     app_instance.state.loop_watchdog = start_loop_watchdog()
     health_dependencies.start(app_instance.state)
+    app_instance.state.log_level_sync = start_log_level_sync()  # PRD-293 US-203: stops with the process
+    # PRD-293 US-202: the request limits' rows, read off the event loop; stops with the process
+    app_instance.state.request_limit_sync = start_request_limit_sync()
     app_instance.state.background_boot = asyncio.create_task(
         _boot_in_background(app_instance, report, seeds, trust_passed)
     )
@@ -927,44 +932,14 @@ app.add_middleware(WidgetRateLimitMiddleware)
 from core.security.client_ip import TrustedClientAddressMiddleware  # noqa: E402
 app.add_middleware(TrustedClientAddressMiddleware)  # outermost so far: the widget limiter sees the caller
 
-# Rate limiting (US-017)
-# PRD-174 F040 — the limiter was constructed but SlowAPIMiddleware was never
-# registered, so the default_limits never applied to any route: a placebo, and
-# the stack's only fail-OPEN gate. Fix: register the middleware AND fail closed —
-# swallow_errors=False means a limiter that can't evaluate (storage error) raises
-# instead of waving the request through. A gate that can't decide must deny.
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
-from core.security.rate_limit_middleware import RouteTreeSlowAPIMiddleware  # PRD-262 US-008
-
-def _get_real_client_ip(request) -> str:
-    """The caller's address, read as every other limit reads it (core.security.client_ip)."""
-    from core.security.client_ip import client_ip
-
-    return client_ip(request)
-
-# F040 fix is gated on the policy-plane flag so flag-OFF is byte-for-byte today's
-# behaviour (limiter constructed but inert). swallow_errors follows the flag:
-# fail-CLOSED only when the plane is on, else the historical fail-open default.
-from config import config as _app_config
-_policy_plane_on = bool(getattr(_app_config, "POLICY_PLANE_ENABLED", False))
-
-limiter = Limiter(
-    key_func=_get_real_client_ip,
-    default_limits=[f"{_app_config.APP_RATE_LIMIT_PER_MINUTE}/minute"],
-    swallow_errors=not _policy_plane_on,  # F040: fail CLOSED when the plane is on
-)
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# Requests a minute from one address (PRD-174 F040, PRD-293 US-202): slowapi, its number read on
+# every request; it limits while the policy plane is on or once a value is set on Limits.
+from core.auth.app_rate_limit import install_app_rate_limit  # noqa: E402
+limiter = install_app_rate_limit(app)
 # PRD-261 A-07c: StepUpRequired renders Clerk's reverification body with clerk_error at the top level.
 install_step_up_handler(app)
 # PRD-277 Wave 3: a 401 for an ended session the cookie held also clears the cookie.
 install_cookie_session_ended_handler(app)
-# F040: actually enforce the limits — without this middleware the limiter above
-# is inert on every route. Registered ONLY under the policy-plane flag; OFF keeps
-# today's (placebo) behaviour so the rollout stays byte-for-byte reversible.
-if _policy_plane_on:
-    app.add_middleware(RouteTreeSlowAPIMiddleware)
 
 # Request body size limit middleware (10MB default, 50MB for uploads)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10MB

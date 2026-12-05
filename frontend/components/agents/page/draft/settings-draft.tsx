@@ -2,7 +2,8 @@
 
 /**
  * PRD-291 §4.5 — the settings part: one form for the fields General, Model and Tools share, saved as one
- * part of the page's Save through the popup's two calls (the agent's update, then its model_config).
+ * part of the page's Save (the shared draft registry) through the popup's two calls (the agent's update, then
+ * its model_config).
  *
  * The form is read once the agent and its model_config have loaded. While it holds no change, a newer read
  * (a poll, another tab's save) replaces it; while it holds one, nothing overwrites the person's edit. After
@@ -13,13 +14,14 @@ import type { ReactNode } from 'react'
 
 import type { RuntimeFields } from '@/components/agents/runtime-section'
 import type { ToolIdsUpdate } from '@/components/agents/tools-picker/agent-tools-picker'
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { joinWords } from '@/components/shared/page/page-copy'
 import { useUpdateAgentConfig } from '@/hooks/use-agent-api'
 import { useUpdateAgentModelConfig } from '@/hooks/use-model-api'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
-import { AGENT_TAB_LABELS, joinWords } from '../agent-page-copy'
+import { AGENT_TAB_LABELS } from '../agent-page-copy'
 import type { PageAgent } from '../agent-page-types'
-import { useDraftPart } from './draft-registry'
-import { DraftRefusal } from './draft-model'
 import {
   agentUpdatePayload, dirtyFieldsOf, dirtySettingsTabs, isAgentUpdateField, settingsFormOf,
 } from './settings-draft-model'
@@ -124,7 +126,7 @@ export function SettingsDraftProvider({ agent, modelRead, children }: SettingsDr
   const dirtyTabs = useMemo(() => dirtySettingsTabs(state.form, state.saved), [state])
   useDraftPart({
     id: SETTINGS_PART_ID,
-    tab: dirtyTabs,
+    area: dirtyTabs,
     label: joinWords(dirtyTabs.map((tab) => AGENT_TAB_LABELS[tab])),
     dirty: dirtyTabs.length > 0,
     save,

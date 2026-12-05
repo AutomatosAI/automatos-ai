@@ -31,6 +31,10 @@ unknown section's address mark Summary.
 PRD-289 Wave 1 (US-108) adds Rooms directly after Chat, served only while the install has rooms
 switched on (``NEED_ROOMS``: ``config.ROOMS_ENABLED``), in every edition. Its label is ``ROOMS_LABEL``:
 the product name is still open (PRD-289 D13), so renaming it in the menu is that one line.
+
+PRD-293 US-304 (§4.4): Settings, at the foot, is served to every member: each has at least the
+You group of its sections. It carries no ``children``: its section list is drawn inside the page,
+where each section has its own gate, and it is active on ``/settings`` and every address under it.
 """
 from __future__ import annotations
 
@@ -63,6 +67,9 @@ KB_ID = "kb"
 KB_HREF = "/documents"
 CMD_ID = "cmd"
 CMD_HREF = "/command-center"
+SETTINGS_ID = "settings"
+SETTINGS_HREF = "/settings"
+SETTINGS_DESCRIPTION = "Your profile, the workspace and the install"
 
 
 @dataclass(frozen=True)
@@ -194,6 +201,6 @@ CORE_SECTIONS: Tuple[MenuSection, ...] = (OPERATIONS, WORKFORCE, WORKSPACE)
 
 FOOTER: Tuple[MenuEntry, ...] = (
     MenuEntry("docs", "Docs", "Docs", None, DOCS_URL, "book-open", None, (), external=True),
-    MenuEntry("settings", "Settings", "Settings", "Profile, API keys, preferences", "/settings",
-              "settings", "nav_settings", ("/settings",), needs=frozenset({NEED_SYSTEM_ADMIN})),
+    MenuEntry(SETTINGS_ID, "Settings", "Settings", SETTINGS_DESCRIPTION, SETTINGS_HREF,
+              "settings", "nav_settings", (SETTINGS_HREF,)),
 )

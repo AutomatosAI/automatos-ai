@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
 import type { PageAgent } from './agent-page-types'
 import type { AgentStatusView, CannotRunReason } from './cannot-run-model'
-import { useLeaveNavigate } from './draft/leave-guard'
+import { useLeaveNavigate } from '@/components/shared/page/draft/leave-guard'
 
 export interface AgentPageContextValue {
   readonly agentId: number

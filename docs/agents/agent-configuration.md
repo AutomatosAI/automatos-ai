@@ -11,7 +11,7 @@ The following files were used as context for this page:
 - [frontend/components/agents/page/agent-head-actions.tsx](frontend/components/agents/page/agent-head-actions.tsx)
 - [frontend/components/agents/page/cannot-run-model.ts](frontend/components/agents/page/cannot-run-model.ts)
 - [frontend/components/agents/page/draft/settings-draft.tsx](frontend/components/agents/page/draft/settings-draft.tsx)
-- [frontend/components/agents/page/draft/draft-registry.tsx](frontend/components/agents/page/draft/draft-registry.tsx)
+- [frontend/components/shared/page/draft/draft-registry.tsx](frontend/components/shared/page/draft/draft-registry.tsx)
 - [frontend/components/agents/page/tabs/tab-registry.ts](frontend/components/agents/page/tabs/tab-registry.ts)
 - [frontend/components/agents/page/tabs/heartbeat/heartbeat-model.ts](frontend/components/agents/page/tabs/heartbeat/heartbeat-model.ts)
 - [frontend/components/agents/tools-picker/agent-tools-picker.tsx](frontend/components/agents/tools-picker/agent-tools-picker.tsx)

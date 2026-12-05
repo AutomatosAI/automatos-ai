@@ -25,7 +25,7 @@ const CLERK_FILES = [
   'app/api/themes/files/[...path]/route.ts',
   'app/dev/reset-onboarding/page.tsx',
   'app/reset-password/page.tsx',
-  'app/settings/profile/page.tsx',
+  'app/settings/profile/profile-section.tsx',
   'app/sign-in/[[...rest]]/page.tsx',
   'app/sso-callback/page.tsx',
   'components/auth/sign-in-form.tsx',

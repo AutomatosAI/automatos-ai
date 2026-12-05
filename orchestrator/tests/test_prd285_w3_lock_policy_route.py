@@ -29,6 +29,7 @@ from core.llm import key_resolver, own_server_lock
 from core.llm.decisions import engine as decisions
 from core.llm.decisions.engine import Dials
 from core.llm.model_policy_install import current_install_policy
+from core.llm.model_policy_locks import LOCK_FACT_KEYS
 
 PATH = "/api/models/policy"
 OWN = "own_server"
@@ -60,7 +61,10 @@ def _answer(ctx) -> dict:
     app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
     response = TestClient(app).get(PATH)
     assert response.status_code == 200
-    return response.json()
+    body = response.json()
+    # The lock facts of PRD-293 US-216 ride beside this shape (test_prd293_us216_lock_reasons.py).
+    assert set(LOCK_FACT_KEYS) <= set(body)
+    return {key: value for key, value in body.items() if key not in LOCK_FACT_KEYS}
 
 
 @pytest.fixture

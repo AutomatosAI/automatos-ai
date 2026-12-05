@@ -7,7 +7,7 @@ The following files were used as context for generating this page:
 
 - [frontend/components/settings/themes/appearance-tab.tsx](../../frontend/components/settings/themes/appearance-tab.tsx)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
-- [frontend/components/settings/SettingsPanel.tsx](../../frontend/components/settings/SettingsPanel.tsx)
+- [frontend/components/settings/shell/section-bodies.tsx](../../frontend/components/settings/shell/section-bodies.tsx)
 - [frontend/components/ui/theme-toggle.tsx](../../frontend/components/ui/theme-toggle.tsx)
 - [frontend/components/shared/global-search.tsx](../../frontend/components/shared/global-search.tsx)
 - [frontend/components/marketplace/themes/listing-format.ts](../../frontend/components/marketplace/themes/listing-format.ts)
@@ -119,11 +119,11 @@ top of the app, next to the notifications bell. A theme's own frame shows the sa
 | Get Play, HUD, Arcade or Candy | [Get Play, HUD, Arcade or Candy](installing-and-choosing.md#get-play-hud-arcade-or-candy) |
 | Switch between Classic, Studio and the installed themes | The **Appearance** menu, under **Style** |
 | Switch by name | ⌘K (Ctrl+K), then the **Themes** group. Type "theme", "style" or "appearance" to list them all. |
-| See the installed themes, opt in and choose one | **Settings › Appearance › Themes** (`/settings?tab=appearance`) |
-| Install, update, roll back, uninstall, set the default, change theme settings | **Settings › Appearance › Themes**, as an owner or admin |
+| See the installed themes, opt in and choose one | **Settings › Theme** (`/settings/theme`) |
+| Install, update, roll back, uninstall, set the default, change theme settings | **Settings › Themes** (`/settings/themes`), as an owner or admin |
 | Browse the reviewed themes and add one | **Marketplace › Themes** (on the hosted edition, `/marketplace` also opens signed out) |
 | Bring Automatos Cloud's themes into a local install | **Sync with Automatos Cloud**, in the Marketplace header (owners and admins) |
-| Hold a Marketplace theme on its version | **Settings › Appearance › Themes › Pinned versions** |
+| Hold a Marketplace theme on its version | **Settings › Themes › Pinned versions** |
 | Edit your look | **Appearance › Customise look…**, which opens **Make it yours** (`/looks`) |
 | See the theme's style sheet | `/looks/style` |
 | Get back in when a theme breaks the app | `/safe-mode`, or add `?safe_mode=themes` to any address |

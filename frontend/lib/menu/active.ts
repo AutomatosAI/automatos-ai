@@ -22,6 +22,14 @@ function matchLength(pathname: string, prefix: string): number {
   return pathname === prefix || pathname.startsWith(`${prefix}/`) ? prefix.length : NO_MATCH
 }
 
+/**
+ * Whether `pathname` is on `prefix` or under it, by the entries' rule. PRD-293 §4.4: the classic
+ * rail's and phone menu's own Settings link is active on `/settings` and every section under it.
+ */
+export function isOnPrefix(pathname: string | null, prefix: string): boolean {
+  return pathname !== null && matchLength(pathname, prefix) !== NO_MATCH
+}
+
 /** Anything matched by served prefixes: an entry or a sub-entry. */
 interface Matched {
   readonly id: string

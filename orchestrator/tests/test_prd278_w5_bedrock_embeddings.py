@@ -244,7 +244,9 @@ def test_its_client_gets_exactly_what_the_chat_clients_settings_tier_gets(monkey
     (chat_args, chat_kwargs), (own_args, own_kwargs) = built
     assert own_args == chat_args, "api key, secret and region"
     assert own_kwargs["use_role"] == chat_kwargs.get("use_role", False)
-    assert own_kwargs["extra"] is not None and "extra" not in chat_kwargs, "only the time limits are its own"
+    # Each passes its own time limits (chat: its read time limit, PRD-293); nothing else differs.
+    assert own_kwargs["extra"] is not None and chat_kwargs["extra"] is not None, "only the time limits are its own"
+    assert set(own_kwargs) - {"extra"} <= {"use_role"} and set(chat_kwargs) - {"extra"} <= {"use_role", "chat"}
 
 
 def _tiers(monkeypatch, mappings: dict, found: dict, *, identity: bool) -> list:

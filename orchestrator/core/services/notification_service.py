@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 # Channel names that mean "no external delivery" — preserved from the
 # previous implementation so callers that pass these don't need to
 # special-case the platform.
-_IN_PROCESS_CHANNELS = frozenset({"orchestrator", "direct", "in_app", "silent"})
+IN_PROCESS_CHANNELS = frozenset({"orchestrator", "direct", "in_app", "silent"})
 
 
 async def send_workspace_notification(
@@ -49,7 +49,7 @@ async def send_workspace_notification(
     if notify_channel == "default":
         notify_channel = _resolve_default_channel(workspace_id) or "telegram"
 
-    if not notify_channel or notify_channel in _IN_PROCESS_CHANNELS:
+    if not notify_channel or notify_channel in IN_PROCESS_CHANNELS:
         return True
 
     from channels.sender import send_to_channel

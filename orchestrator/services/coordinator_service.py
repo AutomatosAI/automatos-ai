@@ -2787,8 +2787,7 @@ class CoordinatorService:
                         "message": (
                             f"This mission has used {run.tokens_used:,} tokens, over its "
                             f"estimated budget of {run.token_budget_estimate:,}. It will keep "
-                            "running; an admin can raise the mission token budget or the "
-                            "power-mode caps in Settings > Coordination."
+                            "running."
                         ),
                         # Established diagnostic fields (parity with reconciler emit).
                         "tokens_used": run.tokens_used,

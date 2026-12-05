@@ -45,7 +45,7 @@ For architectural details on how heartbeats are scheduled via APScheduler, see [
 
 ## 1. Overview & Authentication
 
-The Heartbeat REST API exposes endpoints under the `/api/heartbeat` prefix [orchestrator/api/heartbeat.py:28-32](). Every route is authenticated via `get_request_context_hybrid`, and since 2026-09-16 the router carries two gate tiers, declared per route: the per-agent routes (`/agents/{id}/config|last|run|history`, `/workspace`, `/{id}/toggle`, `/{id}/executions`) are an ordinary agent setting, gated on the workspace permission matrix like editing the agent (`require_workspace_permission`: `agents:read` to see, `agents:update` to change, `agents:execute` to fire), while the observability routes (`GET /status`, `GET /analytics`, `POST /orchestrator/run`, `GET /orchestrator/history`) keep the PRD-143 super-admin lock (`require_super_admin`). A `webhook_url` is refused at save time when it points into a private, loopback, link-local or metadata range or a denylisted host, and the delivery re-checks and pins the address at send time.
+The Heartbeat REST API exposes endpoints under the `/api/heartbeat` prefix [orchestrator/api/heartbeat.py:28-32](). Every route is authenticated via `get_request_context_hybrid`, and since 2026-09-16 the router carries two gate tiers, declared per route: the per-agent routes (`/agents/{id}/config|last|run|history`, `/workspace`, `/{id}/toggle`, `/{id}/executions`) are an ordinary agent setting, gated on the workspace permission matrix like editing the agent (`require_workspace_permission`: `agents:read` to see, `agents:update` to change, `agents:execute` to fire); the orchestrator heartbeat's `POST /orchestrator/run` and `GET /orchestrator/history` are a workspace setting, gated like saving it (`workspace:manage`: owners and admins, PRD-293 D28); and the observability routes (`GET /status`, `GET /analytics`) keep the PRD-143 super-admin lock (`require_super_admin`). A `webhook_url` is refused at save time when it points into a private, loopback, link-local or metadata range or a denylisted host, and the delivery re-checks and pins the address at send time.
 
 Sources: [orchestrator/api/heartbeat.py:20-32]()
 
@@ -89,8 +89,14 @@ Sources: [orchestrator/api/heartbeat.py:64-166](), [orchestrator/services/heartb
 The orchestrator heartbeat manages system-wide checks and proactive orchestration sweeps.
 
 ### Endpoints
-- **`POST /api/heartbeat/orchestrator/run`** (`run_orchestrator_heartbeat`): Manually triggers an immediate orchestrator heartbeat tick via `HeartbeatService.run_orchestrator_heartbeat()` [orchestrator/api/heartbeat.py:171-184]().
-- **`GET /api/heartbeat/orchestrator/history`** (`get_orchestrator_heartbeat_history`): Retrieves a paginated list of recent orchestrator heartbeat results constrained by the `limit` query parameter [orchestrator/api/heartbeat.py:186-192]().
+- **`POST /api/heartbeat/orchestrator/run`** (`run_orchestrator_heartbeat`): Triggers an immediate orchestrator heartbeat tick in the caller's workspace via `HeartbeatService.run_orchestrator_heartbeat()`, which reads the saved heartbeat block. Workspace owners and admins (`workspace:manage`) may call it. It is held to its own rate limit of the workspace, `heartbeat_run_now` (3 runs every 300 seconds by default, `core/security/rate_limiter.py`; overridable by `RATE_LIMIT_HEARTBEAT_RUN_NOW_MAX` and `RATE_LIMIT_HEARTBEAT_RUN_NOW_WINDOW_SECONDS`); a run past it answers 429 with a message that names the limit and a `Retry-After` header. The count is kept in Redis; when Redis cannot be reached the run goes through and the server logs an error.
+- **`GET /api/heartbeat/orchestrator/history`** (`get_orchestrator_heartbeat_history`): The caller's workspace's recent orchestrator heartbeat results, newest first, as `{results, total}`, up to `limit` (1 to 100). Gated like Run now (`workspace:manage`).
+
+### Schedule
+
+The orchestrator heartbeat's settings live in `workspaces.settings.orchestrator.heartbeat` and are saved through `PUT /api/workspaces/current/orchestrator`. Each enabled block has one `orch_hb_<workspace id>` job on the process that runs the scheduler. The leader's reconcile tick (`services/schedule_reconcile.py`, every minute) adds, re-adds and removes those jobs from the saved blocks, so a saved change, a switch-off included, applies within about a minute; the save also applies it at once when the process that served it runs the scheduler. A job carries only its workspace id: each fire reads the block as saved at that moment (`services/heartbeats/orchestrator_schedule.py`).
+
+Reports go where Notifications sends "Heartbeat complete". The block has no channel field of its own; a `notification_channel` an older client sends is stored as sent and read by nothing.
 
 Sources: [orchestrator/api/heartbeat.py:171-192]()
 
@@ -104,7 +110,7 @@ The frontend interacts with the heartbeat API through typed React Query hooks de
 - **`useHeartbeats()`**: Fetches all heartbeat configurations for the current workspace from `/api/heartbeat/workspace` [frontend/hooks/use-heartbeats-api.ts:81-88]().
 - **`useHeartbeatExecutions(heartbeatId)`**: Retrieves execution history for a specific agent heartbeat from `/api/heartbeat/{heartbeatId}/executions` [frontend/hooks/use-heartbeats-api.ts:94-107]().
 - **`useToggleHeartbeat()`**: Issues a `PATCH` request to `/api/heartbeat/{heartbeatId}/toggle` to pause or resume routine schedules [frontend/hooks/use-heartbeats-api.ts:115-136]().
-- **`useOrchestratorHeartbeatHistory(limit)`**: Fetches orchestrator history entries via `/api/heartbeat/orchestrator/history` [frontend/hooks/use-heartbeats-api.ts:161-171]().
+- **`useOrchestratorHeartbeatHistory(limit)`**: Fetches orchestrator history entries (`{results, total}`) via `/api/heartbeat/orchestrator/history` [frontend/hooks/use-heartbeats-api.ts:161-171](). Settings > Orchestrator reads the same route in `useOrchestratorHeartbeatRun` (`frontend/components/settings/use-orchestrator-settings.ts`) and shows its first result.
 - **`useRunOrchestratorHeartbeat()`**: Sends a `POST` request to `/api/heartbeat/orchestrator/run` to execute an on-demand orchestrator tick [frontend/hooks/use-heartbeats-api.ts:176-193]().
 
 ### Frontend-to-Backend Execution Flow

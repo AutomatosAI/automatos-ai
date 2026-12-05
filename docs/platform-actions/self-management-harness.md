@@ -30,7 +30,7 @@ Sources:
 
 ## The mode setting
 
-The only per-workspace HARNESS control is its mode, under **Settings > Orchestrator** (`orchestrator.harness.mode` in the workspace settings):
+The only per-workspace HARNESS control is its mode, under **Settings → Auto → Weekly review** (`orchestrator.harness.mode` in the workspace settings):
 
 | Mode | What HARNESS does |
 |---|---|

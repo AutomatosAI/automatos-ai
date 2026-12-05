@@ -1,34 +1,37 @@
 /**
- * PRD-287 §4.5 "Links" — a link to Settings → Models: `/settings?tab=models`, or
- * `/settings?tab=models&model=<key>` when it names a model. Old Marketplace LLM links
- * (`/marketplace?tab=llms&item=<key>`) are sent here, `item` carried as `model` (D4,
- * app/marketplace/page.tsx). The key is carried as the link gave it.
+ * PRD-287 §4.5 "Links" — a link to Settings → Models: `/settings/models`, or
+ * `/settings/models?model=<key>` when it names a model (PRD-293 §4.3: one address per section,
+ * built by `settingsSectionHref`). Old Marketplace LLM links (`/marketplace?tab=llms&item=<key>`)
+ * are sent here, `item` carried as `model` (D4, app/marketplace/page.tsx). The key is carried as
+ * the link gave it.
  */
+import { settingsSectionHref } from './sections'
 
-export const SETTINGS_PATH = '/settings'
-export const SETTINGS_TAB_PARAM = 'tab'
-export const MODELS_TAB_VALUE = 'models'
 export const MODELS_MODEL_PARAM = 'model'
 
-/** `/settings?tab=models`. */
-export const SETTINGS_MODELS_PATH = `${SETTINGS_PATH}?${new URLSearchParams({ [SETTINGS_TAB_PARAM]: MODELS_TAB_VALUE })}`
+/** `/settings/models`. */
+export const SETTINGS_MODELS_PATH = settingsSectionHref('models')
 
-/** `/settings?tab=models&model=<key>`, the key encoded. */
+/** `/settings/models?model=<key>`, the key encoded. */
 export function settingsModelPath(model: string): string {
-  const query = new URLSearchParams({ [SETTINGS_TAB_PARAM]: MODELS_TAB_VALUE, [MODELS_MODEL_PARAM]: model })
-  return `${SETTINGS_PATH}?${query}`
+  return settingsSectionHref('models', { params: { [MODELS_MODEL_PARAM]: model } })
 }
 
-/** PRD-287 §4.5 item 5: the limit's section on the Models tab, an anchor on the page. */
+/** PRD-287 §4.5 item 5: the limit's section on Models, an anchor on the page. */
 export const MODELS_LIMIT_ANCHOR = 'model-limit'
 
-/** `/settings?tab=models#model-limit`: where the popup's footer sends an owner or admin. */
-export const SETTINGS_MODELS_LIMIT_PATH = `${SETTINGS_MODELS_PATH}#${MODELS_LIMIT_ANCHOR}`
+/** `/settings/models#model-limit`: where the popup's footer sends an owner or admin. */
+export const SETTINGS_MODELS_LIMIT_PATH = settingsSectionHref('models', { hash: MODELS_LIMIT_ANCHOR })
 
 /**
- * PRD-287 §4.7: a provider's block on the Models tab (section 4), an anchor on the page, so a row of "Agents
+ * PRD-287 §4.7: a provider's block on Models (section 4), an anchor on the page, so a row of "Agents
  * that cannot run" whose key is missing or refused links to the block where the key is added or replaced.
  */
 export function providerBlockAnchor(provider: string): string {
   return `model-provider-${provider}`
+}
+
+/** `/settings/models#model-provider-<provider>`: the provider's block, where its key is added or replaced. */
+export function settingsProviderBlockPath(provider: string): string {
+  return settingsSectionHref('models', { hash: providerBlockAnchor(provider) })
 }

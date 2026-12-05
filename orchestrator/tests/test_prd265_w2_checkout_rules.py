@@ -85,7 +85,7 @@ def test_a_plan_checkout_returns_the_client_secret_and_the_publishable_key(monke
     assert result == {"client_secret": "cs_1_secret_abc", "publishable_key": "pk_test_1"}
     assert len(provider.customers) == 1
     (request,) = provider.checkouts
-    assert request.return_url == "https://app.automatos.ai/settings?tab=billing&checkout=return"
+    assert request.return_url == "https://app.automatos.ai/settings/billing?checkout=return"
 
 
 def test_business_is_refused_without_an_offer(monkeypatch, db, provider):

@@ -23,10 +23,11 @@ from core.best_effort import off_loop
 
 from services.credits.asks import runs_as_an_ask
 from services.module_host.module_paused import agent_pause_refusal
+from services.heartbeats.orchestrator_schedule import OrchestratorHeartbeatSchedule
 from services.heartbeats.triage_shadow import (
     shadow_heartbeat_triage as _shadow_heartbeat_triage,
 )
-from services.proactive.heartbeat_bridge import agent_job, orchestrator_job
+from services.proactive.heartbeat_bridge import agent_job
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +180,7 @@ class HeartbeatService:
         # agent_id -> heartbeat_signature(...) of the job currently registered,
         # so the reconcile tick re-adds a job only when its config changed.
         self._hb_signatures: Dict[int, str] = {}
+        self.orchestrator_schedule = OrchestratorHeartbeatSchedule(self)  # the orch_hb_* jobs (PRD-293 US-106)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -372,7 +374,7 @@ class HeartbeatService:
                 orch = settings.get("orchestrator", {})
                 hb = orch.get("heartbeat", {})
                 if hb.get("enabled"):
-                    self.schedule_orchestrator_heartbeat(str(ws.id), hb)
+                    self.orchestrator_schedule.schedule(str(ws.id), hb)
 
             # Schedule agent heartbeats
             agents = db.query(Agent).all()
@@ -406,32 +408,10 @@ class HeartbeatService:
 
         return scheduler_cron_trigger(interval_to_cron(minutes))  # F240: Monday's weekly fires Monday
 
-    def schedule_orchestrator_heartbeat(
-        self, workspace_id: str, hb_config: dict
-    ):
-        """Schedule or reschedule an orchestrator heartbeat job."""
-        job_id = f"orch_hb_{workspace_id}"
-        interval_minutes = hb_config.get("interval_minutes", 30)
-
-        if self._scheduler.get_job(job_id):
-            self._scheduler.remove_job(job_id)
-
-        trigger = self._interval_to_cron_trigger(interval_minutes)
-
-        self._scheduler.add_job(
-            orchestrator_job(self),  # PRD-268 US-C04b: the tick, a check-in, or both, by mode
-            trigger,
-            id=job_id,
-            args=[workspace_id, hb_config],
-            replace_existing=True,
-            max_instances=1,
-        )
-        logger.info(
-            "[Heartbeat] Scheduled orchestrator heartbeat for ws=%s every %dm (cron: %s)",
-            workspace_id,
-            interval_minutes,
-            trigger,
-        )
+    def reconcile_orchestrator_heartbeats(self, db) -> Dict[str, int]:
+        """The orchestrator's side of the leader's reconcile tick: every workspace's saved
+        ``orchestrator.heartbeat`` block decides its ``orch_hb_*`` job (PRD-293 US-106)."""
+        return self.orchestrator_schedule.reconcile(db)
 
     @staticmethod
     def heartbeat_signature(workspace_id: str, hb_config: dict) -> str:

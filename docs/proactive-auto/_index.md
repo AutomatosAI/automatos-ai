@@ -67,7 +67,7 @@ Which heartbeats convert:
 
 - **An agent's heartbeat** converts unless it is set to act. A heartbeat that was already allowed to act on its own
   (its "auto act" setting) keeps acting, as before. Claude Code agents keep their current heartbeat.
-- **Auto's own heartbeat** (Settings → Orchestrator → Enable Heartbeat) converts when its Proactive Behavior Level is
+- **Auto's own heartbeat** (Settings → Auto → Enable Heartbeat) converts when its Proactive Behavior Level is
   **Silent** or **Notify Only**. At **Act & Notify** or **Fully Autonomous** it keeps working as before. At
   **Silent** the check-in never rings the bell.
 

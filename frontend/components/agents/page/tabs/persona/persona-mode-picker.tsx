@@ -2,8 +2,8 @@
 
 /** PRD-291 §4.3 — the three Persona choices: No persona, Predefined, Custom. */
 import { cn } from '@/lib/utils'
-import { READABLE_CLASS, TileGrid } from '../../tab-layout'
-import { SECTION_HEADING } from '../../tab-parts'
+import { READABLE_CLASS, TileGrid } from '@/components/shared/page/columns'
+import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import { MODE_HINTS, MODE_LABELS, PERSONA_LEAD, PERSONA_TITLE } from './persona-copy'
 import { PERSONA_MODES } from './persona-model'
 import type { PersonaMode } from './persona-model'

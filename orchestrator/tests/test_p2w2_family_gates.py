@@ -72,7 +72,7 @@ REPRESENTATIVES = [
     # Viewer cannot mint API keys, rewire integrations, or edit settings.
     ("S6", "api/api_keys.py", r'""', "workspace:manage", "admin"),
     ("S6", "api/workspaces.py", r'"/current/integrations"', "workspace:manage", "admin"),
-    ("S6", "api/system_settings.py", r'"/"', "workspace:manage", "admin"),
+    ("S6", "api/system_settings.py", r'"/bulk-update"', "workspace:manage", "admin"),
     ("S6", "api/channels.py", r'""', "workspace:manage", "admin"),
 ]
 

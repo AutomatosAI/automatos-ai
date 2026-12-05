@@ -159,6 +159,7 @@ def team(engine, new_session, monkeypatch):
     monkeypatch.setattr(routing, "background_allowed", background_allowed)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: "live" if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: "live")
     monkeypatch.setattr(ScheduledTaskService, "_register_with_scheduler",
                         lambda self, *args: team.registered.append(args))
     monkeypatch.setattr(ScheduledTaskService, "_reschedule", lambda self, *args: team.unscheduled.append(args))

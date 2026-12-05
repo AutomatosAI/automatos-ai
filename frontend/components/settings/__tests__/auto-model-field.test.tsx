@@ -26,8 +26,7 @@ const ROUTE = '/api/workspaces/current/orchestrator'
 
 function llm(over: Partial<LLMConfig> = {}): LLMConfig {
   return {
-    provider: 'openrouter', model_id: 'anthropic/claude-sonnet-5.5', temperature: 0.7, max_tokens: 4000,
-    top_p: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, ...over,
+    provider: 'openrouter', model_id: 'anthropic/claude-sonnet-5.5', temperature: 0.7, max_tokens: 4000, ...over,
   }
 }
 

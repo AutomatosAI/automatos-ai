@@ -138,7 +138,7 @@ def create_business_invite(
     send_notice(db, workspace_id, Notice(
         NOTICE_BUSINESS_OFFERED, "Business is available to you",
         f"Automatos has offered this workspace the Business plan until {until:%d %b %Y}. "
-        "Subscribe on the Billing tab in Settings.", status="info"))
+        "Subscribe on Settings → Billing.", status="info"))
     logger.info("[billing] admin %s offered Business to workspace %s until %s",
                 getattr(ctx.user, "email", "?"), workspace_id, until.isoformat())
     return {"workspace_id": str(workspace_id), "business_offer_until": until.isoformat()}

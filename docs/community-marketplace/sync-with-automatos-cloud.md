@@ -72,7 +72,7 @@ There are two places to press it:
   a type with none left out), "Not synced yet", or the last error in plain words. While a Sync runs the button
   shows a spinner; after it, a toast says what it brought, themes and items together ("2 new, 1 updated from
   Automatos Cloud", or "Nothing new from Automatos Cloud").
-- **Settings › Automatos Cloud:** the URL in use (read-only), the last success, the last check, the last error, the
+- **Settings › Cloud sync:** the URL in use (read-only), the last success, the last check, the last error, the
   last Sync's counts (new, updated, unchanged, refused; themes and items together), the themes held here from
   Automatos Cloud, **Sync now**, and how to turn it off.
 
@@ -417,7 +417,7 @@ A theme package's cap is the theme host's own `THEME_MAX_PACKAGE_MB` (32 by defa
 
 Set `AUTOMATOS_CLOUD_URL=` (empty) in `envs/api.local`, then recreate the backend: `docker compose up -d backend`.
 
-- The Marketplace's button and Settings › Automatos Cloud disappear. The Sync route answers 409, and the status
+- The Marketplace's button and Settings › Cloud sync disappear. The Sync route answers 409, and the status
   route says `enabled: false`.
 - Listings already synced stay listed, and themes already installed keep running from their stored files.
 - Agents, Playbooks, packages and plugins already synced stay listed and can still be added, after their review:
@@ -573,7 +573,7 @@ the same page under a slim header, reading only the public routes (`components/m
 | The plugins from Automatos Cloud couldn't be read, so no plugin or item was added; the themes stand. | The plugin pass couldn't start. The themes of the same Sync are listed; the next Sync tries again. |
 | The items from Automatos Cloud couldn't be read, so none was added; the themes and plugins stand. | This install's record of its Cloud items couldn't be read, so no agent, Playbook or package was fetched. The next Sync tries again. |
 | The items from Automatos Cloud couldn't be saved, so none was added; the themes and plugins stand. / The items from Automatos Cloud failed unexpectedly, so none was added; the server log has the detail. | The item pass rolled back whole. The next Sync tries again. |
-| The Sync's plugin and item counts couldn't be saved; what it added stands. | What the Sync added stands, but the counts it recorded (Settings › Automatos Cloud) are the themes' only. |
+| The Sync's plugin and item counts couldn't be saved; what it added stands. | What the Sync added stands, but the counts it recorded (Settings › Cloud sync) are the themes' only. |
 | Nothing was added: you closed the review. | You closed a Cloud item's review without adding it. |
 | Couldn't check where this item comes from. Try again. | The Marketplace couldn't read which items came from Automatos Cloud, so it added nothing rather than skip the review. |
 | Open it in the Marketplace to see what it will use, then add it there. | A Cloud item was added from a page that can't show its review. |

@@ -46,7 +46,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd277_w3_sessions_20261120", "prd277_w2_identities_20261120"
 WAVE_4 = "prd277_w4_oidc_sign_ins_20261120"
-HEAD = "prd293_w1_dead_settings_20261205"  # PRD-293 Wave 1's dead settings, on PRD-294 Wave 1's scoring drop, on PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
+HEAD = "prd294_w2_test_cases_20261205"  # PRD-294: the tables of prompt test cases and test runs, on one live version per stored prompt, and the table of prompt changes, on PRD-293 Wave 2, US-210: a model key and a channel credential record when and by whom they were set, on PRD-293 Wave 2, US-111: reranking has one switch and the Cohere key moves to the install's key store, on PRD-293 Wave 2, US-202: the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here, on PRD-293 Wave 2, US-205 and US-117: the six seeded top P and penalty rows are deleted by category and key (bound parameters), on Auto's thinking level is Off in every workspace that never chose one, on PRD-293's spend limit, on who set a setting, on PRD-293 Wave 1's dead settings, on PRD-294 Wave 1's scoring drop, on PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLE = "auth_sessions"
 COLUMNS = ("id", "user_id", "token_hash", "created_at", "last_seen_at", "idle_expires_at",
@@ -111,7 +111,7 @@ def test_the_revision_chains_onto_wave_2_and_wave_4_chains_onto_it():
     # onto that, and PRD-287 Wave 2 prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1
     # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that,
     # prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that,
-    # prd294_w1_scoring_removed_20261205 onto that, prd293_w1_dead_settings_20261205 onto that, so the one head is HEAD and the head guard names this
+    # prd294_w1_scoring_removed_20261205 onto that, prd293_w1_dead_settings_20261205 onto that, prd293_w1_setting_set_by_20261205 onto that, prd293_w1_spend_limit_20261205 onto that, so the one head is HEAD and the head guard names this
     # revision in its history.
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [WAVE_4]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}

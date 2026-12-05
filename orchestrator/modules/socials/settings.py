@@ -6,7 +6,7 @@ Socials is gated two ways (D1), on the Auto Live pattern
 (``modules/voice/live_settings.py``):
 
 * the platform master switch, the ``socials.enabled`` DB system setting. The
-  super-admin flips it in Settings → System Settings, with no redeploy. Its
+  super-admin flips it in Settings → Socials, with no redeploy. Its
   default is ``config.SOCIALS_ENABLED_DEFAULT``: the ``prd251_socials``
   migration seeds the row with it, and it applies wherever no row exists.
 * the workspace switch, ``workspace.settings['socials'].enabled``, which a
@@ -75,7 +75,7 @@ MASTER_READ_FAILED_LOG = (
 # What the agent tools answer while a switch is off (US-116): nothing is read or written.
 SOCIALS_OFF_FOR_PLATFORM = (
     "Socials is not switched on for this platform, so nothing was read or saved. "
-    "The platform's super-admin turns it on in Settings → System Settings."
+    "The platform's super-admin turns it on in Settings → Socials."
 )
 SOCIALS_OFF_FOR_WORKSPACE = (
     "Socials is off for this workspace, so nothing was read or saved. "

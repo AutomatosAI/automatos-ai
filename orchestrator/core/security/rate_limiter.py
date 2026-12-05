@@ -64,6 +64,10 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     # the event loop by api/readiness.py through RateLimitStore. GET /api/readiness answers the last
     # check while it is younger than this window.
     "readiness_check": config.rate_limit_for("readiness_check", 3, 60),     # 3 checks per workspace per minute
+    # PRD-293 US-107: POST /api/heartbeat/orchestrator/run (Run now), one bucket per workspace, counted off
+    # the event loop by api/heartbeat.py through RateLimitStore. Each run spends the workspace's model
+    # budget, so it has a bucket of its own rather than a share of admin_action.
+    "heartbeat_run_now": config.rate_limit_for("heartbeat_run_now", 3, 300),  # 3 runs per workspace per 5 minutes
     # PRD-277 US-402: the public GET /api/v1/auth/oidc/start and /callback, one bucket each per client
     # IP (an IPv6 /64), counted off the event loop by api/auth_oidc.py the mobile_pair_ip way. Room for
     # an office behind one address signing in at nine; a script cannot fill the sign-in table.

@@ -17,7 +17,6 @@
  *
  * Every answer is checked here before anything draws it; nothing here mutates what it reads.
  */
-import type { Workspace } from '@/components/workspace-provider'
 import { recordOf, textOf } from './wire'
 
 /** The caps a workspace may set, in the order Settings shows them (services/proactive/limits.py `EDITABLE_CAPS`). */
@@ -85,13 +84,6 @@ export interface CapBounds {
 
 /** The cap values as typed, by name; a name left out shows its saved value. */
 export type CapDraft = Readonly<Partial<Record<CapName, string>>>
-
-const MANAGE_ROLES: ReadonlySet<Workspace['role']> = new Set<Workspace['role']>(['owner', 'admin'])
-
-/** Who may change the switch and the caps: the `workspace:manage` roles the settings route requires. */
-export function canManageProactive(role: Workspace['role'] | undefined): boolean {
-  return !!role && MANAGE_ROLES.has(role)
-}
 
 function capsOf(value: unknown): ProactiveCaps | null {
   const fields = recordOf(value)

@@ -449,7 +449,7 @@ the model you choose is bound to its route — the runtime never reroutes a free
 route to a paid one. A key that works brings in its provider's models.
 One rule decides what can be chosen: a model can be chosen when its provider can
 be called by this workspace, on a key saved under Settings → Models or on the
-install's own key (one in `.env`, or under Settings → System Settings); nothing
+install's own key (one in `.env`, or on the install card of Settings → Models); nothing
 is added to the workspace first. Each model says who pays: *Your key* for a key
 saved under Settings → Models, *Install's key* for the install's, *Free* for
 NVIDIA and *Your server* for your own model server; the local edition bills
@@ -461,24 +461,24 @@ model. NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no 
 under NVIDIA's own trial terms and a rate limit of about 40 requests a minute;
 the key is your agreement with NVIDIA, and Automatos only routes to it
 (details in [QUICKSTART.md](../../QUICKSTART.md)). While no key is stored the chat page shows a banner,
-*"Add an LLM key to bring Auto to life"*, linking to that tab. The key stored
+*"Add an LLM key to bring Auto to life"*, linking to that section. The key stored
 there is also what embeddings use (`PLATFORM_KEY_WORKSPACE_ID` in
 `envs/api.defaults` points the platform key slot at the local workspace), so
 document uploads index with it; without any embedding provider an upload is
 accepted but its processing ends `failed`. The install's own keys, under
-*Settings → System Settings*, are set by a system admin (on the local edition,
+the install card of *Settings → Models*, are set by a system admin (on the local edition,
 you) and are kept in the install's own workspace, `PLATFORM_KEY_WORKSPACE_ID`
 (else, on the local edition, `DEFAULT_WORKSPACE_ID`); the install reads only the
 keys kept there.
 
 **Memory and knowledge search need an embedding provider key: OpenRouter by
-default.** The embedding provider is *Settings → System Settings → Embeddings*
+default.** The embedding provider is on the install card of *Settings → Models*
 (`openrouter` unless changed), so an install whose only key is Anthropic,
 DeepSeek or NVIDIA runs its agents but cannot embed: the backend falls back to a
 stand-in that refuses to, and memory (storing and recalling), knowledge search
 and tool ranking are off. Add `OPENROUTER_API_KEY` (or the key of the embedding
 provider you set) and restart the backend; the embedding manager reads its key
-once per process. Until then **Settings → Orchestrator → What Auto depends on**
+once per process. Until then **Settings → Auto → What Auto depends on**
 shows *Memory and knowledge search: needs setup* (reason code
 `no_embedding_provider`, also in `GET /api/v1/memory/health` and on Knowledge →
 Memory), and Auto answers that memory is off on this install, not that it is
@@ -573,6 +573,15 @@ The backend writes its logs to the console (`make logs s=backend`). Two settings
 
 Any other value of either setting does not stop the backend: it uses the default (`INFO`,
 `text`) and writes one warning that names the setting and the values it takes.
+
+The level can also be saved in System Settings (Logging). A saved level wins over `LOG_LEVEL`, and
+every API process applies it within about a minute, with no restart. It moves the root logger, the
+handlers the backend's logging set up and uvicorn's own loggers; a handler other code added keeps its
+own level, and the floors below keep the level the process started with. With `LOG_FORMAT=json`,
+uvicorn's handlers also drop lines under `LOG_LEVEL`, so there a saved level can quieten uvicorn's
+lines but not show more of them than `LOG_LEVEL` does. The format is chosen when a process starts, so System Settings shows it as set by the environment
+(`LOG_FORMAT`) and never changes it. uvicorn's supervising process, which starts the API processes
+with more than one worker, never loads the app and keeps the environment's level.
 
 `LOG_LEVEL` applies to uvicorn's own loggers (`uvicorn`, `uvicorn.error`, `uvicorn.access`) as
 well as the app's, so `WARNING` also drops the access lines and the start-up lines. Two kinds of

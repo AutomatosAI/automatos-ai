@@ -56,14 +56,15 @@ MANIFEST = ORCH / "reports" / "route-manifest.json"
 CONFIG_SURFACE = ORCH / "reports" / "config-surface.json"
 READINESS = "/api/readiness"
 CHECK = "/api/readiness/check"
-ITEM_IDS = ["core", "model_route", "web_search", "push", "embeddings"]
+ITEM_IDS = ["core", "model_route", "web_search", "push", "embeddings", "questions_channel"]
 SHORT_TIMEOUT = 0.05
 HANG_SECONDS = 5.0
 WHERE = "db.internal.example:5432"
 LIMIT = 2
 DETAILS = [i.CORE_READY, i.CORE_DOWN, i.MODEL_READY, i.MODEL_UNSET, i.MODEL_NO_KEY, i.SEARCH_OPENROUTER,
            i.SEARCH_COMPOSIO, i.SEARCH_SEARXNG, i.SEARCH_NONE, i.SEARCH_OFF, i.PUSH_READY, i.PUSH_UNANSWERED,
-           i.PUSH_DECLINED, i.EMBEDDINGS_READY, i.EMBEDDINGS_NONE, i.NOT_ANSWERED, i.UNREADABLE]
+           i.PUSH_DECLINED, i.EMBEDDINGS_READY, i.EMBEDDINGS_NONE, i.QUESTIONS_READY, i.QUESTIONS_IN_APP,
+           i.QUESTIONS_NOT_CONNECTED, i.NOT_ANSWERED, i.UNREADABLE]
 
 
 def _item(item_id: str) -> Item:
@@ -266,7 +267,7 @@ def test_no_embedding_provider_says_memory_and_knowledge_search_are_off(monkeypa
 
     assert finding == Finding("needs_setup", "no_embedding_provider", fix="fix_add_key")
     assert STRINGS["en"][finding.detail].startswith("Memory and knowledge search are off: no embedding provider.")
-    assert FIXES[finding.fix].href == "/settings?tab=models"
+    assert FIXES[finding.fix].href == "/settings/models"
 
 
 @pytest.fixture
@@ -359,7 +360,7 @@ def test_a_fix_is_shown_only_on_an_item_that_needs_setting_up(saas):
 
     first, second = service.render(_checked(needs, ready), "en")["items"]
 
-    assert first["fix"] == {"label": "Choose Auto's model", "href": "/settings?tab=orchestrator"}
+    assert first["fix"] == {"label": "Choose Auto's model", "href": "/settings/auto"}
     assert first["fix"]["href"].startswith("/") and "fix" not in second
 
 
@@ -391,7 +392,7 @@ def test_readiness_is_v1_with_every_server_item_and_what_needs_it(saas, sessions
     assert [item["id"] for item in body["items"]] == ITEM_IDS
     assert {item["id"]: item["needed_by"] for item in body["items"]} == {
         "core": ["brief", "voice", "push", "check_in"], "model_route": ["brief", "check_in"],
-        "web_search": ["voice"], "push": ["push"], "embeddings": ["check_in"]}
+        "web_search": ["voice"], "push": ["push"], "embeddings": ["check_in"], "questions_channel": ["check_in"]}
     assert len(sessions) == len(ITEM_IDS)  # each probe on its own session, each closed
 
 
@@ -442,7 +443,8 @@ def probed(monkeypatch, sessions) -> list:
 
     findings = {"core": Finding("ready", "core_ready", where=WHERE), "model_route": Finding("ready", "model_ready"),
                 "web_search": Finding("needs_setup", "search_none", fix="fix_add_key"),
-                "push": Finding("ready", "push_ready"), "embeddings": Finding("ready", "embeddings_ready")}
+                "push": Finding("ready", "push_ready"), "embeddings": Finding("ready", "embeddings_ready"),
+                "questions_channel": Finding("ready", "questions_ready")}
     monkeypatch.setattr(probes, "ITEMS", tuple(Item(item.id, item.needed_by, probe(item.id, findings[item.id]))
                                               for item in probes.ITEMS))
     return asked
@@ -531,7 +533,7 @@ def test_any_member_reads_readiness_scoped_to_their_workspace(team, saas, probed
     [search] = [item for item in body["items"] if item["id"] == "web_search"]
     assert search == {"id": "web_search", "label": "Web search", "detail": "No search engine is set up.",
                       "state": "needs_setup", "needed_by": ["voice"],
-                      "fix": {"label": "Add a key", "href": "/settings?tab=models"}}
+                      "fix": {"label": "Add a key", "href": "/settings/models"}}
     assert WHERE not in reply.text and not re.search(r"\d+ ms", reply.text)  # SaaS
 
 

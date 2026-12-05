@@ -98,17 +98,42 @@ def _reasoning_blocks(raw: Any) -> List[Dict[str, Any]]:
     ]
 
 
+def _answer_blocks(blocks: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+    """An answer that reasoned, as its reasoning, text and tool calls in the order it gave them,
+    each block unchanged; None when it has no reasoning (nothing needs sending back)."""
+    kept = [
+        block for block in blocks
+        if isinstance(block.get("reasoningContent"), dict) or "toolUse" in block
+        or str(block.get("text") or "").strip()
+    ]
+    return kept if any("reasoningContent" in block for block in kept) else None
+
+
+def _use_ids(blocks: List[Dict[str, Any]]) -> List[str]:
+    return [str(block["toolUse"].get("toolUseId")) for block in blocks if isinstance(block.get("toolUse"), dict)]
+
+
+def _assistant_blocks(message: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """An assistant message's blocks. An answer kept in order (``reasoning_blocks``) is replayed as
+    it came, reasoning between tool calls included, while its tool calls are the message's own;
+    otherwise its reasoning, then its words, then its tool calls."""
+    raw = message.get("reasoning_blocks")
+    ordered = [block for block in raw if isinstance(block, dict)] if isinstance(raw, list) else []
+    reasoning = _reasoning_blocks(ordered)
+    calls = message.get("tool_calls") or []
+    in_order = len(ordered) > len(reasoning) and _use_ids(ordered) == [str(call.get("id")) for call in calls]
+    if reasoning and in_order:
+        return ordered
+    return reasoning + _content_blocks(message.get("content")) + _tool_uses(calls)
+
+
 def _turn(message: Dict[str, Any]) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
     """One platform message as a (role, blocks) Converse turn; None when it has nothing to send."""
     role, content = message.get("role"), message.get("content")
     if role == "tool":
         return "user", [_tool_result(message.get("tool_call_id"), content)]
     if role == "assistant":
-        blocks = (
-            _reasoning_blocks(message.get("reasoning_blocks"))
-            + _content_blocks(content)
-            + _tool_uses(message.get("tool_calls") or [])
-        )
+        blocks = _assistant_blocks(message)
         return ("assistant", blocks) if blocks else None
     blocks = _content_blocks(content)
     return ("user", blocks) if blocks else None
@@ -163,20 +188,17 @@ def history_tools(turns: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 def answer(response: Dict[str, Any]) -> Dict[str, Any]:
     """Converse's answer as the platform's response fields: content, tool calls, reasoning,
-    usage and why it stopped."""
+    usage and why it stopped. An answer that reasoned keeps all its blocks, in order, as
+    ``reasoning_blocks``: the next tool round sends them back as they came."""
     blocks = ((response.get("output") or {}).get("message") or {}).get("content") or []
     text = "".join(block["text"] for block in blocks if "text" in block)
     tool_calls = [{
         "id": use.get("toolUseId"), "type": "function",
         "function": {"name": use.get("name"), "arguments": json.dumps(use.get("input") or {})},
     } for use in (block["toolUse"] for block in blocks if "toolUse" in block)]
-    reasoning_blocks = [
-        {"reasoningContent": block["reasoningContent"]}
-        for block in blocks
-        if isinstance(block.get("reasoningContent"), dict)
-    ]
+    reasoning_blocks = _answer_blocks(blocks)
     reasoning_parts = [
-        part for block in reasoning_blocks
+        part for block in _reasoning_blocks(reasoning_blocks)
         if (part := ((block["reasoningContent"].get("reasoningText") or {}).get("text") or "").strip())
     ]
     reasoning = "\n\n".join(reasoning_parts)

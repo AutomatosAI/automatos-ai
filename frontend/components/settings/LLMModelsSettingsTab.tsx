@@ -6,8 +6,9 @@
  * provider + model: the model every new workspace's Auto, and every new agent given
  * no model, starts on. The card sources its own rows (hooks/use-auto-platform-default)
  * and saves through bulk-update, which moves the Auto agents still on the platform
- * default to it (a workspace that chose its own model in Settings > Orchestrator keeps
- * it). System and Embeddings follow, on the rows SystemSettingsTab passes.
+ * default to it (a workspace that chose its own model in Settings → Auto keeps
+ * it). System and Embeddings follow, on the rows the section's body passes
+ * (components/settings/shell/install-bodies.tsx).
  */
 
 import React from 'react'

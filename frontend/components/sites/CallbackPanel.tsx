@@ -21,6 +21,7 @@ import {
   type CallbackTestResponse,
 } from '@/lib/sites/api'
 import { PLATFORM_LABEL, type ChannelConnection } from '@/lib/channels/types'
+import { settingsSectionHref } from '@/lib/settings/sections'
 import type {
   Site,
   CallbackSettings,
@@ -34,6 +35,9 @@ const DEFAULTS: CallbackSettings = {
   enabled: false,
   destinations: [],
 }
+
+/** Where a channel is connected or activated: Settings → Channels (PRD-293 §4.3). */
+export const CHANNELS_SETTINGS_HREF = settingsSectionHref('channels')
 
 /**
  * Coerce a possibly-legacy persisted destinations array down to the
@@ -236,7 +240,7 @@ export function CallbackPanel({
               return (
                 <p className="text-xs text-destructive">
                   No {PLATFORM_LABEL[choice] ?? choice} channel in this workspace.{' '}
-                  <Link href="/settings" className="underline">
+                  <Link href={CHANNELS_SETTINGS_HREF} className="underline">
                     Connect one under Settings → Channels
                   </Link>{' '}
                   first.
@@ -249,7 +253,7 @@ export function CallbackPanel({
                   {PLATFORM_LABEL[choice] ?? choice} channel is currently <strong>{status}</strong>.
                   Saving is fine — when you Send test, the dispatcher will surface a
                   precise error if the adapter isn't running.{' '}
-                  <Link href="/settings" className="underline">
+                  <Link href={CHANNELS_SETTINGS_HREF} className="underline">
                     Activate under Settings → Channels
                   </Link>
                   .
