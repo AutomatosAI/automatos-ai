@@ -8,9 +8,9 @@ Replaces .env file with database-backed settings.
 
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, Float
 from sqlalchemy.sql import func
-from pydantic import BaseModel, field_validator, ConfigDict, ValidationInfo
+from pydantic import BaseModel, field_validator, model_validator, ConfigDict, ValidationInfo
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 from .core import Base
@@ -79,16 +79,39 @@ class SystemSetting(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     created_by = Column(String(100), default="system")
-    
+
+    # PRD-293 §4.6 (D10): when a person last saved this row, from a screen or through Auto's settings
+    # tool, and who (``users.id``, no foreign key; empty when the caller is no person, as the install's
+    # API key is). A row is "set here" when ``set_at`` is not null. Seeds never write them; a reset clears them.
+    set_at = Column(DateTime(timezone=True), nullable=True)
+    set_by = Column(Integer, nullable=True)
+
     # Unique constraint
     __table_args__ = (
         {"extend_existing": True},
     )
 
 
+def record_set(setting: SystemSetting, user_pk: Optional[int]) -> None:
+    """Mark ``setting`` as saved now by ``user_pk`` (None when the caller is no person)."""
+    setting.set_at = datetime.now(timezone.utc)
+    setting.set_by = user_pk
+
+
+def clear_set(setting: SystemSetting) -> None:
+    """Mark ``setting`` as saved by nobody: what a reset leaves."""
+    setting.set_at = None
+    setting.set_by = None
+
+
 # Pydantic Models for API
 class SystemSettingResponse(BaseModel):
-    """System setting response model"""
+    """One setting as the system-settings routes answer it (PRD-293 §4.7).
+
+    ``is_set`` says whether the row holds a value; ``set_at`` and ``set_by_name`` say when and by whom a
+    person last saved it (the route fills the name). A row marked ``is_sensitive`` never carries its value
+    or its default: only ``is_set``. Code inside the server reads a secret from the row, never from here.
+    """
     id: int
     category: str
     key: str
@@ -102,6 +125,9 @@ class SystemSettingResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     created_by: str = "system"
+    is_set: bool = False
+    set_at: Optional[datetime] = None
+    set_by_name: Optional[str] = None
 
     # A row written by raw SQL (no ORM defaults, no server defaults) may carry
     # NULL in these three columns. The contract's defaults apply instead of the
@@ -125,6 +151,16 @@ class SystemSettingResponse(BaseModel):
         from core.llm.embedding_options import offered_rules
 
         return offered_rules(info.data.get("category"), info.data.get("key"), v)
+
+    @model_validator(mode="after")
+    def _a_secret_never_leaves(self) -> "SystemSettingResponse":
+        """Whether the row holds a value; then a sensitive row loses its value and its default. ``is_set``
+        is only ever raised here, so an answer validated again keeps it."""
+        self.is_set = self.is_set or bool(self.value)
+        if self.is_sensitive:
+            self.value = None
+            self.default_value = None
+        return self
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -103,7 +103,8 @@ def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_sess
         updates=[settings_api.BulkUpdateItem(id=rows.marker, value="local"),
                  settings_api.BulkUpdateItem(id=rows.other, value="after")])
 
-    assert answer == {"message": "Updated 1 settings successfully"}
+    assert answer["message"] == "Updated 1 settings successfully"
+    assert [setting.id for setting in answer["settings"]] == [rows.other]
     assert _marker_value(db_session) == MARKED
     assert db_session.get(SystemSetting, rows.other).value == "after"
 
@@ -111,7 +112,8 @@ def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_sess
 def test_a_reset_leaves_the_marker(db_session, rows):
     """The marker has a default here, so a reset of its category would move it if the API reached it."""
     answer = settings_api.reset_settings_to_defaults(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=ADMIN)
-    assert answer == {"message": "Reset 0 settings to default values"} and _marker_value(db_session) == MARKED
+    assert answer == {"message": "Reset 0 settings to default values", "settings": []}
+    assert _marker_value(db_session) == MARKED
 
 
 @pytest.mark.parametrize("key", [edition_change.MARKER_KEY, "anything"])

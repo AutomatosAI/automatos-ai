@@ -4,36 +4,61 @@ System Settings API
 
 FastAPI routes for managing system-wide configuration settings.
 Replaces .env file with database-backed settings management.
+
+One rule for a secret (PRD-293 §4.7, D32). Every answer carries a row's ``is_set``, ``set_at`` and the
+name of the person who set it (``set_by_name``), and never the value of a row marked ``is_sensitive``.
+A secret is saved on its own: in a bulk update a sensitive row sent empty keeps its value, and only an
+item with ``remove: true`` empties it. A save from these routes records when and by whom
+(``set_at``, ``set_by``); a reset clears both, never touches a secret, and writes one audit record per
+row it changes. Code inside the server reads a secret from the row, as before.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request
-from fastapi.exceptions import RequestValidationError
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 import logging
-import uuid
-import json
 
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import require_workspace_permission
 from core.llm import auto_model_sync
 from core.llm.model_policy_install import DisallowedModelError, enforce_system_setting_write
 from core.models.system_settings import (
-    SystemSetting, SystemSettingResponse, SystemSettingUpdate, 
+    SystemSetting, SystemSettingResponse, SystemSettingUpdate,
     SystemSettingCreate, SystemSettingsByCategory,
-    SettingCategory
+    clear_set, record_set,
 )
-from pydantic import BaseModel
+from core.workspaces.audit import AuditService
+from pydantic import BaseModel, ConfigDict
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
+from services.rooms.roster import names_of
+
 
 class BulkUpdateItem(BaseModel):
-    """Single item in bulk update request"""
+    """One item of a bulk update: the row's new ``value``; or, for a secret only, ``remove: true``,
+    which empties it. A secret sent with an empty ``value`` keeps the value it has."""
     id: int
-    value: str
+    value: str = ""
+    remove: bool = False
 
+
+class ResetChange(BaseModel):
+    """A row a reset would change: its value now and the default it returns to. Never a secret."""
+    id: int
+    category: str
+    key: str
+    value: Optional[str]
+    default_value: Optional[str]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResetPreview(BaseModel):
+    """What ``POST /reset-to-defaults`` with the same ``category`` would change; nothing is changed."""
+    changes: List[ResetChange]
 
 
 logger = logging.getLogger(__name__)
@@ -55,6 +80,17 @@ RESERVED_CATEGORIES = RESERVED_SETTING_CATEGORIES
 SETTING_NOT_FOUND = "Setting not found"
 RESERVED_CATEGORY_MESSAGE = "Settings in this category are written by the install itself."
 
+# The value a removed secret holds, and the answer when ``remove`` names a row that is not a secret.
+REMOVED_SECRET = ""
+REMOVE_NOT_A_SECRET = "Only a secret can be removed. Give this setting a value, or reset its section."
+# What a reset records for each row it changes (core/workspaces/audit.py, read in Governance).
+RESET_AUDIT_ACTION = "system_setting.reset"
+AUDIT_RESOURCE_TYPE = "system_setting"
+AUDIT_ACTOR_PERSON = "user"
+AUDIT_ACTOR_SERVICE = "system"
+HIDDEN = "****"  # what the server log shows for a secret's value
+INTERNAL_ERROR = "Internal server error"
+
 
 def _settings(db: Session):
     """The settings this API shows and changes: every category but the reserved ones."""
@@ -67,6 +103,26 @@ def _setting(db: Session, setting_id: int) -> SystemSetting:
     if not setting:
         raise HTTPException(status_code=404, detail=SETTING_NOT_FOUND)
     return setting
+
+
+def _views(db: Session, settings: List[SystemSetting]) -> List[SystemSettingResponse]:
+    """``settings`` as every route answers them: a secret without its value, each row with the name of
+    the person who last set it (read for all of them at once)."""
+    names, _ = names_of(db, [s.set_by for s in settings if s.set_by is not None], [])
+    return [
+        SystemSettingResponse.model_validate(setting).model_copy(update={"set_by_name": names.get(setting.set_by)})
+        for setting in settings
+    ]
+
+
+def _keeps_secret(setting: SystemSetting, value: Optional[str]) -> bool:
+    """A secret sent an empty value keeps the value it has (D32): emptying one is ``remove``."""
+    return bool(setting.is_sensitive) and not (value or "").strip()
+
+
+def _shown(setting: SystemSetting, value: Optional[str]) -> Optional[str]:
+    """``value`` as the server log may show it: never a secret's."""
+    return HIDDEN if setting.is_sensitive else value
 
 
 def _enforce_setting_policy(
@@ -111,46 +167,35 @@ def list_system_settings(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """List all system settings, optionally filtered by category"""
+    """List all system settings, optionally filtered by category; a secret without its value."""
     _require_admin(ctx)
     try:
         query = _settings(db)
         if category:
             query = query.filter(SystemSetting.category == category)
 
-        settings = query.order_by(SystemSetting.category, SystemSetting.key).all()
-        return settings
-    except Exception as e:
-        logger.error(f"Failed to list system settings: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        return _views(db, query.order_by(SystemSetting.category, SystemSetting.key).all())
+    except Exception as exc:
+        logger.exception("Failed to list system settings")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
 @router.get("/by-category", response_model=List[SystemSettingsByCategory])
 def get_settings_by_category(db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)):
-    """Get all settings grouped by category"""
+    """Get all settings grouped by category; a secret without its value."""
     _require_admin(ctx)
     try:
-        settings = _settings(db).order_by(SystemSetting.category, SystemSetting.key).all()
-
-        # Group by category
-        categories = {}
-        for setting in settings:
-            if setting.category not in categories:
-                categories[setting.category] = []
-            categories[setting.category].append(setting)
-        
-        result = []
-        for category, category_settings in categories.items():
-            result.append(SystemSettingsByCategory(
-                category=category,
-                settings=category_settings,
-                total_count=len(category_settings)
-            ))
-        
-        return result
-    except Exception as e:
-        logger.error(f"Failed to get settings by category: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        views = _views(db, _settings(db).order_by(SystemSetting.category, SystemSetting.key).all())
+        categories: Dict[str, List[SystemSettingResponse]] = {}
+        for view in views:
+            categories.setdefault(view.category, []).append(view)
+        return [
+            SystemSettingsByCategory(category=category, settings=rows, total_count=len(rows))
+            for category, rows in categories.items()
+        ]
+    except Exception as exc:
+        logger.exception("Failed to get settings by category")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
 @router.put("/{setting_id}", response_model=SystemSettingResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -160,31 +205,35 @@ def update_system_setting(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Update a system setting. A plain ``def`` (AGENTS.md: no sync session on the
-    event loop): FastAPI runs it, and the Auto restamp it may trigger, in its threadpool."""
+    """Update a system setting, recording when and by whom, and answer it as the list does. A secret
+    sent an empty value is left as it is (removing one is the bulk update's ``remove``). A plain ``def``
+    (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may
+    trigger, in its threadpool."""
     _require_admin(ctx)
 
     try:
         setting = _setting(db, setting_id)
+        if _keeps_secret(setting, update_data.value):
+            return _views(db, [setting])[0]
         _enforce_setting_policy(setting.category, setting.key, update_data.value)
         old_value = setting.value
         setting.value = update_data.value
         if update_data.description is not None:
             setting.description = update_data.description
-        
+        record_set(setting, resolve_user_pk(db, ctx))
+
         db.commit()
         if _moves_auto_default(setting, old_value):
             _restamp_auto_models(db, [(setting, old_value)])
         db.refresh(setting)
 
-        _val = "****" if setting.is_sensitive else setting.value
-        logger.info(f"Updated system setting {setting.key} = {_val}")
-        return setting
+        logger.info("Updated system setting %s = %s", setting.key, _shown(setting, setting.value))
+        return _views(db, [setting])[0]
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Failed to update system setting {setting_id}: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception as exc:
+        logger.exception("Failed to update system setting %s", setting_id)
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
 @router.post("/", response_model=SystemSettingResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -193,7 +242,7 @@ def create_system_setting(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Create a new system setting"""
+    """Create a new system setting, recording when and by whom; answered as the list does."""
     _require_admin(ctx)
 
     try:
@@ -205,60 +254,74 @@ def create_system_setting(
             SystemSetting.category == setting_data.category,
             SystemSetting.key == setting_data.key
         ).first()
-        
+
         if existing:
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
                 detail=f"Setting {setting_data.category}.{setting_data.key} already exists"
             )
-        
+
         setting = SystemSetting(**setting_data.dict())
+        record_set(setting, resolve_user_pk(db, ctx))
         db.add(setting)
         db.commit()
         db.refresh(setting)
-        
+
         logger.info(f"Created system setting {setting.category}.{setting.key}")
-        return setting
+        return _views(db, [setting])[0]
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Failed to create system setting: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception as exc:
+        logger.exception("Failed to create system setting")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
-def _resolve_and_validate_bulk_updates(
+def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
+    """The value ``item`` writes to ``setting``, or None when it leaves the row as it is: a secret sent
+    empty is kept, and a value equal to the stored one is no change. ``remove`` empties a secret; on any
+    other row it is refused (422)."""
+    if item.remove:
+        if not setting.is_sensitive:
+            raise HTTPException(status_code=422, detail=REMOVE_NOT_A_SECRET)
+        new_value = REMOVED_SECRET
+    elif _keeps_secret(setting, item.value):
+        return None
+    else:
+        new_value = item.value
+    return None if new_value == setting.value else new_value
+
+
+def _resolve_bulk_changes(
     db: Session,
     updates: List[BulkUpdateItem],
-) -> List[tuple[Optional[SystemSetting], BulkUpdateItem]]:
-    """Resolve every bulk-update target and enforce install policy atomically before mutation."""
-    resolved = [(_settings(db).filter(SystemSetting.id == item.id).first(), item) for item in updates]
-    for setting, item in resolved:
-        if setting is not None:
-            _enforce_setting_policy(setting.category, setting.key, item.value)
-    return resolved
-
-
-def _apply_bulk_updates(
-    resolved_updates: List[tuple[Optional[SystemSetting], BulkUpdateItem]],
-) -> tuple[List[SystemSetting], Changed, bool]:
-    """Mutate resolved settings in memory and return ``(updated, changed, moves_auto_default)``."""
-    updated_settings: List[SystemSetting] = []
-    changed: Changed = []
-    moves_auto_default = False
-    for setting, update in resolved_updates:
+) -> List[Tuple[SystemSetting, str]]:
+    """Every row the bulk update changes, with its new value; install policy is checked for each before
+    any row is changed. A row that is missing (or the install's own) is skipped."""
+    changes: List[Tuple[SystemSetting, str]] = []
+    for item in updates:
+        setting = _settings(db).filter(SystemSetting.id == item.id).first()
         if setting is None:
-            logger.warning("Setting %s not found", update.id)
+            logger.warning("Setting %s not found", item.id)
             continue
-        old_value, new_value = setting.value, update.value
+        new_value = _new_value(setting, item)
+        if new_value is not None:
+            _enforce_setting_policy(setting.category, setting.key, new_value)
+            changes.append((setting, new_value))
+    return changes
+
+
+def _apply_bulk_changes(changes: List[Tuple[SystemSetting, str]], user_pk: Optional[int]) -> Changed:
+    """Write each change in memory, recording when and by whom; ``(setting, value before)`` for each."""
+    changed: Changed = []
+    for setting, new_value in changes:
+        old_value = setting.value
         setting.value = new_value
         setting.updated_at = datetime.utcnow()
-        updated_settings.append(setting)
+        record_set(setting, user_pk)
         changed.append((setting, old_value))
-        moves_auto_default = moves_auto_default or _moves_auto_default(setting, old_value)
-        _old = "****" if setting.is_sensitive else old_value
-        _new = "****" if setting.is_sensitive else new_value
-        logger.info("Updated setting %s.%s: '%s' -> '%s'", setting.category, setting.key, _old, _new)
-    return updated_settings, changed, moves_auto_default
+        logger.info("Updated setting %s.%s: '%s' -> '%s'", setting.category, setting.key,
+                    _shown(setting, old_value), _shown(setting, new_value))
+    return changed
 
 
 @router.post("/bulk-update", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -268,7 +331,12 @@ def bulk_update_settings(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Bulk update multiple settings (a plain ``def``, as update_system_setting)."""
+    """Bulk update settings (a plain ``def``, as update_system_setting).
+
+    Only a row whose value changes is written, with when and by whom. A secret sent with an empty
+    ``value`` keeps its value; ``{"id": <id>, "remove": true}`` empties a secret, and is refused for any
+    other row. Answers ``{message, settings}``, ``settings`` being the rows changed as the list answers
+    them, with ``auto_models`` when the platform default for Auto moved."""
     _require_admin(ctx)
 
     try:
@@ -276,27 +344,73 @@ def bulk_update_settings(
             raise HTTPException(status_code=422, detail="No updates provided")
 
         logger.info(f"Received bulk update request with {len(updates)} items")
-        resolved_updates = _resolve_and_validate_bulk_updates(db, updates)
-        updated_settings, changed, moves_auto_default = _apply_bulk_updates(resolved_updates)
-        updated_count = len(updated_settings)
-
-        if updated_count > 0:
+        changes = _resolve_bulk_changes(db, updates)
+        changed = _apply_bulk_changes(changes, resolve_user_pk(db, ctx) if changes else None)
+        if changed:
             db.commit()
-            for setting in updated_settings:
+            for setting, _ in changed:
                 db.refresh(setting)
-            logger.info(f"Bulk updated {updated_count} system settings")
-        else:
-            logger.info("No settings were updated (all values unchanged)")
+        logger.info("Bulk updated %d system settings", len(changed))
 
-        response: Dict[str, Any] = {"message": f"Updated {updated_count} settings successfully"}
-        if moves_auto_default:
+        response: Dict[str, Any] = {"message": f"Updated {len(changed)} settings successfully"}
+        if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed)
+        response["settings"] = _views(db, [setting for setting, _ in changed])
         return response
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Failed to bulk update settings: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception as exc:
+        logger.exception("Failed to bulk update settings")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
+
+
+def _reset_targets(db: Session, category: Optional[str]) -> List[SystemSetting]:
+    """The rows a reset of ``category`` (every category when None) changes, by category and key: each
+    has a default, is not a secret, and is not at its default already."""
+    query = _settings(db)
+    if category:
+        query = query.filter(SystemSetting.category == category)
+    rows = query.filter(SystemSetting.default_value.isnot(None)).all()
+    targets = [s for s in rows if not s.is_sensitive and (s.value or "") != s.default_value]
+    return sorted(targets, key=lambda s: (s.category, s.key))
+
+
+def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
+    """One audit record per row a reset changed: who, which key, its value before and after. A reset
+    never changes a secret, so no record carries one."""
+    if not changed:
+        return
+    user_pk = resolve_user_pk(db, ctx)
+    audit = AuditService(db)
+    for setting, old_value in changed:
+        audit.log(
+            workspace_id=str(ctx.workspace_id),
+            user_id=user_pk,
+            action=RESET_AUDIT_ACTION,
+            resource_type=AUDIT_RESOURCE_TYPE,
+            resource_id=str(setting.id),
+            resource_name=f"{setting.category}.{setting.key}",
+            details={"category": setting.category, "key": setting.key,
+                     "old_value": old_value, "new_value": setting.value},
+            actor_type=AUDIT_ACTOR_PERSON if user_pk is not None else AUDIT_ACTOR_SERVICE,
+        )
+
+
+@router.get("/reset-preview", response_model=ResetPreview, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def preview_reset(
+    category: Optional[str] = None,
+    db: Session = Depends(get_db),
+    ctx: RequestContext = Depends(get_request_context_hybrid)
+):
+    """The rows ``POST /reset-to-defaults`` with the same ``category`` would change, each with its value
+    now and its default; nothing is changed. A secret, and a row already at its default, is never listed.
+    Who may reset may ask (a plain ``def``, as update_system_setting)."""
+    _require_admin(ctx)
+    try:
+        return ResetPreview(changes=[ResetChange.model_validate(s) for s in _reset_targets(db, category)])
+    except Exception as exc:
+        logger.exception("Failed to preview a reset of system settings")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
 @router.post("/reset-to-defaults", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -305,31 +419,34 @@ def reset_settings_to_defaults(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Reset settings to their default values. A reset that moves the platform
-    default for Auto restamps the Auto rows on it, as an update does (a plain
+    """Return the rows of ``category`` (every category when none is given) to their defaults: the rows
+    ``GET /reset-preview`` lists. A secret is never reset and a row at its default is not touched. Each
+    row changed loses its ``set_at`` and ``set_by`` and gets one audit record. Answers
+    ``{message, settings}``, ``settings`` being the rows changed as the list answers them. A reset that
+    moves the platform default for Auto restamps the Auto rows on it, as an update does (a plain
     ``def``, as update_system_setting)."""
     _require_admin(ctx)
 
     try:
-        query = _settings(db)
-        if category:
-            query = query.filter(SystemSetting.category == category)
-        settings = query.filter(SystemSetting.default_value.isnot(None)).all()
-        for setting in settings:
+        targets = _reset_targets(db, category)
+        for setting in targets:
             _enforce_setting_policy(setting.category, setting.key, setting.default_value)
 
-        changed: Changed = [(setting, setting.value) for setting in settings]
-        for setting in settings:
+        changed: Changed = [(setting, setting.value) for setting in targets]
+        for setting in targets:
             setting.value = setting.default_value
+            clear_set(setting)
         db.commit()
 
-        logger.info(f"Reset {len(settings)} settings to defaults")
-        response: Dict[str, Any] = {"message": f"Reset {len(settings)} settings to default values"}
+        logger.info("Reset %d settings to defaults", len(targets))
+        response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed)
+        _audit_reset(db, ctx, changed)
+        response["settings"] = _views(db, targets)
         return response
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Failed to reset settings to defaults: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception as exc:
+        logger.exception("Failed to reset settings to defaults")
+        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc

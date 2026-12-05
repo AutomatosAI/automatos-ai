@@ -1,5 +1,5 @@
 {
-  "route_count": 1094,
+  "route_count": 1096,
   "routes": [
     {
       "method": "GET",
@@ -1683,6 +1683,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/kpi/daily-spend"
+    },
+    {
+      "method": "GET",
       "path": "/api/kpi/decisions-needed"
     },
     {
@@ -2896,6 +2900,10 @@
     {
       "method": "GET",
       "path": "/api/system-settings/by-category"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system-settings/reset-preview"
     },
     {
       "method": "POST",

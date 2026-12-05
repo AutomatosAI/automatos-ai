@@ -75,6 +75,7 @@ export default function SystemSettingsTab({ className }: SystemSettingsTabProps)
       // Create bulk update request - save ALL settings in category
       // Use formData value if provided, otherwise preserve existing value
       const bulkUpdates = categoryData.settings
+        .filter(setting => !setting.is_sensitive)
         .map(setting => ({
           id: setting.id,
           value: updates[setting.key] !== undefined ? updates[setting.key] : (setting.value || setting.default_value || '')

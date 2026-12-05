@@ -32,7 +32,7 @@ from core.llm.model_policy import check_model_for_agent, check_orchestrator_mode
 from core.llm.model_policy_install import DisallowedModelError
 from core.llm.openrouter_analytics import OpenRouterAnalyticsService
 from core.llm.rerank_manager import RerankManager
-from core.models.core import UserApiKey
+from core.models.core import User, UserApiKey
 from core.models.system_settings import SystemSetting
 from core.services.anthropic_catalog_sync import run_anthropic_sync
 from core.services.openrouter_sync_service import OpenRouterSyncService
@@ -85,6 +85,7 @@ def sqlite_db():
 
     SystemSetting.__table__.create(bind=engine, checkfirst=True)
     UserApiKey.__table__.create(bind=engine, checkfirst=True)
+    User.__table__.create(bind=engine, checkfirst=True)  # a saved setting answers who set it (PRD-293 §4.7)
     Session = sessionmaker(bind=engine)
     db = Session()
     try:

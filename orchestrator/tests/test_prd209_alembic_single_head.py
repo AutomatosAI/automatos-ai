@@ -245,7 +245,13 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
 # prd294_w1_scoring_removed_20261205 — the 50 seeded system_settings rows nothing reads are
 # deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
-EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"
+# 2026-12-05 (PRD-293 Wave 1, US-109): prd293_w1_setting_set_by_20261205 chains onto
+# prd293_w1_dead_settings_20261205 — system_settings gains set_at and set_by, both nullable, added
+# IF NOT EXISTS; set_at is back-filled only where a value differs from its default.
+# 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto
+# prd293_w1_setting_set_by_20261205 — a daily spend limit somebody chose is carried from
+# llm_cost_audit.daily_budget_alert_usd to spend_ceiling_usd and the legacy row is deleted (bound parameters).
+EXPECTED_HEAD = "prd293_w1_spend_limit_20261205"
 
 
 def _literal(node: ast.AST):
